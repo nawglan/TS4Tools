@@ -208,7 +208,13 @@ public partial class WrapperEntryViewModel : ObservableObject
 
         Tag = ExtList.IsKnown(resourceType) ? ExtList.GetTag(resourceType) : string.Empty;
         var assembly = DisplayType.Assembly;
-        FileName = string.IsNullOrEmpty(assembly.Location) ? assembly.GetName().Name ?? "?" : Path.GetFileName(assembly.Location);
+        // Location is empty for assemblies bundled into the single-file release build; the assembly name is shown
+        // instead. Plugin assemblies loaded from the Wrappers folder still have a path. The empty case is handled
+        // here, so the single-file analyzer warning (an error in the publish build) does not apply.
+#pragma warning disable IL3000
+        var location = assembly.Location;
+#pragma warning restore IL3000
+        FileName = string.IsNullOrEmpty(location) ? assembly.GetName().Name ?? "?" : Path.GetFileName(location);
         Title = assembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title ?? "(not set)";
         Description = assembly.GetCustomAttribute<AssemblyDescriptionAttribute>()?.Description ?? "(not set)";
         Company = assembly.GetCustomAttribute<AssemblyCompanyAttribute>()?.Company ?? "(not set)";
