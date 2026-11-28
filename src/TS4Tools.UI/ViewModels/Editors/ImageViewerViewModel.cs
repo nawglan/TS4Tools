@@ -16,16 +16,54 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// Source: legacy_references/Sims4Tools/s4pe/BuiltInValueControl.cs lines 218-261 (RLEControl)
 /// The legacy DDSControl and RLEControl provide R/G/B/A channel toggles and alpha inversion.
 /// </remarks>
-public partial class ImageViewerViewModel : ViewModelBase
+public partial class ImageViewerViewModel : ViewModelBase, IDisposable
 {
     private ImageResource? _resource;
     private RleResource? _rleResource;
     private ThumbnailResource? _thumbnailResource;
     private byte[]? _decodedPixels;
     private bool _isRleFormat;
+    private Bitmap? _sharedImage;
 
     [ObservableProperty]
     private Bitmap? _image;
+
+    /// <summary>
+    /// Releases a bitmap as soon as it is replaced.
+    /// </summary>
+    /// <remarks>
+    /// An Avalonia bitmap keeps its pixels in native memory the garbage collector does not count, so bitmaps left
+    /// to the finalizer pile up (a PNG preview allocates almost nothing managed, so no collection is triggered):
+    /// browsing large images grew the process by gigabytes. Legacy has the same duty for System.Drawing images
+    /// (legacy_references/Sims4Tools/s4pe/BuiltInValueControl.cs lines 90-216, DDSControl owns its DDSPanel image).
+    /// A bitmap handed out through <see cref="ShareImage"/> is left to its new owner.
+    /// </remarks>
+    partial void OnImageChanged(Bitmap? oldValue, Bitmap? newValue)
+    {
+        if (oldValue != null && !ReferenceEquals(oldValue, newValue) && !ReferenceEquals(oldValue, _sharedImage))
+        {
+            oldValue.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Returns the displayed bitmap for a consumer that keeps it after this call (the clipboard serves it later, on
+    /// paste). The viewer stops disposing that bitmap; the garbage collector releases it.
+    /// </summary>
+    public Bitmap? ShareImage()
+    {
+        _sharedImage = Image;
+        return _sharedImage;
+    }
+
+    /// <summary>Releases the displayed bitmap and the decoded pixels.</summary>
+    public void Dispose()
+    {
+        // Through the property, so a view still bound to it stops drawing the bitmap before it is released.
+        Image = null;
+        _decodedPixels = null;
+        GC.SuppressFinalize(this);
+    }
 
     [ObservableProperty]
     private string _formatName = string.Empty;
