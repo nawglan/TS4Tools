@@ -108,6 +108,25 @@ public sealed class BitmapLifetimeTests
     });
 
     [Fact]
+    public Task FloatingPreviewWindow_ReleasesTheFloatedBitmap_WhenItCloses() => InSessionAsync(() =>
+    {
+        // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2938-2943 (f_FormClosed disposes the form).
+        var vm = new ImageViewerViewModel();
+        vm.LoadResource(new ImageResource(PngKey, Png(16, 16, SKColors.Red)));
+        var bitmap = vm.Image!;
+        var window = new TS4Tools.UI.Views.Dialogs.FloatingPreviewWindow();
+        window.SetContent(new Avalonia.Controls.Image { Source = bitmap }, "floated", vm);
+
+        window.Show();
+        IsReleased(bitmap).Should().BeFalse("the bitmap is on screen while the window is open");
+
+        window.Close();
+
+        IsReleased(bitmap).Should().BeTrue("nothing else owns the floated editor once its window is gone");
+        vm.Image.Should().BeNull();
+    });
+
+    [Fact]
     public Task ImageViewer_Dispose_ReleasesTheBitmap_AndClearsTheBinding() => InSessionAsync(() =>
     {
         var vm = new ImageViewerViewModel();
