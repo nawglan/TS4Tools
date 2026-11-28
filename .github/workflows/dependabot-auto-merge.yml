@@ -1,0 +1,76 @@
+name: Dependabot auto-merge
+
+on: pull_request
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+
+jobs:
+  auto-merge:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - id: metadata
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # nuget PRs are security updates only (version updates are disabled in
+      # dependabot.yml), so they are approved whatever the semver bump - a CVE fix
+      # may need a major version. Other ecosystems: patch/minor only.
+      - name: Decide
+        id: decide
+        env:
+          UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
+          ECOSYSTEM: ${{ steps.metadata.outputs.package-ecosystem }}
+        run: |
+          if [ "$ECOSYSTEM" = "nuget" ] \
+             || [ "$UPDATE_TYPE" = "version-update:semver-patch" ] \
+             || [ "$UPDATE_TYPE" = "version-update:semver-minor" ]; then
+            echo "merge=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "merge=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Comment on major update
+        if: steps.decide.outputs.merge == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr comment "$PR_URL" --body "Major or unclassified update - not auto-approved, needs human review."
+
+      # The main ruleset has no required status checks, so auto-merge would fire as
+      # soon as approved. Wait for CI explicitly instead.
+      - name: Wait for CI
+        if: steps.decide.outputs.merge == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          sleep 60   # let the CI workflow register its checks
+          for i in $(seq 1 60); do
+            # Exit code is non-zero while checks are pending/failed; the JSON is still printed.
+            checks=$(gh pr checks "$PR_URL" --json name,bucket,workflow \
+              --jq '[.[] | select(.workflow != "Dependabot auto-merge")]') || true
+            checks=${checks:-[]}
+            echo "$checks" | jq -r '.[] | "\(.bucket)\t\(.workflow)/\(.name)"'
+            total=$(echo "$checks" | jq length)
+            failed=$(echo "$checks" | jq '[.[] | select(.bucket == "fail" or .bucket == "cancel")] | length')
+            pending=$(echo "$checks" | jq '[.[] | select(.bucket == "pending")] | length')
+            if [ "$failed" -gt 0 ]; then echo "CI failed"; exit 1; fi
+            if [ "$total" -gt 0 ] && [ "$pending" -eq 0 ]; then echo "CI passed"; exit 0; fi
+            sleep 60
+          done
+          echo "Timed out waiting for CI"; exit 1
+
+      - name: Approve and enable auto-merge
+        if: steps.decide.outputs.merge == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          gh pr review --approve "$PR_URL"
+          # main's ruleset allows only merge/rebase (not squash).
+          gh pr merge --auto --merge "$PR_URL"

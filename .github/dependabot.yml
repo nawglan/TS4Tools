@@ -1,0 +1,19 @@
+version: 2
+updates:
+  # nuget: security updates only. A limit of 0 turns off routine version-update
+  # PRs; Dependabot security updates (enabled in repo settings) still open a PR
+  # whenever a dependency has a published advisory. The auto-merge workflow
+  # relies on this: every nuget PR is a CVE fix.
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+  # Actions: one grouped weekly PR.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions-all:
+        patterns: ['*']
