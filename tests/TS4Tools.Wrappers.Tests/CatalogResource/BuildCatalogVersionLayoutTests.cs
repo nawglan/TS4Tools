@@ -301,6 +301,24 @@ public class BuildCatalogVersionLayoutTests
         act.Should().Throw<InvalidOperationException>();
     }
 
+    // Flag bits as S4S names them: 0x93 is RightSide + BumpSpec and 0xA3 is LeftSide + BumpSpec at wall height 3.
+    [Theory]
+    [InlineData(0x93, true, false, false, true, 3)]
+    [InlineData(0xA4, false, true, false, true, 4)]
+    [InlineData(0xC5, false, false, true, true, 5)]
+    [InlineData(0x43, false, false, true, false, 3)]
+    public void Cwal_CornerFlagByte_DecodesSidesAndHeight(
+        byte flags, bool right, bool left, bool both, bool bumpSpec, int height)
+    {
+        var entry = new WallImgGroupEntry((CornerWallHeight)flags, TgiReference.Empty, TgiReference.Empty, TgiReference.Empty);
+
+        entry.IsRightSide.Should().Be(right);
+        entry.IsLeftSide.Should().Be(left);
+        entry.IsBothSides.Should().Be(both);
+        entry.HasBumpSpecularMaps.Should().Be(bumpSpec);
+        entry.WallHeight.Should().Be(height);
+    }
+
     [Fact]
     public void Cwal_Version9_IsRefused()
     {

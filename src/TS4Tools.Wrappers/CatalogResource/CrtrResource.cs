@@ -7,9 +7,11 @@ namespace TS4Tools.Wrappers.CatalogResource;
 /// Used for decorative trim on roofs.
 /// Resource Type: 0xB0311D0F
 /// Source: CRTRResource.cs lines 27-171 (version 0x05).
-/// Version 0x06 drops <see cref="Unk02"/> (only one byte precedes <see cref="TrimRef"/>); derived from S4S field names
-/// (B1/B2, where S4S reports B2 = 0 for version 0x06) plus byte analysis verified against the installed game (all 932
-/// version 0x06 resources walk to their exact end). Newer versions are refused.
+/// Version 0x06 stores a single flags byte before <see cref="TrimRef"/> in place of the two version 0x05 bytes;
+/// derived from S4S field names (B1/B2, where S4S reports B2 = 0 for version 0x06) plus byte analysis verified
+/// against the installed game (all 932 version 0x06 resources walk to their exact end). In the 50 instances that
+/// exist at both versions, the 0x06 byte has the 0x05 <see cref="Unk01"/> in bit 0 and <see cref="Unk02"/> in bit 1
+/// (1,1 gives 3 or 7; 0,1 gives 2; 1,0 gives 1), plus a new bit 2. Newer versions are refused.
 /// </summary>
 public sealed class CrtrResource : SimpleCatalogResource
 {
@@ -24,7 +26,7 @@ public sealed class CrtrResource : SimpleCatalogResource
     public new const uint DefaultVersion = 0x05;
 
     /// <summary>
-    /// First version without <see cref="Unk02"/>.
+    /// First version with a single flags byte instead of <see cref="Unk01"/> and <see cref="Unk02"/>.
     /// </summary>
     private const uint SingleByteVersion = 0x06;
 
@@ -37,13 +39,13 @@ public sealed class CrtrResource : SimpleCatalogResource
     #region Properties
 
     /// <summary>
-    /// Unknown field 1 (S4S <c>B1</c>).
+    /// Unknown field 1 (S4S <c>B1</c>). For version 0x06+ this is the single flags byte (see the class remarks).
     /// </summary>
     public byte Unk01 { get; set; }
 
     /// <summary>
-    /// Unknown field 2 (S4S <c>B2</c>). Only stored for versions before 0x06; version 0x06+ has no such byte and
-    /// this value is ignored on write.
+    /// Unknown field 2 (S4S <c>B2</c>). Only stored for versions before 0x06; version 0x06+ folds it into the
+    /// <see cref="Unk01"/> flags byte, and this value is ignored on write.
     /// </summary>
     public byte Unk02 { get; set; }
 

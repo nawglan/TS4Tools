@@ -313,8 +313,8 @@ public sealed class WallMatdEntryList
 /// The byte holds the wall height in its low bits and flags in its high bits; S4S names the flags RightSide,
 /// LeftSide, BothSides (0x40, value 64 in the S4S dump) and BumpSpec. Game data has 0xC3-0xC5, 0x93-0x95,
 /// 0xA3-0xA5 (3 references) and 0x43-0x45 (diffuse only), so bit 0x80 (BumpSpec) gates the bump/specular references.
-/// Verified against all 22,946 CWAL resources in the installed game. Which of 0x10/0x20 is RightSide or LeftSide is
-/// not verified.
+/// Verified against all 22,946 CWAL resources in the installed game. S4S reports 0x93 as RightSide + BumpSpec and
+/// 0xA3 as LeftSide + BumpSpec (wall height 3), so 0x10 is RightSide and 0x20 is LeftSide.
 /// </remarks>
 public readonly record struct WallImgGroupEntry(
     CornerWallHeight Height,
@@ -341,6 +341,27 @@ public readonly record struct WallImgGroupEntry(
     /// Whether the bump and specular references are stored (bit 0x80 of <see cref="Height"/>).
     /// </summary>
     public bool HasBumpSpecularMaps => ((byte)Height & BumpSpecularFlag) != 0;
+
+    /// <summary>Flag bit S4S names <c>RightSide</c>.</summary>
+    public const byte RightSideFlag = 0x10;
+
+    /// <summary>Flag bit S4S names <c>LeftSide</c>.</summary>
+    public const byte LeftSideFlag = 0x20;
+
+    /// <summary>Flag bit S4S names <c>BothSides</c>.</summary>
+    public const byte BothSidesFlag = 0x40;
+
+    /// <summary>Whether the S4S <c>RightSide</c> flag (0x10) is set.</summary>
+    public bool IsRightSide => ((byte)Height & RightSideFlag) != 0;
+
+    /// <summary>Whether the S4S <c>LeftSide</c> flag (0x20) is set.</summary>
+    public bool IsLeftSide => ((byte)Height & LeftSideFlag) != 0;
+
+    /// <summary>Whether the S4S <c>BothSides</c> flag (0x40) is set.</summary>
+    public bool IsBothSides => ((byte)Height & BothSidesFlag) != 0;
+
+    /// <summary>The wall height held in the low four bits of the flag byte (3, 4 or 5 in game data).</summary>
+    public int WallHeight => (byte)Height & 0x0F;
 
     /// <summary>
     /// Serialized size of this entry (49 bytes with bump/specular maps, 17 without).
