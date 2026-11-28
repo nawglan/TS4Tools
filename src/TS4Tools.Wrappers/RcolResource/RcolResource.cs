@@ -281,11 +281,14 @@ public sealed class RcolResource : TypedResource
         // Source: GenericRCOLResource.cs line 118
         // Deliberate difference from legacy: a chunk whose type was stored as 0 and inferred from its tag
         // (lines 90-94) is written with 0 again. Legacy writes the inferred type, which changes bytes
-        // 0x1C-0x1F of every standalone GEOM in the game.
+        // 0x1C-0x1F of every standalone GEOM in the game. This only holds while there is exactly one
+        // chunk, because the type is only re-inferred on load in that case (line 86); once chunks have
+        // been added the inferred type is written, as legacy does.
+        bool keepStoredZero = _chunks.Count == 1;
         var tgiBuffer = new byte[RcolTgiBlock.Size];
         foreach (var chunk in _chunks)
         {
-            var tgi = chunk.StoredTypeWasZero
+            var tgi = keepStoredZero && chunk.StoredTypeWasZero
                 ? new RcolTgiBlock(chunk.TgiBlock.Instance, 0, chunk.TgiBlock.ResourceGroup)
                 : chunk.TgiBlock;
             tgi.Write(tgiBuffer);

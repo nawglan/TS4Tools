@@ -317,6 +317,27 @@ public class RcolResourceTests
     }
 
     [Fact]
+    public void SingleChunk_StoredTypeZero_WritesTheInferredTypeOnceASecondChunkIsAdded()
+    {
+        // The type is only re-inferred on load while there is exactly one chunk (GenericRCOLResource.cs
+        // line 86), so a stored 0 may only be written back for a single-chunk resource.
+        var data = CreateMinimalRcol(chunkType: 0);
+        var key = new ResourceKey(RcolConstants.Modl, 0, 0x1234);
+        var resource = new RcolResource(key, data);
+
+        resource.AddChunk(new RcolTgiBlock(2, RcolConstants.Modl, 0), new TS4Tools.Wrappers.MeshChunks.ModlBlock(ValidModl()));
+
+        var written = resource.Data.ToArray();
+        BinaryPrimitives.ReadUInt32LittleEndian(written.AsSpan(0x1C)).Should().Be(RcolConstants.Modl);
+        var reparsed = new RcolResource(key, written);
+        reparsed.Chunks[0].TgiBlock.ResourceType.Should().Be(RcolConstants.Modl);
+
+        // Back to one chunk: the original bytes come back.
+        resource.RemoveChunkAt(1);
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
     public void SingleChunk_StoredTypeZero_ReplaceChunkWritesTheGivenType()
     {
         var data = CreateMinimalRcol(chunkType: 0);
