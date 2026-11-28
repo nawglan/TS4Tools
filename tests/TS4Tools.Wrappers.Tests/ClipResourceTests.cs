@@ -449,6 +449,38 @@ public class ClipResourceTests
         clip.Data.ToArray().Should().Equal(data);
     }
 
+    /// <summary>
+    /// Regression (real data): GP12's version-17 clips also store the 8-byte value after the events (found via their
+    /// CLHD headers); with the value tied to version 18 they failed to parse and were kept as raw bytes.
+    /// </summary>
+    [Theory]
+    [InlineData(16u, false)]
+    [InlineData(17u, true)]
+    [InlineData(18u, true)]
+    public void PostEventsValue_PresentFromVersion17(uint version, bool hasValue)
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(version); w.Write(0u); w.Write(1f);
+        w.Write(0f); w.Write(0f); w.Write(0f); w.Write(1f);
+        w.Write(0f); w.Write(0f); w.Write(0f);
+        w.Write(0u); w.Write(0u); w.Write(0u); w.Write(0u);
+        WriteString32(w, "clip");
+        WriteString32(w, "rig");
+        w.Write(0); w.Write(0); w.Write(0); // namespaces, IK, events
+        if (hasValue)
+            w.Write(0x394E0B9B2FA4FA60UL);
+        w.Write(8);
+        w.Write("_pilC3S_"u8.ToArray());
+        var data = ms.ToArray();
+
+        var clip = new ClipResource(new ResourceKey(ClipResource.TypeId, 0, 0), data);
+
+        clip.IsValid.Should().BeTrue();
+        clip.PostEventsValue.Should().Be(hasValue ? 0x394E0B9B2FA4FA60UL : 0UL);
+        clip.Data.ToArray().Should().Equal(data);
+    }
+
     // Data that did not parse is written back verbatim (Serialize returns the raw bytes), so an edit to such a
     // resource would be silently lost on save. Mutators must refuse instead.
 
