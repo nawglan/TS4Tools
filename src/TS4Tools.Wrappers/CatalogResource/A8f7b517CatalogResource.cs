@@ -32,6 +32,9 @@ public sealed class A8f7b517CatalogResource : ObjectCatalogResource
     /// </remarks>
     protected override bool UsesVersionedCatalogHeader => true;
 
+    /// <inheritdoc/>
+    protected override uint? HighestSupportedVersion => MaxSupportedVersion;
+
     #region Properties
 
     /// <summary>

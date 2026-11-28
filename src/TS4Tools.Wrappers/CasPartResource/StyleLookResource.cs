@@ -250,6 +250,11 @@ public sealed class StyleLookResource : TypedResource
         if (!IsValid && _rawData.Length > 0)
             return _rawData;
 
+        // Same gate as Parse: a version above the verified maximum would be written with the newest known layout
+        // and then refused on the next load.
+        if (Version > MaxSupportedVersion)
+            throw new InvalidOperationException($"StyleLook version 0x{Version:X} has no known layout and cannot be written.");
+
         // Calculate total size
         int totalSize = CalculateSerializedSize();
         byte[] buffer = new byte[totalSize];

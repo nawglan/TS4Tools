@@ -391,7 +391,7 @@ internal static class RealDataHarness
             sb.AppendLine(ci, $"- `0x{type:X8}`: {limitation.Reason}");
 
         sb.AppendLine();
-        sb.AppendLine("Versions refused as newer than any legacy layout (`UnsupportedResourceVersionException`; the");
+        sb.AppendLine("Versions refused as having no known layout (`UnsupportedResourceVersionException`; the");
         sb.AppendLine("wrapper cites the legacy code in each check):");
         sb.AppendLine();
         var unsupported = result.Types.Where(t => t.Unsupported > 0).ToList();

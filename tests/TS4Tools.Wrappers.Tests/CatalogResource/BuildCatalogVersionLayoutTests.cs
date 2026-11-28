@@ -396,7 +396,7 @@ public class BuildCatalogVersionLayoutTests
 
         cwns.CatalogWideTagList.Should().Equal(0x000000A0u);
         cwns.UsesWideTags.Should().BeTrue();
-        cwns.CatalogTags.Should().Equal(0x000000A0u);
+        cwns.GetCatalogTags().Should().Equal(0x000000A0u);
         cwns.CatalogPackFlags.Should().Be(1);
         cwns.CobjTgiReference1.Instance.Should().Be(0x8F89);
         cwns.CobjTgiReference3.Instance.Should().Be(0x8F8B);

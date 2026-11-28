@@ -124,12 +124,16 @@ public class ObjectCatalogResource : TypedResource
     public bool UsesWideTags => HasWideTags;
 
     /// <summary>
-    /// The tags that are serialized for the current version, whichever list holds them. Read-only view for
-    /// consumers that only display or inspect tags; edit <see cref="CatalogTagList"/> or
+    /// Returns a snapshot of the tags that are serialized for the current version, whichever list holds them.
+    /// For consumers that only display or inspect tags; edit <see cref="CatalogTagList"/> or
     /// <see cref="CatalogWideTagList"/> according to <see cref="UsesWideTags"/>.
     /// </summary>
-    public IReadOnlyList<uint> CatalogTags =>
-        HasWideTags ? CatalogWideTagList : CatalogTagList.ConvertAll(static tag => (uint)tag);
+    /// <remarks>
+    /// A method, not a property, so reflection-driven consumers (property grid, value dump) do not list the tags
+    /// a second time or offer an editable copy whose edits would be lost.
+    /// </remarks>
+    public IReadOnlyList<uint> GetCatalogTags() =>
+        HasWideTags ? CatalogWideTagList.AsReadOnly() : CatalogTagList.ConvertAll(static tag => (uint)tag).AsReadOnly();
 
     /// <summary>
     /// List of selling points.
@@ -268,6 +272,11 @@ public class ObjectCatalogResource : TypedResource
     /// <inheritdoc/>
     protected override ReadOnlyMemory<byte> Serialize()
     {
+        // Same gate as the derived Parse overrides: a version above the verified maximum would be written with the
+        // newest known layout and then refused on the next load.
+        if (HighestSupportedVersion is uint max && Version > max)
+            throw new InvalidOperationException($"{GetType().Name} version 0x{Version:X} has no known layout and cannot be written.");
+
         int size = CalculateSerializedSize();
         var buffer = new byte[size];
         int offset = 0;
@@ -390,6 +399,13 @@ public class ObjectCatalogResource : TypedResource
     /// catalog versions have not been verified keep the legacy ObjectCatalogResource behaviour.
     /// </summary>
     protected virtual bool UsesVersionedCatalogHeader => false;
+
+    /// <summary>
+    /// Highest resource version the derived type parses, or <c>null</c> when the type has no version gate (legacy
+    /// ObjectCatalogResource.cs reads every version with one layout). Checked on write so a version the type's
+    /// parser refuses is never written.
+    /// </summary>
+    protected virtual uint? HighestSupportedVersion => null;
 
     private bool HasPackFields => UsesVersionedCatalogHeader && CatalogVersion >= 10;
 

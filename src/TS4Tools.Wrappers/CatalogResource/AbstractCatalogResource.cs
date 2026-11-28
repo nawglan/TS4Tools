@@ -353,6 +353,13 @@ public abstract class AbstractCatalogResource : TypedResource
     /// </remarks>
     protected sealed override ReadOnlyMemory<byte> Serialize()
     {
+        // Same gates as Parse: a version the parser refuses would be written with the newest known layout and
+        // then refused on the next load.
+        if (Version > MaxSupportedVersion)
+            throw new InvalidOperationException($"{GetType().Name} version 0x{Version:X} has no known layout and cannot be written.");
+        if (AuralPropertiesVersion > MaxSupportedAuralPropertiesVersion)
+            throw new InvalidOperationException($"{GetType().Name} aural properties version {AuralPropertiesVersion} has no known layout and cannot be written.");
+
         int size = CalculateSerializedSize();
         var buffer = new byte[size];
         int offset = 0;

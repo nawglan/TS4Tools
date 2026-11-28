@@ -282,6 +282,11 @@ public sealed class MlodMesh
     /// </summary>
     internal void Write(BinaryWriter w, MemoryStream ms, uint version)
     {
+        // Parse only reads ExtraBounds for versions up to MaxSupportedVersion, so writing them for a newer version
+        // would produce a mesh the parser refuses.
+        if (ExtraBounds.Count > 0 && version > MlodBlock.MaxSupportedVersion)
+            throw new InvalidOperationException(
+                $"MLOD version 0x{version:X} is newer than the highest version verified to store ExtraBounds (0x{MlodBlock.MaxSupportedVersion:X})");
         if (ExtraBounds.Count > 0 && version < MlodBlock.ExtraBoundsMinVersion)
             throw new InvalidOperationException(
                 $"MLOD version 0x{version:X} cannot store ExtraBounds (needs 0x{MlodBlock.ExtraBoundsMinVersion:X} or newer)");

@@ -39,6 +39,9 @@ public sealed class RoofStyleResource : ObjectCatalogResource
     /// </remarks>
     protected override bool UsesVersionedCatalogHeader => true;
 
+    /// <inheritdoc/>
+    protected override uint? HighestSupportedVersion => MaxSupportedVersion;
+
     #region Properties
 
     /// <summary>

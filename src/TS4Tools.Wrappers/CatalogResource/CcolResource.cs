@@ -152,6 +152,10 @@ public sealed class CcolResource : AbstractCatalogResource
     /// </remarks>
     protected override void SerializeTypeSpecific(Span<byte> buffer, ref int offset)
     {
+        // Same gate as ParseTypeSpecific: an Unknown02 layout the parser refuses is not written.
+        if (Version >= 0x1A && Unknown02 > MaxSupportedUnknown02)
+            throw new InvalidOperationException($"{GetType().Name} Unknown02 layout {Unknown02} has no verified layout and cannot be written.");
+
         // Unknown02
         BinaryPrimitives.WriteUInt32LittleEndian(buffer[offset..], Unknown02);
         offset += 4;

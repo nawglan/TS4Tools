@@ -306,6 +306,18 @@ public class MlodBlockTests
     }
 
     [Fact]
+    public void Serialize_ExtraBoundsOnNewerThanVerifiedVersion_Throws()
+    {
+        // The parser reads ExtraBounds only up to MaxSupportedVersion, so a newer version must not write them.
+        var block = new MlodBlock(CreateMlod(0x206, 1, extraBoxes: 1));
+        block.Version = 0x207;
+
+        var action = () => block.Serialize();
+
+        action.Should().Throw<InvalidOperationException>().WithMessage("*ExtraBounds*");
+    }
+
+    [Fact]
     public void Serialize_ExtraBoundsOnOlderVersion_Throws()
     {
         var block = new MlodBlock(CreateMlod(0x205, 1));

@@ -293,6 +293,17 @@ public class StyleLookResourceTests
         act.Should().Throw<UnsupportedResourceVersionException>();
     }
 
+    [Fact]
+    public void VersionAboveMax_ShouldNotBeWritten()
+    {
+        var resource = new StyleLookResource(TestKey, CreateVersion0CData(0, 0));
+        resource.Version = 0x0D;
+
+        var act = () => resource.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*cannot be written*");
+    }
+
     private static byte[] CreateVersion0CData(byte unknown4, byte trailing)
     {
         using var ms = new MemoryStream();

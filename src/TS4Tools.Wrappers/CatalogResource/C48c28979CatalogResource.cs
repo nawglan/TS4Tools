@@ -169,6 +169,15 @@ public sealed class C48c28979CatalogResource : ObjectCatalogResource
     /// <remarks>Version 0x1A resources use catalog version 0x0B (pack fields + uint32 tags).</remarks>
     protected override bool UsesVersionedCatalogHeader => Version >= Version1A;
 
+    /// <inheritdoc/>
+    protected override uint? HighestSupportedVersion => MaxSupportedVersion;
+
+    // Version 0x1A+: Unknown5 is the aural properties version; 3 and anything above the verified maximum have no
+    // verified layout for this type (see ParseTypeSpecific).
+    private bool HasUnsupportedAuralVersion =>
+        Version >= Version1A
+        && (Unknown5 < 2 || Unknown5 == 3 || Unknown5 > AbstractCatalogResource.MaxSupportedAuralPropertiesVersion);
+
     #endregion
 
     /// <summary>
@@ -225,7 +234,7 @@ public sealed class C48c28979CatalogResource : ObjectCatalogResource
         AuralPropertiesU2 = 0;
         if (Version >= Version1A)
         {
-            if (Unknown5 < 2 || Unknown5 == 3 || Unknown5 > AbstractCatalogResource.MaxSupportedAuralPropertiesVersion)
+            if (HasUnsupportedAuralVersion)
                 throw new UnsupportedResourceVersionException(nameof(C48c28979CatalogResource) + " aural properties", Unknown5, AbstractCatalogResource.MaxSupportedAuralPropertiesVersion);
 
             if (HasAuralList)
@@ -284,6 +293,11 @@ public sealed class C48c28979CatalogResource : ObjectCatalogResource
     /// <inheritdoc/>
     protected override void SerializeTypeSpecific(Span<byte> buffer, ref int offset)
     {
+        // Same gate as ParseTypeSpecific: an aural properties version the parser refuses is not written.
+        if (HasUnsupportedAuralVersion)
+            throw new InvalidOperationException(
+                $"{nameof(C48c28979CatalogResource)} aural properties version {Unknown5} (Unknown5) has no verified layout and cannot be written.");
+
         // Source: 48C28979CatalogResource.cs lines 86-106
         BinaryPrimitives.WriteUInt32LittleEndian(buffer[offset..], Unknown1);
         offset += 4;

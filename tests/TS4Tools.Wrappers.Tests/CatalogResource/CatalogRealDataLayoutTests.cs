@@ -209,17 +209,84 @@ public class CatalogRealDataLayoutTests
     [Fact]
     public void AbstractCatalog_NewerVersions_ThrowUnsupported()
     {
+        // Unsupported versions cannot be serialized, so each unsupported value is stamped onto supported bytes at
+        // the offset where two supported variants first differ (the field's low byte).
+        static byte[] Stamp(byte[] bytes, byte[] variant, byte value)
+        {
+            int at = 0;
+            while (bytes[at] == variant[at]) at++;
+            byte[] stamped = [.. bytes];
+            stamped[at] = value;
+            return stamped;
+        }
+
         var key = new ResourceKey(0x319E4F1D, 0, 0);
-        var v1B = new CobjResource(key, default) { Version = 0x1B }.Data.ToArray();
-        var aural6 = new CobjResource(key, default) { Version = 0x1A, AuralPropertiesVersion = 6 }.Data.ToArray();
         var ok = new CobjResource(key, default) { Version = 0x1A, AuralPropertiesVersion = 5 }.Data.ToArray();
+        var v1B = Stamp(ok, new CobjResource(key, default) { Version = 0x19, AuralPropertiesVersion = 5 }.Data.ToArray(), 0x1B);
+        var aural6 = Stamp(ok, new CobjResource(key, default) { Version = 0x1A, AuralPropertiesVersion = 4 }.Data.ToArray(), 6);
         var ccolKey = new ResourceKey(CcolResource.TypeId, 0, 0);
-        var ccol8 = new CcolResource(ccolKey, default) { Version = 0x1A, AuralPropertiesVersion = 5, Unknown02 = 8 }.Data.ToArray();
+        var ccol7 = new CcolResource(ccolKey, default) { Version = 0x1A, AuralPropertiesVersion = 5, Unknown02 = 7 }.Data.ToArray();
+        var ccol8 = Stamp(ccol7, new CcolResource(ccolKey, default) { Version = 0x1A, AuralPropertiesVersion = 5, Unknown02 = 6 }.Data.ToArray(), 8);
 
         FluentActions.Invoking(() => new CobjResource(key, v1B)).Should().Throw<UnsupportedResourceVersionException>();
         FluentActions.Invoking(() => new CobjResource(key, aural6)).Should().Throw<UnsupportedResourceVersionException>();
         FluentActions.Invoking(() => new CcolResource(ccolKey, ccol8)).Should().Throw<UnsupportedResourceVersionException>();
         new CobjResource(key, ok).Data.ToArray().Should().Equal(ok);
+    }
+
+    /// <summary>A version (or sub-layout version) the parser refuses is not written either.</summary>
+    [Fact]
+    public void AbstractCatalog_NewerVersions_AreNotWritten()
+    {
+        var key = new ResourceKey(0x319E4F1D, 0, 0);
+        var ccolKey = new ResourceKey(CcolResource.TypeId, 0, 0);
+
+        FluentActions.Invoking(() => new CobjResource(key, default) { Version = 0x1B }.Data)
+            .Should().Throw<InvalidOperationException>().WithMessage("*cannot be written*");
+        FluentActions.Invoking(() => new CobjResource(key, default) { Version = 0x1A, AuralPropertiesVersion = 6 }.Data)
+            .Should().Throw<InvalidOperationException>().WithMessage("*cannot be written*");
+        FluentActions.Invoking(() => new CcolResource(ccolKey, default) { Version = 0x1A, AuralPropertiesVersion = 5, Unknown02 = 8 }.Data)
+            .Should().Throw<InvalidOperationException>().WithMessage("*cannot be written*");
+    }
+
+    /// <summary>Simple catalog types refuse to write a version above their maximum or an unverified gap version.</summary>
+    [Fact]
+    public void SimpleCatalog_UnsupportedVersions_AreNotWritten()
+    {
+        SimpleCatalogResource[] resources =
+        [
+            new CfenResource(new ResourceKey(0x0418FE2A, 0, 0), default) { Version = 0x0D },
+            new CfndResource(new ResourceKey(0x2FAE983E, 0, 0), default) { Version = 0x08 },
+            new CstrResource(new ResourceKey(0x9A20CD1C, 0, 0), default) { Version = 0x0C },
+            new CstrResource(new ResourceKey(0x9A20CD1C, 0, 0), default) { Version = 0x0E },
+            new CtptResource(new ResourceKey(0xEBCBB16C, 0, 0), default) { Version = 0x04 },
+        ];
+
+        foreach (var resource in resources)
+            FluentActions.Invoking(() => resource.Data).Should().Throw<InvalidOperationException>(
+                $"{resource.GetType().Name} version 0x{resource.Version:X} is refused on read").WithMessage("*cannot be written*");
+    }
+
+    /// <summary>Object catalog types refuse to write a version (or aural version) their parser refuses.</summary>
+    [Fact]
+    public void ObjectCatalog_UnsupportedVersions_AreNotWritten()
+    {
+        ObjectCatalogResource[] resources =
+        [
+            new A8f7b517CatalogResource(new ResourceKey(A8f7b517CatalogResource.TypeId, 0, 0), default) { Version = 0x02 },
+            new RoofStyleResource(new ResourceKey(RoofStyleResource.TypeId, 0, 0), default) { Version = 0x06 },
+            new C48c28979CatalogResource(new ResourceKey(C48c28979CatalogResource.TypeId, 0, 0), default) { Version = 0x1B },
+            new C48c28979CatalogResource(new ResourceKey(C48c28979CatalogResource.TypeId, 0, 0), default) { Version = 0x1A, Unknown5 = 3 },
+            new C48c28979CatalogResource(new ResourceKey(C48c28979CatalogResource.TypeId, 0, 0), default) { Version = 0x1A, Unknown5 = 6 },
+        ];
+
+        foreach (var resource in resources)
+            FluentActions.Invoking(() => resource.Data).Should().Throw<InvalidOperationException>(
+                $"{resource.GetType().Name} version 0x{resource.Version:X} is refused on read").WithMessage("*cannot be written*");
+
+        // A supported state still writes.
+        var clct = new C48c28979CatalogResource(new ResourceKey(C48c28979CatalogResource.TypeId, 0, 0), default) { Version = 0x1A, Unknown5 = 5 };
+        FluentActions.Invoking(() => clct.Data).Should().NotThrow();
     }
 
     /// <summary>
