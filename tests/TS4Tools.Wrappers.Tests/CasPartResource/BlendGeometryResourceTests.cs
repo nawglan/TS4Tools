@@ -1,0 +1,272 @@
+using FluentAssertions;
+using TS4Tools.Resources;
+using TS4Tools.Wrappers.CasPartResource;
+using Xunit;
+
+namespace TS4Tools.Wrappers.Tests.CasPartResource;
+
+/// <summary>
+/// Tests for <see cref="BlendGeometryResource"/>.
+///
+/// LEGACY ANALYSIS:
+/// - legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt line 40: 0x067CAA11 = BGEO (.blendgeom); no legacy wrapper
+/// - Outer header = ContexData (legacy_references/Sims4Tools/s4pi Wrappers/MiscellaneousResource/SimModifierResource.cs lines 89-143)
+/// - Body layout verified against all 2,388 BGEO resources in the installed game (see the class remarks).
+/// Fixtures are synthetic and built with the same shape as game data (ContexData v3, one self key, one object, BGEO v0x600).
+/// </summary>
+public class BlendGeometryResourceTests
+{
+    private static readonly ResourceKey TestKey = new(BlendGeometryResource.TypeId, 0, 0x00141DAE149A7E57);
+
+    private sealed record Lod(uint First, ushort[] Map, (ushort X, ushort Y, ushort Z)[] Vectors);
+
+    /// <summary>Builds a resource the way game files are laid out.</summary>
+    private static byte[] Build(
+        Lod[] lods,
+        uint contextVersion = 3,
+        uint version = 0x600,
+        uint objectCount = 1,
+        int positionAdjust = 0,
+        int lengthAdjust = 0,
+        uint? totalVertexOverride = null,
+        uint? totalVectorOverride = null,
+        uint magic = BlendGeometryResource.Magic)
+    {
+        var body = new MemoryStream();
+        var bw = new BinaryWriter(body);
+        bw.Write(magic);
+        bw.Write(version);
+        bw.Write(lods.Length);
+        bw.Write(totalVertexOverride ?? (uint)lods.Sum(l => l.Map.Length));
+        bw.Write(totalVectorOverride ?? (uint)lods.Sum(l => l.Vectors.Length));
+        foreach (var l in lods)
+        {
+            bw.Write(l.First);
+            bw.Write(l.Map.Length);
+            bw.Write(l.Vectors.Length);
+        }
+        foreach (var l in lods)
+            foreach (var m in l.Map) bw.Write(m);
+        foreach (var l in lods)
+            foreach (var v in l.Vectors) { bw.Write(v.X); bw.Write(v.Y); bw.Write(v.Z); }
+        bw.Flush();
+
+        var ms = new MemoryStream();
+        var w = new BinaryWriter(ms);
+        w.Write(contextVersion);
+        w.Write(1u); // public keys
+        w.Write(0u); // external
+        w.Write(0u); // delay load
+        w.Write(objectCount);
+        w.Write(TestKey.Instance);
+        w.Write(TestKey.ResourceType);
+        w.Write(TestKey.ResourceGroup);
+        for (uint i = 0; i < objectCount; i++)
+        {
+            w.Write((uint)(20 + 16 + 8 * objectCount + positionAdjust));
+            w.Write((uint)(body.Length + lengthAdjust));
+        }
+        w.Write(body.ToArray());
+        return ms.ToArray();
+    }
+
+    private static Lod[] SampleLods() =>
+    [
+        new(0, [0x0E49, 0x0019, 0xFFF9, 0x0000], [(0x8000, 0x8001, 0x7FFF), (0x8002, 0x8000, 0x8000), (0x8000, 0x8000, 0x8004)]),
+        new(2986, [0x042D, 0x0045], [(0x8010, 0x8000, 0x7FF0)]),
+        new(3616, [0x0387], []),
+        new(3976, [], [(0x8000, 0x8000, 0x8000)]),
+    ];
+
+    [Fact]
+    public void TypeId_IsCorrect()
+    {
+        BlendGeometryResource.TypeId.Should().Be(0x067CAA11);
+    }
+
+    [Fact]
+    public void Factory_IsDiscoveredForType()
+    {
+        var registry = new ResourceHandlerRegistry();
+        registry.DiscoverHandlers(typeof(BlendGeometryResourceFactory).Assembly);
+        registry.GetFactory(0x067CAA11).Should().BeOfType<BlendGeometryResourceFactory>();
+    }
+
+    [Fact]
+    public void Parse_ReadsAllSections()
+    {
+        var r = new BlendGeometryResource(TestKey, Build(SampleLods()));
+
+        r.ContextVersion.Should().Be(3);
+        r.PublicKeys.Should().Equal(TestKey);
+        r.ExternalKeys.Should().BeEmpty();
+        r.DelayLoadKeys.Should().BeEmpty();
+        r.Version.Should().Be(0x600);
+        r.Lods.Should().Equal(
+            new BlendGeometryLod(0, 4, 3), new BlendGeometryLod(2986, 2, 1),
+            new BlendGeometryLod(3616, 1, 0), new BlendGeometryLod(3976, 0, 1));
+        r.BlendMap.Should().HaveCount(7);
+        r.BlendMap[0].Value.Should().Be(0x0E49);
+        r.Vectors.Should().HaveCount(5);
+        r.Vectors[0].Should().Be(new BlendVector(0x8000, 0x8001, 0x7FFF));
+        r.GetLodBlendMap(1).Select(e => e.Value).Should().Equal(0x042D, 0x0045);
+        r.GetLodVectors(1).Should().Equal(new BlendVector(0x8010, 0x8000, 0x7FF0));
+        r.GetLodVectors(2).Should().BeEmpty();
+        r.GetLodVectors(3).Should().Equal(new BlendVector(0x8000, 0x8000, 0x8000));
+    }
+
+    [Fact]
+    public void RoundTrip_IsByteIdentical()
+    {
+        var data = Build(SampleLods());
+        var r = new BlendGeometryResource(TestKey, data);
+        r.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void BlendMapEntry_DecodesPackedFields()
+    {
+        var e = new BlendMapEntry(0x0E49);
+        e.HasPositionDelta.Should().BeTrue();
+        e.HasNormalDelta.Should().BeFalse();
+        e.IndexOffset.Should().Be(914);
+
+        var neg = new BlendMapEntry(0xFFFB);
+        neg.HasPositionDelta.Should().BeTrue();
+        neg.HasNormalDelta.Should().BeTrue();
+        neg.IndexOffset.Should().Be(-2);
+    }
+
+    [Fact]
+    public void CreateEmpty_SerializesToParsableResource()
+    {
+        var r = (BlendGeometryResource)new BlendGeometryResourceFactory().CreateEmpty(TestKey);
+        r.PublicKeys.Should().Equal(TestKey);
+        r.Lods.Should().BeEmpty();
+
+        var bytes = r.Data.ToArray();
+        bytes.Should().HaveCount(20 + 16 + 8 + 20);
+        var again = new BlendGeometryResource(TestKey, bytes);
+        again.Data.ToArray().Should().Equal(bytes);
+    }
+
+    [Fact]
+    public void Edit_AddVectorToLod_RoundTripsThroughParse()
+    {
+        var r = new BlendGeometryResource(TestKey, Build(SampleLods()));
+        r.Vectors.Insert(4, new BlendVector(1, 2, 3)); // after LOD 1's only vector (LOD 0 owns 0-2)
+        r.Lods[1] = r.Lods[1] with { VectorCount = 2 };
+
+        var again = new BlendGeometryResource(TestKey, r.Data);
+        again.Vectors.Should().HaveCount(6);
+        again.GetLodVectors(1).Should().Equal(new BlendVector(0x8010, 0x8000, 0x7FF0), new BlendVector(1, 2, 3));
+    }
+
+    [Fact]
+    public void Serialize_RejectsLodCountsThatDoNotMatchLists()
+    {
+        var r = new BlendGeometryResource(TestKey, Build(SampleLods()));
+        r.BlendMap.Add(new BlendMapEntry(0));
+
+        var act = () => r.Data;
+        act.Should().Throw<InvalidOperationException>();
+    }
+
+    [Fact]
+    public void GetLodBlendMap_RejectsBadIndex()
+    {
+        var r = new BlendGeometryResource(TestKey, Build(SampleLods()));
+        var act = () => r.GetLodBlendMap(4);
+        act.Should().Throw<ArgumentOutOfRangeException>();
+    }
+
+    [Theory]
+    [InlineData(2u, 0x600u)]
+    [InlineData(4u, 0x600u)]
+    [InlineData(3u, 0x300u)]
+    [InlineData(3u, 0x700u)]
+    public void Parse_RefusesUnverifiedVersions(uint contextVersion, uint version)
+    {
+        var data = Build(SampleLods(), contextVersion: contextVersion, version: version);
+        var act = () => new BlendGeometryResource(TestKey, data);
+        act.Should().Throw<UnsupportedResourceVersionException>();
+    }
+
+    [Fact]
+    public void Parse_RejectsTruncatedHeader()
+    {
+        var act = () => new BlendGeometryResource(TestKey, new byte[] { 3, 0, 0, 0, 1, 0 });
+        act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Fact]
+    public void Parse_RejectsHugeKeyCount()
+    {
+        var data = Build(SampleLods());
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(4), 0xFFFFFFFF);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(8), 0xFFFFFFFF);
+        var act = () => new BlendGeometryResource(TestKey, data);
+        act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(2u)]
+    public void Parse_RejectsUnexpectedObjectCount(uint objectCount)
+    {
+        var data = Build(SampleLods(), objectCount: objectCount);
+        var act = () => new BlendGeometryResource(TestKey, data);
+        act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Theory]
+    [InlineData(4, 0)]
+    [InlineData(-4, 0)]
+    [InlineData(0, -2)]
+    [InlineData(0, 100)]
+    [InlineData(0, int.MaxValue)]
+    public void Parse_RejectsObjectEntryNotCoveringBody(int positionAdjust, int lengthAdjust)
+    {
+        var data = Build(SampleLods(), positionAdjust: positionAdjust, lengthAdjust: lengthAdjust);
+        var act = () => new BlendGeometryResource(TestKey, data);
+        act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Fact]
+    public void Parse_RejectsBadMagic()
+    {
+        var data = Build(SampleLods(), magic: 0x4D4F4547); // "GEOM"
+        var act = () => new BlendGeometryResource(TestKey, data);
+        act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Theory]
+    [InlineData(8u, 5u)]           // header totals larger than the data
+    [InlineData(0xFFFFFFFFu, 5u)]  // overflow-sized vertex count
+    [InlineData(7u, 0xFFFFFFFFu)]  // overflow-sized vector count
+    public void Parse_RejectsTotalsThatDoNotMatchSize(uint vertices, uint vectors)
+    {
+        var data = Build(SampleLods(), totalVertexOverride: vertices, totalVectorOverride: vectors);
+        var act = () => new BlendGeometryResource(TestKey, data);
+        act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Fact]
+    public void Parse_RejectsLodCountsThatDoNotSumToTotals()
+    {
+        // Keep the body size but move bytes between the totals: 3 more vertices (6 bytes) == 1 fewer vector (6 bytes).
+        var data = Build(SampleLods(), totalVertexOverride: 10, totalVectorOverride: 4);
+        var act = () => new BlendGeometryResource(TestKey, data);
+        act.Should().Throw<ResourceFormatException>().WithMessage("*LOD counts*");
+    }
+
+    [Fact]
+    public void Parse_RejectsTruncatedBody()
+    {
+        // The object entry agrees with the truncated length, so the body size check is what rejects it.
+        var full = Build(SampleLods(), lengthAdjust: -1);
+        var data = full.AsSpan(0, full.Length - 1).ToArray();
+        var act = () => new BlendGeometryResource(TestKey, data);
+        act.Should().Throw<ResourceFormatException>().WithMessage("*describes*");
+    }
+}
