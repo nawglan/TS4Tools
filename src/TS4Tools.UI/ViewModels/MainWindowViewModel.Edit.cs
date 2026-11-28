@@ -129,8 +129,9 @@ public partial class MainWindowViewModel
     [RelayCommand]
     private async Task CopyPreviewAsync()
     {
-        if (PreviewModel is ImageViewerViewModel { Image: { } bitmap })
+        if (PreviewModel is ImageViewerViewModel { Image: not null } viewer && viewer.ShareImage() is { } bitmap)
         {
+            // The clipboard keeps the bitmap and serves it on paste, so the viewer must not release it.
             await PreviewClipboard.SetBitmapAsync(bitmap);
             StatusMessage = "Image copied to the clipboard";
             return;
@@ -151,7 +152,7 @@ public partial class MainWindowViewModel
     /// <summary>Saves an image preview as a PNG file.</summary>
     private async Task SavePreviewImageAsync()
     {
-        if (SelectedResource == null || PreviewModel is not ImageViewerViewModel { Image: { } bitmap }) return;
+        if (SelectedResource == null || PreviewModel is not ImageViewerViewModel { Image: { } bitmap } viewer) return;
 
         var baseName = string.IsNullOrEmpty(SelectedResource.InstanceName)
             ? $"S4_{SelectedResource.Key.ResourceType:X8}_{SelectedResource.Key.ResourceGroup:X8}_{SelectedResource.Key.Instance:X16}"
@@ -166,6 +167,13 @@ public partial class MainWindowViewModel
         });
 
         if (path == null) return;
+
+        // The viewer releases its bitmap when the preview changes, which can happen while the picker is open.
+        if (!ReferenceEquals(viewer.Image, bitmap))
+        {
+            StatusMessage = "The preview changed; nothing was saved";
+            return;
+        }
 
         await SaveBitmapAsPngAsync(bitmap, path);
     }

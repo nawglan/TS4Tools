@@ -14,15 +14,38 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// Source: legacy_references/Sims4Tools/s4pe/BuiltInValueControl.cs lines 343-425 (DeformerMapControl)
 /// Source: legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/DeformerMapResource.cs lines 289-486 (ToBitMap)
 /// </remarks>
-public partial class DeformerMapViewerViewModel : ViewModelBase
+public partial class DeformerMapViewerViewModel : ViewModelBase, IDisposable
 {
     private DeformerMapResource? _resource;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CurrentImage))]
     private Bitmap? _skinImage;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CurrentImage))]
     private Bitmap? _robeImage;
+
+    // A replaced bitmap is released at once: its pixels are native memory the garbage collector does not count
+    // (see ImageViewerViewModel.OnImageChanged). CurrentImage is notified with each change, so the view never
+    // keeps drawing a released bitmap.
+    partial void OnSkinImageChanged(Bitmap? oldValue, Bitmap? newValue)
+    {
+        if (!ReferenceEquals(oldValue, newValue)) oldValue?.Dispose();
+    }
+
+    partial void OnRobeImageChanged(Bitmap? oldValue, Bitmap? newValue)
+    {
+        if (!ReferenceEquals(oldValue, newValue)) oldValue?.Dispose();
+    }
+
+    /// <summary>Releases both bitmaps.</summary>
+    public void Dispose()
+    {
+        SkinImage = null;
+        RobeImage = null;
+        GC.SuppressFinalize(this);
+    }
 
     [ObservableProperty]
     private bool _showSkin = true;
