@@ -23,7 +23,7 @@ public class CrtrResourceTests
     {
         var crtr = new CrtrResource(TestKey, ReadOnlyMemory<byte>.Empty);
 
-        crtr.Version.Should().Be(SimpleCatalogResource.DefaultVersion);
+        crtr.Version.Should().Be(CrtrResource.DefaultVersion);
         crtr.CommonBlock.Should().NotBeNull();
         crtr.CommonBlock.Price.Should().Be(0);
         crtr.Unk01.Should().Be(0);
@@ -166,7 +166,7 @@ public class CrtrResourceTests
         var resource = factory.CreateEmpty(TestKey) as CrtrResource;
 
         resource.Should().NotBeNull();
-        resource!.Version.Should().Be(SimpleCatalogResource.DefaultVersion);
+        resource!.Version.Should().Be(CrtrResource.DefaultVersion);
         resource.TrimRef.Should().Be(TgiReference.Empty);
     }
 }

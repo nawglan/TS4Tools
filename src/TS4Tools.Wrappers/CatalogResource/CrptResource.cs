@@ -6,7 +6,9 @@ namespace TS4Tools.Wrappers.CatalogResource;
 /// Catalog Roof Pattern (CRPT) resource.
 /// Used for roof material patterns.
 /// Resource Type: 0xF1EDBD86
-/// Source: CRPTResource.cs lines 27-153
+/// Source: CRPTResource.cs lines 27-153 (version 0x05).
+/// Version 0x06 (appends <see cref="Seasons"/>) is derived from S4S field names plus byte analysis verified against
+/// the installed game (all 1,252 version 0x06 resources walk to their exact end). Newer versions are refused.
 /// </summary>
 public sealed class CrptResource : SimpleCatalogResource
 {
@@ -14,6 +16,22 @@ public sealed class CrptResource : SimpleCatalogResource
     /// Resource type ID for CRPT resources.
     /// </summary>
     public const uint TypeId = 0xF1EDBD86;
+
+    /// <summary>
+    /// Default version for CRPT resources (legacy CRPTResource.cs line 33).
+    /// </summary>
+    public new const uint DefaultVersion = 0x05;
+
+    /// <summary>
+    /// First version with the trailing <see cref="Seasons"/> byte.
+    /// </summary>
+    private const uint SeasonsVersion = 0x06;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Legacy knows only version 0x05 (CRPTResource.cs line 33). 0x06 is verified against the installed game.
+    /// </remarks>
+    protected override uint? MaxSupportedVersion => SeasonsVersion;
 
     #region Properties
 
@@ -41,6 +59,16 @@ public sealed class CrptResource : SimpleCatalogResource
     /// Color list (ARGB values).
     /// </summary>
     public ColorList Colors { get; set; } = new();
+
+    /// <summary>
+    /// Season byte appended after <see cref="Colors"/> (version 0x06+). Named after S4S <c>Seasons</c>; meaning
+    /// unknown (values 0, 1, 2 and 5 observed).
+    /// </summary>
+    /// <remarks>
+    /// Source: no legacy equivalent. Derived from S4S field names plus byte analysis verified against the installed
+    /// game (1,252 version 0x06 resources).
+    /// </remarks>
+    public byte Seasons { get; set; }
 
     #endregion
 
@@ -79,6 +107,16 @@ public sealed class CrptResource : SimpleCatalogResource
         // Colors (byte count + uint values)
         Colors = ColorList.Parse(data[offset..], out int colorBytes);
         offset += colorBytes;
+
+        // Seasons (byte, version 0x06+). No legacy equivalent; derived from S4S field names plus byte analysis
+        // verified against the installed game (1,252 version 0x06 resources).
+        Seasons = 0;
+        if (Version >= SeasonsVersion)
+        {
+            if (offset >= data.Length)
+                throw new ResourceFormatException($"CRPT version 0x{Version:X} Seasons byte missing");
+            Seasons = data[offset++];
+        }
     }
 
     /// <inheritdoc/>
@@ -105,6 +143,10 @@ public sealed class CrptResource : SimpleCatalogResource
 
         // Colors
         offset += Colors.WriteTo(buffer[offset..]);
+
+        // Seasons (version 0x06+)
+        if (Version >= SeasonsVersion)
+            buffer[offset++] = Seasons;
     }
 
     /// <inheritdoc/>
@@ -121,16 +163,22 @@ public sealed class CrptResource : SimpleCatalogResource
         // Colors (byte count + values)
         size += Colors.GetSerializedSize();
 
+        // Seasons (version 0x06+)
+        if (Version >= SeasonsVersion)
+            size += 1;
+
         return size;
     }
 
     /// <inheritdoc/>
     protected override void InitializeTypeSpecificDefaults()
     {
+        Version = DefaultVersion;
         Unk01 = 0;
         MatdRef = TgiReference.Empty;
         FloorRef = TgiReference.Empty;
         SwatchGrouping = 0;
         Colors = new ColorList();
+        Seasons = 0;
     }
 }

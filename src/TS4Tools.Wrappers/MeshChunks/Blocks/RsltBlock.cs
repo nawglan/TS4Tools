@@ -76,28 +76,30 @@ public sealed class RsltBlock : RcolBlock
     /// </summary>
     protected override void Parse(ReadOnlySpan<byte> data)
     {
-        // Legacy has no version gate and no end-of-data check (RSLT.cs lines 76-121). Versions up to 9 match its
-        // layout on real game data; version 0x0A files with slots carry data the legacy layout does not describe
-        // (legacy either reads past the end or silently drops the tail), so those are refused as unsupported
-        // rather than misparsed or truncated on save.
-        int end;
-        try
-        {
-            end = ParseBody(data);
-        }
-        // A count guard (CountGuard) reports the same overrun as a ResourceFormatException before reading past the end.
-        catch (Exception ex) when (ex is ArgumentOutOfRangeException or IndexOutOfRangeException or ResourceFormatException
-                                   && Version > MaxLegacyCompatibleVersion)
-        {
-            throw new UnsupportedResourceVersionException("RSLT", Version, MaxLegacyCompatibleVersion);
-        }
+        // Legacy has no version gate and no end-of-data check (RSLT.cs lines 76-121). Versions 8 and older match its
+        // layout; versions 9 and 0x0A add per-container byte arrays (see ParseSlottedPartList). Newer versions have
+        // not been verified and are refused rather than misparsed or truncated on save.
+        int end = ParseBody(data);
 
-        if (end != data.Length && Version > MaxLegacyCompatibleVersion)
-            throw new UnsupportedResourceVersionException("RSLT", Version, MaxLegacyCompatibleVersion);
+        // The version 9 and 0x0A layouts are derived (no legacy code), so a chunk that does not end exactly where
+        // the layout says is refused: unread bytes would be dropped on save. Legacy-layout versions keep legacy's
+        // behaviour (no end-of-data check).
+        if (Version > MaxLegacyCompatibleVersion && end != data.Length)
+            throw new ResourceFormatException(
+                $"RSLT version 0x{Version:X} layout ends at offset {end} but the chunk is {data.Length} bytes; refusing to drop the unread data.");
     }
 
-    /// <summary>Newest RSLT version whose layout matches legacy RSLT.cs (validated on real game data).</summary>
-    internal const uint MaxLegacyCompatibleVersion = 9;
+    /// <summary>Newest RSLT version whose layout matches legacy RSLT.cs unchanged (validated on real game data).</summary>
+    internal const uint MaxLegacyCompatibleVersion = 8;
+
+    /// <summary>First version with the per-container <see cref="RsltSlottedPart.UnknownFlag2"/> array.</summary>
+    internal const uint UnknownFlag2Version = 9;
+
+    /// <summary>First version with the per-container <see cref="RsltSlottedPart.UnknownFlag"/> array.</summary>
+    internal const uint UnknownFlagVersion = 0x0A;
+
+    /// <summary>Newest RSLT version this wrapper reads and writes (verified on every RSLT in the installed game).</summary>
+    internal const uint MaxSupportedVersion = 0x0A;
 
     private int ParseBody(ReadOnlySpan<byte> data)
     {
@@ -112,6 +114,8 @@ public sealed class RsltBlock : RcolBlock
         // Read header
         Version = BinaryPrimitives.ReadUInt32LittleEndian(data[pos..]);
         pos += 4;
+        if (Version > MaxSupportedVersion)
+            throw new UnsupportedResourceVersionException("RSLT", Version, MaxSupportedVersion);
 
         int nRouteSlots = BinaryPrimitives.ReadInt32LittleEndian(data[pos..]);
         pos += 4;
@@ -144,7 +148,7 @@ public sealed class RsltBlock : RcolBlock
 
         // Parse containers (slotted parts)
         // Source: RSLT.cs lines 98-102
-        ParseSlottedPartList(data, ref pos, nContainers, Containers);
+        ParseSlottedPartList(data, ref pos, nContainers, Version, Containers);
         if (nContainers > 0)
             ParseSlotOffsets(data, ref pos, ContainerOffsets);
 
@@ -221,8 +225,14 @@ public sealed class RsltBlock : RcolBlock
     /// <summary>
     /// Parses a list of SlottedParts (containers).
     /// Source: RSLT.cs SlottedPartList.Parse lines 647-678
+    /// Version 9 adds one byte array (UnknownFlag2) and version 0x0A a second one (UnknownFlag, written before
+    /// UnknownFlag2), both between the direction-locked flags and the legacy hashes. There is no legacy code for
+    /// these versions: the layout is derived from the Sims 4 Studio field names (UnknownFlag, UnknownFlag2) plus
+    /// byte analysis, verified by walking every RSLT chunk in the installed game to its exact end (version 9: 248
+    /// resources, 182 with containers; version 0x0A: 15,349 resources, 8,390 with containers).
     /// </summary>
-    private static void ParseSlottedPartList(ReadOnlySpan<byte> data, ref int pos, int count, List<RsltSlottedPart> list)
+    private static void ParseSlottedPartList(ReadOnlySpan<byte> data, ref int pos, int count, uint version,
+        List<RsltSlottedPart> list)
     {
         if (count == 0) return;
         // Counts come from the data: every part needs at least its slot and bone names (8 bytes), so a count
@@ -267,6 +277,24 @@ public sealed class RsltBlock : RcolBlock
             slotDirectionLocked[i] = data[pos++] != 0;
         }
 
+        // Version 0x0A: UnknownFlag array (meaning unknown; name from Sims 4 Studio). Values kept exactly.
+        var unknownFlags = new byte[count];
+        if (version >= UnknownFlagVersion)
+        {
+            CountGuard.Check(count, data.Length - pos, 1, "RSLT slotted part flag");
+            for (int i = 0; i < count; i++)
+                unknownFlags[i] = data[pos++];
+        }
+
+        // Version 9+: UnknownFlag2 array (meaning unknown; name from Sims 4 Studio). Values kept exactly.
+        var unknownFlags2 = new byte[count];
+        if (version >= UnknownFlag2Version)
+        {
+            CountGuard.Check(count, data.Length - pos, 1, "RSLT slotted part flag");
+            for (int i = 0; i < count; i++)
+                unknownFlags2[i] = data[pos++];
+        }
+
         // Read slot legacy hashes
         var slotLegacyHashes = new uint[count];
         for (int i = 0; i < count; i++)
@@ -292,7 +320,8 @@ public sealed class RsltBlock : RcolBlock
 
             list.Add(new RsltSlottedPart(slotNames[i], boneNames[i], matrixX, matrixY, matrixZ,
                 new MeshVector3(coordX, coordY, coordZ),
-                slotSizes[i], slotTypeSets[i], slotDirectionLocked[i], slotLegacyHashes[i]));
+                slotSizes[i], slotTypeSets[i], slotDirectionLocked[i], slotLegacyHashes[i],
+                unknownFlags[i], unknownFlags2[i]));
         }
     }
 
@@ -409,7 +438,7 @@ public sealed class RsltBlock : RcolBlock
             SerializeSlotOffsets(writer, RouteOffsets);
 
         // Write containers
-        SerializeSlottedPartList(writer, Containers);
+        SerializeSlottedPartList(writer, Version, Containers);
         if (Containers.Count > 0)
             SerializeSlotOffsets(writer, ContainerOffsets);
 
@@ -459,9 +488,9 @@ public sealed class RsltBlock : RcolBlock
 
     /// <summary>
     /// Serializes a list of SlottedParts.
-    /// Source: RSLT.cs SlottedPartList.UnParse lines 680-701
+    /// Source: RSLT.cs SlottedPartList.UnParse lines 680-701; version 9 / 0x0A byte arrays as in ParseSlottedPartList.
     /// </summary>
-    private static void SerializeSlottedPartList(BinaryWriter writer, List<RsltSlottedPart> list)
+    private static void SerializeSlottedPartList(BinaryWriter writer, uint version, List<RsltSlottedPart> list)
     {
         // Write all slot names
         foreach (var part in list)
@@ -482,6 +511,20 @@ public sealed class RsltBlock : RcolBlock
         // Write slot direction locked flags
         foreach (var part in list)
             writer.Write(part.SlotDirectionLocked);
+
+        // Version 0x0A: UnknownFlag array
+        if (version >= UnknownFlagVersion)
+        {
+            foreach (var part in list)
+                writer.Write(part.UnknownFlag);
+        }
+
+        // Version 9+: UnknownFlag2 array
+        if (version >= UnknownFlag2Version)
+        {
+            foreach (var part in list)
+                writer.Write(part.UnknownFlag2);
+        }
 
         // Write slot legacy hashes
         foreach (var part in list)
@@ -652,6 +695,16 @@ public sealed class RsltSlottedPart : RsltPart
     public bool SlotDirectionLocked { get; }
     /// <summary>Legacy slot hash for compatibility.</summary>
     public uint SlotLegacyHash { get; }
+    /// <summary>
+    /// Per-container byte present from version 0x0A (name from Sims 4 Studio; meaning unknown). Not written for
+    /// older versions.
+    /// </summary>
+    public byte UnknownFlag { get; }
+    /// <summary>
+    /// Per-container byte present from version 9 (name from Sims 4 Studio; meaning unknown). Not written for
+    /// older versions.
+    /// </summary>
+    public byte UnknownFlag2 { get; }
 
     /// <summary>
     /// Creates a new slotted part.
@@ -659,9 +712,12 @@ public sealed class RsltSlottedPart : RsltPart
     public RsltSlottedPart(uint slotNameHash, uint boneNameHash,
         RsltMatrixRow matrixX, RsltMatrixRow matrixY, RsltMatrixRow matrixZ,
         MeshVector3 coordinates,
-        byte slotSize, ulong slotTypeSet, bool slotDirectionLocked, uint slotLegacyHash)
+        byte slotSize, ulong slotTypeSet, bool slotDirectionLocked, uint slotLegacyHash,
+        byte unknownFlag = 0, byte unknownFlag2 = 0)
         : base(slotNameHash, boneNameHash, matrixX, matrixY, matrixZ, coordinates)
     {
+        UnknownFlag = unknownFlag;
+        UnknownFlag2 = unknownFlag2;
         SlotSize = slotSize;
         SlotTypeSet = slotTypeSet;
         SlotDirectionLocked = slotDirectionLocked;

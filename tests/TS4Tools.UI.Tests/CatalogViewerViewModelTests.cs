@@ -14,6 +14,22 @@ public class CatalogViewerViewModelTests
     private static readonly ResourceKey CobjKey = new(0x319E4F1D, 0, 0);
 
     [Fact]
+    public void LoadResource_ObjectCatalogWithWideTags_ShowsTags()
+    {
+        // Catalog version 11+ stores 32-bit tags in CatalogWideTagList; the Tags panel must show them.
+        var resource = new A8f7b517CatalogResource(new ResourceKey(A8f7b517CatalogResource.TypeId, 0, 0), ReadOnlyMemory<byte>.Empty)
+        {
+            CatalogVersion = 11,
+        };
+        resource.CatalogWideTagList.Add(0x0001018D);
+        var vm = new CatalogViewerViewModel();
+
+        vm.LoadResource(resource);
+
+        vm.Tags.Should().ContainSingle().Which.TagValue.Should().Be(0x0001018Du);
+    }
+
+    [Fact]
     public void Constructor_InitializesEmptyState()
     {
         // Act

@@ -6,7 +6,10 @@ namespace TS4Tools.Wrappers.CatalogResource;
 /// Catalog Spindle (CSPN) resource.
 /// Used for spindle/spandrel definitions (ceiling rails).
 /// Resource Type: 0x3F0C529A
-/// Source: CSPNResource.cs lines 28-187
+/// Source: CSPNResource.cs lines 28-187 (version 0x07).
+/// Version 0x08 (adds <see cref="Seasons1"/> and <see cref="Seasons2"/> after the fourth MODL entry list) is derived
+/// from S4S field names plus byte analysis verified against the installed game (all 1,442 version 0x08 resources walk
+/// to their exact end). Newer versions are refused.
 /// </summary>
 public sealed class CspnResource : SimpleCatalogResource
 {
@@ -19,6 +22,17 @@ public sealed class CspnResource : SimpleCatalogResource
     /// Default version for CSPN resources.
     /// </summary>
     public new const uint DefaultVersion = 0x07;
+
+    /// <summary>
+    /// First version with <see cref="Seasons1"/> and <see cref="Seasons2"/>.
+    /// </summary>
+    private const uint SeasonsVersion = 0x08;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Legacy knows only version 0x07 (CSPNResource.cs line 35). 0x08 is verified against the installed game.
+    /// </remarks>
+    protected override uint? MaxSupportedVersion => SeasonsVersion;
 
     #region Properties
 
@@ -41,6 +55,26 @@ public sealed class CspnResource : SimpleCatalogResource
     /// MODL entry list 4.
     /// </summary>
     public SpnFenModlEntryList ModlEntryList04 { get; set; } = new();
+
+    /// <summary>
+    /// Season data, 64-bit (version 0x08+), written right after <see cref="ModlEntryList04"/>.
+    /// Named after S4S <c>Seasons1</c>; meaning unknown (every game resource holds 0x3E19999A00000000).
+    /// </summary>
+    /// <remarks>
+    /// Source: no legacy equivalent. Derived from S4S field names plus byte analysis verified against the installed
+    /// game (1,442 version 0x08 resources).
+    /// </remarks>
+    public ulong Seasons1 { get; set; }
+
+    /// <summary>
+    /// Season byte (version 0x08+), written after <see cref="Seasons1"/>.
+    /// Named after S4S <c>Seasons2</c>; meaning unknown (every game resource holds 1).
+    /// </summary>
+    /// <remarks>
+    /// Source: no legacy equivalent. Derived from S4S field names plus byte analysis verified against the installed
+    /// game (1,442 version 0x08 resources).
+    /// </remarks>
+    public byte Seasons2 { get; set; }
 
     /// <summary>
     /// The 7 TGI references.
@@ -96,6 +130,19 @@ public sealed class CspnResource : SimpleCatalogResource
         ModlEntryList04 = SpnFenModlEntryList.Parse(data[offset..], out int bytes4);
         offset += bytes4;
 
+        // Version 0x08+: Seasons1 (ulong) + Seasons2 (byte). No legacy equivalent; derived from S4S field names plus
+        // byte analysis verified against the installed game (1,442 version 0x08 resources).
+        Seasons1 = 0;
+        Seasons2 = 0;
+        if (Version >= SeasonsVersion)
+        {
+            if (data.Length - offset < 9)
+                throw new ResourceFormatException($"CSPN version 0x{Version:X} season fields truncated");
+            Seasons1 = BinaryPrimitives.ReadUInt64LittleEndian(data[offset..]);
+            offset += 8;
+            Seasons2 = data[offset++];
+        }
+
         // ReferenceList (7 TGIs)
         ReferenceList = Gp7References.Parse(data[offset..]);
         offset += Gp7References.SerializedSize;
@@ -131,6 +178,14 @@ public sealed class CspnResource : SimpleCatalogResource
         // ModlEntryList04
         offset += ModlEntryList04.WriteTo(buffer[offset..]);
 
+        // Seasons (version 0x08+)
+        if (Version >= SeasonsVersion)
+        {
+            BinaryPrimitives.WriteUInt64LittleEndian(buffer[offset..], Seasons1);
+            offset += 8;
+            buffer[offset++] = Seasons2;
+        }
+
         // ReferenceList
         ReferenceList.WriteTo(buffer[offset..]);
         offset += Gp7References.SerializedSize;
@@ -158,6 +213,10 @@ public sealed class CspnResource : SimpleCatalogResource
         size += ModlEntryList03.GetSerializedSize();
         size += ModlEntryList04.GetSerializedSize();
 
+        // Seasons1 (8) + Seasons2 (1), version 0x08+
+        if (Version >= SeasonsVersion)
+            size += 9;
+
         // ReferenceList (7 * 16 = 112)
         size += Gp7References.SerializedSize;
 
@@ -177,6 +236,8 @@ public sealed class CspnResource : SimpleCatalogResource
         ModlEntryList02 = new SpnFenModlEntryList();
         ModlEntryList03 = new SpnFenModlEntryList();
         ModlEntryList04 = new SpnFenModlEntryList();
+        Seasons1 = 0;
+        Seasons2 = 0;
         ReferenceList = new Gp7References();
         MaterialVariant = 0;
         SwatchGrouping = 0;

@@ -36,7 +36,7 @@ internal static class ScanOutput
                     $"{KeyFormat.Hex32(t.ResourceType),-10} {Tag(t.ResourceType),-5} {wrapper,-28} {t.Total,9} {t.Counts[0],9} {t.Counts[1],9} {t.Counts[2],8} {t.Counts[3],8} {t.Counts[4],8} {t.Counts[5],8}"));
                 foreach (var ((resource, version, max), count) in t.Versions.OrderBy(v => v.Key.Version))
                     o.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                        $"{"",17}{resource} version 0x{version:X} (max 0x{max:X}): {count}"));
+                        $"{"",17}{resource} version 0x{version:X} ({(version > max ? "" : "no verified layout; ")}max 0x{max:X}): {count}"));
             }
         }
         int okTypes = report.Types.Values.Count(t => t.Problems == 0);
@@ -199,7 +199,7 @@ internal static class ScanOutput
             foreach (var t in versioned)
                 foreach (var ((resource, version, max), count) in t.Versions.OrderBy(v => v.Key.Version))
                     sb.AppendLine(CultureInfo.InvariantCulture,
-                        $"| `{KeyFormat.Hex32(t.ResourceType)}` | {Md(Tag(t.ResourceType))} | {Md(resource)} | 0x{version:X} ({version}) | 0x{max:X} ({max}) | {N(count)} |");
+                        $"| `{KeyFormat.Hex32(t.ResourceType)}` | {Md(Tag(t.ResourceType))} | {Md(resource)} | 0x{version:X} ({version}){(version > max ? "" : ", no verified layout")} | 0x{max:X} ({max}) | {N(count)} |");
             sb.AppendLine();
         }
 

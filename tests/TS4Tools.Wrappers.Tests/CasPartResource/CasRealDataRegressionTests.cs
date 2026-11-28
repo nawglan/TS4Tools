@@ -156,14 +156,17 @@ public class CasRealDataRegressionTests
 
     /// <summary>
     /// Versions newer than any legacy layout are refused instead of being misparsed and rewritten
-    /// corrupted (versions taken from current game data).
+    /// corrupted (versions taken from current game data; for CASP, which supports the verified game
+    /// versions up to 0x34, an unobserved gap version and the next version are used; likewise SkinTone
+    /// supports 0x0A and 0x0C but refuses the unobserved 0x0B, and StyleLook supports up to 0x0C).
     /// </summary>
     [Theory]
-    [InlineData(0x034AEECBu, 0x33u)]
-    [InlineData(0x034AEECBu, 0x28u)]
-    [InlineData(0x0354796Au, 0x0Cu)]
-    [InlineData(0x025ED6F4u, 0x26u)]
-    [InlineData(0x71BDB8A2u, 0x0Cu)]
+    [InlineData(0x034AEECBu, 0x35u)]
+    [InlineData(0x034AEECBu, 0x26u)]
+    [InlineData(0x0354796Au, 0x0Bu)]
+    [InlineData(0x0354796Au, 0x0Du)]
+    [InlineData(0x025ED6F4u, 0x27u)]
+    [InlineData(0x71BDB8A2u, 0x0Du)]
     public void NewerThanLegacyVersion_Throws(uint type, uint version)
     {
         byte[] data = new byte[256];

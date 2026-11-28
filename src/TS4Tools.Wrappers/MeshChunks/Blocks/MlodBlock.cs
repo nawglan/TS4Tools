@@ -1,4 +1,6 @@
 // Source: legacy_references/Sims4Tools/s4pi Wrappers/MeshChunks/MLOD.cs lines 32-708
+// Version 0x206 (no legacy layout): mesh ExtraBounds derived from S4S field names plus byte analysis, verified
+// against the installed game (all 1,962 MODL/MLOD resources with an MLOD 0x206 chunk walk every mesh to its exact end).
 
 namespace TS4Tools.Wrappers.MeshChunks;
 
@@ -10,7 +12,8 @@ namespace TS4Tools.Wrappers.MeshChunks;
 /// <remarks>
 /// Layout: tag, version, int32 mesh count, then per mesh a uint32 byte size followed by the mesh body.
 /// Mesh fields <c>ParentName</c>/<c>MirrorPlane</c> exist for version &gt; 0x201 and <c>Unknown1</c>
-/// for version &gt; 0x203 (MLOD.cs lines 349-357, 387-395).
+/// for version &gt; 0x203 (MLOD.cs lines 349-357, 387-395). Version 0x206 (newer than legacy) appends
+/// <see cref="MlodMesh.ExtraBounds"/> to every mesh.
 /// </remarks>
 public sealed class MlodBlock : RcolBlock
 {
@@ -25,6 +28,12 @@ public sealed class MlodBlock : RcolBlock
 
     /// <summary>First version that stores Unknown1.</summary>
     public const uint Unknown1MinVersion = 0x00000204;
+
+    /// <summary>First version whose meshes end with <see cref="MlodMesh.ExtraBounds"/> (not in legacy).</summary>
+    public const uint ExtraBoundsMinVersion = 0x00000206;
+
+    /// <summary>Newest version whose layout is known and verified against real game data.</summary>
+    public const uint MaxSupportedVersion = 0x00000206;
 
     /// <inheritdoc/>
     public override string Tag => "MLOD";
@@ -174,18 +183,26 @@ public sealed class MlodMesh
     /// <summary>Mirror plane (block version &gt; 0x201).</summary>
     public MeshVector4 MirrorPlane { get; set; }
 
-    /// <summary>Unknown value (block version &gt; 0x203).</summary>
+    /// <summary>Unknown value (block version &gt; 0x203). S4S calls this field <c>SortOrderHint</c>.</summary>
     public uint Unknown1 { get; set; }
+
+    /// <summary>
+    /// Extra bounding boxes after <see cref="Unknown1"/> (block version 0x206+, not in legacy; name from S4S).
+    /// </summary>
+    /// <remarks>
+    /// The format stores no count: the boxes fill the rest of the mesh, whose byte size is written before it.
+    /// In the installed game a mesh with two or more <see cref="JointReferences"/> has one box per joint
+    /// (one shadow-only mesh with two joints has none), and a mesh with zero or one joint has none. The count is
+    /// therefore taken from the mesh size, not computed from the joints.
+    /// </remarks>
+    public List<BoundingBox> ExtraBounds { get; } = [];
 
     /// <summary>Whether this mesh casts shadows. Source: MLOD.cs line 519.</summary>
     public bool IsShadowCaster => (Flags & MeshOption.ShadowCaster) != 0;
 
     /// <summary>
-    /// Parses a mesh. Source: MLOD.cs lines 324-362
+    /// Parses a mesh. Source: MLOD.cs lines 324-362 (version 0x206 extra bounds: see <see cref="ExtraBounds"/>).
     /// </summary>
-    /// <summary>Newest MLOD version whose meshes match the newest legacy layout (validated on real game data).</summary>
-    internal const uint MaxLegacyCompatibleVersion = 0x00000205;
-
     internal static MlodMesh Parse(ref RcolSpanReader r, uint version)
     {
         uint expectedSize = r.ReadUInt32();
@@ -233,14 +250,27 @@ public sealed class MlodMesh
         if (version > 0x00000203)
             m.Unknown1 = r.ReadUInt32();
 
+        // Version 0x206 (not in legacy): uncounted bounding boxes up to the mesh end given by its size field.
+        long consumed = r.Position - start;
+        if (version >= MlodBlock.ExtraBoundsMinVersion && version <= MlodBlock.MaxSupportedVersion
+            && expectedSize > consumed)
+        {
+            long extra = expectedSize - consumed;
+            if (extra % BoundingBox.Size != 0 || extra > r.Remaining)
+                throw new InvalidDataException(
+                    $"MLOD mesh size mismatch: {extra} bytes after Unknown1 are not a whole number of bounding boxes");
+            for (long i = extra / BoundingBox.Size; i > 0; i--)
+                m.ExtraBounds.Add(r.ReadBoundingBox());
+        }
+
         // Source: MLOD.cs lines 357-360 - legacy throws when the mesh does not end where its size says.
-        // Its newest layout branch is "> 0x203" (lines 353-356); real files up to 0x205 fit it, while 0x206
-        // meshes carry extra data no legacy layout describes, so they are refused as unsupported.
+        // Its newest layout branch is "> 0x203" (lines 353-356); real files up to 0x205 fit it and 0x206 adds
+        // ExtraBounds. Meshes of still newer versions that do not fit are refused as unsupported.
         long actualSize = r.Position - start;
         if (actualSize != expectedSize)
         {
-            if (version > MaxLegacyCompatibleVersion)
-                throw new UnsupportedResourceVersionException("MLOD", version, MaxLegacyCompatibleVersion);
+            if (version > MlodBlock.MaxSupportedVersion)
+                throw new UnsupportedResourceVersionException("MLOD", version, MlodBlock.MaxSupportedVersion);
             throw new InvalidDataException($"MLOD mesh size mismatch: expected {expectedSize}, actual {actualSize}");
         }
 
@@ -252,6 +282,15 @@ public sealed class MlodMesh
     /// </summary>
     internal void Write(BinaryWriter w, MemoryStream ms, uint version)
     {
+        // Parse only reads ExtraBounds for versions up to MaxSupportedVersion, so writing them for a newer version
+        // would produce a mesh the parser refuses.
+        if (ExtraBounds.Count > 0 && version > MlodBlock.MaxSupportedVersion)
+            throw new InvalidOperationException(
+                $"MLOD version 0x{version:X} is newer than the highest version verified to store ExtraBounds (0x{MlodBlock.MaxSupportedVersion:X})");
+        if (ExtraBounds.Count > 0 && version < MlodBlock.ExtraBoundsMinVersion)
+            throw new InvalidOperationException(
+                $"MLOD version 0x{version:X} cannot store ExtraBounds (needs 0x{MlodBlock.ExtraBoundsMinVersion:X} or newer)");
+
         long sizeOffset = ms.Position;
         w.Write(0u);
         long start = ms.Position;
@@ -292,6 +331,13 @@ public sealed class MlodMesh
 
         if (version > 0x00000203)
             w.Write(Unknown1);
+
+        // Version 0x206 (not in legacy): see ExtraBounds.
+        if (version >= MlodBlock.ExtraBoundsMinVersion)
+        {
+            foreach (var box in ExtraBounds)
+                w.Write(box);
+        }
 
         long end = ms.Position;
         ms.Position = sizeOffset;

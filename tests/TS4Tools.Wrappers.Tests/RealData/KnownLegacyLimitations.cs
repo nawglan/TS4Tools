@@ -21,11 +21,6 @@ internal static class KnownLegacyLimitations
 
     private static readonly Dictionary<uint, Limitation> Entries = new()
     {
-        [0x033260E3] = new(
-            "TkMk (`RCOLResources.txt`): the 18 resources of this type in ClientFullBuild0 are not RCOL data (they start " +
-            "with 0x6A10BC4A and contain no TkMk tag). Legacy `GenericRCOLResource.cs` lines 75-80 fails the same way " +
-            "(negative/huge chunk count); parse failures of this type are accepted.",
-            AcceptParseFailure: true),
     };
 
     public static IReadOnlyDictionary<uint, Limitation> All => Entries;

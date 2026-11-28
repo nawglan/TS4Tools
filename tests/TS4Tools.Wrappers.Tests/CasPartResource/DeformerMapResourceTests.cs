@@ -290,11 +290,241 @@ public class DeformerMapResourceTests
         ((byte)ShapeOrNormals.Normals).Should().Be(1);
     }
 
+    // Version 7/9 layouts: derived from S4S field names plus byte analysis of the installed game
+    // (see DeformerMapResource remarks). Synthetic fixtures only.
+
+    /// <summary>Builds a version 7 or 9 map: width 2, three rows (uncompressed, compressed, empty).</summary>
+    private static byte[] BuildNewVersionMap(uint version, RobeChannel robe, byte bytesPerLayer = 3)
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(version);
+        w.Write(0x130u);        // doubled width
+        w.Write(0x9Eu);         // height
+        w.Write(0x3078u);       // age/gender
+        w.Write(6u);            // species (v7+)
+        w.Write((byte)0);       // physique
+        w.Write((byte)1);       // shape or normals
+        if (version >= 9)
+        {
+            w.Write(bytesPerLayer); // B1
+            w.Write((byte)0);       // B2
+            w.Write((byte)2);       // B3
+        }
+
+        w.Write(0u); w.Write(1u); // min/max col -> width 2
+        w.Write(4u); w.Write(6u); // min/max row -> 3 scan lines
+        w.Write((byte)robe);
+        w.Write(-0.25f);        // skin-tight min
+        w.Write(0.5f);          // skin-tight delta
+        if (robe == RobeChannel.Present)
+        {
+            w.Write(-0.125f);   // robe min
+            w.Write(0.75f);     // robe delta
+        }
+
+        long totalPos = ms.Position;
+        w.Write(0);             // total bytes, patched below
+        long start = ms.Position;
+
+        // Uncompressed line
+        int pixelSize = robe == RobeChannel.Present ? 2 * bytesPerLayer : bytesPerLayer;
+        w.Write((ushort)(4 + (2 * pixelSize)));
+        w.Write((byte)0);
+        w.Write((byte)robe);
+        for (int i = 0; i < 2 * pixelSize; i++) w.Write((byte)(0x80 + i));
+
+        // Compressed line: 2 indexes, RLE bytes
+        byte[] rle = [2, 1, 2, 3];
+        w.Write((ushort)(4 + 1 + 8 + rle.Length));
+        w.Write((byte)1);
+        w.Write((byte)RobeChannel.Dropped);
+        w.Write((byte)2);
+        w.Write((ushort)0); w.Write((ushort)2);
+        w.Write((ushort)0); w.Write((ushort)1);
+        w.Write(rle);
+
+        // Empty line: size 3, flag 2, nothing else
+        w.Write((ushort)3);
+        w.Write((byte)2);
+
+        long end = ms.Position;
+        ms.Position = totalPos;
+        w.Write((int)(end - start));
+        w.Flush();
+        return ms.ToArray();
+    }
+
+    [Theory]
+    [InlineData(RobeChannel.Present)]
+    [InlineData(RobeChannel.Dropped)]
+    [InlineData(RobeChannel.IsCopy)]
+    public void Version7_ParsesFieldsAndRoundTrips(RobeChannel robe)
+    {
+        var data = BuildNewVersionMap(7, robe);
+
+        var resource = new DeformerMapResource(TestKey, data);
+
+        resource.Version.Should().Be(7);
+        resource.Species.Should().Be(6);
+        resource.AgeGender.Should().Be((AgeGenderFlags)0x3078);
+        resource.IsShapeOrNormals.Should().Be(ShapeOrNormals.Normals);
+        resource.MinRow.Should().Be(4);
+        resource.MaxRow.Should().Be(6);
+        resource.HasRobeChannel.Should().Be(robe);
+        resource.SkintightMinVal.Should().Be(-0.25f);
+        resource.SkintightDelta.Should().Be(0.5f);
+        resource.RobeMinVal.Should().Be(robe == RobeChannel.Present ? -0.125f : 0f);
+        resource.RobeDelta.Should().Be(robe == RobeChannel.Present ? 0.75f : 0f);
+        resource.BytesPerLayer.Should().Be(3);
+        resource.ScanLines.Should().HaveCount(3);
+        resource.ScanLines[0].IsCompressed.Should().BeFalse();
+        resource.ScanLines[0].UncompressedPixels.Should().HaveCount(robe == RobeChannel.Present ? 12 : 6);
+        resource.ScanLines[1].IsCompressed.Should().BeTrue();
+        resource.ScanLines[1].RleArrayOfPixels.Should().Equal(2, 1, 2, 3);
+        resource.ScanLines[2].IsEmpty.Should().BeTrue();
+        resource.ScanLines[2].IsCompressed.Should().BeFalse();
+        resource.ScanLines[2].ScanLineDataSize.Should().Be(3);
+
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void Version9_ParsesLayerBytesAndRoundTrips(byte bytesPerLayer)
+    {
+        var data = BuildNewVersionMap(9, RobeChannel.Present, bytesPerLayer);
+
+        var resource = new DeformerMapResource(TestKey, data);
+
+        resource.Version.Should().Be(9);
+        resource.Species.Should().Be(6);
+        resource.B1.Should().Be(bytesPerLayer);
+        resource.B2.Should().Be(0);
+        resource.B3.Should().Be(2);
+        resource.BytesPerLayer.Should().Be(bytesPerLayer);
+        resource.RobeMinVal.Should().Be(-0.125f);
+        resource.RobeDelta.Should().Be(0.75f);
+        resource.ScanLines.Should().HaveCount(3);
+        resource.ScanLines[0].UncompressedPixels.Should().HaveCount(2 * 2 * bytesPerLayer);
+        resource.ScanLines[2].IsEmpty.Should().BeTrue();
+
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Version7_WithoutScanLines_RoundTrips()
+    {
+        var original = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty)
+        {
+            Version = 7,
+            Species = 2,
+            HasRobeChannel = RobeChannel.Present,
+            SkintightMinVal = -1f,
+            SkintightDelta = 2f,
+            RobeMinVal = -3f,
+            RobeDelta = 4f,
+        };
+
+        var data = original.Data.ToArray();
+
+        data.Should().HaveCount(39 + 4 + 8 + 8);
+        BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(data.Length - 4)).Should().Be(0);
+        var parsed = new DeformerMapResource(TestKey, data);
+        parsed.Species.Should().Be(2);
+        parsed.RobeDelta.Should().Be(4f);
+        parsed.ScanLines.Should().BeEmpty();
+        parsed.Data.ToArray().Should().Equal(data);
+    }
+
+    [Theory]
+    [InlineData(6u)]
+    [InlineData(8u)]
+    [InlineData(10u)]
+    public void UnverifiedVersion_IsRefused(uint version)
+    {
+        var data = BuildNewVersionMap(7, RobeChannel.Dropped);
+        BinaryPrimitives.WriteUInt32LittleEndian(data, version);
+
+        var act = () => new DeformerMapResource(TestKey, data);
+
+        act.Should().Throw<UnsupportedResourceVersionException>()
+            .Which.MaxSupportedVersion.Should().Be(DeformerMapResource.MaxSupportedVersion);
+    }
+
+    [Fact]
+    public void UnverifiedVersion_CannotBeWritten()
+    {
+        var resource = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = 8 };
+
+        var act = () => resource.Data.ToArray();
+
+        act.Should().Throw<InvalidOperationException>();
+    }
+
+    [Fact]
+    public void Version7_InvalidScanLineFlag_Throws()
+    {
+        var data = BuildNewVersionMap(7, RobeChannel.Dropped);
+        // First scan line starts right after the 51-byte header; its flag byte is at +2.
+        data[51 + 2] = 3;
+
+        var act = () => new DeformerMapResource(TestKey, data);
+
+        act.Should().Throw<InvalidDataException>();
+    }
+
+    [Fact]
+    public void LegacyVersion_EmptyScanLine_CannotBeWritten()
+    {
+        var resource = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = 5, MaxCol = 1 };
+        resource.ScanLines.Add(new ScanLine { ScanLineDataSize = 3, IsEmpty = true });
+
+        var act = () => resource.Data.ToArray();
+
+        act.Should().Throw<InvalidOperationException>();
+    }
+
     [Fact]
     public void RobeChannel_EnumValues_AreCorrect()
     {
         ((byte)RobeChannel.Present).Should().Be(0);
         ((byte)RobeChannel.Dropped).Should().Be(1);
         ((byte)RobeChannel.IsCopy).Should().Be(2);
+    }
+
+
+    [Fact]
+    public void Serialize_Version9_ZeroBytesPerLayer_Throws()
+    {
+        var map = new DeformerMapResource(TestKey, BuildNewVersionMap(9, RobeChannel.Dropped));
+        map.B1 = 0;
+
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>().WithMessage("*B1*");
+    }
+
+    [Fact]
+    public void Serialize_UncompressedLineEncodedForAnotherLayerSize_Throws()
+    {
+        // The uncompressed line holds 4-byte layers; version 7 reads 3-byte layers, so writing it verbatim would
+        // misalign every following line.
+        var map = new DeformerMapResource(TestKey, BuildNewVersionMap(9, RobeChannel.Dropped, bytesPerLayer: 4));
+        map.Version = 7;
+
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>().WithMessage("*re-encode*");
+    }
+
+    [Fact]
+    public void Serialize_EmptyScanLineBuiltInCode_WritesTheSizeTheParserRequires()
+    {
+        var map = new DeformerMapResource(TestKey, BuildNewVersionMap(7, RobeChannel.Dropped));
+        int emptyIndex = map.ScanLines.FindIndex(l => l.IsEmpty);
+        map.ScanLines[emptyIndex] = new ScanLine { IsEmpty = true }; // ScanLineDataSize left at 0
+
+        var reparsed = new DeformerMapResource(TestKey, map.Data);
+
+        reparsed.ScanLines[emptyIndex].IsEmpty.Should().BeTrue();
+        reparsed.ScanLines[emptyIndex].ScanLineDataSize.Should().Be(3);
     }
 }

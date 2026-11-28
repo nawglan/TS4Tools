@@ -109,18 +109,19 @@ public partial class DeformerMapViewerViewModel : ViewModelBase
 
         try
         {
-            // Generate skin bitmap
-            var skinPixels = GenerateBitmapPixels(resource, OutputType.Skin);
-            if (skinPixels != null)
+            // Decoding is shared with the image export (DeformerMapImageConverter), which ports legacy ToBitMap
+            // (legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/DeformerMapResource.cs lines 296-488)
+            // and range-checks every index taken from the file.
+            var skin = DeformerMapImageConverter.ToImage(resource, DeformerMapImageType.Skin);
+            if (skin != null)
             {
-                SkinImage = CreateBitmapFromRgb(skinPixels, (int)Width, (int)Height);
+                SkinImage = CreateBitmapFromRgb(skin.Pixels, skin.Width, skin.Height);
             }
 
-            // Generate robe bitmap
-            var robePixels = GenerateBitmapPixels(resource, OutputType.Robe);
-            if (robePixels != null)
+            var robe = DeformerMapImageConverter.ToImage(resource, DeformerMapImageType.Robe);
+            if (robe != null)
             {
-                RobeImage = CreateBitmapFromRgb(robePixels, (int)Width, (int)Height);
+                RobeImage = CreateBitmapFromRgb(robe.Pixels, robe.Width, robe.Height);
             }
 
             IsPreviewAvailable = SkinImage != null || RobeImage != null;
@@ -142,166 +143,6 @@ public partial class DeformerMapViewerViewModel : ViewModelBase
             IsPreviewAvailable = false;
             StatusMessage = $"Failed to decode deformer map: {ex.Message}";
         }
-    }
-
-    /// <summary>
-    /// Output type for bitmap generation.
-    /// </summary>
-    /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/DeformerMapResource.cs lines 290-294
-    /// </remarks>
-    private enum OutputType
-    {
-        Skin,
-        Robe
-    }
-
-    /// <summary>
-    /// Generates RGB pixel data from deformer map scan lines.
-    /// </summary>
-    /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/DeformerMapResource.cs lines 297-486
-    /// The legacy ToBitMap method decodes compressed and uncompressed scan lines into RGB pixels.
-    /// </remarks>
-    private static byte[]? GenerateBitmapPixels(DeformerMapResource resource, OutputType type)
-    {
-        if (resource.MaxCol == 0) return null;
-
-        var height = resource.MaxRow - resource.MinRow + 1;
-        var width = resource.MaxCol - resource.MinCol + 1;
-
-        var pixelArraySkinTight = new byte[width * height * 3];
-        var pixelArrayRobe = new byte[width * height * 3];
-
-        int destIndexRobe = 0;
-        int destSkinTight = 0;
-
-        for (int i = 0; i < height; i++)
-        {
-            if (i >= resource.ScanLines.Count)
-                break;
-
-            var scan = resource.ScanLines[i];
-            int pixelSize = scan.RobeChannel == Wrappers.CasPartResource.RobeChannel.Present ? 6 : 3;
-
-            if (!scan.IsCompressed)
-            {
-                // Uncompressed scan line
-                for (int j = 0; j < width; j++)
-                {
-                    if ((j * pixelSize) + 2 >= scan.UncompressedPixels.Length)
-                        break;
-
-                    pixelArraySkinTight[destSkinTight++] = scan.UncompressedPixels[(j * pixelSize) + 0];
-                    pixelArraySkinTight[destSkinTight++] = scan.UncompressedPixels[(j * pixelSize) + 1];
-                    pixelArraySkinTight[destSkinTight++] = scan.UncompressedPixels[(j * pixelSize) + 2];
-
-                    switch (scan.RobeChannel)
-                    {
-                        case Wrappers.CasPartResource.RobeChannel.Present:
-                            if ((j * pixelSize) + 5 < scan.UncompressedPixels.Length)
-                            {
-                                pixelArrayRobe[destIndexRobe++] = scan.UncompressedPixels[(j * pixelSize) + 3];
-                                pixelArrayRobe[destIndexRobe++] = scan.UncompressedPixels[(j * pixelSize) + 4];
-                                pixelArrayRobe[destIndexRobe++] = scan.UncompressedPixels[(j * pixelSize) + 5];
-                            }
-                            else
-                            {
-                                destIndexRobe += 3;
-                            }
-                            break;
-                        case Wrappers.CasPartResource.RobeChannel.Dropped:
-                            pixelArrayRobe[destIndexRobe++] = 0;
-                            pixelArrayRobe[destIndexRobe++] = 0;
-                            pixelArrayRobe[destIndexRobe++] = 0;
-                            break;
-                        case Wrappers.CasPartResource.RobeChannel.IsCopy:
-                            pixelArrayRobe[destIndexRobe++] = scan.UncompressedPixels[(j * pixelSize) + 0];
-                            pixelArrayRobe[destIndexRobe++] = scan.UncompressedPixels[(j * pixelSize) + 1];
-                            pixelArrayRobe[destIndexRobe++] = scan.UncompressedPixels[(j * pixelSize) + 2];
-                            break;
-                    }
-                }
-            }
-            else
-            {
-                // RLE compressed scan line - decode using index tables
-                // Source: legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/DeformerMapResource.cs lines 355-416
-                for (int j = 0; j < width; j++)
-                {
-                    // Find proper RLE run using index tables
-                    uint step = 1U + width / (uint)(scan.NumIndexes - 1U);
-                    uint idx = (uint)(j / step);
-
-                    if (idx >= scan.PixelPosIndexes.Length || idx >= scan.DataPosIndexes.Length)
-                    {
-                        destSkinTight += 3;
-                        destIndexRobe += 3;
-                        continue;
-                    }
-
-                    uint pixelPosX = scan.PixelPosIndexes[idx];
-                    uint dataPos = (uint)(scan.DataPosIndexes[idx] * (pixelSize + 1));
-
-                    if (dataPos >= scan.RleArrayOfPixels.Length)
-                    {
-                        destSkinTight += 3;
-                        destIndexRobe += 3;
-                        continue;
-                    }
-
-                    uint runLength = scan.RleArrayOfPixels[dataPos];
-
-                    // Unwind RLE data to find the correct pixel
-                    while (j >= pixelPosX + runLength && dataPos + pixelSize + 1 < scan.RleArrayOfPixels.Length)
-                    {
-                        pixelPosX += runLength;
-                        dataPos += (uint)(1 + pixelSize);
-                        runLength = scan.RleArrayOfPixels[dataPos];
-                    }
-
-                    uint pixelStart = dataPos + 1;
-                    if (pixelStart + 2 >= scan.RleArrayOfPixels.Length)
-                    {
-                        destSkinTight += 3;
-                        destIndexRobe += 3;
-                        continue;
-                    }
-
-                    pixelArraySkinTight[destSkinTight++] = scan.RleArrayOfPixels[pixelStart + 0];
-                    pixelArraySkinTight[destSkinTight++] = scan.RleArrayOfPixels[pixelStart + 1];
-                    pixelArraySkinTight[destSkinTight++] = scan.RleArrayOfPixels[pixelStart + 2];
-
-                    switch (scan.RobeChannel)
-                    {
-                        case Wrappers.CasPartResource.RobeChannel.Present:
-                            if (pixelStart + 5 < scan.RleArrayOfPixels.Length)
-                            {
-                                pixelArrayRobe[destIndexRobe++] = scan.RleArrayOfPixels[pixelStart + 3];
-                                pixelArrayRobe[destIndexRobe++] = scan.RleArrayOfPixels[pixelStart + 4];
-                                pixelArrayRobe[destIndexRobe++] = scan.RleArrayOfPixels[pixelStart + 5];
-                            }
-                            else
-                            {
-                                destIndexRobe += 3;
-                            }
-                            break;
-                        case Wrappers.CasPartResource.RobeChannel.Dropped:
-                            pixelArrayRobe[destIndexRobe++] = 0;
-                            pixelArrayRobe[destIndexRobe++] = 0;
-                            pixelArrayRobe[destIndexRobe++] = 0;
-                            break;
-                        case Wrappers.CasPartResource.RobeChannel.IsCopy:
-                            pixelArrayRobe[destIndexRobe++] = scan.RleArrayOfPixels[pixelStart + 0];
-                            pixelArrayRobe[destIndexRobe++] = scan.RleArrayOfPixels[pixelStart + 1];
-                            pixelArrayRobe[destIndexRobe++] = scan.RleArrayOfPixels[pixelStart + 2];
-                            break;
-                    }
-                }
-            }
-        }
-
-        return type == OutputType.Robe ? pixelArrayRobe : pixelArraySkinTight;
     }
 
     /// <summary>

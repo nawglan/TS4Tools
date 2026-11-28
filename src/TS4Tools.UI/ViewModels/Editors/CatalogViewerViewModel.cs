@@ -130,11 +130,14 @@ public partial class CatalogViewerViewModel : ViewModelBase
             nameof(ObjectCatalogResource.Version), nameof(ObjectCatalogResource.CatalogVersion),
             nameof(ObjectCatalogResource.CatalogPrice), nameof(ObjectCatalogResource.CatalogNameHash),
             nameof(ObjectCatalogResource.CatalogDescHash), nameof(ObjectCatalogResource.CatalogTagList),
+            nameof(ObjectCatalogResource.CatalogWideTagList), nameof(ObjectCatalogResource.UsesWideTags),
             nameof(ObjectCatalogResource.CatalogSellingPointList), nameof(ObjectCatalogResource.CatalogStyleTgiList));
 
         Tags.Clear();
-        for (int i = 0; i < resource.CatalogTagList.Count; i++)
-            Tags.Add(new CatalogTagViewModel(i, resource.CatalogTagList[i]));
+        // The tags serialized for this version (16-bit, or 32-bit for catalog version 11+).
+        IReadOnlyList<uint> tags = resource.GetCatalogTags();
+        for (int i = 0; i < tags.Count; i++)
+            Tags.Add(new CatalogTagViewModel(i, tags[i]));
 
         SellingPoints.Clear();
         for (int i = 0; i < resource.CatalogSellingPointList.Count; i++)

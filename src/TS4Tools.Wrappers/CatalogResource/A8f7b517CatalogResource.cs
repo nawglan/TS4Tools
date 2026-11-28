@@ -6,7 +6,12 @@ namespace TS4Tools.Wrappers.CatalogResource;
 /// Resource type 0xA8F7B517 catalog resource.
 /// Extends ObjectCatalogResource with 3 COBJ TGI references.
 ///
-/// Source: legacy_references/Sims4Tools/s4pi Wrappers/CatalogResource/A8F7B517CatalogResource.cs lines 37-93
+/// Source: legacy_references/Sims4Tools/s4pi Wrappers/CatalogResource/A8F7B517CatalogResource.cs lines 37-93.
+/// S4S calls this type WindowSetResource and the three references WindowKey1-3. Version 0x01 with catalog version
+/// 0x0B uses the catalog version 10+/11+ header fields (pack flags, 9 reserved bytes, uint32 tags; legacy
+/// CatalogCommon.cs lines 342-389, via <see cref="UsesVersionedCatalogHeader"/>); verified with byte analysis against
+/// the installed game (all 20 resources, 8 at catalog version 0x09 and 12 at 0x0B, walk to their exact end). Resource
+/// versions other than 0x01 do not occur in the game and are refused.
 /// </summary>
 public sealed class A8f7b517CatalogResource : ObjectCatalogResource
 {
@@ -14,6 +19,25 @@ public sealed class A8f7b517CatalogResource : ObjectCatalogResource
     /// Type ID for A8F7B517 catalog resources.
     /// </summary>
     public const uint TypeId = 0xA8F7B517;
+
+    /// <summary>
+    /// Highest resource version this wrapper parses (0x01, the only version in the installed game).
+    /// </summary>
+    public const uint MaxSupportedVersion = 0x01;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Catalog version 0x09 reads identically with or without the hook; catalog version 0x0B needs it. Verified
+    /// against all 20 resources in the installed game.
+    /// </remarks>
+    protected override bool UsesVersionedCatalogHeader => true;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Legacy (A8F7B517CatalogResource.cs lines 48-55) has no version branches; only 0x01 occurs in (and is verified
+    /// against) the installed game.
+    /// </remarks>
+    protected override uint? HighestSupportedVersion => MaxSupportedVersion;
 
     #region Properties
 

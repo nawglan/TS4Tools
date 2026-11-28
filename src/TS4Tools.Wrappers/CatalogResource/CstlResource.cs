@@ -6,8 +6,16 @@ namespace TS4Tools.Wrappers.CatalogResource;
 /// Catalog Stair Landing (CSTL) resource.
 /// Used for stair landing definitions.
 /// Resource Type: 0x9F5CFF10
-/// Source: CSTLResource.cs lines 28-258
+/// Source: CSTLResource.cs lines 28-258 (versions 0x0D and 0x0E).
+/// Versions 0x12 (30 references) and 0x14 (32 references) only lengthen <see cref="CstlRefs"/>; derived from the S4S
+/// StyleResource field names (32 keys, Wall1 ... Floor9, TerrainPaintKey, UnknownKey2, in serialisation order) plus
+/// byte analysis verified against the installed game (all 2 version 0x12 and 126 version 0x14 resources walk to their
+/// exact end). Versions 0x0F-0x11, 0x13 and above 0x14 do not occur in the game and are refused.
 /// </summary>
+/// <remarks>
+/// S4S names for the trailing fields: <see cref="UnkList1"/> = UList, <see cref="Unk01"/>-<see cref="Unk04"/> =
+/// X1-X4, <see cref="Unk05"/> = B1, <see cref="UnkIID01"/> = Icon.
+/// </remarks>
 public sealed class CstlResource : SimpleCatalogResource
 {
     /// <summary>
@@ -30,11 +38,29 @@ public sealed class CstlResource : SimpleCatalogResource
     /// </summary>
     private const int RefCountV0E = 25;
 
+    /// <summary>
+    /// Number of TGI references for version 0x12 (S4S keys Wall1 ... Floor9). Verified against the installed game.
+    /// </summary>
+    private const int RefCountV12 = 30;
+
+    /// <summary>
+    /// Number of TGI references for version 0x14 (adds S4S TerrainPaintKey and UnknownKey2). Verified against the
+    /// installed game.
+    /// </summary>
+    private const int RefCountV14 = 32;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Legacy knows versions 0x0D and 0x0E (CSTLResource.cs lines 142-167). 0x12 and 0x14 are verified against the
+    /// installed game.
+    /// </remarks>
+    protected override uint? MaxSupportedVersion => 0x14;
+
     #region Properties
 
     /// <summary>
     /// The TGI references for stair landing resources.
-    /// Size depends on version: 21 for v0x0D, 25 for v0x0E.
+    /// Size depends on version: 21 for v0x0D, 25 for v0x0E, 30 for v0x12, 32 for v0x14.
     /// </summary>
     public List<TgiReference> CstlRefs { get; set; } = [];
 
@@ -88,7 +114,21 @@ public sealed class CstlResource : SimpleCatalogResource
     /// <summary>
     /// Gets the expected reference count based on version.
     /// </summary>
-    private int GetRefCount() => Version == 0x0D ? RefCountV0D : RefCountV0E;
+    /// <remarks>
+    /// Source: CSTLResource.cs lines 142-167 (0x0D: 21, otherwise 25). 0x12 and 0x14 are derived from S4S field names
+    /// plus byte analysis verified against the installed game; the versions in between are refused.
+    /// </remarks>
+    private bool HasVerifiedLayout => Version is <= 0x0E or 0x12 or 0x14;
+
+    private int GetRefCount() => Version switch
+    {
+        0x0D => RefCountV0D,
+        <= 0x0E => RefCountV0E,
+        0x12 => RefCountV12,
+        0x14 => RefCountV14,
+        _ => throw new UnsupportedResourceVersionException(GetType().Name, Version, 0x14,
+            $"{GetType().Name} version 0x{Version:X} has no verified layout (0x0D, 0x0E, 0x12 and 0x14 are supported)"),
+    };
 
     /// <inheritdoc/>
     /// <remarks>
@@ -185,6 +225,11 @@ public sealed class CstlResource : SimpleCatalogResource
     /// <inheritdoc/>
     protected override int GetTypeSpecificSerializedSize()
     {
+        // Write path (the size is computed before anything is written): refuse an unverified version with the
+        // same exception type as every other writer, rather than the parser's UnsupportedResourceVersionException.
+        if (!HasVerifiedLayout)
+            throw new InvalidOperationException($"{GetType().Name} version 0x{Version:X} has no verified layout and cannot be written.");
+
         int size = 0;
 
         // CSTLRefs (version-dependent: 21 or 25 refs * 16 bytes)
@@ -208,6 +253,8 @@ public sealed class CstlResource : SimpleCatalogResource
     /// <inheritdoc/>
     protected override void InitializeTypeSpecificDefaults()
     {
+        Version = DefaultVersion;
+
         // Initialize refs for version 0x0E (default)
         CstlRefs = new List<TgiReference>(RefCountV0E);
         for (int i = 0; i < RefCountV0E; i++)

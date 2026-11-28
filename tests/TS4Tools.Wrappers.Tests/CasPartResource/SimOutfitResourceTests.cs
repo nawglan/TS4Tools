@@ -315,16 +315,13 @@ public class SimOutfitResourceTests
     [Theory]
     [InlineData(16)]
     [InlineData(18)]
-    public void Serialize_UnknownBlobWrongLength_Throws(int length)
+    public void UnknownBlobWrongLength_Throws(int length)
     {
-        var resource = new SimOutfitResource(TestKey, ReadOnlyMemory<byte>.Empty);
-        var block = new OutfitUnknownBlock { BlockIndex = 1 };
-        block.UnknownReferenceList.Add(new OutfitUnknownReference { UnknownBlob = new byte[length] });
-        resource.Unknown11.Add(block);
+        // The blob is now a view over the typed outfit fields, so a wrong length is refused when it is assigned
+        // rather than when the resource is serialised.
+        var act = () => new OutfitUnknownReference { UnknownBlob = new byte[length] };
 
-        var act = () => resource.Data;
-
-        act.Should().Throw<InvalidOperationException>().WithMessage("UnknownBlob must be exactly 17 bytes*");
+        act.Should().Throw<ArgumentException>().WithMessage("*must be 17 bytes*");
     }
 
     [Fact]

@@ -172,4 +172,158 @@ public class SkinToneResourceTests
         ref1.Should().Be(ref2);
         ref1.Should().NotBe(ref3);
     }
+
+    [Theory]
+    [InlineData(0x0Au)]
+    [InlineData(0x0Cu)]
+    public void TanLayout_ParsesFieldsAndRoundTrips(uint version)
+    {
+        byte[] data = CreateTanLayoutData(version);
+
+        var resource = new SkinToneResource(TestKey, data);
+
+        resource.Version.Should().Be(version);
+        resource.TanFlags.Should().Be(3);
+        resource.NoTan.Should().Be(new SkinToneTanState(0xF4CE667354DF587F, 0, 1f, 0.3f, 0.7f));
+        resource.DeepTan.Should().Be(new SkinToneTanState(0x1111, 0x2222, 0.8f, 1f, 1f));
+        resource.Sunburned.Should().Be(new SkinToneTanState(0, 0x3333, 1f, 0.5f, 0.25f));
+        resource.OverlayList.Should().Equal(new OverlayReference(AgeGenderFlags.Child | AgeGenderFlags.Male, 0xBA4995C5F06DFEF8));
+        resource.ColorizeOpacity.Should().Be(35);
+        resource.FlagList.Should().Equal(new CaspFlag(0x6D, 0x8A0), new CaspFlag(0x6E, 0x5B2));
+        resource.SwatchList.Should().HaveCount(1);
+        resource.SortOrder.Should().Be(110f);
+        resource.OccultSkintoneTuningInstance.Should().Be(0x260A5);
+        if (version >= 0x0C)
+        {
+            resource.UIGroup.Should().Be(4);
+            resource.SliderColorMinimumValue.Should().Be(-0.05f);
+            resource.SliderColorMaximumValue.Should().Be(0.05f);
+            resource.SliderColorStepValue.Should().Be(0.005f);
+            resource.F1.Should().Be(0f);
+            resource.F2.Should().Be(1f);
+            resource.F3.Should().Be(1.5f);
+        }
+        else
+        {
+            resource.UIGroup.Should().Be(0);
+            resource.F2.Should().Be(0f);
+        }
+
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void TanLayout_ModifiedFields_SerializeInVersionLayout()
+    {
+        var resource = new SkinToneResource(TestKey, CreateTanLayoutData(0x0C));
+        resource.Sunburned = resource.Sunburned with { BurnOverlayTexture = 0xABCDEF };
+        resource.UIGroup = 2;
+        resource.FlagList.Add(new CaspFlag(0x6D, 0x8E7));
+
+        var reparsed = new SkinToneResource(TestKey, resource.Data);
+
+        reparsed.Sunburned.BurnOverlayTexture.Should().Be(0xABCDEF);
+        reparsed.UIGroup.Should().Be(2);
+        reparsed.FlagList.Should().HaveCount(3);
+        reparsed.F3.Should().Be(1.5f);
+        reparsed.Data.ToArray().Should().Equal(resource.Data.ToArray());
+    }
+
+    [Theory]
+    [InlineData(0x0Bu)]
+    [InlineData(0x0Du)]
+    public void UnverifiedVersions_AreRefused(uint version)
+    {
+        byte[] data = CreateTanLayoutData(0x0C);
+        BinaryPrimitives.WriteUInt32LittleEndian(data, version);
+
+        var act = () => new SkinToneResource(TestKey, data);
+
+        act.Should().Throw<UnsupportedResourceVersionException>();
+    }
+
+    [Theory]
+    [InlineData(0x0Bu)]
+    [InlineData(0x0Du)]
+    public void Serialize_UnverifiedVersion_Throws(uint version)
+    {
+        var resource = new SkinToneResource(TestKey, CreateTanLayoutData(0x0C));
+        resource.Version = version;
+
+        var act = () => resource.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*cannot be written*");
+    }
+
+    [Fact]
+    public void TanLayout_Truncated_Throws()
+    {
+        byte[] data = CreateTanLayoutData(0x0C);
+
+        var act = () => new SkinToneResource(TestKey, data.AsMemory(0, data.Length - 3));
+
+        act.Should().Throw<InvalidDataException>();
+    }
+
+    /// <summary>
+    /// Builds a version 0x0A / 0x0C skin tone in the layout observed in the installed game (values modelled on
+    /// instance 0x36279).
+    /// </summary>
+    private static byte[] CreateTanLayoutData(uint version)
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(version);
+        w.Write((byte)3); // TanFlags
+        WriteTan(w, 0xF4CE667354DF587F, 0, 1f, 0.3f, 0.7f);
+        WriteTan(w, 0x1111, 0x2222, 0.8f, 1f, 1f);
+        WriteTan(w, 0, 0x3333, 1f, 0.5f, 0.25f);
+        w.Write(1); // overlay count
+        w.Write((uint)(AgeGenderFlags.Child | AgeGenderFlags.Male));
+        w.Write(0xBA4995C5F06DFEF8UL);
+        w.Write((ushort)0); // saturation
+        w.Write((ushort)0); // hue
+        w.Write(35u); // opacity
+        w.Write(2u); // flag count (32-bit values)
+        w.Write((ushort)0x6D);
+        w.Write(0x8A0u);
+        w.Write((ushort)0x6E);
+        w.Write(0x5B2u);
+        w.Write((byte)1); // swatch count
+        w.Write(0xFF626DABu);
+        w.Write(110f); // sort order
+        w.Write(0x260A5UL); // occult tuning
+        if (version >= 0x0C)
+        {
+            w.Write((ushort)4); // UI group
+            w.Write(-0.05f);
+            w.Write(0.05f);
+            w.Write(0.005f);
+            w.Write(0f);
+            w.Write(1f);
+            w.Write(1.5f);
+        }
+
+        return ms.ToArray();
+    }
+
+    private static void WriteTan(BinaryWriter w, ulong overlay, ulong burn, float unknown, float makeup, float makeup2)
+    {
+        w.Write(overlay);
+        w.Write(burn);
+        w.Write(unknown);
+        w.Write(makeup);
+        w.Write(makeup2);
+    }
+
+
+    [Fact]
+    public void Serialize_TanLayoutWithLegacyOnlyFieldSet_Throws()
+    {
+        // 0x0A+ does not store TextureInstance / MakeupOpacity / MakeupOpacity2; a set value would be dropped.
+        var resource = new SkinToneResource(TestKey, CreateTanLayoutData(0x0C));
+        resource.TextureInstance = 0x1234;
+
+        FluentActions.Invoking(() => resource.Data).Should().Throw<InvalidOperationException>().WithMessage("*would be lost*");
+    }
 }

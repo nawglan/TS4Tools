@@ -10,7 +10,8 @@ namespace TS4Tools.Wrappers.Tests.MeshChunks;
 /// uint32 size and the body (name, 4 chunk refs, packed primitive type/flags, stream offset, start vertex,
 /// start index, min vertex index, vertex count, primitive count, bounding box, skin ref, joint list,
 /// scale/offset ref, geometry state list, then ParentName+MirrorPlane when version &gt; 0x201 and Unknown1
-/// when version &gt; 0x203).
+/// when version &gt; 0x203). Version 0x206 (newer than legacy) appends uncounted ExtraBounds boxes that fill
+/// the rest of the mesh.
 /// </summary>
 public class MlodBlockTests
 {
@@ -50,7 +51,7 @@ public class MlodBlockTests
         return ms.ToArray();
     }
 
-    private static byte[] CreateMlod(uint version, int meshCount)
+    private static byte[] CreateMlod(uint version, int meshCount, int extraBoxes = 0)
     {
         using var ms = new MemoryStream();
         using var w = new BinaryWriter(ms);
@@ -61,8 +62,14 @@ public class MlodBlockTests
         {
             var body = MeshBody(version, (uint)(0x1000 + i), i == 0 ? [10u, 11u, 12u] : [],
                 i == 0 ? [(0xAAAAu, 1, 2, 3, 4), (0xBBBBu, 5, 6, 7, 8)] : []);
-            w.Write((uint)body.Length);
+            int boxes = i == 0 ? extraBoxes : 0;
+            w.Write((uint)(body.Length + boxes * BoundingBox.Size));
             w.Write(body);
+            for (int b = 0; b < boxes; b++)
+            {
+                w.Write(-b - 0.5f); w.Write(-0.25f); w.Write(-0.125f); // min
+                w.Write(b + 0.5f); w.Write(0.25f); w.Write(0.125f);    // max
+            }
         }
         return ms.ToArray();
     }
@@ -120,6 +127,7 @@ public class MlodBlockTests
     [InlineData(0x203u)]
     [InlineData(0x204u)]
     [InlineData(0x205u)]
+    [InlineData(0x206u)]
     public void Serialize_AllVersions_RoundTripsByteIdentical(uint version)
     {
         var original = CreateMlod(version, 3);
@@ -241,15 +249,94 @@ public class MlodBlockTests
         block.Serialize().ToArray().Should().Equal(CreateMlod(0x202, 0));
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void Version206_ExtraBounds_ReadAndRoundTrip(int boxes)
+    {
+        var original = CreateMlod(0x206, 2, extraBoxes: boxes);
+
+        var block = new MlodBlock(original);
+
+        block.Meshes[0].ExtraBounds.Should().HaveCount(boxes);
+        for (int b = 0; b < boxes; b++)
+            block.Meshes[0].ExtraBounds[b].Should().Be(new BoundingBox(-b - 0.5f, -0.25f, -0.125f, b + 0.5f, 0.25f, 0.125f));
+        block.Meshes[0].Unknown1.Should().Be(0x77u);
+        block.Meshes[1].ExtraBounds.Should().BeEmpty();
+        block.Serialize().ToArray().Should().Equal(original);
+    }
+
+    [Fact]
+    public void Version206_AfterEditingExtraBounds_RewritesMeshSize()
+    {
+        var block = new MlodBlock(CreateMlod(0x206, 1, extraBoxes: 1));
+        block.Meshes[0].ExtraBounds.Add(new BoundingBox(1, 2, 3, 4, 5, 6));
+
+        var reparsed = new MlodBlock(block.Serialize().Span);
+
+        reparsed.Meshes[0].ExtraBounds.Should().HaveCount(2);
+        reparsed.Meshes[0].ExtraBounds[1].Should().Be(new BoundingBox(1, 2, 3, 4, 5, 6));
+    }
+
+    [Fact]
+    public void Version206_TrailingBytesNotWholeBoxes_Throws()
+    {
+        var data = CreateMlod(0x206, 1, extraBoxes: 1);
+        // Shrink the mesh size by 4 so 20 trailing bytes remain, and drop the last 4 bytes of the box.
+        BitConverter.GetBytes(BitConverter.ToUInt32(data, 12) - 4).CopyTo(data, 12);
+        var truncated = data.AsSpan(0, data.Length - 4).ToArray();
+
+        var action = () => new MlodBlock(truncated);
+
+        action.Should().Throw<InvalidDataException>().Which.Should().NotBeOfType<UnsupportedResourceVersionException>();
+    }
+
+    [Fact]
+    public void Version206_Truncated_Throws()
+    {
+        var data = CreateMlod(0x206, 1, extraBoxes: 2);
+
+        for (int len = 0; len < data.Length; len++)
+        {
+            var prefix = data.AsSpan(0, len).ToArray();
+            var action = () => new MlodBlock(prefix);
+            action.Should().Throw<InvalidDataException>($"prefix of {len} bytes is truncated");
+        }
+    }
+
+    [Fact]
+    public void Serialize_ExtraBoundsOnNewerThanVerifiedVersion_Throws()
+    {
+        // The parser reads ExtraBounds only up to MaxSupportedVersion, so a newer version must not write them.
+        var block = new MlodBlock(CreateMlod(0x206, 1, extraBoxes: 1));
+        block.Version = 0x207;
+
+        var action = () => block.Serialize();
+
+        action.Should().Throw<InvalidOperationException>().WithMessage("*ExtraBounds*");
+    }
+
+    [Fact]
+    public void Serialize_ExtraBoundsOnOlderVersion_Throws()
+    {
+        var block = new MlodBlock(CreateMlod(0x205, 1));
+        block.Meshes[0].ExtraBounds.Add(new BoundingBox(1, 2, 3, 4, 5, 6));
+
+        var action = () => block.Serialize();
+
+        action.Should().Throw<InvalidOperationException>().WithMessage("*ExtraBounds*");
+    }
+
     /// <summary>
-    /// Regression (real data): MLOD 0x206 meshes are longer than the newest legacy layout (MLOD.cs lines 353-360
-    /// would throw "Expected end"); they are refused as unsupported, while the same mismatch at 0x205 stays a
-    /// format error.
+    /// Regression (real data): meshes longer than the known layout are a format error up to the newest
+    /// supported version (0x205 legacy layout; 0x206 when the tail is not whole boxes) and refused as
+    /// unsupported for still newer versions.
     /// </summary>
     [Theory]
-    [InlineData(0x206u, true)]
+    [InlineData(0x207u, true)]
     [InlineData(0x205u, false)]
-    public void Parse_MeshLongerThanLegacyLayout_RefusedOnlyForNewerVersions(uint version, bool unsupported)
+    public void Parse_MeshLongerThanKnownLayout_RefusedOnlyForNewerVersions(uint version, bool unsupported)
     {
         using var ms = new MemoryStream();
         using var w = new BinaryWriter(ms);
@@ -257,7 +344,7 @@ public class MlodBlockTests
         w.Write(version);
         w.Write(1);
         var body = MeshBody(version, 0x1000, [], []);
-        w.Write((uint)body.Length + 48); // real 0x206 meshes carry 48 bytes the legacy layout does not read
+        w.Write((uint)body.Length + 48);
         w.Write(body);
         w.Write(new byte[48]);
 

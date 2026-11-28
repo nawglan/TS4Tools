@@ -23,7 +23,7 @@ public class CrptResourceTests
     {
         var crpt = new CrptResource(TestKey, ReadOnlyMemory<byte>.Empty);
 
-        crpt.Version.Should().Be(SimpleCatalogResource.DefaultVersion);
+        crpt.Version.Should().Be(CrptResource.DefaultVersion);
         crpt.CommonBlock.Should().NotBeNull();
         crpt.CommonBlock.Price.Should().Be(0);
         crpt.Unk01.Should().Be(0u);
@@ -158,7 +158,7 @@ public class CrptResourceTests
         var resource = factory.CreateEmpty(TestKey) as CrptResource;
 
         resource.Should().NotBeNull();
-        resource!.Version.Should().Be(SimpleCatalogResource.DefaultVersion);
+        resource!.Version.Should().Be(CrptResource.DefaultVersion);
         resource.MatdRef.Should().Be(TgiReference.Empty);
     }
 }
