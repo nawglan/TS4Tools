@@ -537,7 +537,7 @@ public class RsltBlockTests
         var data = CreateRsltWithContainer();
         BitConverter.GetBytes(9u).CopyTo(data, 4);
 
-        FluentActions.Invoking(() => new RsltBlock(data)).Should().Throw<Exception>();
+        FluentActions.Invoking(() => new RsltBlock(data)).Should().Throw<ArgumentOutOfRangeException>();
     }
 
     /// <summary>

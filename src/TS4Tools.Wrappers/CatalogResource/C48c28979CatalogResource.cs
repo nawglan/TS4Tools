@@ -163,7 +163,7 @@ public sealed class C48c28979CatalogResource : ObjectCatalogResource
     /// Whether the aural properties list/byte are present: version 0x1A+ with aural properties version
     /// (<see cref="Unknown5"/>) 4+. Earlier versions keep the legacy fixed layout.
     /// </summary>
-    private bool HasAuralList => Version >= Version1A && Unknown5 >= 4;
+    private bool HasAuralList => Version >= Version1A && Unknown5 >= AuralPropertiesTail.ListVersion;
 
     /// <inheritdoc/>
     /// <remarks>Version 0x1A resources use catalog version 0x0B (pack fields + uint32 tags).</remarks>
@@ -186,20 +186,6 @@ public sealed class C48c28979CatalogResource : ObjectCatalogResource
     public C48c28979CatalogResource(ResourceKey key, ReadOnlyMemory<byte> data)
         : base(key, data)
     {
-    }
-
-    /// <inheritdoc/>
-    protected override void Parse(ReadOnlySpan<byte> data)
-    {
-        // Refuse unverified versions before the header is read (its layout depends on the version).
-        if (data.Length >= 4)
-        {
-            uint version = BinaryPrimitives.ReadUInt32LittleEndian(data);
-            if (version > MaxSupportedVersion)
-                throw new UnsupportedResourceVersionException(nameof(C48c28979CatalogResource), version, MaxSupportedVersion);
-        }
-
-        base.Parse(data);
     }
 
     /// <inheritdoc/>
@@ -239,21 +225,9 @@ public sealed class C48c28979CatalogResource : ObjectCatalogResource
 
             if (HasAuralList)
             {
-                if (offset + 1 > data.Length)
-                    throw new ResourceFormatException("C48c28979CatalogResource truncated in aural properties list.");
-                int count = data[offset++];
-                if (count * 4 + (Unknown5 >= 5 ? 1 : 0) > data.Length - offset)
-                    throw new ResourceFormatException($"C48c28979CatalogResource aural properties list count {count} exceeds the remaining {data.Length - offset} bytes.");
-
-                AuralPropertiesU1 = new List<uint>(count);
-                for (int i = 0; i < count; i++)
-                {
-                    AuralPropertiesU1.Add(BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]));
-                    offset += 4;
-                }
-
-                if (Unknown5 >= 5)
-                    AuralPropertiesU2 = data[offset++];
+                AuralPropertiesTail.Read(data, ref offset, Unknown5, nameof(C48c28979CatalogResource), out var u1, out byte u2);
+                AuralPropertiesU1 = u1;
+                AuralPropertiesU2 = u2;
             }
         }
 
@@ -321,17 +295,7 @@ public sealed class C48c28979CatalogResource : ObjectCatalogResource
         offset += 4;
 
         if (HasAuralList)
-        {
-            buffer[offset++] = (byte)AuralPropertiesU1.Count;
-            foreach (uint value in AuralPropertiesU1)
-            {
-                BinaryPrimitives.WriteUInt32LittleEndian(buffer[offset..], value);
-                offset += 4;
-            }
-
-            if (Unknown5 >= 5)
-                buffer[offset++] = AuralPropertiesU2;
-        }
+            AuralPropertiesTail.Write(buffer, ref offset, Unknown5, AuralPropertiesU1, AuralPropertiesU2);
 
         EnsureDataBlobSize(DataBlob1, DataBlob1Size).CopyTo(buffer[offset..]);
         offset += DataBlob1Size;
@@ -372,11 +336,7 @@ public sealed class C48c28979CatalogResource : ObjectCatalogResource
             size += DataBlob2Size;
 
         if (HasAuralList)
-        {
-            if (AuralPropertiesU1.Count > byte.MaxValue)
-                throw new InvalidOperationException($"AuralPropertiesU1 has {AuralPropertiesU1.Count} entries; the format stores at most {byte.MaxValue}.");
-            size += 1 + (AuralPropertiesU1.Count * 4) + (Unknown5 >= 5 ? 1 : 0);
-        }
+            size += AuralPropertiesTail.GetSerializedSize(Unknown5, AuralPropertiesU1);
 
         if (Version >= Version1A)
             size += TgiReference.SerializedSize;

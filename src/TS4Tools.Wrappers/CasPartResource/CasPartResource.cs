@@ -789,6 +789,30 @@ public sealed class CasPartResource : TypedResource
         if (!IsSupportedVersion(Version))
             throw new InvalidOperationException($"CASP version 0x{Version:X} has no known layout and cannot be written.");
 
+        // The exclusion flags have two representations and only the one for this version is stored. Refuse to
+        // drop a value held in the other one rather than lose it silently.
+        if (Version >= VersionExcludePartFlagsList)
+        {
+            if (ExcludePartFlags != 0 || ExcludePartFlags2 != 0)
+                throw new InvalidOperationException(
+                    $"CASP version 0x{Version:X} stores exclusion flags in ExcludePartFlagsList; ExcludePartFlags/ExcludePartFlags2 are set and would be lost. Move them into the list and clear them.");
+        }
+        else if (ExcludePartFlagsList.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"CASP version 0x{Version:X} stores exclusion flags in ExcludePartFlags{(Version >= VersionExcludePartFlags2 ? "/ExcludePartFlags2" : "")}; ExcludePartFlagsList has entries that would be lost. Move them and clear the list.");
+        }
+        else if (Version < VersionExcludePartFlags2 && ExcludePartFlags2 != 0)
+        {
+            throw new InvalidOperationException(
+                $"CASP version 0x{Version:X} does not store ExcludePartFlags2 (needs 0x{VersionExcludePartFlags2:X} or newer); its value would be lost.");
+        }
+
+        // Same limit as the parser, so a list that is written can be read back.
+        if (Version >= VersionExcludePartFlagsList && ExcludePartFlagsList.Count > MaxExcludePartFlagsListCount)
+            throw new InvalidOperationException(
+                $"CASP exclude part flags list has {ExcludePartFlagsList.Count} entries; at most {MaxExcludePartFlagsListCount} can be written.");
+
         int size = CalculateSerializedSize();
         var buffer = new byte[size];
         var span = buffer.AsSpan();

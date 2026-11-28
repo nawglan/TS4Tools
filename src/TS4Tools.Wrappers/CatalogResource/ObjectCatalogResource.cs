@@ -124,7 +124,7 @@ public class ObjectCatalogResource : TypedResource
     public bool UsesWideTags => HasWideTags;
 
     /// <summary>
-    /// Returns a snapshot of the tags that are serialized for the current version, whichever list holds them.
+    /// Returns a snapshot (a copy) of the tags that are serialized for the current version, whichever list holds them.
     /// For consumers that only display or inspect tags; edit <see cref="CatalogTagList"/> or
     /// <see cref="CatalogWideTagList"/> according to <see cref="UsesWideTags"/>.
     /// </summary>
@@ -133,7 +133,7 @@ public class ObjectCatalogResource : TypedResource
     /// a second time or offer an editable copy whose edits would be lost.
     /// </remarks>
     public IReadOnlyList<uint> GetCatalogTags() =>
-        HasWideTags ? CatalogWideTagList.AsReadOnly() : CatalogTagList.ConvertAll(static tag => (uint)tag).AsReadOnly();
+        HasWideTags ? [.. CatalogWideTagList] : CatalogTagList.ConvertAll(static tag => (uint)tag).AsReadOnly();
 
     /// <summary>
     /// List of selling points.
@@ -178,6 +178,10 @@ public class ObjectCatalogResource : TypedResource
         // Source: ObjectCatalogResource.cs lines 56-79
         Version = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
         offset += 4;
+
+        // Refuse unverified versions before the rest of the header is read (its layout can depend on the version).
+        if (HighestSupportedVersion is uint max && Version > max)
+            throw new UnsupportedResourceVersionException(GetType().Name, Version, max);
 
         CatalogVersion = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
         offset += 4;
@@ -401,9 +405,9 @@ public class ObjectCatalogResource : TypedResource
     protected virtual bool UsesVersionedCatalogHeader => false;
 
     /// <summary>
-    /// Highest resource version the derived type parses, or <c>null</c> when the type has no version gate (legacy
-    /// ObjectCatalogResource.cs reads every version with one layout). Checked on write so a version the type's
-    /// parser refuses is never written.
+    /// Highest resource version the derived type supports, or <c>null</c> when the type has no version gate (legacy
+    /// ObjectCatalogResource.cs reads every version with one layout). This is the single gate for the type: Parse
+    /// refuses newer versions and Serialize refuses to write them.
     /// </summary>
     protected virtual uint? HighestSupportedVersion => null;
 

@@ -255,4 +255,23 @@ public class SimOutfitResourceVersionTests
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*Unknown13*");
     }
+
+
+    [Fact]
+    public void Serialize_PronounLongerThanParserAccepts_Throws()
+    {
+        var r = new SimOutfitResource(TestKey, BuildFixture(0x26));
+        r.Pronouns[1] = new string('a', 1025);
+
+        FluentActions.Invoking(() => r.Data).Should().Throw<InvalidOperationException>().WithMessage("*at most 1024*");
+    }
+
+    [Fact]
+    public void Serialize_PronounWithLoneSurrogate_ThrowsInvalidOperation()
+    {
+        var r = new SimOutfitResource(TestKey, BuildFixture(0x26));
+        r.Pronouns[1] = "\uD800";
+
+        FluentActions.Invoking(() => r.Data).Should().Throw<InvalidOperationException>().WithMessage("*not valid Unicode*");
+    }
 }

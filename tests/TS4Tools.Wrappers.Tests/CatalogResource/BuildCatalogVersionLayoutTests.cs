@@ -411,4 +411,34 @@ public class BuildCatalogVersionLayoutTests
         var act = () => new A8f7b517CatalogResource(new ResourceKey(A8f7b517CatalogResource.TypeId, 0, 0), bytes.ToArray());
         act.Should().Throw<UnsupportedResourceVersionException>();
     }
+
+
+    [Fact]
+    public void Cstl_UnverifiedVersion_IsNotWritten()
+    {
+        var cstl = new CstlResource(new ResourceKey(CstlResource.TypeId, 0, 0), default) { Version = 0x0F };
+
+        FluentActions.Invoking(() => cstl.Data).Should().Throw<InvalidOperationException>().WithMessage("*cannot be written*");
+    }
+
+    [Fact]
+    public void Crtr_Version6_WithUnk02Set_IsNotWritten()
+    {
+        // Version 0x06 stores a single flags byte; Unk02 would be dropped.
+        var crtr = new CrtrResource(new ResourceKey(CrtrResource.TypeId, 0, 0), default) { Version = 0x06, Unk02 = 1 };
+
+        FluentActions.Invoking(() => crtr.Data).Should().Throw<InvalidOperationException>().WithMessage("*Unk02*");
+    }
+
+    [Fact]
+    public void WallImgGroupEntry_ParseWithoutLength_MatchesParseWithLength()
+    {
+        var entry = new WallImgGroupEntry((CornerWallHeight)0xC3, new TgiReference(1, 2, 3), new TgiReference(4, 5, 6), new TgiReference(7, 8, 9));
+        var buffer = new byte[WallImgGroupEntry.SerializedSize];
+        entry.WriteTo(buffer);
+
+        WallImgGroupEntry.Parse(buffer).Should().Be(WallImgGroupEntry.Parse(buffer, out int bytesRead));
+        WallImgGroupEntry.Parse(buffer).Should().Be(entry);
+        bytesRead.Should().Be(WallImgGroupEntry.SerializedSize);
+    }
 }

@@ -233,6 +233,26 @@ public sealed class DeformerMapResource : TypedResource
         if (!allowEmpty && ScanLines.Any(l => l.IsEmpty))
             throw new InvalidOperationException($"DMAP version {Version} cannot store empty scan lines (version 7 or later required).");
 
+        // Same checks as the parser, so what is written can be read back: B1 is the bytes per pixel layer from
+        // version 9, and every uncompressed line must hold exactly width * layers * BytesPerLayer bytes (a line
+        // encoded for another B1 or version would shift every line after it).
+        if (Version >= VersionLayerBytes && B1 == 0)
+            throw new InvalidOperationException("DMAP bytes per layer (B1) is zero and cannot be written.");
+        if (ScanLines.Count > 0)
+        {
+            long width = (long)MaxCol - MinCol + 1;
+            int bytesPerLayer = BytesPerLayer;
+            foreach (var line in ScanLines)
+            {
+                if (line.IsEmpty || line.IsCompressed)
+                    continue;
+                long expected = width * (line.RobeChannel == RobeChannel.Present ? 2 : 1) * bytesPerLayer;
+                if (line.UncompressedPixels.Length != expected)
+                    throw new InvalidOperationException(
+                        $"DMAP uncompressed scan line holds {line.UncompressedPixels.Length} bytes but version 0x{Version:X} with {bytesPerLayer} bytes per layer needs {expected}; re-encode the line before writing.");
+            }
+        }
+
         int headerSize = HeaderSize;
         int size = GetSerializedSize(headerSize);
         var buffer = new byte[size];
@@ -390,6 +410,9 @@ public sealed class ScanLine
     /// <summary>Stored "is compressed" value of an empty scan line (version 7 and later).</summary>
     private const byte EmptyFlag = 2;
 
+    /// <summary>Stored data size of an empty scan line: its 3 header bytes.</summary>
+    private const ushort EmptyLineDataSize = 3;
+
     /// <summary>Size of the scan line data in bytes.</summary>
     public ushort ScanLineDataSize { get; set; }
 
@@ -454,7 +477,7 @@ public sealed class ScanLine
                 throw new InvalidDataException($"Invalid scan line compression value: {flag}");
             if (flag == EmptyFlag)
             {
-                if (scanLine.ScanLineDataSize != 3)
+                if (scanLine.ScanLineDataSize != EmptyLineDataSize)
                     throw new InvalidDataException($"Empty scan line has data size {scanLine.ScanLineDataSize}, expected 3");
                 scanLine.IsEmpty = true;
                 scanLine.RobeChannel = RobeChannel.Dropped;
@@ -530,14 +553,17 @@ public sealed class ScanLine
     /// </summary>
     public void Serialize(Span<byte> buffer, ref int offset)
     {
-        BinaryPrimitives.WriteUInt16LittleEndian(buffer[offset..], ScanLineDataSize);
-        offset += 2;
-
         if (IsEmpty)
         {
+            // An empty line is always its 3 header bytes; the parser refuses any other stored size.
+            BinaryPrimitives.WriteUInt16LittleEndian(buffer[offset..], EmptyLineDataSize);
+            offset += 2;
             buffer[offset++] = EmptyFlag;
             return;
         }
+
+        BinaryPrimitives.WriteUInt16LittleEndian(buffer[offset..], ScanLineDataSize);
+        offset += 2;
 
         buffer[offset++] = IsCompressed ? (byte)1 : (byte)0;
         buffer[offset++] = (byte)RobeChannel;

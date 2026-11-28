@@ -118,6 +118,8 @@ public sealed class CstlResource : SimpleCatalogResource
     /// Source: CSTLResource.cs lines 142-167 (0x0D: 21, otherwise 25). 0x12 and 0x14 are derived from S4S field names
     /// plus byte analysis verified against the installed game; the versions in between are refused.
     /// </remarks>
+    private bool HasVerifiedLayout => Version is <= 0x0E or 0x12 or 0x14;
+
     private int GetRefCount() => Version switch
     {
         0x0D => RefCountV0D,
@@ -223,6 +225,11 @@ public sealed class CstlResource : SimpleCatalogResource
     /// <inheritdoc/>
     protected override int GetTypeSpecificSerializedSize()
     {
+        // Write path (the size is computed before anything is written): refuse an unverified version with the
+        // same exception type as every other writer, rather than the parser's UnsupportedResourceVersionException.
+        if (!HasVerifiedLayout)
+            throw new InvalidOperationException($"{GetType().Name} version 0x{Version:X} has no verified layout and cannot be written.");
+
         int size = 0;
 
         // CSTLRefs (version-dependent: 21 or 25 refs * 16 bytes)

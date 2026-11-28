@@ -493,4 +493,38 @@ public class DeformerMapResourceTests
         ((byte)RobeChannel.Dropped).Should().Be(1);
         ((byte)RobeChannel.IsCopy).Should().Be(2);
     }
+
+
+    [Fact]
+    public void Serialize_Version9_ZeroBytesPerLayer_Throws()
+    {
+        var map = new DeformerMapResource(TestKey, BuildNewVersionMap(9, RobeChannel.Dropped));
+        map.B1 = 0;
+
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>().WithMessage("*B1*");
+    }
+
+    [Fact]
+    public void Serialize_UncompressedLineEncodedForAnotherLayerSize_Throws()
+    {
+        // The uncompressed line holds 4-byte layers; version 7 reads 3-byte layers, so writing it verbatim would
+        // misalign every following line.
+        var map = new DeformerMapResource(TestKey, BuildNewVersionMap(9, RobeChannel.Dropped, bytesPerLayer: 4));
+        map.Version = 7;
+
+        FluentActions.Invoking(() => map.Data).Should().Throw<InvalidOperationException>().WithMessage("*re-encode*");
+    }
+
+    [Fact]
+    public void Serialize_EmptyScanLineBuiltInCode_WritesTheSizeTheParserRequires()
+    {
+        var map = new DeformerMapResource(TestKey, BuildNewVersionMap(7, RobeChannel.Dropped));
+        int emptyIndex = map.ScanLines.FindIndex(l => l.IsEmpty);
+        map.ScanLines[emptyIndex] = new ScanLine { IsEmpty = true }; // ScanLineDataSize left at 0
+
+        var reparsed = new DeformerMapResource(TestKey, map.Data);
+
+        reparsed.ScanLines[emptyIndex].IsEmpty.Should().BeTrue();
+        reparsed.ScanLines[emptyIndex].ScanLineDataSize.Should().Be(3);
+    }
 }

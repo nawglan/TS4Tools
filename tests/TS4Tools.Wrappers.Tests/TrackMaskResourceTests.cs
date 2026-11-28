@@ -176,4 +176,18 @@ public class TrackMaskResourceTests
 
         registry.GetFactory(0x033260E3).Should().BeOfType<TrackMaskResourceFactory>();
     }
+
+
+    [Fact]
+    public void Factory_DataWithoutStandaloneMagic_FallsBackToRcol()
+    {
+        // Legacy registers this type as an RCOL (TrackMask.cs lines 160-166); data in that form still opens.
+        // RCOL header with no chunks: version 3, then four zero counts.
+        byte[] rcolBytes = [3, 0, 0, 0, .. new byte[16]];
+        var factory = new TrackMaskResourceFactory();
+
+        factory.Create(TestKey, rcolBytes).Should().BeOfType<RcolResource>();
+        factory.Create(TestKey, Create()).Should().BeOfType<TrackMaskResource>();
+        factory.Create(TestKey, ReadOnlyMemory<byte>.Empty).Should().BeOfType<TrackMaskResource>();
+    }
 }

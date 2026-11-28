@@ -590,26 +590,27 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         var entry = ResolveEntry(_loadedResourceItem);
         if (entry == null) return false;
 
-        ReadOnlyMemory<byte> data;
-        if (_currentEditor != null)
-        {
-            data = _currentEditor.GetData();
-        }
-        else if (_currentResourceWrapper is IResource resource)
-        {
-            // Property-grid-only edits on a viewer without its own editor state
-            data = resource.Data;
-        }
-        else
-        {
-            return false;
-        }
-
         try
         {
+            ReadOnlyMemory<byte> data;
+            if (_currentEditor != null)
+            {
+                data = _currentEditor.GetData();
+            }
+            else if (_currentResourceWrapper is IResource resource)
+            {
+                // Property-grid-only edits on a viewer without its own editor state. Serializing can refuse the
+                // edited state (e.g. a version with no known layout), which is reported like any commit error.
+                data = resource.Data;
+            }
+            else
+            {
+                return false;
+            }
+
             _package.ReplaceResource(entry, data);
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is InvalidOperationException or ResourceFormatException)
         {
             StatusMessage = $"Commit error: {ex.Message}";
             return false;

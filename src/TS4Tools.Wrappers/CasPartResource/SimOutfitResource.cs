@@ -507,6 +507,28 @@ public sealed class SimOutfitResource : TypedResource
         return list;
     }
 
+    // Same limits as the parser (strict UTF-8, at most MaxPronounLength bytes), so a pronoun that is written can be
+    // read back.
+    private void ValidatePronounsForWrite()
+    {
+        foreach (var pronoun in Pronouns)
+        {
+            int length;
+            try
+            {
+                length = StrictUtf8.GetByteCount(pronoun);
+            }
+            catch (EncoderFallbackException ex)
+            {
+                throw new InvalidOperationException("SimOutfit pronoun is not valid Unicode text and cannot be written.", ex);
+            }
+
+            if (length > MaxPronounLength)
+                throw new InvalidOperationException(
+                    $"SimOutfit pronoun is {length} bytes in UTF-8; at most {MaxPronounLength} can be written.");
+        }
+    }
+
     /// <inheritdoc/>
     /// <exception cref="InvalidOperationException">The version is not supported, or a list or blob does not fit the
     /// layout of <see cref="Version"/>.</exception>
@@ -515,6 +537,8 @@ public sealed class SimOutfitResource : TypedResource
         uint version = Version;
         if (!IsSupportedVersion(version))
             throw new InvalidOperationException($"SimOutfit version 0x{version:X} has no known layout and cannot be written.");
+        if (version >= VersionPronouns)
+            ValidatePronounsForWrite();
         int unknown13Size = Unknown13Size(version);
         if (Unknown13.Length != unknown13Size)
             throw new InvalidOperationException($"Unknown13 must be exactly {unknown13Size} bytes for SimOutfit version 0x{version:X}, got {Unknown13.Length}");

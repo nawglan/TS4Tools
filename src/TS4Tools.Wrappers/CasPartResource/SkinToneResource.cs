@@ -291,6 +291,12 @@ public sealed class SkinToneResource : TypedResource
         if (!IsSupportedVersion(Version))
             throw new InvalidOperationException($"SkinTone version 0x{Version:X} has no known layout and cannot be written.");
 
+        // The tan layout (0x0A+) does not store these; each tan state has its own texture and opacities. Refuse
+        // to drop a value rather than lose it silently.
+        if (IsTanLayout && (TextureInstance != 0 || MakeupOpacity != 0 || MakeupOpacity2 != 0))
+            throw new InvalidOperationException(
+                $"SkinTone version 0x{Version:X} does not store TextureInstance, MakeupOpacity or MakeupOpacity2 (they belong to the tan states); a set value would be lost. Move it to NoTan and clear it.");
+
         int size = GetSerializedSize();
         var buffer = new byte[size];
         var span = buffer.AsSpan();

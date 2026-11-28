@@ -33,6 +33,10 @@ public sealed class A8f7b517CatalogResource : ObjectCatalogResource
     protected override bool UsesVersionedCatalogHeader => true;
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// Legacy (A8F7B517CatalogResource.cs lines 48-55) has no version branches; only 0x01 occurs in (and is verified
+    /// against) the installed game.
+    /// </remarks>
     protected override uint? HighestSupportedVersion => MaxSupportedVersion;
 
     #region Properties
@@ -63,21 +67,6 @@ public sealed class A8f7b517CatalogResource : ObjectCatalogResource
     public A8f7b517CatalogResource(ResourceKey key, ReadOnlyMemory<byte> data)
         : base(key, data)
     {
-    }
-
-    /// <inheritdoc/>
-    protected override void Parse(ReadOnlySpan<byte> data)
-    {
-        // Refuse unverified versions before the header is read. Legacy (A8F7B517CatalogResource.cs lines 48-55) has
-        // no version branches; only 0x01 occurs in (and is verified against) the installed game.
-        if (data.Length >= 4)
-        {
-            uint version = BinaryPrimitives.ReadUInt32LittleEndian(data);
-            if (version > MaxSupportedVersion)
-                throw new UnsupportedResourceVersionException(nameof(A8f7b517CatalogResource), version, MaxSupportedVersion);
-        }
-
-        base.Parse(data);
     }
 
     /// <inheritdoc/>

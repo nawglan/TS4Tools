@@ -645,4 +645,31 @@ public class CasPartResourceVersionTests
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*cannot be written*");
     }
+
+
+    [Fact]
+    public void Serialize_ExcludeListLongerThanParserAccepts_Throws()
+    {
+        var casp = Load(Build(0x34));
+        while (casp.ExcludePartFlagsList.Count <= 64)
+            casp.ExcludePartFlagsList.Add(1);
+
+        var act = () => casp.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*at most 64*");
+    }
+
+    [Fact]
+    public void Serialize_ExcludeFlagsInTheRepresentationNotStored_Throws()
+    {
+        // 0x33+ stores the list only: a value in the scalar properties would be dropped.
+        var listVersion = Load(Build(0x34));
+        listVersion.ExcludePartFlags2 = 1;
+        FluentActions.Invoking(() => listVersion.Data).Should().Throw<InvalidOperationException>().WithMessage("*would be lost*");
+
+        // Before 0x33 the list is not stored: its entries would be dropped.
+        var scalarVersion = Load(Build(0x32));
+        scalarVersion.ExcludePartFlagsList.Add(1);
+        FluentActions.Invoking(() => scalarVersion.Data).Should().Throw<InvalidOperationException>().WithMessage("*would be lost*");
+    }
 }

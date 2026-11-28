@@ -313,6 +313,9 @@ public sealed class WallMatdEntryList
 /// The byte holds the wall height in its low bits and flags in its high bits; S4S names the flags RightSide,
 /// LeftSide, BothSides (0x40, value 64 in the S4S dump) and BumpSpec. Game data has 0xC3-0xC5, 0x93-0x95,
 /// 0xA3-0xA5 (3 references) and 0x43-0x45 (diffuse only), so bit 0x80 (BumpSpec) gates the bump/specular references.
+/// Legacy writes three references whatever the byte holds, so an entry authored with legacy tools whose byte lacks
+/// bit 0x80 (legacy's default for a new entry is 0x00) is 49 bytes on disk but read as 17 here; such a resource
+/// fails to parse (or misreads the entries after it). No such entry exists in the installed game.
 /// Verified against all 22,946 CWAL resources in the installed game. S4S reports 0x93 as RightSide + BumpSpec and
 /// 0xA3 as LeftSide + BumpSpec (wall height 3), so 0x10 is RightSide and 0x20 is LeftSide.
 /// </remarks>
@@ -367,6 +370,12 @@ public readonly record struct WallImgGroupEntry(
     /// Serialized size of this entry (49 bytes with bump/specular maps, 17 without).
     /// </summary>
     public int SerializedLength => HasBumpSpecularMaps ? SerializedSize : DiffuseOnlySerializedSize;
+
+    /// <summary>
+    /// Parses a wall image group entry from binary data (17 or 49 bytes, depending on the flag byte).
+    /// </summary>
+    /// <param name="data">The data positioned at the entry.</param>
+    public static WallImgGroupEntry Parse(ReadOnlySpan<byte> data) => Parse(data, out _);
 
     /// <summary>
     /// Parses a wall image group entry from binary data.

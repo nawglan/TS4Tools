@@ -128,6 +128,11 @@ public sealed class CrtrResource : SimpleCatalogResource
     /// </remarks>
     protected override void SerializeTypeSpecific(Span<byte> buffer, ref int offset)
     {
+        // Version 0x06+ stores one flags byte (Unk01); a value left in Unk02 would be lost silently.
+        if (Version >= SingleByteVersion && Unk02 != 0)
+            throw new InvalidOperationException(
+                $"{GetType().Name} version 0x{Version:X} does not store Unk02 (it is bit 1 of the Unk01 flags byte from 0x06); fold it into Unk01 and clear it.");
+
         // Unk01
         buffer[offset++] = Unk01;
 

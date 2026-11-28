@@ -27,7 +27,7 @@ internal sealed class TypeStats(uint resourceType, string wrapper, string family
     /// <summary>Zero-length resources (not checked: an empty buffer means "new resource" to every wrapper).</summary>
     public int Empty { get; private set; }
     /// <summary>
-    /// Versions newer than any legacy layout, refused by the wrapper with
+    /// Versions with no known layout (newer than the highest supported, or an unverified one below it), refused by the wrapper with
     /// <see cref="UnsupportedResourceVersionException"/> (documented legacy limitation, not a failure).
     /// </summary>
     public int Unsupported { get; private set; }
@@ -350,7 +350,7 @@ internal static class RealDataHarness
         sb.AppendLine("(`TS4TOOLS_REALDATA_CAP`, 0 = all).");
         sb.AppendLine();
         sb.AppendLine("Columns: *present* = resources of the type in the scanned packages; *sampled* = parsed;");
-        sb.AppendLine("*read* = decompression failures; *parse*/*write* = exceptions; *empty* = zero-length resources (not checked); *unsupp.* = versions newer than any legacy");
+        sb.AppendLine("*read* = decompression failures; *parse*/*write* = exceptions; *empty* = zero-length resources (not checked); *unsupp.* = versions with no known");
         sb.AppendLine("layout, refused by the wrapper (see below); *mismatch* = output differs from the");
         sb.AppendLine("original (*stable* = of those, how many re-parse to identical output); *fail* = what the family tests assert to be 0.");
         sb.AppendLine();

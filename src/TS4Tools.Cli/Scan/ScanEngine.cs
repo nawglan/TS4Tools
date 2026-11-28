@@ -312,8 +312,10 @@ internal static partial class ScanEngine
         {
             var k = (ex.ResourceName, ex.Version, ex.MaxSupportedVersion);
             stats.Versions[k] = stats.Versions.GetValueOrDefault(k) + 1;
-            return (ScanClass.UnsupportedVersion,
-                $"{ex.ResourceName} version 0x{ex.Version:X} (max 0x{ex.MaxSupportedVersion:X})");
+            // A version at or below the maximum is an unverified gap, not a newer version.
+            return (ScanClass.UnsupportedVersion, ex.Version > ex.MaxSupportedVersion
+                ? $"{ex.ResourceName} version 0x{ex.Version:X} (max 0x{ex.MaxSupportedVersion:X})"
+                : $"{ex.ResourceName} version 0x{ex.Version:X} (no verified layout; max 0x{ex.MaxSupportedVersion:X})");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

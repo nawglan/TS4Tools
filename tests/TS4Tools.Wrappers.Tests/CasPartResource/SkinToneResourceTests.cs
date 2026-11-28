@@ -315,4 +315,15 @@ public class SkinToneResourceTests
         w.Write(makeup);
         w.Write(makeup2);
     }
+
+
+    [Fact]
+    public void Serialize_TanLayoutWithLegacyOnlyFieldSet_Throws()
+    {
+        // 0x0A+ does not store TextureInstance / MakeupOpacity / MakeupOpacity2; a set value would be dropped.
+        var resource = new SkinToneResource(TestKey, CreateTanLayoutData(0x0C));
+        resource.TextureInstance = 0x1234;
+
+        FluentActions.Invoking(() => resource.Data).Should().Throw<InvalidOperationException>().WithMessage("*would be lost*");
+    }
 }

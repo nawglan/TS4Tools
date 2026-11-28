@@ -275,7 +275,8 @@ public class CatalogRealDataLayoutTests
         [
             new A8f7b517CatalogResource(new ResourceKey(A8f7b517CatalogResource.TypeId, 0, 0), default) { Version = 0x02 },
             new RoofStyleResource(new ResourceKey(RoofStyleResource.TypeId, 0, 0), default) { Version = 0x06 },
-            new C48c28979CatalogResource(new ResourceKey(C48c28979CatalogResource.TypeId, 0, 0), default) { Version = 0x1B },
+            new C48c28979CatalogResource(new ResourceKey(C48c28979CatalogResource.TypeId, 0, 0), default) { Version = 0x1B, Unknown5 = 5 },
+            new C48c28979CatalogResource(new ResourceKey(C48c28979CatalogResource.TypeId, 0, 0), default) { Version = 0x1A, Unknown5 = 0 },
             new C48c28979CatalogResource(new ResourceKey(C48c28979CatalogResource.TypeId, 0, 0), default) { Version = 0x1A, Unknown5 = 3 },
             new C48c28979CatalogResource(new ResourceKey(C48c28979CatalogResource.TypeId, 0, 0), default) { Version = 0x1A, Unknown5 = 6 },
         ];

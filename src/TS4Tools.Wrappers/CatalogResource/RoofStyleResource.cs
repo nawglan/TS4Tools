@@ -40,6 +40,9 @@ public sealed class RoofStyleResource : ObjectCatalogResource
     protected override bool UsesVersionedCatalogHeader => true;
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// Legacy (RoofStyleResource.cs lines 51-61) has no version branches; 0x05 is verified against the installed game.
+    /// </remarks>
     protected override uint? HighestSupportedVersion => MaxSupportedVersion;
 
     #region Properties
@@ -98,21 +101,6 @@ public sealed class RoofStyleResource : ObjectCatalogResource
     public RoofStyleResource(ResourceKey key, ReadOnlyMemory<byte> data)
         : base(key, data)
     {
-    }
-
-    /// <inheritdoc/>
-    protected override void Parse(ReadOnlySpan<byte> data)
-    {
-        // Refuse unverified versions before the header is read. Legacy (RoofStyleResource.cs lines 51-61) has no
-        // version branches; 0x05 is verified against the installed game.
-        if (data.Length >= 4)
-        {
-            uint version = BinaryPrimitives.ReadUInt32LittleEndian(data);
-            if (version > MaxSupportedVersion)
-                throw new UnsupportedResourceVersionException(nameof(RoofStyleResource), version, MaxSupportedVersion);
-        }
-
-        base.Parse(data);
     }
 
     /// <inheritdoc/>

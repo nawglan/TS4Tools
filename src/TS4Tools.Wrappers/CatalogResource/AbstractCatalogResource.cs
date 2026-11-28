@@ -272,21 +272,11 @@ public abstract class AbstractCatalogResource : TypedResource
         // version 4 (10,774) and 5 (407,740) COBJ/CCOL resource in the installed game.
         AuralPropertiesU1 = [];
         AuralPropertiesU2 = 0;
-        if (AuralPropertiesVersion >= 4)
+        if (AuralPropertiesVersion >= AuralPropertiesTail.ListVersion)
         {
-            int count = data[offset++];
-            if (count * 4 > data.Length - offset)
-                throw new ResourceFormatException($"{GetType().Name} aural properties list count {count} exceeds the remaining {data.Length - offset} bytes.");
-
-            AuralPropertiesU1 = new List<uint>(count);
-            for (int i = 0; i < count; i++)
-            {
-                AuralPropertiesU1.Add(BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]));
-                offset += 4;
-            }
-
-            if (AuralPropertiesVersion >= 5)
-                AuralPropertiesU2 = data[offset++];
+            AuralPropertiesTail.Read(data, ref offset, AuralPropertiesVersion, GetType().Name, out var u1, out byte u2);
+            AuralPropertiesU1 = u1;
+            AuralPropertiesU2 = u2;
         }
 
         // Unused fields
@@ -405,18 +395,8 @@ public abstract class AbstractCatalogResource : TypedResource
             buffer[offset++] = IsOverrideAmbience;
         }
 
-        if (AuralPropertiesVersion >= 4)
-        {
-            buffer[offset++] = (byte)AuralPropertiesU1.Count;
-            foreach (uint value in AuralPropertiesU1)
-            {
-                BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), value);
-                offset += 4;
-            }
-
-            if (AuralPropertiesVersion >= 5)
-                buffer[offset++] = AuralPropertiesU2;
-        }
+        if (AuralPropertiesVersion >= AuralPropertiesTail.ListVersion)
+            AuralPropertiesTail.Write(buffer, ref offset, AuralPropertiesVersion, AuralPropertiesU1, AuralPropertiesU2);
 
         // Unused fields
         BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), Unused0);
@@ -544,15 +524,8 @@ public abstract class AbstractCatalogResource : TypedResource
         if (AuralPropertiesVersion == 3)
             size += 9; // instanceId(8) + override(1)
 
-        if (AuralPropertiesVersion >= 4)
-        {
-            if (AuralPropertiesU1.Count > byte.MaxValue)
-                throw new InvalidOperationException($"AuralPropertiesU1 has {AuralPropertiesU1.Count} entries; the format stores at most {byte.MaxValue}.");
-            size += 1 + (AuralPropertiesU1.Count * 4); // count + uint32 list
-        }
-
-        if (AuralPropertiesVersion >= 5)
-            size += 1; // AuralPropertiesU2
+        if (AuralPropertiesVersion >= AuralPropertiesTail.ListVersion)
+            size += AuralPropertiesTail.GetSerializedSize(AuralPropertiesVersion, AuralPropertiesU1); // count + list (+ U2)
 
         // Unused: 3 * 4 = 12
         size += 12;
