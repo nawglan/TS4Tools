@@ -46,6 +46,35 @@ public class GeomResourceFactoryTests
 
         rcol.Chunks[0].Block.Should().BeOfType<GeomBlock>();
         rcol.Chunks[0].TgiBlock.ResourceType.Should().Be(0x015A1849u);
+        rcol.IsDirty.Should().BeFalse();
+        rcol.Data.ToArray().Should().Equal(data, "the stored type of 0 is written back, as the game stores it");
+    }
+
+    [Fact]
+    public void Create_ChunkWithZeroTgiType_StaysZeroAfterTheBlockIsEdited()
+    {
+        var data = BuildGeomRcol(chunkType: 0);
+        var rcol = (RcolResource)new GeomResourceFactory().Create(Key, data);
+
+        var geom = (GeomBlock)rcol.Chunks[0].Block;
+        geom.TgiBlocks.Add(new RcolTgiBlock(0x1234, 0x00B2D882, 0));
+        rcol.MarkChanged();
+
+        rcol.IsDirty.Should().BeTrue();
+        var written = rcol.Data.ToArray();
+        written.Should().NotEqual(data, "the block was edited");
+        BinaryPrimitives.ReadUInt32LittleEndian(written.AsSpan(0x1C)).Should().Be(0u);
+    }
+
+    [Fact]
+    public void Create_ChunkWithZeroTgiType_OutputReparsesToTheSameBytes()
+    {
+        var data = BuildGeomRcol(chunkType: 0);
+
+        var rcol = (RcolResource)new GeomResourceFactory().Create(Key, data);
+        var again = (RcolResource)new GeomResourceFactory().Create(Key, rcol.Data);
+
+        again.Data.ToArray().Should().Equal(data);
     }
 
     [Fact]

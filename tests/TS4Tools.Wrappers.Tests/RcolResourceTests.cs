@@ -287,4 +287,66 @@ public class RcolResourceTests
         resource.Chunks[0].Block.Data.Length.Should().Be(chunkData.Length);
         resource.Chunks[0].Block.Tag.Should().Be("MODL");
     }
+
+    [Fact]
+    public void SingleChunk_StoredTypeZero_IsInferredInMemoryButWrittenBackAsZero()
+    {
+        // Game files store 0 here. Legacy (GenericRCOLResource.cs lines 90-94, 118) writes the inferred
+        // type back; TS4Tools keeps the stored value so the resource round-trips byte-identically.
+        var data = CreateMinimalRcol(chunkType: 0);
+        var key = new ResourceKey(RcolConstants.Modl, 0, 0x1234);
+
+        var resource = new RcolResource(key, data);
+
+        resource.Chunks[0].TgiBlock.ResourceType.Should().Be(RcolConstants.Modl);
+        resource.Chunks[0].Block.Tag.Should().Be("MODL");
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void SingleChunk_StoredRealType_IsWrittenBackUnchanged()
+    {
+        // A file saved by s4pe carries the real type; it is kept as stored.
+        var data = CreateMinimalRcol(chunkType: RcolConstants.Modl);
+        var key = new ResourceKey(RcolConstants.Modl, 0, 0x1234);
+
+        var resource = new RcolResource(key, data);
+
+        resource.Data.ToArray().Should().Equal(data);
+        BinaryPrimitives.ReadUInt32LittleEndian(resource.Data.Span[0x1C..]).Should().Be(RcolConstants.Modl);
+    }
+
+    [Fact]
+    public void SingleChunk_StoredTypeZero_WritesTheInferredTypeOnceASecondChunkIsAdded()
+    {
+        // The type is only re-inferred on load while there is exactly one chunk (GenericRCOLResource.cs
+        // line 86), so a stored 0 may only be written back for a single-chunk resource.
+        var data = CreateMinimalRcol(chunkType: 0);
+        var key = new ResourceKey(RcolConstants.Modl, 0, 0x1234);
+        var resource = new RcolResource(key, data);
+
+        resource.AddChunk(new RcolTgiBlock(2, RcolConstants.Modl, 0), new TS4Tools.Wrappers.MeshChunks.ModlBlock(ValidModl()));
+
+        var written = resource.Data.ToArray();
+        BinaryPrimitives.ReadUInt32LittleEndian(written.AsSpan(0x1C)).Should().Be(RcolConstants.Modl);
+        var reparsed = new RcolResource(key, written);
+        reparsed.Chunks[0].TgiBlock.ResourceType.Should().Be(RcolConstants.Modl);
+
+        // Back to one chunk: the original bytes come back.
+        resource.RemoveChunkAt(1);
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void SingleChunk_StoredTypeZero_ReplaceChunkWritesTheGivenType()
+    {
+        var data = CreateMinimalRcol(chunkType: 0);
+        var key = new ResourceKey(RcolConstants.Modl, 0, 0x1234);
+        var resource = new RcolResource(key, data);
+
+        var tgi = new RcolTgiBlock(1, RcolConstants.Modl, 0);
+        resource.ReplaceChunk(0, tgi, (RcolBlock)resource.Chunks[0].Block);
+
+        BinaryPrimitives.ReadUInt32LittleEndian(resource.Data.Span[0x1C..]).Should().Be(RcolConstants.Modl);
+    }
 }

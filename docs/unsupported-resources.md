@@ -13,28 +13,16 @@ Classes: **ok** (a TS4Tools wrapper parsed it and re-serialised it byte-identica
 | Packages that failed to open | 0 |
 | Resources | 4,716,145 |
 | Resource types | 156 |
-| ok | 3,267,603 |
+| ok | 3,452,579 |
 | unwrapped | 1,168,179 |
 | unsupported-version | 0 |
 | parse-error | 0 |
-| roundtrip-mismatch | 184,976 |
+| roundtrip-mismatch | 0 |
 | empty | 95,387 |
 
 ## Wrapped types with problems
 
-| Type | Tag | Wrapper | Total | ok | unsupported-version | parse-error | roundtrip-mismatch | empty |
-|---|---|---|---:|---:|---:|---:|---:|---:|
-| `0x015A1849` | GEOM | GeomResource | 185,627 | 0 | 0 | 0 | 184,976 | 651 |
-
-## Problem details
-
-### `0x015A1849` GEOM (GeomResource)
-
-Samples:
-
-- roundtrip-mismatch: `015A1849:000011C1:8A91E4EFED621E3B` in `Data/Client/ClientDeltaBuild0.package` — 2203 bytes in, 2203 out, first difference at 0x1C
-- roundtrip-mismatch: `015A1849:000011C2:8A91E4EFED621E3B` in `Data/Client/ClientDeltaBuild0.package` — 1757 bytes in, 1757 out, first difference at 0x1C
-- roundtrip-mismatch: `015A1849:000011C3:8A91E4EFED621E3B` in `Data/Client/ClientDeltaBuild0.package` — 2075 bytes in, 2075 out, first difference at 0x1C
+None.
 
 ## Unwrapped types (no TS4Tools wrapper)
 
@@ -127,6 +115,7 @@ Samples:
 | Type | Tag | Wrapper | Count |
 |---|---|---|---:|
 | `0x00B2D882` | _IMG | ImageResource | 234,527 |
+| `0x015A1849` | GEOM | GeomResource | 185,627 |
 | `0x0166038C` | _KEY | NameMapResource | 4 |
 | `0x01661233` | MODL | RcolResource | 53,114 |
 | `0x01D0E75D` | MATD | RcolResource | 28,554 |
