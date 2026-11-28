@@ -202,6 +202,8 @@ public sealed class RcolResource : TypedResource
 
             // Legacy infers the type of a single chunk with a zero type from the tag in its data
             // (GenericRCOLResource.cs lines 90-94), whatever the index said about its position.
+            // The inferred type is used in memory only: Serialize writes the stored 0 back.
+            bool storedTypeWasZero = false;
             if (chunkCount == 1 && chunkTgis[0].ResourceType == 0
                 && index[0].Length >= 4 && index[0].Position <= (uint)(data.Length - 4))
             {
@@ -213,6 +215,7 @@ public sealed class RcolResource : TypedResource
                         chunkTgis[0].Instance,
                         inferredType,
                         chunkTgis[0].ResourceGroup);
+                    storedTypeWasZero = true;
                 }
             }
 
@@ -237,7 +240,10 @@ public sealed class RcolResource : TypedResource
                     chunkTgis[i],
                     block,
                     index[i].Position,
-                    index[i].Length));
+                    index[i].Length)
+                {
+                    StoredTypeWasZero = storedTypeWasZero, // only ever set for a single chunk
+                });
             }
 
             IsValid = true;
@@ -273,10 +279,16 @@ public sealed class RcolResource : TypedResource
 
         // Write chunk TGI blocks
         // Source: GenericRCOLResource.cs line 118
+        // Deliberate difference from legacy: a chunk whose type was stored as 0 and inferred from its tag
+        // (lines 90-94) is written with 0 again. Legacy writes the inferred type, which changes bytes
+        // 0x1C-0x1F of every standalone GEOM in the game.
         var tgiBuffer = new byte[RcolTgiBlock.Size];
         foreach (var chunk in _chunks)
         {
-            chunk.TgiBlock.Write(tgiBuffer);
+            var tgi = chunk.StoredTypeWasZero
+                ? new RcolTgiBlock(chunk.TgiBlock.Instance, 0, chunk.TgiBlock.ResourceGroup)
+                : chunk.TgiBlock;
+            tgi.Write(tgiBuffer);
             writer.Write(tgiBuffer);
         }
 
@@ -478,7 +490,11 @@ public sealed class RcolResource : TypedResource
     /// </summary>
     internal void SetChunkSilently(int index, RcolTgiBlock tgi, RcolBlock block)
     {
-        _chunks[index] = new RcolChunkEntry(tgi, block, _chunks[index].Position, _chunks[index].Length);
+        var old = _chunks[index];
+        _chunks[index] = new RcolChunkEntry(tgi, block, old.Position, old.Length)
+        {
+            StoredTypeWasZero = old.StoredTypeWasZero, // a post-parse fix-up, not an edit of the TGI
+        };
     }
 
     /// <summary>

@@ -43,7 +43,7 @@ Resources without a registered wrapper (not checked): 56159.
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | `0x0069453E` | Text | Data | 1 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x00B2D882` | Image | Image | 5 | 1340 | 1340 | 0 | 0 | 0 | 156 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x015A1849` | Geom | Rcol | 7 | 11415 | 11415 | 0 | 0 | 0 | 67 | 0 | 10790/0 | 0 (0) | 0 |  |
+| `0x015A1849` | Geom | Rcol | 7 | 11415 | 11415 | 0 | 0 | 0 | 67 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0166038C` | NameMap | Data | 2 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x01661233` | Rcol | Rcol | 5 | 7023 | 7023 | 0 | 0 | 0 | 310 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x01D0E75D` | Rcol | Rcol | 3 | 7141 | 7141 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -142,7 +142,7 @@ Resources without a registered wrapper (not checked): 56159.
 Inherited legacy behaviour (column *legacy*: resources equal to legacy's predicted rewrite / accepted
 legacy failures). Accepted mismatches must still be re-parse stable:
 
-- RCOL family, single-chunk resources: legacy always recomputes the one index entry as Position = 0x2C + externalCount * 16, Length = rest of the stream, and replaces a chunk TGI type of 0 with the type for the chunk's tag (`GenericRCOLResource.cs` lines 84-94), then writes those values (UnParse, line 118 ff.). The harness applies exactly these changes to the original before comparing (every standalone GEOM has type 0; some mod BONDs store a short length).
+- RCOL family, single-chunk resources: legacy always recomputes the one index entry as Position = 0x2C + externalCount * 16, Length = rest of the stream (`GenericRCOLResource.cs` lines 84-89), then writes those values (UnParse, lines 136-137). The harness applies exactly this change to the original before comparing (some mod BONDs store a short length). Legacy also replaces a chunk TGI type of 0 with the type for the chunk's tag (lines 90-94) and writes it; TS4Tools infers the type in memory but writes the stored 0 back, so every standalone GEOM (all store 0) is byte-identical.
 
 Versions refused as having no known layout (`UnsupportedResourceVersionException`; the
 wrapper cites the legacy code in each check):
