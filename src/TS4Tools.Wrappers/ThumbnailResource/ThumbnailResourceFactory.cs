@@ -6,6 +6,10 @@ namespace TS4Tools.Wrappers;
 /// </summary>
 /// <remarks>
 /// Source: legacy_references/Sims4Tools/s4pi Wrappers/ImageResource/ThumbnailResource.cs lines 329-335
+/// <para>The first nine types are the legacy ThumbnailResourceHandler list. 0x8E71065D, 0xA1FF2FC4, 0xAB19BCBA,
+/// 0xB67673A2 and 0xBD491726 are newer game thumbnail types (listed as THUM / UNKN in
+/// legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt, no legacy handler); every sample in the
+/// game's thumbnails.package files is JFIF with an ALFA alpha-PNG block, i.e. the same payload.</para>
 /// </remarks>
 [ResourceHandler(0x0D338A3A)]
 [ResourceHandler(0x16CCF748)]
@@ -13,6 +17,11 @@ namespace TS4Tools.Wrappers;
 [ResourceHandler(0x3C1AF1F2)]
 [ResourceHandler(0x3C2A8647)]
 [ResourceHandler(0x5B282D45)]
+[ResourceHandler(0x8E71065D)]
+[ResourceHandler(0xA1FF2FC4)]
+[ResourceHandler(0xAB19BCBA)]
+[ResourceHandler(0xB67673A2)]
+[ResourceHandler(0xBD491726)]
 [ResourceHandler(0xCD9DE247)]
 [ResourceHandler(0xE18CAEE2)]
 [ResourceHandler(0xE254AE6E)]

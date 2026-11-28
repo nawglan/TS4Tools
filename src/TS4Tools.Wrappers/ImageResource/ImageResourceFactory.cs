@@ -16,8 +16,11 @@ namespace TS4Tools.Wrappers;
 /// <para>ImageResources.txt overlaps ThumbnailResourceHandler on 0x3C1AF1F2, 0x5B282D45 and 0xCD9DE247. Legacy
 /// WrapperDealer's choice is unspecified there (unstable sort, WrapperDealer.cs lines 114, 120); the registry ranks
 /// the Thumbnail factory's attribute claims above this list, so the JFIF+ALFA thumbnail wrapper handles them.</para>
+/// <para>0xB6C8B6A0 (_IMG, .dds in legacy Extensions.txt) is not in ImageResources.txt; every sample in
+/// ClientFullBuild6.package is a plain "DDS " file, so it is claimed here.</para>
 /// </remarks>
 [ResourceHandler(DstType)]
+[ResourceHandler(0xB6C8B6A0)]
 public sealed class ImageResourceFactory : IResourceFactory, IResourceTypeProvider
 {
     /// <summary>Manifest name of the embedded type list.</summary>

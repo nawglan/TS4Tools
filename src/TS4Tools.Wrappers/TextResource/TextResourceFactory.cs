@@ -13,8 +13,13 @@ namespace TS4Tools.Wrappers;
 /// (first token of each line). 0x02D5DF13 ("JAZZ tuning") is listed there; legacy has no other WrapperDealer
 /// handler for it, so it carries an explicit higher-priority claim to make sure Text wins over any other
 /// discovered claim (e.g. a chunk-level RCOL registration).
+/// <para>0x0333406C (UI.package EULA/legal text, "&lt;xml&gt;" wrapper) and 0xA576C2E7 (UTF-8 XML, optionally with BOM) are
+/// tagged _XML in legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt but are not in the legacy
+/// TextResources.txt, so they are claimed here instead of editing the verbatim embedded list.</para>
 /// </remarks>
 [ResourceHandler(JazzTuningType, Priority = 1)]
+[ResourceHandler(0x0333406C)]
+[ResourceHandler(0xA576C2E7)]
 public sealed class TextResourceFactory : IResourceFactory, IResourceTypeProvider
 {
     /// <summary>Manifest name of the embedded type list.</summary>
