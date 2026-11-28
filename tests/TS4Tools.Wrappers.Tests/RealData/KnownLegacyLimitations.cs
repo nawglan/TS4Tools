@@ -46,8 +46,9 @@ internal static class KnownLegacyLimitations
         "so every standalone GEOM (all store 0) is byte-identical.";
 
     /// <summary>
-    /// Predicts legacy's output for a resource whose original bytes legacy is known to normalize, or returns
-    /// <paramref name="original"/> unchanged.
+    /// Predicts the output for a resource whose original bytes legacy is known to normalize and the port
+    /// follows it, or returns <paramref name="original"/> unchanged. This is legacy's normalisation minus the
+    /// one deliberate difference: legacy also rewrites a stored chunk type of 0, which TS4Tools does not.
     /// </summary>
     public static byte[] LegacyRewrite(string family, byte[] original)
     {

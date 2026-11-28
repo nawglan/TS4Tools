@@ -56,10 +56,14 @@ public class GeomResourceFactoryTests
         var data = BuildGeomRcol(chunkType: 0);
         var rcol = (RcolResource)new GeomResourceFactory().Create(Key, data);
 
+        var geom = (GeomBlock)rcol.Chunks[0].Block;
+        geom.TgiBlocks.Add(new RcolTgiBlock(0x1234, 0x00B2D882, 0));
         rcol.MarkChanged();
 
         rcol.IsDirty.Should().BeTrue();
-        BinaryPrimitives.ReadUInt32LittleEndian(rcol.Data.Span[0x1C..]).Should().Be(0u);
+        var written = rcol.Data.ToArray();
+        written.Should().NotEqual(data, "the block was edited");
+        BinaryPrimitives.ReadUInt32LittleEndian(written.AsSpan(0x1C)).Should().Be(0u);
     }
 
     [Fact]

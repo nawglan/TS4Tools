@@ -28,7 +28,9 @@ public sealed class RcolChunkEntry
 
     /// <summary>
     /// True when the file stored a type of 0 for this chunk and <see cref="TgiBlock"/> carries the type
-    /// inferred from the chunk's tag. The stored 0 is written back so the resource keeps its original bytes.
+    /// inferred from the chunk's tag. While the resource has exactly one chunk the stored 0 is written back, so
+    /// the resource keeps its original bytes; with more chunks the inferred type is written, because the type
+    /// is only re-inferred on load for a single chunk (GenericRCOLResource.cs line 86).
     /// Source: GenericRCOLResource.cs lines 90-94 (the inference). Legacy writes the inferred type (line 118);
     /// TS4Tools deliberately does not, because every standalone GEOM in the game stores 0.
     /// </summary>
