@@ -7,6 +7,10 @@ namespace TS4Tools.Wrappers.CatalogResource;
 /// Contains wall pattern data with material references and texture groups.
 ///
 /// Source: legacy_references/Sims4Tools/s4pi Wrappers/CatalogResource/CWALResource.cs lines 28-445
+/// (legacy always reads three image references per corner texture group). Groups whose flag byte lacks bit 0x80
+/// carry only the diffuse map; derived from S4S field names (WallCorners Flags: BothSides, BumpSpec, ...) plus byte
+/// analysis verified against the installed game (all 22,946 CWAL resources, versions 0x07 and 0x08, walk to their
+/// exact end; 87 of them contain such groups). Versions above 0x08 do not occur in the game and are refused.
 /// </summary>
 public sealed class CwalResource : SimpleCatalogResource
 {
@@ -14,6 +18,13 @@ public sealed class CwalResource : SimpleCatalogResource
     /// Type ID for CWAL resources.
     /// </summary>
     public const uint TypeId = 0xD5F0F921;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Legacy reads every version with one layout (CWALResource.cs lines 110-120). Versions up to 0x08 are verified
+    /// against the installed game; newer ones are refused.
+    /// </remarks>
+    protected override uint? MaxSupportedVersion => 0x08;
 
     #region Properties
 
@@ -294,9 +305,17 @@ public sealed class WallMatdEntryList
 }
 
 /// <summary>
-/// A wall image group entry containing height and 3 TGI references (diffuse, bump, specular maps).
-/// Source: CWALResource.cs lines 309-432
+/// A wall image group entry containing a flag/height byte and the diffuse map, plus bump and specular maps when
+/// the byte has bit 0x80 set (<see cref="HasBumpSpecularMaps"/>).
+/// Source: CWALResource.cs lines 309-432 (legacy always reads 3 references; its enum only knows 0xC3-0xC5).
 /// </summary>
+/// <remarks>
+/// The byte holds the wall height in its low bits and flags in its high bits; S4S names the flags RightSide,
+/// LeftSide, BothSides (0x40, value 64 in the S4S dump) and BumpSpec. Game data has 0xC3-0xC5, 0x93-0x95,
+/// 0xA3-0xA5 (3 references) and 0x43-0x45 (diffuse only), so bit 0x80 (BumpSpec) gates the bump/specular references.
+/// Verified against all 22,946 CWAL resources in the installed game. Which of 0x10/0x20 is RightSide or LeftSide is
+/// not verified.
+/// </remarks>
 public readonly record struct WallImgGroupEntry(
     CornerWallHeight Height,
     TgiReference DiffuseMap,
@@ -304,37 +323,88 @@ public readonly record struct WallImgGroupEntry(
     TgiReference SpecularMap)
 {
     /// <summary>
-    /// Serialized size: 1 (height) + 3 * 16 (TGIs) = 49 bytes.
+    /// Serialized size with bump and specular maps: 1 (height) + 3 * 16 (TGIs) = 49 bytes.
     /// </summary>
     public const int SerializedSize = 1 + (TgiReference.SerializedSize * 3);
 
     /// <summary>
+    /// Serialized size of a diffuse-only entry: 1 (height) + 16 (TGI) = 17 bytes.
+    /// </summary>
+    public const int DiffuseOnlySerializedSize = 1 + TgiReference.SerializedSize;
+
+    /// <summary>
+    /// Flag bit (S4S <c>BumpSpec</c>) that marks the presence of <see cref="BumpMap"/> and <see cref="SpecularMap"/>.
+    /// </summary>
+    public const byte BumpSpecularFlag = 0x80;
+
+    /// <summary>
+    /// Whether the bump and specular references are stored (bit 0x80 of <see cref="Height"/>).
+    /// </summary>
+    public bool HasBumpSpecularMaps => ((byte)Height & BumpSpecularFlag) != 0;
+
+    /// <summary>
+    /// Serialized size of this entry (49 bytes with bump/specular maps, 17 without).
+    /// </summary>
+    public int SerializedLength => HasBumpSpecularMaps ? SerializedSize : DiffuseOnlySerializedSize;
+
+    /// <summary>
     /// Parses a wall image group entry from binary data.
     /// </summary>
-    public static WallImgGroupEntry Parse(ReadOnlySpan<byte> data)
+    /// <param name="data">The data positioned at the entry.</param>
+    /// <param name="bytesRead">17 or 49, depending on the flag byte.</param>
+    public static WallImgGroupEntry Parse(ReadOnlySpan<byte> data, out int bytesRead)
     {
+        if (data.Length < DiffuseOnlySerializedSize)
+            throw new InvalidDataException("WallImgGroupEntry truncated");
+
         int offset = 0;
         var height = (CornerWallHeight)data[offset++];
         var diffuse = TgiReference.Parse(data[offset..]);
         offset += TgiReference.SerializedSize;
-        var bump = TgiReference.Parse(data[offset..]);
-        offset += TgiReference.SerializedSize;
-        var specular = TgiReference.Parse(data[offset..]);
+        var bump = TgiReference.Empty;
+        var specular = TgiReference.Empty;
+        if (((byte)height & BumpSpecularFlag) != 0)
+        {
+            if (data.Length - offset < TgiReference.SerializedSize * 2)
+                throw new InvalidDataException("WallImgGroupEntry truncated in bump/specular references");
+            bump = TgiReference.Parse(data[offset..]);
+            offset += TgiReference.SerializedSize;
+            specular = TgiReference.Parse(data[offset..]);
+            offset += TgiReference.SerializedSize;
+        }
+
+        bytesRead = offset;
         return new WallImgGroupEntry(height, diffuse, bump, specular);
     }
 
     /// <summary>
     /// Writes the entry to a buffer.
     /// </summary>
-    public void WriteTo(Span<byte> buffer)
+    /// <returns>The number of bytes written (see <see cref="SerializedLength"/>).</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The flag byte has no bump/specular bit but <see cref="BumpMap"/> or <see cref="SpecularMap"/> is set (they
+    /// would be lost).
+    /// </exception>
+    public int WriteTo(Span<byte> buffer)
     {
         int offset = 0;
         buffer[offset++] = (byte)Height;
         DiffuseMap.WriteTo(buffer[offset..]);
         offset += TgiReference.SerializedSize;
-        BumpMap.WriteTo(buffer[offset..]);
-        offset += TgiReference.SerializedSize;
-        SpecularMap.WriteTo(buffer[offset..]);
+        if (HasBumpSpecularMaps)
+        {
+            BumpMap.WriteTo(buffer[offset..]);
+            offset += TgiReference.SerializedSize;
+            SpecularMap.WriteTo(buffer[offset..]);
+            offset += TgiReference.SerializedSize;
+        }
+        else if (BumpMap != TgiReference.Empty || SpecularMap != TgiReference.Empty)
+        {
+            throw new InvalidOperationException(
+                $"WallImgGroupEntry flag byte 0x{(byte)Height:X2} has no bump/specular bit (0x80) but BumpMap or SpecularMap is set");
+        }
+
+        return offset;
     }
 }
 
@@ -372,7 +442,8 @@ public sealed class WallImgGroupList
         // (legacy_references/Sims4Tools/s4pi/Interfaces/DependentList.cs lines 124-127).
         int count = BinaryPrimitives.ReadInt32LittleEndian(data);
         int offset = 4;
-        if (count < 0 || (long)count * WallImgGroupEntry.SerializedSize > data.Length - offset)
+        // Entries are 17 or 49 bytes (see WallImgGroupEntry), so bound the count by the smaller size.
+        if (count < 0 || (long)count * WallImgGroupEntry.DiffuseOnlySerializedSize > data.Length - offset)
             throw new InvalidDataException($"Invalid WallImgGroupList count: {count}");
 
         var list = new WallImgGroupList();
@@ -380,8 +451,8 @@ public sealed class WallImgGroupList
 
         for (int i = 0; i < count; i++)
         {
-            var entry = WallImgGroupEntry.Parse(data[offset..]);
-            offset += WallImgGroupEntry.SerializedSize;
+            var entry = WallImgGroupEntry.Parse(data[offset..], out int entryBytes);
+            offset += entryBytes;
             list._entries.Add(entry);
         }
 
@@ -392,7 +463,13 @@ public sealed class WallImgGroupList
     /// <summary>
     /// Gets the size in bytes when serialized.
     /// </summary>
-    public int GetSerializedSize() => 4 + (_entries.Count * WallImgGroupEntry.SerializedSize);
+    public int GetSerializedSize()
+    {
+        int size = 4;
+        foreach (var entry in _entries)
+            size += entry.SerializedLength;
+        return size;
+    }
 
     /// <summary>
     /// Writes the entry list to a buffer.
@@ -404,10 +481,7 @@ public sealed class WallImgGroupList
         int offset = 4;
 
         foreach (var entry in _entries)
-        {
-            entry.WriteTo(buffer[offset..]);
-            offset += WallImgGroupEntry.SerializedSize;
-        }
+            offset += entry.WriteTo(buffer[offset..]);
 
         return offset;
     }

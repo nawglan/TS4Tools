@@ -23,6 +23,12 @@ public class ObjectCatalogResource : TypedResource
     /// </summary>
     public const uint DefaultCatalogVersion = 0x09;
 
+    /// <summary>Size of <see cref="CatalogPackReserved"/>.</summary>
+    private const int CatalogPackReservedSize = 9;
+
+    /// <summary>Upper bound for tag counts read from data.</summary>
+    private const int MaxTagCount = 10000;
+
     #region Properties
 
     /// <summary>
@@ -86,10 +92,30 @@ public class ObjectCatalogResource : TypedResource
     public ushort CatalogUnknown4 { get; set; }
 
     /// <summary>
-    /// List of catalog category tags.
+    /// Pack display flags (catalog version 10+, only for types that opt in via
+    /// <see cref="UsesVersionedCatalogHeader"/>). In that layout <see cref="CatalogUnknown4"/> holds the pack ID.
+    /// Source: CatalogCommon.cs lines 342-389 (legacy common block, version 10+: packId, packFlags, 9 reserved bytes).
+    /// </summary>
+    public byte CatalogPackFlags { get; set; }
+
+    /// <summary>
+    /// Reserved bytes after <see cref="CatalogPackFlags"/> (catalog version 10+, opt-in types only; always 9 bytes).
+    /// Source: CatalogCommon.cs lines 342-389.
+    /// </summary>
+    public byte[] CatalogPackReserved { get; set; } = new byte[CatalogPackReservedSize];
+
+    /// <summary>
+    /// List of catalog category tags (16-bit values). Used unless the catalog version is 11+ and the type opts in
+    /// via <see cref="UsesVersionedCatalogHeader"/>, in which case <see cref="CatalogWideTagList"/> is used.
     /// Source: ObjectCatalogResource.cs line 46
     /// </summary>
     public List<ushort> CatalogTagList { get; set; } = [];
+
+    /// <summary>
+    /// List of catalog category tags with 32-bit values (catalog version 11+, opt-in types only).
+    /// Source: CatalogCommon.cs lines 342-389 (legacy common block reads uint32 tags from version 11).
+    /// </summary>
+    public List<uint> CatalogWideTagList { get; set; } = [];
 
     /// <summary>
     /// List of selling points.
@@ -164,19 +190,47 @@ public class ObjectCatalogResource : TypedResource
         CatalogUnknown4 = BinaryPrimitives.ReadUInt16LittleEndian(data[offset..]);
         offset += 2;
 
-        // Tag list with int32 count prefix, ushort values
-        // Source: ObjectCatalogResource.cs lines 73-75
+        // Catalog version 10+ (opt-in types): pack flags + 9 reserved bytes follow the pack ID.
+        // Source: CatalogCommon.cs lines 342-389 (legacy common block layout for version 10+).
+        CatalogPackFlags = 0;
+        CatalogPackReserved = new byte[CatalogPackReservedSize];
+        if (HasPackFields)
+        {
+            if (offset + 1 + CatalogPackReservedSize > data.Length)
+                throw new InvalidOperationException("Catalog header truncated in pack fields");
+            CatalogPackFlags = data[offset++];
+            CatalogPackReserved = data.Slice(offset, CatalogPackReservedSize).ToArray();
+            offset += CatalogPackReservedSize;
+        }
+
+        // Tag list with int32 count prefix, ushort values (uint32 values for catalog version 11+ opt-in types)
+        // Source: ObjectCatalogResource.cs lines 73-75; CatalogCommon.cs lines 342-389 for the uint32 form
         int tagCount = BinaryPrimitives.ReadInt32LittleEndian(data[offset..]);
         offset += 4;
 
-        if (tagCount < 0 || tagCount > 10000)
+        int tagSize = HasWideTags ? 4 : 2;
+        if (tagCount < 0 || tagCount > MaxTagCount || (long)tagCount * tagSize > data.Length - offset)
             throw new InvalidOperationException($"Unreasonable tag count: {tagCount}");
 
-        CatalogTagList = new List<ushort>(tagCount);
-        for (int i = 0; i < tagCount; i++)
+        CatalogTagList = [];
+        CatalogWideTagList = [];
+        if (HasWideTags)
         {
-            CatalogTagList.Add(BinaryPrimitives.ReadUInt16LittleEndian(data[offset..]));
-            offset += 2;
+            CatalogWideTagList = new List<uint>(tagCount);
+            for (int i = 0; i < tagCount; i++)
+            {
+                CatalogWideTagList.Add(BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]));
+                offset += 4;
+            }
+        }
+        else
+        {
+            CatalogTagList = new List<ushort>(tagCount);
+            for (int i = 0; i < tagCount; i++)
+            {
+                CatalogTagList.Add(BinaryPrimitives.ReadUInt16LittleEndian(data[offset..]));
+                offset += 2;
+            }
         }
 
         // Selling point list
@@ -238,15 +292,36 @@ public class ObjectCatalogResource : TypedResource
         BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(offset), CatalogUnknown4);
         offset += 2;
 
+        if (HasPackFields)
+        {
+            buffer[offset++] = CatalogPackFlags;
+            ValidatedPackReserved().CopyTo(buffer.AsSpan(offset));
+            offset += CatalogPackReservedSize;
+        }
+
         // Tag list
         // Source: ObjectCatalogResource.cs lines 100-102
-        BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(offset), CatalogTagList.Count);
-        offset += 4;
-
-        foreach (ushort tag in CatalogTagList)
+        if (HasWideTags)
         {
-            BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(offset), tag);
-            offset += 2;
+            BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(offset), CatalogWideTagList.Count);
+            offset += 4;
+
+            foreach (uint tag in CatalogWideTagList)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), tag);
+                offset += 4;
+            }
+        }
+        else
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(offset), CatalogTagList.Count);
+            offset += 4;
+
+            foreach (ushort tag in CatalogTagList)
+            {
+                BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(offset), tag);
+                offset += 2;
+            }
         }
 
         // Selling point list
@@ -281,13 +356,37 @@ public class ObjectCatalogResource : TypedResource
         CatalogUnknown3 = 0;
         CatalogStyleTgiList = new TgiReferenceList();
         CatalogUnknown4 = 0;
+        CatalogPackFlags = 0;
+        CatalogPackReserved = new byte[CatalogPackReservedSize];
         CatalogTagList = [];
+        CatalogWideTagList = [];
         CatalogSellingPointList = new ObjectCatalogSellingPointList();
         CatalogUnknown5 = 0;
         CatalogUnknown6 = 0;
         CatalogUnknown7 = 0;
 
         InitializeTypeSpecificDefaults();
+    }
+
+    /// <summary>
+    /// Whether this type reads the catalog version 10+ pack fields and the version 11+ uint32 tag list (the
+    /// legacy common-block layout, legacy_references/Sims4Tools/s4pi Wrappers/CatalogResource/CatalogCommon.cs
+    /// lines 342-389). Version 0x1A of type 0x48C28979 (catalog version 0x0B) was verified with this layout against
+    /// all 500 such resources in the installed game. Off by default so that types whose newer
+    /// catalog versions have not been verified keep the legacy ObjectCatalogResource behaviour.
+    /// </summary>
+    protected virtual bool UsesVersionedCatalogHeader => false;
+
+    private bool HasPackFields => UsesVersionedCatalogHeader && CatalogVersion >= 10;
+
+    private bool HasWideTags => UsesVersionedCatalogHeader && CatalogVersion >= 11;
+
+    private byte[] ValidatedPackReserved()
+    {
+        CatalogPackReserved ??= new byte[CatalogPackReservedSize];
+        if (CatalogPackReserved.Length != CatalogPackReservedSize)
+            throw new InvalidOperationException($"CatalogPackReserved must be exactly {CatalogPackReservedSize} bytes, got {CatalogPackReserved.Length}");
+        return CatalogPackReserved;
     }
 
     /// <summary>
@@ -340,8 +439,12 @@ public class ObjectCatalogResource : TypedResource
         // unknown4 (ushort)
         size += 2;
 
-        // Tag list (int32 count + ushort per tag)
-        size += 4 + (CatalogTagList.Count * 2);
+        // Pack flags + reserved (catalog version 10+, opt-in types)
+        if (HasPackFields)
+            size += 1 + CatalogPackReservedSize;
+
+        // Tag list (int32 count + ushort per tag, or uint32 per tag for catalog version 11+ opt-in types)
+        size += HasWideTags ? 4 + (CatalogWideTagList.Count * 4) : 4 + (CatalogTagList.Count * 2);
 
         // Selling point list
         size += CatalogSellingPointList.GetSerializedSize();

@@ -60,6 +60,11 @@ public static class DeformerMapImageConverter
         if (map.ScanLines.Count < height)
             throw new InvalidDataException($"Deformer map declares {height} rows but has {map.ScanLines.Count} scan lines.");
 
+        // Version 9 maps can store 4 bytes per pixel layer (DeformerMapResource.B1); what the extra byte holds is
+        // unknown, so only the legacy 3-byte layout is converted.
+        if (map.BytesPerLayer != 3)
+            throw new InvalidDataException($"Deformer maps with {map.BytesPerLayer} bytes per pixel layer cannot be converted to an image.");
+
         var skin = new byte[width * height * 3];
         var robe = new byte[width * height * 3];
         int destSkin = 0;
@@ -68,6 +73,15 @@ public static class DeformerMapImageConverter
         for (int row = 0; row < height; row++)
         {
             var scan = map.ScanLines[row];
+            if (scan.IsEmpty)
+            {
+                // Empty scan line (version 7+): no pixel data is stored. The row is left as zero bytes in both
+                // images; this is a display choice of this converter, not a value read from the file.
+                destSkin += width * 3;
+                destRobe += width * 3;
+                continue;
+            }
+
             int pixelSize = scan.RobeChannel == RobeChannel.Present ? 6 : 3;
 
             if (!scan.IsCompressed)
@@ -215,6 +229,8 @@ public static class DeformerMapImageConverter
         ArgumentNullException.ThrowIfNull(map);
         if (width < 1 || height < 1 || width > MaxImageDimension || height > MaxImageDimension)
             throw new ArgumentOutOfRangeException(nameof(width), "Image dimensions must be between 1 and 8192.");
+        if (map.BytesPerLayer != 3)
+            throw new InvalidOperationException($"Cannot import an image into a deformer map with {map.BytesPerLayer} bytes per pixel layer.");
 
         int expected = width * height * 3;
         if (skinPixels.Length != expected)

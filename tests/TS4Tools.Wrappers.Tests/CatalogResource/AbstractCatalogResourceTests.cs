@@ -144,17 +144,36 @@ public class AbstractCatalogResourceTests
     }
 
     [Fact]
-    public void RoundTrip_AuralPropertiesVersion4_HasUnknown01()
+    public void RoundTrip_AuralPropertiesVersion4_HasUInt32List()
     {
+        // Legacy "unknown01" (AbstractCatalogResource.cs lines 512-515) is the count of this list.
         var original = new CobjResource(TestKey, ReadOnlyMemory<byte>.Empty);
         original.AuralPropertiesVersion = 4;
-        original.Unknown01 = 0xAB;
+        original.AuralPropertiesU1 = [0xAABBCCDD, 0x811C9DC5];
 
         var data = original.Data.ToArray();
         var parsed = new CobjResource(TestKey, data);
 
         parsed.AuralPropertiesVersion.Should().Be(4);
-        parsed.Unknown01.Should().Be(0xAB);
+        parsed.AuralPropertiesU1.Should().Equal(0xAABBCCDDu, 0x811C9DC5u);
+        parsed.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void RoundTrip_AuralPropertiesVersion5_HasListAndU2()
+    {
+        var original = new CobjResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        original.AuralPropertiesVersion = 5;
+        original.AuralPropertiesU1 = [0x12345678];
+        original.AuralPropertiesU2 = 1;
+
+        var data = original.Data.ToArray();
+        var parsed = new CobjResource(TestKey, data);
+
+        parsed.AuralPropertiesVersion.Should().Be(5);
+        parsed.AuralPropertiesU1.Should().Equal(0x12345678u);
+        parsed.AuralPropertiesU2.Should().Be(1);
+        parsed.Data.ToArray().Should().Equal(data);
     }
 
     #endregion

@@ -416,21 +416,141 @@ public class RsltBlockTests
     }
 
     /// <summary>
-    /// Regression (real data): RSLT version 0x0A files with slots hold data the legacy layout (RSLT.cs lines
-    /// 76-121, no version branches) does not describe: legacy either reads past the end or drops the tail on
-    /// save. They are refused as unsupported; version 0x0A without the extra data still parses.
+    /// Creates an RSLT block (version 9 or 0x0A) with two containers and one effect. Version 9 inserts the
+    /// UnknownFlag2 byte array after the direction-locked flags; version 0x0A inserts UnknownFlag before it.
+    /// </summary>
+    private static byte[] CreateVersionedRsltWithContainers(uint version)
+    {
+        using var ms = new MemoryStream();
+        using var writer = new BinaryWriter(ms);
+
+        writer.Write("RSLT"u8.ToArray());
+        writer.Write(version);
+        writer.Write(0); // routes
+        writer.Write(2); // containers
+        writer.Write(1); // effects
+        writer.Write(0); // IK targets
+        writer.Write(0); // cones
+
+        // Containers (structure of arrays)
+        writer.Write(0x11111111u); writer.Write(0x44444444u); // slot names
+        writer.Write(0x22222222u); writer.Write(0x55555555u); // bone names
+        writer.Write((byte)1); writer.Write((byte)2);         // slot sizes
+        writer.Write(0x38UL); writer.Write(0UL);              // slot type sets
+        writer.Write((byte)0); writer.Write((byte)1);         // direction locked
+        if (version >= 0x0A)
+        {
+            writer.Write((byte)1); writer.Write((byte)0);     // UnknownFlag
+        }
+        writer.Write((byte)0); writer.Write((byte)1);         // UnknownFlag2
+        writer.Write(0x33333333u); writer.Write(0x66666666u); // legacy hashes
+        for (int i = 0; i < 2; i++)
+        {
+            writer.Write(1f); writer.Write(0f); writer.Write(0f); writer.Write(1f + i);
+            writer.Write(0f); writer.Write(1f); writer.Write(0f); writer.Write(2f + i);
+            writer.Write(0f); writer.Write(0f); writer.Write(1f); writer.Write(3f + i);
+        }
+        writer.Write(1); // container offsets
+        writer.Write(1); writer.Write(0.5f); writer.Write(0f); writer.Write(0f);
+        writer.Write(0f); writer.Write(0f); writer.Write(0.25f);
+
+        // Effect
+        writer.Write(0x77777777u);
+        writer.Write(0x88888888u);
+        writer.Write(1f); writer.Write(0f); writer.Write(0f); writer.Write(0f);
+        writer.Write(0f); writer.Write(1f); writer.Write(0f); writer.Write(0f);
+        writer.Write(0f); writer.Write(0f); writer.Write(1f); writer.Write(0f);
+        writer.Write(0); // effect offsets
+
+        return ms.ToArray();
+    }
+
+    [Fact]
+    public void RsltBlock_Parse_Version9_ReadsUnknownFlag2()
+    {
+        var data = CreateVersionedRsltWithContainers(9);
+
+        var block = new RsltBlock(data);
+
+        block.Version.Should().Be(9u);
+        block.Containers.Should().HaveCount(2);
+        block.Containers[0].SlotDirectionLocked.Should().BeFalse();
+        block.Containers[1].SlotDirectionLocked.Should().BeTrue();
+        block.Containers[0].UnknownFlag2.Should().Be(0);
+        block.Containers[1].UnknownFlag2.Should().Be(1);
+        block.Containers[0].UnknownFlag.Should().Be(0); // not present in version 9
+        block.Containers[0].SlotLegacyHash.Should().Be(0x33333333u);
+        block.Containers[1].SlotLegacyHash.Should().Be(0x66666666u);
+        block.Containers[1].Coordinates.Z.Should().Be(4f);
+        block.ContainerOffsets.Should().ContainSingle().Which.Rotation.Z.Should().Be(0.25f);
+        block.Effects.Should().ContainSingle().Which.SlotNameHash.Should().Be(0x77777777u);
+    }
+
+    [Fact]
+    public void RsltBlock_Parse_Version10_ReadsUnknownFlagAndUnknownFlag2()
+    {
+        var data = CreateVersionedRsltWithContainers(0x0A);
+
+        var block = new RsltBlock(data);
+
+        block.Version.Should().Be(0x0Au);
+        block.Containers.Should().HaveCount(2);
+        block.Containers[0].UnknownFlag.Should().Be(1);
+        block.Containers[1].UnknownFlag.Should().Be(0);
+        block.Containers[0].UnknownFlag2.Should().Be(0);
+        block.Containers[1].UnknownFlag2.Should().Be(1);
+        block.Containers[0].SlotLegacyHash.Should().Be(0x33333333u);
+        block.Containers[1].SlotLegacyHash.Should().Be(0x66666666u);
+        block.Containers[1].SlotSize.Should().Be(2);
+        block.Containers[0].SlotTypeSet.Should().Be(0x38UL);
+        block.Effects.Should().ContainSingle().Which.BoneNameHash.Should().Be(0x88888888u);
+    }
+
+    [Theory]
+    [InlineData(9u)]
+    [InlineData(0x0Au)]
+    public void RsltBlock_Serialize_VersionedContainers_RoundTrips(uint version)
+    {
+        var data = CreateVersionedRsltWithContainers(version);
+
+        var block = new RsltBlock(data);
+
+        block.Serialize().ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void RsltBlock_Serialize_Version8_DoesNotWriteNewFlags()
+    {
+        // Version 8 and older use the legacy layout (RSLT.cs lines 647-701): no extra byte arrays.
+        var data = CreateRsltWithContainer();
+        BitConverter.GetBytes(8u).CopyTo(data, 4);
+
+        var block = new RsltBlock(data);
+
+        block.Serialize().ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void RsltBlock_Parse_Version9_TruncatedFlags_Throws()
+    {
+        // Version 9 with only the legacy layout's bytes: the extra array shifts the read past the end.
+        var data = CreateRsltWithContainer();
+        BitConverter.GetBytes(9u).CopyTo(data, 4);
+
+        FluentActions.Invoking(() => new RsltBlock(data)).Should().Throw<Exception>();
+    }
+
+    /// <summary>
+    /// Versions newer than 0x0A have not been verified against game data and are refused as unsupported, even
+    /// when the data would fit the 0x0A layout.
     /// </summary>
     [Fact]
-    public void RsltBlock_Parse_Version10WithUnreadData_ThrowsUnsupported()
+    public void RsltBlock_Parse_VersionNewerThan10_ThrowsUnsupported()
     {
-        var data = CreateRsltWithContainer();
-        BitConverter.GetBytes(0x0Au).CopyTo(data, 4);
-        byte[] withTail = [.. data, .. new byte[32]];
-        byte[] truncated = data[..^8];
+        var data = CreateMinimalRslt();
+        BitConverter.GetBytes(0x0Bu).CopyTo(data, 4);
 
-        new RsltBlock(data).Version.Should().Be(0x0Au);
-        FluentActions.Invoking(() => new RsltBlock(withTail)).Should().Throw<UnsupportedResourceVersionException>();
-        FluentActions.Invoking(() => new RsltBlock(truncated)).Should().Throw<UnsupportedResourceVersionException>();
+        FluentActions.Invoking(() => new RsltBlock(data)).Should().Throw<UnsupportedResourceVersionException>();
     }
 
     [Fact]

@@ -6,7 +6,10 @@ namespace TS4Tools.Wrappers.CatalogResource;
 /// Catalog Block (CBLK) resource.
 /// Used for block/brick building elements.
 /// Resource Type: 0x07936CE0
-/// Source: CBLKResource.cs lines 27-285
+/// Source: CBLKResource.cs lines 27-285 (version 0x05).
+/// Version 0x07 adds a third byte (<see cref="Unk03"/>) before the optional entry list; derived from S4S field names
+/// (B1, B2, B3) plus byte analysis verified against the installed game (all 180 version 0x07 resources walk to their
+/// exact end). Version 0x06 does not occur in the game and is refused, as are versions above 0x07.
 /// </summary>
 public sealed class CblkResource : SimpleCatalogResource
 {
@@ -20,6 +23,22 @@ public sealed class CblkResource : SimpleCatalogResource
     /// </summary>
     public new const uint DefaultVersion = 0x05;
 
+    /// <summary>
+    /// First version with <see cref="Unk03"/>.
+    /// </summary>
+    private const uint ThreeByteVersion = 0x07;
+
+    /// <summary>
+    /// Version between the legacy layout and 0x07 that does not occur in the game; its layout is unknown.
+    /// </summary>
+    private const uint UnverifiedVersion = 0x06;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Legacy knows only version 0x05 (CBLKResource.cs line 34). 0x07 is verified against the installed game.
+    /// </remarks>
+    protected override uint? MaxSupportedVersion => ThreeByteVersion;
+
     #region Properties
 
     /// <summary>
@@ -31,6 +50,16 @@ public sealed class CblkResource : SimpleCatalogResource
     /// Unknown field 2 (byte).
     /// </summary>
     public byte Unk02 { get; set; }
+
+    /// <summary>
+    /// Unknown field 3 (byte, version 0x07+), written after <see cref="Unk02"/>. Named after S4S <c>B3</c>;
+    /// meaning unknown.
+    /// </summary>
+    /// <remarks>
+    /// Source: no legacy equivalent. Derived from S4S field names plus byte analysis verified against the installed
+    /// game (180 version 0x07 resources).
+    /// </remarks>
+    public byte Unk03 { get; set; }
 
     /// <summary>
     /// Optional entry list. May be null if not present in data.
@@ -55,11 +84,20 @@ public sealed class CblkResource : SimpleCatalogResource
     /// </remarks>
     protected override void ParseTypeSpecific(ReadOnlySpan<byte> data, ref int offset)
     {
+        if (Version == UnverifiedVersion)
+            throw new UnsupportedResourceVersionException(GetType().Name, Version, ThreeByteVersion,
+                $"{GetType().Name} version 0x{Version:X} has no verified layout (0x05 and 0x07 are supported)");
+
         // Unk01 (byte)
         Unk01 = data[offset++];
 
         // Unk02 (byte)
         Unk02 = data[offset++];
+
+        // Unk03 (byte, version 0x07+). No legacy equivalent; verified against the installed game (180 resources).
+        Unk03 = 0;
+        if (Version >= ThreeByteVersion)
+            Unk03 = data[offset++];
 
         // CBLKEntryList (optional - only present if more data remains)
         if (offset < data.Length)
@@ -85,6 +123,10 @@ public sealed class CblkResource : SimpleCatalogResource
         // Unk02
         buffer[offset++] = Unk02;
 
+        // Unk03 (version 0x07+)
+        if (Version >= ThreeByteVersion)
+            buffer[offset++] = Unk03;
+
         // Entries (optional)
         if (Entries != null)
         {
@@ -100,6 +142,10 @@ public sealed class CblkResource : SimpleCatalogResource
         // Unk01 (1) + Unk02 (1) = 2
         size += 2;
 
+        // Unk03 (version 0x07+)
+        if (Version >= ThreeByteVersion)
+            size += 1;
+
         // Entries (optional)
         if (Entries != null)
         {
@@ -112,8 +158,10 @@ public sealed class CblkResource : SimpleCatalogResource
     /// <inheritdoc/>
     protected override void InitializeTypeSpecificDefaults()
     {
+        Version = DefaultVersion;
         Unk01 = 0;
         Unk02 = 0;
+        Unk03 = 0;
         Entries = new CblkEntryList();
     }
 }

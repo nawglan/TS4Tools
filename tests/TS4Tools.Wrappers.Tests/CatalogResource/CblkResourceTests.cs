@@ -23,7 +23,7 @@ public class CblkResourceTests
     {
         var cblk = new CblkResource(TestKey, ReadOnlyMemory<byte>.Empty);
 
-        cblk.Version.Should().Be(SimpleCatalogResource.DefaultVersion);
+        cblk.Version.Should().Be(CblkResource.DefaultVersion);
         cblk.CommonBlock.Should().NotBeNull();
         cblk.Unk01.Should().Be(0);
         cblk.Unk02.Should().Be(0);
@@ -130,7 +130,7 @@ public class CblkResourceTests
         var resource = factory.CreateEmpty(TestKey) as CblkResource;
 
         resource.Should().NotBeNull();
-        resource!.Version.Should().Be(SimpleCatalogResource.DefaultVersion);
+        resource!.Version.Should().Be(CblkResource.DefaultVersion);
         resource.Entries.Should().NotBeNull();
     }
 }

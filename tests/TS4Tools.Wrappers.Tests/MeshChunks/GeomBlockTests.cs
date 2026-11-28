@@ -399,14 +399,13 @@ public class GeomBlockTests
     }
 
     /// <summary>
-    /// Regression (real data): current game and mod GEOMs use versions 0x0D-0x0F. Legacy GEOM.cs lines 128-130
-    /// accepts only 0x05 and 0x0C, so these are refused as unsupported (not misparsed).
+    /// Versions above the highest verified layout (0x0F, see GeomBlockNewerVersionTests) are refused as
+    /// unsupported (not misparsed).
     /// </summary>
     [Theory]
-    [InlineData(0x0Du)]
-    [InlineData(0x0Eu)]
-    [InlineData(0x0Fu)]
-    public void GeomBlock_Parse_NewerThanLegacyVersion_ThrowsUnsupported(uint version)
+    [InlineData(0x10u)]
+    [InlineData(0x11u)]
+    public void GeomBlock_Parse_NewerThanSupportedVersion_ThrowsUnsupported(uint version)
     {
         var data = new byte[64];
         "GEOM"u8.CopyTo(data);

@@ -3,6 +3,10 @@
 // Source: legacy_references/Sims4Tools/s4pi Wrappers/CatalogResource/CFTRResource.cs lines 39, 115-145
 // Source: legacy_references/Sims4Tools/s4pi Wrappers/CatalogResource/ObjectDefinitionResource.cs lines 298-353
 // Source: legacy_references/Sims4Tools/s4pi/Interfaces/DependentList.cs lines 124-127, 167-170
+// Source: legacy_references/Sims4Tools/s4pi Wrappers/CatalogResource/AbstractCatalogResource.cs lines 491-534,
+//   CCOLResource.cs lines 162-210, CFENResource.cs lines 176-224, CSTRResource.cs, CFNDResource.cs and
+//   CTPTResource.cs (baseline layouts). COBJ/CCOL 0x1A, aural properties 5, CFEN 0x0B/0x0C, CSTR 0x0B/0x0D,
+//   CFND 0x07 and CTPT 0x03 are derived from S4S field names plus byte analysis verified against the installed game.
 
 using FluentAssertions;
 using TS4Tools.Wrappers.CatalogResource;
@@ -66,7 +70,7 @@ public class CatalogRealDataLayoutTests
         bytes.Add(0x02); // MainWallHeight label
         AddTgi(bytes, 0x1122334455667788, 0x01D0E75D, 0);
         bytes.AddRange(BitConverter.GetBytes(1)); // image group count
-        bytes.Add(0x01); // CornerWallHeight
+        bytes.Add(0xC3); // CornerWallHeight.ShortWall (bit 0x80: bump + specular references follow)
         AddTgi(bytes, 0xAAAA, 0x00B2D882, 0);
         AddTgi(bytes, 0xBBBB, 0x00B2D882, 0);
         AddTgi(bytes, 0xCCCC, 0x00B2D882, 0);
@@ -156,11 +160,12 @@ public class CatalogRealDataLayoutTests
     }
 
     /// <summary>
-    /// Versions newer than the legacy layout (real game files: CFEN 0x0C, CFND 0x07, CSTR 0x0B, CTPT 0x03)
-    /// are refused instead of being parsed with the old layout and rewritten without their new fields.
+    /// Versions newer than the verified layouts (game data goes up to CFEN 0x0C, CFND 0x07, CSTR 0x0D,
+    /// CTPT 0x03) are refused instead of being parsed with an old layout and rewritten without their new fields.
+    /// CSTR 0x0C does not occur in the game, so its layout is unverified and it is refused too.
     /// </summary>
     [Fact]
-    public void SimpleCatalog_VersionNewerThanLegacy_ThrowsUnsupported()
+    public void SimpleCatalog_VersionNewerThanVerified_ThrowsUnsupported()
     {
         static byte[] WithVersion(SimpleCatalogResource r, uint version)
         {
@@ -168,14 +173,16 @@ public class CatalogRealDataLayoutTests
             return r.Data.ToArray();
         }
 
-        var cfen = WithVersion(new CfenResource(new ResourceKey(0x0418FE2A, 0, 0), default), 0x0C);
-        var cfnd = WithVersion(new CfndResource(new ResourceKey(0x2FAE983E, 0, 0), default), 0x07);
-        var cstr = WithVersion(new CstrResource(new ResourceKey(0x9A20CD1C, 0, 0), default), 0x0B);
-        var ctpt = WithVersion(new CtptResource(new ResourceKey(0xEBCBB16C, 0, 0), default), 0x03);
+        var cfen = WithVersion(new CfenResource(new ResourceKey(0x0418FE2A, 0, 0), default), 0x0D);
+        var cfnd = WithVersion(new CfndResource(new ResourceKey(0x2FAE983E, 0, 0), default), 0x08);
+        var cstrC = WithVersion(new CstrResource(new ResourceKey(0x9A20CD1C, 0, 0), default), 0x0C);
+        var cstrE = WithVersion(new CstrResource(new ResourceKey(0x9A20CD1C, 0, 0), default), 0x0E);
+        var ctpt = WithVersion(new CtptResource(new ResourceKey(0xEBCBB16C, 0, 0), default), 0x04);
 
         FluentActions.Invoking(() => new CfenResource(new ResourceKey(0x0418FE2A, 0, 0), cfen)).Should().Throw<UnsupportedResourceVersionException>();
         FluentActions.Invoking(() => new CfndResource(new ResourceKey(0x2FAE983E, 0, 0), cfnd)).Should().Throw<UnsupportedResourceVersionException>();
-        FluentActions.Invoking(() => new CstrResource(new ResourceKey(0x9A20CD1C, 0, 0), cstr)).Should().Throw<UnsupportedResourceVersionException>();
+        FluentActions.Invoking(() => new CstrResource(new ResourceKey(0x9A20CD1C, 0, 0), cstrC)).Should().Throw<UnsupportedResourceVersionException>();
+        FluentActions.Invoking(() => new CstrResource(new ResourceKey(0x9A20CD1C, 0, 0), cstrE)).Should().Throw<UnsupportedResourceVersionException>();
         FluentActions.Invoking(() => new CtptResource(new ResourceKey(0xEBCBB16C, 0, 0), ctpt)).Should().Throw<UnsupportedResourceVersionException>();
     }
 
@@ -194,19 +201,390 @@ public class CatalogRealDataLayoutTests
     }
 
     /// <summary>
-    /// COBJ/CCOL version 0x1A and aural properties version 5 (current game data) have no legacy layout
-    /// (AbstractCatalogResource.cs line 33, lines 503-532) and are refused.
+    /// COBJ/CCOL versions newer than the verified 0x1A, aural properties versions newer than 5 and CCOL 0x1A
+    /// Unknown02 layouts newer than 7 are refused.
     /// </summary>
     [Fact]
     public void AbstractCatalog_NewerVersions_ThrowUnsupported()
     {
         var key = new ResourceKey(0x319E4F1D, 0, 0);
-        var v1A = new CobjResource(key, default) { Version = 0x1A }.Data.ToArray();
-        var aural5 = new CobjResource(key, default) { Version = 0x19, AuralPropertiesVersion = 5 }.Data.ToArray();
-        var ok = new CobjResource(key, default) { Version = 0x19, AuralPropertiesVersion = 4 }.Data.ToArray();
+        var v1B = new CobjResource(key, default) { Version = 0x1B }.Data.ToArray();
+        var aural6 = new CobjResource(key, default) { Version = 0x1A, AuralPropertiesVersion = 6 }.Data.ToArray();
+        var ok = new CobjResource(key, default) { Version = 0x1A, AuralPropertiesVersion = 5 }.Data.ToArray();
+        var ccolKey = new ResourceKey(CcolResource.TypeId, 0, 0);
+        var ccol8 = new CcolResource(ccolKey, default) { Version = 0x1A, AuralPropertiesVersion = 5, Unknown02 = 8 }.Data.ToArray();
 
-        FluentActions.Invoking(() => new CobjResource(key, v1A)).Should().Throw<UnsupportedResourceVersionException>();
-        FluentActions.Invoking(() => new CobjResource(key, aural5)).Should().Throw<UnsupportedResourceVersionException>();
+        FluentActions.Invoking(() => new CobjResource(key, v1B)).Should().Throw<UnsupportedResourceVersionException>();
+        FluentActions.Invoking(() => new CobjResource(key, aural6)).Should().Throw<UnsupportedResourceVersionException>();
+        FluentActions.Invoking(() => new CcolResource(ccolKey, ccol8)).Should().Throw<UnsupportedResourceVersionException>();
         new CobjResource(key, ok).Data.ToArray().Should().Equal(ok);
+    }
+
+    /// <summary>
+    /// Bytes from the aural materials block up to and including FenceHeight/IsStackable/CanItemDepreciate
+    /// (AbstractCatalogResource.cs lines 497-528), with the version-dependent aural properties tail supplied
+    /// by the caller.
+    /// </summary>
+    private static void AddAbstractCatalogBody(List<byte> bytes, uint auralVersion, Action<List<byte>> auralTail)
+    {
+        bytes.AddRange(BitConverter.GetBytes(1u)); // aural materials version
+        bytes.AddRange(BitConverter.GetBytes(0x9375C65Eu));
+        bytes.AddRange(BitConverter.GetBytes(0x9375C65Eu));
+        bytes.AddRange(BitConverter.GetBytes(0x811C9DC5u));
+        bytes.AddRange(BitConverter.GetBytes(auralVersion));
+        bytes.AddRange(BitConverter.GetBytes(0x5B722B60u)); // aural quality
+        bytes.AddRange(BitConverter.GetBytes(0x811C9DC5u)); // aural ambient object
+        auralTail(bytes);
+        bytes.AddRange(BitConverter.GetBytes(0u)); // unused0
+        bytes.AddRange(BitConverter.GetBytes(0x40u)); // unused1
+        bytes.AddRange(BitConverter.GetBytes(0x10u)); // unused2
+        bytes.AddRange(BitConverter.GetBytes(0u)); // placement high
+        bytes.AddRange(BitConverter.GetBytes(0x400u)); // placement low
+        bytes.AddRange(BitConverter.GetBytes(0x1C54BCCA49505CE2UL)); // slot type set
+        bytes.Add(0); // slot deco size
+        bytes.AddRange(BitConverter.GetBytes(0x7496AUL)); // catalog group
+        bytes.Add(0); // state usage
+        bytes.Add(1); // color count
+        bytes.AddRange([0x5E, 0xD4, 0xF0, 0xFF]);
+        bytes.AddRange(BitConverter.GetBytes(1u)); // fence height
+        bytes.Add(1); // stackable
+        bytes.Add(1); // can depreciate
+    }
+
+    /// <summary>
+    /// Legacy reads aural properties version 4 "unknown01" as one byte (AbstractCatalogResource.cs lines
+    /// 512-515); it is the count of a uint32 list. Game EP03 COBJs have count 2 followed by two hashes, which
+    /// legacy misread (and this port used to throw on).
+    /// </summary>
+    [Fact]
+    public void Cobj_AuralVersion4_ListCountFollowedByHashes_RoundTripsByteIdentical()
+    {
+        var bytes = Header(0x19);
+        AddAbstractCatalogBody(bytes, 4, b =>
+        {
+            b.Add(2);
+            b.AddRange(BitConverter.GetBytes(0x811C9DC5u));
+            b.AddRange(BitConverter.GetBytes(0x12345678u));
+        });
+        AddTgi(bytes, 0x9484, 0x319E4F1D, 0); // fallback object
+
+        var cobj = new CobjResource(new ResourceKey(CobjResource.TypeId, 0, 0), bytes.ToArray());
+
+        cobj.AuralPropertiesU1.Should().Equal(0x811C9DC5u, 0x12345678u);
+        cobj.AuralPropertiesU2.Should().Be(0);
+        cobj.FallbackObjectKey.Should().Be(new TgiReference(0x9484, 0x319E4F1D, 0));
+        cobj.Data.ToArray().Should().Equal(bytes);
+    }
+
+    /// <summary>
+    /// COBJ version 0x1A with aural properties version 5 (layout derived from S4S field names and verified
+    /// against the installed game): aural v5 adds a byte after the uint32 list, 0x1A adds ProxyObjectKey after
+    /// FallbackObjectKey.
+    /// </summary>
+    [Fact]
+    public void Cobj_Version1A_AuralVersion5_RoundTripsByteIdentical()
+    {
+        var bytes = Header(0x1A);
+        AddAbstractCatalogBody(bytes, 5, b =>
+        {
+            b.Add(1);
+            b.AddRange(BitConverter.GetBytes(0x2183F1C5u));
+            b.Add(1); // U2
+        });
+        AddTgi(bytes, 0x9484, 0x319E4F1D, 0); // fallback object
+        AddTgi(bytes, 0xABCDEF, 0x319E4F1D, 0x80000000); // proxy object
+
+        var cobj = new CobjResource(new ResourceKey(CobjResource.TypeId, 0, 0), bytes.ToArray());
+
+        cobj.Version.Should().Be(0x1Au);
+        cobj.AuralPropertiesVersion.Should().Be(5u);
+        cobj.AuralPropertiesU1.Should().Equal(0x2183F1C5u);
+        cobj.AuralPropertiesU2.Should().Be(1);
+        cobj.Unused1.Should().Be(0x40u);
+        cobj.PlacementFlagsLow.Should().Be(0x400u);
+        cobj.CatalogGroup.Should().Be(0x7496AUL);
+        cobj.FallbackObjectKey.Should().Be(new TgiReference(0x9484, 0x319E4F1D, 0));
+        cobj.ProxyObjectKey.Should().Be(new TgiReference(0xABCDEF, 0x319E4F1D, 0x80000000));
+        cobj.Data.ToArray().Should().Equal(bytes);
+    }
+
+    /// <summary>A truncated aural properties list is rejected instead of reading past the data.</summary>
+    [Fact]
+    public void Cobj_AuralListCountBeyondData_ThrowsFormatException()
+    {
+        var bytes = Header(0x19);
+        AddAbstractCatalogBody(bytes, 4, b => b.Add(200));
+        AddTgi(bytes, 0, 0, 0);
+
+        FluentActions.Invoking(() => new CobjResource(new ResourceKey(CobjResource.TypeId, 0, 0), bytes.ToArray()))
+            .Should().Throw<ResourceFormatException>();
+    }
+
+    private static List<byte> CcolV1A(uint unknown02, Action<List<byte>> afterIndicator, bool withSeasons)
+    {
+        var bytes = Header(0x1A);
+        AddAbstractCatalogBody(bytes, 5, b => { b.Add(0); b.Add(0); });
+        AddTgi(bytes, 0, 0, 0); // fallback object
+        AddTgi(bytes, 0, 0, 0); // proxy object
+        bytes.AddRange(BitConverter.GetBytes(unknown02));
+        bytes.AddRange(BitConverter.GetBytes(1u)); // references indicator -> MODL + FTPT refs
+        afterIndicator(bytes);
+        for (int i = 0; i < 9; i++)
+            AddTgi(bytes, 0x2E078CC8EF5F9800UL + (ulong)i, 0x01661233, 0);
+        for (int i = 0; i < 9; i++)
+            AddTgi(bytes, 0x74A5D99391929900UL + (ulong)i, 0xD382BF57, 0);
+        if (withSeasons)
+        {
+            bytes.AddRange(BitConverter.GetBytes(0x0102030405060708UL)); // Seasons1
+            bytes.Add(0x09); // Seasons2
+        }
+
+        return bytes;
+    }
+
+    /// <summary>
+    /// CCOL version 0x1A with Unknown02 = 6: the legacy reference block is followed by 9 bytes (S4S Seasons1 /
+    /// Seasons2); verified against 208 game resources.
+    /// </summary>
+    [Fact]
+    public void Ccol_Version1A_Unknown02Is6_HasSeasons_RoundTripsByteIdentical()
+    {
+        var bytes = CcolV1A(6, _ => { }, withSeasons: true);
+
+        var ccol = new CcolResource(new ResourceKey(CcolResource.TypeId, 0, 0), bytes.ToArray());
+
+        ccol.Unknown02.Should().Be(6u);
+        ccol.Unknown03.Should().Be(0u);
+        ccol.ModlRefs.Should().NotBeNull();
+        ccol.FtptRefs.Should().NotBeNull();
+        ccol.Seasons1.Should().Be(0x0102030405060708UL);
+        ccol.Seasons2.Should().Be(0x09);
+        ccol.Data.ToArray().Should().Equal(bytes);
+    }
+
+    /// <summary>
+    /// CCOL version 0x1A with Unknown02 = 7 additionally stores a uint32 (S4S U9) after ReferencesIndicator;
+    /// verified against 2,772 game resources.
+    /// </summary>
+    [Fact]
+    public void Ccol_Version1A_Unknown02Is7_HasUnknown03AndSeasons_RoundTripsByteIdentical()
+    {
+        var bytes = CcolV1A(7, b => b.AddRange(BitConverter.GetBytes(1u)), withSeasons: true);
+
+        var ccol = new CcolResource(new ResourceKey(CcolResource.TypeId, 0, 0), bytes.ToArray());
+
+        ccol.Unknown02.Should().Be(7u);
+        ccol.Unknown03.Should().Be(1u);
+        ccol.Seasons1.Should().Be(0x0102030405060708UL);
+        ccol.Seasons2.Should().Be(0x09);
+        ccol.Data.ToArray().Should().Equal(bytes);
+    }
+
+    /// <summary>Resource versions up to 0x19 keep the legacy CCOL layout whatever Unknown02 holds.</summary>
+    [Fact]
+    public void Ccol_Version19_IgnoresUnknown02ForLayout()
+    {
+        var key = new ResourceKey(CcolResource.TypeId, 0, 0);
+        var original = new CcolResource(key, default)
+        {
+            Version = 0x19,
+            Unknown02 = 7,
+            Unknown03 = 0xDEAD,
+            Seasons1 = 5,
+        };
+        var bytes = original.Data.ToArray();
+
+        var parsed = new CcolResource(key, bytes);
+
+        parsed.Unknown03.Should().Be(0u);
+        parsed.Seasons1.Should().Be(0UL);
+        // Legacy layout: base + Unknown02 + indicator + 4 null TGIs, no extra fields.
+        bytes.Length.Should().Be(new CcolResource(key, default) { Version = 0x19 }.Data.Length);
+    }
+
+    private static List<byte> CfenBody(uint version, bool seasons, bool trailingByte)
+    {
+        var bytes = Header(version);
+        for (int list = 0; list < 4; list++)
+        {
+            bytes.Add(1); // MODL entry count
+            bytes.AddRange(BitConverter.GetBytes((ushort)0x0202));
+            AddTgi(bytes, 0x317057608E6AD100UL + (ulong)list, 0x01661233, 0);
+        }
+
+        if (seasons)
+        {
+            bytes.AddRange(BitConverter.GetBytes(1.05f)); // Seasons1
+            bytes.AddRange(BitConverter.GetBytes(0.04f)); // Seasons2
+            bytes.Add(1); // Seasons3
+        }
+
+        for (int i = 0; i < 7; i++)
+            AddTgi(bytes, 0x971B57C99F5FF7B5UL + (ulong)i, 0x01661233, 0); // GP7 refs
+        bytes.Add(0); // unk01
+        bytes.AddRange(BitConverter.GetBytes(0u)); // unk02
+        bytes.AddRange(BitConverter.GetBytes(0xF4BD1CE9u)); // material variant
+        bytes.AddRange(BitConverter.GetBytes(0x99E4900BFFB12983UL)); // swatch grouping
+        AddTgi(bytes, 0x971B57C99F5FF7B5UL, 0xD3044521, 0); // slot
+        bytes.AddRange(BitConverter.GetBytes((ushort)1));
+        bytes.AddRange(BitConverter.GetBytes(0x7B8AD8E6u));
+        bytes.AddRange(BitConverter.GetBytes((ushort)0));
+        bytes.AddRange(BitConverter.GetBytes((ushort)1));
+        bytes.AddRange(BitConverter.GetBytes(0xC570C2B3u));
+        bytes.Add(1); // color count
+        bytes.AddRange([0x2E, 0xBA, 0xE2, 0xFF]);
+        bytes.AddRange(BitConverter.GetBytes(1u)); // unk04
+        if (trailingByte)
+            bytes.Add(0x5A); // unk05 (S4S B2)
+        return bytes;
+    }
+
+    /// <summary>CFEN 0x0B appends one byte (S4S B2) after Unk04; verified against 268 game resources.</summary>
+    [Fact]
+    public void Cfen_Version0B_TrailingByte_RoundTripsByteIdentical()
+    {
+        var bytes = CfenBody(0x0B, seasons: false, trailingByte: true);
+
+        var cfen = new CfenResource(new ResourceKey(CfenResource.TypeId, 0, 0), bytes.ToArray());
+
+        cfen.Unk04.Should().Be(1u);
+        cfen.Unk05.Should().Be(0x5A);
+        cfen.Seasons1.Should().Be(0f);
+        cfen.Data.ToArray().Should().Equal(bytes);
+    }
+
+    /// <summary>
+    /// CFEN 0x0C also inserts float, float, byte (S4S Seasons1-3) after the fourth MODL entry list; verified
+    /// against 4,580 game resources.
+    /// </summary>
+    [Fact]
+    public void Cfen_Version0C_Seasons_RoundTripsByteIdentical()
+    {
+        var bytes = CfenBody(0x0C, seasons: true, trailingByte: true);
+
+        var cfen = new CfenResource(new ResourceKey(CfenResource.TypeId, 0, 0), bytes.ToArray());
+
+        cfen.Seasons1.Should().Be(1.05f);
+        cfen.Seasons2.Should().Be(0.04f);
+        cfen.Seasons3.Should().Be(1);
+        cfen.MaterialVariant.Should().Be(0xF4BD1CE9u);
+        cfen.Slot.Type.Should().Be(0xD3044521u);
+        cfen.Unk05.Should().Be(0x5A);
+        cfen.Data.ToArray().Should().Equal(bytes);
+    }
+
+    private static List<byte> CstrBody(uint version)
+    {
+        var bytes = Header(version);
+        bytes.AddRange(BitConverter.GetBytes(1u)); // hash indicator
+        bytes.AddRange(BitConverter.GetBytes(0x48896D1Cu));
+        bytes.AddRange(BitConverter.GetBytes(0x811C9DC5u));
+        bytes.AddRange(BitConverter.GetBytes(0x811C9DC5u));
+        for (int i = 0; i < 6; i++)
+            AddTgi(bytes, 0x0219195EC7BF1800UL + (ulong)i, 0x01661233, 0);
+        bytes.AddRange([1, 1, 1]); // unk01-03
+        bytes.AddRange(BitConverter.GetBytes(0xF4BD1CE9u)); // material variant
+        bytes.AddRange(BitConverter.GetBytes(0x5D029UL)); // swatch grouping
+        bytes.Add(1); // color count
+        bytes.AddRange([0x7A, 0xA6, 0xBB, 0xFF]);
+        bytes.Add(0); // unk05
+        if (version >= 0x0B)
+        {
+            AddTgi(bytes, 0x73DE1, 0x1C1CF1F7, 0); // railing key
+            bytes.Add(2); // unk06 (S4S B5)
+        }
+
+        return bytes;
+    }
+
+    /// <summary>CSTR 0x0B appends RailingKey and a byte (S4S B5); verified against 1,170 game resources.</summary>
+    [Fact]
+    public void Cstr_Version0B_RailingKey_RoundTripsByteIdentical()
+    {
+        var bytes = CstrBody(0x0B);
+
+        var cstr = new CstrResource(new ResourceKey(CstrResource.TypeId, 0, 0), bytes.ToArray());
+
+        cstr.RailingKey.Should().Be(new TgiReference(0x73DE1, 0x1C1CF1F7, 0));
+        cstr.Unk06.Should().Be(2);
+        cstr.AdditionalModels.Count.Should().Be(0);
+        cstr.Data.ToArray().Should().Equal(bytes);
+    }
+
+    /// <summary>
+    /// CSTR 0x0D also appends a byte (S4S B6) and a byte-counted TGI list (S4S AdditionalModels); verified
+    /// against 108 game resources.
+    /// </summary>
+    [Fact]
+    public void Cstr_Version0D_AdditionalModels_RoundTripsByteIdentical()
+    {
+        var bytes = CstrBody(0x0D);
+        bytes.Add(3); // unk07 (S4S B6)
+        bytes.Add(2); // additional model count
+        AddTgi(bytes, 0x17F146E8A7515418, 0x01661233, 0);
+        AddTgi(bytes, 0x5527C44E2C6BD84F, 0x01661233, 0);
+
+        var cstr = new CstrResource(new ResourceKey(CstrResource.TypeId, 0, 0), bytes.ToArray());
+
+        cstr.Unk07.Should().Be(3);
+        cstr.AdditionalModels.Count.Should().Be(2);
+        cstr.AdditionalModels[1].Should().Be(new TgiReference(0x5527C44E2C6BD84F, 0x01661233, 0));
+        cstr.Data.ToArray().Should().Equal(bytes);
+    }
+
+    /// <summary>A CSTR additional model count beyond the data is rejected.</summary>
+    [Fact]
+    public void Cstr_AdditionalModelCountBeyondData_ThrowsFormatException()
+    {
+        var bytes = CstrBody(0x0D);
+        bytes.Add(1);
+        bytes.Add(5); // claims 5 TGIs, none present
+
+        FluentActions.Invoking(() => new CstrResource(new ResourceKey(CstrResource.TypeId, 0, 0), bytes.ToArray()))
+            .Should().Throw<ResourceFormatException>();
+    }
+
+    /// <summary>CFND 0x07 appends a third MODL reference after the colors; verified against 1,232 game resources.</summary>
+    [Fact]
+    public void Cfnd_Version07_ModlRef3_RoundTripsByteIdentical()
+    {
+        var bytes = Header(0x07);
+        bytes.AddRange([0, 0]); // unk01, unk02
+        AddTgi(bytes, 0, 0, 0); // modlRef1
+        bytes.AddRange(BitConverter.GetBytes(0xF4BD1CE9u)); // material variant
+        bytes.AddRange(BitConverter.GetBytes(0x5E207UL)); // swatch grouping
+        bytes.AddRange(BitConverter.GetBytes(0f));
+        bytes.AddRange(BitConverter.GetBytes(0f));
+        AddTgi(bytes, 0x7BF24EF2C74D600A, 0x76BCF80C, 0); // trim
+        AddTgi(bytes, 0x7BF24EF2C74D600A, 0x01661233, 0); // modlRef2
+        bytes.Add(1); // color count
+        bytes.AddRange([0x7A, 0xA6, 0xBB, 0xFF]);
+        AddTgi(bytes, 0x8C40CE8003A202B9, 0x01661233, 0); // modlRef3
+
+        var cfnd = new CfndResource(new ResourceKey(CfndResource.TypeId, 0, 0), bytes.ToArray());
+
+        cfnd.ModlRef2.Should().Be(new TgiReference(0x7BF24EF2C74D600A, 0x01661233, 0));
+        cfnd.ModlRef3.Should().Be(new TgiReference(0x8C40CE8003A202B9, 0x01661233, 0));
+        cfnd.Data.ToArray().Should().Equal(bytes);
+    }
+
+    /// <summary>CTPT 0x03 appends one byte (S4S Seasons); verified against 286 game resources.</summary>
+    [Fact]
+    public void Ctpt_Version03_Seasons_RoundTripsByteIdentical()
+    {
+        var bytes = Header(0x03);
+        bytes.AddRange(BitConverter.GetBytes(1u)); // hash indicator
+        bytes.AddRange(BitConverter.GetBytes(0x82DEC1EAu));
+        bytes.AddRange(BitConverter.GetBytes(0x811C9DC5u));
+        bytes.AddRange(BitConverter.GetBytes(0x811C9DC5u));
+        bytes.AddRange(BitConverter.GetBytes(1u)); // material count
+        AddTgi(bytes, 0x562B943C2678A96F, 0x01D0E75D, 0);
+        bytes.Add(1); // seasons
+
+        var ctpt = new CtptResource(new ResourceKey(CtptResource.TypeId, 0, 0), bytes.ToArray());
+
+        ctpt.MaterialList.Count.Should().Be(1);
+        ctpt.Seasons.Should().Be(1);
+        ctpt.Data.ToArray().Should().Equal(bytes);
     }
 }

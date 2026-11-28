@@ -23,6 +23,19 @@ public sealed class UnsupportedResourceVersionException : ResourceFormatExceptio
         MaxSupportedVersion = maxSupportedVersion;
     }
 
+    /// <summary>Creates the exception with a custom message, e.g. for a version gap inside the supported range.</summary>
+    /// <param name="resourceName">Wrapper name, e.g. "CSTR".</param>
+    /// <param name="version">The version read from the data.</param>
+    /// <param name="maxSupportedVersion">The highest version this wrapper can parse.</param>
+    /// <param name="message">The exception message.</param>
+    public UnsupportedResourceVersionException(string resourceName, uint version, uint maxSupportedVersion, string message)
+        : base(message)
+    {
+        ResourceName = resourceName;
+        Version = version;
+        MaxSupportedVersion = maxSupportedVersion;
+    }
+
     /// <summary>Wrapper name.</summary>
     public string ResourceName { get; }
 

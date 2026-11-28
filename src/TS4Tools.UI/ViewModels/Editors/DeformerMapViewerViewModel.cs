@@ -167,6 +167,10 @@ public partial class DeformerMapViewerViewModel : ViewModelBase
     {
         if (resource.MaxCol == 0) return null;
 
+        // Version 9 maps can use 4 bytes per pixel layer; the meaning of the extra byte is unknown.
+        if (resource.BytesPerLayer != 3)
+            throw new NotSupportedException($"{resource.BytesPerLayer} bytes per pixel layer is not supported for preview");
+
         var height = resource.MaxRow - resource.MinRow + 1;
         var width = resource.MaxCol - resource.MinCol + 1;
 
@@ -182,6 +186,14 @@ public partial class DeformerMapViewerViewModel : ViewModelBase
                 break;
 
             var scan = resource.ScanLines[i];
+            if (scan.IsEmpty)
+            {
+                // Empty scan line (version 7+): no pixel data, row stays black.
+                destSkinTight += (int)width * 3;
+                destIndexRobe += (int)width * 3;
+                continue;
+            }
+
             int pixelSize = scan.RobeChannel == Wrappers.CasPartResource.RobeChannel.Present ? 6 : 3;
 
             if (!scan.IsCompressed)

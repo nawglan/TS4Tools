@@ -6,7 +6,9 @@ namespace TS4Tools.Wrappers.CatalogResource;
 /// Catalog Fence resource (0x0418FE2A).
 /// Contains fence data with MODL references, GP7 references, slot, colors, and unknown lists.
 ///
-/// Source: legacy_references/Sims4Tools/s4pi Wrappers/CatalogResource/CFENResource.cs lines 28-291
+/// Source: legacy_references/Sims4Tools/s4pi Wrappers/CatalogResource/CFENResource.cs lines 28-291 (version 0x0A).
+/// Versions 0x0B (adds <see cref="Unk05"/>) and 0x0C (also adds <see cref="Seasons1"/>..<see cref="Seasons3"/>) are
+/// derived from S4S field names plus byte analysis verified against the installed game (268 and 4,580 resources).
 /// </summary>
 public sealed class CfenResource : SimpleCatalogResource
 {
@@ -107,11 +109,43 @@ public sealed class CfenResource : SimpleCatalogResource
     /// </summary>
     public uint Unk04 { get; set; }
 
+    /// <summary>
+    /// S4S <c>Seasons1</c> (float), written after <see cref="ModlEntryList04"/> (version 0x0C+).
+    /// </summary>
+    /// <remarks>
+    /// Source: no legacy equivalent. Derived from S4S field names plus byte analysis verified against the installed
+    /// game (4,580 version 0x0C resources; values such as 1.0, 0.98, 1.05 observed).
+    /// </remarks>
+    public float Seasons1 { get; set; }
+
+    /// <summary>
+    /// S4S <c>Seasons2</c> (float), after <see cref="Seasons1"/> (version 0x0C+; values such as 0.04, 0.1 observed).
+    /// </summary>
+    public float Seasons2 { get; set; }
+
+    /// <summary>
+    /// S4S <c>Seasons3</c> (byte), after <see cref="Seasons2"/> (version 0x0C+; values 0 and 1 observed).
+    /// </summary>
+    public byte Seasons3 { get; set; }
+
+    /// <summary>
+    /// Unknown byte at the end of the resource, after <see cref="Unk04"/> (version 0x0B+). S4S calls it <c>B2</c>;
+    /// meaning unknown (always 0 in the installed game).
+    /// </summary>
+    /// <remarks>
+    /// Source: no legacy equivalent. Derived from S4S field names plus byte analysis verified against the installed
+    /// game (268 version 0x0B and 4,580 version 0x0C resources).
+    /// </remarks>
+    public byte Unk05 { get; set; }
+
     #endregion
 
     /// <inheritdoc/>
-    /// <remarks>Source: CFENResource.cs line 35 (version = 0x0A); real 0x0C files fail the 0x0A layout.</remarks>
-    protected override uint? MaxSupportedVersion => 0x0A;
+    /// <remarks>
+    /// Source: CFENResource.cs line 35 (version = 0x0A). 0x0B and 0x0C are derived from S4S field names plus byte
+    /// analysis verified against the installed game; newer versions are refused.
+    /// </remarks>
+    protected override uint? MaxSupportedVersion => 0x0C;
 
     /// <summary>
     /// Creates a new CFEN resource.
@@ -136,6 +170,21 @@ public sealed class CfenResource : SimpleCatalogResource
 
         ModlEntryList04 = SpnFenModlEntryList.Parse(data[offset..], out int bytes4);
         offset += bytes4;
+
+        // Version 0x0C+: seasons block (no legacy equivalent; verified against 4,580 game resources)
+        Seasons1 = 0;
+        Seasons2 = 0;
+        Seasons3 = 0;
+        if (Version >= 0x0C)
+        {
+            Seasons1 = BinaryPrimitives.ReadSingleLittleEndian(data[offset..]);
+            offset += 4;
+
+            Seasons2 = BinaryPrimitives.ReadSingleLittleEndian(data[offset..]);
+            offset += 4;
+
+            Seasons3 = data[offset++];
+        }
 
         ReferenceList = Gp7References.Parse(data[offset..]);
         offset += Gp7References.SerializedSize;
@@ -168,6 +217,9 @@ public sealed class CfenResource : SimpleCatalogResource
 
         Unk04 = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
         offset += 4;
+
+        // Version 0x0B+: trailing byte (no legacy equivalent; verified against 4,848 game resources)
+        Unk05 = Version >= 0x0B ? data[offset++] : (byte)0;
     }
 
     /// <inheritdoc/>
@@ -178,6 +230,17 @@ public sealed class CfenResource : SimpleCatalogResource
         offset += ModlEntryList02.WriteTo(buffer[offset..]);
         offset += ModlEntryList03.WriteTo(buffer[offset..]);
         offset += ModlEntryList04.WriteTo(buffer[offset..]);
+
+        if (Version >= 0x0C)
+        {
+            BinaryPrimitives.WriteSingleLittleEndian(buffer[offset..], Seasons1);
+            offset += 4;
+
+            BinaryPrimitives.WriteSingleLittleEndian(buffer[offset..], Seasons2);
+            offset += 4;
+
+            buffer[offset++] = Seasons3;
+        }
 
         ReferenceList.WriteTo(buffer[offset..]);
         offset += Gp7References.SerializedSize;
@@ -204,6 +267,9 @@ public sealed class CfenResource : SimpleCatalogResource
 
         BinaryPrimitives.WriteUInt32LittleEndian(buffer[offset..], Unk04);
         offset += 4;
+
+        if (Version >= 0x0B)
+            buffer[offset++] = Unk05;
     }
 
     /// <inheritdoc/>
@@ -232,6 +298,12 @@ public sealed class CfenResource : SimpleCatalogResource
 
         size += 4; // Unk04
 
+        if (Version >= 0x0C)
+            size += 9; // Seasons1 (4) + Seasons2 (4) + Seasons3 (1)
+
+        if (Version >= 0x0B)
+            size += 1; // Unk05
+
         return size;
     }
 
@@ -255,5 +327,9 @@ public sealed class CfenResource : SimpleCatalogResource
         UnkList03 = new UInt16CountedUInt32List();
         Colors = new ColorList();
         Unk04 = 0;
+        Seasons1 = 0;
+        Seasons2 = 0;
+        Seasons3 = 0;
+        Unk05 = 0;
     }
 }

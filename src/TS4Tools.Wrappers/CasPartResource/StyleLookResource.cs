@@ -27,11 +27,16 @@ public sealed class StyleLookResource : TypedResource
     private byte[] _trailingData = [];
 
     /// <summary>
-    /// Highest version the legacy layout parses. Legacy has no version branches (StyleLookResource.cs
-    /// lines 61-82); real game data shows version 0x0A matches it and 0x0C inserts an extra byte in the
-    /// header, so 0x0C and later cannot be read with the legacy layout.
+    /// Highest supported version. Legacy has no version branches (StyleLookResource.cs lines 61-82);
+    /// versions up to 0x0B use the legacy layout. Version 0x0C inserts one byte after
+    /// <see cref="Unknown1"/> and stores flags with 32-bit values (see <see cref="Unknown4"/>). This
+    /// layout is derived from Sims 4 Studio field names plus byte analysis and was verified against the
+    /// installed game: all 11,820 version 0x0C looks walk to their exact end.
     /// </summary>
-    public const uint MaxSupportedVersion = 0x0B;
+    public const uint MaxSupportedVersion = 0x0C;
+
+    /// <summary>First version with the extra header byte and 32-bit flag values.</summary>
+    private const uint Version0C = 0x0C;
 
     /// <summary>Resource version.</summary>
     public uint Version { get; set; }
@@ -44,6 +49,14 @@ public sealed class StyleLookResource : TypedResource
 
     /// <summary>Unknown byte value.</summary>
     public byte Unknown1 { get; set; }
+
+    /// <summary>
+    /// Unknown byte that version 0x0C inserts directly after <see cref="Unknown1"/> (1 in 11,756 of the
+    /// 11,820 version 0x0C looks in the game, 0 in the rest). Not present (and not written) before 0x0C.
+    /// Sims 4 Studio exposes three unnamed bytes B1/B2/B3 for this resource; by value this one is most
+    /// likely its B3, but the mapping is not certain, so a neutral name is used.
+    /// </summary>
+    public byte Unknown4 { get; set; }
 
     /// <summary>Reference to sim outfit resource (instance ID).</summary>
     public ulong SimOutfitReference { get; set; }
@@ -133,6 +146,12 @@ public sealed class StyleLookResource : TypedResource
 
             Unknown1 = data[offset++];
 
+            // Version 0x0C extra byte. No legacy equivalent; derived from S4S field names plus byte
+            // analysis, verified against all 11,820 version 0x0C looks in the installed game.
+            Unknown4 = 0;
+            if (Version >= Version0C)
+                Unknown4 = data[offset++];
+
             SimOutfitReference = BinaryPrimitives.ReadUInt64LittleEndian(data[offset..]);
             offset += 8;
 
@@ -178,9 +197,9 @@ public sealed class StyleLookResource : TypedResource
             offset += colorBytesRead;
 
             // Read flag list
-            // Source: StyleLookResource.cs line 81
-            FlagList = CaspFlagList.Parse(data[offset..], out int flagBytesRead);
-            offset += flagBytesRead;
+            // Source: StyleLookResource.cs line 81. Version 0x0C stores 32-bit flag values (6 bytes per
+            // flag); verified against all 11,820 version 0x0C looks in the installed game.
+            FlagList = CaspFlagList.Parse(data, ref offset, UsesWideFlags);
 
             _trailingData = data[offset..].ToArray();
 
@@ -191,6 +210,12 @@ public sealed class StyleLookResource : TypedResource
             IsValid = false;
         }
     }
+
+    /// <summary>
+    /// Whether flags carry 32-bit values. Only enabled from version 0x0C so that versions 0x0A/0x0B keep
+    /// their existing (16-bit, rest kept in <see cref="TrailingData"/>) behaviour.
+    /// </summary>
+    private bool UsesWideFlags => Version >= Version0C;
 
     /// <summary>
     /// Reads a length-prefixed ASCII string.
@@ -244,6 +269,9 @@ public sealed class StyleLookResource : TypedResource
 
         span[offset++] = Unknown1;
 
+        if (Version >= Version0C)
+            span[offset++] = Unknown4;
+
         BinaryPrimitives.WriteUInt64LittleEndian(span[offset..], SimOutfitReference);
         offset += 8;
 
@@ -287,7 +315,7 @@ public sealed class StyleLookResource : TypedResource
 
         // Write flag list
         // Source: StyleLookResource.cs lines 107-108
-        offset += FlagList.WriteTo(span[offset..]);
+        FlagList.Serialize(span, ref offset, UsesWideFlags);
 
         _trailingData.CopyTo(span[offset..]);
 
@@ -320,6 +348,7 @@ public sealed class StyleLookResource : TypedResource
             + 4 // AgeGender
             + 8 // GroupingId
             + 1 // Unknown1
+            + (Version >= Version0C ? 1 : 0) // Unknown4 (version 0x0C+)
             + 8 // SimOutfitReference
             + 8 // TextureReference
             + 8 // SimDataReference
@@ -332,7 +361,7 @@ public sealed class StyleLookResource : TypedResource
             + 8 // AnimationReference2
             + 4 + Encoding.ASCII.GetByteCount(AnimationStateName2 ?? string.Empty) // AnimationStateName2
             + ColorList.GetSerializedSize()
-            + FlagList.GetSerializedSize()
+            + FlagList.GetSerializedSize(UsesWideFlags)
             + _trailingData.Length;
     }
 
@@ -356,6 +385,7 @@ public sealed class StyleLookResource : TypedResource
         AgeGender = AgeGenderFlags.None;
         GroupingId = 0;
         Unknown1 = 0;
+        Unknown4 = 0;
         SimOutfitReference = 0;
         TextureReference = 0;
         SimDataReference = 0;

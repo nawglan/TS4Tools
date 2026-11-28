@@ -68,7 +68,7 @@ public class A8f7b517CatalogResourceTests
         var original = new A8f7b517CatalogResource(TestKey, ReadOnlyMemory<byte>.Empty);
 
         // Base class fields
-        original.Version = 5;
+        original.Version = 1; // only version 0x01 is verified (A8f7b517CatalogResource.MaxSupportedVersion)
         original.CatalogVersion = 9;
         original.CatalogNameHash = 0xDEADBEEF;
         original.CatalogDescHash = 0xCAFEBABE;

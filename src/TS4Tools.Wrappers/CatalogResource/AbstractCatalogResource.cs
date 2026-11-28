@@ -5,7 +5,9 @@ namespace TS4Tools.Wrappers.CatalogResource;
 /// <summary>
 /// Abstract base class for catalog resources like COBJ and CCOL.
 /// Contains common fields for aural properties, placement, and object behavior.
-/// Source: AbstractCatalogResource.cs lines 31-593
+/// Source: AbstractCatalogResource.cs lines 31-593 (resource versions up to 0x19, aural properties up to 4).
+/// Resource version 0x1A and aural properties version 5 are derived from S4S field names plus byte analysis
+/// verified against the installed game (see the version-gated members).
 /// </summary>
 public abstract class AbstractCatalogResource : TypedResource
 {
@@ -15,14 +17,18 @@ public abstract class AbstractCatalogResource : TypedResource
     public const uint DefaultVersion = 0x19;
 
     /// <summary>
-    /// Highest resource version with a legacy layout (AbstractCatalogResource.cs line 33, lines 529-532).
+    /// Highest resource version this wrapper parses. Legacy stops at 0x19 (AbstractCatalogResource.cs line 33,
+    /// lines 529-532); 0x1A (adds <see cref="ProxyObjectKey"/>) is derived from S4S field names plus byte analysis
+    /// verified against the installed game.
     /// </summary>
-    public const uint MaxSupportedVersion = 0x19;
+    public const uint MaxSupportedVersion = 0x1A;
 
     /// <summary>
-    /// Highest aural properties version with a legacy layout (AbstractCatalogResource.cs lines 503-514).
+    /// Highest aural properties version this wrapper parses. Legacy stops at 4 (AbstractCatalogResource.cs
+    /// lines 503-514); 5 (adds <see cref="AuralPropertiesU2"/>) is derived from S4S field names plus byte analysis
+    /// verified against the installed game.
     /// </summary>
-    public const uint MaxSupportedAuralPropertiesVersion = 4;
+    public const uint MaxSupportedAuralPropertiesVersion = 5;
 
     /// <summary>
     /// FNV-32 offset basis used as default for empty hashes.
@@ -87,9 +93,26 @@ public abstract class AbstractCatalogResource : TypedResource
     public byte IsOverrideAmbience { get; set; }
 
     /// <summary>
-    /// Unknown field (version 4 only).
+    /// Unknown hash list (aural properties version 4+): a byte count followed by that many uint32 values.
+    /// Named after S4S <c>AuralProperties.U1</c>; meaning unknown.
     /// </summary>
-    public byte Unknown01 { get; set; }
+    /// <remarks>
+    /// Source: AbstractCatalogResource.cs lines 512-515 read this as a single byte <c>unknown01</c>. That byte is
+    /// really the count: in 10 EP03 COBJ resources (version 0x19, aural version 4) it is 2 and is followed by two
+    /// uint32 values, which legacy misreads. Count + uint32 list verified against all aural version 4 and 5
+    /// COBJ/CCOL resources in the installed game (10,774 with version 4, 407,740 with version 5).
+    /// </remarks>
+    public List<uint> AuralPropertiesU1 { get; set; } = [];
+
+    /// <summary>
+    /// Unknown byte after <see cref="AuralPropertiesU1"/> (aural properties version 5+). Named after S4S
+    /// <c>AuralProperties.U2</c>; meaning unknown (values 0 and 1 observed).
+    /// </summary>
+    /// <remarks>
+    /// Source: no legacy equivalent. Derived from S4S field names plus byte analysis verified against the
+    /// installed game (407,740 COBJ/CCOL resources with aural properties version 5).
+    /// </remarks>
+    public byte AuralPropertiesU2 { get; set; }
 
     /// <summary>
     /// Unused field 0.
@@ -161,6 +184,17 @@ public abstract class AbstractCatalogResource : TypedResource
     /// </summary>
     public TgiReference FallbackObjectKey { get; set; }
 
+    /// <summary>
+    /// Proxy object key (version 0x1A+), ITG order, written after <see cref="FallbackObjectKey"/>.
+    /// Named after S4S <c>ProxyObjectKey</c>.
+    /// </summary>
+    /// <remarks>
+    /// Source: no legacy equivalent (legacy stops at 0x19, AbstractCatalogResource.cs lines 530-533). Derived from
+    /// S4S field names plus byte analysis verified against the installed game (389,954 COBJ and 2,980 CCOL
+    /// resources at version 0x1A).
+    /// </remarks>
+    public TgiReference ProxyObjectKey { get; set; }
+
     #endregion
 
     /// <summary>
@@ -184,7 +218,7 @@ public abstract class AbstractCatalogResource : TypedResource
         offset += 4;
 
         // Source: AbstractCatalogResource.cs line 33 (default 0x19) and lines 529-532 (newest branch >= 0x19).
-        // Newer game files (0x1A) carry extra fields legacy does not know and would silently drop.
+        // 0x1A adds ProxyObjectKey (see below); anything newer is unverified and refused.
         if (Version > MaxSupportedVersion)
             throw new UnsupportedResourceVersionException(GetType().Name, Version, MaxSupportedVersion);
 
@@ -213,7 +247,8 @@ public abstract class AbstractCatalogResource : TypedResource
         offset += 4;
 
         // Source: AbstractCatalogResource.cs lines 503-514 - legacy knows aural properties versions up to 4.
-        // Version 5 (current game and mod data) has a different layout that legacy misreads.
+        // Version 5 is derived from S4S field names plus byte analysis verified against the installed game;
+        // anything newer is unverified and refused.
         if (AuralPropertiesVersion > MaxSupportedAuralPropertiesVersion)
             throw new UnsupportedResourceVersionException(GetType().Name + " aural properties", AuralPropertiesVersion, MaxSupportedAuralPropertiesVersion);
 
@@ -231,9 +266,27 @@ public abstract class AbstractCatalogResource : TypedResource
             IsOverrideAmbience = data[offset++];
         }
 
-        if (AuralPropertiesVersion == 4)
+        // Source: AbstractCatalogResource.cs lines 512-515 (version 4 reads one byte "unknown01"). That byte is the
+        // count of a uint32 list (verified: 10 EP03 COBJ resources have count 2 plus two uint32 values). Version 5
+        // keeps the list and adds one byte after it (S4S AuralProperties.U1 / U2). Verified against every aural
+        // version 4 (10,774) and 5 (407,740) COBJ/CCOL resource in the installed game.
+        AuralPropertiesU1 = [];
+        AuralPropertiesU2 = 0;
+        if (AuralPropertiesVersion >= 4)
         {
-            Unknown01 = data[offset++];
+            int count = data[offset++];
+            if (count * 4 > data.Length - offset)
+                throw new ResourceFormatException($"{GetType().Name} aural properties list count {count} exceeds the remaining {data.Length - offset} bytes.");
+
+            AuralPropertiesU1 = new List<uint>(count);
+            for (int i = 0; i < count; i++)
+            {
+                AuralPropertiesU1.Add(BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]));
+                offset += 4;
+            }
+
+            if (AuralPropertiesVersion >= 5)
+                AuralPropertiesU2 = data[offset++];
         }
 
         // Unused fields
@@ -278,6 +331,15 @@ public abstract class AbstractCatalogResource : TypedResource
         if (Version >= 0x19)
         {
             FallbackObjectKey = TgiReference.Parse(data[offset..]);
+            offset += TgiReference.SerializedSize;
+        }
+
+        // Proxy object key (version 0x1A+). No legacy equivalent: derived from S4S field names plus byte analysis
+        // verified against the installed game (389,954 COBJ and 2,980 CCOL resources at version 0x1A).
+        ProxyObjectKey = TgiReference.Empty;
+        if (Version >= 0x1A)
+        {
+            ProxyObjectKey = TgiReference.Parse(data[offset..]);
             offset += TgiReference.SerializedSize;
         }
 
@@ -336,9 +398,17 @@ public abstract class AbstractCatalogResource : TypedResource
             buffer[offset++] = IsOverrideAmbience;
         }
 
-        if (AuralPropertiesVersion == 4)
+        if (AuralPropertiesVersion >= 4)
         {
-            buffer[offset++] = Unknown01;
+            buffer[offset++] = (byte)AuralPropertiesU1.Count;
+            foreach (uint value in AuralPropertiesU1)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), value);
+                offset += 4;
+            }
+
+            if (AuralPropertiesVersion >= 5)
+                buffer[offset++] = AuralPropertiesU2;
         }
 
         // Unused fields
@@ -382,6 +452,13 @@ public abstract class AbstractCatalogResource : TypedResource
         if (Version >= 0x19)
         {
             FallbackObjectKey.WriteTo(buffer.AsSpan(offset));
+            offset += TgiReference.SerializedSize;
+        }
+
+        // Proxy object key (version 0x1A+)
+        if (Version >= 0x1A)
+        {
+            ProxyObjectKey.WriteTo(buffer.AsSpan(offset));
             offset += TgiReference.SerializedSize;
         }
 
@@ -433,6 +510,9 @@ public abstract class AbstractCatalogResource : TypedResource
         AuralAmbientObject = FnvOffsetBasis;
         Colors = new ColorList();
         FallbackObjectKey = TgiReference.Empty;
+        AuralPropertiesU1 = [];
+        AuralPropertiesU2 = 0;
+        ProxyObjectKey = TgiReference.Empty;
     }
 
     private int CalculateSerializedSize()
@@ -457,8 +537,15 @@ public abstract class AbstractCatalogResource : TypedResource
         if (AuralPropertiesVersion == 3)
             size += 9; // instanceId(8) + override(1)
 
-        if (AuralPropertiesVersion == 4)
-            size += 1; // unknown01
+        if (AuralPropertiesVersion >= 4)
+        {
+            if (AuralPropertiesU1.Count > byte.MaxValue)
+                throw new InvalidOperationException($"AuralPropertiesU1 has {AuralPropertiesU1.Count} entries; the format stores at most {byte.MaxValue}.");
+            size += 1 + (AuralPropertiesU1.Count * 4); // count + uint32 list
+        }
+
+        if (AuralPropertiesVersion >= 5)
+            size += 1; // AuralPropertiesU2
 
         // Unused: 3 * 4 = 12
         size += 12;
@@ -474,6 +561,10 @@ public abstract class AbstractCatalogResource : TypedResource
 
         // Fallback key (version 0x19+)
         if (Version >= 0x19)
+            size += TgiReference.SerializedSize;
+
+        // Proxy key (version 0x1A+)
+        if (Version >= 0x1A)
             size += TgiReference.SerializedSize;
 
         // Type-specific fields

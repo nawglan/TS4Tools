@@ -4,10 +4,21 @@ namespace TS4Tools.Wrappers.MeshChunks;
 
 /// <summary>
 /// GEOM (Geometry) block - contains full vertex and face data for a mesh.
-/// Supports both version 0x05 and 0x0C formats.
+/// Supports versions 0x05, 0x0C, 0x0D, 0x0E and 0x0F.
 /// Resource Type: 0x015A1849
 /// Source: legacy_references/Sims4Tools/s4pi Wrappers/MeshChunks/GEOM.cs
 /// </summary>
+/// <remarks>
+/// Legacy (GEOM.cs lines 122-236) covers 0x05 and 0x0C only. Versions 0x0D-0x0F extend the 0x0C layout; the
+/// deltas are derived from Sims 4 Studio field names plus byte analysis verified against the installed game
+/// (every resource of each version parses to the TGI list exactly and re-serialises identically: 6,919 at 0x0D,
+/// 58,832 at 0x0E, 104,628 at 0x0F):
+/// <list type="bullet">
+/// <item>0x0D: a vertex stitch list (<see cref="VertexStitches"/>) after <see cref="UnknownThings"/>.</item>
+/// <item>0x0E: the trailing field of each <see cref="UnknownThings2"/> entry widens from 1 to 4 bytes.</item>
+/// <item>0x0F: a geometry state list (<see cref="GeometryStates"/>) after <see cref="BoneHashes"/>.</item>
+/// </list>
+/// </remarks>
 public sealed class GeomBlock : RcolBlock
 {
     /// <summary>Resource type identifier for GEOM.</summary>
@@ -19,6 +30,18 @@ public sealed class GeomBlock : RcolBlock
     /// <summary>GEOM version 12 (newer format with byte weights).</summary>
     public const uint Version12 = 0x0000000C;
 
+    /// <summary>GEOM version 13 (adds the vertex stitch list).</summary>
+    public const uint Version13 = 0x0000000D;
+
+    /// <summary>GEOM version 14 (widens the trailing field of slot ray intersection entries).</summary>
+    public const uint Version14 = 0x0000000E;
+
+    /// <summary>GEOM version 15 (adds the geometry state list).</summary>
+    public const uint Version15 = 0x0000000F;
+
+    /// <summary>Highest GEOM version this block reads and writes.</summary>
+    public const uint MaxSupportedVersion = Version15;
+
     /// <inheritdoc/>
     public override string Tag => "GEOM";
 
@@ -28,7 +51,7 @@ public sealed class GeomBlock : RcolBlock
     /// <inheritdoc/>
     public override bool IsKnownType => true;
 
-    /// <summary>Format version (0x00000005 or 0x0000000C).</summary>
+    /// <summary>Format version (0x00000005 or 0x0000000C-0x0000000F).</summary>
     public uint Version { get; private set; } = Version12;
 
     /// <summary>Shader type. 0 means no shader/MTNF data.</summary>
@@ -39,6 +62,12 @@ public sealed class GeomBlock : RcolBlock
 
     private MtnfModel? _mtnf;
     private bool _mtnfStructuredIsFaithful;
+
+    // Version 0x0D+ only: the chunk was stored with TGI size 0 and no TGI list at all (not even the count). Legacy
+    // (DependentList.cs line 692 and lines 714-727) reads such a list as empty and always writes the count back; for
+    // the newer versions the absent list is preserved so that the game's resources round-trip byte-identically
+    // (102 of the 170,379 0x0D-0x0F GEOMs in the installed game: 19 at 0x0D, 16 at 0x0E, 67 at 0x0F).
+    private bool _tgiListOmitted;
 
     /// <summary>
     /// Structured MTNF (material) data when Shader != 0.
@@ -78,14 +107,20 @@ public sealed class GeomBlock : RcolBlock
     /// <summary>Skin index (version 0x05 only).</summary>
     public int SkinIndex { get; private set; }
 
-    /// <summary>Unknown data list 1 (version 0x0C only).</summary>
+    /// <summary>Unknown data list 1 (version 0x0C and later; "UvStitches" in Sims 4 Studio).</summary>
     public GeomUnknownThingList? UnknownThings { get; private set; }
 
-    /// <summary>Unknown data list 2 (version 0x0C only).</summary>
+    /// <summary>Vertex stitch list (version 0x0D and later; "VertexStitches" in Sims 4 Studio).</summary>
+    public GeomVertexStitchList? VertexStitches { get; private set; }
+
+    /// <summary>Unknown data list 2 (version 0x0C and later; "SlotRayIntersections" in Sims 4 Studio).</summary>
     public GeomUnknownThing2List? UnknownThings2 { get; private set; }
 
     /// <summary>List of bone hashes.</summary>
     public GeomBoneHashList? BoneHashes { get; private set; }
+
+    /// <summary>Geometry state list (version 0x0F and later; "GeometryStates" in Sims 4 Studio).</summary>
+    public GeomGeometryStateList? GeometryStates { get; private set; }
 
     /// <summary>TGI block list for external resource references.</summary>
     public List<RcolTgiBlock> TgiBlocks { get; } = [];
@@ -128,13 +163,13 @@ public sealed class GeomBlock : RcolBlock
         Version = BinaryPrimitives.ReadUInt32LittleEndian(data[pos..]);
         pos += 4;
 
-        // Source: GEOM.cs lines 128-130 - legacy accepts only 0x05 and 0x0C and throws otherwise. Newer game
-        // and mod files use 0x0D-0x0F, which no legacy layout covers.
-        if (Version > Version12)
-            throw new UnsupportedResourceVersionException("GEOM", Version, Version12);
-        if (Version != Version5 && Version != Version12)
+        // Source: GEOM.cs lines 128-130 - legacy accepts only 0x05 and 0x0C and throws otherwise. Game files
+        // also use 0x0D-0x0F (layouts described on the class); anything newer is refused as unsupported.
+        if (Version > MaxSupportedVersion)
+            throw new UnsupportedResourceVersionException("GEOM", Version, MaxSupportedVersion);
+        if (Version != Version5 && Version < Version12)
             throw new InvalidDataException(
-                $"Invalid GEOM version: expected 0x{Version5:X8} or 0x{Version12:X8}, got 0x{Version:X8}");
+                $"Invalid GEOM version: expected 0x{Version5:X8} or 0x{Version12:X8}-0x{MaxSupportedVersion:X8}, got 0x{Version:X8}");
 
         // Read TGI offset and size
         // Source: GEOM.cs line 132: long tgiPosn = r.ReadUInt32() + s.Position;
@@ -221,18 +256,27 @@ public sealed class GeomBlock : RcolBlock
             SkinIndex = BinaryPrimitives.ReadInt32LittleEndian(data[pos..]);
             pos += 4;
             UnknownThings = null;
+            VertexStitches = null;
             UnknownThings2 = null;
         }
-        else // Version12
+        else // Version12 and later
         {
             SkinIndex = 0;
             UnknownThings = GeomUnknownThingList.Read(data, ref pos);
-            UnknownThings2 = GeomUnknownThing2List.Read(data, ref pos);
+
+            // 0x0D+: vertex stitch list (no legacy equivalent; see the class remarks)
+            VertexStitches = Version >= Version13 ? GeomVertexStitchList.Read(data, ref pos) : null;
+
+            // 0x0E+ widens the entries' trailing field (see GeomUnknownThing2)
+            UnknownThings2 = GeomUnknownThing2List.Read(data, ref pos, Version);
         }
 
         // Read bone hashes
         // Source: GEOM.cs line 172
         BoneHashes = GeomBoneHashList.Read(data, ref pos);
+
+        // 0x0F+: geometry state list before the TGI list (no legacy equivalent; see the class remarks)
+        GeometryStates = Version >= Version15 ? GeomGeometryStateList.Read(data, ref pos) : null;
 
         // Read TGI blocks
         // Source: GEOM.cs line 174; DependentList.cs lines 677-685 - the list must start where the
@@ -240,6 +284,7 @@ public sealed class GeomBlock : RcolBlock
         if (pos != tgiAbsolutePos)
             throw new InvalidDataException($"GEOM TGI list position 0x{tgiAbsolutePos:X8}, actual 0x{pos:X8}");
         ParseTgiBlocks(data, tgiAbsolutePos, tgiSize);
+        _tgiListOmitted = tgiSize == 0 && Version >= Version13;
     }
 
     /// <summary>
@@ -355,7 +400,7 @@ public sealed class GeomBlock : RcolBlock
         {
             writer.Write(SkinIndex);
         }
-        else // Version12
+        else // Version12 and later
         {
             if (UnknownThings == null)
             {
@@ -366,13 +411,22 @@ public sealed class GeomBlock : RcolBlock
                 UnknownThings.Write(writer);
             }
 
+            // 0x0D+: vertex stitch list (see the class remarks)
+            if (Version >= Version13)
+            {
+                if (VertexStitches == null)
+                    writer.Write(0); // count = 0
+                else
+                    VertexStitches.Write(writer);
+            }
+
             if (UnknownThings2 == null)
             {
                 writer.Write(0); // count = 0
             }
             else
             {
-                UnknownThings2.Write(writer);
+                UnknownThings2.Write(writer, Version);
             }
         }
 
@@ -387,17 +441,31 @@ public sealed class GeomBlock : RcolBlock
             BoneHashes.Write(writer);
         }
 
+        // 0x0F+: geometry state list (see the class remarks)
+        if (Version >= Version15)
+        {
+            if (GeometryStates == null)
+                writer.Write(0); // count = 0
+            else
+                GeometryStates.Write(writer);
+        }
+
         // Record TGI position
         long tgiStartPos = ms.Position;
 
         // Write TGI blocks: count + entries in TGI order
         // Source: GEOM.cs line 233; DependentList.cs lines 710-723 (TGIBlockList.UnParse(s, ptgiO))
-        writer.Write(TgiBlocks.Count);
-        var tgiBuffer = new byte[RcolTgiBlock.Size];
-        foreach (var tgi in TgiBlocks)
+        // Version 0x0D+ chunks read without a TGI list are written without one while the list stays empty
+        // (see _tgiListOmitted)
+        if (!(_tgiListOmitted && TgiBlocks.Count == 0 && Version >= Version13))
         {
-            tgi.WriteTgiOrder(tgiBuffer);
-            writer.Write(tgiBuffer);
+            writer.Write(TgiBlocks.Count);
+            var tgiBuffer = new byte[RcolTgiBlock.Size];
+            foreach (var tgi in TgiBlocks)
+            {
+                tgi.WriteTgiOrder(tgiBuffer);
+                writer.Write(tgiBuffer);
+            }
         }
 
         // Patch TGI offset and size

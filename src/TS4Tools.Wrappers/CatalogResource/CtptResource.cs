@@ -6,7 +6,9 @@ namespace TS4Tools.Wrappers.CatalogResource;
 /// Catalog Terrain Paint (CTPT) resource.
 /// Used for terrain painting materials.
 /// Resource Type: 0xEBCBB16C
-/// Source: CTPTResource.cs lines 28-153
+/// Source: CTPTResource.cs lines 28-153 (version 0x02).
+/// Version 0x03 (adds <see cref="Seasons"/>) is derived from S4S field names plus byte analysis verified against the
+/// installed game (286 resources).
 /// </summary>
 public sealed class CtptResource : SimpleCatalogResource
 {
@@ -54,11 +56,23 @@ public sealed class CtptResource : SimpleCatalogResource
     /// </summary>
     public TgiReferenceList32 MaterialList { get; set; } = new();
 
+    /// <summary>
+    /// S4S <c>Seasons</c> byte after <see cref="MaterialList"/> (version 0x03+; values 0 and 1 observed).
+    /// </summary>
+    /// <remarks>
+    /// Source: no legacy equivalent. Derived from S4S field names plus byte analysis verified against the installed
+    /// game (286 version 0x03 resources).
+    /// </remarks>
+    public byte Seasons { get; set; }
+
     #endregion
 
     /// <inheritdoc/>
-    /// <remarks>Source: CTPTResource.cs line 34 (version = 0x02); real 0x03 files append 1 byte legacy drops.</remarks>
-    protected override uint? MaxSupportedVersion => 0x02;
+    /// <remarks>
+    /// Source: CTPTResource.cs line 34 (version = 0x02). 0x03 appends <see cref="Seasons"/> (derived from S4S field
+    /// names plus byte analysis verified against the installed game); newer versions are refused.
+    /// </remarks>
+    protected override uint? MaxSupportedVersion => 0x03;
 
     /// <summary>
     /// Creates a new CTPT resource by parsing data.
@@ -95,6 +109,9 @@ public sealed class CtptResource : SimpleCatalogResource
         // MaterialList (uint32 count + TGI entries)
         MaterialList = TgiReferenceList32.Parse(data[offset..], out int listBytes);
         offset += listBytes;
+
+        // Seasons (version 0x03+, no legacy equivalent; verified against 286 game resources)
+        Seasons = Version >= 0x03 ? data[offset++] : (byte)0;
     }
 
     /// <inheritdoc/>
@@ -121,6 +138,10 @@ public sealed class CtptResource : SimpleCatalogResource
 
         // MaterialList
         offset += MaterialList.WriteTo(buffer[offset..]);
+
+        // Seasons (version 0x03+)
+        if (Version >= 0x03)
+            buffer[offset++] = Seasons;
     }
 
     /// <inheritdoc/>
@@ -133,6 +154,10 @@ public sealed class CtptResource : SimpleCatalogResource
 
         // MaterialList (uint32 count + TGI entries)
         size += MaterialList.GetSerializedSize();
+
+        // Seasons (1), version 0x03+
+        if (Version >= 0x03)
+            size += 1;
 
         return size;
     }
@@ -148,5 +173,6 @@ public sealed class CtptResource : SimpleCatalogResource
         Hash02 = FnvSeed;
         Hash03 = FnvSeed;
         MaterialList = new TgiReferenceList32();
+        Seasons = 0;
     }
 }

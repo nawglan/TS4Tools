@@ -6,7 +6,9 @@ namespace TS4Tools.Wrappers.CatalogResource;
 /// Catalog Foundation (CFND) resource.
 /// Used for building foundations.
 /// Resource Type: 0x2FAE983E
-/// Source: CFNDResource.cs lines 27-199
+/// Source: CFNDResource.cs lines 27-199 (version 0x06).
+/// Version 0x07 (adds <see cref="ModlRef3"/>) is derived from S4S field names plus byte analysis verified against the
+/// installed game (1,232 resources).
 /// </summary>
 public sealed class CfndResource : SimpleCatalogResource
 {
@@ -72,11 +74,24 @@ public sealed class CfndResource : SimpleCatalogResource
     /// </summary>
     public ColorList Colors { get; set; } = new();
 
+    /// <summary>
+    /// Third model reference (ITG order) after <see cref="Colors"/> (version 0x07+). S4S calls it
+    /// <c>ModelResource3</c>; non-empty keys have the MODL type 0x01661233.
+    /// </summary>
+    /// <remarks>
+    /// Source: no legacy equivalent. Derived from S4S field names plus byte analysis verified against the installed
+    /// game (1,232 version 0x07 resources).
+    /// </remarks>
+    public TgiReference ModlRef3 { get; set; }
+
     #endregion
 
     /// <inheritdoc/>
-    /// <remarks>Source: CFNDResource.cs line 33 (version = 0x6); real 0x07 files append 16 bytes legacy drops.</remarks>
-    protected override uint? MaxSupportedVersion => 0x06;
+    /// <remarks>
+    /// Source: CFNDResource.cs line 33 (version = 0x6). 0x07 appends <see cref="ModlRef3"/> (derived from S4S field
+    /// names plus byte analysis verified against the installed game); newer versions are refused.
+    /// </remarks>
+    protected override uint? MaxSupportedVersion => 0x07;
 
     /// <summary>
     /// Creates a new CFND resource by parsing data.
@@ -131,6 +146,14 @@ public sealed class CfndResource : SimpleCatalogResource
         // Colors (byte count + uint values)
         Colors = ColorList.Parse(data[offset..], out int colorBytes);
         offset += colorBytes;
+
+        // ModlRef3 (version 0x07+, no legacy equivalent; verified against 1,232 game resources)
+        ModlRef3 = TgiReference.Empty;
+        if (Version >= 0x07)
+        {
+            ModlRef3 = TgiReference.Parse(data[offset..]);
+            offset += TgiReference.SerializedSize;
+        }
     }
 
     /// <inheritdoc/>
@@ -175,6 +198,13 @@ public sealed class CfndResource : SimpleCatalogResource
 
         // Colors
         offset += Colors.WriteTo(buffer[offset..]);
+
+        // ModlRef3 (version 0x07+)
+        if (Version >= 0x07)
+        {
+            ModlRef3.WriteTo(buffer[offset..]);
+            offset += TgiReference.SerializedSize;
+        }
     }
 
     /// <inheritdoc/>
@@ -197,6 +227,10 @@ public sealed class CfndResource : SimpleCatalogResource
         // Colors (1 + 4*count)
         size += Colors.GetSerializedSize();
 
+        // ModlRef3 (16), version 0x07+
+        if (Version >= 0x07)
+            size += TgiReference.SerializedSize;
+
         return size;
     }
 
@@ -215,5 +249,6 @@ public sealed class CfndResource : SimpleCatalogResource
         TrimRef = TgiReference.Empty;
         ModlRef2 = TgiReference.Empty;
         Colors = new ColorList();
+        ModlRef3 = TgiReference.Empty;
     }
 }

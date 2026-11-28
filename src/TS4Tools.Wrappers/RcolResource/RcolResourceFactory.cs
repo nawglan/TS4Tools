@@ -11,7 +11,6 @@ namespace TS4Tools.Wrappers;
 [ResourceHandler(RcolConstants.Mlod)]        // 0x01D10F34 - MLOD
 [ResourceHandler(RcolConstants.Mtst)]        // 0x02019972 - MTST
 [ResourceHandler(RcolConstants.Tree)]        // 0x021D7E8C - TREE
-[ResourceHandler(RcolConstants.TkMk)]        // 0x033260E3 - TkMk
 [ResourceHandler(RcolConstants.SlotAdjusts)] // 0x0355E0A6 - Slot Adjusts
 [ResourceHandler(RcolConstants.Lite)]        // 0x03B4C61D - LITE
 [ResourceHandler(RcolConstants.Anim)]        // 0x63A33EA7 - ANIM

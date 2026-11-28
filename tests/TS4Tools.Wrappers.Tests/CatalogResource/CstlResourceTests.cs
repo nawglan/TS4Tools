@@ -24,7 +24,7 @@ public class CstlResourceTests
     {
         var cstl = new CstlResource(TestKey, ReadOnlyMemory<byte>.Empty);
 
-        cstl.Version.Should().Be(SimpleCatalogResource.DefaultVersion);
+        cstl.Version.Should().Be(CstlResource.DefaultVersion);
         cstl.CommonBlock.Should().NotBeNull();
         cstl.CstlRefs.Should().NotBeNull();
         cstl.CstlRefs.Count.Should().Be(25); // Default version 0x0E
@@ -149,7 +149,7 @@ public class CstlResourceTests
         var resource = factory.CreateEmpty(TestKey) as CstlResource;
 
         resource.Should().NotBeNull();
-        resource!.Version.Should().Be(SimpleCatalogResource.DefaultVersion);
+        resource!.Version.Should().Be(CstlResource.DefaultVersion);
         resource.CstlRefs.Count.Should().Be(25);
     }
 }

@@ -10,8 +10,8 @@ namespace TS4Tools.Cli.Tests;
 ///
 /// LEGACY ANALYSIS:
 /// - Source: legacy_references/Sims4Tools/s4pi/WrapperDealer/WrapperDealer.cs lines 53-67 (wrapper by type, default otherwise)
-/// - Source: legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/CASPartResource.cs lines 134-186 (newest CASP layout is
-///   version 37; TS4Tools refuses newer versions with UnsupportedResourceVersionException)
+/// - Source: legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/CASPartResource.cs lines 134-186 (newest legacy CASP layout is
+///   version 37; TS4Tools supports up to 0x34 and refuses newer versions with UnsupportedResourceVersionException)
 /// </summary>
 public class ScanTests
 {
@@ -36,9 +36,9 @@ public class ScanTests
         [
             new(new ResourceKey(UnwrappedType, 0, 1), TestPackages.Compressible(100)),
             new(new ResourceKey(UnwrappedType, 0, 2), TestPackages.Compressible(100)),
-            new(new ResourceKey(CaspType, 0, 1), CaspWithVersion(0x33)),
-            new(new ResourceKey(CaspType, 0, 2), CaspWithVersion(0x33)),
-            new(new ResourceKey(CaspType, 0, 3), CaspWithVersion(0x2A)),
+            new(new ResourceKey(CaspType, 0, 1), CaspWithVersion(0x36)),
+            new(new ResourceKey(CaspType, 0, 2), CaspWithVersion(0x36)),
+            new(new ResourceKey(CaspType, 0, 3), CaspWithVersion(0x35)),
             new(new ResourceKey(StblType, 0, 1), ValidStbl()),
             new(new ResourceKey(StblType, 0, 2), Encoding.ASCII.GetBytes("XXXXnot a string table at all")),
             new(new ResourceKey(StblType, 0, 3), [], Compression: 0xFFE0),
@@ -69,8 +69,8 @@ public class ScanTests
         casp.Counts[(int)ScanClass.UnsupportedVersion].Should().Be(3);
         casp.Versions.Should().BeEquivalentTo(new Dictionary<(string, uint, uint), long>
         {
-            [("CASP", 0x33u, 37u)] = 2,
-            [("CASP", 0x2Au, 37u)] = 1,
+            [("CASP", 0x36u, 52u)] = 2,
+            [("CASP", 0x35u, 52u)] = 1,
         });
 
         var stbl = report.Types[StblType];
@@ -127,7 +127,7 @@ public class ScanTests
 
         var run = await CliRunner.RunAsync("scan", corpus, "--json", json, "--markdown", md, "--quiet", "--roundtrip");
         run.ExitCode.Should().Be(1);
-        run.Out.Should().Contain("0x034AEECB").And.Contain("CASP version 0x33 (max 0x25): 2");
+        run.Out.Should().Contain("0x034AEECB").And.Contain("CASP version 0x36 (max 0x34): 2");
         run.Out.Should().Contain("sub/broken.package");
 
         using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(json));
@@ -144,7 +144,7 @@ public class ScanTests
             .Should().Be("034AEECB:00000000:0000000000000001");
 
         string markdown = await File.ReadAllTextAsync(md);
-        markdown.Should().Contain("## Unsupported versions").And.Contain("| `0x034AEECB` | CASP | CASP | 0x33 (51) | 0x25 (37) | 2 |");
+        markdown.Should().Contain("## Unsupported versions").And.Contain("| `0x034AEECB` | CASP | CASP | 0x36 (54) | 0x34 (52) | 2 |");
         markdown.Should().NotContain(scratch.Root, "paths are shown relative to the scanned folder");
     }
 

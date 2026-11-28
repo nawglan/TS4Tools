@@ -6,7 +6,10 @@ namespace TS4Tools.Wrappers.CatalogResource;
 /// Catalog Roof Trim (CRTR) resource.
 /// Used for decorative trim on roofs.
 /// Resource Type: 0xB0311D0F
-/// Source: CRTRResource.cs lines 27-171
+/// Source: CRTRResource.cs lines 27-171 (version 0x05).
+/// Version 0x06 drops <see cref="Unk02"/> (only one byte precedes <see cref="TrimRef"/>); derived from S4S field names
+/// (B1/B2, where S4S reports B2 = 0 for version 0x06) plus byte analysis verified against the installed game (all 932
+/// version 0x06 resources walk to their exact end). Newer versions are refused.
 /// </summary>
 public sealed class CrtrResource : SimpleCatalogResource
 {
@@ -15,15 +18,32 @@ public sealed class CrtrResource : SimpleCatalogResource
     /// </summary>
     public const uint TypeId = 0xB0311D0F;
 
+    /// <summary>
+    /// Default version for CRTR resources (legacy CRTRResource.cs line 33).
+    /// </summary>
+    public new const uint DefaultVersion = 0x05;
+
+    /// <summary>
+    /// First version without <see cref="Unk02"/>.
+    /// </summary>
+    private const uint SingleByteVersion = 0x06;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Legacy knows only version 0x05 (CRTRResource.cs line 33). 0x06 is verified against the installed game.
+    /// </remarks>
+    protected override uint? MaxSupportedVersion => SingleByteVersion;
+
     #region Properties
 
     /// <summary>
-    /// Unknown field 1.
+    /// Unknown field 1 (S4S <c>B1</c>).
     /// </summary>
     public byte Unk01 { get; set; }
 
     /// <summary>
-    /// Unknown field 2.
+    /// Unknown field 2 (S4S <c>B2</c>). Only stored for versions before 0x06; version 0x06+ has no such byte and
+    /// this value is ignored on write.
     /// </summary>
     public byte Unk02 { get; set; }
 
@@ -73,8 +93,11 @@ public sealed class CrtrResource : SimpleCatalogResource
         // Unk01 (byte)
         Unk01 = data[offset++];
 
-        // Unk02 (byte)
-        Unk02 = data[offset++];
+        // Unk02 (byte, versions before 0x06). Version 0x06 has a single byte before TRIMRef: verified against the
+        // installed game (932 version 0x06 resources).
+        Unk02 = 0;
+        if (Version < SingleByteVersion)
+            Unk02 = data[offset++];
 
         // TRIMRef (ITG order, 16 bytes)
         TrimRef = TgiReference.Parse(data[offset..]);
@@ -106,8 +129,9 @@ public sealed class CrtrResource : SimpleCatalogResource
         // Unk01
         buffer[offset++] = Unk01;
 
-        // Unk02
-        buffer[offset++] = Unk02;
+        // Unk02 (versions before 0x06)
+        if (Version < SingleByteVersion)
+            buffer[offset++] = Unk02;
 
         // TRIMRef
         TrimRef.WriteTo(buffer[offset..]);
@@ -136,7 +160,8 @@ public sealed class CrtrResource : SimpleCatalogResource
 
         // Unk01 (1) + Unk02 (1) + TRIMRef (16) + MaterialVariant (4) + MODLRef (16) + SwatchGrouping (8)
         size += 1; // Unk01
-        size += 1; // Unk02
+        if (Version < SingleByteVersion)
+            size += 1; // Unk02
         size += TgiReference.SerializedSize; // TRIMRef
         size += 4; // MaterialVariant
         size += TgiReference.SerializedSize; // MODLRef
@@ -151,6 +176,7 @@ public sealed class CrtrResource : SimpleCatalogResource
     /// <inheritdoc/>
     protected override void InitializeTypeSpecificDefaults()
     {
+        Version = DefaultVersion;
         Unk01 = 0;
         Unk02 = 0;
         TrimRef = TgiReference.Empty;

@@ -124,14 +124,26 @@ public sealed class GeomUnknownThingList
 }
 
 /// <summary>
-/// Second unknown data structure used in GEOM version 0x0C.
-/// Contains 18 fields of various types (53 bytes total).
+/// Second unknown data structure used in GEOM version 0x0C and later ("SlotRayIntersections" in Sims 4 Studio).
+/// Contains 18 fields of various types (63 bytes total; 66 bytes from version 0x0E).
 /// Source: legacy_references/Sims4Tools/s4pi Wrappers/MeshChunks/GEOM.cs lines 1099-1277
 /// </summary>
+/// <remarks>
+/// Version 0x0E widens the trailing field from one byte (<see cref="Unknown18"/>) to four bytes
+/// (<see cref="Unknown18Wide"/>); the other fields are unchanged. Derived from byte analysis verified against the
+/// installed game: with 63-byte entries all 6,919 version 0x0D GEOMs, and with 66-byte entries all 58,832
+/// version 0x0E and 104,628 version 0x0F GEOMs, reach the TGI list exactly (legacy has no 0x0D-0x0F code).
+/// </remarks>
 public sealed class GeomUnknownThing2
 {
     /// <summary>Size in bytes when serialized (4+2+2+2+13*4+1 = 63 bytes).</summary>
     public const int Size = 63;
+
+    /// <summary>Size in bytes when serialized from GEOM version 0x0E (4+2+2+2+13*4+4 = 66 bytes).</summary>
+    public const int SizeV14 = 66;
+
+    /// <summary>First GEOM version whose trailing field is four bytes wide.</summary>
+    internal const uint WideTrailingFieldVersion = 0x0000000E;
 
     /// <summary>Unknown field 1 (uint).</summary>
     public uint Unknown1 { get; set; }
@@ -184,8 +196,14 @@ public sealed class GeomUnknownThing2
     /// <summary>Unknown field 17 (float).</summary>
     public float Unknown17 { get; set; }
 
-    /// <summary>Unknown field 18 (byte).</summary>
+    /// <summary>Unknown field 18 (byte; GEOM versions up to 0x0D).</summary>
     public byte Unknown18 { get; set; }
+
+    /// <summary>
+    /// Unknown trailing field (uint32; GEOM version 0x0E and later), which takes the place of
+    /// <see cref="Unknown18"/>. Meaning unconfirmed; it is preserved as read.
+    /// </summary>
+    public uint Unknown18Wide { get; set; }
 
     /// <summary>
     /// Creates an empty UnknownThing2.
@@ -198,7 +216,14 @@ public sealed class GeomUnknownThing2
     /// Reads an UnknownThing2 from the span.
     /// Source: GEOM.cs UnknownThing2.Parse lines 1161-1182
     /// </summary>
-    public static GeomUnknownThing2 Read(ReadOnlySpan<byte> data, ref int position)
+    public static GeomUnknownThing2 Read(ReadOnlySpan<byte> data, ref int position) =>
+        Read(data, ref position, GeomBlock.Version12);
+
+    /// <summary>
+    /// Reads an UnknownThing2 from the span using the layout of the given GEOM version.
+    /// Source: GEOM.cs UnknownThing2.Parse lines 1161-1182; the 0x0E+ trailing field is described on the class.
+    /// </summary>
+    public static GeomUnknownThing2 Read(ReadOnlySpan<byte> data, ref int position, uint version)
     {
         var thing = new GeomUnknownThing2
         {
@@ -254,7 +279,15 @@ public sealed class GeomUnknownThing2
         thing.Unknown17 = BinaryPrimitives.ReadSingleLittleEndian(data[position..]);
         position += 4;
 
-        thing.Unknown18 = data[position++];
+        if (version >= WideTrailingFieldVersion)
+        {
+            thing.Unknown18Wide = BinaryPrimitives.ReadUInt32LittleEndian(data[position..]);
+            position += 4;
+        }
+        else
+        {
+            thing.Unknown18 = data[position++];
+        }
 
         return thing;
     }
@@ -263,7 +296,13 @@ public sealed class GeomUnknownThing2
     /// Writes the UnknownThing2 to a binary writer.
     /// Source: GEOM.cs UnknownThing2.UnParse lines 1183-1204
     /// </summary>
-    public void Write(BinaryWriter writer)
+    public void Write(BinaryWriter writer) => Write(writer, GeomBlock.Version12);
+
+    /// <summary>
+    /// Writes the UnknownThing2 using the layout of the given GEOM version.
+    /// Source: GEOM.cs UnknownThing2.UnParse lines 1183-1204; the 0x0E+ trailing field is described on the class.
+    /// </summary>
+    public void Write(BinaryWriter writer, uint version)
     {
         writer.Write(Unknown1);
         writer.Write(Unknown2);
@@ -282,7 +321,10 @@ public sealed class GeomUnknownThing2
         writer.Write(Unknown15);
         writer.Write(Unknown16);
         writer.Write(Unknown17);
-        writer.Write(Unknown18);
+        if (version >= WideTrailingFieldVersion)
+            writer.Write(Unknown18Wide);
+        else
+            writer.Write(Unknown18);
     }
 }
 
@@ -310,7 +352,13 @@ public sealed class GeomUnknownThing2List
     /// <summary>
     /// Reads the list from the span.
     /// </summary>
-    public static GeomUnknownThing2List Read(ReadOnlySpan<byte> data, ref int position)
+    public static GeomUnknownThing2List Read(ReadOnlySpan<byte> data, ref int position) =>
+        Read(data, ref position, GeomBlock.Version12);
+
+    /// <summary>
+    /// Reads the list from the span using the entry layout of the given GEOM version.
+    /// </summary>
+    public static GeomUnknownThing2List Read(ReadOnlySpan<byte> data, ref int position, uint version)
     {
         int count = BinaryPrimitives.ReadInt32LittleEndian(data[position..]);
         position += 4;
@@ -318,7 +366,7 @@ public sealed class GeomUnknownThing2List
         var list = new GeomUnknownThing2List();
         for (int i = 0; i < count; i++)
         {
-            list._things.Add(GeomUnknownThing2.Read(data, ref position));
+            list._things.Add(GeomUnknownThing2.Read(data, ref position, version));
         }
 
         return list;
@@ -327,12 +375,17 @@ public sealed class GeomUnknownThing2List
     /// <summary>
     /// Writes the list to a binary writer.
     /// </summary>
-    public void Write(BinaryWriter writer)
+    public void Write(BinaryWriter writer) => Write(writer, GeomBlock.Version12);
+
+    /// <summary>
+    /// Writes the list using the entry layout of the given GEOM version.
+    /// </summary>
+    public void Write(BinaryWriter writer, uint version)
     {
         writer.Write(_things.Count);
         foreach (var thing in _things)
         {
-            thing.Write(writer);
+            thing.Write(writer, version);
         }
     }
 }

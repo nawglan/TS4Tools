@@ -254,7 +254,7 @@ public class RcolResourceMutationTests
         types.Should().BeEquivalentTo(RcolConstants.StandaloneTypes);
         types.Should().BeEquivalentTo(new uint[]
         {
-            0x01661233, 0x01D0E75D, 0x01D10F34, 0x02019972, 0x021D7E8C, 0x033260E3,
+            0x01661233, 0x01D0E75D, 0x01D10F34, 0x02019972, 0x021D7E8C,
             0x0355E0A6, 0x03B4C61D, 0x63A33EA7, 0x736884F1, 0xD3044521, 0xD382BF57,
         });
     }

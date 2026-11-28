@@ -181,7 +181,8 @@ public static class RcolConstants
     /// <remarks>
     /// 0x02D5DF13 (Jazz) is commented out in RCOLResources.txt (legacy treats it as the text based
     /// "JAZZ tuning" resource) and 0x0344D438 is not listed at all, so neither is standalone. They remain
-    /// valid chunk types inside an RCOL (see <see cref="RcolBlockRegistry"/>).
+    /// valid chunk types inside an RCOL (see <see cref="RcolBlockRegistry"/>). TkMk (0x033260E3) is listed in
+    /// RCOLResources.txt but the game stores it in a non-RCOL layout, so it is handled by <see cref="TrackMaskResource"/>.
     /// </remarks>
     public static readonly uint[] StandaloneTypes =
     [
@@ -190,7 +191,6 @@ public static class RcolConstants
         Mlod,    // 0x01D10F34
         Mtst,    // 0x02019972
         Tree,    // 0x021D7E8C
-        TkMk,    // 0x033260E3
         SlotAdjusts, // 0x0355E0A6
         Lite,    // 0x03B4C61D
         Anim,    // 0x63A33EA7

@@ -8,7 +8,20 @@ namespace TS4Tools.Wrappers.CatalogResource;
 /// Has version-dependent fields (DataBlob2 only present in version >= 0x19).
 ///
 /// Source: legacy_references/Sims4Tools/s4pi Wrappers/CatalogResource/48C28979CatalogResource.cs lines 37-156
+/// (versions up to 0x19). Version 0x1A is derived from S4S field names plus byte analysis verified against the
+/// installed game: all 500 version 0x1A resources (catalog version 0x0B, aural properties version 5) walk to their
+/// exact end. Its additions are the catalog version 10+/11+ header fields (pack flags, 9 reserved bytes, uint32
+/// tags; legacy CatalogCommon.cs lines 342-389), the aural properties version 4/5 list and byte
+/// (<see cref="AuralPropertiesU1"/>, <see cref="AuralPropertiesU2"/>) and <see cref="ProxyObjectKey"/>.
 /// </summary>
+/// <remarks>
+/// The type-specific block has the same shape as the <see cref="AbstractCatalogResource"/> tail: Unknown1-4 are the
+/// aural materials (version + 3 hashes), Unknown5 the aural properties version, Unknown6/7 the aural quality and
+/// ambient object, DataBlob1 the unused/placement/slot fields and DataBlob2 the fallback object key. In every game
+/// resource the version 0x1A additions after the header are zero (aural list count 0, aural U2 0, proxy key 0), so
+/// their exact split is taken from the S4S field names (AuralProperties version 5 U1/U2, ProxyObjectKey) and the
+/// layout already verified for COBJ/CCOL 0x1A; it is unverified in detail, but round-trips exactly either way.
+/// </remarks>
 public sealed class C48c28979CatalogResource : ObjectCatalogResource
 {
     /// <summary>
@@ -20,6 +33,17 @@ public sealed class C48c28979CatalogResource : ObjectCatalogResource
     /// Version threshold for DataBlob2.
     /// </summary>
     private const uint DataBlob2VersionThreshold = 0x19;
+
+    /// <summary>
+    /// First version with the proxy object key and version-dependent aural properties.
+    /// </summary>
+    private const uint Version1A = 0x1A;
+
+    /// <summary>
+    /// Highest resource version this wrapper parses (0x1A verified against the installed game, see the class
+    /// summary); newer versions are refused.
+    /// </summary>
+    public const uint MaxSupportedVersion = Version1A;
 
     /// <summary>
     /// Size of DataBlob1 in bytes.
@@ -112,9 +136,38 @@ public sealed class C48c28979CatalogResource : ObjectCatalogResource
     public uint Unknown11 { get; set; }
 
     /// <summary>
+    /// Unknown uint32 list (version 0x1A+ with aural properties version 4+, i.e. <see cref="Unknown5"/> &gt;= 4):
+    /// a byte count followed by that many values, written after <see cref="Unknown7"/>. Named after S4S
+    /// <c>AuralProperties.U1</c>; same field as <see cref="AbstractCatalogResource.AuralPropertiesU1"/>.
+    /// </summary>
+    public List<uint> AuralPropertiesU1 { get; set; } = [];
+
+    /// <summary>
+    /// Unknown byte after <see cref="AuralPropertiesU1"/> (version 0x1A+ with aural properties version 5+).
+    /// Named after S4S <c>AuralProperties.U2</c>; same field as <see cref="AbstractCatalogResource.AuralPropertiesU2"/>.
+    /// </summary>
+    public byte AuralPropertiesU2 { get; set; }
+
+    /// <summary>
+    /// Proxy object key (version 0x1A+), ITG order, written after <see cref="DataBlob2"/> (the fallback object key).
+    /// Named after S4S <c>ProxyObjectKey</c>; same field as <see cref="AbstractCatalogResource.ProxyObjectKey"/>.
+    /// </summary>
+    public TgiReference ProxyObjectKey { get; set; } = TgiReference.Empty;
+
+    /// <summary>
     /// Whether DataBlob2 is present based on version.
     /// </summary>
     public bool HasDataBlob2 => Version >= DataBlob2VersionThreshold;
+
+    /// <summary>
+    /// Whether the aural properties list/byte are present: version 0x1A+ with aural properties version
+    /// (<see cref="Unknown5"/>) 4+. Earlier versions keep the legacy fixed layout.
+    /// </summary>
+    private bool HasAuralList => Version >= Version1A && Unknown5 >= 4;
+
+    /// <inheritdoc/>
+    /// <remarks>Version 0x1A resources use catalog version 0x0B (pack fields + uint32 tags).</remarks>
+    protected override bool UsesVersionedCatalogHeader => Version >= Version1A;
 
     #endregion
 
@@ -124,6 +177,20 @@ public sealed class C48c28979CatalogResource : ObjectCatalogResource
     public C48c28979CatalogResource(ResourceKey key, ReadOnlyMemory<byte> data)
         : base(key, data)
     {
+    }
+
+    /// <inheritdoc/>
+    protected override void Parse(ReadOnlySpan<byte> data)
+    {
+        // Refuse unverified versions before the header is read (its layout depends on the version).
+        if (data.Length >= 4)
+        {
+            uint version = BinaryPrimitives.ReadUInt32LittleEndian(data);
+            if (version > MaxSupportedVersion)
+                throw new UnsupportedResourceVersionException(nameof(C48c28979CatalogResource), version, MaxSupportedVersion);
+        }
+
+        base.Parse(data);
     }
 
     /// <inheritdoc/>
@@ -151,6 +218,36 @@ public sealed class C48c28979CatalogResource : ObjectCatalogResource
         Unknown7 = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
         offset += 4;
 
+        // Version 0x1A+: Unknown5 is the aural properties version. Version 3 (extra ambience fields) and versions
+        // above 5 are not verified for this type and are refused; 4/5 add the list (+ byte for 5), as in
+        // AbstractCatalogResource (verified for COBJ/CCOL; all 500 CLCT 0x1A resources use version 5).
+        AuralPropertiesU1 = [];
+        AuralPropertiesU2 = 0;
+        if (Version >= Version1A)
+        {
+            if (Unknown5 < 2 || Unknown5 == 3 || Unknown5 > AbstractCatalogResource.MaxSupportedAuralPropertiesVersion)
+                throw new UnsupportedResourceVersionException(nameof(C48c28979CatalogResource) + " aural properties", Unknown5, AbstractCatalogResource.MaxSupportedAuralPropertiesVersion);
+
+            if (HasAuralList)
+            {
+                if (offset + 1 > data.Length)
+                    throw new ResourceFormatException("C48c28979CatalogResource truncated in aural properties list.");
+                int count = data[offset++];
+                if (count * 4 + (Unknown5 >= 5 ? 1 : 0) > data.Length - offset)
+                    throw new ResourceFormatException($"C48c28979CatalogResource aural properties list count {count} exceeds the remaining {data.Length - offset} bytes.");
+
+                AuralPropertiesU1 = new List<uint>(count);
+                for (int i = 0; i < count; i++)
+                {
+                    AuralPropertiesU1.Add(BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]));
+                    offset += 4;
+                }
+
+                if (Unknown5 >= 5)
+                    AuralPropertiesU2 = data[offset++];
+            }
+        }
+
         DataBlob1 = data.Slice(offset, DataBlob1Size).ToArray();
         offset += DataBlob1Size;
 
@@ -168,6 +265,16 @@ public sealed class C48c28979CatalogResource : ObjectCatalogResource
         {
             DataBlob2 = data.Slice(offset, DataBlob2Size).ToArray();
             offset += DataBlob2Size;
+        }
+
+        // Proxy object key (version 0x1A+). No legacy equivalent; see the class remarks.
+        ProxyObjectKey = TgiReference.Empty;
+        if (Version >= Version1A)
+        {
+            if (offset + TgiReference.SerializedSize > data.Length)
+                throw new ResourceFormatException("C48c28979CatalogResource truncated in proxy object key.");
+            ProxyObjectKey = TgiReference.Parse(data[offset..]);
+            offset += TgiReference.SerializedSize;
         }
 
         Unknown11 = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
@@ -199,6 +306,19 @@ public sealed class C48c28979CatalogResource : ObjectCatalogResource
         BinaryPrimitives.WriteUInt32LittleEndian(buffer[offset..], Unknown7);
         offset += 4;
 
+        if (HasAuralList)
+        {
+            buffer[offset++] = (byte)AuralPropertiesU1.Count;
+            foreach (uint value in AuralPropertiesU1)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(buffer[offset..], value);
+                offset += 4;
+            }
+
+            if (Unknown5 >= 5)
+                buffer[offset++] = AuralPropertiesU2;
+        }
+
         EnsureDataBlobSize(DataBlob1, DataBlob1Size).CopyTo(buffer[offset..]);
         offset += DataBlob1Size;
 
@@ -218,6 +338,12 @@ public sealed class C48c28979CatalogResource : ObjectCatalogResource
             offset += DataBlob2Size;
         }
 
+        if (Version >= Version1A)
+        {
+            ProxyObjectKey.WriteTo(buffer[offset..]);
+            offset += TgiReference.SerializedSize;
+        }
+
         BinaryPrimitives.WriteUInt32LittleEndian(buffer[offset..], Unknown11);
         offset += 4;
     }
@@ -230,6 +356,16 @@ public sealed class C48c28979CatalogResource : ObjectCatalogResource
 
         if (Version >= DataBlob2VersionThreshold)
             size += DataBlob2Size;
+
+        if (HasAuralList)
+        {
+            if (AuralPropertiesU1.Count > byte.MaxValue)
+                throw new InvalidOperationException($"AuralPropertiesU1 has {AuralPropertiesU1.Count} entries; the format stores at most {byte.MaxValue}.");
+            size += 1 + (AuralPropertiesU1.Count * 4) + (Unknown5 >= 5 ? 1 : 0);
+        }
+
+        if (Version >= Version1A)
+            size += TgiReference.SerializedSize;
 
         return size;
     }
@@ -250,6 +386,9 @@ public sealed class C48c28979CatalogResource : ObjectCatalogResource
         Unknown10 = 0;
         DataBlob2 = new byte[DataBlob2Size];
         Unknown11 = 0;
+        AuralPropertiesU1 = [];
+        AuralPropertiesU2 = 0;
+        ProxyObjectKey = TgiReference.Empty;
     }
 
     /// <summary>

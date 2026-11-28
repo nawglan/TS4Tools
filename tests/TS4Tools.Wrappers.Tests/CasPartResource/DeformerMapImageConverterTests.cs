@@ -38,6 +38,36 @@ public class DeformerMapImageConverterTests
     };
 
     [Fact]
+    public void ToImage_EmptyScanLine_LeavesRowZeroAndKeepsRowsAligned()
+    {
+        // Version 7+ empty scan lines carry no pixel data
+        var map = NewMap(2, 2);
+        map.Version = 7;
+        map.ScanLines =
+        [
+            new ScanLine { ScanLineDataSize = 3, IsEmpty = true },
+            Uncompressed(RobeChannel.Dropped, 1, 2, 3, 4, 5, 6),
+        ];
+
+        var image = DeformerMapImageConverter.ToImage(map, DeformerMapImageType.Skin);
+
+        image!.Pixels.Should().Equal(0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6);
+    }
+
+    [Fact]
+    public void ToImage_FourBytesPerLayer_IsRefused()
+    {
+        var map = NewMap(2, 1);
+        map.Version = 9;
+        map.B1 = 4;
+        map.ScanLines = [Uncompressed(RobeChannel.Dropped, 1, 2, 3, 4, 5, 6, 7, 8)];
+
+        var act = () => DeformerMapImageConverter.ToImage(map, DeformerMapImageType.Skin);
+
+        act.Should().Throw<InvalidDataException>();
+    }
+
+    [Fact]
     public void ToImage_EmptyMap_ReturnsNull()
     {
         var map = NewMap(1, 1);

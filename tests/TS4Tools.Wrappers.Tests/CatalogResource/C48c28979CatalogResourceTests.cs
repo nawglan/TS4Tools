@@ -205,4 +205,151 @@ public class C48c28979CatalogResourceTests
         resource!.Unknown1.Should().Be(0);
         resource.DataBlob1.Should().HaveCount(29);
     }
+
+    [Fact]
+    public void Version1A_ParsesNewFieldsAndRoundTrips()
+    {
+        byte[] data = CreateVersion1AData(auralVersion: 5, auralList: [0xCAFEBABE], auralU2: 1);
+
+        var resource = new C48c28979CatalogResource(TestKey, data);
+
+        resource.Version.Should().Be(0x1A);
+        resource.CatalogVersion.Should().Be(0x0B);
+        resource.CatalogNameHash.Should().Be(0xACCC0AD7);
+        resource.CatalogUnknown3.Should().Be(0x81);
+        resource.CatalogUnknown4.Should().Be(22); // pack ID
+        resource.CatalogPackFlags.Should().Be(1);
+        resource.CatalogPackReserved.Should().Equal(1, 2, 3, 4, 5, 6, 7, 8, 9);
+        resource.CatalogWideTagList.Should().Equal(0x0001018Du);
+        resource.CatalogTagList.Should().BeEmpty();
+        resource.CatalogUnknown6.Should().Be(0xFFFF);
+        resource.Unknown1.Should().Be(1);
+        resource.Unknown5.Should().Be(5);
+        resource.Unknown7.Should().Be(0x811C9DC5);
+        resource.AuralPropertiesU1.Should().Equal(0xCAFEBABE);
+        resource.AuralPropertiesU2.Should().Be(1);
+        resource.Unknown8.Should().Be(0x57605D220B883E8B);
+        resource.DataBlob2[0].Should().Be(0x44);
+        resource.ProxyObjectKey.Should().Be(new TgiReference(0x1122334455667788, 0x319E4F1D, 0));
+        resource.Unknown11.Should().Be(2);
+
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Version1A_AuralVersion4_HasListWithoutTrailingByte()
+    {
+        byte[] data = CreateVersion1AData(auralVersion: 4, auralList: [7, 8], auralU2: null);
+
+        var resource = new C48c28979CatalogResource(TestKey, data);
+
+        resource.AuralPropertiesU1.Should().Equal(7u, 8u);
+        resource.AuralPropertiesU2.Should().Be(0);
+        resource.Unknown11.Should().Be(2);
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Version1A_ModifiedFields_SerializeInVersionLayout()
+    {
+        var resource = new C48c28979CatalogResource(TestKey, CreateVersion1AData(5, [], 0));
+        resource.CatalogWideTagList.Add(0x12345678);
+        resource.AuralPropertiesU1.Add(0xABCDEF01);
+        resource.ProxyObjectKey = new TgiReference(1, 2, 3);
+
+        var reparsed = new C48c28979CatalogResource(TestKey, resource.Data);
+
+        reparsed.CatalogWideTagList.Should().Equal(0x0001018Du, 0x12345678u);
+        reparsed.AuralPropertiesU1.Should().Equal(0xABCDEF01);
+        reparsed.ProxyObjectKey.Should().Be(new TgiReference(1, 2, 3));
+        reparsed.Unknown11.Should().Be(2);
+    }
+
+    [Fact]
+    public void Version18_KeepsLegacyHeaderLayout()
+    {
+        // Catalog version 9 header: 16-bit tags and no pack fields, even though the type opts in for 0x1A.
+        var original = new C48c28979CatalogResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        original.Version = 0x18;
+        original.CatalogTagList.Add(0x018D);
+        original.Unknown5 = 5; // no aural list before 0x1A
+
+        var data = original.Data.ToArray();
+        var parsed = new C48c28979CatalogResource(TestKey, data);
+
+        data.Length.Should().Be(140); // size of the version 0x18 game resources with one tag
+        parsed.CatalogTagList.Should().Equal((ushort)0x018D);
+        parsed.AuralPropertiesU1.Should().BeEmpty();
+        parsed.Data.ToArray().Should().Equal(data);
+    }
+
+    [Theory]
+    [InlineData(0x1Bu, 5u)]
+    [InlineData(0x1Au, 3u)]
+    [InlineData(0x1Au, 6u)]
+    public void UnverifiedVersions_AreRefused(uint version, uint auralVersion)
+    {
+        byte[] data = CreateVersion1AData(auralVersion, [], 0);
+        BinaryPrimitives.WriteUInt32LittleEndian(data, version);
+
+        var act = () => new C48c28979CatalogResource(TestKey, data);
+
+        act.Should().Throw<UnsupportedResourceVersionException>();
+    }
+
+    /// <summary>
+    /// Builds a version 0x1A resource in the layout observed in the installed game (catalog version 0x0B), with
+    /// non-zero values in the fields that are zero in every game resource.
+    /// </summary>
+    private static byte[] CreateVersion1AData(uint auralVersion, uint[] auralList, byte? auralU2)
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(0x1Au);
+        w.Write(0x0Bu); // catalog version
+        w.Write(0xACCC0AD7u);
+        w.Write(0xACCC0AD7u);
+        w.Write(0u); // price
+        w.Write(0u);
+        w.Write(0u);
+        w.Write(0x81u);
+        w.Write((byte)0); // style TGI count
+        w.Write((ushort)22); // pack ID
+        w.Write((byte)1); // pack flags
+        w.Write(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9 });
+        w.Write(1); // tag count
+        w.Write(0x0001018Du); // uint32 tag
+        w.Write(0); // selling points
+        w.Write(0UL);
+        w.Write((ushort)0xFFFF);
+        w.Write(0UL);
+        w.Write(1u); // aural materials version
+        w.Write(0x811C9DC5u);
+        w.Write(0x811C9DC5u);
+        w.Write(0x811C9DC5u);
+        w.Write(auralVersion);
+        w.Write(0x811C9DC5u);
+        w.Write(0x811C9DC5u);
+        if (auralVersion >= 4)
+        {
+            w.Write((byte)auralList.Length);
+            foreach (uint v in auralList)
+                w.Write(v);
+            if (auralVersion >= 5)
+                w.Write(auralU2 ?? 0);
+        }
+
+        w.Write(new byte[29]); // DataBlob1
+        w.Write(0x57605D220B883E8BUL);
+        w.Write(0x00010000u);
+        w.Write(0x00010000u);
+        byte[] blob2 = new byte[16];
+        blob2[0] = 0x44;
+        w.Write(blob2); // fallback object key
+        w.Write(0x1122334455667788UL); // proxy key, ITG order
+        w.Write(0x319E4F1Du);
+        w.Write(0u);
+        w.Write(2u);
+        return ms.ToArray();
+    }
 }
