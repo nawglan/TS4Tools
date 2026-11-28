@@ -117,6 +117,10 @@ public sealed class CblkResource : SimpleCatalogResource
     /// </remarks>
     protected override void SerializeTypeSpecific(Span<byte> buffer, ref int offset)
     {
+        // Same gate as ParseTypeSpecific: the unverified version would be written with a neighbouring layout.
+        if (Version == UnverifiedVersion)
+            throw new InvalidOperationException($"{GetType().Name} version 0x{Version:X} has no verified layout and cannot be written.");
+
         // Unk01
         buffer[offset++] = Unk01;
 

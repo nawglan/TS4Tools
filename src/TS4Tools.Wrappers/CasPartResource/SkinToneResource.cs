@@ -135,7 +135,7 @@ public sealed class SkinToneResource : TypedResource
         int offset = 0;
         Version = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
         offset += 4;
-        if (Version > MaxSupportedVersion || Version == Version0B)
+        if (!IsSupportedVersion(Version))
             throw new UnsupportedResourceVersionException("SkinTone", Version, MaxSupportedVersion);
 
         if (IsTanLayout)
@@ -255,6 +255,12 @@ public sealed class SkinToneResource : TypedResource
     /// <summary>Whether this version uses the tan-state layout (0x0A+).</summary>
     private bool IsTanLayout => Version >= Version0A;
 
+    /// <summary>
+    /// True for every version whose layout is known: all versions up to <see cref="MaxSupportedVersion"/> except
+    /// the unverified 0x0B.
+    /// </summary>
+    public static bool IsSupportedVersion(uint version) => version <= MaxSupportedVersion && version != Version0B;
+
     private static SkinToneTanState ReadTanState(ReadOnlySpan<byte> data, ref int offset)
     {
         var state = new SkinToneTanState(
@@ -280,6 +286,11 @@ public sealed class SkinToneResource : TypedResource
     /// <inheritdoc/>
     protected override ReadOnlyMemory<byte> Serialize()
     {
+        // Same gate as Parse: a version with no known layout would be written with a neighbouring layout and then
+        // refused on the next load.
+        if (!IsSupportedVersion(Version))
+            throw new InvalidOperationException($"SkinTone version 0x{Version:X} has no known layout and cannot be written.");
+
         int size = GetSerializedSize();
         var buffer = new byte[size];
         var span = buffer.AsSpan();

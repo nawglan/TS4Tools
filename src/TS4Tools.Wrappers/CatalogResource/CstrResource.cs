@@ -227,6 +227,10 @@ public sealed class CstrResource : SimpleCatalogResource
     /// </remarks>
     protected override void SerializeTypeSpecific(Span<byte> buffer, ref int offset)
     {
+        // Same gate as ParseTypeSpecific: the unverified version would be written with a neighbouring layout.
+        if (Version == UnverifiedVersion)
+            throw new InvalidOperationException($"{GetType().Name} version 0x{Version:X} has no verified layout and cannot be written.");
+
         // HashIndicator
         BinaryPrimitives.WriteUInt32LittleEndian(buffer[offset..], HashIndicator);
         offset += 4;

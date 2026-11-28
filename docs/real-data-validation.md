@@ -144,11 +144,11 @@ legacy failures). Accepted mismatches must still be re-parse stable:
 
 - RCOL family, single-chunk resources: legacy always recomputes the one index entry as Position = 0x2C + externalCount * 16, Length = rest of the stream, and replaces a chunk TGI type of 0 with the type for the chunk's tag (`GenericRCOLResource.cs` lines 84-94), then writes those values (UnParse, line 118 ff.). The harness applies exactly these changes to the original before comparing (every standalone GEOM has type 0; some mod BONDs store a short length).
 
-Versions refused as newer than any legacy layout (`UnsupportedResourceVersionException`; the
+Versions refused as having no known layout (`UnsupportedResourceVersionException`; the
 wrapper cites the legacy code in each check):
 
 - `0x034AEECB` CasPart: 24 resources
-  - CASP version 0x2C is newer than the legacy s4pi layout (highest supported 0x34)
+  - CASP version 0x2C has no verified layout (not every version up to the highest supported 0x34 is supported)
 
 ## Totals
 

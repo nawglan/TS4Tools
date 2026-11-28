@@ -784,6 +784,11 @@ public sealed class CasPartResource : TypedResource
     // Source: CASPartResource.cs lines 228-352
     protected override ReadOnlyMemory<byte> Serialize()
     {
+        // Same gate as ParseCore: a version with no known layout would be written with a neighbouring layout
+        // and then refused on the next load.
+        if (!IsSupportedVersion(Version))
+            throw new InvalidOperationException($"CASP version 0x{Version:X} has no known layout and cannot be written.");
+
         int size = CalculateSerializedSize();
         var buffer = new byte[size];
         var span = buffer.AsSpan();

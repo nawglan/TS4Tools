@@ -216,6 +216,19 @@ public class BuildCatalogVersionLayoutTests
         act.Should().Throw<UnsupportedResourceVersionException>();
     }
 
+    [Fact]
+    public void Cblk_UnverifiedVersion_IsNotWritten()
+    {
+        var bytes = Header(0x07);
+        bytes.AddRange([0x00, 0x00, 0x00]);
+        var cblk = new CblkResource(new ResourceKey(CblkResource.TypeId, 0, 0), bytes.ToArray());
+        cblk.Version = 0x06;
+
+        var act = () => cblk.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*cannot be written*");
+    }
+
     [Theory]
     [InlineData(0x12u, 30)]
     [InlineData(0x14u, 32)]
@@ -382,6 +395,8 @@ public class BuildCatalogVersionLayoutTests
         var cwns = new A8f7b517CatalogResource(new ResourceKey(A8f7b517CatalogResource.TypeId, 0, 0), bytes.ToArray());
 
         cwns.CatalogWideTagList.Should().Equal(0x000000A0u);
+        cwns.UsesWideTags.Should().BeTrue();
+        cwns.CatalogTags.Should().Equal(0x000000A0u);
         cwns.CatalogPackFlags.Should().Be(1);
         cwns.CobjTgiReference1.Instance.Should().Be(0x8F89);
         cwns.CobjTgiReference3.Instance.Should().Be(0x8F8B);

@@ -79,7 +79,14 @@ public sealed class RsltBlock : RcolBlock
         // Legacy has no version gate and no end-of-data check (RSLT.cs lines 76-121). Versions 8 and older match its
         // layout; versions 9 and 0x0A add per-container byte arrays (see ParseSlottedPartList). Newer versions have
         // not been verified and are refused rather than misparsed or truncated on save.
-        ParseBody(data);
+        int end = ParseBody(data);
+
+        // The version 9 and 0x0A layouts are derived (no legacy code), so a chunk that does not end exactly where
+        // the layout says is refused: unread bytes would be dropped on save. Legacy-layout versions keep legacy's
+        // behaviour (no end-of-data check).
+        if (Version > MaxLegacyCompatibleVersion && end != data.Length)
+            throw new ResourceFormatException(
+                $"RSLT version 0x{Version:X} layout ends at offset {end} but the chunk is {data.Length} bytes; refusing to drop the unread data.");
     }
 
     /// <summary>Newest RSLT version whose layout matches legacy RSLT.cs unchanged (validated on real game data).</summary>

@@ -73,6 +73,12 @@ public abstract class SimpleCatalogResource : TypedResource
     /// <inheritdoc/>
     protected sealed override ReadOnlyMemory<byte> Serialize()
     {
+        // Same gate as Parse: a version above the verified maximum would be written with the newest known layout
+        // and then refused on the next load. (Types with unverified versions below their maximum refuse those in
+        // SerializeTypeSpecific.)
+        if (MaxSupportedVersion is uint max && Version > max)
+            throw new InvalidOperationException($"{GetType().Name} version 0x{Version:X} has no known layout and cannot be written.");
+
         int size = CalculateSerializedSize();
         var buffer = new byte[size];
         int offset = 0;

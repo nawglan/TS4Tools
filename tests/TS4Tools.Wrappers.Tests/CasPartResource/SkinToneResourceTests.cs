@@ -242,6 +242,19 @@ public class SkinToneResourceTests
         act.Should().Throw<UnsupportedResourceVersionException>();
     }
 
+    [Theory]
+    [InlineData(0x0Bu)]
+    [InlineData(0x0Du)]
+    public void Serialize_UnverifiedVersion_Throws(uint version)
+    {
+        var resource = new SkinToneResource(TestKey, CreateTanLayoutData(0x0C));
+        resource.Version = version;
+
+        var act = () => resource.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*cannot be written*");
+    }
+
     [Fact]
     public void TanLayout_Truncated_Throws()
     {

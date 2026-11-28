@@ -553,6 +553,35 @@ public class RsltBlockTests
         FluentActions.Invoking(() => new RsltBlock(data)).Should().Throw<UnsupportedResourceVersionException>();
     }
 
+    /// <summary>
+    /// The version 9 and 0x0A layouts are derived, so data the layout does not account for is refused instead of
+    /// being dropped on save.
+    /// </summary>
+    [Theory]
+    [InlineData(9u)]
+    [InlineData(0x0Au)]
+    public void RsltBlock_Parse_DerivedVersionWithUnreadData_Throws(uint version)
+    {
+        var data = CreateMinimalRslt();
+        BitConverter.GetBytes(version).CopyTo(data, 4);
+        byte[] withTail = [.. data, .. new byte[32]];
+
+        FluentActions.Invoking(() => new RsltBlock(data)).Should().NotThrow();
+        FluentActions.Invoking(() => new RsltBlock(withTail)).Should().Throw<ResourceFormatException>()
+            .WithMessage("*refusing to drop the unread data*");
+    }
+
+    /// <summary>Legacy-layout versions keep legacy's behaviour: no end-of-data check (RSLT.cs lines 76-121).</summary>
+    [Fact]
+    public void RsltBlock_Parse_LegacyVersionWithUnreadData_DoesNotThrow()
+    {
+        var data = CreateMinimalRslt();
+        BitConverter.GetBytes(8u).CopyTo(data, 4);
+        byte[] withTail = [.. data, .. new byte[32]];
+
+        FluentActions.Invoking(() => new RsltBlock(withTail)).Should().NotThrow();
+    }
+
     [Fact]
     public void Parse_RouteCountLargerThanData_ThrowsBeforeAllocating()
     {

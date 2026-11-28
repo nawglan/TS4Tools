@@ -110,6 +110,8 @@ public class ObjectCatalogResourceTests
         parsed.CatalogTagList[0].Should().Be(0x0001);
         parsed.CatalogTagList[1].Should().Be(0x0042);
         parsed.CatalogTagList[2].Should().Be(0xFFFF);
+        parsed.UsesWideTags.Should().BeFalse();
+        parsed.CatalogTags.Should().Equal(0x0001u, 0x0042u, 0xFFFFu);
     }
 
     [Fact]

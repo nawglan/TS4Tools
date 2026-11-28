@@ -169,8 +169,10 @@ public class CatalogRealDataLayoutTests
     {
         static byte[] WithVersion(SimpleCatalogResource r, uint version)
         {
-            r.Version = version;
-            return r.Data.ToArray();
+            // Unsupported versions cannot be serialized, so stamp the version onto the default layout's bytes.
+            byte[] bytes = r.Data.ToArray();
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes, version);
+            return bytes;
         }
 
         var cfen = WithVersion(new CfenResource(new ResourceKey(0x0418FE2A, 0, 0), default), 0x0D);

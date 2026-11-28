@@ -118,6 +118,20 @@ public class ObjectCatalogResource : TypedResource
     public List<uint> CatalogWideTagList { get; set; } = [];
 
     /// <summary>
+    /// Whether the tags of this resource are stored as 32-bit values in <see cref="CatalogWideTagList"/> (catalog
+    /// version 11+ on an opt-in type) rather than as 16-bit values in <see cref="CatalogTagList"/>.
+    /// </summary>
+    public bool UsesWideTags => HasWideTags;
+
+    /// <summary>
+    /// The tags that are serialized for the current version, whichever list holds them. Read-only view for
+    /// consumers that only display or inspect tags; edit <see cref="CatalogTagList"/> or
+    /// <see cref="CatalogWideTagList"/> according to <see cref="UsesWideTags"/>.
+    /// </summary>
+    public IReadOnlyList<uint> CatalogTags =>
+        HasWideTags ? CatalogWideTagList : CatalogTagList.ConvertAll(static tag => (uint)tag);
+
+    /// <summary>
     /// List of selling points.
     /// Source: ObjectCatalogResource.cs line 47
     /// </summary>

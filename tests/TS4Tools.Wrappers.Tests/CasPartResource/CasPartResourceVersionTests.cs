@@ -608,4 +608,41 @@ public class CasPartResourceVersionTests
 
         act.Should().Throw<UnsupportedResourceVersionException>().Which.Version.Should().Be(version);
     }
+
+    [Fact]
+    public void UnverifiedGapVersion_MessageDoesNotClaimNewer()
+    {
+        var bytes = Build(0x34);
+        BitConverter.GetBytes(0x2Cu).CopyTo(bytes, 0);
+
+        var act = () => Load(bytes);
+
+        act.Should().Throw<UnsupportedResourceVersionException>()
+            .Which.Message.Should().Contain("has no verified layout").And.NotContain("newer");
+    }
+
+    [Fact]
+    public void VersionAboveMaximum_MessageSaysNewer()
+    {
+        var bytes = Build(0x34);
+        BitConverter.GetBytes(0x35u).CopyTo(bytes, 0);
+
+        var act = () => Load(bytes);
+
+        act.Should().Throw<UnsupportedResourceVersionException>()
+            .Which.Message.Should().Contain("newer than the highest supported version (0x34)");
+    }
+
+    [Theory]
+    [InlineData(0x2Cu)]
+    [InlineData(0x35u)]
+    public void Serialize_UnsupportedVersion_Throws(uint version)
+    {
+        var casp = Load(Build(0x34));
+        casp.Version = version;
+
+        var act = () => casp.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*cannot be written*");
+    }
 }
