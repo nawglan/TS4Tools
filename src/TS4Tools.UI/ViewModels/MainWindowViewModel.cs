@@ -1522,18 +1522,22 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         var entry = ResolveEntry(SelectedResource);
         if (entry == null) return;
 
+        // The floated editor is owned by its window, which disposes it on close. Until the window is shown it is
+        // disposed here, so an early exit or a failure does not strand an image viewer's bitmap.
+        IDisposable? unowned = null;
         try
         {
             var data = await _package.GetResourceDataAsync(entry);
 
             // Create a new editor control for the floating window
             var contentViewModel = CreateViewerSelection(key, data, ForceHexForSelection).EditorViewModel;
+            unowned = contentViewModel as IDisposable;
 
             var content = _viewFactory(contentViewModel);
             if (content == null) return;
 
             var window = new Views.Dialogs.FloatingPreviewWindow();
-            window.SetContent(content, SelectedResource.InstanceName ?? SelectedResource.DisplayKey);
+            window.SetContent(content, SelectedResource.InstanceName ?? SelectedResource.DisplayKey, unowned);
 
             // Get the main window to set as owner
             var mainWindow = GetTopLevel();
@@ -1547,11 +1551,16 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 window.Show();
             }
 
+            unowned = null;
             StatusMessage = "Preview opened in floating window";
         }
         catch (Exception ex)
         {
             StatusMessage = $"Error opening floating preview: {ex.Message}";
+        }
+        finally
+        {
+            unowned?.Dispose();
         }
     }
 
