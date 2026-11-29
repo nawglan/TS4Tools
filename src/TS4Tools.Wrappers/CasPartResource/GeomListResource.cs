@@ -34,9 +34,10 @@ public sealed class GeomListResource : TypedResource
     /// </summary>
     /// <remarks>
     /// Source: GEOMListResource.cs lines 63-84. On write the object entry is recomputed from the content
-    /// (GEOMListResource.cs lines 112-117), so <see cref="ContextData.ObjectData"/> is not written back, and the
-    /// header's object count is <see cref="ObjectCount"/>. Edits made here to a resource that did not parse
-    /// (<see cref="IsValid"/> false) are refused when the data is written.
+    /// (GEOMListResource.cs lines 112-117): <see cref="ContextData.ObjectData"/> is replaced by the entry that was
+    /// written, so an edit to it does not survive. The header's object count is <see cref="ObjectCount"/>.
+    /// Edits to the version or the key lists of a resource that did not parse (<see cref="IsValid"/> false) are
+    /// refused when the data is written; its object entry is left as read.
     /// </remarks>
     public ContextData ContextData { get; private set; } = new();
 
@@ -229,6 +230,14 @@ public sealed class GeomListResource : TypedResource
         // Source: GEOMListResource.cs line 113 and lines 181-191: objectLength = ReferenceBlockList.Size + 4,
         // where Size itself already starts at 4 (the count). Real game files carry the same value.
         uint objectLen = CalculateReferenceBlockListSize() + 4 + 4;
+
+        // The object entry is derived from the content, so keep the exposed list equal to what is written. Not
+        // while unparsed data is held: the raw bytes are what gets written then, and this is only a comparison.
+        if (IsValid || _rawData.Length == 0)
+        {
+            ContextData.ObjectData.Clear();
+            ContextData.ObjectData.Add(new ContextObjectEntry(objectPos, objectLen));
+        }
 
         writer.Write(objectPos);
         writer.Write(objectLen);

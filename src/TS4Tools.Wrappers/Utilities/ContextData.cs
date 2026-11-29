@@ -39,8 +39,9 @@ public sealed class ContextData
     public List<ResourceKey> DelayLoadKeys { get; }
 
     /// <summary>
-    /// Object entries as read from the data. Resources that recompute their object entry on write (GEOM list, BGEO)
-    /// say so on their <c>ContextData</c> property.
+    /// Object entries (position and length of each object in the resource data). SMOD writes them back as they are.
+    /// GEOM list and BGEO have one entry that is derived from the content: they replace this list with the entry
+    /// they wrote each time the data is written, so an edit made here does not survive on those resources.
     /// </summary>
     public List<ContextObjectEntry> ObjectData { get; }
 

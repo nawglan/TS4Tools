@@ -165,6 +165,30 @@ public class BlendGeometryResourceTests
     }
 
     [Fact]
+    public void Serialize_ReplacesObjectDataWithTheWrittenEntry()
+    {
+        // The object entry is derived from the content, so a hand edit to it must not linger as if it were written.
+        var r = new BlendGeometryResource(TestKey, Build(SampleLods()));
+        r.ContextData.ObjectData[0] = new ContextObjectEntry(1, 2);
+        r.ContextData.ObjectData.Add(new ContextObjectEntry(3, 4));
+        r.Vectors.Add(new BlendVector(1, 2, 3)); // LOD 3 owns the last vector range
+        r.Lods[3] = r.Lods[3] with { VectorCount = 2 };
+
+        var bytes = r.Data.ToArray();
+
+        r.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(44, 118));
+        new BlendGeometryResource(TestKey, bytes).ContextData.ObjectData.Should().Equal(new ContextObjectEntry(44, 118));
+    }
+
+    [Fact]
+    public void CreateEmpty_ObjectDataMatchesTheWrittenEntry()
+    {
+        var r = (BlendGeometryResource)new BlendGeometryResourceFactory().CreateEmpty(TestKey);
+        _ = r.Data;
+        r.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(44, 20));
+    }
+
+    [Fact]
     public void Serialize_RejectsLodCountsThatDoNotMatchLists()
     {
         var r = new BlendGeometryResource(TestKey, Build(SampleLods()));

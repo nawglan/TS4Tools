@@ -56,8 +56,9 @@ public sealed class BlendGeometryResource : TypedResource
     /// delay-load keys, and one object entry covering the BGEO body.
     /// </summary>
     /// <remarks>
-    /// On write the single object entry (position, length) is recomputed from the content, so
-    /// <see cref="ContextData.ObjectData"/> holds what was read and is not written back.
+    /// On write the single object entry (position, length) is recomputed from the content:
+    /// <see cref="ContextData.ObjectData"/> is replaced by the entry that was written, so an edit to it does not
+    /// survive.
     /// </remarks>
     public ContextData ContextData { get; private set; } = new() { Version = SupportedContextVersion };
 
@@ -225,12 +226,12 @@ public sealed class BlendGeometryResource : TypedResource
         var span = buffer.AsSpan();
 
         // Source: SimModifierResource.cs lines 127-143 (ContexData.UnParse). One object entry: the body, which
-        // starts right after the header and runs to the end.
+        // starts right after the header and runs to the end. It is derived from the content, so the exposed list
+        // is replaced by the entry that is written.
+        ContextData.ObjectData.Clear();
+        ContextData.ObjectData.Add(new ContextObjectEntry((uint)headerSize, (uint)bodySize));
         int offset = 0;
-        ContextData.WriteHeaderAndKeys(span, ref offset, objectCount: 1);
-        BinaryPrimitives.WriteInt32LittleEndian(span[offset..], headerSize);
-        BinaryPrimitives.WriteInt32LittleEndian(span[(offset + 4)..], bodySize);
-        offset += ContextData.ObjectEntrySize;
+        ContextData.Write(span, ref offset);
 
         BinaryPrimitives.WriteUInt32LittleEndian(span[offset..], Magic);
         BinaryPrimitives.WriteUInt32LittleEndian(span[(offset + 4)..], Version);

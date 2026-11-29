@@ -297,6 +297,47 @@ public class GeomListResourceTests
     }
 
     [Fact]
+    public void Serialize_ReplacesObjectDataWithTheWrittenEntry()
+    {
+        // The object entry is recomputed on write (legacy GEOMListResource.cs lines 112-117), so a hand edit to it
+        // must not linger as if it were written.
+        var resource = new GeomListResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        resource.ContextData.PublicKeys.Add(new ResourceKey(1, 2, 3));
+        resource.ContextData.ObjectData.Add(new ContextObjectEntry(111, 222));
+        resource.ContextData.ObjectData.Add(new ContextObjectEntry(333, 444));
+        resource.AddReferenceBlock(new GeomReferenceBlock { Region = CASPartRegion.Neck });
+
+        var reparsed = new GeomListResource(TestKey, resource.Data);
+
+        // header 20 + one key 16 + position/length 8 = 44; length = one empty block 13 + 4 + 4
+        resource.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(44, 21));
+        reparsed.IsValid.Should().BeTrue();
+        reparsed.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(44, 21));
+    }
+
+    [Fact]
+    public void UnparsedResource_KeepsObjectDataAsRead()
+    {
+        // Keys and the object entry parse, then the data ends before the object version: unparsed, kept verbatim.
+        using var ms = new MemoryStream();
+        using var writer = new BinaryWriter(ms);
+        writer.Write(1u);
+        writer.Write(0u);
+        writer.Write(0u);
+        writer.Write(0u);
+        writer.Write(1u);
+        writer.Write(77u); // objectPosition
+        writer.Write(88u); // objectLength
+        var data = ms.ToArray();
+
+        var resource = new GeomListResource(TestKey, data);
+
+        resource.IsValid.Should().BeFalse();
+        resource.Data.ToArray().Should().Equal(data);
+        resource.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(77, 88));
+    }
+
+    [Fact]
     public void UnreasonableArraySize_ShouldNotBeValid()
     {
         // Arrange - publicKeyCount set absurdly high
