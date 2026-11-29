@@ -316,6 +316,7 @@ public class DocSamplesTests
         ext.Should().Be(".stbl");
         unknown.Should().Be(".bnry");
         known.Should().BeFalse();
+        lrle.Should().Be("LRLE");
     }
 
     [Fact]

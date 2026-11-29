@@ -237,7 +237,7 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
         FormatName = resource.Version == LrleResource.VersionV002 ? "LRLE (V002)" : "LRLE (version 0)";
         Width = resource.Width;
         Height = resource.Height;
-        DataSize = resource.Data.Length;
+        DataSize = resource.DataLength;   // not Data.Length: that builds a copy of the whole texture
 
         LoadLrleImage(resource);
         OnToolAvailabilityChanged();

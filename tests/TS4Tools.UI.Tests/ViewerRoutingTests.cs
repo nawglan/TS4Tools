@@ -184,8 +184,13 @@ public sealed class ViewerRoutingTests
         var selection = ResourceViewerFactory.Create(key, CreateLrle(4, 4, mip), registry, Defaults);
 
         selection.Kind.Should().Be(ResourceViewKind.Value);
-        selection.EditorViewModel.Should().BeOfType<ValueViewerViewModel>();
+        var value = selection.EditorViewModel.Should().BeOfType<ValueViewerViewModel>().Subject;
         selection.Wrapper.Should().BeOfType<LrleResource>("the property grid still gets the wrapper");
+
+        // The Value view says why there is no picture, and still says so after a refresh.
+        value.Text.Should().StartWith("(LRLE preview not available: Failed to decode LRLE");
+        value.Refresh();
+        value.Text.Should().StartWith("(LRLE preview not available: Failed to decode LRLE");
     }
 
     [Theory]

@@ -176,8 +176,11 @@ public static class ResourceViewerFactory
                     vm.LoadLrleResource(lrle);
                     if (vm.DecodedPixels == null)
                     {
+                        // Keep the reason (the view model's status) so the Value view says why there is no picture.
+                        string reason = vm.StatusMessage;
                         vm.Dispose();
-                        return ValueView(wrapper);
+                        return ValueView(wrapper,
+                            string.IsNullOrEmpty(reason) ? null : $"LRLE preview not available: {reason}");
                     }
                     return new(vm, wrapper, ResourceViewKind.Image);
                 }
@@ -265,10 +268,10 @@ public static class ResourceViewerFactory
         return new(Hex(data), wrapper, ResourceViewKind.Hex);
     }
 
-    private static ResourceViewerSelection ValueView(IResource wrapper)
+    private static ResourceViewerSelection ValueView(IResource wrapper, string? note = null)
     {
         var vm = new ValueViewerViewModel();
-        vm.LoadWrapper(wrapper);
+        vm.LoadWrapper(wrapper, note);
         return new(vm, wrapper, ResourceViewKind.Value);
     }
 

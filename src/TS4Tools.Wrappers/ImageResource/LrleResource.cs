@@ -225,6 +225,21 @@ public sealed class LrleResource : TypedResource
         return buffer;
     }
 
+    /// <summary>
+    /// The size in bytes the resource has when written (header, mip offsets, palette, mips), computed from the
+    /// current fields without building the data. Null mips count as empty; writing refuses them.
+    /// </summary>
+    public int DataLength
+    {
+        get
+        {
+            long total = HeaderSize + 4L * Mips.Count + (Version == VersionV002 ? 4 + 4L * Palette.Count : 0);
+            foreach (var mip in Mips)
+                total += mip?.Length ?? 0;
+            return (int)Math.Min(total, int.MaxValue);
+        }
+    }
+
     /// <summary>Width of mip <paramref name="level"/> in pixels (at least 1).</summary>
     /// <param name="level">Mip level, 0 = largest.</param>
     public int MipWidth(int level) => Math.Max(1, Width >> level);
