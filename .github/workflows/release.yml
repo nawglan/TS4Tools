@@ -110,20 +110,19 @@ jobs:
       - name: Publish
         run: dotnet publish src/TS4Tools.UI -p:PublishProfile=${{ matrix.rid }} -p:Version=${{ steps.version.outputs.version }}
 
-      # The CLI has no publish profile, so the same settings are passed here; it goes to
-      # its own directory (cli-publish/) so it cannot collide with the GUI output.
-      # Command-line properties also reach the referenced libraries, where the single-file
-      # analyzer's IL3000 would fail the build (warnings are errors); the profile does not
-      # run that analyzer on them either, so it is switched off.
+      # The CLI has its own profiles with the same settings; it publishes to
+      # src/TS4Tools.Cli/bin/publish/<rid>/. Use the profile by name, not command-line
+      # properties: a named profile applies to the CLI project only, while properties such
+      # as PublishSingleFile would also reach the referenced libraries and fail their build
+      # on the single-file analyzer (IL3000; warnings are errors).
       - name: Publish CLI
-        shell: bash
-        run: dotnet publish src/TS4Tools.Cli -c Release -r ${{ matrix.rid }} --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:PublishTrimmed=false -p:EnableSingleFileAnalyzer=false -p:Version=${{ steps.version.outputs.version }} -o cli-publish
+        run: dotnet publish src/TS4Tools.Cli -p:PublishProfile=${{ matrix.rid }} -p:Version=${{ steps.version.outputs.version }}
 
       # Skipped for osx-x64: it is cross-built on an arm64 runner and may not run there.
       - name: Smoke-test CLI
         if: matrix.rid != 'osx-x64'
         shell: bash
-        run: cli-publish/${{ matrix.cli }} --help
+        run: src/TS4Tools.Cli/bin/publish/${{ matrix.rid }}/${{ matrix.cli }} --help
 
       # Stage both executables at the archive root. Archive so the Unix executable bit
       # survives artifact transfer and the release download.
@@ -132,7 +131,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist stage
-          cp -p "src/TS4Tools.UI/bin/publish/${{ matrix.rid }}/${{ matrix.exe }}" "cli-publish/${{ matrix.cli }}" stage/
+          cp -p "src/TS4Tools.UI/bin/publish/${{ matrix.rid }}/${{ matrix.exe }}" "src/TS4Tools.Cli/bin/publish/${{ matrix.rid }}/${{ matrix.cli }}" stage/
           cd stage
           test -f "${{ matrix.exe }}"
           test -f "${{ matrix.cli }}"
