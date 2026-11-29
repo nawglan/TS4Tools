@@ -2,8 +2,9 @@ namespace TS4Tools.Wrappers;
 
 /// <summary>
 /// Factory for creating RcolResource instances.
-/// Registers for all standalone RCOL resource types.
-/// Source: RCOLResources.txt from legacy s4pi (types marked with Y for standalone).
+/// Registers for all standalone RCOL resource types (<see cref="RcolConstants.StandaloneTypes"/>).
+/// Source: RCOLResources.txt from legacy s4pi (types marked with Y for standalone), plus game RCOL types with no
+/// RCOLResources.txt row that were verified on the game install (see the comment above their claims).
 /// GEOM (0x015A1849) is handled by <see cref="GeomResourceFactory"/>; the Jazz types are not standalone RCOLs.
 /// </summary>
 [ResourceHandler(RcolConstants.Modl)]        // 0x01661233 - MODL
@@ -19,15 +20,15 @@ namespace TS4Tools.Wrappers;
 [ResourceHandler(RcolConstants.Ftpt)]        // 0xD382BF57 - FTPT
 // Game types with no legacy RCOLResources.txt row. Legacy has no wrapper for these ids; tags come from
 // legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt (0x9D1AB874 is not listed there either). They are
-// claimed because every non-empty resource of each type in the game install (`ts4tools scan --roundtrip`,
-// 2026-11-28) is a one-chunk GenericRCOL that re-serialises byte-identically. See RcolConstants for the counts.
+// claimed because every non-empty resource of each type in the game install (`ts4tools scan --roundtrip`) is a
+// one-chunk GenericRCOL that re-serialises byte-identically. Resource counts: docs/unsupported-resources.md.
 // FTPT chunks are parsed by FtptBlock (legacy s4piRCOLChunks/FTPT.cs); the other chunks stay raw (UnknownRcolBlock).
-[ResourceHandler(RcolConstants.FtptAlt1)]         // 0x4F726BBE - FTPT (516 resources)
-[ResourceHandler(RcolConstants.FtptAlt2)]         // 0xB734E44F - FTPT (132)
-[ResourceHandler(RcolConstants.Wmap)]             // 0x1CC04273 - WMAP (39)
-[ResourceHandler(RcolConstants.Rndp)]             // 0x9917EACD - RNDP (12)
-[ResourceHandler(RcolConstants.UntaggedBnry)]     // 0x033B2B66 - untagged (14,428)
-[ResourceHandler(RcolConstants.Untagged9D1AB874)] // 0x9D1AB874 - untagged, unknown to legacy (3,542)
+[ResourceHandler(RcolConstants.Ftpt4F726BBE)]     // 0x4F726BBE - FTPT
+[ResourceHandler(RcolConstants.FtptB734E44F)]     // 0xB734E44F - FTPT
+[ResourceHandler(RcolConstants.Wmap)]             // 0x1CC04273 - WMAP
+[ResourceHandler(RcolConstants.Rndp)]             // 0x9917EACD - RNDP
+[ResourceHandler(RcolConstants.Untagged033B2B66)] // 0x033B2B66 - untagged
+[ResourceHandler(RcolConstants.Untagged9D1AB874)] // 0x9D1AB874 - untagged, unknown to legacy
 public sealed class RcolResourceFactory : IResourceFactory
 {
     /// <inheritdoc/>

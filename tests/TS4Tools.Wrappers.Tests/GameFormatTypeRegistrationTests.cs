@@ -19,7 +19,7 @@ namespace TS4Tools.Wrappers.Tests;
 /// - DDS: legacy_references/Sims4Tools/s4pi Wrappers/ImageResource/DDS.cs.
 /// - RCOL: legacy_references/Sims4Tools/s4pi Wrappers/GenericRCOLResource/GenericRCOLResource.cs (container) and
 ///   s4pi Wrappers/s4piRCOLChunks/FTPT.cs (FTPT chunk). The six RCOL ids have no RCOLResources.txt row; every game
-///   resource of them is a one-chunk RCOL that round-trips byte-identically (scan of 2026-11-28).
+///   resource of them is a one-chunk RCOL that round-trips byte-identically (full-install scan).
 /// Payload shapes were verified against the game install (JFIF+ALFA for all sampled thumbnails, "&lt;xml&gt;" or
 /// "&lt;?xml" text, "DDS " files).
 /// </summary>
@@ -111,15 +111,29 @@ public class GameFormatTypeRegistrationTests
     // ------------------------------------------------------------------
 
     [Theory]
-    [InlineData(RcolConstants.FtptAlt1)]
-    [InlineData(RcolConstants.FtptAlt2)]
+    [InlineData(RcolConstants.Ftpt4F726BBE)]
+    [InlineData(RcolConstants.FtptB734E44F)]
     [InlineData(RcolConstants.Wmap)]
     [InlineData(RcolConstants.Rndp)]
-    [InlineData(RcolConstants.UntaggedBnry)]
+    [InlineData(RcolConstants.Untagged033B2B66)]
     [InlineData(RcolConstants.Untagged9D1AB874)]
     public void GameRcolTypes_ResolveToRcolResource(uint type)
     {
         Registry.GetWrapperType(type).Should().Be<RcolResourceFactory>();
+    }
+
+    [Theory]
+    [InlineData(RcolConstants.Untagged033B2B66, typeof(RcolResource))]
+    [InlineData(RcolConstants.Ftpt4F726BBE, typeof(RcolResource))]
+    [InlineData(TextResourceFactory.LocomotionBuilderXmlType, typeof(TextResource))]
+    [InlineData(TextResourceFactory.LocomotionConfigXmlType, typeof(TextResource))]
+    public void ClaimedGameType_EmptyResource_WrapsAndRoundTripsEmpty(uint type, Type expected)
+    {
+        // The game ships many 0-byte resources of these types (e.g. thousands of 0x033B2B66); they must still wrap.
+        var resource = Registry.CreateResource(new ResourceKey(type, 0, 1), ReadOnlyMemory<byte>.Empty, alwaysDefault: false);
+
+        resource.Should().BeOfType(expected);
+        resource.Data.Length.Should().Be(0);
     }
 
     /// <summary>
@@ -184,9 +198,9 @@ public class GameFormatTypeRegistrationTests
     {
         // 0x033B2B66 chunks start 00 01 00 00 05 00 00 00 (no tag); odd total length as in the game.
         byte[] chunk = [0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x2D, 0x00];
-        var data = BuildSingleChunkRcol(RcolConstants.UntaggedBnry, chunk);
+        var data = BuildSingleChunkRcol(RcolConstants.Untagged033B2B66, chunk);
 
-        var resource = Registry.CreateResource(new ResourceKey(RcolConstants.UntaggedBnry, 0, 1), data, alwaysDefault: false);
+        var resource = Registry.CreateResource(new ResourceKey(RcolConstants.Untagged033B2B66, 0, 1), data, alwaysDefault: false);
 
         var rcol = resource.Should().BeOfType<RcolResource>().Subject;
         rcol.Chunks.Should().ContainSingle().Which.Block.Should().BeOfType<UnknownRcolBlock>();
@@ -194,8 +208,8 @@ public class GameFormatTypeRegistrationTests
     }
 
     [Theory]
-    [InlineData(RcolConstants.FtptAlt1)]
-    [InlineData(RcolConstants.FtptAlt2)]
+    [InlineData(RcolConstants.Ftpt4F726BBE)]
+    [InlineData(RcolConstants.FtptB734E44F)]
     public void FtptRcolType_Version0x0C_ParsesAsFtptBlockAndRoundTrips(uint type)
     {
         // FTPT v0x0C, zero template key (area layout), one footprint area with 3 points, no slot areas, max/min height.
