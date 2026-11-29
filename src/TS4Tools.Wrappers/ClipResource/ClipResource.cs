@@ -11,9 +11,10 @@ namespace TS4Tools.Wrappers;
 /// <remarks>
 /// Source: ClipResource.cs lines 27-280
 /// Contains animation metadata, IK configuration, events, and S3CLIP codec data.
-/// Supports versions 4-14+.
+/// Supports the legacy versions 4-14 and the game-verified 16-18 (17+ with <see cref="PostEventsValue"/>).
+/// Not sealed: <see cref="ClipHeaderResource"/> (CLHD, 0xBC4A5044) stores the same layout with a reduced codec block.
 /// </remarks>
-public sealed class ClipResource : TypedResource
+public class ClipResource : TypedResource
 {
     /// <summary>Resource type identifier.</summary>
     public const uint TypeId = 0x6B20C4F3;
@@ -28,7 +29,7 @@ public sealed class ClipResource : TypedResource
     private readonly List<string> _explicitNamespaces = [];
 
     /// <summary>
-    /// Clip format version (typically 4-14+).
+    /// Clip format version (4-14 in legacy; 14 and 16-18 occur in the game).
     /// </summary>
     public uint Version { get; set { ThrowIfUnparsed(); field = value; } } = 14;
 
@@ -107,14 +108,15 @@ public sealed class ClipResource : TypedResource
     /// </summary>
     /// <remarks>
     /// Not in legacy: ClipResource.cs lines 170-216 read the codec length directly after the events and
-    /// UnParse defaults to version 14. In the game's packages every version-18 clip (and no version-14
-    /// clip) has exactly 8 bytes there, located by the "_pilC3S_" codec token; legacy would read part of
-    /// them as the codec length and fail. No version 15-17 clips were found, so the field is tied to 18.
+    /// UnParse defaults to version 14. In the game's packages every version-17 and version-18 clip (and no
+    /// version-14 or version-16 clip) has exactly 8 bytes there, located by the "_pilC3S_" codec token; legacy
+    /// would read part of them as the codec length and fail. Version 17 (only in GP12, 193 clips and their
+    /// CLHD headers) was found after version 18 and has the value too; no version-15 clips were found.
     /// </remarks>
-    public const uint PostEventsValueVersion = 18;
+    public const uint PostEventsValueVersion = 17;
 
     /// <summary>
-    /// Unknown 64-bit value stored after the clip events (version 18+, see <see cref="PostEventsValueVersion"/>).
+    /// Unknown 64-bit value stored after the clip events (version 17+, see <see cref="PostEventsValueVersion"/>).
     /// </summary>
     public ulong PostEventsValue { get; set { ThrowIfUnparsed(); field = value; } }
 
@@ -281,6 +283,15 @@ public sealed class ClipResource : TypedResource
         {
             _unparsed.ThrowIfChanged(SerializeParsedState, GetType().Name);
             return _rawData;
+        }
+
+        // Versions below PostEventsValueVersion have no place for the value: refuse to drop it silently (e.g. after
+        // lowering Version on a version 17/18 clip) rather than lose it on save.
+        if (Version < PostEventsValueVersion && PostEventsValue != 0)
+        {
+            throw new InvalidOperationException(
+                $"{GetType().Name} version {Version} cannot store PostEventsValue (0x{PostEventsValue:X16}); " +
+                $"it exists from version {PostEventsValueVersion}. Set PostEventsValue to 0 or keep the version.");
         }
 
         return SerializeParsedState();
