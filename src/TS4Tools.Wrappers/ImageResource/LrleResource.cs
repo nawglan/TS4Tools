@@ -27,8 +27,9 @@ namespace TS4Tools.Wrappers;
 /// log2(min(width, height)) - 1, so the smallest mip is 4 pixels on its short side.</para>
 /// <para>Mip data is kept as opaque compressed blocks, so parsing and writing are byte-identical whatever the
 /// pixels are. <see cref="DecodeMipRgba"/> decodes a mip of either version to raster-order RGBA; its remarks give the
-/// command grammars and the pixel layout, confirmed against Sims4Studio PNG exports. There is no encoder. Other
-/// versions are refused, on read and on write. The mip blocks are encoded for one version, so
+/// command grammars and the pixel layout, confirmed against Sims4Studio PNG exports. <see cref="ImportRgba"/> encodes
+/// an image, always as V002 (a version 0 resource becomes V002); its remarks give the encoding rules, taken from the game
+/// data. Other versions are refused, on read and on write. The mip blocks are encoded for one version, so
 /// <see cref="Version"/> can only be changed while <see cref="Mips"/> is empty.</para>
 /// </remarks>
 public sealed class LrleResource : TypedResource
@@ -338,6 +339,430 @@ public sealed class LrleResource : TypedResource
         var rgba = new byte[stream.Length];
         Unswizzle(stream, rgba, width, height);
         return rgba;
+    }
+
+    /// <summary>
+    /// Replaces <see cref="Version"/>, <see cref="Width"/>, <see cref="Height"/>, <see cref="Palette"/> and
+    /// <see cref="Mips"/> with a V002 encoding of the image and a full mip chain. A version 0 resource becomes V002.
+    /// </summary>
+    /// <param name="rgba">
+    /// Straight (not premultiplied) RGBA, 4 bytes per pixel, rows top to bottom, each row left to right: the layout
+    /// <see cref="DecodeMipRgba"/> returns.
+    /// </param>
+    /// <param name="width">Image width in pixels.</param>
+    /// <param name="height">Image height in pixels.</param>
+    /// <remarks>
+    /// <para>Source: legacy s4pi has no LRLE encoder. The rules below follow a survey of all 6,205 V002 game resources
+    /// (111,874,628 run and 65,566,132 literal commands in their 55,849 mips), and the output stays inside what that
+    /// data shows. <see cref="DecodeMipRgba"/> of every mip gives back the pixels encoded, so mip 0 is the input
+    /// exactly.</para>
+    /// <list type="bullet">
+    /// <item>Mip count log2(min(width, height)) - 1 (at least 1), as in all 8,974 game resources. Every mip side must be
+    /// a multiple of 4, because <see cref="DecodeMipRgba"/> refuses anything else.</item>
+    /// <item>Mips: each is made from the one above with a 2 x 2 box filter, alpha = (sum + 2) / 4 and each colour
+    /// channel weighted by alpha, rounded to nearest (the plain mean when all four alphas are 0). The game's own mips
+    /// are not reproducible from its stored pixels; they were probably made from a source with more precision. Over a
+    /// 413-resource sample, on 2 x 2 groups that are not uniform and not fully transparent, this filter gives the game's
+    /// mip 1 pixel exactly in 57.4% of groups (straight box 56.6%, truncating box 37.0%, nearest 29.5%). For
+    /// translucent groups it halves the colour error of the straight box (mean 3.25 against 5.95 per channel); for
+    /// opaque groups it equals the straight box (mean error 0.42; linear-light averaging 0.50).</item>
+    /// <item>Commands: every stretch of 2 or more equal pixels is one run, and every other stretch is one literal, with no
+    /// limit on either count (the game has runs of 2 to 5,311,647 pixels and literals of up to 9,711 pixels). In the
+    /// game data no literal holds two equal neighbours, no run is shorter than 2, no command follows one of the same
+    /// colour, and commands cross 4 x 4 block and block-row boundaries freely (20,963,563 and 567,504 commands).
+    /// Commands do not cross mips.</item>
+    /// <item>Runs use the 1-byte index (v &amp; 7 == 2) when the index is below 256 and the uint16 index (v &amp; 7 == 4)
+    /// otherwise: all 102,396,355 1-byte runs have an index of at most 255, all 9,478,258 uint16 runs one of at least
+    /// 256.</item>
+    /// <item>Palette: one for all mips (in 5,752 game resources some colours occur only in lower mips), with each
+    /// colour once, ordered by reference count (one per literal pixel, one per run, over all mips) descending, then by
+    /// value ascending. The game order is close to this but not exactly it: in a 413-resource sample the 128 most
+    /// referenced colours are 94.6% within the first 128 indices, the mean displacement is 2.8% of the palette size,
+    /// and 97% of neighbours with equal counts ascend by value. It is not first-use, value or pixel-frequency order
+    /// (0 of 6,205 resources each). The order only affects the size.</item>
+    /// <item>More than 65,536 colours: the palette keeps the 65,536 most referenced. A run of another colour is a raw
+    /// run (v &amp; 7 == 6); a literal that holds any colour outside the palette is one raw literal (v &amp; 3 == 3) for
+    /// all its pixels. This is what the two full-palette game resources do: their 15 raw runs are all of colours outside
+    /// the palette, each of their 3,577 raw literals holds at least one such colour (most of the pixels in them are in
+    /// the palette), no index literal is next to a raw literal, and the colours left out have at most 3 references.
+    /// Index literals use v &amp; 3 == 1. Command 0 (v &amp; 7 == 0) is never written.</item>
+    /// </list>
+    /// <para>The encoding is deterministic. Reference counts are kept in a dictionary up to about a million colours and
+    /// found by sorting one entry per reference above that, which gives the same palette in far less memory. Measured
+    /// (Release build, one thread, first call): a 2048 x 4096 game texture (5,015 colours in mip 0) takes about 0.1 s and
+    /// allocates about 60 MB; 2048 x 4096 random noise (about 11 million colours, the worst case for the palette count)
+    /// about 1.0 s and 370 MB; 8192 x 8192 noise, the largest image accepted, about 8 s, with a process peak working set
+    /// of about 2.4 GB (the 256 MB input and the written resource included).</para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="width"/> or <paramref name="height"/> is not 1 to 65,535, or the image has more than
+    /// <see cref="MaxDecodePixels"/> pixels.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="rgba"/> is not <c>width * height * 4</c> bytes, or a mip side is not a multiple of 4.
+    /// </exception>
+    public void ImportRgba(ReadOnlySpan<byte> rgba, int width, int height)
+    {
+        // Validate everything before changing anything (no legacy encoder; see the remarks for the surveyed rules).
+        if (width < 1 || width > ushort.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(width), width, $"LRLE width must be 1 to {ushort.MaxValue}");
+        if (height < 1 || height > ushort.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(height), height, $"LRLE height must be 1 to {ushort.MaxValue}");
+        long pixelCount = (long)width * height;
+        if (pixelCount > MaxDecodePixels)
+        {
+            // Both sides together are the cause; the parameter named is the larger one.
+            bool heightLarger = height > width;
+            throw new ArgumentOutOfRangeException(heightLarger ? nameof(height) : nameof(width), heightLarger ? height : width,
+                $"LRLE image of width {width} x height {height} has {pixelCount} pixels, more than the {MaxDecodePixels} allowed");
+        }
+        if (rgba.Length != pixelCount * 4)
+            throw new ArgumentException(
+                $"RGBA buffer length is {rgba.Length} bytes; a {width} x {height} image needs {pixelCount * 4}", nameof(rgba));
+
+        int mipCount = Math.Max(1, int.Log2(Math.Min(width, height)) - 1);
+        for (int level = 0; level < mipCount; level++)
+        {
+            int mw = width >> level, mh = height >> level;
+            if ((mw & 3) != 0 || (mh & 3) != 0)
+                throw new ArgumentException(
+                    $"LRLE {width} x {height} with {mipCount} mips has mip {level} of {mw} x {mh} pixels; every mip side must be a multiple of 4",
+                    nameof(width));
+        }
+
+        // Mip chain in stream order. Each lower mip is filtered from the raster pixels of the one above.
+        var streams = new uint[mipCount][];
+        byte[]? previous = null;
+        for (int level = 0; level < mipCount; level++)
+        {
+            int mw = width >> level, mh = height >> level;
+            ReadOnlySpan<byte> raster = rgba;
+            if (level > 0)
+            {
+                ReadOnlySpan<byte> above = previous is null ? rgba : previous;
+                previous = Downsample(above, mw * 2, mh * 2);
+                raster = previous;
+            }
+            streams[level] = Swizzle(raster, mw, mh);
+        }
+
+        // Pass 1: the palette, ranked by reference count over all mips.
+        var palette = RankPalette(streams);
+        var index = new Dictionary<uint, int>(palette.Length);
+        for (int k = 0; k < palette.Length; k++)
+            index.Add(palette[k], k);
+
+        // Pass 2: the commands.
+        var mips = new List<byte[]>(mipCount);
+        foreach (var stream in streams)
+            mips.Add(EncodeV002(stream, index));
+
+        Width = (ushort)width;
+        Height = (ushort)height;
+        Palette.Clear();
+        Palette.AddRange(palette);
+        Mips.Clear();
+        Mips.AddRange(mips);
+        _version = VersionV002;   // the field, not the property: the mips were replaced with V002 data above
+        OnChanged();
+    }
+
+    /// <summary>The most colours a V002 palette holds (its uint16 run index); further colours are stored raw.</summary>
+    public const int MaxPaletteColours = 65536;
+
+    // Distinct colours counted in a dictionary before counting switches to sorting. Below it (game textures have at
+    // most a few tens of thousands of colours) the dictionary is the faster of the two; above it, it is the larger by
+    // far (about 16 bytes per colour, twice that while it grows), and noise can have one colour per pixel.
+    private const int DictionaryCountLimit = 1 << 20;
+
+    // The palette: the colours referenced in the streams (one reference per literal pixel, one per run), ordered by
+    // reference count descending, then by value ascending, at most MaxPaletteColours of them.
+    private static uint[] RankPalette(uint[][] streams)
+    {
+        // Count in a dictionary while the colours are few, and count the references for the sort below if not.
+        var counts = new Dictionary<uint, int>();
+        long references = 0;
+        foreach (var stream in streams)
+        {
+            for (int i = 0; i < stream.Length;)
+            {
+                int end = SegmentEnd(stream, i, out bool run);
+                references += run ? 1 : end - i;
+                if (counts is not null)
+                {
+                    if (run)
+                    {
+                        CollectionsMarshal.GetValueRefOrAddDefault(counts, stream[i], out _)++;
+                    }
+                    else
+                    {
+                        // Checked per pixel: in noise one literal can be a whole mip.
+                        for (int k = i; k < end && counts.Count <= DictionaryCountLimit; k++)
+                            CollectionsMarshal.GetValueRefOrAddDefault(counts, stream[k], out _)++;
+                    }
+                    if (counts.Count > DictionaryCountLimit)
+                        counts = null;
+                }
+                i = end;
+            }
+        }
+
+        if (counts is not null)
+        {
+            // Count descending, then colour ascending, as one ulong sort key (a count is at most 2^27, the pixels of
+            // all mips).
+            var ranked = new ulong[counts.Count];
+            int r = 0;
+            foreach (var (colour, count) in counts)
+                ranked[r++] = ((ulong)(uint.MaxValue - (uint)count) << 32) | colour;
+            Array.Sort(ranked);
+            var palette = new uint[Math.Min(ranked.Length, MaxPaletteColours)];
+            for (int k = 0; k < palette.Length; k++)
+                palette[k] = (uint)ranked[k];
+            return palette;
+        }
+
+        // Many colours: sort one entry per reference, so equal colours are adjacent and each group's length is its
+        // count. This holds 4 bytes per reference instead of a dictionary entry and a sort key per colour.
+        var sorted = new uint[references];
+        int n = 0;
+        foreach (var stream in streams)
+        {
+            for (int i = 0; i < stream.Length;)
+            {
+                int end = SegmentEnd(stream, i, out bool run);
+                if (run)
+                {
+                    sorted[n++] = stream[i];
+                }
+                else
+                {
+                    stream.AsSpan(i, end - i).CopyTo(sorted.AsSpan(n));
+                    n += end - i;
+                }
+                i = end;
+            }
+        }
+        Array.Sort(sorted);
+
+        // The palette is every colour counted more than a threshold T, plus the lowest-valued colours counted exactly
+        // T: T is the count at which the colours counted at least T first reach MaxPaletteColours (or the lowest
+        // count, when there are fewer colours). The groups come in ascending colour order, so the first ones counted
+        // T are the ones the order keeps.
+        var colours = new Dictionary<int, int>();   // count -> number of colours with it (at most ~2^14 counts)
+        for (int i = 0; i < sorted.Length;)
+        {
+            int end = GroupEnd(sorted, i);
+            CollectionsMarshal.GetValueRefOrAddDefault(colours, end - i, out _)++;
+            i = end;
+        }
+        var byCount = colours.Keys.ToArray();
+        Array.Sort(byCount, (a, b) => b.CompareTo(a));
+        int threshold = byCount[^1], above = 0;
+        for (int c = 0; c < byCount.Length; c++)
+        {
+            int count = byCount[c];
+            if (c == byCount.Length - 1 || above + colours[count] >= MaxPaletteColours)
+            {
+                threshold = count;
+                break;
+            }
+            above += colours[count];
+        }
+        int atThreshold = Math.Min(colours[threshold], MaxPaletteColours - above);
+
+        var keys = new ulong[above + atThreshold];
+        int kept = 0;
+        for (int i = 0; i < sorted.Length;)
+        {
+            int end = GroupEnd(sorted, i);
+            int count = end - i;
+            if (count > threshold || (count == threshold && atThreshold-- > 0))
+                keys[kept++] = ((ulong)(uint.MaxValue - (uint)count) << 32) | sorted[i];
+            i = end;
+        }
+        Array.Sort(keys);
+        var result = new uint[keys.Length];
+        for (int k = 0; k < keys.Length; k++)
+            result[k] = (uint)keys[k];
+        return result;
+    }
+
+    // End (exclusive) of the group of equal values that starts at i in a sorted array.
+    private static int GroupEnd(uint[] sorted, int i)
+    {
+        int end = i + 1;
+        while (end < sorted.Length && sorted[end] == sorted[i])
+            end++;
+        return end;
+    }
+
+    // End (exclusive) of the command that starts at i: a run of 2 or more equal pixels, or a literal that stops where
+    // the next run starts (see the ImportRgba remarks).
+    private static int SegmentEnd(uint[] s, int i, out bool run)
+    {
+        int n = s.Length;
+        if (i + 1 < n && s[i] == s[i + 1])
+        {
+            int j = i + 2;
+            while (j < n && s[j] == s[i])
+                j++;
+            run = true;
+            return j;
+        }
+
+        int e = i + 1;
+        while (e < n && !(e + 1 < n && s[e] == s[e + 1]))
+            e++;
+        run = false;
+        return e;
+    }
+
+    private static byte[] EncodeV002(uint[] stream, Dictionary<uint, int> index)
+    {
+        var w = new ByteWriter(Math.Max(16, stream.Length / 2));
+        for (int i = 0; i < stream.Length;)
+        {
+            int end = SegmentEnd(stream, i, out bool run);
+            uint count = (uint)(end - i);   // at most MaxDecodePixels (2^26), so count << 3 fits in 32 bits
+            if (run)
+            {
+                uint colour = stream[i];
+                if (!index.TryGetValue(colour, out int k))
+                {
+                    w.Varint((count << 3) | 6);
+                    w.UInt32(colour);
+                }
+                else if (k < 256)
+                {
+                    w.Varint((count << 3) | 2);
+                    w.Byte((byte)k);
+                }
+                else
+                {
+                    w.Varint((count << 3) | 4);
+                    w.UInt16((ushort)k);
+                }
+            }
+            else
+            {
+                bool raw = false;
+                for (int p = i; p < end && !raw; p++)
+                    raw = !index.ContainsKey(stream[p]);
+
+                if (raw)
+                {
+                    w.Varint((count << 2) | 3);
+                    for (int p = i; p < end; p++)
+                        w.UInt32(stream[p]);
+                }
+                else
+                {
+                    w.Varint((count << 2) | 1);
+                    for (int p = i; p < end; p++)
+                        w.Varint((uint)index[stream[p]]);
+                }
+            }
+            i = end;
+        }
+        return w.ToArray();
+    }
+
+    // Growable output buffer for one mip.
+    private sealed class ByteWriter(int capacity)
+    {
+        private byte[] _buffer = new byte[capacity];
+        private int _length;
+
+        public void Byte(byte b)
+        {
+            Ensure(1);
+            _buffer[_length++] = b;
+        }
+
+        public void UInt16(ushort v)
+        {
+            Ensure(2);
+            BinaryPrimitives.WriteUInt16LittleEndian(_buffer.AsSpan(_length), v);
+            _length += 2;
+        }
+
+        public void UInt32(uint v)
+        {
+            Ensure(4);
+            BinaryPrimitives.WriteUInt32LittleEndian(_buffer.AsSpan(_length), v);
+            _length += 4;
+        }
+
+        // LEB128, the inverse of ReadVarint.
+        public void Varint(uint v)
+        {
+            Ensure(5);
+            while (v >= 0x80)
+            {
+                _buffer[_length++] = (byte)(v | 0x80);
+                v >>= 7;
+            }
+            _buffer[_length++] = (byte)v;
+        }
+
+        public byte[] ToArray() => _buffer.AsSpan(0, _length).ToArray();
+
+        private void Ensure(int extra)
+        {
+            if (_length + extra > _buffer.Length)
+                Array.Resize(ref _buffer, (int)Math.Min(Array.MaxLength, Math.Max(_length + extra, (long)_buffer.Length * 2)));
+        }
+    }
+
+    // Raster-order R G B A to stream order (the inverse of Unswizzle), each pixel as the uint32 of its stored
+    // B G R A bytes (0xAARRGGBB). Width and height are multiples of 4 (ImportRgba checks).
+    private static uint[] Swizzle(ReadOnlySpan<byte> rgba, int width, int height)
+    {
+        var stream = new uint[width * height];
+        int s = 0;
+        for (int by = 0; by < height; by += 4)
+        {
+            for (int bx = 0; bx < width; bx += 4)
+            {
+                for (int y = by; y < by + 4; y++)
+                {
+                    for (int x = bx; x < bx + 4; x++, s++)
+                    {
+                        int d = (y * width + x) * 4;
+                        stream[s] = (uint)(rgba[d + 3] << 24 | rgba[d] << 16 | rgba[d + 1] << 8 | rgba[d + 2]);
+                    }
+                }
+            }
+        }
+        return stream;
+    }
+
+    // 2 x 2 box filter of raster RGBA with even sides: alpha is the rounded mean, colour the alpha-weighted rounded
+    // mean (the plain mean when all four alphas are 0). See the ImportRgba remarks for why this filter.
+    private static byte[] Downsample(ReadOnlySpan<byte> src, int width, int height)
+    {
+        int nw = width / 2, nh = height / 2;
+        var dst = new byte[nw * nh * 4];
+        for (int y = 0; y < nh; y++)
+        {
+            int r0 = 2 * y * width * 4, r1 = r0 + width * 4;
+            for (int x = 0; x < nw; x++)
+            {
+                int p0 = r0 + 8 * x, p1 = p0 + 4, p2 = r1 + 8 * x, p3 = p2 + 4;
+                int a0 = src[p0 + 3], a1 = src[p1 + 3], a2 = src[p2 + 3], a3 = src[p3 + 3];
+                int sa = a0 + a1 + a2 + a3;
+                int t = (y * nw + x) * 4;
+                for (int c = 0; c < 3; c++)
+                {
+                    dst[t + c] = sa == 0
+                        ? (byte)((src[p0 + c] + src[p1 + c] + src[p2 + c] + src[p3 + c] + 2) / 4)
+                        : (byte)((src[p0 + c] * a0 + src[p1 + c] * a1 + src[p2 + c] * a2 + src[p3 + c] * a3 + sa / 2) / sa);
+                }
+                dst[t + 3] = (byte)((sa + 2) / 4);
+            }
+        }
+        return dst;
     }
 
     // Stream order (4x4 blocks, row-major blocks of row-major pixels, B G R A) to raster-order R G B A.
