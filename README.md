@@ -19,7 +19,7 @@ The original s4pe (Sims 4 Package Editor), based on the s4pi (Sims 4 Package Int
 ## Technology Stack
 
 - **.NET 10** - Latest .NET runtime
-- **C# 13+** - Modern language features
+- **C# 14+** - Modern language features (`LangVersion` preview)
 - **Avalonia UI** - Cross-platform XAML UI framework
 - **CommunityToolkit.Mvvm** - MVVM framework
 - **xUnit + AwesomeAssertions** - Testing
@@ -28,8 +28,13 @@ The original s4pe (Sims 4 Package Editor), based on the s4pi (Sims 4 Package Int
 
 - DBPF package reader/writer (ZLIB + RefPack decode, legacy compression semantics, byte-identical save of untouched resources)
 - WrapperDealer-style handler registry: all legacy wrapper types registered, disabled wrappers, plugin DLLs from a `Wrappers` folder
-- 60+ resource wrappers (CAS, Catalog, RCOL/Mesh, Jazz, Image/DDS/DST/RLE/Thumbnail, SimData, STBL, NameMap, Text, …), validated
-  against real game and mod packages (`docs/real-data-validation.md`)
+- 80+ resource wrappers (CAS, Catalog, RCOL/Mesh, Jazz, Image/DDS/DST/RLE/Thumbnail, SimData, STBL, NameMap, Text, …), including
+  types legacy s4pi never handled (LRLE images, world data, further catalog types)
+- Validated against a real game install and mod packages: every wrapped resource must parse and re-serialise byte-identically.
+  In the latest scan 117 of the 156 resource types found in the game are wrapped, with no parse errors or round-trip
+  mismatches; the other 39 types are handled as raw bytes (`docs/real-data-validation.md`, `docs/unsupported-resources.md`)
+- `ts4tools` command-line tool: inspect, list, extract and replace resources, unpack and pack packages, compare packages and
+  scan folders for wrapper coverage, without a display (`docs/agent-guide.md`)
 - s4pe GUI parity: multi-column browser and filter, editors/viewers for every wrapped type, property grid, commit/save workflow,
   import/export/copy/paste, helpers, DDS/RLE/DMAP tools, 3D model viewer
 - `TS4Tools.Compatibility`: the s4pi public API (`s4pi.Interfaces`, `s4pi.Package`, `s4pi.WrapperDealer`, …) for recompiled plugins.
@@ -38,7 +43,8 @@ The original s4pe (Sims 4 Package Editor), based on the s4pi (Sims 4 Package Int
   s4pi/s4pe DLLs is not provided** (they target .NET Framework and WinForms): plugins must be recompiled against
   `TS4Tools.Compatibility`.
 - Legacy FNV hashing (FNV-24/32/64/64CLIP), ExtList type tags, catalog tag names, FileTable/GameFolders
-- Resource versions newer than the legacy s4pi snapshot (e.g. current-game CASP > v37) are shown raw rather than misparsed
+- Resource versions newer than the legacy s4pi snapshot are parsed where the layout has been verified against game data (for
+  example CASP up to version 0x34); versions with no verified layout are shown raw rather than misparsed
 
 ## Downloads
 
@@ -49,8 +55,8 @@ single-file executables that need no installed .NET runtime:
 - `TS4Tools.UI` (`TS4Tools.UI.exe` on Windows) - the GUI package editor
 - `ts4tools` (`ts4tools.exe` on Windows) - the headless command-line tool (see `AGENTS.md` and `docs/agent-guide.md`)
 
-Each archive also contains `LICENSE` (GPLv3), `NOTICE` (attribution for the s4pi/s4pe code this project derives
-from) and `THIRD-PARTY-NOTICES.txt` (licences of the bundled .NET runtime, Avalonia and other libraries).
+From v0.2.0 each archive also contains `LICENSE` (GPLv3), `NOTICE` (attribution for the s4pi/s4pe code this project
+derives from) and `THIRD-PARTY-NOTICES.txt` (licences of the bundled .NET runtime, Avalonia and other libraries).
 
 Releases v0.1.3 and earlier contain only the GUI; for those, build `ts4tools` from source.
 
@@ -58,8 +64,15 @@ Releases v0.1.3 and earlier contain only the GUI; for those, build `ts4tools` fr
 
 ```bash
 dotnet build
-dotnet test
+dotnet test tests/TS4Tools.Core.Tests
+dotnet test tests/TS4Tools.Wrappers.Tests
+dotnet test tests/TS4Tools.Compatibility.Tests
+dotnet test tests/TS4Tools.UI.Tests
+dotnet test tests/TS4Tools.Cli.Tests
+dotnet run --project src/TS4Tools.UI
 ```
+
+Run the test projects one at a time: a root-level `dotnet test` can crash the SDK on some Linux installs.
 
 ## Original Project Credits
 
