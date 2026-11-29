@@ -391,6 +391,33 @@ public sealed class TextEditorPrettyPrintTests
         resource.Text.Should().Be(SingleLine);
     }
 
+    /// <summary>
+    /// The property grid edits the same wrapper (MainWindowViewModel.UpdatePropertyGrid), so Revert must show the
+    /// resource's current text, not the text the editor loaded.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Revert_AfterTheResourceChangedElsewhere_ShowsTheResourceText(bool prettyPrint)
+    {
+        const string elsewhere = "<I n=\"y\"><T n=\"a\">2</T></I>";
+        var resource = Resource(SingleLine);
+        using var vm = Open(resource, prettyPrint);
+
+        vm.Text = "<changed/>";
+        resource.Text = elsewhere;
+        vm.RevertChangesCommand.Execute(null);
+
+        vm.IsModified.Should().BeFalse();
+        vm.IsPrettyPrinted.Should().Be(prettyPrint);
+        vm.Text.Should().Be(prettyPrint ? "<I n=\"y\">\n  <T n=\"a\">2</T>\n</I>" : elsewhere);
+
+        // A later edit is based on that text: applying it keeps the change made elsewhere.
+        vm.Text = vm.Text.Replace(">2<", ">3<", StringComparison.Ordinal);
+        vm.ApplyChangesCommand.Execute(null);
+        resource.Text.Should().Be("<I n=\"y\"><T n=\"a\">3</T></I>");
+    }
+
     [Fact]
     public void Setting_DefaultsOn_AndIsPersisted()
     {

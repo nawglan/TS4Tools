@@ -211,6 +211,9 @@ public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewMod
         if (_resource == null) return;
 
         HasBom = _resource.HasBom;
+        // Read the resource again: the property grid edits the same wrapper, so its text may have changed since
+        // this editor loaded or applied it.
+        SetStoredText(_resource.Text);
         ShowView(IsPrettyPrinted);
         IsModified = false;
         UpdateStats();
