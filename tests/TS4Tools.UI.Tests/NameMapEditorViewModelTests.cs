@@ -49,7 +49,7 @@ public class NameMapEditorViewModelTests
     public void LoadResource_ClearsSubscriptionsOnReload()
     {
         // Arrange - this test verifies that event subscriptions are properly cleaned up
-        // when loading a new resource, preventing memory leaks per CLAUDE.md guidelines.
+        // when loading a new resource, preventing memory leaks per AGENTS.md guidelines.
         var vm = new NameMapEditorViewModel();
 
         // Load first resource with entries

@@ -297,7 +297,7 @@ bool known = ExtList.IsKnown(0xDEADBEEF);        // false
 ## 10. Limits, safety and errors
 
 - NEVER write to the game install folder (`.../The Sims 4/Data`, `GameVersion`, etc.). Open game packages read-only; edit copies (`SaveAsAsync` to a scratch folder) and only then place them in the Mods folder. Prefer `SaveAsAsync` over in-place `SaveAsync` for anything you did not create.
-- Validate input before trusting it. Counts, offsets and sizes are checked against `PackageLimits`; apply the same discipline to your own file parsing (CLAUDE.md "Security for .package Parsing").
+- Validate input before trusting it. Counts, offsets and sizes are checked against `PackageLimits`; apply the same discipline to your own file parsing (AGENTS.md "Security for .package parsing").
 - `LibrarySettings.Checking` (default true, matches legacy) enables header and decompressed-size checks. Leave it on; the bounds checks do not depend on it.
 - Wrappers throw `ResourceFormatException` for data they cannot parse. `UnsupportedResourceVersionException` (derives from it, in `TS4Tools.Wrappers`) means the resource is a version newer than legacy knows (for example a newer CASP). Legacy would silently misparse and corrupt such files on save, so the port refuses. Catch it and fall back to raw bytes (and copy the bytes untouched if you only need to move the resource).
 - Wrappers: CASP family throws `UnsupportedResourceVersionException`; STBL throws plain `ResourceFormatException` for versions other than 5.
@@ -509,7 +509,7 @@ Exit code is 1 when any resource is `unwrapped`, `unsupported-version`, `parse-e
 
 ## 15. Further reading
 
-- `CLAUDE.md` and `AGENTS.md`: repo rules and build commands.
+- `AGENTS.md`: repo rules and build commands.
 - `docs/real-data-validation.md`: how the library was validated against real packages.
 - `docs/unsupported-resources.md`: generated list of resource types and versions the wrappers cannot handle (created by `scripts/scan-unsupported.sh`).
 - `docs/legacy-analysis/`: notes on the legacy s4pi/s4pe code.
