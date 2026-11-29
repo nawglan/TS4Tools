@@ -208,6 +208,34 @@ public sealed class XmlLayoutTests
         collapsed.Should().Be(expected);
     }
 
+    [Theory]
+    // Two lines of the pretty view joined (only the line break deleted): the indentation left between the elements
+    // is layout. Stored, it would make the document read as laid out already and never pretty-print again.
+    [InlineData("<I>\n  <T>1</T>  <U/>\n</I>", "<I><T>1</T><U/></I>")]
+    [InlineData("<I>  <T>1</T>\n  <U/>\n</I>", "<I><T>1</T><U/></I>")]
+    [InlineData("<?xml version=\"1.0\"?>  <I>\n  <T>1</T>\n</I>", "<?xml version=\"1.0\"?><I><T>1</T></I>")]
+    // Spaces in a text-only element, in mixed content and under xml:space are content.
+    [InlineData("<I>\n  <T> </T>\n</I>", "<I><T> </T></I>")]
+    [InlineData("<I>\n  <T>a <b/> <c/></T>\n</I>", "<I><T>a <b/> <c/></T></I>")]
+    [InlineData("<I>\n  <S xml:space=\"preserve\"><T>1</T>  <U/></S>\n</I>", "<I><S xml:space=\"preserve\"><T>1</T>  <U/></S></I>")]
+    public void Collapse_RemovesSpacesBetweenElements_InElementOnlyContent(string edited, string expected)
+    {
+        XmlLayout.TryCollapse(edited, out var collapsed).Should().BeTrue();
+        collapsed.Should().Be(expected);
+    }
+
+    [Fact]
+    public void JoinedLines_CollapseToTextThatPrettyPrintsAgain()
+    {
+        XmlLayout.TryPrettyPrint("<I><T>1</T><U/></I>", out var pretty).Should().BeTrue();
+        var joined = pretty.Replace("</T>\n", "</T>", StringComparison.Ordinal);
+        joined.Should().Be("<I>\n  <T>1</T>  <U/>\n</I>");
+
+        XmlLayout.TryCollapse(joined, out var collapsed).Should().BeTrue();
+        XmlLayout.TryPrettyPrint(collapsed, out var again).Should().BeTrue();
+        again.Should().Be(pretty);
+    }
+
     [Fact]
     public void DeepNesting_BeyondTheLimit_IsRefused()
     {

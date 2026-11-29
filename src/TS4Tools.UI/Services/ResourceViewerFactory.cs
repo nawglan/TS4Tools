@@ -41,7 +41,7 @@ public sealed record ResourceViewerOptions(
     bool EnableDdsPreview,
     bool EnableFallbackTextPreview,
     bool EnableFallbackHexPreview,
-    bool PrettyPrintXml = true)
+    bool PrettyPrintXml)
 {
     /// <summary>Builds options from settings.</summary>
     public static ResourceViewerOptions From(AppSettings settings, bool forceHex)

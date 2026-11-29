@@ -109,6 +109,20 @@ public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewMod
         CanPrettyPrint = text.Length <= XmlLayout.MaxInputLength && text.TrimStart().StartsWith('<');
     }
 
+    /// <summary>
+    /// Reads the resource again: the property grid edits the same wrapper, so its text and BOM may have changed
+    /// since this editor loaded or applied them. A computed pretty form is kept when the text is unchanged.
+    /// </summary>
+    private void SyncStoredText()
+    {
+        if (_resource == null) return;
+        HasBom = _resource.HasBom;
+        if (!string.Equals(_resource.Text, _storedText, StringComparison.Ordinal))
+        {
+            SetStoredText(_resource.Text);
+        }
+    }
+
     /// <summary>Computes the pretty text of the stored text once; false when it has none.</summary>
     private bool EnsurePrettyText()
     {
@@ -140,14 +154,17 @@ public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewMod
     partial void OnIsPrettyPrintedChanged(bool value)
     {
         if (_switchingView) return;
-        // Nothing to switch to, or unapplied edits the switch would replace: keep the current view.
-        if (IsModified || (value && !EnsurePrettyText()))
+        // Unapplied edits the switch would replace: keep the current view.
+        if (IsModified)
         {
             _switchingView = true;
             try { IsPrettyPrinted = !value; }
             finally { _switchingView = false; }
             return;
         }
+        // The switch shows the resource's current text (see SyncStoredText); with nothing to switch to, ShowView
+        // shows it as stored.
+        SyncStoredText();
         ShowView(value);
     }
 
@@ -169,11 +186,11 @@ public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewMod
 
     private void UpdateStats()
     {
-        // Count lines properly handling both LF and CRLF
-        LineCount = string.IsNullOrEmpty(Text) ? 0 : Text.Replace("\r\n", "\n").Split('\n').Length;
+        // A line ends at each LF (alone or in a CRLF). Counted without copying the text: this runs on every
+        // keystroke, and a pretty-printed document has many lines.
+        LineCount = string.IsNullOrEmpty(Text) ? 0 : Text.AsSpan().Count('\n') + 1;
         CharacterCount = Text.Length;
-        IsXml = Text.TrimStart().StartsWith("<?xml", StringComparison.OrdinalIgnoreCase)
-             || Text.TrimStart().StartsWith('<');
+        IsXml = Text.AsSpan().TrimStart().StartsWith("<");
 
         if (_resource != null && !_switchingView && !string.Equals(Text, _shownText, StringComparison.Ordinal))
         {
@@ -210,10 +227,7 @@ public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewMod
     {
         if (_resource == null) return;
 
-        HasBom = _resource.HasBom;
-        // Read the resource again: the property grid edits the same wrapper, so its text may have changed since
-        // this editor loaded or applied it.
-        SetStoredText(_resource.Text);
+        SyncStoredText();
         ShowView(IsPrettyPrinted);
         IsModified = false;
         UpdateStats();

@@ -370,6 +370,30 @@ public sealed class PreviewLayoutTests
         }
     });
 
+    /// <summary>
+    /// The preview column is measured at a fractional width and arranged at the rounded width (and the zoom host
+    /// divides both by the zoom), so a header can be arranged a fraction of a pixel narrower than it was measured.
+    /// The information row must not wrap an item below the one-row height the header reported.
+    /// </summary>
+    [Fact]
+    public Task HeaderBar_ArrangedSlightlyNarrowerThanMeasured_KeepsTheInformationOnOneRow() => InSessionAsync(() =>
+    {
+        Border Item(double width) => new() { Width = width, Height = 20, UseLayoutRounding = false };
+        var first = Item(100.15);
+        var second = Item(100.15);
+        var leading = new WrapPanel { UseLayoutRounding = false, Children = { first, second } };
+        var trailing = Item(50);
+        var bar = new HeaderBar { Spacing = 16, UseLayoutRounding = false, Children = { leading, trailing } };
+
+        // Natural width 200.3 + 16 + 50 = 266.3: fits the measured 266.4, not the arranged 266.
+        bar.Measure(new Size(266.4, 100));
+        bar.DesiredSize.Height.Should().Be(20, "both regions fit on one row");
+        bar.Arrange(new Rect(0, 0, 266, bar.DesiredSize.Height));
+
+        second.Bounds.Y.Should().Be(first.Bounds.Y, "the second item stays on the first item's row");
+        trailing.Bounds.Right.Should().BeApproximately(266, 0.01, "the controls stay right-aligned");
+    });
+
     private static string Describe(Control c) => c switch
     {
         TextBlock t => $"TextBlock '{t.Text}'",

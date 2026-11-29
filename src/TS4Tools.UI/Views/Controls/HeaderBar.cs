@@ -91,8 +91,11 @@ public sealed class HeaderBar : Panel
         if (_oneRow)
         {
             var gap = leading != null && trailing != null ? Spacing : 0;
-            // Full-height slots: each region's own VerticalAlignment places it in the row.
-            leading?.Arrange(new Rect(0, 0, Math.Max(0, finalSize.Width - gap - trailingSize.Width), finalSize.Height));
+            // Full-height slots: each region's own VerticalAlignment places it in the row. The leading region never
+            // gets less than it was measured at: the final width can be a fraction of a pixel under the measured
+            // width (layout rounding), and a WrapPanel given less would wrap an item below the row.
+            var leadingWidth = Math.Max(leadingSize.Width, finalSize.Width - gap - trailingSize.Width);
+            leading?.Arrange(new Rect(0, 0, leadingWidth, finalSize.Height));
             trailing?.Arrange(new Rect(finalSize.Width - trailingSize.Width, 0, trailingSize.Width, finalSize.Height));
         }
         else

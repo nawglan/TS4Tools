@@ -71,7 +71,7 @@ public sealed class LegacyPluginBridgeTests : IDisposable
     {
         var registry = CreateRegistry(out _, out _);
 
-        var selection = ResourceViewerFactory.Create(CounterKey, Counter(0x1234), registry, new ResourceViewerOptions(false, true, false, false));
+        var selection = ResourceViewerFactory.Create(CounterKey, Counter(0x1234), registry, new ResourceViewerOptions(false, true, false, false, PrettyPrintXml: true));
 
         selection.Kind.Should().Be(ResourceViewKind.Value);
         selection.Wrapper.Should().BeOfType<LegacyResourceAdapter>();

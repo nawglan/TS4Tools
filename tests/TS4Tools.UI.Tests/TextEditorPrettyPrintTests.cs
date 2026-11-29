@@ -418,6 +418,73 @@ public sealed class TextEditorPrettyPrintTests
         resource.Text.Should().Be("<I n=\"y\"><T n=\"a\">3</T></I>");
     }
 
+    /// <summary>Switching the view shows the resource's current text too (the property grid may have changed it).</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Toggle_AfterTheResourceChangedElsewhere_ShowsTheResourceText(bool startPretty)
+    {
+        const string elsewhere = "<I n=\"y\"><T n=\"a\">2</T></I>";
+        const string elsewherePretty = "<I n=\"y\">\n  <T n=\"a\">2</T>\n</I>";
+        var resource = Resource(SingleLine);
+        using var vm = Open(resource, startPretty);
+
+        resource.Text = elsewhere;
+        resource.HasBom = true;
+        vm.IsPrettyPrinted = !startPretty;
+
+        vm.IsPrettyPrinted.Should().Be(!startPretty);
+        vm.Text.Should().Be(startPretty ? elsewhere : elsewherePretty);
+        vm.HasBom.Should().BeTrue();
+        vm.IsModified.Should().BeFalse("showing the resource is not an edit");
+    }
+
+    [Fact]
+    public void Toggle_AfterTheResourceChangedElsewhereToTextWithNoPrettyForm_StaysAsStored()
+    {
+        var resource = Resource(SingleLine);
+        using var vm = Open(resource, prettyPrint: false);
+
+        resource.Text = MultiLine;
+        vm.IsPrettyPrinted = true;
+
+        vm.IsPrettyPrinted.Should().BeFalse();
+        vm.CanPrettyPrint.Should().BeFalse();
+        vm.Text.Should().Be(MultiLine);
+        vm.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public void JoiningTwoLinesInThePrettyView_StoresNoIndentation_AndStaysPretty()
+    {
+        var resource = Resource(SingleLine);
+        using var vm = Open(resource);
+        var pretty = vm.Text;
+
+        // Delete the line break after the first child: its line now ends with the next line's indentation.
+        vm.Text = pretty.Replace("</T>\n  <L", "</T>  <L", StringComparison.Ordinal);
+        vm.Text.Should().NotBe(pretty);
+        vm.ApplyChangesCommand.Execute(null);
+
+        resource.Text.Should().Be(SingleLine);
+        vm.IsPrettyPrinted.Should().BeTrue();
+        vm.Text.Should().Be(pretty);
+    }
+
+    [Theory]
+    [InlineData("", 0)]
+    [InlineData("a", 1)]
+    [InlineData("a\nb", 2)]
+    [InlineData("a\r\nb\r\n", 3)]
+    [InlineData("a\rb", 1)]
+    public void LineCount_CountsLfAndCrLfLines(string text, int lines)
+    {
+        using var vm = Open(Resource(text), prettyPrint: false);
+
+        vm.LineCount.Should().Be(lines);
+        vm.CharacterCount.Should().Be(text.Length);
+    }
+
     [Fact]
     public void Setting_DefaultsOn_AndIsPersisted()
     {

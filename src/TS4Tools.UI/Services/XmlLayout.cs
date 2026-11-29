@@ -21,8 +21,10 @@ namespace TS4Tools.UI.Services;
 /// <see cref="TryCollapse"/> can treat every such run in edited text as layout), and whose formatted form differs
 /// from it and stays within <see cref="MaxInputLength"/> and <see cref="MaxPrettyLength"/>.</para>
 /// <para><see cref="TryCollapse"/> is for text edited in the pretty view. Outside <c>xml:space</c> subtrees, a
-/// whitespace-only text node that contains a line break is removed, and a leading or trailing whitespace run of a
-/// text node (next to a tag, comment, PI or CDATA section) is removed when it contains a line break. Whitespace
+/// whitespace-only text node is removed when it contains a line break or lies outside the root element or in
+/// element-only content (the indentation left when two lines of the pretty view are joined, which would otherwise
+/// be stored and make the document read as laid out already), and a leading or trailing whitespace run of a text
+/// node (next to a tag, comment, PI or CDATA section) is removed when it contains a line break. Other whitespace
 /// without a line break, line breaks inside text and the whitespace at the very start or end of the document are
 /// kept. Given (1) and (2), <c>collapse(pretty(x)) == x</c>; <see cref="TryPrettyPrint"/> also checks it.</para>
 /// <para>Both refuse (return false) text that is not well-formed XML (checked with <see cref="XmlReader"/>, which
@@ -176,7 +178,8 @@ public static class XmlLayout
             {
                 if (IsWhitespace(span))
                 {
-                    if (HasLineBreak(span)) continue;
+                    // Layout, or what is left of it after two lines of the pretty view were joined.
+                    if (HasLineBreak(span) || doc.IsLayoutContext(token.Parent)) continue;
                 }
                 else
                 {
