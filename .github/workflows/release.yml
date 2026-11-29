@@ -72,8 +72,37 @@ jobs:
           path: nupkgs/*.nupkg
           if-no-files-found: error
 
+  # Licence texts of everything bundled into the executables (the .NET runtime, Avalonia, ...), generated
+  # from the restored packages for all runtime identifiers. Shipped in every archive; see docs/licensing.md.
+  notices:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Check package licences
+        run: python3 scripts/third_party_notices.py check
+
+      - name: Generate third-party notices
+        run: python3 scripts/third_party_notices.py notices -o THIRD-PARTY-NOTICES.txt
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: third-party-notices
+          path: THIRD-PARTY-NOTICES.txt
+          if-no-files-found: error
+
   build:
-    needs: test
+    needs: [test, notices]
     permissions:
       contents: read
     strategy:
@@ -144,7 +173,12 @@ jobs:
         shell: bash
         run: src/TS4Tools.Cli/bin/publish/${{ matrix.rid }}/${{ matrix.cli }} --help
 
-      # Stage both executables at the archive root. Archive so the Unix executable bit
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: third-party-notices
+          path: notices
+
+      # Stage both executables and the licence files at the archive root. Archive so the Unix executable bit
       # survives artifact transfer and the release download.
       # The archive names and layout are documented in README.md (Downloads), AGENTS.md and
       # docs/agent-guide.md; update those when changing them here.
@@ -154,13 +188,14 @@ jobs:
           set -euo pipefail
           mkdir -p dist stage
           cp -p "src/TS4Tools.UI/bin/publish/${{ matrix.rid }}/${{ matrix.exe }}" "src/TS4Tools.Cli/bin/publish/${{ matrix.rid }}/${{ matrix.cli }}" stage/
+          cp LICENSE NOTICE notices/THIRD-PARTY-NOTICES.txt stage/
           cd stage
-          test -f "${{ matrix.exe }}"
-          test -f "${{ matrix.cli }}"
+          files=("${{ matrix.exe }}" "${{ matrix.cli }}" LICENSE NOTICE THIRD-PARTY-NOTICES.txt)
+          for f in "${files[@]}"; do test -s "$f"; done
           if [ "${{ matrix.rid }}" = "win-x64" ]; then
-            7z a "$GITHUB_WORKSPACE/dist/TS4Tools-${{ matrix.rid }}.zip" "${{ matrix.exe }}" "${{ matrix.cli }}"
+            7z a "$GITHUB_WORKSPACE/dist/TS4Tools-${{ matrix.rid }}.zip" "${files[@]}"
           else
-            tar -czf "$GITHUB_WORKSPACE/dist/TS4Tools-${{ matrix.rid }}.tar.gz" "${{ matrix.exe }}" "${{ matrix.cli }}"
+            tar -czf "$GITHUB_WORKSPACE/dist/TS4Tools-${{ matrix.rid }}.tar.gz" "${files[@]}"
           fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

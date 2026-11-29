@@ -14,7 +14,7 @@
     <Authors>TS4Tools Contributors</Authors>
     <Company>TS4Tools</Company>
     <Product>TS4Tools</Product>
-    <Copyright>Copyright (c) TS4Tools Contributors</Copyright>
+    <Copyright>Copyright (c) TS4Tools Contributors. Based on s4pi/s4pe, Copyright (c) Peter L Jones, Keyi Zhang and the Sims 4 Tools development team.</Copyright>
     <RepositoryUrl>https://github.com/nawglan/TS4Tools</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
   </PropertyGroup>
@@ -36,6 +36,11 @@
   <PropertyGroup>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
+
+  <!-- The GPLv3 text and the attribution notices go into every NuGet package (UI/Cli/tests are not packed). -->
+  <ItemGroup Condition="'$(IsPackable)' != 'false'">
+    <None Include="$(MSBuildThisFileDirectory)LICENSE;$(MSBuildThisFileDirectory)NOTICE" Pack="true" PackagePath="/" Visible="false" />
+  </ItemGroup>
 
   <!-- Source Link reference for packable projects -->
   <ItemGroup Condition="'$(IsPackable)' != 'false'">

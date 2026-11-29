@@ -49,6 +49,9 @@ single-file executables that need no installed .NET runtime:
 - `TS4Tools.UI` (`TS4Tools.UI.exe` on Windows) - the GUI package editor
 - `ts4tools` (`ts4tools.exe` on Windows) - the headless command-line tool (see `AGENTS.md` and `docs/agent-guide.md`)
 
+Each archive also contains `LICENSE` (GPLv3), `NOTICE` (attribution for the s4pi/s4pe code this project derives
+from) and `THIRD-PARTY-NOTICES.txt` (licences of the bundled .NET runtime, Avalonia and other libraries).
+
 Releases v0.1.3 and earlier contain only the GUI; for those, build `ts4tools` from source.
 
 ## Building
@@ -93,7 +96,8 @@ Without Peter Jones' work on s3pe/s3pi, this project would not exist. His philos
 
 This project is licensed under GPLv3, consistent with the original s4pe/s4pi project.
 
-Third-party components and their licences are listed in [`docs/licensing.md`](docs/licensing.md).
+The licence text is in [`LICENSE`](LICENSE). [`NOTICE`](NOTICE) carries the copyright notices of the s4pi/s4pe code this
+project derives from. Third-party components and their licences are listed in [`docs/licensing.md`](docs/licensing.md).
 
 ### Disclaimer
 
