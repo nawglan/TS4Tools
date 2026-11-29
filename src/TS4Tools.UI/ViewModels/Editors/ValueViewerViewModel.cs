@@ -36,6 +36,7 @@ public partial class ValueViewerViewModel : ViewModelBase
         "== == == == == == == == == == == == == == == == ==\n\n\n";
 
     private object? _wrapper;
+    private string? _note;
 
     [ObservableProperty]
     private string _title = "Value";
@@ -53,9 +54,15 @@ public partial class ValueViewerViewModel : ViewModelBase
     public object? Wrapper => _wrapper;
 
     /// <summary>Shows the Value dump of <paramref name="wrapper"/>.</summary>
-    public void LoadWrapper(object wrapper)
+    /// <param name="wrapper">The wrapper to show.</param>
+    /// <param name="note">
+    /// A line put above the Value text and kept across <see cref="Refresh"/>, e.g. why a preview is not shown
+    /// (no legacy equivalent: legacy has no control that falls back to the Value text).
+    /// </param>
+    public void LoadWrapper(object wrapper, string? note = null)
     {
         _wrapper = wrapper ?? throw new ArgumentNullException(nameof(wrapper));
+        _note = note;
         Kind = ValueViewKind.Value;
         Title = $"Value ({(wrapper is LegacyResourceAdapter legacy ? legacy.LegacyWrapperType : wrapper.GetType()).Name})";
         Refresh();
@@ -102,13 +109,15 @@ public partial class ValueViewerViewModel : ViewModelBase
         try
         {
             // A bridged legacy wrapper shows its own Value text, as s4pe does (MainForm.cs lines 2951-2953).
-            Text = _wrapper is LegacyResourceAdapter legacy ? legacy.GetValueText() : ValueBuilder.Build(_wrapper);
+            Text = WithNote(_wrapper is LegacyResourceAdapter legacy ? legacy.GetValueText() : ValueBuilder.Build(_wrapper));
         }
         catch (Exception ex) when (ex is TargetInvocationException or InvalidOperationException or NotSupportedException or ArgumentException)
         {
-            Text = $"(Exception building value: {(ex.InnerException ?? ex).Message})";
+            Text = WithNote($"(Exception building value: {(ex.InnerException ?? ex).Message})");
         }
     }
+
+    private string WithNote(string text) => string.IsNullOrEmpty(_note) ? text : $"({_note})\n\n{text}";
 
     /// <summary>
     /// Whether raw data looks like text: valid UTF-8 (BOM allowed) with no NUL and few control characters.

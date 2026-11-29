@@ -158,11 +158,28 @@ public class ImageViewerViewModelTests
         vm.HasChannelControls.Should().BeTrue();
         vm.HasImageEditControls.Should().BeFalse("LRLE has no encoder, so it is view only");
         vm.GetData().ToArray().Should().Equal(data);
+        vm.DataSize.Should().Be(data.Length);
 
         vm.Reload();
 
         vm.DecodedPixels.Should().Equal([.. row, .. row, .. row, .. row]);
         vm.FormatName.Should().Be("LRLE (version 0)");
+    }
+
+    [Fact]
+    public void EditableTextures_ShowTheImageEditControls()
+    {
+        // The edit toolbar (import, alpha, HSV) is bound to HasImageEditControls: DDS/DST and RLE have encoders.
+        var dds = new ImageViewerViewModel();
+        dds.LoadResource(new ImageResource(DdsKey, ViewerRoutingTests.CreateDds()));
+        dds.HasChannelControls.Should().BeTrue();
+        dds.HasImageEditControls.Should().BeTrue();
+
+        var rle = new ImageViewerViewModel();
+        rle.LoadRleResource(new RleResource(new ResourceKey(0x3453CF95, 0, 1),
+            RleResource.EncodeFromDds(ViewerRoutingTests.CreateDds())));
+        rle.HasChannelControls.Should().BeTrue();
+        rle.HasImageEditControls.Should().BeTrue();
     }
 
     [Fact]

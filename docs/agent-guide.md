@@ -284,7 +284,7 @@ ulong stblInstance = (0x00UL << 56) | (FnvHash.Fnv64("my_stbl") & 0x00FFFFFFFFFF
 
 ## 9. Type tags and extensions
 
-`ExtList.GetTag(type)` gives the short tag (`STBL`), `GetExtension(type)` the extension (`.stbl`), unknown types give `UNKN`/`.bnry`, `IsKnown(type)` tells them apart, `KnownTypes` lists everything. Data is the verbatim legacy `Extensions.txt` plus a TS4Tools additions list (`TS4ToolsExtensions.txt`) for types legacy does not name (so far `0x2BC04EDF LRLE .lrle`); legacy entries win. The s4pi compatibility layer's `ExtList` sees the legacy list only.
+`ExtList.GetTag(type)` gives the short tag (`STBL`), `GetExtension(type)` the extension (`.stbl`), unknown types give `UNKN`/`.bnry`, `IsKnown(type)` tells them apart, `KnownTypes` lists everything. Data is the verbatim legacy `Extensions.txt` plus a TS4Tools additions list (`TS4ToolsExtensions.txt`) for types legacy does not name (so far `0x2BC04EDF LRLE .lrle`); legacy entries win. The s4pi compatibility layer's `ExtList` sees the legacy list only, so for such a type the GUI's "Export to file" name ends in `%%+LRLE.lrle` while a recompiled s4pi plugin's `TGIN` name still ends in `%%+UNKN.bnry`.
 
 **Sample 10: ExtList**
 
