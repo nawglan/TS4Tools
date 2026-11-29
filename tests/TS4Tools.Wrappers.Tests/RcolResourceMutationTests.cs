@@ -256,6 +256,8 @@ public class RcolResourceMutationTests
         {
             0x01661233, 0x01D0E75D, 0x01D10F34, 0x02019972, 0x021D7E8C,
             0x0355E0A6, 0x03B4C61D, 0x63A33EA7, 0x736884F1, 0xD3044521, 0xD382BF57,
+            // Game types with no legacy RCOLResources.txt row (verified on the game install)
+            0x4F726BBE, 0xB734E44F, 0x1CC04273, 0x9917EACD, 0x033B2B66, 0x9D1AB874,
         });
     }
 

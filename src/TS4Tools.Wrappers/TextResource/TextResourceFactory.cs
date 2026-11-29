@@ -16,10 +16,20 @@ namespace TS4Tools.Wrappers;
 /// <para>0x0333406C (UI.package EULA/legal text, "&lt;xml&gt;" wrapper) and 0xA576C2E7 (UTF-8 XML, optionally with BOM) are
 /// tagged _XML in legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt but are not in the legacy
 /// TextResources.txt, so they are claimed here instead of editing the verbatim embedded list.</para>
+/// <para>0x053A3E7B, 0x27C01D95, 0x669499DC, 0x73CB32C2 and 0x9AFE47F5 are absent from legacy (no wrapper, not in
+/// TextResources.txt, not in Extensions.txt; tag UNKN). Every resource of these types in the full game install is
+/// XML text (UTF-8, optional BOM; some 0x9AFE47F5 start with an XML comment) or empty, none non-text, so they are
+/// claimed here instead of editing the legacy-verbatim embedded TextResources.txt. Resource counts:
+/// docs/unsupported-resources.md.</para>
 /// </remarks>
 [ResourceHandler(JazzTuningType, Priority = 1)]
 [ResourceHandler(UiLegalTextType)]
 [ResourceHandler(Utf8XmlType)]
+[ResourceHandler(LocomotionBuilderXmlType)]
+[ResourceHandler(WalkstyleXmlType)]
+[ResourceHandler(CreditsXmlType)]
+[ResourceHandler(EffectXmlType)]
+[ResourceHandler(LocomotionConfigXmlType)]
 public sealed class TextResourceFactory : IResourceFactory, IResourceTypeProvider
 {
     /// <summary>Manifest name of the embedded type list.</summary>
@@ -33,6 +43,21 @@ public sealed class TextResourceFactory : IResourceFactory, IResourceTypeProvide
 
     /// <summary>UTF-8 XML, optionally with a BOM (_XML in legacy Extensions.txt, not in TextResources.txt).</summary>
     public const uint Utf8XmlType = 0xA576C2E7;
+
+    /// <summary>XML with a &lt;LocomotionBuilder&gt; root (every non-empty game resource; no legacy wrapper).</summary>
+    public const uint LocomotionBuilderXmlType = 0x053A3E7B;
+
+    /// <summary>XML with a &lt;Walkstyle&gt; root (every non-empty game resource; no legacy wrapper).</summary>
+    public const uint WalkstyleXmlType = 0x27C01D95;
+
+    /// <summary>XML with a &lt;credits&gt; root (UI.package, every game resource; no legacy wrapper).</summary>
+    public const uint CreditsXmlType = 0x669499DC;
+
+    /// <summary>XML with an &lt;effect&gt;/&lt;effects&gt; root (every game resource; no legacy wrapper).</summary>
+    public const uint EffectXmlType = 0x73CB32C2;
+
+    /// <summary>XML with a &lt;LocomotionConfig&gt; root, possibly comment-led (every non-empty game resource; no legacy wrapper).</summary>
+    public const uint LocomotionConfigXmlType = 0x9AFE47F5;
 
     private static readonly Lazy<IReadOnlyList<uint>> Types =
         new(() => ResourceTypeList.LoadEmbedded(typeof(TextResourceFactory).Assembly, TypeListResourceName));
