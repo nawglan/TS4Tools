@@ -35,7 +35,7 @@ original (*stable* = of those, how many re-parse to identical output); *fail* = 
 - `mods:mod-5 (15 MB)`
 - `mods:mod-6 (14 MB)`
 
-Resources without a registered wrapper (not checked): 18437.
+Resources without a registered wrapper (not checked): 18410.
 
 ## Results per type
 
@@ -104,16 +104,20 @@ Resources without a registered wrapper (not checked): 18437.
 | `0x8EAF13DE` | Rig | Animation/Misc | 8 | 1245 | 1245 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x91EDBD3E` | RoofStyle | Catalog | 1 | 12 | 12 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9917EACD` | Rcol | Rcol | 1 | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x99C07284` | PlatformTrim | Catalog | 2 | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9A20CD1C` | Cstr | Catalog | 4 | 87 | 87 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9AFE47F5` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9C07855F` | Text | Data | 1 | 17 | 17 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9C925813` | Image | Image | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9D1AB874` | Rcol | Rcol | 1 | 374 | 374 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9F5CFF10` | Cstl | Catalog | 1 | 13 | 13 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xA0451CBD` | ModularPieceCatalog | Catalog | 1 | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xA057811C` | Cfrz | Catalog | 1 | 46 | 46 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xA1FF2FC4` | Thumbnail | Image | 1 | 25 | 25 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xA8F7B517` | A8f7b517Catalog | Catalog | 1 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xAC03A936` | GenericMtx | Catalog | 2 | 11 | 11 | 0 | 0 | 0 | 5 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xAC16FBEC` | GeomList | CAS | 8 | 888 | 888 | 0 | 0 | 0 | 12 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xAEE860E4` | CrossblendedTexture | Animation/Misc | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB0118C15` | Tmlt | Animation/Misc | 4 | 176 | 176 | 0 | 0 | 0 | 1 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB0311D0F` | Crtr | Catalog | 1 | 50 | 50 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB4F762C9` | Cflr | Catalog | 6 | 319 | 319 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -163,7 +167,7 @@ wrapper cites the legacy code in each check):
 
 ## Totals
 
-- Types checked: 106
-- Resources sampled: 204309
+- Types checked: 110
+- Resources sampled: 204336
 - Refused (unsupported newer versions): 24
 - Failures: 0

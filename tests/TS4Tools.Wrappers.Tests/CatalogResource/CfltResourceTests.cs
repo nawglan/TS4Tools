@@ -145,4 +145,99 @@ public class CfltResourceTests
         resource!.Version.Should().Be(SimpleCatalogResource.DefaultVersion);
         resource.TrimRef.Should().Be(TgiReference.Empty);
     }
+
+    [Fact]
+    public void Cflt_TrailingBytes_AreStillAccepted()
+    {
+        // Legacy CFLT (CFLTResource.cs lines 115-126) ignores bytes after Unk02. The exact-length rule of the types
+        // legacy never handled (e.g. PlatformTrimResource) must not reach it.
+        var plain = new CfltResource(TestKey, ReadOnlyMemory<byte>.Empty).Data.ToArray();
+        byte[] data = [.. plain, 0xAA];
+
+        var act = () => new CfltResource(TestKey, data);
+
+        act.Should().NotThrow();
+    }
+
+    [Fact]
+    public void Serialize_TooManyColors_IsRefused()
+    {
+        // ColorList stores its count in one byte; legacy refuses more than 255 (Convert.ToByte in WriteListCount).
+        var cflt = new CfltResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        for (int i = 0; i <= ColorList.MaxCount; i++)
+            cflt.Colors.Add((uint)i);
+
+        FluentActions.Invoking(() => cflt.Data).Should().Throw<InvalidOperationException>().WithMessage("*at most 255*");
+    }
+
+    /// <summary>A simple catalog type that sets only a minimum version, which no game wrapper does today.</summary>
+    private sealed class MinOnlyCatalog(ResourceKey key, ReadOnlyMemory<byte> data) : SimpleCatalogResource(key, data)
+    {
+        protected override uint? MinSupportedVersion => 5;
+        protected override void ParseTypeSpecific(ReadOnlySpan<byte> data, ref int offset) { }
+        protected override void SerializeTypeSpecific(Span<byte> buffer, ref int offset) { }
+        protected override int GetTypeSpecificSerializedSize() => 0;
+    }
+
+    [Fact]
+    public void Parse_BelowMinimumWithNoMaximum_NamesTheMinimum()
+    {
+        var data = new MinOnlyCatalog(TestKey, ReadOnlyMemory<byte>.Empty) { Version = 5 }.Data.ToArray();
+        BinaryPrimitives.WriteUInt32LittleEndian(data, 4);
+
+        var act = () => new MinOnlyCatalog(TestKey, data);
+
+        var ex = act.Should().Throw<UnsupportedResourceVersionException>().Which;
+        ex.Message.Should().Contain("older than the lowest version").And.Contain("0x5");
+        ex.MaxSupportedVersion.Should().Be(uint.MaxValue, "the type has no upper bound");
+    }
+
+    [Fact]
+    public void Parse_EmptyData_CreatesDefaults()
+    {
+        // TypedResource treats empty data as a new resource, so the length guard below never sees zero bytes.
+        var act = () => new CfltResource(TestKey, ReadOnlyMemory<byte>.Empty);
+
+        act.Should().NotThrow();
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void Parse_ShorterThanVersion_IsResourceFormatException(int length)
+    {
+        var act = () => new CfltResource(TestKey, new byte[length].AsMemory());
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*too short for its version*");
+    }
+
+    /// <summary>
+    /// Every cut inside the common block must surface as malformed data. Single-byte reads in CatalogCommon throw
+    /// IndexOutOfRangeException rather than ArgumentOutOfRangeException: the product-style count and PackOptions
+    /// (common version 10+), and Unused2/Unused3 (common version below 10, CatalogCommon.cs lines 186-193).
+    /// </summary>
+    [Theory]
+    [InlineData(11u, (byte)0)]
+    [InlineData(9u, (byte)0)]
+    [InlineData(9u, (byte)1)] // Unused2 > 0, so Unused3 is read too
+    public void Parse_TruncatedInsideCommonBlock_IsResourceFormatException(uint commonVersion, byte unused2)
+    {
+        var cflt = new CfltResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        cflt.CommonBlock.CommonBlockVersion = commonVersion;
+        cflt.CommonBlock.Unused2 = unused2;
+        var full = cflt.Data.ToArray();
+        int commonEnd = 4 + cflt.CommonBlock.GetSerializedSize();
+
+        // The full resource parses, so every failure below comes from the cut.
+        new CfltResource(TestKey, full).CommonBlock.CommonBlockVersion.Should().Be(commonVersion);
+
+        for (int length = 5; length < commonEnd; length++)
+        {
+            var act = () => new CfltResource(TestKey, full.AsMemory(0, length));
+
+            act.Should().Throw<ResourceFormatException>($"data cut to {length} bytes ends inside the common block")
+                .WithMessage("*truncated inside its catalog common block*");
+        }
+    }
 }

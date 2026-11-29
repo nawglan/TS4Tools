@@ -246,6 +246,74 @@ public class GameFormatTypeRegistrationTests
         resource.Data.ToArray().Should().Equal(data);
     }
 
+    // ------------------------------------------------------------------
+    // Catalog-shaped types with no legacy handler (version + CatalogCommon + a short tail). Layouts were verified
+    // against game data and named after Sims4Studio; each class has its own layout tests. Nothing documents any
+    // other version of these types, so only the verified one is read or written.
+    // Pattern: CFTRResource.cs lines 115-145; common block: CatalogCommon.cs lines 342-389.
+    // ------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(0x99C07284u, 7u)] // platform trim (CFLT layout, own wrapper)
+    [InlineData(0xFE33068Eu, 7u)] // wall trim
+    [InlineData(0x13CF0ED2u, 7u)] // deco trim
+    [InlineData(0xFF56010Cu, 1u)] // object catalog set
+    [InlineData(0xCC09004Du, 2u)] // ladder
+    [InlineData(0x9151E6BCu, 1u)] // half wall
+    [InlineData(0xA0451CBDu, 4u)] // modular piece
+    [InlineData(0x1427C109u, 1u)] // terrain tool
+    [InlineData(0x5003333Cu, 1u)] // pond
+    [InlineData(0xAC03A936u, 1u)] // generic MTX
+    public void CatalogShapedGameType_AcceptsOnlyItsVerifiedVersion(uint type, uint version)
+    {
+        var factory = Registry.GetFactory(type);
+        factory.Should().NotBeNull();
+        var key = new ResourceKey(type, 0, 1);
+
+        // A new resource is created at the verified version and survives a round trip.
+        var data = factory!.CreateEmpty(key).Data.ToArray();
+        BinaryPrimitives.ReadUInt32LittleEndian(data).Should().Be(version);
+        factory.Create(key, data).Data.ToArray().Should().Equal(data);
+
+        foreach (var other in new[] { version - 1, version + 1 })
+        {
+            var patched = (byte[])data.Clone();
+            BinaryPrimitives.WriteUInt32LittleEndian(patched, other);
+
+            FluentActions.Invoking(() => factory.Create(key, patched))
+                .Should().Throw<UnsupportedResourceVersionException>($"version {other} of 0x{type:X8} is unverified");
+
+            // The write gate refuses the same versions, so nothing is written that the read gate would refuse.
+            var unwritable = (TS4Tools.Wrappers.CatalogResource.SimpleCatalogResource)factory.CreateEmpty(key);
+            unwritable.Version = other;
+            FluentActions.Invoking(() => unwritable.Data)
+                .Should().Throw<InvalidOperationException>($"version {other} of 0x{type:X8} has no known layout")
+                .WithMessage("*cannot be written*");
+        }
+    }
+
+    [Fact]
+    public void Cflt_KeepsWritingEveryVersion()
+    {
+        // Platform trim shares the CFLT layout but refuses unverified versions; plain CFLT writes any version, as
+        // legacy does.
+        var key = new ResourceKey(TS4Tools.Wrappers.CatalogResource.CfltResource.TypeId, 0, 1);
+        var cflt = new TS4Tools.Wrappers.CatalogResource.CfltResource(key, default) { Version = 6 };
+
+        BinaryPrimitives.ReadUInt32LittleEndian(cflt.Data.Span).Should().Be(6u);
+    }
+
+    [Fact]
+    public void Cflt_KeepsReadingEveryVersion()
+    {
+        // Legacy reads CFLT with one layout whatever the version (CFLTResource.cs lines 115-126); the version gate of
+        // platform trim, which has the same layout, must not reach the legacy type.
+        var key = new ResourceKey(TS4Tools.Wrappers.CatalogResource.CfltResource.TypeId, 0, 1);
+        var data = new TS4Tools.Wrappers.CatalogResource.CfltResource(key, default) { Version = 3 }.Data.ToArray();
+
+        new TS4Tools.Wrappers.CatalogResource.CfltResource(key, data).Version.Should().Be(3u);
+    }
+
     [Theory]
     [InlineData(0x6DFF1A66u)]
     [InlineData(0x62E94D38u)]

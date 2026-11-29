@@ -1,0 +1,80 @@
+using TS4Tools.Resources;
+
+namespace TS4Tools.Wrappers.CatalogResource;
+
+/// <summary>
+/// Base for catalog resources with a single value after the common block: <see cref="TerrainToolResource"/>
+/// (0x1427C109, Sims4Studio "TerrainToolResource") and <see cref="PondResource"/> (0x5003333C, Sims4Studio
+/// "PondResource"). Each game type has its own sealed class, so its name shows in scan output and the UI, and either
+/// can change its layout later without a key-based branch here.
+/// </summary>
+/// <remarks>
+/// <para>Source: legacy s4pi has no wrapper for either type, and neither id is listed in
+/// legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt. The class is modelled on the simple catalog
+/// pattern of legacy_references/Sims4Tools/s4pi Wrappers/CatalogResource/CFTRResource.cs lines 115-145 (uint32
+/// version, then the common block, then type-specific fields) and the common block of
+/// legacy_references/Sims4Tools/s4pi Wrappers/CatalogResource/CatalogCommon.cs lines 342-441.</para>
+/// <para>Type and field names follow Sims4Studio. The layout was verified against game data: every resource of both
+/// types is resource version 1 and ends exactly four bytes after the common block.</para>
+/// <code>
+/// uint32 version (1), CatalogCommon, uint32 unknown1
+/// </code>
+/// <para>Other resource versions have no verified layout and are refused, on read and on write. Data that does not
+/// end after the last field is refused as well, so that nothing is dropped when the resource is written back.</para>
+/// </remarks>
+public abstract class CatalogValueResource : SimpleCatalogResource
+{
+    /// <summary>The only resource version found in game data.</summary>
+    public const uint SupportedVersion = 0x01;
+
+    /// <summary>
+    /// Unknown value (Sims4Studio "U1"); a small number in game data.
+    /// </summary>
+    public uint Unknown1 { get; set; }
+
+    /// <inheritdoc/>
+    protected override uint? MaxSupportedVersion => SupportedVersion;
+
+    /// <inheritdoc/>
+    protected override uint? MinSupportedVersion => SupportedVersion;
+
+    /// <summary>
+    /// Creates a new catalog value resource by parsing data.
+    /// </summary>
+    /// <param name="key">The resource key.</param>
+    /// <param name="data">The resource data.</param>
+    protected CatalogValueResource(ResourceKey key, ReadOnlyMemory<byte> data)
+        : base(key, data)
+    {
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>No legacy parser exists; layout verified against game data (see the class remarks).</remarks>
+    protected override void ParseTypeSpecific(ReadOnlySpan<byte> data, ref int offset)
+    {
+        RequireBytes(data, offset, 4);
+
+        Unknown1 = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
+        offset += 4;
+
+        RequireEnd(data, offset);
+    }
+
+    /// <inheritdoc/>
+    protected override void SerializeTypeSpecific(Span<byte> buffer, ref int offset)
+    {
+        BinaryPrimitives.WriteUInt32LittleEndian(buffer[offset..], Unknown1);
+        offset += 4;
+    }
+
+    /// <inheritdoc/>
+    protected override int GetTypeSpecificSerializedSize() => 4;
+
+    /// <inheritdoc/>
+    protected override void InitializeTypeSpecificDefaults()
+    {
+        // The base default (SimpleCatalogResource.DefaultVersion) is above the only version this type has.
+        Version = SupportedVersion;
+        Unknown1 = 0;
+    }
+}
