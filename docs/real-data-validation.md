@@ -35,7 +35,7 @@ original (*stable* = of those, how many re-parse to identical output); *fail* = 
 - `mods:mod-5 (15 MB)`
 - `mods:mod-6 (14 MB)`
 
-Resources without a registered wrapper (not checked): 18410.
+Resources without a registered wrapper (not checked): 15166.
 
 ## Results per type
 
@@ -43,6 +43,7 @@ Resources without a registered wrapper (not checked): 18410.
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | `0x0069453E` | Text | Data | 1 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x00B2D882` | Image | Image | 5 | 1340 | 1340 | 0 | 0 | 0 | 156 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x0119B36D` | QueryableWorldMask | Animation/Misc | 3 | 45 | 45 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x015A1849` | Geom | Rcol | 7 | 11415 | 11415 | 0 | 0 | 0 | 67 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0166038C` | NameMap | Data | 2 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x01661233` | Rcol | Rcol | 5 | 7023 | 7023 | 0 | 0 | 0 | 310 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -61,17 +62,20 @@ Resources without a registered wrapper (not checked): 18410.
 | `0x03E9D964` | Text | Data | 1 | 80 | 80 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0418FE2A` | Cfen | Catalog | 4 | 341 | 341 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x067CAA11` | BlendGeometry | CAS | 1 | 537 | 537 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x07576A17` | CutoutPoly | Animation/Misc | 1 | 30 | 30 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x07936CE0` | Cblk | Catalog | 1 | 32 | 32 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0C772E27` | Text | Data | 1 | 217 | 217 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0D338A3A` | Thumbnail | Image | 1 | 25 | 25 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0E4D15FB` | Text | Data | 1 | 23 | 23 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x16CA6BC4` | Thum | Image | 5 | 240 | 240 | 0 | 0 | 0 | 4 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x1709627D` | WaterManifest | Animation/Misc | 3 | 11 | 11 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x1C1CF1F7` | Cral | Catalog | 4 | 147 | 147 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x1CC04273` | Rcol | Rcol | 2 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x1D6DF1CF` | Ccol | Catalog | 6 | 171 | 171 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x220557DA` | Stbl | Data | 2 | 111 | 111 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x2553F435` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x28B64675` | Text | Data | 1 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x2BC04EDF` | Lrle | Image | 5 | 1796 | 1796 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x2C70ADF8` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x2E47A104` | Text | Data | 1 | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x2F7D0004` | Image | Image | 1 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -81,9 +85,12 @@ Resources without a registered wrapper (not checked): 18410.
 | `0x3453CF95` | Rle | Image | 6 | 2422 | 2422 | 0 | 0 | 0 | 1187 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x3C1AF1F2` | Thumbnail | Image | 2 | 1030 | 1030 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x3C2A8647` | Thumbnail | Image | 2 | 16983 | 16983 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x3EAAA87C` | Ldnb | Animation/Misc | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x3F0C529A` | Cspn | Catalog | 1 | 33 | 33 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x47FDDFBC` | WaterMask | Animation/Misc | 3 | 45 | 45 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x48C28979` | C48c28979Catalog | Catalog | 1 | 14 | 14 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x48C75CE3` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x4E71B4E6` | QueryableWorldMaskManifest | Animation/Misc | 3 | 45 | 45 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x4F726BBE` | Rcol | Rcol | 1 | 35 | 35 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x4F739CEE` | Text | Data | 1 | 14 | 14 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x51077643` | Text | Data | 1 | 17 | 17 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -91,13 +98,16 @@ Resources without a registered wrapper (not checked): 18410.
 | `0x598F28E7` | Text | Data | 1 | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x5B02819E` | Text | Data | 1 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x6017E896` | Text | Data | 1 | 324 | 324 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x656322B7` | CameraManifest | Animation/Misc | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x6B20C4F3` | Clip | Animation/Misc | 6 | 11890 | 11890 | 0 | 0 | 0 | 403 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x6E0DDA9F` | Text | Data | 1 | 20 | 20 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x6F40796A` | WorldRoadPolys | Animation/Misc | 4 | 1245 | 1245 | 0 | 0 | 0 | 50 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x6FA49828` | Text | Data | 1 | 7 | 7 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x71BDB8A2` | StyleLook | CAS | 5 | 586 | 586 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x73996BEB` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x74050B1F` | Strm | Catalog | 7 | 263 | 263 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x76BCF80C` | Trim | Animation/Misc | 2 | 35 | 35 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x78C8BCE4` | WorldManifest | Animation/Misc | 4 | 24 | 24 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x7DF2169C` | Text | Data | 4 | 60 | 60 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x81CA1A10` | Mtbl | Animation/Misc | 8 | 2186 | 2186 | 0 | 0 | 0 | 2123 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x84C23219` | Cflt | Catalog | 1 | 53 | 53 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -167,7 +177,7 @@ wrapper cites the legacy code in each check):
 
 ## Totals
 
-- Types checked: 110
-- Resources sampled: 204336
+- Types checked: 120
+- Resources sampled: 207580
 - Refused (unsupported newer versions): 24
 - Failures: 0
