@@ -393,6 +393,9 @@ public sealed class LrleResource : TypedResource
     /// allocates about 60 MB; 2048 x 4096 random noise (about 11 million colours, the worst case for the palette count)
     /// about 1.0 s and 370 MB; 8192 x 8192 noise, the largest image accepted, about 8 s, with a process peak working set
     /// of about 2.4 GB (the 256 MB input and the written resource included).</para>
+    /// <para>Checked in the game: override packages that hold lipstick textures written by this method (one whose game
+    /// resource is V002, <c>2BC04EDF:00000000:FE57B212AD597AFE</c>, and 18 whose game resources are version 0) show
+    /// the changed pixels in Create a Sim.</para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <paramref name="width"/> or <paramref name="height"/> is not 1 to 65,535, or the image has more than
