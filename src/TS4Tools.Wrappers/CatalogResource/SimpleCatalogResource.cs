@@ -36,11 +36,19 @@ public abstract class SimpleCatalogResource : TypedResource
     #endregion
 
     /// <summary>
-    /// Highest version whose layout the legacy wrapper knows, or null when legacy reads every version with
-    /// one layout and real data confirms it. Derived types set this when newer game files append fields that
-    /// legacy (and therefore this port) would silently drop on write.
+    /// Highest version whose layout is known, or null when legacy reads every version with one layout and real
+    /// data confirms it. Derived types set this when newer game files append fields that legacy (and therefore
+    /// this port) would silently drop on write, and types legacy never handled set it to the newest version
+    /// verified against game data.
     /// </summary>
     protected virtual uint? MaxSupportedVersion => null;
+
+    /// <summary>
+    /// Lowest version whose layout is known, or null when every older version is read with the same layout (the
+    /// legacy behaviour). Types legacy never handled set this to the oldest version verified against game data,
+    /// because nothing documents what an older version looked like.
+    /// </summary>
+    protected virtual uint? MinSupportedVersion => null;
 
     /// <summary>
     /// Creates a new SimpleCatalogResource.
@@ -62,8 +70,24 @@ public abstract class SimpleCatalogResource : TypedResource
         if (MaxSupportedVersion is uint max && Version > max)
             throw new UnsupportedResourceVersionException(GetType().Name, Version, max);
 
+        // Checked before the common block is read, so an unknown version is reported as such instead of failing
+        // somewhere inside a layout it may not have.
+        if (MinSupportedVersion is uint min && Version < min)
+            throw new UnsupportedResourceVersionException(GetType().Name, Version, MaxSupportedVersion ?? min);
+
         // Common block
-        CommonBlock = CatalogCommon.Parse(data[offset..], out int commonBytes);
+        int commonBytes;
+        try
+        {
+            CommonBlock = CatalogCommon.Parse(data[offset..], out commonBytes);
+        }
+        catch (ArgumentOutOfRangeException ex)
+        {
+            // CatalogCommon reads without length checks, as legacy does; data that ends inside the block is a
+            // malformed resource, not a caller error.
+            throw new ResourceFormatException($"{GetType().Name} is truncated inside its catalog common block.", ex);
+        }
+
         offset += commonBytes;
 
         // Type-specific fields
@@ -76,7 +100,7 @@ public abstract class SimpleCatalogResource : TypedResource
         // Same gate as Parse: a version above the verified maximum would be written with the newest known layout
         // and then refused on the next load. (Types with unverified versions below their maximum refuse those in
         // SerializeTypeSpecific.)
-        if (MaxSupportedVersion is uint max && Version > max)
+        if ((MaxSupportedVersion is uint max && Version > max) || (MinSupportedVersion is uint min && Version < min))
             throw new InvalidOperationException($"{GetType().Name} version 0x{Version:X} has no known layout and cannot be written.");
 
         int size = CalculateSerializedSize();
