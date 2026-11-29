@@ -9,7 +9,7 @@ This document outlines the plan for rewriting s4pe/s4pi as TS4Tools using modern
 - **Avalonia UI 11.x** - Cross-platform XAML UI
 - **CommunityToolkit.Mvvm** - MVVM framework
 - **Microsoft.Extensions.DependencyInjection** - DI container
-- **xUnit + FluentAssertions** - Testing
+- **xUnit + AwesomeAssertions** - Testing
 - **BenchmarkDotNet** - Performance testing
 
 ## Project Structure

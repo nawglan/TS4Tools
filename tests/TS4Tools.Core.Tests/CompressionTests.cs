@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using TS4Tools.Compression;
 using Xunit;
 

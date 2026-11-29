@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using TS4Tools.Extensions;
 using TS4Tools.FileTable;
 using TS4Tools.Package;

@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using TS4Tools.Compatibility;
 using TS4Tools.Package;
 using TS4Tools.Resources;

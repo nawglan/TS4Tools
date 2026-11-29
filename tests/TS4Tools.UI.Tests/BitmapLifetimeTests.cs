@@ -1,7 +1,7 @@
 using Avalonia;
 using Avalonia.Headless;
 using Avalonia.Media.Imaging;
-using FluentAssertions;
+using AwesomeAssertions;
 using SkiaSharp;
 using TS4Tools.Package;
 using TS4Tools.UI.Services;

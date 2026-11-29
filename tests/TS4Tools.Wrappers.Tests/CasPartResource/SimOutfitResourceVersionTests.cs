@@ -3,7 +3,7 @@
 // SimInfoResource field names plus byte analysis, verified against every resource of each version in the
 // installed game (see SimOutfitResource). No game data is embedded; all bytes are synthetic.
 
-using FluentAssertions;
+using AwesomeAssertions;
 using TS4Tools.Resources;
 using TS4Tools.Wrappers.CasPartResource;
 using Xunit;

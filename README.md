@@ -22,7 +22,7 @@ The original s4pe (Sims 4 Package Editor), based on the s4pi (Sims 4 Package Int
 - **C# 13+** - Modern language features
 - **Avalonia UI** - Cross-platform XAML UI framework
 - **CommunityToolkit.Mvvm** - MVVM framework
-- **xUnit + FluentAssertions** - Testing
+- **xUnit + AwesomeAssertions** - Testing
 
 ## Current Status
 

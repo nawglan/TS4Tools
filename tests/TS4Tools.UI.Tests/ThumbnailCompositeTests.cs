@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using SkiaSharp;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.ViewModels.Editors;

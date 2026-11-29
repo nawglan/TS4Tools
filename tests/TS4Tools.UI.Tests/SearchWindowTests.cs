@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using TS4Tools.Package;
 using TS4Tools.UI.ViewModels;
 using TS4Tools.UI.Views.Dialogs;

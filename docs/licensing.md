@@ -9,8 +9,8 @@ Audited on 2026-11-29 for issue #111. This is a technical licence review, not le
 ## Result
 
 - Everything **shipped in a release** is under a GPLv3-compatible licence (MIT, BSD-3-Clause, SIL OFL 1.1).
-- Two **test-only** packages are not compatible and must be replaced:
-  FluentAssertions 8 (#112) and Xunit.SkippableFact with its dependency Validation (#113).
+- One **test-only** package and its dependency are not compatible and must be replaced:
+  Xunit.SkippableFact and Validation (#113). FluentAssertions 8 was replaced by AwesomeAssertions in #112.
 - The licences are compatible, but the **notices they require are missing** from the repository and the release archives (#114).
 
 Verdicts: **OK** (compatible), **OK, notice** (compatible; its licence text must accompany binaries, tracked in #114),
@@ -50,7 +50,7 @@ published by their projects as permissively licensed; the generated notices file
 
 | Component | Licence | Read from | Verdict |
 |---|---|---|---|
-| FluentAssertions 8.11.0 | Xceed Community License (non-commercial use only; not a free-software licence) | `LICENSE` in the package | **Replace** with AwesomeAssertions (Apache-2.0). Plan in #112. |
+| AwesomeAssertions 9.6.0 (replaced FluentAssertions 8, which is under the non-commercial Xceed licence; #112) | Apache-2.0 | `.nuspec` | OK |
 | Xunit.SkippableFact 1.5.85 | MS-PL | `.nuspec` | **Replace**. The FSF lists MS-PL as incompatible with the GPL. #113 |
 | Validation 2.6.68 (dependency of Xunit.SkippableFact) | MS-PL | `.nuspec` | **Replace**; goes away with #113 |
 | xunit 2.9.3, xunit.core, xunit.assert, xunit.analyzers, xunit.extensibility.*, xunit.runner.visualstudio 4.0.1 | Apache-2.0 | `.nuspec` | OK (Apache-2.0 is compatible with GPLv3) |
@@ -63,9 +63,8 @@ published by their projects as permissively licensed; the generated notices file
 | BenchmarkDotNet 0.15.8 | MIT (upstream) | Has a version entry in `Directory.Packages.props` but no project references it | OK; unused entry |
 | GitHub Actions: `actions/checkout`, `actions/setup-dotnet`, `actions/upload-artifact`, `actions/download-artifact`, `dependabot/fetch-metadata`, `softprops/action-gh-release` | MIT (upstream repositories; not re-read in this audit) | `.github/workflows/` | OK. They run in CI and are not combined with or distributed in the project. |
 
-The two packages marked Replace are used only by test projects, so no released binary or published NuGet package
-contains them. They are still a problem: a GPLv3 licensee who uses the code commercially may not use FluentAssertions 8
-to run the tests, and the test assemblies link MS-PL code that cannot be relicensed under the GPL.
+The packages marked Replace are used only by test projects, so no released binary or published NuGet package
+contains them. They are still a problem: the test assemblies link MS-PL code that cannot be relicensed under the GPL.
 
 ## 3. Code this project derives from
 

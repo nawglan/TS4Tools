@@ -5,7 +5,7 @@
 // Source: legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/SkinToneResource.cs lines 85-92
 // Source: legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/SimOutfitResource.cs lines 66-123
 
-using FluentAssertions;
+using AwesomeAssertions;
 using TS4Tools.Wrappers.CasPartResource;
 using Xunit;
 

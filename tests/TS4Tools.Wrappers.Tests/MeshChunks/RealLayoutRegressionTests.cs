@@ -1,7 +1,7 @@
 // Source: legacy_references/Sims4Tools/s4pi Wrappers/MeshChunks/GEOM.cs, MLOD.cs, s4piRCOLChunks/MATD.cs, RSLT.cs,
 // GenericRCOLResource/GenericRCOLResource.cs (layouts reproduced from real game/mod files; no game data included)
 
-using FluentAssertions;
+using AwesomeAssertions;
 using TS4Tools.Wrappers.MeshChunks;
 using Xunit;
 
