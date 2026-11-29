@@ -19,7 +19,6 @@ public sealed class GeomListResource : TypedResource
     /// <summary>Resource type identifier.</summary>
     public const uint TypeId = 0xAC16FBEC;
 
-    private const int MinHeaderSize = 20; // 5 x uint32 for counts
     private const int TgiBlockSize = 16; // Type (4) + Group (4) + Instance (8) in ITG order
 
     private byte[] _rawData = [];
@@ -28,25 +27,18 @@ public sealed class GeomListResource : TypedResource
     private readonly UnparsedDataGuard _unparsed = new();
 
     private void ThrowIfUnparsed() => _unparsed.ThrowIfEditing(IsValid, _rawData.Length, GetType().Name);
-    private readonly List<ResourceKey> _publicKeys = [];
-    private readonly List<ResourceKey> _externalKeys = [];
-    private readonly List<ResourceKey> _delayLoadKeys = [];
     private readonly List<GeomReferenceBlock> _referenceBlocks = [];
 
     /// <summary>
-    /// Context version.
+    /// The ContexData header: version, key lists and the single object entry (position, length) as read.
     /// </summary>
-    public uint ContextVersion { get; set { ThrowIfUnparsed(); field = value; } }
-
-    /// <summary>
-    /// Object position in bytes.
-    /// </summary>
-    public uint ObjectPosition { get; set { ThrowIfUnparsed(); field = value; } }
-
-    /// <summary>
-    /// Object length in bytes.
-    /// </summary>
-    public uint ObjectLength { get; set { ThrowIfUnparsed(); field = value; } }
+    /// <remarks>
+    /// Source: GEOMListResource.cs lines 63-84. On write the object entry is recomputed from the content
+    /// (GEOMListResource.cs lines 112-117), so <see cref="ContextData.ObjectData"/> is not written back, and the
+    /// header's object count is <see cref="ObjectCount"/>. Edits made here to a resource that did not parse
+    /// (<see cref="IsValid"/> false) are refused when the data is written.
+    /// </remarks>
+    public ContextData ContextData { get; private set; } = new();
 
     /// <summary>
     /// Object version.
@@ -58,21 +50,6 @@ public sealed class GeomListResource : TypedResource
     /// GEOMListResource.cs lines 67 and 98; it is not the reference block count).
     /// </summary>
     public uint ObjectCount { get; set { ThrowIfUnparsed(); field = value; } }
-
-    /// <summary>
-    /// Public TGI keys.
-    /// </summary>
-    public IReadOnlyList<ResourceKey> PublicKeys => _publicKeys;
-
-    /// <summary>
-    /// External TGI keys.
-    /// </summary>
-    public IReadOnlyList<ResourceKey> ExternalKeys => _externalKeys;
-
-    /// <summary>
-    /// Delay-load TGI keys.
-    /// </summary>
-    public IReadOnlyList<ResourceKey> DelayLoadKeys => _delayLoadKeys;
 
     /// <summary>
     /// Reference blocks linking regions to geometry.
@@ -98,81 +75,25 @@ public sealed class GeomListResource : TypedResource
         try
         {
             _rawData = data.ToArray();
-            _publicKeys.Clear();
-            _externalKeys.Clear();
-            _delayLoadKeys.Clear();
+            ContextData = new ContextData();
             _referenceBlocks.Clear();
             IsValid = false;
-
-            if (data.Length < MinHeaderSize)
-                return;
 
             try
             {
                 int offset = 0;
 
-                // Read header counts
-                // Source: GEOMListResource.cs lines 63-67
-                ContextVersion = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
-                offset += 4;
-
-                uint publicKeyCount = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
-                offset += 4;
-
-                uint externalKeyCount = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
-                offset += 4;
-
-                uint delayLoadKeyCount = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
-                offset += 4;
-
-                // Object count (stored but not directly used - it's for the reference block list)
-                uint objectCount = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
+                // Read the header, the three key lists and the object position/length (shared reader:
+                // Utilities/ContextData.cs). Exactly one object entry follows the keys whatever the object count
+                // says; the count is kept verbatim.
+                // Source: GEOMListResource.cs lines 63-84
+                ContextData = ContextData.Read(data, ref offset, "GEOM list", out uint objectCount, objectEntries: 1);
                 ObjectCount = objectCount;
-                offset += 4;
 
-                // Validate counts
-                // Security: prevent unreasonable array sizes
-                if (publicKeyCount > 10000 || externalKeyCount > 10000 || delayLoadKeyCount > 10000 || objectCount > 10000)
+                // Read object version
+                // Source: GEOMListResource.cs line 85
+                if (offset + 4 > data.Length)
                     return;
-
-                int expectedKeySize = (int)(publicKeyCount + externalKeyCount + delayLoadKeyCount) * TgiBlockSize;
-                if (offset + expectedKeySize > data.Length)
-                    return;
-
-                // Read public keys (ITG order)
-                // Source: GEOMListResource.cs lines 68-72
-                for (int i = 0; i < publicKeyCount; i++)
-                {
-                    var key = ReadTgiBlock(data, ref offset);
-                    _publicKeys.Add(key);
-                }
-
-                // Read external keys
-                // Source: GEOMListResource.cs lines 73-77
-                for (int i = 0; i < externalKeyCount; i++)
-                {
-                    var key = ReadTgiBlock(data, ref offset);
-                    _externalKeys.Add(key);
-                }
-
-                // Read delay-load keys
-                // Source: GEOMListResource.cs lines 78-82
-                for (int i = 0; i < delayLoadKeyCount; i++)
-                {
-                    var key = ReadTgiBlock(data, ref offset);
-                    _delayLoadKeys.Add(key);
-                }
-
-                // Read object position, length, version
-                // Source: GEOMListResource.cs lines 83-86
-                if (offset + 12 > data.Length)
-                    return;
-
-                ObjectPosition = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
-                offset += 4;
-
-                ObjectLength = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
-                offset += 4;
 
                 ObjectVersion = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
                 offset += 4;
@@ -295,34 +216,12 @@ public sealed class GeomListResource : TypedResource
         using var ms = new MemoryStream();
         using var writer = new BinaryWriter(ms);
 
-        // Write header
-        // Source: GEOMListResource.cs lines 94-98
-        writer.Write(ContextVersion);
-        writer.Write((uint)_publicKeys.Count);
-        writer.Write((uint)_externalKeys.Count);
-        writer.Write((uint)_delayLoadKeys.Count);
-        writer.Write(ObjectCount); // Source: GEOMListResource.cs line 98 (parsed value, not block count)
-
-        // Write public keys
-        // Source: GEOMListResource.cs lines 100-103
-        foreach (var key in _publicKeys)
-        {
-            WriteTgiBlock(writer, key);
-        }
-
-        // Write external keys
-        // Source: GEOMListResource.cs lines 104-107
-        foreach (var key in _externalKeys)
-        {
-            WriteTgiBlock(writer, key);
-        }
-
-        // Write delay-load keys
-        // Source: GEOMListResource.cs lines 108-111
-        foreach (var key in _delayLoadKeys)
-        {
-            WriteTgiBlock(writer, key);
-        }
+        // Write header and the three key lists (shared writer: Utilities/ContextData.cs)
+        // Source: GEOMListResource.cs lines 94-111; line 98 writes the parsed object count, not the block count
+        var header = new byte[ContextData.HeaderAndKeysSize];
+        int headerOffset = 0;
+        ContextData.WriteHeaderAndKeys(header, ref headerOffset, ObjectCount);
+        writer.Write(header);
 
         // Calculate and write object position, length
         // Source: GEOMListResource.cs lines 112-117
@@ -389,33 +288,6 @@ public sealed class GeomListResource : TypedResource
     }
 
     /// <summary>
-    /// Adds a public key.
-    /// </summary>
-    public void AddPublicKey(ResourceKey key)
-    {
-        ThrowIfUnparsed();
-        _publicKeys.Add(key);
-    }
-
-    /// <summary>
-    /// Adds an external key.
-    /// </summary>
-    public void AddExternalKey(ResourceKey key)
-    {
-        ThrowIfUnparsed();
-        _externalKeys.Add(key);
-    }
-
-    /// <summary>
-    /// Adds a delay-load key.
-    /// </summary>
-    public void AddDelayLoadKey(ResourceKey key)
-    {
-        ThrowIfUnparsed();
-        _delayLoadKeys.Add(key);
-    }
-
-    /// <summary>
     /// Adds a reference block.
     /// </summary>
     public void AddReferenceBlock(GeomReferenceBlock block)
@@ -430,9 +302,9 @@ public sealed class GeomListResource : TypedResource
     public void Clear()
     {
         ThrowIfUnparsed();
-        _publicKeys.Clear();
-        _externalKeys.Clear();
-        _delayLoadKeys.Clear();
+        ContextData.PublicKeys.Clear();
+        ContextData.ExternalKeys.Clear();
+        ContextData.DelayLoadKeys.Clear();
         _referenceBlocks.Clear();
     }
 
@@ -440,14 +312,9 @@ public sealed class GeomListResource : TypedResource
     protected override void InitializeDefaults()
     {
         _rawData = [];
-        ContextVersion = 0;
-        ObjectPosition = 0;
-        ObjectLength = 0;
+        ContextData = new ContextData();
         ObjectVersion = 0;
         ObjectCount = 0;
-        _publicKeys.Clear();
-        _externalKeys.Clear();
-        _delayLoadKeys.Clear();
         _referenceBlocks.Clear();
         IsValid = false;
     }

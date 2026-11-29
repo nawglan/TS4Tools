@@ -14,7 +14,7 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// (legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/BoneResource.cs lines 324-333).
 /// The outer header is the same "ContexData" block legacy reads in front of SMOD resources
 /// (legacy_references/Sims4Tools/s4pi Wrappers/MiscellaneousResource/SimModifierResource.cs lines 89-143),
-/// ported here with the same field order.</para>
+/// read and written by the shared <see cref="ContextData"/> type.</para>
 /// <para>The BGEO body layout follows the community-documented blend geometry format and was verified by walking
 /// every BGEO resource in the installed game (2,388 resources in Data/Client/ClientDeltaBuild0,
 /// Data/Client/ClientFullBuild0, EP04/ClientFullBuild0 and GP12/ClientFullBuild0): all have ContexData version 3
@@ -46,25 +46,20 @@ public sealed class BlendGeometryResource : TypedResource
     /// <summary>The body magic <c>BGEO</c>, read as a little-endian uint32.</summary>
     public const uint Magic = 0x4F454742;
 
-    private const int ContextHeaderSize = 20; // version + 4 counts
-    private const int KeySize = 16;           // ITG: instance (8) + type (4) + group (4)
-    private const int ObjectEntrySize = 8;    // position (4) + length (4)
     private const int BodyHeaderSize = 20;    // magic + version + lodCount + totalVertexCount + totalVectorCount
     private const int LodSize = 12;
     private const int BlendMapEntrySize = 2;
     private const int VectorSize = 6;
 
-    /// <summary>ContexData version (3 in all game data).</summary>
-    public uint ContextVersion { get; set; } = SupportedContextVersion;
-
-    /// <summary>ContexData public keys (game data: exactly one, the resource's own key).</summary>
-    public List<ResourceKey> PublicKeys { get; } = [];
-
-    /// <summary>ContexData external keys (empty in all game data).</summary>
-    public List<ResourceKey> ExternalKeys { get; } = [];
-
-    /// <summary>ContexData delay-load keys (empty in all game data).</summary>
-    public List<ResourceKey> DelayLoadKeys { get; } = [];
+    /// <summary>
+    /// The ContexData header. Game data: version 3, exactly one public key (the resource's own key), no external or
+    /// delay-load keys, and one object entry covering the BGEO body.
+    /// </summary>
+    /// <remarks>
+    /// On write the single object entry (position, length) is recomputed from the content, so
+    /// <see cref="ContextData.ObjectData"/> holds what was read and is not written back.
+    /// </remarks>
+    public ContextData ContextData { get; private set; } = new() { Version = SupportedContextVersion };
 
     /// <summary>BGEO body version (0x600 in all game data).</summary>
     public uint Version { get; set; } = SupportedVersion;
@@ -113,60 +108,34 @@ public sealed class BlendGeometryResource : TypedResource
     protected override void InitializeDefaults()
     {
         // Every game resource names itself as its single public key.
-        PublicKeys.Add(Key);
+        ContextData.PublicKeys.Add(Key);
     }
 
     /// <inheritdoc/>
     protected override void Parse(ReadOnlySpan<byte> data)
     {
         // Source: SimModifierResource.cs lines 106-124 (ContexData.Parse): version, four counts, ITG key lists, object list.
-        if (data.Length < ContextHeaderSize)
+        // The version is checked before the rest is read: another version may not share this layout.
+        if (data.Length < ContextData.HeaderSize)
             throw new ResourceFormatException($"BGEO data too short for the ContexData header: {data.Length} bytes");
 
-        ContextVersion = BinaryPrimitives.ReadUInt32LittleEndian(data);
-        if (ContextVersion != SupportedContextVersion)
-            throw new UnsupportedResourceVersionException("BGEO ContexData", ContextVersion, SupportedContextVersion,
-                $"BGEO ContexData version 0x{ContextVersion:X} has no verified layout (only 0x{SupportedContextVersion:X} is supported)");
+        uint contextVersion = BinaryPrimitives.ReadUInt32LittleEndian(data);
+        if (contextVersion != SupportedContextVersion)
+            throw new UnsupportedResourceVersionException("BGEO ContexData", contextVersion, SupportedContextVersion,
+                $"BGEO ContexData version 0x{contextVersion:X} has no verified layout (only 0x{SupportedContextVersion:X} is supported)");
 
-        uint publicCount = BinaryPrimitives.ReadUInt32LittleEndian(data[4..]);
-        uint externalCount = BinaryPrimitives.ReadUInt32LittleEndian(data[8..]);
-        uint delayLoadCount = BinaryPrimitives.ReadUInt32LittleEndian(data[12..]);
-        uint objectCount = BinaryPrimitives.ReadUInt32LittleEndian(data[16..]);
-        int offset = ContextHeaderSize;
-
-        long keyCount = (long)publicCount + externalCount + delayLoadCount;
-        CountGuard.Check(keyCount, data.Length - offset, KeySize, "BGEO ContexData key");
-        ReadKeys(data, ref offset, publicCount, PublicKeys);
-        ReadKeys(data, ref offset, externalCount, ExternalKeys);
-        ReadKeys(data, ref offset, delayLoadCount, DelayLoadKeys);
+        int offset = 0;
+        ContextData = ContextData.Read(data, ref offset, "BGEO", out uint objectCount);
 
         // Game data always has exactly one object: the BGEO body, right after the header, up to the end.
         if (objectCount != 1)
             throw new ResourceFormatException($"BGEO ContexData object count {objectCount} is not supported (expected 1)");
-        if (data.Length - offset < ObjectEntrySize)
-            throw new ResourceFormatException("BGEO data too short for the ContexData object entry");
-        uint position = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
-        uint length = BinaryPrimitives.ReadUInt32LittleEndian(data[(offset + 4)..]);
-        offset += ObjectEntrySize;
+        var (position, length) = ContextData.ObjectData[0];
         if (position != offset || (long)position + length != data.Length)
             throw new ResourceFormatException(
                 $"BGEO body at 0x{position:X} (+{length}) does not follow the {offset}-byte header to the end of the {data.Length}-byte resource");
 
         ParseBody(data[offset..]);
-    }
-
-    private static void ReadKeys(ReadOnlySpan<byte> data, ref int offset, uint count, List<ResourceKey> keys)
-    {
-        // Source: SimModifierResource.cs lines 114-122 (TGIBlock "ITG" order).
-        keys.Clear();
-        for (uint i = 0; i < count; i++)
-        {
-            ulong instance = BinaryPrimitives.ReadUInt64LittleEndian(data[offset..]);
-            uint type = BinaryPrimitives.ReadUInt32LittleEndian(data[(offset + 8)..]);
-            uint group = BinaryPrimitives.ReadUInt32LittleEndian(data[(offset + 12)..]);
-            keys.Add(new ResourceKey(type, group, instance));
-            offset += KeySize;
-        }
     }
 
     private void ParseBody(ReadOnlySpan<byte> body)
@@ -250,32 +219,18 @@ public sealed class BlendGeometryResource : TypedResource
                 $"BGEO LOD counts ({vertexSum} vertices, {vectorSum} vectors) must add up to the blend map " +
                 $"({BlendMap.Count}) and vector ({Vectors.Count}) counts");
 
-        int keyCount = PublicKeys.Count + ExternalKeys.Count + DelayLoadKeys.Count;
-        int headerSize = ContextHeaderSize + keyCount * KeySize + ObjectEntrySize;
+        int headerSize = ContextData.HeaderAndKeysSize + ContextData.ObjectEntrySize;
         int bodySize = BodyHeaderSize + Lods.Count * LodSize + BlendMap.Count * BlendMapEntrySize + Vectors.Count * VectorSize;
         var buffer = new byte[headerSize + bodySize];
         var span = buffer.AsSpan();
 
-        // Source: SimModifierResource.cs lines 127-143 (ContexData.UnParse).
-        BinaryPrimitives.WriteUInt32LittleEndian(span, ContextVersion);
-        BinaryPrimitives.WriteInt32LittleEndian(span[4..], PublicKeys.Count);
-        BinaryPrimitives.WriteInt32LittleEndian(span[8..], ExternalKeys.Count);
-        BinaryPrimitives.WriteInt32LittleEndian(span[12..], DelayLoadKeys.Count);
-        BinaryPrimitives.WriteInt32LittleEndian(span[16..], 1);
-        int offset = ContextHeaderSize;
-        foreach (var keys in (ReadOnlySpan<List<ResourceKey>>)[PublicKeys, ExternalKeys, DelayLoadKeys])
-        {
-            foreach (var key in keys)
-            {
-                BinaryPrimitives.WriteUInt64LittleEndian(span[offset..], key.Instance);
-                BinaryPrimitives.WriteUInt32LittleEndian(span[(offset + 8)..], key.ResourceType);
-                BinaryPrimitives.WriteUInt32LittleEndian(span[(offset + 12)..], key.ResourceGroup);
-                offset += KeySize;
-            }
-        }
+        // Source: SimModifierResource.cs lines 127-143 (ContexData.UnParse). One object entry: the body, which
+        // starts right after the header and runs to the end.
+        int offset = 0;
+        ContextData.WriteHeaderAndKeys(span, ref offset, objectCount: 1);
         BinaryPrimitives.WriteInt32LittleEndian(span[offset..], headerSize);
         BinaryPrimitives.WriteInt32LittleEndian(span[(offset + 4)..], bodySize);
-        offset += ObjectEntrySize;
+        offset += ContextData.ObjectEntrySize;
 
         BinaryPrimitives.WriteUInt32LittleEndian(span[offset..], Magic);
         BinaryPrimitives.WriteUInt32LittleEndian(span[(offset + 4)..], Version);

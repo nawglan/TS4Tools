@@ -61,11 +61,11 @@ public class GeomListResourceTests
 
         // Assert
         resource.IsValid.Should().BeTrue();
-        resource.ContextVersion.Should().Be(1);
+        resource.ContextData.Version.Should().Be(1);
         resource.ObjectVersion.Should().Be(1);
-        resource.PublicKeys.Should().BeEmpty();
-        resource.ExternalKeys.Should().BeEmpty();
-        resource.DelayLoadKeys.Should().BeEmpty();
+        resource.ContextData.PublicKeys.Should().BeEmpty();
+        resource.ContextData.ExternalKeys.Should().BeEmpty();
+        resource.ContextData.DelayLoadKeys.Should().BeEmpty();
         resource.ReferenceBlocks.Should().BeEmpty();
     }
 
@@ -113,16 +113,19 @@ public class GeomListResourceTests
 
         // Assert
         resource.IsValid.Should().BeTrue();
-        resource.PublicKeys.Should().HaveCount(1);
-        resource.PublicKeys[0].Instance.Should().Be(0x1111111111111111UL);
-        resource.PublicKeys[0].ResourceType.Should().Be(0x22222222u);
-        resource.PublicKeys[0].ResourceGroup.Should().Be(0x33333333u);
+        resource.ContextData.PublicKeys.Should().HaveCount(1);
+        resource.ContextData.PublicKeys[0].Instance.Should().Be(0x1111111111111111UL);
+        resource.ContextData.PublicKeys[0].ResourceType.Should().Be(0x22222222u);
+        resource.ContextData.PublicKeys[0].ResourceGroup.Should().Be(0x33333333u);
 
-        resource.ExternalKeys.Should().HaveCount(1);
-        resource.ExternalKeys[0].Instance.Should().Be(0x4444444444444444UL);
+        resource.ContextData.ExternalKeys.Should().HaveCount(1);
+        resource.ContextData.ExternalKeys[0].Instance.Should().Be(0x4444444444444444UL);
 
-        resource.DelayLoadKeys.Should().HaveCount(1);
-        resource.DelayLoadKeys[0].Instance.Should().Be(0x7777777777777777UL);
+        resource.ContextData.DelayLoadKeys.Should().HaveCount(1);
+        resource.ContextData.DelayLoadKeys[0].Instance.Should().Be(0x7777777777777777UL);
+
+        // The single object entry (position, length) that follows the keys
+        resource.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(0, 4));
     }
 
     [Fact]
@@ -246,7 +249,7 @@ public class GeomListResourceTests
 
         // Assert
         reparsed.IsValid.Should().BeTrue();
-        reparsed.ContextVersion.Should().Be(resource.ContextVersion);
+        reparsed.ContextData.Version.Should().Be(resource.ContextData.Version);
         reparsed.ObjectVersion.Should().Be(resource.ObjectVersion);
     }
 
@@ -257,11 +260,11 @@ public class GeomListResourceTests
         var resource = new GeomListResource(TestKey, ReadOnlyMemory<byte>.Empty);
 
         // Set properties and add data
-        resource.ContextVersion = 3;
+        resource.ContextData.Version = 3;
         resource.ObjectVersion = 2;
 
-        resource.AddPublicKey(new ResourceKey(0x11111111, 0x22222222, 0x3333333333333333));
-        resource.AddExternalKey(new ResourceKey(0x44444444, 0x55555555, 0x6666666666666666));
+        resource.ContextData.PublicKeys.Add(new ResourceKey(0x11111111, 0x22222222, 0x3333333333333333));
+        resource.ContextData.ExternalKeys.Add(new ResourceKey(0x44444444, 0x55555555, 0x6666666666666666));
 
         resource.AddReferenceBlock(new GeomReferenceBlock
         {
@@ -277,14 +280,14 @@ public class GeomListResourceTests
 
         // Assert
         reparsed.IsValid.Should().BeTrue();
-        reparsed.ContextVersion.Should().Be(3);
+        reparsed.ContextData.Version.Should().Be(3);
         reparsed.ObjectVersion.Should().Be(2);
 
-        reparsed.PublicKeys.Should().HaveCount(1);
-        reparsed.PublicKeys[0].ResourceType.Should().Be(0x11111111);
+        reparsed.ContextData.PublicKeys.Should().HaveCount(1);
+        reparsed.ContextData.PublicKeys[0].ResourceType.Should().Be(0x11111111);
 
-        reparsed.ExternalKeys.Should().HaveCount(1);
-        reparsed.ExternalKeys[0].ResourceType.Should().Be(0x44444444);
+        reparsed.ContextData.ExternalKeys.Should().HaveCount(1);
+        reparsed.ContextData.ExternalKeys[0].ResourceType.Should().Be(0x44444444);
 
         reparsed.ReferenceBlocks.Should().HaveCount(1);
         reparsed.ReferenceBlocks[0].Region.Should().Be(CASPartRegion.Neck);
@@ -320,18 +323,18 @@ public class GeomListResourceTests
     {
         // Arrange
         var resource = new GeomListResource(TestKey, ReadOnlyMemory<byte>.Empty);
-        resource.AddPublicKey(new ResourceKey(1, 2, 3));
-        resource.AddExternalKey(new ResourceKey(4, 5, 6));
-        resource.AddDelayLoadKey(new ResourceKey(7, 8, 9));
+        resource.ContextData.PublicKeys.Add(new ResourceKey(1, 2, 3));
+        resource.ContextData.ExternalKeys.Add(new ResourceKey(4, 5, 6));
+        resource.ContextData.DelayLoadKeys.Add(new ResourceKey(7, 8, 9));
         resource.AddReferenceBlock(new GeomReferenceBlock { Region = CASPartRegion.Base });
 
         // Act
         resource.Clear();
 
         // Assert
-        resource.PublicKeys.Should().BeEmpty();
-        resource.ExternalKeys.Should().BeEmpty();
-        resource.DelayLoadKeys.Should().BeEmpty();
+        resource.ContextData.PublicKeys.Should().BeEmpty();
+        resource.ContextData.ExternalKeys.Should().BeEmpty();
+        resource.ContextData.DelayLoadKeys.Should().BeEmpty();
         resource.ReferenceBlocks.Should().BeEmpty();
     }
 
@@ -363,15 +366,35 @@ public class GeomListResourceTests
         var resource = new GeomListResource(TestKey, UnreasonableCountData());
         resource.IsValid.Should().BeFalse();
 
-        ((Action)(() => resource.AddPublicKey(new ResourceKey(1, 2, 3)))).Should().Throw<InvalidOperationException>()
+        ((Action)(() => resource.AddReferenceBlock(new GeomReferenceBlock()))).Should().Throw<InvalidOperationException>()
             .WithMessage("*could not be parsed*");
-        ((Action)(() => resource.AddExternalKey(new ResourceKey(1, 2, 3)))).Should().Throw<InvalidOperationException>();
-        ((Action)(() => resource.AddDelayLoadKey(new ResourceKey(1, 2, 3)))).Should().Throw<InvalidOperationException>();
-        ((Action)(() => resource.AddReferenceBlock(new GeomReferenceBlock()))).Should().Throw<InvalidOperationException>();
         ((Action)(() => resource.Clear())).Should().Throw<InvalidOperationException>();
-        ((Action)(() => resource.ContextVersion = 2)).Should().Throw<InvalidOperationException>();
         ((Action)(() => resource.ObjectVersion = 2)).Should().Throw<InvalidOperationException>();
         resource.Data.ToArray().Should().Equal(UnreasonableCountData(), "the unparsed bytes are kept unchanged");
+    }
+
+    // ContextData is a nested object, so an edit to it cannot be refused at the call; it is refused when the data is
+    // written instead (UnparsedDataGuard snapshot).
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void UnparsedResource_RejectsContextDataEditsOnWrite(int edit)
+    {
+        var resource = new GeomListResource(TestKey, UnreasonableCountData());
+        resource.IsValid.Should().BeFalse();
+
+        switch (edit)
+        {
+            case 0: resource.ContextData.PublicKeys.Add(new ResourceKey(1, 2, 3)); break;
+            case 1: resource.ContextData.ExternalKeys.Add(new ResourceKey(1, 2, 3)); break;
+            case 2: resource.ContextData.DelayLoadKeys.Add(new ResourceKey(1, 2, 3)); break;
+            default: resource.ContextData.Version = 2; break;
+        }
+
+        ((Action)(() => _ = resource.Data)).Should().Throw<InvalidOperationException>()
+            .WithMessage("*could not be parsed*");
     }
 
     [Fact]
@@ -390,12 +413,12 @@ public class GeomListResourceTests
         writer.Write(0); // blockCount
         var resource = new GeomListResource(TestKey, ms.ToArray());
 
-        resource.ContextVersion = 2;
-        resource.AddPublicKey(new ResourceKey(1, 2, 3));
+        resource.ContextData.Version = 2;
+        resource.ContextData.PublicKeys.Add(new ResourceKey(1, 2, 3));
 
         var reparsed = new GeomListResource(TestKey, resource.Data);
         reparsed.IsValid.Should().BeTrue();
-        reparsed.ContextVersion.Should().Be(2);
-        reparsed.PublicKeys.Should().ContainSingle().Which.Should().Be(new ResourceKey(1, 2, 3));
+        reparsed.ContextData.Version.Should().Be(2);
+        reparsed.ContextData.PublicKeys.Should().ContainSingle().Which.Should().Be(new ResourceKey(1, 2, 3));
     }
 }

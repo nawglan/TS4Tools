@@ -37,7 +37,7 @@ public class SimModifierResourceTests
         ResourceKey[]? publicKeys = null,
         ResourceKey[]? externalKeys = null,
         ResourceKey[]? delayLoadKeys = null,
-        SimModifierObjectData[]? objectData = null,
+        ContextObjectEntry[]? objectData = null,
         uint version = 1,
         uint gender = 0,
         uint region = 0,
@@ -173,7 +173,7 @@ public class SimModifierResourceTests
         var publicKeys = new ResourceKey[] { new(0x11111111, 0x22222222, 0x3333333344444444) };
         var externalKeys = new ResourceKey[] { new(0x55555555, 0x66666666, 0x7777777788888888) };
         var delayLoadKeys = new ResourceKey[] { new(0x99999999, 0xAAAAAAAA, 0xBBBBBBBBCCCCCCCC) };
-        var objectData = new SimModifierObjectData[] { new(100, 200), new(300, 400) };
+        var objectData = new ContextObjectEntry[] { new(100, 200), new(300, 400) };
 
         var data = CreateValidData(
             publicKeys: publicKeys,
@@ -241,7 +241,7 @@ public class SimModifierResourceTests
     }
 
     [Fact]
-    public void Parse_TruncatedData_ThrowsInvalidDataException()
+    public void Parse_TruncatedData_ThrowsResourceFormatException()
     {
         // Arrange - data too short for ContexData header
         var data = new byte[10];
@@ -249,8 +249,22 @@ public class SimModifierResourceTests
         // Act
         Action act = () => _ = new SimModifierResource(TestKey, data);
 
+        // Assert - the shared ContexData reader reports malformed headers as ResourceFormatException
+        act.Should().Throw<ResourceFormatException>().WithMessage("*too short*");
+    }
+
+    [Fact]
+    public void Parse_KeyCountLargerThanData_ThrowsResourceFormatException()
+    {
+        // Arrange - a public key count that cannot fit in the data
+        var data = CreateValidData();
+        BitConverter.TryWriteBytes(data.AsSpan(4), 0xFFFFFFFFu);
+
+        // Act
+        Action act = () => _ = new SimModifierResource(TestKey, data);
+
         // Assert
-        act.Should().Throw<InvalidDataException>().WithMessage("*too short*");
+        act.Should().Throw<ResourceFormatException>().WithMessage("*count*");
     }
 
     [Fact]
@@ -274,7 +288,7 @@ public class SimModifierResourceTests
         // Arrange
         var publicKeys = new ResourceKey[] { new(0x11111111, 0x22222222, 0x3333333344444444) };
         var externalKeys = new ResourceKey[] { new(0x55555555, 0x66666666, 0x7777777788888888) };
-        var objectData = new SimModifierObjectData[] { new(100, 200) };
+        var objectData = new ContextObjectEntry[] { new(100, 200) };
         var boneEntries = new SimModifierBoneEntry[] { new(0xAAAA, 2.0f), new(0xBBBB, 3.0f) };
         var bonePoseKey = new ResourceKey(0xDDDDDDDD, 0xEEEEEEEE, 0xFFFFFFFFFFFFFFFF);
 
@@ -498,12 +512,12 @@ public class SimModifierResourceTests
     }
 
     [Fact]
-    public void SimModifierObjectData_Equality_WorksCorrectly()
+    public void ContextObjectEntry_Equality_WorksCorrectly()
     {
         // Arrange
-        var data1 = new SimModifierObjectData(100, 200);
-        var data2 = new SimModifierObjectData(100, 200);
-        var data3 = new SimModifierObjectData(100, 300);
+        var data1 = new ContextObjectEntry(100, 200);
+        var data2 = new ContextObjectEntry(100, 200);
+        var data3 = new ContextObjectEntry(100, 300);
 
         // Assert
         data1.Should().Be(data2);
@@ -553,7 +567,7 @@ public class SimModifierResourceTests
             new(uint.MaxValue, uint.MaxValue, ulong.MaxValue),
             new(0, 0, 0),
         };
-        var objectData = new SimModifierObjectData[]
+        var objectData = new ContextObjectEntry[]
         {
             new(uint.MaxValue, uint.MaxValue),
             new(0, 0),
@@ -637,7 +651,7 @@ public class SimModifierResourceTests
         resource.ContextData.PublicKeys.Add(new ResourceKey(1, 2, 3));
         resource.ContextData.ExternalKeys.Add(new ResourceKey(4, 5, 6));
         resource.ContextData.DelayLoadKeys.Add(new ResourceKey(7, 8, 9));
-        resource.ContextData.ObjectData.Add(new SimModifierObjectData(100, 200));
+        resource.ContextData.ObjectData.Add(new ContextObjectEntry(100, 200));
 
         // Assert
         resource.ContextData.PublicKeys.Should().HaveCount(1);

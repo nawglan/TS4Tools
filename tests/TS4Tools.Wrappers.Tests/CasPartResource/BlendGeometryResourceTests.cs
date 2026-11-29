@@ -97,10 +97,11 @@ public class BlendGeometryResourceTests
     {
         var r = new BlendGeometryResource(TestKey, Build(SampleLods()));
 
-        r.ContextVersion.Should().Be(3);
-        r.PublicKeys.Should().Equal(TestKey);
-        r.ExternalKeys.Should().BeEmpty();
-        r.DelayLoadKeys.Should().BeEmpty();
+        r.ContextData.Version.Should().Be(3);
+        r.ContextData.PublicKeys.Should().Equal(TestKey);
+        r.ContextData.ExternalKeys.Should().BeEmpty();
+        r.ContextData.DelayLoadKeys.Should().BeEmpty();
+        r.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(44, 112));
         r.Version.Should().Be(0x600);
         r.Lods.Should().Equal(
             new BlendGeometryLod(0, 4, 3), new BlendGeometryLod(2986, 2, 1),
@@ -141,7 +142,8 @@ public class BlendGeometryResourceTests
     public void CreateEmpty_SerializesToParsableResource()
     {
         var r = (BlendGeometryResource)new BlendGeometryResourceFactory().CreateEmpty(TestKey);
-        r.PublicKeys.Should().Equal(TestKey);
+        r.ContextData.Version.Should().Be(BlendGeometryResource.SupportedContextVersion);
+        r.ContextData.PublicKeys.Should().Equal(TestKey);
         r.Lods.Should().BeEmpty();
 
         var bytes = r.Data.ToArray();

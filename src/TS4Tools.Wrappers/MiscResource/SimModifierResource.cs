@@ -34,12 +34,10 @@ namespace TS4Tools.Wrappers;
 public sealed class SimModifierResource : TypedResource
 {
     // Validation limits
-    private const int MaxKeyCount = 10000;
     private const int MaxBoneEntryCount = 10000;
 
     // Sizes
     private const int TgiBlockSize = 16; // Instance (8) + Type (4) + Group (4)
-    private const int ObjectDataSize = 8; // Position (4) + Length (4)
     private const int BoneEntrySize = 8; // BoneHash (4) + Multiplier (4)
 
     /// <summary>
@@ -72,7 +70,7 @@ public sealed class SimModifierResource : TypedResource
     /// <summary>
     /// The context data header.
     /// </summary>
-    public SimModifierContextData ContextData { get; private set; }
+    public ContextData ContextData { get; private set; }
 
     /// <summary>
     /// The format version.
@@ -215,7 +213,7 @@ public sealed class SimModifierResource : TypedResource
     public SimModifierResource(ResourceKey key, ReadOnlyMemory<byte> data) : base(key, data)
     {
         _boneEntries ??= [];
-        ContextData ??= new SimModifierContextData();
+        ContextData ??= new ContextData();
     }
 
     #region Bone Entry Management
@@ -275,8 +273,8 @@ public sealed class SimModifierResource : TypedResource
         int offset = 0;
 
         // Parse ContexData header
-        // Source: SimModifierResource.cs line 55
-        ContextData = ParseContextData(data, ref offset);
+        // Source: SimModifierResource.cs line 55 (shared reader: Utilities/ContextData.cs)
+        ContextData = ContextData.Read(data, ref offset, "SMOD", out _);
 
         // Parse main resource fields
         // Source: SimModifierResource.cs lines 56-63
@@ -334,80 +332,6 @@ public sealed class SimModifierResource : TypedResource
         }
     }
 
-    private static SimModifierContextData ParseContextData(ReadOnlySpan<byte> data, ref int offset)
-    {
-        // Source: ContexData.Parse lines 106-124
-        if (offset + 20 > data.Length)
-            throw new InvalidDataException("Data too short for ContexData header");
-
-        uint version = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
-        offset += 4;
-
-        uint publicKeyCount = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
-        offset += 4;
-
-        uint externalKeyCount = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
-        offset += 4;
-
-        uint delayLoadKeyCount = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
-        offset += 4;
-
-        uint objectKeyCount = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
-        offset += 4;
-
-        // Validate counts
-        if (publicKeyCount > MaxKeyCount || externalKeyCount > MaxKeyCount ||
-            delayLoadKeyCount > MaxKeyCount || objectKeyCount > MaxKeyCount)
-        {
-            throw new InvalidDataException("Invalid key count in ContexData");
-        }
-
-        // Calculate required size
-        int keyDataSize = (int)(publicKeyCount + externalKeyCount + delayLoadKeyCount) * TgiBlockSize;
-        int objectDataSize = (int)objectKeyCount * ObjectDataSize;
-
-        if (offset + keyDataSize + objectDataSize > data.Length)
-            throw new InvalidDataException("Data too short for ContexData keys");
-
-        // Read public keys
-        // Source: ContexData.Parse lines 114-116
-        var publicKeys = new List<ResourceKey>((int)publicKeyCount);
-        for (int i = 0; i < publicKeyCount; i++)
-        {
-            publicKeys.Add(ReadTgiBlock(data, ref offset));
-        }
-
-        // Read external keys
-        // Source: ContexData.Parse lines 117-119
-        var externalKeys = new List<ResourceKey>((int)externalKeyCount);
-        for (int i = 0; i < externalKeyCount; i++)
-        {
-            externalKeys.Add(ReadTgiBlock(data, ref offset));
-        }
-
-        // Read delay load keys
-        // Source: ContexData.Parse lines 120-122
-        var delayLoadKeys = new List<ResourceKey>((int)delayLoadKeyCount);
-        for (int i = 0; i < delayLoadKeyCount; i++)
-        {
-            delayLoadKeys.Add(ReadTgiBlock(data, ref offset));
-        }
-
-        // Read object data
-        // Source: ContexData.Parse line 123 - ObjectDataLIst
-        var objectData = new List<SimModifierObjectData>((int)objectKeyCount);
-        for (int i = 0; i < objectKeyCount; i++)
-        {
-            uint position = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
-            offset += 4;
-            uint length = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
-            offset += 4;
-            objectData.Add(new SimModifierObjectData(position, length));
-        }
-
-        return new SimModifierContextData(version, publicKeys, externalKeys, delayLoadKeys, objectData);
-    }
-
     private static ResourceKey ReadTgiBlock(ReadOnlySpan<byte> data, ref int offset)
     {
         // ITG order: Instance (8 bytes), Type (4 bytes), Group (4 bytes)
@@ -427,7 +351,7 @@ public sealed class SimModifierResource : TypedResource
         // Source: SimModifierResource.UnParse lines 66-85
 
         // Calculate size
-        int contextDataSize = CalculateContextDataSize();
+        int contextDataSize = ContextData.Size;
         int mainDataSize = 16 + (Version >= SubRegionVersion ? 4 : 0) + (3 * TgiBlockSize) + 4 + (_boneEntries.Count * BoneEntrySize);
         // 16 = Version (4) + Gender (4) + Region (4) + LinkTag (4)
         // 3 * 16 = 3 TGI blocks
@@ -439,7 +363,8 @@ public sealed class SimModifierResource : TypedResource
         int offset = 0;
 
         // Write ContexData
-        SerializeContextData(buffer.AsSpan(), ref offset);
+        // Source: ContexData.UnParse lines 127-143 (shared writer: Utilities/ContextData.cs)
+        ContextData.Write(buffer.AsSpan(), ref offset);
 
         // Write main fields
         // Source: SimModifierResource.UnParse lines 72-75
@@ -482,68 +407,6 @@ public sealed class SimModifierResource : TypedResource
         return buffer;
     }
 
-    private int CalculateContextDataSize()
-    {
-        // 5 uint32 header fields
-        int headerSize = 20;
-
-        // Key lists
-        int keyCount = ContextData.PublicKeys.Count + ContextData.ExternalKeys.Count + ContextData.DelayLoadKeys.Count;
-        int keysSize = keyCount * TgiBlockSize;
-
-        // Object data
-        int objectDataSize = ContextData.ObjectData.Count * ObjectDataSize;
-
-        return headerSize + keysSize + objectDataSize;
-    }
-
-    private void SerializeContextData(Span<byte> buffer, ref int offset)
-    {
-        // Source: ContexData.UnParse lines 127-143
-
-        // Write header
-        BinaryPrimitives.WriteUInt32LittleEndian(buffer[offset..], ContextData.Version);
-        offset += 4;
-        BinaryPrimitives.WriteInt32LittleEndian(buffer[offset..], ContextData.PublicKeys.Count);
-        offset += 4;
-        BinaryPrimitives.WriteInt32LittleEndian(buffer[offset..], ContextData.ExternalKeys.Count);
-        offset += 4;
-        BinaryPrimitives.WriteInt32LittleEndian(buffer[offset..], ContextData.DelayLoadKeys.Count);
-        offset += 4;
-        BinaryPrimitives.WriteInt32LittleEndian(buffer[offset..], ContextData.ObjectData.Count);
-        offset += 4;
-
-        // Write public keys
-        foreach (var key in ContextData.PublicKeys)
-        {
-            WriteTgiBlock(buffer[offset..], key);
-            offset += TgiBlockSize;
-        }
-
-        // Write external keys
-        foreach (var key in ContextData.ExternalKeys)
-        {
-            WriteTgiBlock(buffer[offset..], key);
-            offset += TgiBlockSize;
-        }
-
-        // Write delay load keys
-        foreach (var key in ContextData.DelayLoadKeys)
-        {
-            WriteTgiBlock(buffer[offset..], key);
-            offset += TgiBlockSize;
-        }
-
-        // Write object data
-        foreach (var obj in ContextData.ObjectData)
-        {
-            BinaryPrimitives.WriteUInt32LittleEndian(buffer[offset..], obj.Position);
-            offset += 4;
-            BinaryPrimitives.WriteUInt32LittleEndian(buffer[offset..], obj.Length);
-            offset += 4;
-        }
-    }
-
     private static void WriteTgiBlock(Span<byte> buffer, ResourceKey key)
     {
         // ITG order: Instance (8 bytes), Type (4 bytes), Group (4 bytes)
@@ -555,7 +418,7 @@ public sealed class SimModifierResource : TypedResource
     /// <inheritdoc/>
     protected override void InitializeDefaults()
     {
-        ContextData = new SimModifierContextData();
+        ContextData = new ContextData();
         _version = 0;
         _gender = 0;
         _region = 0;
@@ -567,74 +430,6 @@ public sealed class SimModifierResource : TypedResource
         _boneEntries = [];
     }
 }
-
-/// <summary>
-/// Context data header for SMOD resources.
-/// Source: legacy_references/Sims4Tools/s4pi Wrappers/MiscellaneousResource/SimModifierResource.cs lines 89-230
-/// </summary>
-public sealed class SimModifierContextData
-{
-    /// <summary>
-    /// The context data version.
-    /// </summary>
-    public uint Version { get; set; }
-
-    /// <summary>
-    /// Public resource keys.
-    /// </summary>
-    public List<ResourceKey> PublicKeys { get; }
-
-    /// <summary>
-    /// External resource keys.
-    /// </summary>
-    public List<ResourceKey> ExternalKeys { get; }
-
-    /// <summary>
-    /// Delay load resource keys.
-    /// </summary>
-    public List<ResourceKey> DelayLoadKeys { get; }
-
-    /// <summary>
-    /// Object data entries.
-    /// </summary>
-    public List<SimModifierObjectData> ObjectData { get; }
-
-    /// <summary>
-    /// Creates new context data with default values.
-    /// </summary>
-    public SimModifierContextData()
-    {
-        PublicKeys = [];
-        ExternalKeys = [];
-        DelayLoadKeys = [];
-        ObjectData = [];
-    }
-
-    /// <summary>
-    /// Creates context data with the specified values.
-    /// </summary>
-    public SimModifierContextData(
-        uint version,
-        List<ResourceKey> publicKeys,
-        List<ResourceKey> externalKeys,
-        List<ResourceKey> delayLoadKeys,
-        List<SimModifierObjectData> objectData)
-    {
-        Version = version;
-        PublicKeys = publicKeys;
-        ExternalKeys = externalKeys;
-        DelayLoadKeys = delayLoadKeys;
-        ObjectData = objectData;
-    }
-}
-
-/// <summary>
-/// Object data entry for SMOD resources.
-/// Source: legacy_references/Sims4Tools/s4pi Wrappers/MiscellaneousResource/SimModifierResource.cs lines 152-184
-/// </summary>
-/// <param name="Position">The position in the data stream.</param>
-/// <param name="Length">The length of the data.</param>
-public readonly record struct SimModifierObjectData(uint Position, uint Length);
 
 /// <summary>
 /// Bone entry for SMOD resources.
