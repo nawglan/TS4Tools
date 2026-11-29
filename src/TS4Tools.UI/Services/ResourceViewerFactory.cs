@@ -145,6 +145,11 @@ public static class ResourceViewerFactory
                     // PNG/JPEG (ImageControl) is always available.
                     if (image.Format is ImageFormat.Dds or ImageFormat.Dst && !options.EnableDdsPreview)
                         return Fallback(key, data, wrapper, options);
+                    // Bytes the image wrapper does not recognise (not PNG/DDS/DST): show them rather than a blank
+                    // "Unknown image format" viewer. Source: MainForm.cs lines 2956-2975 (no usable control -> hex).
+                    // An empty resource stays in the image viewer so an image can be imported into it.
+                    if (image.Format is ImageFormat.Unknown && image.DataLength > 0)
+                        return Fallback(key, data, wrapper, options);
                     var vm = new ImageViewerViewModel();
                     vm.LoadResource(image);
                     return new(vm, wrapper, ResourceViewKind.Image);
