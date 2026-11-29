@@ -243,7 +243,7 @@ public class WrapperRegistrationTests
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "CLAUDE.md")))
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "TS4Tools.sln")))
             dir = dir.Parent;
         return dir?.FullName ?? AppContext.BaseDirectory;
     }
