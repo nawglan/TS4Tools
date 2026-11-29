@@ -15,8 +15,9 @@
     <DockPanel>
         <!-- Header -->
         <Border DockPanel.Dock="Top" Padding="8" Background="{DynamicResource SystemControlBackgroundChromeMediumBrush}">
-            <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="16">
+            <!-- Wraps to more rows when the preview panel is narrow, so nothing is drawn over anything else (#125) -->
+            <WrapPanel ItemSpacing="16" LineSpacing="4">
+                <WrapPanel ItemSpacing="16" LineSpacing="4" VerticalAlignment="Center">
                     <TextBlock Text="Image Viewer" FontWeight="SemiBold" VerticalAlignment="Center" />
                     <TextBlock Text="{Binding FormatName, StringFormat='Format: {0}'}"
                                VerticalAlignment="Center" Opacity="0.7" />
@@ -26,13 +27,12 @@
                                VerticalAlignment="Center" Opacity="0.7" />
                     <TextBlock Text="{Binding DataSize, StringFormat='Size: {0:N0} bytes'}"
                                VerticalAlignment="Center" Opacity="0.7" />
-                </StackPanel>
+                </WrapPanel>
 
                 <!-- Channel toggles for DDS/DST textures -->
                 <!-- Source: legacy_references/Sims4Tools/s4pe/BuiltInValueControl.cs lines 119-133 -->
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12"
+                <StackPanel Orientation="Horizontal" Spacing="12"
                             IsVisible="{Binding HasChannelControls}">
-                    <Separator Width="1" Margin="8,0" />
                     <CheckBox Content="R" IsChecked="{Binding ShowRedChannel}"
                               ToolTip.Tip="Show Red Channel" Foreground="IndianRed" />
                     <CheckBox Content="G" IsChecked="{Binding ShowGreenChannel}"
@@ -44,7 +44,7 @@
                     <CheckBox Content="Invert A" IsChecked="{Binding InvertAlpha}"
                               ToolTip.Tip="Invert Alpha Channel" />
                 </StackPanel>
-            </Grid>
+            </WrapPanel>
         </Border>
 
         <!-- Image edits: import from PNG/JPEG, HSV shift, alpha. The commands belong to the main window.

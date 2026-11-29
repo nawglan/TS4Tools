@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Themes.Fluent;
+using Avalonia.LogicalTree;
 using Avalonia.VisualTree;
 using AwesomeAssertions;
 using SkiaSharp;
@@ -192,4 +193,106 @@ public sealed class PreviewLayoutTests
             (view.DataContext as IDisposable)?.Dispose();
         }
     });
+
+    // ---- Headers (issue #125, part 2) ----
+
+    private const double HeaderTestWidth = 450;
+
+    /// <summary>Views with a header row, loaded with data that makes the header as wide as it gets in practice.</summary>
+    internal static Control CreateHeaderView(string kind)
+    {
+        switch (kind)
+        {
+            case "image-dds":
+            {
+                var vm = new ImageViewerViewModel();
+                vm.LoadResource(new ImageResource(new ResourceKey(ImageResourceFactory.DstType, 0, 3), ViewerRoutingTests.CreateDds()));
+                return new ImageViewerView { DataContext = vm };
+            }
+            case "deformer": return new DeformerMapViewerView { DataContext = new DeformerMapViewerViewModel() };
+            case "rcol": return new RcolViewerView { DataContext = new RcolViewerViewModel() };
+            case "simdata": return new SimDataViewerView { DataContext = new SimDataViewerViewModel() };
+            case "catalog":
+                // The longest header CatalogViewerViewModel.LoadResource(ObjectCatalogResource) produces.
+                return new CatalogViewerView
+                {
+                    DataContext = new CatalogViewerViewModel
+                    {
+                        ResourceTypeName = "Object Catalog (ObjectCatalogResource)",
+                        VersionDisplay = "0x00000019",
+                        PriceDisplay = "$1,000,000",
+                    },
+                };
+            case "propertygrid":
+            {
+                var vm = new PropertyGridViewModel();
+                vm.LoadResource(new TextResource(new ResourceKey(0x28B64675, 0, 1), "<a/>"u8.ToArray()));
+                return new PropertyGridEditorView { DataContext = vm };
+            }
+            case "value-wrapper":
+            {
+                var vm = new ValueViewerViewModel();
+                vm.LoadWrapper(new TextResource(new ResourceKey(0x28B64675, 0, 1), "<a/>"u8.ToArray()));
+                return new ValueViewerView { DataContext = vm };
+            }
+            default: return CreateView(kind);
+        }
+    }
+
+    public static TheoryData<string> HeaderCases => new()
+    {
+        "text-one-long-line", "image-dds", "image", "hex", "stbl", "namemap", "value", "value-wrapper",
+        "deformer", "rcol", "simdata", "catalog", "propertygrid",
+    };
+
+    /// <summary>The controls the header XAML declares (not their template parts), that are on screen.</summary>
+    private static List<Control> HeaderItems(Border header) =>
+        [.. header.GetLogicalDescendants().OfType<Control>()
+            .Where(c => c is TextBlock or CheckBox or RadioButton or Button or TextBox or Separator)
+            .Where(c => c.IsEffectivelyVisible && c.Bounds.Width > 0 && c.Bounds.Height > 0)
+            // A button's or check box's caption is its own part, not a separate item.
+            .Where(c => !c.GetLogicalAncestors().TakeWhile(a => a != header).Any(a => a is ContentControl or TextBox))];
+
+    [Theory]
+    [MemberData(nameof(HeaderCases))]
+    public Task EditorHeader_ItemsDoNotOverlap_At450Pixels(string kind) => InSessionAsync(() =>
+    {
+        var view = CreateHeaderView(kind);
+        var window = new Window { Width = HeaderTestWidth, Height = 500, Content = view };
+        window.Show();
+        window.UpdateLayout();
+        try
+        {
+            var header = view.GetVisualDescendants().OfType<Border>().First(b => DockPanel.GetDock(b) == Dock.Top);
+            var items = HeaderItems(header);
+            items.Should().NotBeEmpty();
+            var rects = items.Select(c => (Control: c, Rect: new Rect(c.TranslatePoint(default, header)!.Value, c.Bounds.Size))).ToList();
+
+            foreach (var (control, rect) in rects)
+            {
+                rect.Right.Should().BeLessThanOrEqualTo(header.Bounds.Width + 0.5,
+                    $"{Describe(control)} at {rect} must not run past the header ({header.Bounds.Width} wide)");
+            }
+            for (var i = 0; i < rects.Count; i++)
+            {
+                for (var j = i + 1; j < rects.Count; j++)
+                {
+                    rects[i].Rect.Intersects(rects[j].Rect).Should().BeFalse(
+                        $"{Describe(rects[i].Control)} at {rects[i].Rect} overlaps {Describe(rects[j].Control)} at {rects[j].Rect}");
+                }
+            }
+        }
+        finally
+        {
+            window.Close();
+            (view.DataContext as IDisposable)?.Dispose();
+        }
+    });
+
+    private static string Describe(Control c) => c switch
+    {
+        TextBlock t => $"TextBlock '{t.Text}'",
+        ContentControl cc => $"{c.GetType().Name} '{cc.Content}'",
+        _ => c.GetType().Name,
+    };
 }

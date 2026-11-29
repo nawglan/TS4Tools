@@ -15,8 +15,9 @@
     <DockPanel>
         <!-- Header -->
         <Border DockPanel.Dock="Top" Padding="8" Background="{DynamicResource SystemControlBackgroundChromeMediumBrush}">
-            <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="16">
+            <!-- Wraps to more rows when the preview panel is narrow, so nothing is drawn over anything else (#125) -->
+            <WrapPanel ItemSpacing="16" LineSpacing="4">
+                <WrapPanel ItemSpacing="16" LineSpacing="4" VerticalAlignment="Center">
                     <TextBlock Text="Deformer Map" FontWeight="SemiBold" VerticalAlignment="Center" />
                     <TextBlock Text="{Binding Width, StringFormat='Width: {0}px'}"
                                VerticalAlignment="Center" Opacity="0.7" />
@@ -24,17 +25,16 @@
                                VerticalAlignment="Center" Opacity="0.7" />
                     <TextBlock Text="{Binding ScanLineCount, StringFormat='Scanlines: {0}'}"
                                VerticalAlignment="Center" Opacity="0.7" />
-                </StackPanel>
+                </WrapPanel>
 
                 <!-- View toggle -->
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12">
-                    <Separator Width="1" Margin="8,0" />
+                <StackPanel Orientation="Horizontal" Spacing="12">
                     <RadioButton Content="Skin" IsChecked="{Binding ShowSkin}"
                                  GroupName="ViewMode" ToolTip.Tip="Show Skin Tight Data" />
                     <RadioButton Content="Robe" IsChecked="{Binding ShowRobe}"
                                  GroupName="ViewMode" ToolTip.Tip="Show Robe Channel Data" />
                 </StackPanel>
-            </Grid>
+            </WrapPanel>
         </Border>
 
         <!-- Metadata Panel -->
