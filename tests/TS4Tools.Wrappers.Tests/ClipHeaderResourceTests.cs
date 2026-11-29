@@ -255,6 +255,24 @@ public class ClipHeaderResourceTests
         reparsed.Version.Should().Be(17u);
     }
 
+    // Versions below 17 have no post-events value, so lowering the version would drop a stored value silently.
+    [Fact]
+    public void LoweringVersionBelowPostEventsValue_IsNotWrittenWhileTheValueIsSet()
+    {
+        var clhd = new ClipHeaderResource(Key, CreateHeader(18, CodecNoChannels()));
+
+        clhd.Version = 16;
+
+        ((Func<ReadOnlyMemory<byte>>)(() => clhd.Data)).Should().Throw<InvalidOperationException>()
+            .WithMessage("*PostEventsValue*");
+
+        clhd.PostEventsValue = 0;
+        var reparsed = new ClipHeaderResource(Key, clhd.Data);
+        reparsed.IsValid.Should().BeTrue();
+        reparsed.Version.Should().Be(16u);
+        reparsed.PostEventsValue.Should().Be(0UL);
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(4)]
@@ -325,6 +343,7 @@ public class ClipHeaderResourceTests
 
         clhd.CodecData.HasStructuredData.Should().BeFalse("the channel table cannot fit in the codec block");
         clhd.CodecData.Channels.Should().BeEmpty();
+        clhd.HasChannels.Should().BeTrue("an unparsed codec block reports the header's channel count");
         clhd.Data.ToArray().Should().Equal(data);
     }
 

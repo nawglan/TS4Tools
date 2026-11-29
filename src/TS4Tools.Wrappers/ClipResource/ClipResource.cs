@@ -11,7 +11,7 @@ namespace TS4Tools.Wrappers;
 /// <remarks>
 /// Source: ClipResource.cs lines 27-280
 /// Contains animation metadata, IK configuration, events, and S3CLIP codec data.
-/// Supports versions 4-14+.
+/// Supports the legacy versions 4-14 and the game-verified 16-18 (17+ with <see cref="PostEventsValue"/>).
 /// Not sealed: <see cref="ClipHeaderResource"/> (CLHD, 0xBC4A5044) stores the same layout with a reduced codec block.
 /// </remarks>
 public class ClipResource : TypedResource
@@ -29,7 +29,7 @@ public class ClipResource : TypedResource
     private readonly List<string> _explicitNamespaces = [];
 
     /// <summary>
-    /// Clip format version (typically 4-14+).
+    /// Clip format version (4-14 in legacy; 14 and 16-18 occur in the game).
     /// </summary>
     public uint Version { get; set { ThrowIfUnparsed(); field = value; } } = 14;
 
@@ -283,6 +283,15 @@ public class ClipResource : TypedResource
         {
             _unparsed.ThrowIfChanged(SerializeParsedState, GetType().Name);
             return _rawData;
+        }
+
+        // Versions below PostEventsValueVersion have no place for the value: refuse to drop it silently (e.g. after
+        // lowering Version on a version 17/18 clip) rather than lose it on save.
+        if (Version < PostEventsValueVersion && PostEventsValue != 0)
+        {
+            throw new InvalidOperationException(
+                $"{GetType().Name} version {Version} cannot store PostEventsValue (0x{PostEventsValue:X16}); " +
+                $"it exists from version {PostEventsValueVersion}. Set PostEventsValue to 0 or keep the version.");
         }
 
         return SerializeParsedState();

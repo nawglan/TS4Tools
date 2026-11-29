@@ -72,6 +72,12 @@ public class ClipHeaderRealDataTests(ITestOutputHelper output)
                 continue;
             paired++;
 
+            // The generic harness accepts a CLIP kept as raw bytes, so check here that the paired CLIP itself parses
+            // (this is what covers the version-17 clips of GP12).
+            var clip = new ClipResource(clipEntry.Key, clipData);
+            if (!clip.IsValid || (clip.CodecData.RawData.Length > 0 && !clip.CodecData.HasStructuredData))
+                failures.Add($"{clipEntry.Key}: CLIP v{clip.Version} did not parse (IsValid {clip.IsValid}, codec structured {clip.CodecData.HasStructuredData})");
+
             // Everything before the codec length is the CLIP's own bytes.
             int prefix = data.Length - clhd.CodecData.RawData.Length - 4;
             if (prefix > clipData.Length || !data.AsSpan(0, prefix).SequenceEqual(clipData.AsSpan(0, prefix)))

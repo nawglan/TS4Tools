@@ -56,7 +56,11 @@ public sealed class ClipHeaderResource : ClipResource
     /// <summary>
     /// Whether the codec block keeps any of the clip's channels (false for the common header with no channels).
     /// </summary>
-    public bool HasChannels => CodecData.Channels.Count > 0 || CodecData.ChannelCount > 0;
+    /// <remarks>
+    /// When the codec block was kept as raw bytes (<see cref="ClipCodecData.HasStructuredData"/> is false) no channel
+    /// was parsed, so this reports the channel count stored in the codec header, which is then unverified.
+    /// </remarks>
+    public bool HasChannels => CodecData.HasStructuredData ? CodecData.Channels.Count > 0 : CodecData.ChannelCount > 0;
 
     /// <inheritdoc/>
     protected override void Parse(ReadOnlySpan<byte> data)
