@@ -1,5 +1,5 @@
 using Avalonia.Controls;
-using FluentAssertions;
+using AwesomeAssertions;
 using TS4Tools.Package;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.Tests.Mocks;

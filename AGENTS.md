@@ -12,7 +12,7 @@ TS4Tools is a greenfield .NET 10 rewrite of the legacy Sims4Tools (s4pi/s4pe): a
 - `src/TS4Tools.Compatibility`: legacy s4pi API shim
 - `src/TS4Tools.Cli`: headless `ts4tools` command-line tool (inspect, unpack/pack, scan)
 - `src/TS4Tools.UI`: Avalonia app
-- `tests/`: xUnit + FluentAssertions
+- `tests/`: xUnit + AwesomeAssertions
 - `legacy_references/Sims4Tools/`: read-only legacy code, the single source of truth. Never modify it or `git add` it.
 
 ## Build and test

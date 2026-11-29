@@ -1,6 +1,6 @@
 // Source: legacy_references/Sims4Tools/s4pi Wrappers/AnimationResources/S3CLIP.cs lines 28-906 (layout and channel/frame encodings)
 
-using FluentAssertions;
+using AwesomeAssertions;
 using TS4Tools.Wrappers;
 using Xunit;
 

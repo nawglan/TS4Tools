@@ -1,6 +1,6 @@
 // Source: legacy_references/Sims4Tools/s4pi/Package/Package.cs lines 96-147 (SaveAs(Stream): every resource rewritten)
 
-using FluentAssertions;
+using AwesomeAssertions;
 using TS4Tools.Package;
 using Xunit;
 using Xunit.Abstractions;

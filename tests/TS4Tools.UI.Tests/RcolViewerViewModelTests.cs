@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using TS4Tools.UI.ViewModels.Editors;
 using TS4Tools.Wrappers;
 using Xunit;

@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using TS4Tools.Resources;
 using TS4Tools.Wrappers.MiscResource;
 using Xunit;

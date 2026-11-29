@@ -6,7 +6,7 @@
 //   groups, CRST 0x05 and CWNS catalog version 0x0B are derived from S4S field names plus byte analysis verified
 //   against the installed game.
 
-using FluentAssertions;
+using AwesomeAssertions;
 using TS4Tools.Resources;
 using TS4Tools.Wrappers.CatalogResource;
 using Xunit;

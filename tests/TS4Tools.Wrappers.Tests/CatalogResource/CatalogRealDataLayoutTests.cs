@@ -8,7 +8,7 @@
 //   CTPTResource.cs (baseline layouts). COBJ/CCOL 0x1A, aural properties 5, CFEN 0x0B/0x0C, CSTR 0x0B/0x0D,
 //   CFND 0x07 and CTPT 0x03 are derived from S4S field names plus byte analysis verified against the installed game.
 
-using FluentAssertions;
+using AwesomeAssertions;
 using TS4Tools.Wrappers.CatalogResource;
 using Xunit;
 

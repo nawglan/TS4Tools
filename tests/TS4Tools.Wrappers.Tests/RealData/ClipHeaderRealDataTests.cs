@@ -1,7 +1,7 @@
 // Source: legacy_references/Sims4Tools/s4pi Wrappers/AnimationResources/ClipResource.cs lines 170-277 (the CLIP layout that
 // CLHD shares); CLHD itself has no legacy wrapper (s4pi Extras/Extensions/Extensions.txt only names 0xBC4A5044).
 
-using FluentAssertions;
+using AwesomeAssertions;
 using TS4Tools.Package;
 using Xunit;
 using Xunit.Abstractions;

@@ -1,4 +1,4 @@
-using FluentAssertions;
+using AwesomeAssertions;
 using TS4Tools.FileTable;
 using Xunit;
 using static TS4Tools.Core.Tests.FileTable.FileTableTestSupport;
