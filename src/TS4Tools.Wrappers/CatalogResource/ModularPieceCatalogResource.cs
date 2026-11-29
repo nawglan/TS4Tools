@@ -89,8 +89,7 @@ public sealed class ModularPieceCatalogResource : SimpleCatalogResource
     /// <exception cref="ResourceFormatException">The data ends inside the fields, or bytes follow the last field.</exception>
     protected override void ParseTypeSpecific(ReadOnlySpan<byte> data, ref int offset)
     {
-        if (FixedSize > data.Length - offset)
-            throw new ResourceFormatException($"{nameof(ModularPieceCatalogResource)} is truncated: {FixedSize} bytes needed at offset {offset}, {Math.Max(0, data.Length - offset)} available.");
+        RequireBytes(data, offset, FixedSize);
 
         // Aural materials
         AuralMaterialsVersion = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
@@ -109,8 +108,7 @@ public sealed class ModularPieceCatalogResource : SimpleCatalogResource
         offset += TgiReference.SerializedSize;
 
         // Legacy wrappers never hold unparsed data; bytes after the last field mean an unknown layout.
-        if (offset != data.Length)
-            throw new ResourceFormatException($"{nameof(ModularPieceCatalogResource)} has {data.Length - offset} bytes after the last field.");
+        RequireEnd(data, offset);
     }
 
     /// <inheritdoc/>

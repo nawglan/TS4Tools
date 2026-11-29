@@ -213,7 +213,7 @@ public class LadderResourceTests
         for (int i = 0; i < 256; i++)
             ladder.Colors.Add(0xFF000000);
 
-        FluentActions.Invoking(() => ladder.Data).Should().Throw<InvalidOperationException>();
+        FluentActions.Invoking(() => ladder.Data).Should().Throw<InvalidOperationException>().WithMessage("*at most 255*");
     }
 
     [Fact]

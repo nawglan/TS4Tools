@@ -178,7 +178,7 @@ public class DecoTrimResourceTests
 
         var act = () => resource.Data;
 
-        act.Should().Throw<InvalidOperationException>();
+        act.Should().Throw<InvalidOperationException>().WithMessage("*cannot be written*");
     }
 
     [Theory]
@@ -228,7 +228,7 @@ public class DecoTrimResourceTests
 
         var act = () => resource.Data;
 
-        act.Should().Throw<InvalidOperationException>();
+        act.Should().Throw<InvalidOperationException>().WithMessage("*at most 255*");
     }
 
     [Fact]

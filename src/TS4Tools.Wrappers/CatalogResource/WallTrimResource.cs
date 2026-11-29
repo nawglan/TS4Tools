@@ -120,23 +120,12 @@ public sealed class WallTrimResource : SimpleCatalogResource
     /// Source: CFLTResource.cs lines 115-126 for the fields up to the colour list; the rest has no legacy code
     /// (names from Sims4Studio, layout verified against game data).
     /// </remarks>
-    /// <exception cref="UnsupportedResourceVersionException">The resource version is not 0x07.</exception>
     /// <exception cref="ResourceFormatException">The data ends before the last field or continues after it.</exception>
     protected override void ParseTypeSpecific(ReadOnlySpan<byte> data, ref int offset)
     {
         // The layout is fixed apart from the colour count, so the exact length is known before any field is read.
-        int remaining = data.Length - offset;
-        if (remaining < FixedPrefixSize + 1)
-            throw new ResourceFormatException($"{nameof(WallTrimResource)} truncated: {remaining} bytes follow the common block, at least {FixedPrefixSize + 1 + TailSize} are needed.");
-
-        int colorCount = data[offset + FixedPrefixSize];
-        int expected = FixedPrefixSize + 1 + (colorCount * 4) + TailSize;
-        if (remaining < expected)
-            throw new ResourceFormatException($"{nameof(WallTrimResource)} truncated: {colorCount} colors need {expected} bytes after the common block, {remaining} remain.");
-
-        // Writing the resource back would drop any extra bytes, so they are refused rather than ignored.
-        if (remaining > expected)
-            throw new ResourceFormatException($"{nameof(WallTrimResource)} has {remaining - expected} byte(s) after its last field; the layout is not the verified one.");
+        // (The version gate runs in SimpleCatalogResource.Parse before the common block.)
+        RequireColorListLayout(data, offset, FixedPrefixSize, TailSize);
 
         // TRIMRef (ITG order, 16 bytes)
         TrimRef = TgiReference.Parse(data[offset..]);
@@ -188,7 +177,6 @@ public sealed class WallTrimResource : SimpleCatalogResource
     /// <remarks>
     /// Source: CFLTResource.cs lines 128-145 for the fields up to the colour list; the rest has no legacy code.
     /// </remarks>
-    /// <exception cref="InvalidOperationException">The resource version is not 0x07.</exception>
     protected override void SerializeTypeSpecific(Span<byte> buffer, ref int offset)
     {
         // TRIMRef

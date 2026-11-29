@@ -117,8 +117,8 @@ public sealed class LadderResource : SimpleCatalogResource
     /// <exception cref="ResourceFormatException">The data ends inside the fields, or bytes follow the last field.</exception>
     protected override void ParseTypeSpecific(ReadOnlySpan<byte> data, ref int offset)
     {
-        // Fixed fields + colour count (byte)
-        RequireBytes(data, offset, FixedSize + 1);
+        // Fixed fields, then the colour list, which ends the resource: the exact length is known before any read.
+        RequireColorListLayout(data, offset, FixedSize, 0);
 
         // Aural materials
         AuralMaterialsVersion = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
@@ -152,15 +152,9 @@ public sealed class LadderResource : SimpleCatalogResource
         SwatchGrouping = BinaryPrimitives.ReadUInt64LittleEndian(data[offset..]);
         offset += 8;
 
-        // Colors (byte count + uint values): validate the count before reading the values.
-        int colorCount = data[offset];
-        RequireBytes(data, offset, 1 + (colorCount * 4));
+        // Colors (byte count + uint values)
         Colors = ColorList.Parse(data[offset..], out int colorBytes);
         offset += colorBytes;
-
-        // Legacy wrappers never hold unparsed data; bytes after the last field mean an unknown layout.
-        if (offset != data.Length)
-            throw new ResourceFormatException($"{nameof(LadderResource)} has {data.Length - offset} bytes after the last field.");
     }
 
     /// <inheritdoc/>
@@ -229,11 +223,5 @@ public sealed class LadderResource : SimpleCatalogResource
         MaterialVariant = 0;
         SwatchGrouping = 0;
         Colors = new ColorList();
-    }
-
-    private static void RequireBytes(ReadOnlySpan<byte> data, int offset, int count)
-    {
-        if (count > data.Length - offset)
-            throw new ResourceFormatException($"{nameof(LadderResource)} is truncated: {count} bytes needed at offset {offset}, {Math.Max(0, data.Length - offset)} available.");
     }
 }

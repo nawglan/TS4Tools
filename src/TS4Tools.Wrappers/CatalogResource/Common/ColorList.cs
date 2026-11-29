@@ -97,8 +97,9 @@ public sealed class ColorList
         return offset;
     }
 
-    // Legacy writes the count as a byte (CatalogCommon.cs lines 709-768); a larger list would wrap the count and
-    // produce data that cannot be read back, so it is refused here once for every wrapper that uses the list.
+    // Legacy refuses a list the one-byte count cannot hold: WriteListCount uses Convert.ToByte, which throws
+    // (CatalogCommon.cs lines 763-767). The plain (byte) cast in WriteTo would wrap instead and write data that
+    // cannot be read back, so the legacy refusal is kept here, once for every wrapper that uses the list.
     private void EnsureWritableCount()
     {
         if (_colors.Count > MaxCount)

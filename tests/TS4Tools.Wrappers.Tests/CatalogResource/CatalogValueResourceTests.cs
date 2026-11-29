@@ -6,7 +6,7 @@ using Xunit;
 namespace TS4Tools.Wrappers.Tests.CatalogResource;
 
 /// <summary>
-/// Tests for <see cref="CatalogValueResource"/>.
+/// Tests for <see cref="CatalogValueResource"/> through <see cref="TerrainToolResource"/> and <see cref="PondResource"/>.
 ///
 /// LEGACY ANALYSIS:
 /// - Legacy s4pi has no wrapper for 0x1427C109 or 0x5003333C, and
@@ -19,7 +19,7 @@ namespace TS4Tools.Wrappers.Tests.CatalogResource;
 /// </summary>
 public class CatalogValueResourceTests
 {
-    private static readonly ResourceKey TestKey = new(CatalogValueResourceFactory.TerrainToolType, 0, 0x32113);
+    private static readonly ResourceKey TestKey = new(TerrainToolResource.TypeId, 0, 0x32113);
 
     /// <summary>uint32 version, the common block from its own writer, then the literal tail.</summary>
     private static byte[] Build(uint version, CatalogCommon common, params byte[] tail)
@@ -51,7 +51,7 @@ public class CatalogValueResourceTests
     {
         var data = Build(1, SampleCommon(), 0x05, 0x00, 0x00, 0x00);
 
-        var resource = new CatalogValueResource(TestKey, data);
+        var resource = new TerrainToolResource(TestKey, data);
 
         resource.Version.Should().Be(1);
         resource.CommonBlock.CommonBlockVersion.Should().Be(11);
@@ -67,7 +67,7 @@ public class CatalogValueResourceTests
     {
         var data = Build(1, SampleCommon(commonVersion: 9), 0x03, 0x00, 0x00, 0x00);
 
-        var resource = new CatalogValueResource(TestKey, data);
+        var resource = new TerrainToolResource(TestKey, data);
 
         resource.CommonBlock.CommonBlockVersion.Should().Be(9);
         resource.Unknown1.Should().Be(3);
@@ -77,7 +77,7 @@ public class CatalogValueResourceTests
     [Fact]
     public void CreateEmpty_HasDefaultsAndSupportedVersion()
     {
-        var resource = new CatalogValueResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        var resource = new TerrainToolResource(TestKey, ReadOnlyMemory<byte>.Empty);
 
         // Not SimpleCatalogResource.DefaultVersion (7): that is above the only version this type has.
         resource.Version.Should().Be(CatalogValueResource.SupportedVersion);
@@ -89,10 +89,10 @@ public class CatalogValueResourceTests
     [Fact]
     public void CreateEmpty_SerializesAndReparses()
     {
-        var empty = new CatalogValueResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        var empty = new TerrainToolResource(TestKey, ReadOnlyMemory<byte>.Empty);
 
         var data = empty.Data.ToArray();
-        var parsed = new CatalogValueResource(TestKey, data);
+        var parsed = new TerrainToolResource(TestKey, data);
 
         data.Should().HaveCount(4 + new CatalogCommon().GetSerializedSize() + 4);
         parsed.Version.Should().Be(1);
@@ -103,12 +103,12 @@ public class CatalogValueResourceTests
     [Fact]
     public void Edit_ThenReserialize_PreservesChanges()
     {
-        var resource = new CatalogValueResource(TestKey, Build(1, SampleCommon(), 0x01, 0x00, 0x00, 0x00));
+        var resource = new TerrainToolResource(TestKey, Build(1, SampleCommon(), 0x01, 0x00, 0x00, 0x00));
         resource.Unknown1 = 0xDEADBEEF;
         resource.CommonBlock.Price = 250;
 
         var data = resource.Data.ToArray();
-        var parsed = new CatalogValueResource(TestKey, data);
+        var parsed = new TerrainToolResource(TestKey, data);
 
         data[^4..].Should().Equal(0xEF, 0xBE, 0xAD, 0xDE);
         parsed.Unknown1.Should().Be(0xDEADBEEF);
@@ -124,7 +124,7 @@ public class CatalogValueResourceTests
     {
         var data = Build(version, SampleCommon(), 0x00, 0x00, 0x00, 0x00);
 
-        var act = () => new CatalogValueResource(TestKey, data);
+        var act = () => new TerrainToolResource(TestKey, data);
 
         act.Should().Throw<UnsupportedResourceVersionException>();
     }
@@ -134,11 +134,11 @@ public class CatalogValueResourceTests
     [InlineData(2u)]
     public void Serialize_UnsupportedVersion_IsRefused(uint version)
     {
-        var resource = new CatalogValueResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = version };
+        var resource = new TerrainToolResource(TestKey, ReadOnlyMemory<byte>.Empty) { Version = version };
 
         var act = () => resource.Data;
 
-        act.Should().Throw<InvalidOperationException>();
+        act.Should().Throw<InvalidOperationException>().WithMessage("*cannot be written*");
     }
 
     [Theory]
@@ -149,7 +149,7 @@ public class CatalogValueResourceTests
     {
         var data = Build(1, SampleCommon(), 0x05, 0x00, 0x00, 0x00);
 
-        var act = () => new CatalogValueResource(TestKey, data.AsMemory(0, data.Length - missing));
+        var act = () => new TerrainToolResource(TestKey, data.AsMemory(0, data.Length - missing));
 
         // Whether the data ends inside the value or inside the common block, it is reported as a format error.
         act.Should().Throw<ResourceFormatException>();
@@ -160,38 +160,41 @@ public class CatalogValueResourceTests
     {
         var data = Build(1, SampleCommon(), 0x05, 0x00, 0x00, 0x00, 0xAA);
 
-        var act = () => new CatalogValueResource(TestKey, data);
+        var act = () => new TerrainToolResource(TestKey, data);
 
-        act.Should().Throw<ResourceFormatException>();
+        act.Should().Throw<ResourceFormatException>().WithMessage("*1 byte(s) after the last field*");
     }
 
     [Theory]
-    [InlineData(CatalogValueResourceFactory.TerrainToolType)]
-    [InlineData(CatalogValueResourceFactory.PondType)]
-    public void Registry_ResolvesTypeToFactory(uint type)
+    [InlineData(TerrainToolResource.TypeId, typeof(TerrainToolResourceFactory), typeof(TerrainToolResource))]
+    [InlineData(PondResource.TypeId, typeof(PondResourceFactory), typeof(PondResource))]
+    public void Registry_ResolvesEachTypeToItsOwnWrapper(uint type, Type factoryType, Type resourceType)
     {
         var registry = ResourceHandlerRegistry.CreateDefault();
         var data = Build(1, SampleCommon(), 0x02, 0x00, 0x00, 0x00);
 
-        registry.GetWrapperType(type).Should().Be<CatalogValueResourceFactory>();
+        registry.GetWrapperType(type).Should().Be(factoryType);
         var resource = registry.CreateResource(new ResourceKey(type, 0, 1), data, alwaysDefault: false);
 
-        resource.Should().BeOfType<CatalogValueResource>().Which.Unknown1.Should().Be(2);
+        // Each game type has its own class, so scan output and the UI name it rather than a shared wrapper.
+        resource.Should().BeOfType(resourceType);
+        ((CatalogValueResource)resource).Unknown1.Should().Be(2);
         resource.Data.ToArray().Should().Equal(data);
     }
 
     [Fact]
     public void TypeIds_AreCorrect()
     {
-        CatalogValueResourceFactory.TerrainToolType.Should().Be(0x1427C109);
-        CatalogValueResourceFactory.PondType.Should().Be(0x5003333C);
+        TerrainToolResource.TypeId.Should().Be(0x1427C109);
+        PondResource.TypeId.Should().Be(0x5003333C);
     }
 
     [Fact]
-    public void Factory_CreateEmpty_ReturnsResourceWithDefaults()
+    public void Factories_CreateEmpty_ReturnResourceWithDefaults()
     {
-        var resource = new CatalogValueResourceFactory().CreateEmpty(TestKey);
-
-        resource.Should().BeOfType<CatalogValueResource>().Which.Version.Should().Be(1);
+        new TerrainToolResourceFactory().CreateEmpty(TestKey)
+            .Should().BeOfType<TerrainToolResource>().Which.Version.Should().Be(1);
+        new PondResourceFactory().CreateEmpty(new ResourceKey(PondResource.TypeId, 0, 1))
+            .Should().BeOfType<PondResource>().Which.Version.Should().Be(1);
     }
 }

@@ -254,7 +254,7 @@ public class GameFormatTypeRegistrationTests
     // ------------------------------------------------------------------
 
     [Theory]
-    [InlineData(0x99C07284u, 7u)] // platform trim, on the CFLT wrapper
+    [InlineData(0x99C07284u, 7u)] // platform trim (CFLT layout, own wrapper)
     [InlineData(0xFE33068Eu, 7u)] // wall trim
     [InlineData(0x13CF0ED2u, 7u)] // deco trim
     [InlineData(0xFF56010Cu, 1u)] // object catalog set
@@ -295,7 +295,8 @@ public class GameFormatTypeRegistrationTests
     [Fact]
     public void Cflt_KeepsWritingEveryVersion()
     {
-        // The platform-trim write gate is keyed on the resource type; plain CFLT writes any version, as legacy does.
+        // Platform trim shares the CFLT layout but refuses unverified versions; plain CFLT writes any version, as
+        // legacy does.
         var key = new ResourceKey(TS4Tools.Wrappers.CatalogResource.CfltResource.TypeId, 0, 1);
         var cflt = new TS4Tools.Wrappers.CatalogResource.CfltResource(key, default) { Version = 6 };
 
@@ -305,8 +306,8 @@ public class GameFormatTypeRegistrationTests
     [Fact]
     public void Cflt_KeepsReadingEveryVersion()
     {
-        // Legacy reads CFLT with one layout whatever the version (CFLTResource.cs lines 115-126); the version gate
-        // added for platform trim must not reach the legacy type.
+        // Legacy reads CFLT with one layout whatever the version (CFLTResource.cs lines 115-126); the version gate of
+        // platform trim, which has the same layout, must not reach the legacy type.
         var key = new ResourceKey(TS4Tools.Wrappers.CatalogResource.CfltResource.TypeId, 0, 1);
         var data = new TS4Tools.Wrappers.CatalogResource.CfltResource(key, default) { Version = 3 }.Data.ToArray();
 

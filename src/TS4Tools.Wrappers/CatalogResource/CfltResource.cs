@@ -8,33 +8,12 @@ namespace TS4Tools.Wrappers.CatalogResource;
 /// Resource Type: 0x84C23219
 /// Source: CFLTResource.cs lines 27-162
 /// </summary>
-/// <remarks>
-/// Also wraps platform trim (<see cref="CfltResourceFactory.PlatformTrimType"/>), which has the same layout.
-/// </remarks>
 public sealed class CfltResource : SimpleCatalogResource
 {
     /// <summary>
     /// Resource type ID for CFLT resources.
     /// </summary>
     public const uint TypeId = 0x84C23219;
-
-    /// <summary>
-    /// The only version of platform trim (<see cref="CfltResourceFactory.PlatformTrimType"/>) whose layout is
-    /// verified against game data.
-    /// </summary>
-    public const uint PlatformTrimVersion = 0x07;
-
-    /// <inheritdoc/>
-    /// <remarks>
-    /// Legacy reads every CFLT version with one layout (CFLTResource.cs lines 115-126). Platform trim has no legacy
-    /// reader, so only its verified version is accepted.
-    /// </remarks>
-    protected override uint? MaxSupportedVersion => IsPlatformTrim ? PlatformTrimVersion : null;
-
-    /// <inheritdoc/>
-    protected override uint? MinSupportedVersion => IsPlatformTrim ? PlatformTrimVersion : null;
-
-    private bool IsPlatformTrim => Key.ResourceType == CfltResourceFactory.PlatformTrimType;
 
     #region Properties
 
@@ -86,9 +65,6 @@ public sealed class CfltResource : SimpleCatalogResource
     /// </remarks>
     protected override void ParseTypeSpecific(ReadOnlySpan<byte> data, ref int offset)
     {
-        if (IsPlatformTrim)
-            CheckPlatformTrimLength(data, offset);
-
         // TRIMRef (ITG order, 16 bytes)
         TrimRef = TgiReference.Parse(data[offset..]);
         offset += TgiReference.SerializedSize;
@@ -112,28 +88,6 @@ public sealed class CfltResource : SimpleCatalogResource
         // Unk02 (uint)
         Unk02 = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
         offset += 4;
-    }
-
-    // TRIMRef (16) + MaterialVariant (4) + MODLRef (16) + SwatchGrouping (8), before the colour count byte.
-    private const int FixedPrefixSize = TgiReference.SerializedSize + 4 + TgiReference.SerializedSize + 8;
-
-    /// <summary>
-    /// Platform trim has no legacy reader, so, like the other types legacy never handled, it must be exactly the
-    /// verified layout: missing bytes are reported as malformed and extra bytes are refused rather than dropped when
-    /// the resource is written back. Plain CFLT keeps the legacy behaviour (CFLTResource.cs lines 115-126).
-    /// </summary>
-    private static void CheckPlatformTrimLength(ReadOnlySpan<byte> data, int offset)
-    {
-        int remaining = data.Length - offset;
-        if (remaining < FixedPrefixSize + 1)
-            throw new ResourceFormatException($"Platform trim truncated: {remaining} bytes follow the common block, at least {FixedPrefixSize + 1 + 4} are needed.");
-
-        int colorCount = data[offset + FixedPrefixSize];
-        int expected = FixedPrefixSize + 1 + (colorCount * 4) + 4;
-        if (remaining < expected)
-            throw new ResourceFormatException($"Platform trim truncated: {colorCount} colors need {expected} bytes after the common block, {remaining} remain.");
-        if (remaining > expected)
-            throw new ResourceFormatException($"Platform trim has {remaining - expected} byte(s) after its last field; the layout is not the verified one.");
     }
 
     /// <inheritdoc/>

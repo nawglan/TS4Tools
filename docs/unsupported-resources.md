@@ -105,7 +105,7 @@ None.
 | `0x0D338A3A` | THUM | ThumbnailResource | 468 |
 | `0x122FC66A` | _XML | TextResource | 1 |
 | `0x13CF0ED2` | UNKN | DecoTrimResource | 396 |
-| `0x1427C109` | UNKN | CatalogValueResource | 18 |
+| `0x1427C109` | UNKN | TerrainToolResource | 18 |
 | `0x16CA6BC4` | _THM | ThumResource | 2,366 |
 | `0x1A8506C5` | _XML | TextResource | 2 |
 | `0x1B25A024` | _XML | TextResource | 2 |
@@ -125,7 +125,7 @@ None.
 | `0x4115F9D5` | _XML | TextResource | 19 |
 | `0x48C28979` | CLCT | C48c28979CatalogResource | 528 |
 | `0x4F726BBE` | FTPT | RcolResource | 518 |
-| `0x5003333C` | UNKN | CatalogValueResource | 12 |
+| `0x5003333C` | UNKN | PondResource | 12 |
 | `0x545AC67A` | DATA | SimDataResource | 238,920 |
 | `0x5B282D45` | THUM | ThumbnailResource | 2,914 |
 | `0x669499DC` | UNKN | TextResource | 210 |
@@ -141,7 +141,7 @@ None.
 | `0x9151E6BC` | CWST | HalfWallResource | 60 |
 | `0x91EDBD3E` | CRST | RoofStyleResource | 72 |
 | `0x9917EACD` | RNDP | RcolResource | 12 |
-| `0x99C07284` | UNKN | CfltResource | 1,002 |
+| `0x99C07284` | UNKN | PlatformTrimResource | 1,002 |
 | `0x99D98089` | _XML | TextResource | 4 |
 | `0x9A20CD1C` | CSTR | CstrResource | 1,894 |
 | `0x9AFE47F5` | UNKN | TextResource | 6 |

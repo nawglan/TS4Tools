@@ -146,85 +146,11 @@ public class CfltResourceTests
         resource.TrimRef.Should().Be(TgiReference.Empty);
     }
 
-    /// <summary>
-    /// Platform trim (0x99C07284, Sims4Studio "PlatformResource") has no legacy handler. Its game resources are
-    /// version 7 and carry the CFLT fields in the CFLT order (CFLTResource.cs lines 115-126); the values below are
-    /// those of a game resource as Sims4Studio shows them (TrimKey, MaterialVariant, ModelKey, PrototypeId,
-    /// SwatchColors, U1).
-    /// </summary>
-    [Fact]
-    public void PlatformTrimType_ResolvesToCflt_AndRoundTripsGameLayout()
-    {
-        var registry = ResourceHandlerRegistry.CreateDefault();
-        registry.GetWrapperType(CfltResourceFactory.PlatformTrimType).Should().Be<CfltResourceFactory>();
-
-        var common = new CatalogCommon();
-        var commonBytes = new byte[common.GetSerializedSize()];
-        common.WriteTo(commonBytes);
-        byte[] data =
-        [
-            0x07, 0x00, 0x00, 0x00, // version
-            .. commonBytes,
-            0x59, 0xC1, 0x7B, 0x82, 0xDA, 0x2A, 0x17, 0xAC, 0x0C, 0xF8, 0xBC, 0x76, 0x00, 0x00, 0x00, 0x00, // TRIM key (ITG)
-            0xD6, 0xF5, 0x5C, 0xDE, // material variant
-            0x59, 0xC1, 0x7B, 0x82, 0xDA, 0x2A, 0x17, 0xAC, 0x33, 0x12, 0x66, 0x01, 0x00, 0x00, 0x00, 0x00, // MODL key (ITG)
-            0x5F, 0xE8, 0x33, 0x89, 0xCE, 0x20, 0xA7, 0xEA, // swatch grouping
-            0x02, 0x4B, 0x64, 0x78, 0xFF, 0xC2, 0xC2, 0xC2, 0xFF, // two colours
-            0x01, 0x00, 0x00, 0x00, // unk02
-        ];
-
-        var key = new ResourceKey(CfltResourceFactory.PlatformTrimType, 0, 0x3FB57);
-        var resource = registry.CreateResource(key, data, alwaysDefault: false);
-
-        var platform = resource.Should().BeOfType<CfltResource>().Subject;
-        platform.Version.Should().Be(7u);
-        platform.TrimRef.Should().Be(new TgiReference(0xAC172ADA827BC159, 0x76BCF80C, 0));
-        platform.MaterialVariant.Should().Be(0xDE5CF5D6u);
-        platform.ModlRef.Should().Be(new TgiReference(0xAC172ADA827BC159, 0x01661233, 0));
-        platform.SwatchGrouping.Should().Be(0xEAA720CE8933E85FUL);
-        platform.Colors.Count.Should().Be(2);
-        platform.Unk02.Should().Be(1u);
-        resource.Data.ToArray().Should().Equal(data);
-    }
-
-    private static readonly ResourceKey PlatformTrimKey = new(CfltResourceFactory.PlatformTrimType, 0, 1);
-
-    private static byte[] PlatformTrimSample(int colorCount = 2)
-    {
-        var sample = new CfltResource(PlatformTrimKey, ReadOnlyMemory<byte>.Empty);
-        for (int i = 0; i < colorCount; i++)
-            sample.Colors.Add(0xFF000000u + (uint)i);
-        return sample.Data.ToArray();
-    }
-
-    [Fact]
-    public void PlatformTrim_TrailingBytes_AreRefused()
-    {
-        // Platform trim has no legacy reader; bytes after Unk02 would be dropped on write, so they are refused.
-        byte[] data = [.. PlatformTrimSample(), 0xAA, 0xBB, 0xCC, 0xDD];
-
-        var act = () => new CfltResource(PlatformTrimKey, data);
-
-        act.Should().Throw<ResourceFormatException>().WithMessage("*4 byte(s) after*");
-    }
-
-    [Theory]
-    [InlineData(1)]  // inside Unk02
-    [InlineData(5)]  // inside the colour values
-    [InlineData(20)] // before the colour count
-    public void PlatformTrim_Truncated_IsResourceFormatException(int cut)
-    {
-        var full = PlatformTrimSample();
-
-        var act = () => new CfltResource(PlatformTrimKey, full.AsMemory(0, full.Length - cut));
-
-        act.Should().Throw<ResourceFormatException>().WithMessage("*truncated*");
-    }
-
     [Fact]
     public void Cflt_TrailingBytes_AreStillAccepted()
     {
-        // Legacy CFLT (CFLTResource.cs lines 115-126) ignores bytes after Unk02; the platform-trim rule must not reach it.
+        // Legacy CFLT (CFLTResource.cs lines 115-126) ignores bytes after Unk02. The exact-length rule of the types
+        // legacy never handled (e.g. PlatformTrimResource) must not reach it.
         var plain = new CfltResource(TestKey, ReadOnlyMemory<byte>.Empty).Data.ToArray();
         byte[] data = [.. plain, 0xAA];
 
@@ -234,17 +160,9 @@ public class CfltResourceTests
     }
 
     [Fact]
-    public void PlatformTrim_UnverifiedVersion_IsNotWritten()
-    {
-        var platform = new CfltResource(PlatformTrimKey, ReadOnlyMemory<byte>.Empty) { Version = 6 };
-
-        FluentActions.Invoking(() => platform.Data).Should().Throw<InvalidOperationException>().WithMessage("*cannot be written*");
-    }
-
-    [Fact]
     public void Serialize_TooManyColors_IsRefused()
     {
-        // ColorList stores its count in one byte; 256 colours would wrap to 0 and could not be read back.
+        // ColorList stores its count in one byte; legacy refuses more than 255 (Convert.ToByte in WriteListCount).
         var cflt = new CfltResource(TestKey, ReadOnlyMemory<byte>.Empty);
         for (int i = 0; i <= ColorList.MaxCount; i++)
             cflt.Colors.Add((uint)i);
@@ -252,31 +170,74 @@ public class CfltResourceTests
         FluentActions.Invoking(() => cflt.Data).Should().Throw<InvalidOperationException>().WithMessage("*at most 255*");
     }
 
+    /// <summary>A simple catalog type that sets only a minimum version, which no game wrapper does today.</summary>
+    private sealed class MinOnlyCatalog(ResourceKey key, ReadOnlyMemory<byte> data) : SimpleCatalogResource(key, data)
+    {
+        protected override uint? MinSupportedVersion => 5;
+        protected override void ParseTypeSpecific(ReadOnlySpan<byte> data, ref int offset) { }
+        protected override void SerializeTypeSpecific(Span<byte> buffer, ref int offset) { }
+        protected override int GetTypeSpecificSerializedSize() => 0;
+    }
+
+    [Fact]
+    public void Parse_BelowMinimumWithNoMaximum_NamesTheMinimum()
+    {
+        var data = new MinOnlyCatalog(TestKey, ReadOnlyMemory<byte>.Empty) { Version = 5 }.Data.ToArray();
+        BinaryPrimitives.WriteUInt32LittleEndian(data, 4);
+
+        var act = () => new MinOnlyCatalog(TestKey, data);
+
+        var ex = act.Should().Throw<UnsupportedResourceVersionException>().Which;
+        ex.Message.Should().Contain("older than the lowest version").And.Contain("0x5");
+        ex.MaxSupportedVersion.Should().Be(uint.MaxValue, "the type has no upper bound");
+    }
+
+    [Fact]
+    public void Parse_EmptyData_CreatesDefaults()
+    {
+        // TypedResource treats empty data as a new resource, so the length guard below never sees zero bytes.
+        var act = () => new CfltResource(TestKey, ReadOnlyMemory<byte>.Empty);
+
+        act.Should().NotThrow();
+    }
+
     [Theory]
-    [InlineData(0)]
+    [InlineData(1)]
     [InlineData(2)]
+    [InlineData(3)]
     public void Parse_ShorterThanVersion_IsResourceFormatException(int length)
     {
         var act = () => new CfltResource(TestKey, new byte[length].AsMemory());
 
-        if (length == 0)
-            act.Should().NotThrow("empty data is a new resource with defaults");
-        else
-            act.Should().Throw<ResourceFormatException>().WithMessage("*too short for its version*");
+        act.Should().Throw<ResourceFormatException>().WithMessage("*too short for its version*");
     }
 
-    [Fact]
-    public void Parse_TruncatedAtSingleByteCommonField_IsResourceFormatException()
+    /// <summary>
+    /// Every cut inside the common block must surface as malformed data. Single-byte reads in CatalogCommon throw
+    /// IndexOutOfRangeException rather than ArgumentOutOfRangeException: the product-style count and PackOptions
+    /// (common version 10+), and Unused2/Unused3 (common version below 10, CatalogCommon.cs lines 186-193).
+    /// </summary>
+    [Theory]
+    [InlineData(11u, (byte)0)]
+    [InlineData(9u, (byte)0)]
+    [InlineData(9u, (byte)1)] // Unused2 > 0, so Unused3 is read too
+    public void Parse_TruncatedInsideCommonBlock_IsResourceFormatException(uint commonVersion, byte unused2)
     {
-        // Single-byte reads in CatalogCommon (the product-style count, PackOptions, Unused2/3) throw
-        // IndexOutOfRangeException rather than ArgumentOutOfRangeException; both must surface as malformed data.
-        var full = new CfltResource(TestKey, ReadOnlyMemory<byte>.Empty).Data.ToArray();
+        var cflt = new CfltResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        cflt.CommonBlock.CommonBlockVersion = commonVersion;
+        cflt.CommonBlock.Unused2 = unused2;
+        var full = cflt.Data.ToArray();
+        int commonEnd = 4 + cflt.CommonBlock.GetSerializedSize();
 
-        for (int length = 5; length < 4 + new CatalogCommon().GetSerializedSize(); length++)
+        // The full resource parses, so every failure below comes from the cut.
+        new CfltResource(TestKey, full).CommonBlock.CommonBlockVersion.Should().Be(commonVersion);
+
+        for (int length = 5; length < commonEnd; length++)
         {
             var act = () => new CfltResource(TestKey, full.AsMemory(0, length));
 
-            act.Should().Throw<ResourceFormatException>($"data cut to {length} bytes ends inside the common block");
+            act.Should().Throw<ResourceFormatException>($"data cut to {length} bytes ends inside the common block")
+                .WithMessage("*truncated inside its catalog common block*");
         }
     }
 }

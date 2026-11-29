@@ -179,7 +179,7 @@ public class ObjectCatalogSetResourceTests
         for (int i = 0; i < 256; i++)
             set.Colors.Add(0xFF000000);
 
-        FluentActions.Invoking(() => set.Data).Should().Throw<InvalidOperationException>();
+        FluentActions.Invoking(() => set.Data).Should().Throw<InvalidOperationException>().WithMessage("*at most 255*");
     }
 
     [Fact]

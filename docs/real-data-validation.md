@@ -8,7 +8,7 @@ serialized back; the output must be byte-identical to the decompressed original.
 TS4TOOLS_REALDATA_WRITE_DOCS=1 dotnet test tests/TS4Tools.Wrappers.Tests --filter FullyQualifiedName~RealData
 ```
 
-Sample cap: 200 resources per type per package 
+Sample cap: none (full run) resources per type per package 
 (`TS4TOOLS_REALDATA_CAP`, 0 = all).
 
 Columns: *present* = resources of the type in the scanned packages; *sampled* = parsed;
@@ -42,27 +42,27 @@ Resources without a registered wrapper (not checked): 18410.
 | Type | Wrapper | Family | Pkgs | Present | Sampled | Read | Parse | Write | Empty | Unsupp. | Legacy (rewrite/accepted) | Mismatch (stable) | Fail | First failure |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | `0x0069453E` | Text | Data | 1 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x00B2D882` | Image | Image | 5 | 1340 | 771 | 0 | 0 | 0 | 132 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x015A1849` | Geom | Rcol | 7 | 11415 | 1302 | 0 | 0 | 0 | 5 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x00B2D882` | Image | Image | 5 | 1340 | 1340 | 0 | 0 | 0 | 156 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x015A1849` | Geom | Rcol | 7 | 11415 | 11415 | 0 | 0 | 0 | 67 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0166038C` | NameMap | Data | 2 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x01661233` | Rcol | Rcol | 5 | 7023 | 686 | 0 | 0 | 0 | 66 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x01D0E75D` | Rcol | Rcol | 3 | 7141 | 395 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x01D10F34` | Rcol | Rcol | 5 | 13833 | 780 | 0 | 0 | 0 | 21 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x01661233` | Rcol | Rcol | 5 | 7023 | 7023 | 0 | 0 | 0 | 310 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x01D0E75D` | Rcol | Rcol | 3 | 7141 | 7141 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x01D10F34` | Rcol | Rcol | 5 | 13833 | 13833 | 0 | 0 | 0 | 142 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x02019972` | Rcol | Rcol | 2 | 42 | 42 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x025ED6F4` | SimOutfit | CAS | 6 | 1182 | 650 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x02D5DF13` | Text | Data | 8 | 1004 | 716 | 0 | 0 | 0 | 44 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x025ED6F4` | SimOutfit | CAS | 6 | 1182 | 1182 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x02D5DF13` | Text | Data | 8 | 1004 | 1004 | 0 | 0 | 0 | 44 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x033260E3` | TrackMask | Animation/Misc | 1 | 18 | 18 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x033B2B66` | Rcol | Rcol | 4 | 1256 | 343 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x034AEECB` | CasPart | CAS | 10 | 18947 | 1741 | 0 | 0 | 0 | 1 | 24 | 0/0 | 0 (0) | 0 |  |
+| `0x033B2B66` | Rcol | Rcol | 4 | 1256 | 1256 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x034AEECB` | CasPart | CAS | 10 | 18947 | 18947 | 0 | 0 | 0 | 8 | 24 | 0/0 | 0 (0) | 0 |  |
 | `0x0354796A` | SkinTone | CAS | 5 | 47 | 47 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0355E0A6` | Rcol | Rcol | 2 | 113 | 113 | 0 | 0 | 0 | 0 | 0 | 4/0 | 0 (0) | 0 |  |
 | `0x03B33DDF` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x03B4C61D` | Rcol | Rcol | 5 | 4685 | 569 | 0 | 0 | 0 | 55 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x03B4C61D` | Rcol | Rcol | 5 | 4685 | 4685 | 0 | 0 | 0 | 62 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x03E9D964` | Text | Data | 1 | 80 | 80 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0418FE2A` | Cfen | Catalog | 4 | 341 | 341 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x067CAA11` | BlendGeometry | CAS | 1 | 537 | 200 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x067CAA11` | BlendGeometry | CAS | 1 | 537 | 537 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x07936CE0` | Cblk | Catalog | 1 | 32 | 32 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x0C772E27` | Text | Data | 1 | 217 | 200 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x0C772E27` | Text | Data | 1 | 217 | 217 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0D338A3A` | Thumbnail | Image | 1 | 25 | 25 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0E4D15FB` | Text | Data | 1 | 23 | 23 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x16CA6BC4` | Thum | Image | 5 | 240 | 240 | 0 | 0 | 0 | 4 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -76,73 +76,73 @@ Resources without a registered wrapper (not checked): 18410.
 | `0x2E47A104` | Text | Data | 1 | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x2F7D0004` | Image | Image | 1 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x2FAE983E` | Cfnd | Catalog | 3 | 101 | 101 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x319E4F1D` | Cobj | Catalog | 8 | 18486 | 1452 | 0 | 0 | 0 | 21 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x339BC5BD` | Text | Data | 1 | 562 | 200 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x3453CF95` | Rle | Image | 6 | 2422 | 973 | 0 | 0 | 0 | 213 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x3C1AF1F2` | Thumbnail | Image | 2 | 1030 | 277 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x3C2A8647` | Thumbnail | Image | 2 | 16983 | 337 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x319E4F1D` | Cobj | Catalog | 8 | 18486 | 18486 | 0 | 0 | 0 | 86 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x339BC5BD` | Text | Data | 1 | 562 | 562 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x3453CF95` | Rle | Image | 6 | 2422 | 2422 | 0 | 0 | 0 | 1187 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x3C1AF1F2` | Thumbnail | Image | 2 | 1030 | 1030 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x3C2A8647` | Thumbnail | Image | 2 | 16983 | 16983 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x3F0C529A` | Cspn | Catalog | 1 | 33 | 33 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x48C28979` | C48c28979Catalog | Catalog | 1 | 14 | 14 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x48C75CE3` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x4F726BBE` | Rcol | Rcol | 1 | 35 | 35 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x4F739CEE` | Text | Data | 1 | 14 | 14 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x51077643` | Text | Data | 1 | 17 | 17 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x545AC67A` | SimData | Data | 8 | 12448 | 1446 | 0 | 0 | 0 | 38 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x545AC67A` | SimData | Data | 8 | 12448 | 12448 | 0 | 0 | 0 | 181 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x598F28E7` | Text | Data | 1 | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x5B02819E` | Text | Data | 1 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x6017E896` | Text | Data | 1 | 324 | 200 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x6B20C4F3` | Clip | Animation/Misc | 6 | 11890 | 988 | 0 | 0 | 0 | 137 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x6017E896` | Text | Data | 1 | 324 | 324 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x6B20C4F3` | Clip | Animation/Misc | 6 | 11890 | 11890 | 0 | 0 | 0 | 403 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x6E0DDA9F` | Text | Data | 1 | 20 | 20 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x6FA49828` | Text | Data | 1 | 7 | 7 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x71BDB8A2` | StyleLook | CAS | 5 | 586 | 390 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x71BDB8A2` | StyleLook | CAS | 5 | 586 | 586 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x73996BEB` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x74050B1F` | Strm | Catalog | 7 | 263 | 263 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x76BCF80C` | Trim | Animation/Misc | 2 | 35 | 35 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x7DF2169C` | Text | Data | 4 | 60 | 60 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x81CA1A10` | Mtbl | Animation/Misc | 8 | 2186 | 691 | 0 | 0 | 0 | 629 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x81CA1A10` | Mtbl | Animation/Misc | 8 | 2186 | 2186 | 0 | 0 | 0 | 2123 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x84C23219` | Cflt | Catalog | 1 | 53 | 53 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x8EAF13DE` | Rig | Animation/Misc | 8 | 1245 | 533 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x8EAF13DE` | Rig | Animation/Misc | 8 | 1245 | 1245 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x91EDBD3E` | RoofStyle | Catalog | 1 | 12 | 12 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9917EACD` | Rcol | Rcol | 1 | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x99C07284` | Cflt | Catalog | 2 | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x99C07284` | PlatformTrim | Catalog | 2 | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9A20CD1C` | Cstr | Catalog | 4 | 87 | 87 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9AFE47F5` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9C07855F` | Text | Data | 1 | 17 | 17 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9C925813` | Image | Image | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x9D1AB874` | Rcol | Rcol | 1 | 374 | 200 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x9D1AB874` | Rcol | Rcol | 1 | 374 | 374 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9F5CFF10` | Cstl | Catalog | 1 | 13 | 13 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xA0451CBD` | ModularPieceCatalog | Catalog | 1 | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xA057811C` | Cfrz | Catalog | 1 | 46 | 46 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xA1FF2FC4` | Thumbnail | Image | 1 | 25 | 25 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xA8F7B517` | A8f7b517Catalog | Catalog | 1 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xAC03A936` | GenericMtx | Catalog | 2 | 11 | 11 | 0 | 0 | 0 | 5 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xAC16FBEC` | GeomList | CAS | 8 | 888 | 445 | 0 | 0 | 0 | 12 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xAC16FBEC` | GeomList | CAS | 8 | 888 | 888 | 0 | 0 | 0 | 12 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xAEE860E4` | CrossblendedTexture | Animation/Misc | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB0118C15` | Tmlt | Animation/Misc | 4 | 176 | 176 | 0 | 0 | 0 | 1 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB0311D0F` | Crtr | Catalog | 1 | 50 | 50 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xB4F762C9` | Cflr | Catalog | 6 | 319 | 260 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xB4F762C9` | Cflr | Catalog | 6 | 319 | 319 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB61DE6B4` | Text | Data | 1 | 60 | 60 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB6C8B6A0` | Image | Image | 2 | 10 | 10 | 0 | 0 | 0 | 9 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB734E44F` | Rcol | Rcol | 1 | 14 | 14 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xBA7B60B8` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xBA856C78` | Rle | Image | 4 | 127 | 127 | 0 | 0 | 0 | 6 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xBC4A5044` | ClipHeader | Animation/Misc | 10 | 35461 | 1788 | 0 | 0 | 0 | 162 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xBDD82221` | Auev | Animation/Misc | 2 | 599 | 201 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xBC4A5044` | ClipHeader | Animation/Misc | 10 | 35461 | 35461 | 0 | 0 | 0 | 588 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xBDD82221` | Auev | Animation/Misc | 2 | 599 | 599 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xC020FCAD` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xC0DB5AE7` | ObjectDefinition | Catalog | 8 | 18671 | 1452 | 0 | 0 | 0 | 17 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xC0DB5AE7` | ObjectDefinition | Catalog | 8 | 18671 | 18671 | 0 | 0 | 0 | 86 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xC202C770` | Text | Data | 3 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xC5F6763E` | SimModifier | Animation/Misc | 2 | 286 | 210 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xC5F6763E` | SimModifier | Animation/Misc | 2 | 286 | 286 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xCB5FDDC7` | Text | Data | 1 | 77 | 77 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xD3044521` | Rcol | Rcol | 8 | 1231 | 675 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xD382BF57` | Rcol | Rcol | 6 | 4083 | 538 | 0 | 0 | 0 | 83 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xD5F0F921` | Cwal | Catalog | 6 | 1553 | 276 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xDB43E069` | DeformerMap | CAS | 1 | 250 | 200 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xD3044521` | Rcol | Rcol | 8 | 1231 | 1231 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xD382BF57` | Rcol | Rcol | 6 | 4083 | 4083 | 0 | 0 | 0 | 83 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xD5F0F921` | Cwal | Catalog | 6 | 1553 | 1553 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xDB43E069` | DeformerMap | CAS | 1 | 250 | 250 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xDEBAFB73` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xE04A24A3` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xE350DBD8` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xE6BBD7DE` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xE7ADA79D` | Cftr | Catalog | 1 | 22 | 22 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xE882D22F` | Text | Data | 1 | 733 | 200 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xE882D22F` | Text | Data | 1 | 733 | 733 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xEBCBB16C` | Ctpt | Catalog | 3 | 43 | 43 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xEC3DA10E` | Text | Data | 1 | 11 | 11 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xEC6A8FC6` | Text | Data | 1 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -168,6 +168,6 @@ wrapper cites the legacy code in each check):
 ## Totals
 
 - Types checked: 110
-- Resources sampled: 25431
+- Resources sampled: 204336
 - Refused (unsupported newer versions): 24
 - Failures: 0

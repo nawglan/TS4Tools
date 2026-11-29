@@ -52,9 +52,7 @@ public sealed class GenericMtxResource : SimpleCatalogResource
     protected override void ParseTypeSpecific(ReadOnlySpan<byte> data, ref int offset)
     {
         // There are no type-specific fields: the resource ends with the common block.
-        if (offset != data.Length)
-            throw new ResourceFormatException(
-                $"{nameof(GenericMtxResource)} has {data.Length - offset} unexpected bytes after the common block.");
+        RequireEnd(data, offset);
     }
 
     /// <inheritdoc/>

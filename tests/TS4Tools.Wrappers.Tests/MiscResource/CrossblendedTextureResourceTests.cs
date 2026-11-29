@@ -126,7 +126,7 @@ public class CrossblendedTextureResourceTests
 
         var act = () => resource.Data;
 
-        act.Should().Throw<InvalidOperationException>();
+        act.Should().Throw<InvalidOperationException>().WithMessage("*can only be written as version*");
     }
 
     [Fact]

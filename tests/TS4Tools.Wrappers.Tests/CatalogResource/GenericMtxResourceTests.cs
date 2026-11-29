@@ -126,7 +126,7 @@ public class GenericMtxResourceTests
 
         var act = () => resource.Data;
 
-        act.Should().Throw<InvalidOperationException>();
+        act.Should().Throw<InvalidOperationException>().WithMessage("*cannot be written*");
     }
 
     [Theory]
