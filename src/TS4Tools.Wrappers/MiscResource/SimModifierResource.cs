@@ -33,9 +33,6 @@ namespace TS4Tools.Wrappers;
 /// </summary>
 public sealed class SimModifierResource : TypedResource
 {
-    // Validation limits
-    private const int MaxBoneEntryCount = 10000;
-
     // Sizes
     private const int TgiBlockSize = 16; // Instance (8) + Type (4) + Group (4)
     private const int BoneEntrySize = 8; // BoneHash (4) + Multiplier (4)
@@ -278,8 +275,17 @@ public sealed class SimModifierResource : TypedResource
 
         // Parse main resource fields
         // Source: SimModifierResource.cs lines 56-63
+        if (data.Length - offset < 4)
+            throw new ResourceFormatException("SMOD data too short for the version");
+
         _version = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
         offset += 4;
+
+        // gender + region + link tag (4 each), sub-region (4, v144+), three ITG keys, bone entry count (4)
+        int fixedSize = 12 + (_version >= SubRegionVersion ? 4 : 0) + (3 * TgiBlockSize) + 4;
+        if (data.Length - offset < fixedSize)
+            throw new ResourceFormatException(
+                $"SMOD data too short for its version {_version} fields: {data.Length - offset} bytes, {fixedSize} needed");
 
         _gender = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
         offset += 4;
@@ -305,18 +311,11 @@ public sealed class SimModifierResource : TypedResource
         // Read bone entries
         // Source: SimModifierResource.cs line 63 - BoneEntryLIst constructor
         // Source: BoneEntryLIst.Parse lines 238-243
-        if (offset + 4 > data.Length)
-            throw new InvalidDataException("Data too short for bone entry count");
-
+        // The count comes from the file: check it against the bytes that remain (the length check above covers
+        // the count itself).
         int boneCount = BinaryPrimitives.ReadInt32LittleEndian(data[offset..]);
         offset += 4;
-
-        if (boneCount < 0 || boneCount > MaxBoneEntryCount)
-            throw new InvalidDataException($"Invalid bone entry count: {boneCount}");
-
-        int requiredBoneDataLength = boneCount * BoneEntrySize;
-        if (offset + requiredBoneDataLength > data.Length)
-            throw new InvalidDataException($"Data too short for {boneCount} bone entries");
+        CountGuard.Check(boneCount, data.Length - offset, BoneEntrySize, "SMOD bone entry");
 
         // Parse bone entries
         // Source: BoneEntry.Parse lines 265-270

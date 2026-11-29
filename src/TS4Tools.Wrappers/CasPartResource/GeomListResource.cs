@@ -30,14 +30,15 @@ public sealed class GeomListResource : TypedResource
     private readonly List<GeomReferenceBlock> _referenceBlocks = [];
 
     /// <summary>
-    /// The ContexData header: version, key lists and the single object entry (position, length) as read.
+    /// The ContexData header: version, key lists and the single object entry (position, length), as read and then
+    /// as last written.
     /// </summary>
     /// <remarks>
     /// Source: GEOMListResource.cs lines 63-84. On write the object entry is recomputed from the content
     /// (GEOMListResource.cs lines 112-117): <see cref="ContextData.ObjectData"/> is replaced by the entry that was
     /// written, so an edit to it does not survive. The header's object count is <see cref="ObjectCount"/>.
-    /// Edits to the version or the key lists of a resource that did not parse (<see cref="IsValid"/> false) are
-    /// refused when the data is written; its object entry is left as read.
+    /// A resource that did not parse (<see cref="IsValid"/> false) writes its original bytes, so any edit made
+    /// here (version, key lists or object entries) is refused when the data is written.
     /// </remarks>
     public ContextData ContextData { get; private set; } = new();
 
@@ -231,16 +232,24 @@ public sealed class GeomListResource : TypedResource
         // where Size itself already starts at 4 (the count). Real game files carry the same value.
         uint objectLen = CalculateReferenceBlockListSize() + 4 + 4;
 
-        // The object entry is derived from the content, so keep the exposed list equal to what is written. Not
-        // while unparsed data is held: the raw bytes are what gets written then, and this is only a comparison.
-        if (IsValid || _rawData.Length == 0)
+        if (!IsValid && _rawData.Length > 0)
         {
-            ContextData.ObjectData.Clear();
-            ContextData.ObjectData.Add(new ContextObjectEntry(objectPos, objectLen));
+            // Unparsed data is held: the raw bytes are what gets written, and this output only serves to detect
+            // edits (UnparsedDataGuard). Write the held entries so that an edit to them is detected too.
+            foreach (var entry in ContextData.ObjectData)
+            {
+                writer.Write(entry.Position);
+                writer.Write(entry.Length);
+            }
+        }
+        else
+        {
+            // The object entry is derived from the content: make the exposed list equal to what is written.
+            ContextData.PublishObjectEntry(new ContextObjectEntry(objectPos, objectLen));
+            writer.Write(objectPos);
+            writer.Write(objectLen);
         }
 
-        writer.Write(objectPos);
-        writer.Write(objectLen);
         writer.Write(ObjectVersion);
 
         // Write reference block list

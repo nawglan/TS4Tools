@@ -315,6 +315,68 @@ public class GeomListResourceTests
         reparsed.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(44, 21));
     }
 
+    private static byte[] ValidDataWithObjectCount(uint objectCount)
+    {
+        using var ms = new MemoryStream();
+        using var writer = new BinaryWriter(ms);
+        writer.Write(1u); // context version
+        writer.Write(0u);
+        writer.Write(0u);
+        writer.Write(0u);
+        writer.Write(objectCount);
+        writer.Write(28u); // objectPosition: right after position and length
+        writer.Write(8u);  // objectLength: no blocks, 4 + 4
+        writer.Write(1u);  // objectVersion
+        writer.Write(0);   // blockCount
+        return ms.ToArray();
+    }
+
+    [Fact]
+    public void ParsedResource_ReplacesObjectDataWithTheWrittenEntry()
+    {
+        var resource = new GeomListResource(TestKey, ValidDataWithObjectCount(1));
+        resource.IsValid.Should().BeTrue();
+        resource.ContextData.ObjectData[0] = new ContextObjectEntry(111, 222);
+        resource.ContextData.ObjectData.Add(new ContextObjectEntry(333, 444));
+
+        var bytes = resource.Data.ToArray();
+
+        resource.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(28, 8));
+        bytes.Should().Equal(ValidDataWithObjectCount(1));
+    }
+
+    // Source: GEOMListResource.cs lines 67, 83-84 and 98: one object entry follows the keys whatever the header's
+    // object count says, and the count is written back as read.
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(5u)]
+    public void HeaderObjectCount_IsKeptVerbatim(uint objectCount)
+    {
+        var data = ValidDataWithObjectCount(objectCount);
+
+        var resource = new GeomListResource(TestKey, data);
+
+        resource.IsValid.Should().BeTrue();
+        resource.ObjectCount.Should().Be(objectCount);
+        resource.ContextData.ObjectData.Should().Equal(new ContextObjectEntry(28, 8));
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void UnparsedResource_RejectsObjectDataEditsOnWrite()
+    {
+        // Same layout as UnparsedResource_KeepsObjectDataAsRead: the entry parses, then the data ends.
+        var data = ValidDataWithObjectCount(1)[..28];
+        var edited = new GeomListResource(TestKey, data);
+        edited.IsValid.Should().BeFalse();
+        edited.ContextData.ObjectData[0] = new ContextObjectEntry(1, 2);
+        var added = new GeomListResource(TestKey, data);
+        added.ContextData.ObjectData.Add(new ContextObjectEntry(3, 4));
+
+        ((Action)(() => _ = edited.Data)).Should().Throw<InvalidOperationException>().WithMessage("*could not be parsed*");
+        ((Action)(() => _ = added.Data)).Should().Throw<InvalidOperationException>().WithMessage("*could not be parsed*");
+    }
+
     [Fact]
     public void UnparsedResource_KeepsObjectDataAsRead()
     {

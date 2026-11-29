@@ -81,28 +81,36 @@ public sealed class BlendGeometryResource : TypedResource
     /// <inheritdoc/>
     public BlendGeometryResource(ResourceKey key, ReadOnlyMemory<byte> data) : base(key, data) { }
 
-    /// <summary>The blend map entries of one LOD.</summary>
-    public IEnumerable<BlendMapEntry> GetLodBlendMap(int lodIndex)
+    /// <summary>
+    /// A copy of the blend map entries of one LOD, taken now: later edits to <see cref="BlendMap"/> do not change it.
+    /// If the LOD counts run past the list, only the entries that exist are returned.
+    /// </summary>
+    public IReadOnlyList<BlendMapEntry> GetLodBlendMap(int lodIndex)
     {
-        var (start, count) = LodRange(lodIndex, static l => l.VertexCount);
-        return BlendMap.Skip(start).Take(count);
+        var (start, count) = LodRange(lodIndex, static l => l.VertexCount, BlendMap.Count);
+        return BlendMap.GetRange(start, count);
     }
 
-    /// <summary>The delta vectors of one LOD.</summary>
-    public IEnumerable<BlendVector> GetLodVectors(int lodIndex)
+    /// <summary>
+    /// A copy of the delta vectors of one LOD, taken now: later edits to <see cref="Vectors"/> do not change it.
+    /// If the LOD counts run past the list, only the vectors that exist are returned.
+    /// </summary>
+    public IReadOnlyList<BlendVector> GetLodVectors(int lodIndex)
     {
-        var (start, count) = LodRange(lodIndex, static l => l.VectorCount);
-        return Vectors.Skip(start).Take(count);
+        var (start, count) = LodRange(lodIndex, static l => l.VectorCount, Vectors.Count);
+        return Vectors.GetRange(start, count);
     }
 
-    private (int Start, int Count) LodRange(int lodIndex, Func<BlendGeometryLod, uint> count)
+    private (int Start, int Count) LodRange(int lodIndex, Func<BlendGeometryLod, uint> count, int available)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(lodIndex);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(lodIndex, Lods.Count);
         long start = 0;
         for (int i = 0; i < lodIndex; i++)
             start += count(Lods[i]);
-        return ((int)Math.Min(start, int.MaxValue), (int)Math.Min(count(Lods[lodIndex]), int.MaxValue));
+        // The LOD counts are editable independently of the lists: clamp to what the list holds.
+        int clampedStart = (int)Math.Min(start, available);
+        return (clampedStart, (int)Math.Min(count(Lods[lodIndex]), available - clampedStart));
     }
 
     /// <inheritdoc/>
@@ -116,17 +124,10 @@ public sealed class BlendGeometryResource : TypedResource
     protected override void Parse(ReadOnlySpan<byte> data)
     {
         // Source: SimModifierResource.cs lines 106-124 (ContexData.Parse): version, four counts, ITG key lists, object list.
-        // The version is checked before the rest is read: another version may not share this layout.
-        if (data.Length < ContextData.HeaderSize)
-            throw new ResourceFormatException($"BGEO data too short for the ContexData header: {data.Length} bytes");
-
-        uint contextVersion = BinaryPrimitives.ReadUInt32LittleEndian(data);
-        if (contextVersion != SupportedContextVersion)
-            throw new UnsupportedResourceVersionException("BGEO ContexData", contextVersion, SupportedContextVersion,
-                $"BGEO ContexData version 0x{contextVersion:X} has no verified layout (only 0x{SupportedContextVersion:X} is supported)");
-
+        // The shared reader refuses any other version before it reads the rest: it may not share this layout.
         int offset = 0;
-        ContextData = ContextData.Read(data, ref offset, "BGEO", out uint objectCount);
+        ContextData = ContextData.Read(
+            data, ref offset, "BGEO", out uint objectCount, supportedVersion: SupportedContextVersion);
 
         // Game data always has exactly one object: the BGEO body, right after the header, up to the end.
         if (objectCount != 1)
@@ -206,9 +207,17 @@ public sealed class BlendGeometryResource : TypedResource
     }
 
     /// <inheritdoc/>
-    /// <exception cref="InvalidOperationException">The LOD counts do not add up to the blend map / vector counts.</exception>
+    /// <exception cref="InvalidOperationException">The LOD counts do not add up to the blend map / vector counts, or
+    /// a version was set to one this wrapper cannot read back.</exception>
     protected override ReadOnlyMemory<byte> Serialize()
     {
+        // Only one layout is known. Writing it under another version number would produce data that Parse refuses
+        // and that the game would read as a layout it is not.
+        if (ContextData.Version != SupportedContextVersion || Version != SupportedVersion)
+            throw new InvalidOperationException(
+                $"BGEO can only be written as ContexData version 0x{SupportedContextVersion:X} and BGEO version " +
+                $"0x{SupportedVersion:X} (got 0x{ContextData.Version:X} and 0x{Version:X})");
+
         long vertexSum = 0, vectorSum = 0;
         foreach (var lod in Lods)
         {
@@ -227,11 +236,14 @@ public sealed class BlendGeometryResource : TypedResource
 
         // Source: SimModifierResource.cs lines 127-143 (ContexData.UnParse). One object entry: the body, which
         // starts right after the header and runs to the end. It is derived from the content, so the exposed list
-        // is replaced by the entry that is written.
-        ContextData.ObjectData.Clear();
-        ContextData.ObjectData.Add(new ContextObjectEntry((uint)headerSize, (uint)bodySize));
+        // is made equal to the entry that is written.
+        var objectEntry = new ContextObjectEntry((uint)headerSize, (uint)bodySize);
+        ContextData.PublishObjectEntry(objectEntry);
         int offset = 0;
-        ContextData.Write(span, ref offset);
+        ContextData.WriteHeaderAndKeys(span, ref offset, objectCount: 1);
+        BinaryPrimitives.WriteUInt32LittleEndian(span[offset..], objectEntry.Position);
+        BinaryPrimitives.WriteUInt32LittleEndian(span[(offset + 4)..], objectEntry.Length);
+        offset += ContextData.ObjectEntrySize;
 
         BinaryPrimitives.WriteUInt32LittleEndian(span[offset..], Magic);
         BinaryPrimitives.WriteUInt32LittleEndian(span[(offset + 4)..], Version);

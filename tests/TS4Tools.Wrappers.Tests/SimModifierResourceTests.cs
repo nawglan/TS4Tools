@@ -268,7 +268,7 @@ public class SimModifierResourceTests
     }
 
     [Fact]
-    public void Parse_TruncatedBoneEntries_ThrowsInvalidDataException()
+    public void Parse_TruncatedBoneEntries_ThrowsResourceFormatException()
     {
         // Arrange
         var data = CreateValidData(boneEntries: [new SimModifierBoneEntry(1, 1.0f)]);
@@ -279,7 +279,51 @@ public class SimModifierResourceTests
         Action act = () => _ = new SimModifierResource(TestKey, truncated);
 
         // Assert
-        act.Should().Throw<InvalidDataException>().WithMessage("*too short*");
+        act.Should().Throw<ResourceFormatException>().WithMessage("*bone entry*");
+    }
+
+    [Fact]
+    public void Parse_NegativeBoneCount_ThrowsResourceFormatException()
+    {
+        // Arrange - the bone entry count is the last four bytes of a resource without bone entries
+        var data = CreateValidData();
+        BitConverter.TryWriteBytes(data.AsSpan(data.Length - 4), -1);
+
+        // Act
+        Action act = () => _ = new SimModifierResource(TestKey, data);
+
+        // Assert
+        act.Should().Throw<ResourceFormatException>().WithMessage("*bone entry*");
+    }
+
+    [Theory]
+    [InlineData(20)] // ends after the ContexData header: no version
+    [InlineData(24)] // ends after the version
+    [InlineData(87)] // one byte short of the bone entry count (20 + 4 + 12 + 48 + 4 = 88)
+    public void Parse_TruncatedMainFields_ThrowsResourceFormatException(int length)
+    {
+        // Arrange
+        var data = CreateValidData()[..length];
+
+        // Act
+        Action act = () => _ = new SimModifierResource(TestKey, data);
+
+        // Assert - not an ArgumentOutOfRangeException from reading past the end
+        act.Should().Throw<ResourceFormatException>().WithMessage("*too short*");
+    }
+
+    [Fact]
+    public void Parse_ObjectCountLargerThanData_ThrowsResourceFormatException()
+    {
+        // Arrange - the key counts fit, the object entries cannot
+        var data = CreateValidData();
+        BitConverter.TryWriteBytes(data.AsSpan(16), 0xFFFFFFFFu);
+
+        // Act
+        Action act = () => _ = new SimModifierResource(TestKey, data);
+
+        // Assert
+        act.Should().Throw<ResourceFormatException>().WithMessage("*ContexData object*");
     }
 
     [Fact]

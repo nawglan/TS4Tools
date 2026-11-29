@@ -181,6 +181,87 @@ public class BlendGeometryResourceTests
     }
 
     [Fact]
+    public void Data_OfUnchangedResource_LeavesObjectDataAlone()
+    {
+        // Reading the data must not disturb state that already matches what is written.
+        var r = new BlendGeometryResource(TestKey, Build(SampleLods()));
+        var before = r.ContextData.ObjectData;
+
+        _ = r.Data;
+
+        r.ContextData.ObjectData.Should().BeSameAs(before);
+    }
+
+    [Theory]
+    [InlineData(4u, 0x600u)]
+    [InlineData(3u, 0x700u)]
+    public void Serialize_RefusesVersionsParseWouldRefuse(uint contextVersion, uint version)
+    {
+        // Only one layout is known: writing it under another version number would not read back.
+        var r = new BlendGeometryResource(TestKey, Build(SampleLods()));
+        r.ContextData.Version = contextVersion;
+        r.Version = version;
+
+        var act = () => r.Data;
+        act.Should().Throw<InvalidOperationException>().WithMessage("*version*");
+    }
+
+    [Fact]
+    public void RoundTrip_KeepsEachKeyInItsOwnList()
+    {
+        // Source: SimModifierResource.cs lines 114-122 and 131-139: public, then external, then delay-load keys,
+        // each in ITG order.
+        var public2 = new ResourceKey(0x11111111, 0x22222222, 0x3333333333333333);
+        var external = new ResourceKey(0x44444444, 0x55555555, 0x6666666666666666);
+        var delayLoad = new ResourceKey(0x77777777, 0x88888888, 0x9999999999999999);
+        var r = (BlendGeometryResource)new BlendGeometryResourceFactory().CreateEmpty(TestKey);
+        r.ContextData.PublicKeys.Add(public2);
+        r.ContextData.ExternalKeys.Add(external);
+        r.ContextData.DelayLoadKeys.Add(delayLoad);
+
+        var bytes = r.Data.ToArray();
+
+        BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(4)).Should().Be(2);
+        BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(8)).Should().Be(1);
+        BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(12)).Should().Be(1);
+        BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(20)).Should().Be(TestKey.Instance);
+        BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(36)).Should().Be(public2.Instance);
+        BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(52)).Should().Be(external.Instance);
+        BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(60)).Should().Be(external.ResourceType);
+        BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(64)).Should().Be(external.ResourceGroup);
+        BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(68)).Should().Be(delayLoad.Instance);
+
+        var again = new BlendGeometryResource(TestKey, bytes);
+        again.ContextData.PublicKeys.Should().Equal(TestKey, public2);
+        again.ContextData.ExternalKeys.Should().Equal(external);
+        again.ContextData.DelayLoadKeys.Should().Equal(delayLoad);
+        again.Data.ToArray().Should().Equal(bytes);
+    }
+
+    [Fact]
+    public void GetLodVectors_ReturnsACopyTakenAtTheCall()
+    {
+        var r = new BlendGeometryResource(TestKey, Build(SampleLods()));
+        var lod0 = r.GetLodVectors(0);
+
+        r.Vectors.Insert(0, new BlendVector(9, 9, 9));
+
+        lod0.Should().Equal(
+            new BlendVector(0x8000, 0x8001, 0x7FFF), new BlendVector(0x8002, 0x8000, 0x8000), new BlendVector(0x8000, 0x8000, 0x8004));
+    }
+
+    [Fact]
+    public void GetLodBlendMap_ClampsToTheEntriesThatExist()
+    {
+        // LOD counts can be edited apart from the lists; the per-LOD view must not throw on the mismatch.
+        var r = new BlendGeometryResource(TestKey, Build(SampleLods()));
+        r.Lods[1] = r.Lods[1] with { VertexCount = 100 };
+
+        r.GetLodBlendMap(1).Select(e => e.Value).Should().Equal(0x042D, 0x0045, 0x0387);
+        r.GetLodBlendMap(3).Should().BeEmpty();
+    }
+
+    [Fact]
     public void CreateEmpty_ObjectDataMatchesTheWrittenEntry()
     {
         var r = (BlendGeometryResource)new BlendGeometryResourceFactory().CreateEmpty(TestKey);

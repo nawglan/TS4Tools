@@ -40,10 +40,21 @@ public sealed class ContextData
 
     /// <summary>
     /// Object entries (position and length of each object in the resource data). SMOD writes them back as they are.
-    /// GEOM list and BGEO have one entry that is derived from the content: they replace this list with the entry
-    /// they wrote each time the data is written, so an edit made here does not survive on those resources.
+    /// GEOM list and BGEO have one entry that is derived from the content: when they write their data they replace
+    /// this list with a new one holding the entry they wrote, so an edit made here does not survive on those
+    /// resources. A GEOM list that did not parse writes its original bytes instead and refuses such an edit.
     /// </summary>
-    public List<ContextObjectEntry> ObjectData { get; }
+    public List<ContextObjectEntry> ObjectData { get; private set; }
+
+    /// <summary>
+    /// Makes <see cref="ObjectData"/> the single entry a resource wrote. The list is swapped in one assignment and
+    /// only when it differs, so reading the data of an unchanged resource changes nothing.
+    /// </summary>
+    internal void PublishObjectEntry(ContextObjectEntry entry)
+    {
+        if (ObjectData is not [var current] || current != entry)
+            ObjectData = [entry];
+    }
 
     /// <summary>Creates empty context data.</summary>
     public ContextData()
@@ -85,16 +96,26 @@ public sealed class ContextData
     /// <param name="objectCount">The object count stored in the header.</param>
     /// <param name="objectEntries">How many object entries to read. Defaults to <paramref name="objectCount"/>;
     /// GEOM list always has exactly one whatever the count says (GEOMListResource.cs lines 67 and 83-84).</param>
+    /// <param name="supportedVersion">The only header version the resource has a verified layout for, if it has
+    /// one. Any other version is refused before the counts are read, because it may not share this layout.</param>
+    /// <exception cref="UnsupportedResourceVersionException">The version is not
+    /// <paramref name="supportedVersion"/>.</exception>
     /// <exception cref="ResourceFormatException">The header does not fit in the data.</exception>
     internal static ContextData Read(
-        ReadOnlySpan<byte> data, ref int offset, string owner, out uint objectCount, uint? objectEntries = null)
+        ReadOnlySpan<byte> data, ref int offset, string owner, out uint objectCount,
+        uint? objectEntries = null, uint? supportedVersion = null)
     {
         // Source: SimModifierResource.cs lines 106-124 (ContexData.Parse).
         if (offset < 0 || data.Length - offset < HeaderSize)
             throw new ResourceFormatException(
                 $"{owner} data too short for the ContexData header: {Math.Max(data.Length - offset, 0)} bytes");
 
-        var result = new ContextData { Version = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]) };
+        uint version = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
+        if (supportedVersion is { } supported && version != supported)
+            throw new UnsupportedResourceVersionException($"{owner} ContexData", version, supported,
+                $"{owner} ContexData version 0x{version:X} has no verified layout (only 0x{supported:X} is supported)");
+
+        var result = new ContextData { Version = version };
         uint publicCount = BinaryPrimitives.ReadUInt32LittleEndian(data[(offset + 4)..]);
         uint externalCount = BinaryPrimitives.ReadUInt32LittleEndian(data[(offset + 8)..]);
         uint delayLoadCount = BinaryPrimitives.ReadUInt32LittleEndian(data[(offset + 12)..]);
