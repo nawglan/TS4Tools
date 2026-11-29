@@ -136,6 +136,65 @@ public class ImageViewerViewModelTests
         data.Length.Should().Be(resourceData.Length);
     }
 
+    [Fact]
+    public void LoadLrleResource_DecodesMip0ToRasterRgba()
+    {
+        // 8x4 LRLE (version 0): two op 2 runs of 16 pixels, i.e. one colour per 4x4 block. The stored bytes are
+        // B, G, R, A and the blocks are laid out left to right (LrleResource.DecodeMipRgba, confirmed against
+        // Sims4Studio exports), so every row is four pixels of the first colour, then four of the second.
+        byte[] mip = [0x42, 0x10, 0x20, 0x30, 0xFF, 0x42, 0xA0, 0xB0, 0xC0, 0x80];
+        var data = ViewerRoutingTests.CreateLrle(8, 4, mip);
+        var resource = new LrleResource(new ResourceKey(LrleResource.TypeId, 0, 1), data);
+        var vm = new ImageViewerViewModel();
+
+        vm.LoadLrleResource(resource);
+
+        vm.Width.Should().Be(8);
+        vm.Height.Should().Be(4);
+        vm.FormatName.Should().Be("LRLE (version 0)");
+        byte[] row = [.. Enumerable.Repeat<byte[]>([0x30, 0x20, 0x10, 0xFF], 4).SelectMany(p => p),
+            .. Enumerable.Repeat<byte[]>([0xC0, 0xB0, 0xA0, 0x80], 4).SelectMany(p => p)];
+        vm.DecodedPixels.Should().Equal([.. row, .. row, .. row, .. row]);
+        vm.HasChannelControls.Should().BeTrue();
+        vm.HasImageEditControls.Should().BeFalse("LRLE has no encoder, so it is view only");
+        vm.GetData().ToArray().Should().Equal(data);
+
+        vm.Reload();
+
+        vm.DecodedPixels.Should().Equal([.. row, .. row, .. row, .. row]);
+        vm.FormatName.Should().Be("LRLE (version 0)");
+    }
+
+    [Fact]
+    public void LoadLrleResource_MalformedMip_LeavesNoPixelsAndSaysWhy()
+    {
+        // Op 0 count 14 in a 4x4 mip: two pixels short (one short would be tolerated).
+        var resource = new LrleResource(new ResourceKey(LrleResource.TypeId, 0, 1), ViewerRoutingTests.CreateLrle(4, 4, [0x38]));
+        var vm = new ImageViewerViewModel();
+
+        vm.LoadLrleResource(resource);
+
+        vm.DecodedPixels.Should().BeNull();
+        vm.Image.Should().BeNull();
+        vm.IsPreviewAvailable.Should().BeFalse();
+        vm.StatusMessage.Should().StartWith("Failed to decode LRLE");
+    }
+
+    [Theory]
+    [InlineData(0, 4)]
+    [InlineData(4, 0)]
+    public void LoadLrleResource_ZeroWidthOrHeight_LeavesNoPixelsAndSaysWhy(ushort width, ushort height)
+    {
+        var resource = new LrleResource(new ResourceKey(LrleResource.TypeId, 0, 1), ViewerRoutingTests.CreateLrle(width, height, [0x40]));
+        var vm = new ImageViewerViewModel();
+
+        vm.LoadLrleResource(resource);
+
+        vm.DecodedPixels.Should().BeNull();
+        vm.IsPreviewAvailable.Should().BeFalse();
+        vm.StatusMessage.Should().Contain("zero size");
+    }
+
     /// <summary>
     /// Creates a minimal PNG resource with valid header for dimension parsing.
     /// </summary>

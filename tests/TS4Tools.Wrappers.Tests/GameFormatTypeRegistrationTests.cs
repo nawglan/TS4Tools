@@ -314,6 +314,28 @@ public class GameFormatTypeRegistrationTests
         new TS4Tools.Wrappers.CatalogResource.CfltResource(key, data).Version.Should().Be(3u);
     }
 
+    // ------------------------------------------------------------------
+    // Whole-file media types (_TTF, _OTF, _CUR, _AVI, _GFX): no legacy wrapper, tags from Extensions.txt lines 77, 71,
+    // 76, 99 and 138. Each class has its own layout tests (MediaResource folder); the game ships 0-byte resources of
+    // the video type, so every one of them must wrap and round-trip empty.
+    // ------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(0x276CA4B9u, typeof(TS4Tools.Wrappers.MediaResource.FontResource))]
+    [InlineData(0x25796DCAu, typeof(TS4Tools.Wrappers.MediaResource.FontResource))]
+    [InlineData(0x26978421u, typeof(TS4Tools.Wrappers.MediaResource.CursorResource))]
+    [InlineData(0x376840D7u, typeof(TS4Tools.Wrappers.MediaResource.VideoResource))]
+    [InlineData(0x62ECC59Au, typeof(TS4Tools.Wrappers.MediaResource.ScaleformResource))]
+    public void MediaTypes_ResolveToWrapper_AndWrapEmptyAsEmpty(uint type, Type expected)
+    {
+        Registry.GetFactory(type).Should().NotBeNull();
+
+        var resource = Registry.CreateResource(new ResourceKey(type, 0, 1), ReadOnlyMemory<byte>.Empty, alwaysDefault: false);
+
+        resource.Should().BeOfType(expected);
+        resource.Data.Length.Should().Be(0);
+    }
+
     [Theory]
     [InlineData(0x6DFF1A66u)]
     [InlineData(0x62E94D38u)]

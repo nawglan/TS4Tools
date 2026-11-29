@@ -13,8 +13,8 @@ Classes: **ok** (a TS4Tools wrapper parsed it and re-serialised it byte-identica
 | Packages that failed to open | 0 |
 | Resources | 4,716,145 |
 | Resource types | 156 |
-| ok | 3,801,483 |
-| unwrapped | 819,275 |
+| ok | 3,802,082 |
+| unwrapped | 818,676 |
 | unsupported-version | 0 |
 | parse-error | 0 |
 | roundtrip-mismatch | 0 |
@@ -49,22 +49,17 @@ None.
 | `0x1C99B344` | ANCH | 440 | `1C99B344:00000000:226875BCDEE36B7F` in `Data/Simulation/SimulationDeltaBuild0.package` |
 | `0xB3C438F0` | HHBN | 372 | `B3C438F0:00000000:012C0F1C5EA7A2B4` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x3A1E944E` | UNKN | 330 | `3A1E944E:00000000:03D2B1441A3084AD` in `Data/Client/ClientDeltaBuild0.package` |
-| `0x376840D7` | _AVI | 270 | `376840D7:00000000:042D51222B042CF9` in `Data/Client/ClientDeltaBuild1.package` |
 | `0x62E94D38` | _XML | 269 | `62E94D38:00000000:F1352E740C4710BA` in `Data/Simulation/SimulationDeltaBuild0.package` |
 | `0x346CB93E` | UNKN | 252 | `346CB93E:00000000:21635FF03B356AE4` in `Data/Simulation/SimulationDeltaBuild0.package` |
-| `0x62ECC59A` | _GFX | 243 | `62ECC59A:00000000:00E0F36A0E279671` in `Data/Client/UI.package` |
 | `0xD65DAFF9` | UNKN | 209 | `D65DAFF9:00000000:0000000000001F96` in `Data/Client/ClientDeltaBuild0.package` |
 | `0xC71CA490` | UNKN | 167 | `C71CA490:00000000:905BE3F9F06EDEAD` in `Data/Client/ClientDeltaBuild0.package` |
 | `0xB93A9915` | UNKN | 118 | `B93A9915:00000000:0000000000000000` in `Data/Client/thumbnails.package` |
 | `0x2A8A5E22` | TRAY | 100 | `2A8A5E22:00000001:020E4246B4C9975A` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x3924DE26` | _BPT | 88 | `3924DE26:00000000:03BC13C0CB9E01CB` in `Data/Client/ClientDeltaBuild0.package` |
-| `0x26978421` | _CUR | 68 | `26978421:00000000:09C5D99F194CC8CF` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x010FAF71` | UNKN | 44 | `010FAF71:00000000:0B957AC448989E80` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x2D277213` | UNKN | 34 | `2D277213:00000000:14FED81B91A70157` in `Data/Client/ClientDeltaBuild0.package` |
 | `0xA7815676` | UNKN | 16 | `A7815676:00000000:0000000000025004` in `Delta/EP04/ClientDeltaBuild0.package` |
 | `0xFD57A8D7` | UNKN | 14 | `FD57A8D7:00000000:0FC8A34AFF6CD727` in `Data/Client/ClientDeltaBuild0.package` |
-| `0x25796DCA` | _OTF | 9 | `25796DCA:00000000:05B5206534FA5A98` in `Data/Client/ClientDeltaBuild0.package` |
-| `0x276CA4B9` | _TTF | 9 | `276CA4B9:00000000:08062BDC0F4AA1D2` in `Data/Client/ClientDeltaBuild0.package` |
 | `0xEA5118B0` | _SWB | 2 | `EA5118B0:0051185B:6F6664543F71A573` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x1B19204A` | UNKN | 1 | `1B19204A:0051185B:5A1E6D0162252B3E` in `Data/Client/ClientDeltaBuild0.package` |
 
@@ -106,12 +101,16 @@ None.
 | `0x1CC04273` | WMAP | RcolResource | 39 |
 | `0x1D6DF1CF` | CCOL | CcolResource | 3,516 |
 | `0x220557DA` | STBL | StblResource | 2,145 |
+| `0x25796DCA` | _OTF | FontResource | 9 |
+| `0x26978421` | _CUR | CursorResource | 68 |
+| `0x276CA4B9` | _TTF | FontResource | 9 |
 | `0x27C01D95` | UNKN | TextResource | 1,904 |
-| `0x2BC04EDF` | UNKN | LrleResource | 8,974 |
+| `0x2BC04EDF` | LRLE | LrleResource | 8,974 |
 | `0x2F7D0004` | IMAG | ImageResource | 2,078 |
 | `0x2FAE983E` | CFND | CfndResource | 1,518 |
 | `0x319E4F1D` | COBJ | CobjResource | 452,728 |
 | `0x3453CF95` | RLE2 | RleResource | 111,655 |
+| `0x376840D7` | _AVI | VideoResource | 277 |
 | `0x3BD45407` | _HHI | ThumbnailResource | 1,190 |
 | `0x3C1AF1F2` | THUM | ThumbnailResource | 298,897 |
 | `0x3C2A8647` | THUM | ThumbnailResource | 397,590 |
@@ -125,6 +124,7 @@ None.
 | `0x5003333C` | UNKN | PondResource | 12 |
 | `0x545AC67A` | DATA | SimDataResource | 238,920 |
 | `0x5B282D45` | THUM | ThumbnailResource | 2,914 |
+| `0x62ECC59A` | _GFX | ScaleformResource | 243 |
 | `0x656322B7` | UNKN | CameraManifestResource | 90 |
 | `0x669499DC` | UNKN | TextResource | 210 |
 | `0x6B20C4F3` | CLIP | ClipResource | 87,118 |

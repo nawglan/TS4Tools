@@ -1,0 +1,9 @@
+; TS4Tools additions to the legacy resource type list (same format as Extensions.txt: "0xTTTTTTTT TAG .ext").
+;
+; Extensions.txt is a byte-identical copy of legacy s4pi Extras/Extensions/Extensions.txt and stays that way, so
+; types that legacy does not name are listed here instead. ExtList (TS4Tools.Core) merges this file after the legacy
+; list; an entry for a type the legacy list already names is ignored (legacy wins). The s4pi compatibility layer
+; (s4pi.Extensions.ExtList) reads the legacy list only.
+;
+; 0x2BC04EDF: LRLE run-length image (magic "LRLE"), wrapped by LrleResource; no legacy wrapper or entry.
+0x2BC04EDF  LRLE   .lrle

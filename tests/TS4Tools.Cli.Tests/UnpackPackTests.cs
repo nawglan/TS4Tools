@@ -156,6 +156,37 @@ public class UnpackPackTests
     }
 
     [Fact]
+    public async Task Pack_UnpackFromBeforeAnExtensionChange_StillPacks()
+    {
+        // LRLE (0x2BC04EDF) used to fall back to ".bnry" and is now ".lrle" (TS4Tools additions to the legacy
+        // ExtList). A directory unpacked before that names the file ".bnry" in its manifest; pack follows the manifest.
+        using var scratch = new Scratch();
+        var lrleKey = new ResourceKey(0x2BC04EDF, 0, 0xCC4F406CB33CB2C9);
+        string original = await TestPackages.CreateAsync(scratch.PathOf("original.package"),
+            [new(lrleKey, TestPackages.Compressible(1000)), new(StblKey, TestPackages.Compressible(500))]);
+        string dir = scratch.PathOf("unpacked");
+        (await CliRunner.RunAsync("unpack", original, dir)).ExitCode.Should().Be(0);
+        string res = Path.Combine(dir, "resources");
+        string current = "2BC04EDF_00000000_CC4F406CB33CB2C9.lrle";
+        string old = "2BC04EDF_00000000_CC4F406CB33CB2C9.bnry";
+        File.Exists(Path.Combine(res, current)).Should().BeTrue();
+
+        File.Move(Path.Combine(res, current), Path.Combine(res, old));
+        string manifestPath = Path.Combine(dir, "manifest.json");
+        string manifest = await File.ReadAllTextAsync(manifestPath);
+        manifest.Should().Contain("resources/" + current);
+        await File.WriteAllTextAsync(manifestPath, manifest.Replace("resources/" + current, "resources/" + old, StringComparison.Ordinal));
+
+        string rebuilt = scratch.PathOf("rebuilt.package");
+        var run = await CliRunner.RunAsync("pack", dir, rebuilt);
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Out.Should().Contain("0 edited, 0 added, 0 dropped");
+        var compare = await CliRunner.RunAsync("compare", original, rebuilt);
+        compare.ExitCode.Should().Be(0, compare.Out);
+        compare.Out.Should().Contain("IDENTICAL");
+    }
+
+    [Fact]
     public async Task Pack_NoCompressNew_StoresAddedFilesUncompressed()
     {
         using var scratch = new Scratch();

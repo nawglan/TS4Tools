@@ -26,6 +26,8 @@
   <ItemGroup>
     <!-- Source: legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt -->
     <EmbeddedResource Include="Extensions/Extensions.txt" LogicalName="TS4Tools.Extensions.Extensions.txt" />
+    <!-- TS4Tools additions: types legacy Extensions.txt does not name (merged by ExtList, legacy entries win) -->
+    <EmbeddedResource Include="Extensions/TS4ToolsExtensions.txt" LogicalName="TS4Tools.Extensions.TS4ToolsExtensions.txt" />
     <!-- Source: legacy_references/Sims4Tools/s4pi Extras/Filetable/GameFolders.xml (embedded verbatim) -->
     <EmbeddedResource Include="FileTable/GameFolders.xml" LogicalName="TS4Tools.FileTable.GameFolders.xml" />
   </ItemGroup>

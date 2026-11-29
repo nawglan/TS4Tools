@@ -20,6 +20,7 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
 {
     private ImageResource? _resource;
     private RleResource? _rleResource;
+    private LrleResource? _lrleResource;
     private ThumbnailResource? _thumbnailResource;
     private byte[]? _decodedPixels;
     private bool _isRleFormat;
@@ -156,9 +157,14 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
     public byte[]? PreviewPixels => _decodedPixels == null ? null : ApplyChannelFilter(ApplyHsvPreview(_decodedPixels));
 
     /// <summary>
-    /// Whether channel controls should be shown (for DDS/DST/RLE formats).
+    /// Whether channel controls should be shown (for DDS/DST/RLE/LRLE formats).
     /// </summary>
-    public bool HasChannelControls => _isRleFormat || _resource?.Format is ImageFormat.Dds or ImageFormat.Dst;
+    public bool HasChannelControls => _isRleFormat || _lrleResource != null || _resource?.Format is ImageFormat.Dds or ImageFormat.Dst;
+
+    /// <summary>
+    /// Whether the image edit tools (import from image, alpha, HSV) apply: DDS/DST/RLE, not LRLE, which has no encoder.
+    /// </summary>
+    public bool HasImageEditControls => HasChannelControls && _lrleResource == null;
 
     partial void OnShowRedChannelChanged(bool value) => RefreshImage();
     partial void OnShowGreenChannelChanged(bool value) => RefreshImage();
@@ -170,6 +176,7 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
     {
         _resource = resource;
         _rleResource = null;
+        _lrleResource = null;
         _thumbnailResource = null;
         _isRleFormat = false;
         FormatName = GetFormatDisplayName(resource);
@@ -178,7 +185,13 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
         DataSize = resource.DataLength;
 
         LoadImage(resource);
+        OnToolAvailabilityChanged();
+    }
+
+    private void OnToolAvailabilityChanged()
+    {
         OnPropertyChanged(nameof(HasChannelControls));
+        OnPropertyChanged(nameof(HasImageEditControls));
     }
 
     /// <summary>
@@ -192,6 +205,7 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
     {
         _resource = null;
         _thumbnailResource = null;
+        _lrleResource = null;
         _rleResource = resource;
         _isRleFormat = true;
         FormatName = $"RLE ({resource.Version})";
@@ -200,7 +214,70 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
         DataSize = resource.RawData.Length;
 
         LoadRleImage(resource);
-        OnPropertyChanged(nameof(HasChannelControls));
+        OnToolAvailabilityChanged();
+    }
+
+    /// <summary>
+    /// Loads an LRLE texture resource (type 0x2BC04EDF), showing mip 0. View only: there is no LRLE encoder.
+    /// </summary>
+    /// <remarks>
+    /// Legacy s4pe has no LRLE control (s4pi has no LRLE wrapper); the view follows RLEControl
+    /// (legacy_references/Sims4Tools/s4pe/BuiltInValueControl.cs lines 218-261). The pixels come from
+    /// <see cref="LrleResource.DecodeMipRgba"/>, whose layout is confirmed against Sims4Studio exports.
+    /// When mip 0 cannot be decoded, <see cref="DecodedPixels"/> stays null and the status says why.
+    /// </remarks>
+    public void LoadLrleResource(LrleResource resource)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        _resource = null;
+        _rleResource = null;
+        _thumbnailResource = null;
+        _lrleResource = resource;
+        _isRleFormat = false;
+        FormatName = resource.Version == LrleResource.VersionV002 ? "LRLE (V002)" : "LRLE (version 0)";
+        Width = resource.Width;
+        Height = resource.Height;
+        DataSize = resource.Data.Length;
+
+        LoadLrleImage(resource);
+        OnToolAvailabilityChanged();
+    }
+
+    private void LoadLrleImage(LrleResource resource)
+    {
+        Image = null;
+        _decodedPixels = null;
+        IsPreviewAvailable = false;
+        if (resource.Mips.Count == 0)
+        {
+            StatusMessage = "LRLE texture has no mips";
+            return;
+        }
+
+        // A stored width or height of 0 has no picture to show (the mip size clamps to 1, which the decoder refuses
+        // anyway); say so rather than leave a blank view.
+        if (resource.Width == 0 || resource.Height == 0)
+        {
+            StatusMessage = $"LRLE texture has a zero size ({resource.Width} x {resource.Height})";
+            return;
+        }
+
+        try
+        {
+            _decodedPixels = resource.DecodeMipRgba(0);
+        }
+        catch (Exception ex) when (ex is ResourceFormatException or NotSupportedException)
+        {
+            StatusMessage = $"Failed to decode LRLE: {ex.Message}";
+            return;
+        }
+
+        RefreshImage();
+        if (Image != null)
+        {
+            IsPreviewAvailable = true;
+            StatusMessage = $"LRLE image loaded ({Width}x{Height}, mip 0 of {resource.Mips.Count})";
+        }
     }
 
     /// <summary>
@@ -214,6 +291,7 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
     {
         _resource = null;
         _rleResource = null;
+        _lrleResource = null;
         _thumbnailResource = resource;
         _isRleFormat = false;
         _decodedPixels = null;
@@ -225,7 +303,7 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
         // Source: ThumbnailResource.cs lines 119-160 (TransformToPNG): JPEG colour + ALFA alpha
         if (resource.HasEmbeddedAlpha && TryCompositeThumbnail(resource))
         {
-            OnPropertyChanged(nameof(HasChannelControls));
+            OnToolAvailabilityChanged();
             return;
         }
 
@@ -245,7 +323,7 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
             StatusMessage = $"Failed to load thumbnail: {ex.Message}";
         }
 
-        OnPropertyChanged(nameof(HasChannelControls));
+        OnToolAvailabilityChanged();
     }
 
     private bool TryCompositeThumbnail(ThumbnailResource resource)
@@ -289,10 +367,11 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
     {
         if (_resource != null) LoadResource(_resource);
         else if (_rleResource != null) LoadRleResource(_rleResource);
+        else if (_lrleResource != null) LoadLrleResource(_lrleResource);
         else if (_thumbnailResource != null) LoadThumbnailResource(_thumbnailResource);
     }
 
-    /// <summary>The decoded RGBA32 pixels of a DDS/DST/RLE image, if any.</summary>
+    /// <summary>The decoded RGBA32 pixels of a DDS/DST/RLE/LRLE image, if any.</summary>
     public byte[]? DecodedPixels => _decodedPixels;
 
     private void LoadRleImage(RleResource resource)
@@ -584,6 +663,8 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
             return _resource.Data;
         if (_rleResource != null)
             return _rleResource.Data;
+        if (_lrleResource != null)
+            return _lrleResource.Data;
         if (_thumbnailResource != null)
             return _thumbnailResource.Data;
         return ReadOnlyMemory<byte>.Empty;

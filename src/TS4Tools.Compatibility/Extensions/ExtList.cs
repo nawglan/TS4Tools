@@ -10,6 +10,8 @@ namespace s4pi.Extensions;
 /// The data is TS4Tools.Core's embedded copy of legacy Extensions.txt (the same data behind
 /// <see cref="global::TS4Tools.Extensions.ExtList"/>), parsed with the legacy rules: ';' comment lines and
 /// lines with fewer than two fields are skipped, duplicate keys are an error, and "*" is the fallback.
+/// Unlike <see cref="global::TS4Tools.Extensions.ExtList"/>, it does not merge the TS4Tools additions
+/// (TS4ToolsExtensions.txt, e.g. 0x2BC04EDF LRLE): recompiled s4pi plugins see exactly the legacy list.
 /// </remarks>
 /// <seealso cref="TGIN"/>
 public class ExtList : Dictionary<string, List<string>>

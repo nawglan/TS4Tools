@@ -309,6 +309,7 @@ public class DocSamplesTests
         string ext = ExtList.GetExtension(0x220557DA);    // ".stbl"
         string unknown = ExtList.GetExtension(0xDEADBEEF);// ".bnry"
         bool known = ExtList.IsKnown(0xDEADBEEF);        // false
+        string lrle = ExtList.GetTag(0x2BC04EDF);         // "LRLE" (a TS4Tools addition; legacy has no entry)
         // end sample
 
         tag.Should().Be("STBL");
@@ -444,6 +445,30 @@ public class DocSamplesTests
             DdsImage.Load(File.ReadAllBytes(Directory.GetFiles(outDir)[0])).Width.Should().Be(8);
         }
         finally { if (Directory.Exists(outDir)) Directory.Delete(outDir, recursive: true); }
+    }
+
+    [Fact]
+    public async Task Sample_DecodeLrleToRgba()
+    {
+        using var package = DbpfPackage.CreateNew();
+        package.ResourceHandlers = WrapperRegistry();
+        // A 4x4 version 0 LRLE: header, one mip offset (0), then op 2 count 16 of one pixel stored B,G,R,A = 10 20 30 FF.
+        byte[] lrleBytes = [.. "LRLE"u8, 0, 0, 0, 0, 4, 0, 4, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0x42, 0x10, 0x20, 0x30, 0xFF];
+        package.AddResource(new ResourceKey(LrleResource.TypeId, 0, 1), lrleBytes);
+
+        // Sample 21: decode every LRLE texture's largest mip to RGBA
+        foreach (var entry in package.FindAll(e => e.Key.ResourceType == LrleResource.TypeId).ToList())
+        {
+            if (await package.GetResourceAsync(entry) is not LrleResource lrle || lrle.Mips.Count == 0)
+                continue;                                // DXT5/RLE2 data under this type comes back as RleResource
+            byte[] rgba = lrle.DecodeMipRgba(0);         // Width x Height x 4 bytes: R,G,B,A, rows top to bottom
+            Console.WriteLine($"{entry.Key} {lrle.Width}x{lrle.Height}, {lrle.Mips.Count} mips, {rgba.Length} bytes");
+        }
+        // end sample
+
+        var texture = (LrleResource)await package.GetResourceAsync(package.Resources[0]);
+        texture.DecodeMipRgba(0).Chunk(4).Should().HaveCount(16)
+            .And.AllSatisfy(p => p.Should().Equal(0x30, 0x20, 0x10, 0xFF));
     }
 
     [Fact]

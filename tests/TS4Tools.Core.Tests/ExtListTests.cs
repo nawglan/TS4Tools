@@ -6,7 +6,8 @@ namespace TS4Tools.Core.Tests;
 
 /// <summary>
 /// Tests for <see cref="ExtList"/>.
-/// Expected values taken from legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt.
+/// Expected values taken from legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt, plus the
+/// TS4Tools additions (TS4ToolsExtensions.txt) for types legacy does not name.
 /// </summary>
 public class ExtListTests
 {
@@ -47,5 +48,38 @@ public class ExtListTests
         var act = () => ExtList.Parse(new StringReader("0x00000001 A .a\n0x00000001 B .b\n"));
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*0x00000001*");
+    }
+
+    [Fact]
+    public void Lrle_ComesFromTheTS4ToolsAdditions()
+    {
+        // 0x2BC04EDF has no legacy entry (and no legacy wrapper); TS4Tools names it.
+        ExtList.LoadLegacy().Should().NotContainKey("0x2BC04EDF");
+        ExtList.IsKnown(0x2BC04EDF).Should().BeTrue();
+        ExtList.GetTag(0x2BC04EDF).Should().Be("LRLE");
+        ExtList.GetExtension(0x2BC04EDF).Should().Be(".lrle");
+        ExtList.KnownTypes.Should().Contain((0x2BC04EDFu, "LRLE"));
+    }
+
+    [Fact]
+    public void Additions_NameOnlyTypesLegacyDoesNot()
+    {
+        // An addition for a legacy type would be silently ignored (legacy wins), so none may exist.
+        var legacy = ExtList.LoadLegacy();
+
+        ExtList.LoadAdditions().Keys.Should().NotBeEmpty().And.NotContain(k => legacy.ContainsKey(k));
+    }
+
+    [Fact]
+    public void Merge_LegacyEntryWins_AndNewEntriesAreAppended()
+    {
+        var legacy = ExtList.Parse(new StringReader("0x00000001 A .a\n* UNKN .bnry\n"));
+        var additions = ExtList.Parse(new StringReader("; TS4Tools\n0x00000001 X .x\n0x00000002 B .b\n"));
+
+        var merged = ExtList.Merge(legacy, additions);
+
+        merged.Keys.Should().Equal("0x00000001", "*", "0x00000002");
+        merged["0x00000001"].Should().Equal("A", ".a");
+        merged["0x00000002"].Should().Equal("B", ".b");
     }
 }

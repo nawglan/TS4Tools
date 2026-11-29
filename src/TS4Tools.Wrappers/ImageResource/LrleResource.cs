@@ -25,10 +25,11 @@ namespace TS4Tools.Wrappers;
 /// <para>Verified against 8,974 game resources (2,769 version 0, 6,205 V002): parsing and re-serialising with the
 /// offsets recomputed from the block lengths is byte-identical for all of them. In all of them the mip count is
 /// log2(min(width, height)) - 1, so the smallest mip is 4 pixels on its short side.</para>
-/// <para>Mip data is kept as opaque compressed blocks. <see cref="DecodeMip"/> (experimental, diagnostic
-/// <c>TS4LRLE001</c>) decodes both versions; see its remarks for what is and is not verified. Other versions are
-/// refused, on read and on write. The mip blocks are encoded for one version, so <see cref="Version"/> can only be
-/// changed while <see cref="Mips"/> is empty.</para>
+/// <para>Mip data is kept as opaque compressed blocks, so parsing and writing are byte-identical whatever the
+/// pixels are. <see cref="DecodeMipRgba"/> decodes a mip of either version to raster-order RGBA; its remarks give the
+/// command grammars and the pixel layout, confirmed against Sims4Studio PNG exports. There is no encoder. Other
+/// versions are refused, on read and on write. The mip blocks are encoded for one version, so
+/// <see cref="Version"/> can only be changed while <see cref="Mips"/> is empty.</para>
 /// </remarks>
 public sealed class LrleResource : TypedResource
 {
@@ -46,9 +47,10 @@ public sealed class LrleResource : TypedResource
 
     private const int HeaderSize = 16;   // magic + version + width + height + mipCount
     /// <summary>
-    /// The most pixels <see cref="DecodeMip"/> decodes for one mip (8192 x 8192; game data is at most 2048 x 4096).
-    /// This is a stable limit: it caps the 256 MiB output buffer that a few bytes of run commands could otherwise
-    /// demand, and it stays even if the experimental decoder changes.
+    /// The most pixels <see cref="DecodeMipRgba"/> decodes for one mip (8192 x 8192; game data is at most
+    /// 2048 x 4096). It caps the output that a few bytes of run commands could otherwise demand: decoding holds two
+    /// buffers of 4 bytes per pixel at once (the stream-order pixels and the raster-order result), so the peak at the cap
+    /// is 512 MiB (2 x 256 MiB).
     /// </summary>
     public const int MaxDecodePixels = 8192 * 8192;
 
@@ -81,8 +83,8 @@ public sealed class LrleResource : TypedResource
 
     /// <summary>
     /// Palette colours (V002 only; must be empty for version 0), each as the 4 bytes stored in the file read as a
-    /// little-endian uint32. The 4th stored byte behaves like alpha (0xFF in opaque images); the order of the
-    /// other three channels is not verified.
+    /// little-endian uint32. The stored bytes are blue, green, red, alpha (confirmed; see
+    /// <see cref="DecodeMipRgba"/>), so the uint32 reads as 0xAARRGGBB.
     /// </summary>
     public List<uint> Palette { get; } = [];
 
@@ -232,13 +234,11 @@ public sealed class LrleResource : TypedResource
     public int MipHeight(int level) => Math.Max(1, Height >> level);
 
     /// <summary>
-    /// Decodes a mip into 4 bytes per pixel, in the order the pixels occur in the stream.
+    /// Decodes a mip into straight (not premultiplied) RGBA, 4 bytes per pixel, rows top to bottom, each row left to
+    /// right.
     /// </summary>
     /// <param name="level">Mip level, 0 = largest.</param>
-    /// <returns>
-    /// <c>MipWidth(level) * MipHeight(level) * 4</c> bytes in stream order; each pixel's 4 bytes as stored, except in
-    /// version 0 op 3 runs, whose channel-planar bytes are interleaved into pixels (see remarks).
-    /// </returns>
+    /// <returns><c>MipWidth(level) * MipHeight(level) * 4</c> bytes: R, G, B, A for each pixel in raster order.</returns>
     /// <remarks>
     /// <para>Both grammars below are verified on game data: for every mip of every game resource (24,949 version 0
     /// mips, 55,849 V002 mips) decoding consumes exactly the mip's bytes, yields exactly width x height pixels and
@@ -248,7 +248,8 @@ public sealed class LrleResource : TypedResource
     /// op 0: varint v,   count = v >> 2   count pixels of 00 00 00 00
     /// op 1: one byte b, count = b >> 2   count literal pixels, 4 bytes each (b is not a varint)
     /// op 2: varint v,   count = v >> 2   one 4-byte pixel, repeated count times
-    /// op 3: one byte b, count = b >> 2   4 * count bytes, byte-RLE coded (below), then split into pixels
+    /// op 3: one byte b, count = b >> 2   4 * count bytes, byte-RLE coded (below), channel-planar: the first stored
+    ///                                    byte of all count pixels, then the second byte of all, and so on
     /// byte-RLE sub-commands (varint v): v &amp; 1 -> v >> 1 literal bytes;
     ///   v &amp; 3 == 2 -> one byte repeated v >> 2 times; v &amp; 3 == 0 -> v >> 2 zero bytes
     /// </code>
@@ -262,42 +263,100 @@ public sealed class LrleResource : TypedResource
     /// v &amp; 7 == 0: not seen in game data; refused
     /// </code>
     /// <para>The raw-pixel commands occur only in the two game resources whose palette is full (65,536 colours).</para>
-    /// <para>Unverified (the data can only support, not prove, these): (1) version 0 op 3 bytes are channel-planar
-    /// (all first bytes, then all second bytes, ...) rather than pixel-interleaved; (2) stream order is 4x4 blocks
-    /// row by row, each block's 16 pixels row-major; (3) the 4th byte of each pixel is alpha and the first three are
-    /// R, G, B. On the version 0 mips with real content, (1) and (2) give the smoother image of the two
-    /// alternatives in every case tested, but no reference decoder confirmed them. This method interleaves the
-    /// version 0 op 3 bytes into pixels according to (1), but does not reorder pixels: they are returned in stream
-    /// order, not raster order.</para>
-    /// <para>Because (1) to (3) may change once a reference decoder confirms the layout, this method is marked
-    /// experimental (diagnostic <c>TS4LRLE001</c>): callers opt in knowing its output may change.</para>
+    /// <para>Pixel layout, confirmed against a reference decoder: the mip 0 output of this method is byte-identical
+    /// (all four channels of every pixel) to the PNG that Sims4Studio exports for each of three 1024 x 2048
+    /// resources: <c>2BC04EDF:00000000:CC4F406CB33CB2C9</c> (version 0) and <c>2BC04EDF:00000000:B782B6C14B7B7056</c>
+    /// (V002, 779 palette colours), both in the base game's <c>Data/Client/ClientDeltaBuild6.package</c>, and a
+    /// third-party V002 resource. This confirms that (1) the pixels are stored in 4 x 4 blocks, the blocks row by row
+    /// from the top left, each block's 16 pixels row by row; (2) version 0 op 3 bytes are channel-planar as above;
+    /// (3) each pixel's 4 stored bytes, inline or in a palette colour, are blue, green, red, alpha; the V002 raw-pixel
+    /// commands, which the two game samples do not use, are read the same way. Raster order, column-major blocks and
+    /// the other channel orders do not match the reference.</para>
+    /// <para>Mips with a side that is not a multiple of 4 are refused with <see cref="NotSupportedException"/>. None
+    /// exists in the game or in the third-party resources surveyed (10,088 resources, all 1024 x 2048, 2048 x 1024 or
+    /// 2048 x 4096 with 9 mips, so the smallest side is 4), which means there is no reference for how the 4 x 4 blocks
+    /// are cut or padded at the right and bottom edges. Rather than guess a layout that callers would come to depend on,
+    /// decoding stops there. Parsing and writing such a resource still work and are byte-identical, because the mip data
+    /// is kept as opaque blocks. A stored width or height of 0 is such a case (<see cref="MipWidth"/> and
+    /// <see cref="MipHeight"/> give 1).</para>
+    /// <para>A mip whose data ends exactly one pixel short is accepted, and the missing last pixel (the bottom-right
+    /// corner, the last pixel of the last block) is left 00 00 00 00 (transparent black). No game resource does this;
+    /// 64 third-party resources do (in 63 of them only the smallest mip, 31 of 32 pixels; in one, every mip but the
+    /// first), and Sims4Studio opens them. Their data does not say what the missing pixel was: the last command is
+    /// a literal or a run of any kind, with no count or value pattern. Its neighbours, and the same corner of the next
+    /// larger mip, are not transparent, so the zero pixel is most likely not the intended colour, but any other value
+    /// would be invented. A mip that ends two or more pixels short is refused.</para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="level"/> is not a mip level.</exception>
-    /// <exception cref="NotSupportedException">The version is not 0 or V002.</exception>
+    /// <exception cref="NotSupportedException">
+    /// The version is not 0 or V002, or the mip has a side that is not a multiple of 4 (layout not confirmed).
+    /// </exception>
     /// <exception cref="ResourceFormatException">
     /// The mip data is malformed, or the mip has more than <see cref="MaxDecodePixels"/> pixels.
     /// </exception>
-    [Experimental("TS4LRLE001")]
-    public byte[] DecodeMip(int level)
+    public byte[] DecodeMipRgba(int level)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(level);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(level, Mips.Count);
 
         // The dimensions come from the file and a few bytes of run commands can legally fill any number of pixels,
         // so the output size is capped before it is allocated (game data is at most 2048 x 4096).
-        long pixelCount = (long)MipWidth(level) * MipHeight(level);
+        int width = MipWidth(level);
+        int height = MipHeight(level);
+        long pixelCount = (long)width * height;
         if (pixelCount > MaxDecodePixels)
             throw new ResourceFormatException(
-                $"LRLE mip {level} is {MipWidth(level)} x {MipHeight(level)} pixels; " +
-                $"at most {MaxDecodePixels} pixels are decoded");
-        var output = new byte[pixelCount * 4];
+                $"LRLE mip {level} is {width} x {height} pixels; at most {MaxDecodePixels} pixels are decoded");
+
+        if ((width & 3) != 0 || (height & 3) != 0)
+            throw new NotSupportedException(
+                $"LRLE mip {level} is {width} x {height} pixels; the block layout for sides that are not a multiple of 4 is not confirmed, so it is not decoded");
+
+        var stream = new byte[pixelCount * 4];
         if (Version == VersionZero)
-            DecodeVersionZero(Mips[level], output, (int)pixelCount, level);
+            DecodeVersionZero(Mips[level], stream, (int)pixelCount, level);
         else if (Version == VersionV002)
-            DecodeV002(Mips[level], output, (int)pixelCount, level);
+            DecodeV002(Mips[level], stream, (int)pixelCount, level);
         else
             throw new NotSupportedException($"LRLE version 0x{Version:X8} cannot be decoded");
-        return output;
+
+        var rgba = new byte[stream.Length];
+        Unswizzle(stream, rgba, width, height);
+        return rgba;
+    }
+
+    // Stream order (4x4 blocks, row-major blocks of row-major pixels, B G R A) to raster-order R G B A.
+    // Width and height are multiples of 4 (DecodeMipRgba refuses anything else).
+    private static void Unswizzle(ReadOnlySpan<byte> stream, Span<byte> rgba, int width, int height)
+    {
+        int s = 0;
+        for (int by = 0; by < height; by += 4)
+        {
+            for (int bx = 0; bx < width; bx += 4)
+            {
+                for (int y = by; y < by + 4; y++)
+                {
+                    for (int x = bx; x < bx + 4; x++, s += 4)
+                    {
+                        int d = (y * width + x) * 4;
+                        rgba[d] = stream[s + 2];
+                        rgba[d + 1] = stream[s + 1];
+                        rgba[d + 2] = stream[s];
+                        rgba[d + 3] = stream[s + 3];
+                    }
+                }
+            }
+        }
+    }
+
+    // True when the data has ended and the mip may stop: exactly one pixel short (see DecodeMipRgba remarks).
+    private static bool EndsOnePixelShort(int i, int length, int px, int pixelCount, int level)
+    {
+        if (i < length)
+            return false;
+        if (px > 0 && px == pixelCount - 1)
+            return true;   // at least one pixel was decoded: an empty mip is never tolerated
+        throw new ResourceFormatException($"LRLE mip {level} ends after {px} of {pixelCount} pixels");
     }
 
     private void DecodeV002(ReadOnlySpan<byte> m, Span<byte> output, int pixelCount, int level)
@@ -306,8 +365,8 @@ public sealed class LrleResource : TypedResource
         int px = 0;
         while (px < pixelCount)
         {
-            if (i >= m.Length)
-                throw new ResourceFormatException($"LRLE mip {level} ends after {px} of {pixelCount} pixels");
+            if (EndsOnePixelShort(i, m.Length, px, pixelCount, level))
+                break;   // the last pixel stays 00 00 00 00
 
             uint v = ReadVarint(m, ref i, level);
             uint count = (v & 1) != 0 ? v >> 2 : v >> 3;
@@ -365,8 +424,8 @@ public sealed class LrleResource : TypedResource
         int px = 0;
         while (px < pixelCount)
         {
-            if (i >= m.Length)
-                throw new ResourceFormatException($"LRLE mip {level} ends after {px} of {pixelCount} pixels");
+            if (EndsOnePixelShort(i, m.Length, px, pixelCount, level))
+                break;   // the last pixel stays 00 00 00 00
 
             int op = m[i] & 3;
             uint count;
@@ -406,7 +465,7 @@ public sealed class LrleResource : TypedResource
                 $"LRLE mip {level} has {m.Length - i} bytes left after its {pixelCount} pixels");
     }
 
-    // Op 3: 4 * count bytes of byte-RLE, assumed channel-planar (unverified; see DecodeMip remarks).
+    // Op 3: 4 * count bytes of byte-RLE, channel-planar (confirmed; see DecodeMipRgba remarks).
     private static void DecodePlanar(ReadOnlySpan<byte> m, ref int i, Span<byte> target, int count, int level)
     {
         int total = count * 4;
