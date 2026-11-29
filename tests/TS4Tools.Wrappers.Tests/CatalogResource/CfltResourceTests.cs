@@ -186,4 +186,97 @@ public class CfltResourceTests
         platform.Unk02.Should().Be(1u);
         resource.Data.ToArray().Should().Equal(data);
     }
+
+    private static readonly ResourceKey PlatformTrimKey = new(CfltResourceFactory.PlatformTrimType, 0, 1);
+
+    private static byte[] PlatformTrimSample(int colorCount = 2)
+    {
+        var sample = new CfltResource(PlatformTrimKey, ReadOnlyMemory<byte>.Empty);
+        for (int i = 0; i < colorCount; i++)
+            sample.Colors.Add(0xFF000000u + (uint)i);
+        return sample.Data.ToArray();
+    }
+
+    [Fact]
+    public void PlatformTrim_TrailingBytes_AreRefused()
+    {
+        // Platform trim has no legacy reader; bytes after Unk02 would be dropped on write, so they are refused.
+        byte[] data = [.. PlatformTrimSample(), 0xAA, 0xBB, 0xCC, 0xDD];
+
+        var act = () => new CfltResource(PlatformTrimKey, data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*4 byte(s) after*");
+    }
+
+    [Theory]
+    [InlineData(1)]  // inside Unk02
+    [InlineData(5)]  // inside the colour values
+    [InlineData(20)] // before the colour count
+    public void PlatformTrim_Truncated_IsResourceFormatException(int cut)
+    {
+        var full = PlatformTrimSample();
+
+        var act = () => new CfltResource(PlatformTrimKey, full.AsMemory(0, full.Length - cut));
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*truncated*");
+    }
+
+    [Fact]
+    public void Cflt_TrailingBytes_AreStillAccepted()
+    {
+        // Legacy CFLT (CFLTResource.cs lines 115-126) ignores bytes after Unk02; the platform-trim rule must not reach it.
+        var plain = new CfltResource(TestKey, ReadOnlyMemory<byte>.Empty).Data.ToArray();
+        byte[] data = [.. plain, 0xAA];
+
+        var act = () => new CfltResource(TestKey, data);
+
+        act.Should().NotThrow();
+    }
+
+    [Fact]
+    public void PlatformTrim_UnverifiedVersion_IsNotWritten()
+    {
+        var platform = new CfltResource(PlatformTrimKey, ReadOnlyMemory<byte>.Empty) { Version = 6 };
+
+        FluentActions.Invoking(() => platform.Data).Should().Throw<InvalidOperationException>().WithMessage("*cannot be written*");
+    }
+
+    [Fact]
+    public void Serialize_TooManyColors_IsRefused()
+    {
+        // ColorList stores its count in one byte; 256 colours would wrap to 0 and could not be read back.
+        var cflt = new CfltResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        for (int i = 0; i <= ColorList.MaxCount; i++)
+            cflt.Colors.Add((uint)i);
+
+        FluentActions.Invoking(() => cflt.Data).Should().Throw<InvalidOperationException>().WithMessage("*at most 255*");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void Parse_ShorterThanVersion_IsResourceFormatException(int length)
+    {
+        var act = () => new CfltResource(TestKey, new byte[length].AsMemory());
+
+        if (length == 0)
+            act.Should().NotThrow("empty data is a new resource with defaults");
+        else
+            act.Should().Throw<ResourceFormatException>().WithMessage("*too short for its version*");
+    }
+
+    [Fact]
+    public void Parse_TruncatedAtSingleByteCommonField_IsResourceFormatException()
+    {
+        // Single-byte reads in CatalogCommon (the product-style count, PackOptions, Unused2/3) throw
+        // IndexOutOfRangeException rather than ArgumentOutOfRangeException; both must surface as malformed data.
+        var full = new CfltResource(TestKey, ReadOnlyMemory<byte>.Empty).Data.ToArray();
+
+        for (int length = 5; length < 4 + new CatalogCommon().GetSerializedSize(); length++)
+        {
+            var act = () => new CfltResource(TestKey, full.AsMemory(0, length));
+
+            act.Should().Throw<ResourceFormatException>($"data cut to {length} bytes ends inside the common block");
+        }
+    }
 }

@@ -63,6 +63,9 @@ public abstract class SimpleCatalogResource : TypedResource
     {
         int offset = 0;
 
+        if (data.Length < 4)
+            throw new ResourceFormatException($"{GetType().Name} is {data.Length} bytes, too short for its version field.");
+
         // Version
         Version = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
         offset += 4;
@@ -81,11 +84,18 @@ public abstract class SimpleCatalogResource : TypedResource
         {
             CommonBlock = CatalogCommon.Parse(data[offset..], out commonBytes);
         }
-        catch (ArgumentOutOfRangeException ex)
+        catch (Exception ex) when (ex is ArgumentOutOfRangeException or IndexOutOfRangeException)
         {
-            // CatalogCommon reads without length checks, as legacy does; data that ends inside the block is a
-            // malformed resource, not a caller error.
+            // CatalogCommon reads without length checks, as legacy does: data that ends inside the block fails a
+            // BinaryPrimitives read (ArgumentOutOfRange) or a single-byte index (IndexOutOfRange). Either way it is
+            // a malformed resource, not a caller error.
             throw new ResourceFormatException($"{GetType().Name} is truncated inside its catalog common block.", ex);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // CatalogCommon.Parse throws this only for tag or selling-point counts above its sanity limit, which is
+            // malformed data; reported as such so it is not mistaken for the "cannot be written" InvalidOperation.
+            throw new ResourceFormatException($"{GetType().Name} has an invalid catalog common block: {ex.Message}", ex);
         }
 
         offset += commonBytes;

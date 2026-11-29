@@ -106,12 +106,9 @@ public sealed class ObjectCatalogSetResource : SimpleCatalogResource
     }
 
     /// <inheritdoc/>
-    /// <exception cref="InvalidOperationException">The colour list has more entries than its one-byte count can store.</exception>
+    /// <remarks><see cref="ColorList.GetSerializedSize"/> refuses more colours than its one-byte count can store.</remarks>
     protected override int GetTypeSpecificSerializedSize()
     {
-        if (Colors.Count > byte.MaxValue)
-            throw new InvalidOperationException($"Colors has {Colors.Count} entries; the format stores at most {byte.MaxValue}.");
-
         // SwatchGrouping (8) + Colors (1 + 4 per colour) + MagalogRef (16)
         return 8 + Colors.GetSerializedSize() + TgiReference.SerializedSize;
     }

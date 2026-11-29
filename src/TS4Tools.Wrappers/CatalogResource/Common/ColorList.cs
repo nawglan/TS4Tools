@@ -61,17 +61,30 @@ public sealed class ColorList
     }
 
     /// <summary>
+    /// The most colors the one-byte count prefix can store.
+    /// </summary>
+    public const int MaxCount = byte.MaxValue;
+
+    /// <summary>
     /// Gets the size in bytes when serialized.
     /// </summary>
-    public int GetSerializedSize() => 1 + (_colors.Count * 4);
+    /// <exception cref="InvalidOperationException">The list has more than <see cref="MaxCount"/> colors.</exception>
+    public int GetSerializedSize()
+    {
+        EnsureWritableCount();
+        return 1 + (_colors.Count * 4);
+    }
 
     /// <summary>
     /// Writes the color list to a buffer.
     /// </summary>
     /// <param name="buffer">The buffer to write to.</param>
     /// <returns>The number of bytes written.</returns>
+    /// <exception cref="InvalidOperationException">The list has more than <see cref="MaxCount"/> colors.</exception>
     public int WriteTo(Span<byte> buffer)
     {
+        EnsureWritableCount();
+
         int offset = 0;
         buffer[offset++] = (byte)_colors.Count;
 
@@ -82,6 +95,14 @@ public sealed class ColorList
         }
 
         return offset;
+    }
+
+    // Legacy writes the count as a byte (CatalogCommon.cs lines 709-768); a larger list would wrap the count and
+    // produce data that cannot be read back, so it is refused here once for every wrapper that uses the list.
+    private void EnsureWritableCount()
+    {
+        if (_colors.Count > MaxCount)
+            throw new InvalidOperationException($"Color list has {_colors.Count} colors; the format stores at most {MaxCount}.");
     }
 
     /// <summary>

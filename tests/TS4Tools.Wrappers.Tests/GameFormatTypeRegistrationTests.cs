@@ -282,7 +282,24 @@ public class GameFormatTypeRegistrationTests
 
             FluentActions.Invoking(() => factory.Create(key, patched))
                 .Should().Throw<UnsupportedResourceVersionException>($"version {other} of 0x{type:X8} is unverified");
+
+            // The write gate refuses the same versions, so nothing is written that the read gate would refuse.
+            var unwritable = (TS4Tools.Wrappers.CatalogResource.SimpleCatalogResource)factory.CreateEmpty(key);
+            unwritable.Version = other;
+            FluentActions.Invoking(() => unwritable.Data)
+                .Should().Throw<InvalidOperationException>($"version {other} of 0x{type:X8} has no known layout")
+                .WithMessage("*cannot be written*");
         }
+    }
+
+    [Fact]
+    public void Cflt_KeepsWritingEveryVersion()
+    {
+        // The platform-trim write gate is keyed on the resource type; plain CFLT writes any version, as legacy does.
+        var key = new ResourceKey(TS4Tools.Wrappers.CatalogResource.CfltResource.TypeId, 0, 1);
+        var cflt = new TS4Tools.Wrappers.CatalogResource.CfltResource(key, default) { Version = 6 };
+
+        BinaryPrimitives.ReadUInt32LittleEndian(cflt.Data.Span).Should().Be(6u);
     }
 
     [Fact]

@@ -206,12 +206,9 @@ public sealed class LadderResource : SimpleCatalogResource
     }
 
     /// <inheritdoc/>
-    /// <exception cref="InvalidOperationException">The colour list has more entries than its one-byte count can store.</exception>
+    /// <remarks><see cref="ColorList.GetSerializedSize"/> refuses more colours than its one-byte count can store.</remarks>
     protected override int GetTypeSpecificSerializedSize()
     {
-        if (Colors.Count > byte.MaxValue)
-            throw new InvalidOperationException($"Colors has {Colors.Count} entries; the format stores at most {byte.MaxValue}.");
-
         return FixedSize + Colors.GetSerializedSize();
     }
 
