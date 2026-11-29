@@ -68,9 +68,10 @@ published by their projects as permissively licensed, and both are reproduced in
 | `TS4Tools.Compatibility` (reproduces the `s4pi.*` namespaces and API signatures) | Same as above | Same | OK; covered by `NOTICE` |
 | DDS code (`src/TS4Tools.Wrappers/ImageResource/Dds*.cs`, ported from legacy `s4pi Extras/DDSPanel`) | Legacy code is GPLv3-or-later and is itself derived from Dean Ashton's "DDS File Type Plugin for Paint.NET", MIT | `ViewDDS-Licence.htm` in the legacy tree | OK, notice. The MIT notice is in `NOTICE`. |
 | RLE image code (`src/TS4Tools.Wrappers/ImageResource/RleResource.cs`, ported from legacy `s4pi Wrappers/ImageResource/RLEResource.cs`) | zlib licence, Copyright (c) 2014 Rick | Header of the legacy file | OK, notice. The zlib notice is in `NOTICE`, which marks the port as an altered version. |
+| DXT compressor (`src/TS4Tools.Wrappers/ImageResource/DxtEncoder.cs`) | MIT, Copyright (c) 2006 Simon Brown. The file is a C# translation of libsquish's `alpha.cpp`, `colourblock.cpp`, `rangefit.cpp` and `maths.cpp` (same function names, variables and expressions), compared against the libsquish source on 2026-11-29. | libsquish source headers | OK, notice. The MIT notice is in `NOTICE`. `DxtDecoder.cs` is written from the format specification and does not follow libsquish's code. |
 | RefPack compression (`src/TS4Tools.Core/Compression`) | Ported from legacy `s4pi/Package/Compression.cs`, GPLv3-or-later | `// Source:` comments | OK |
 | FNV hashing | Ported from legacy; the FNV algorithm itself is public domain | Legacy code | OK |
-| Third-party binaries in the legacy tree (`System.Custom.dll`, `squishinterface_*.dll`) | `System.Custom.dll` is built from the GPLv3 "CS System Classes" folder; libsquish is MIT | Legacy tree | OK. `legacy_references/` is git-ignored: none of it is tracked, built or shipped. TS4Tools does not call or bundle libsquish: `DxtEncoder.cs` is a managed compressor that replaces it. Whether any of it follows libsquish's source closely enough to need its MIT notice was not checked: **unclear**. |
+| Third-party binaries in the legacy tree (`System.Custom.dll`, `squishinterface_*.dll`) | `System.Custom.dll` is built from the GPLv3 "CS System Classes" folder; libsquish is MIT | Legacy tree | OK. `legacy_references/` is git-ignored: none of it is tracked, built or shipped. The native libsquish DLLs are not called or bundled; see the DXT compressor row for the managed translation. |
 
 GPL-3.0-only versus GPL-3.0-or-later: the legacy code allows either. The project declares `GPL-3.0-only`
 (`PackageLicenseExpression`, README and `NOTICE` all say version 3). **Decide**: switching to "or later" is permitted
@@ -102,7 +103,7 @@ Avalonia.Fonts.Inter (section 1).
   (packed from `Directory.Build.props`).
 - **Attribution policy**: one `NOTICE` file at the repository root instead of per-file headers. It carries the
   copyright and licence notices of the s4pi/s4pe code and of the non-GPL code that reached this project through it
-  (the zlib-licensed RLE code and the MIT-licensed DDS code). Each ported source file names its legacy origin in a
+  (the zlib-licensed RLE code, the MIT-licensed DDS code and the MIT-licensed libsquish translation). Each ported source file names its legacy origin in a
   `// Source:` comment. `NOTICE` is shipped in the release archives and the NuGet packages. When porting from a legacy
   file whose header is not GPL, add its notice to `NOTICE`.
 - **Third-party notices**: `scripts/third_party_notices.py notices` writes `THIRD-PARTY-NOTICES.txt` from the restored

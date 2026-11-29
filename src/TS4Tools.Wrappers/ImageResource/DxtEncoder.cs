@@ -1,4 +1,6 @@
 // Source: legacy_references/Sims4Tools/s4pi Extras/DDSPanel/DdsSquish.cs lines 28-468 (CompressImage and SquishFlags)
+// Source: libsquish alpha.cpp, colourblock.cpp, rangefit.cpp and maths.cpp (the library DdsSquish.cs calls), translated to C#.
+// libsquish is Copyright (c) 2006 Simon Brown, MIT licence; its notice is in the NOTICE file at the repository root.
 
 namespace TS4Tools.Wrappers;
 
