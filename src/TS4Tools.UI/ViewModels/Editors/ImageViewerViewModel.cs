@@ -162,9 +162,11 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
     public bool HasChannelControls => _isRleFormat || _lrleResource != null || _resource?.Format is ImageFormat.Dds or ImageFormat.Dst;
 
     /// <summary>
-    /// Whether the image edit tools (import from image, alpha, HSV) apply: DDS/DST/RLE, not LRLE, which has no encoder.
+    /// Whether the image edit tools (import from image, alpha, HSV) apply: DDS/DST/RLE, and an LRLE that
+    /// <see cref="ResourceImageTools.CanEditImage"/> accepts (one the encoder can write back at its own size).
     /// </summary>
-    public bool HasImageEditControls => HasChannelControls && _lrleResource == null;
+    public bool HasImageEditControls =>
+        _lrleResource != null ? ResourceImageTools.CanEditImage(_lrleResource) : HasChannelControls;
 
     partial void OnShowRedChannelChanged(bool value) => RefreshImage();
     partial void OnShowGreenChannelChanged(bool value) => RefreshImage();

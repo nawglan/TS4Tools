@@ -126,15 +126,41 @@ public static class ResourceImageTools
 
     // ------------------------------------------------------------------ image editing
 
-    /// <summary>Whether the wrapper holds a DDS/DST/RLE image that can be edited in place.</summary>
-    public static bool CanEditImage(object? wrapper) =>
-        wrapper is ImageResource { Format: ImageFormat.Dds or ImageFormat.Dst } or RleResource;
+    /// <summary>Whether the wrapper holds a DDS/DST/RLE/LRLE image that can be edited in place.</summary>
+    /// <remarks>
+    /// An LRLE is editable when it has a mip and its own size passes the encoder's rule (every mip side a multiple of
+    /// 4), so it can be decoded and written back at the same size. Only the dimensions are checked, not the pixels.
+    /// </remarks>
+    public static bool CanEditImage(object? wrapper) => wrapper switch
+    {
+        ImageResource { Format: ImageFormat.Dds or ImageFormat.Dst } => true,
+        RleResource => true,
+        LrleResource lrle => CanEncodeLrle(lrle),
+        _ => false,
+    };
+
+    // Mirrors the size rule of LrleResource.ImportRgba: mip count max(1, log2(min(w, h)) - 1), every mip side a
+    // multiple of 4, and no more than MaxDecodePixels pixels.
+    private static bool CanEncodeLrle(LrleResource lrle)
+    {
+        int width = lrle.Width, height = lrle.Height;
+        if (lrle.Mips.Count == 0 || width < 1 || height < 1 || (long)width * height > LrleResource.MaxDecodePixels)
+            return false;
+        int mipCount = Math.Max(1, int.Log2(Math.Min(width, height)) - 1);
+        for (int level = 0; level < mipCount; level++)
+        {
+            if (((width >> level) & 3) != 0 || ((height >> level) & 3) != 0)
+                return false;
+        }
+        return true;
+    }
 
     /// <summary>
     /// Decodes the wrapper's image for editing.
     /// </summary>
     /// <exception cref="InvalidOperationException">The wrapper holds no editable image.</exception>
-    /// <exception cref="InvalidDataException">The image cannot be decoded.</exception>
+    /// <exception cref="InvalidDataException">The image cannot be decoded (for an LRLE, mip 0 is malformed).</exception>
+    /// <exception cref="NotSupportedException">An LRLE mip 0 has a layout the decoder does not support.</exception>
     /// <remarks>Source: DDSPanel.cs lines 289-375 (DDSLoad / RLELoad / DSTLoad: the wrapper's DDS is loaded into a DdsFile).</remarks>
     public static DdsImage LoadForEdit(object wrapper)
     {
@@ -143,8 +169,24 @@ public static class ResourceImageTools
         {
             ImageResource { Format: ImageFormat.Dds or ImageFormat.Dst } image => ToPlainDds(image),
             RleResource rle => rle.ToDds(),
+            // LRLE decodes to raw pixels, so it is wrapped in a DdsImage directly (no DDS file in between).
+            LrleResource => null,
             _ => throw new InvalidOperationException($"{wrapper.GetType().Name} holds no editable image."),
         };
+        if (wrapper is LrleResource lrleResource)
+        {
+            byte[] rgba;
+            try
+            {
+                rgba = lrleResource.DecodeMipRgba(0);
+            }
+            catch (ResourceFormatException ex)
+            {
+                // The RLE and DDS decoders report bad data as InvalidDataException, which the callers handle.
+                throw new InvalidDataException(ex.Message, ex);
+            }
+            return DdsImage.FromRgba32(rgba, lrleResource.Width, lrleResource.Height);
+        }
         return dds != null ? DdsImage.Load(dds) : throw new InvalidDataException("The image cannot be converted to DDS.");
     }
 
@@ -180,6 +222,10 @@ public static class ResourceImageTools
                     ? RleVersion.Rles
                     : RleVersion.Rle2);
                 break;
+            case LrleResource lrle:
+                // Always V002 with a full mip chain (LrleResource.ImportRgba); the image keeps the resource's size.
+                lrle.ImportRgba(image.ToRgba32(), image.Width, image.Height);
+                break;
             default:
                 throw new InvalidOperationException($"{wrapper.GetType().Name} holds no editable image.");
         }
@@ -188,8 +234,12 @@ public static class ResourceImageTools
     /// <summary>
     /// Replaces the wrapper's image with decoded PNG/JPEG pixels. DXT1 images stay DXT1, everything else is DXT5.
     /// </summary>
+    /// <returns>
+    /// The size the image was scaled to, or null when it was stored as is. An LRLE always keeps its own size, so a
+    /// differently sized image is scaled to it.
+    /// </returns>
     /// <remarks>Source: DDSPanel.cs lines 417-462 (Import) followed by DDSSave; DdsFile.CreateImage(Bitmap).</remarks>
-    public static void ImportRgba(object wrapper, ReadOnlySpan<byte> rgba, int width, int height)
+    public static (int Width, int Height)? ImportRgba(object wrapper, ReadOnlySpan<byte> rgba, int width, int height)
     {
         ArgumentNullException.ThrowIfNull(wrapper);
         var current = wrapper switch
@@ -199,7 +249,14 @@ public static class ResourceImageTools
         };
 
         var imported = DdsImage.FromRgba32(rgba, width, height);
+        (int Width, int Height)? scaledTo = null;
+        if (wrapper is LrleResource lrle && (width != lrle.Width || height != lrle.Height))
+        {
+            imported = imported.Resize(lrle.Width, lrle.Height);
+            scaledTo = (lrle.Width, lrle.Height);
+        }
         StoreEdited(wrapper, imported, current == DxtFormat.Dxt1 ? DdsFormat.Dxt1 : DdsFormat.Dxt5);
+        return scaledTo;
     }
 
     // A DST texture is a DDS file whose FourCC is DST1/DST5 and whose blocks are shuffled; the wrapper

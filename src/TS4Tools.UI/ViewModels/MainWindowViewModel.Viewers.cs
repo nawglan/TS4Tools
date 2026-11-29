@@ -311,9 +311,10 @@ public partial class MainWindowViewModel
         var decoded = await DecodeImageFileAsync(path);
         if (decoded is not { } image) return false;
 
+        (int Width, int Height)? scaledTo;
         try
         {
-            ResourceImageTools.ImportRgba(_currentResourceWrapper, image.Rgba, image.Width, image.Height);
+            scaledTo = ResourceImageTools.ImportRgba(_currentResourceWrapper, image.Rgba, image.Width, image.Height);
         }
         catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or NotSupportedException or ArgumentException)
         {
@@ -322,7 +323,8 @@ public partial class MainWindowViewModel
         }
 
         AfterWrapperImageChanged();
-        StatusMessage = $"Imported {_fileSystem.GetFileName(path)} - commit to keep the change";
+        var scaled = scaledTo is { } size ? $", scaled to {size.Width} x {size.Height}" : "";
+        StatusMessage = $"Imported {_fileSystem.GetFileName(path)}{scaled} - commit to keep the change";
         return true;
     }
 
