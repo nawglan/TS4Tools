@@ -145,4 +145,45 @@ public class CfltResourceTests
         resource!.Version.Should().Be(SimpleCatalogResource.DefaultVersion);
         resource.TrimRef.Should().Be(TgiReference.Empty);
     }
+
+    /// <summary>
+    /// Platform trim (0x99C07284, Sims4Studio "PlatformResource") has no legacy handler. Its game resources are
+    /// version 7 and carry the CFLT fields in the CFLT order (CFLTResource.cs lines 115-126); the values below are
+    /// those of a game resource as Sims4Studio shows them (TrimKey, MaterialVariant, ModelKey, PrototypeId,
+    /// SwatchColors, U1).
+    /// </summary>
+    [Fact]
+    public void PlatformTrimType_ResolvesToCflt_AndRoundTripsGameLayout()
+    {
+        var registry = ResourceHandlerRegistry.CreateDefault();
+        registry.GetWrapperType(CfltResourceFactory.PlatformTrimType).Should().Be<CfltResourceFactory>();
+
+        var common = new CatalogCommon();
+        var commonBytes = new byte[common.GetSerializedSize()];
+        common.WriteTo(commonBytes);
+        byte[] data =
+        [
+            0x07, 0x00, 0x00, 0x00, // version
+            .. commonBytes,
+            0x59, 0xC1, 0x7B, 0x82, 0xDA, 0x2A, 0x17, 0xAC, 0x0C, 0xF8, 0xBC, 0x76, 0x00, 0x00, 0x00, 0x00, // TRIM key (ITG)
+            0xD6, 0xF5, 0x5C, 0xDE, // material variant
+            0x59, 0xC1, 0x7B, 0x82, 0xDA, 0x2A, 0x17, 0xAC, 0x33, 0x12, 0x66, 0x01, 0x00, 0x00, 0x00, 0x00, // MODL key (ITG)
+            0x5F, 0xE8, 0x33, 0x89, 0xCE, 0x20, 0xA7, 0xEA, // swatch grouping
+            0x02, 0x4B, 0x64, 0x78, 0xFF, 0xC2, 0xC2, 0xC2, 0xFF, // two colours
+            0x01, 0x00, 0x00, 0x00, // unk02
+        ];
+
+        var key = new ResourceKey(CfltResourceFactory.PlatformTrimType, 0, 0x3FB57);
+        var resource = registry.CreateResource(key, data, alwaysDefault: false);
+
+        var platform = resource.Should().BeOfType<CfltResource>().Subject;
+        platform.Version.Should().Be(7u);
+        platform.TrimRef.Should().Be(new TgiReference(0xAC172ADA827BC159, 0x76BCF80C, 0));
+        platform.MaterialVariant.Should().Be(0xDE5CF5D6u);
+        platform.ModlRef.Should().Be(new TgiReference(0xAC172ADA827BC159, 0x01661233, 0));
+        platform.SwatchGrouping.Should().Be(0xEAA720CE8933E85FUL);
+        platform.Colors.Count.Should().Be(2);
+        platform.Unk02.Should().Be(1u);
+        resource.Data.ToArray().Should().Equal(data);
+    }
 }

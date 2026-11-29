@@ -8,12 +8,33 @@ namespace TS4Tools.Wrappers.CatalogResource;
 /// Resource Type: 0x84C23219
 /// Source: CFLTResource.cs lines 27-162
 /// </summary>
+/// <remarks>
+/// Also wraps platform trim (<see cref="CfltResourceFactory.PlatformTrimType"/>), which has the same layout.
+/// </remarks>
 public sealed class CfltResource : SimpleCatalogResource
 {
     /// <summary>
     /// Resource type ID for CFLT resources.
     /// </summary>
     public const uint TypeId = 0x84C23219;
+
+    /// <summary>
+    /// The only version of platform trim (<see cref="CfltResourceFactory.PlatformTrimType"/>) whose layout is
+    /// verified against game data.
+    /// </summary>
+    public const uint PlatformTrimVersion = 0x07;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Legacy reads every CFLT version with one layout (CFLTResource.cs lines 115-126). Platform trim has no legacy
+    /// reader, so only its verified version is accepted.
+    /// </remarks>
+    protected override uint? MaxSupportedVersion => IsPlatformTrim ? PlatformTrimVersion : null;
+
+    /// <inheritdoc/>
+    protected override uint? MinSupportedVersion => IsPlatformTrim ? PlatformTrimVersion : null;
+
+    private bool IsPlatformTrim => Key.ResourceType == CfltResourceFactory.PlatformTrimType;
 
     #region Properties
 
