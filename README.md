@@ -64,15 +64,16 @@ Releases v0.1.3 and earlier contain only the GUI; for those, build `ts4tools` fr
 
 ```bash
 dotnet build
-dotnet test tests/TS4Tools.Core.Tests
-dotnet test tests/TS4Tools.Wrappers.Tests
-dotnet test tests/TS4Tools.Compatibility.Tests
-dotnet test tests/TS4Tools.UI.Tests
-dotnet test tests/TS4Tools.Cli.Tests
+dotnet test
 dotnet run --project src/TS4Tools.UI
 ```
 
-Run the test projects one at a time: a root-level `dotnet test` can crash the SDK on some Linux installs.
+Building needs the .NET 10 SDK. **On Linux, use Microsoft's build** (`dotnet-install.sh`, or Microsoft's own packages)
+rather than a distribution's source-built package such as Ubuntu's `dotnet-sdk-10.0`. Ubuntu's package uses the system
+`libunwind`, which has a thread-safety bug that makes `dotnet build`, `dotnet test` and the tools crash intermittently
+with `Internal CLR error (0x80131506)`. `AGENTS.md` ("Build and test") has the install commands and a one-line check.
+
+This only concerns building from source. The release executables above are self-contained and need no .NET install.
 
 ## Original Project Credits
 

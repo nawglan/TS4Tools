@@ -16,9 +16,10 @@ library plus Avalonia UI 12 app for reading and editing Sims 4 `.package` (DBPF)
   `LegacyWrapperBridge` registers `AResourceHandler` plugins from the UI's `Wrappers` folder with the TS4Tools registry
   (adapter `LegacyResourceFactory`/`LegacyResourceAdapter`). Source compatibility only: original s4pi DLLs (.NET Framework +
   WinForms) are **not** binary compatible and must be recompiled against TS4Tools.Compatibility.
-- `src/TS4Tools.Cli`: headless `ts4tools` command-line tool (inspect, unpack/pack, scan)
+- `src/TS4Tools.Cli`: headless `ts4tools` command-line tool (inspect, extract/replace, unpack/pack, compare, scan)
 - `src/TS4Tools.UI`: Avalonia MVVM app
-- `tests/`: xUnit v3 + AwesomeAssertions (all test projects are in `TS4Tools.sln`)
+- `tests/`: xUnit v3 + AwesomeAssertions (all test projects are in `TS4Tools.sln`); `tests/TS4Tools.TestLegacyPlugin` is
+  not a test project but the sample legacy plugin the Compatibility tests load
 - `tests/TS4Tools.Wrappers.Tests/RealData/`: real game-data round-trip harness (skips when the game is absent; see
   `docs/real-data-validation.md`)
 - `legacy_references/Sims4Tools/`: read-only s4pi/s4pe reference code, the **single source of truth**. Never modify it or
@@ -26,7 +27,7 @@ library plus Avalonia UI 12 app for reading and editing Sims 4 `.package` (DBPF)
 
 ### Technology stack
 
-- .NET 10, C# 12+ (`LangVersion` preview)
+- .NET 10, C# 14+ (`LangVersion` preview)
 - Avalonia UI 12 with MVVM (CommunityToolkit.Mvvm)
 - xUnit v3, AwesomeAssertions
 - MSBuild with centralized package management (`Directory.Build.props`, `Directory.Packages.props`)
@@ -36,15 +37,40 @@ library plus Avalonia UI 12 app for reading and editing Sims 4 `.package` (DBPF)
 ```bash
 dotnet restore                               # restore dependencies
 dotnet build                                 # must finish with 0 warnings
-dotnet test tests/TS4Tools.Core.Tests        # run test projects one at a time
-dotnet test tests/TS4Tools.Wrappers.Tests
-dotnet test tests/TS4Tools.Compatibility.Tests
-dotnet test tests/TS4Tools.UI.Tests
-dotnet test tests/TS4Tools.Cli.Tests
+dotnet test                                  # all test projects
+dotnet test tests/TS4Tools.Wrappers.Tests    # or one project
 dotnet run --project src/TS4Tools.UI         # the app
 ```
 
-Run test projects individually. A root-level `dotnet test` can hit an unrelated Ubuntu SDK crash.
+### Setup requirement on Linux: use Microsoft's .NET build
+
+Building, testing and running from source need the .NET 10 SDK. On Linux, install **Microsoft's build**, not a
+distribution's source-built package (for example Ubuntu's `dotnet-sdk-10.0`):
+
+```bash
+curl -sSL https://dot.net/v1/dotnet-install.sh -o dotnet-install.sh
+bash dotnet-install.sh --channel 10.0 --install-dir ~/.dotnet-ms
+export DOTNET_ROOT=$HOME/.dotnet-ms PATH=$HOME/.dotnet-ms:$PATH      # also add to your shell profile
+```
+
+Why: Ubuntu's package links the runtime to the system `libunwind` (`libunwind8` 1.8.3 on Ubuntu 26.04), whose one-time
+setup is not thread-safe. When two threads throw their first exception at the same moment, the unwind fails and the
+process dies with `Fatal error. Internal CLR error. (0x80131506)`. It is intermittent and gets more likely when the
+machine is busy, so it shows up as random crashes of `dotnet build`, `dotnet test` and `ts4tools scan`. Microsoft's
+build bundles its own unwinder and does not have the race.
+
+To check an install (prints a line only if it is affected):
+
+```bash
+ldd "$(dirname "$(readlink -f "$(command -v dotnet)")")"/shared/Microsoft.NETCore.App/*/libcoreclr.so | grep libunwind
+```
+
+If you see `0x80131506`, do not look for the cause in this repository; check which `dotnet` is on `PATH`.
+
+The released `ts4tools` and `TS4Tools.UI` executables are **not** affected and need none of this: they are
+self-contained single files that carry Microsoft's runtime, and they run on a machine with no .NET installed at all.
+Only code run through an installed runtime (`dotnet build`/`test`/`run`, `bin/Release/net10.0/ts4tools`, library
+scripts) depends on which .NET build is installed.
 
 ## Headless tool (`ts4tools`)
 
@@ -60,40 +86,108 @@ T=src/TS4Tools.Cli/bin/Release/net10.0/ts4tools      # (or: dotnet .../ts4tools.
 $T <command> --help                                   # authoritative options per command
 ```
 
-No checkout or .NET SDK needed: the release archives (`TS4Tools-<rid>.zip`/`.tar.gz`) also ship a self-contained `ts4tools`
-(`ts4tools.exe` on Windows) next to the GUI executable; set `T` to that file instead. Releases v0.1.3 and earlier contain only
-the GUI.
+No checkout, .NET SDK or .NET runtime needed: the release archives (`TS4Tools-<rid>.zip`/`.tar.gz`) also ship a
+self-contained single-file `ts4tools` (`ts4tools.exe` on Windows) next to the GUI executable; set `T` to that file instead.
+Prefer it when you only need to use the tool: it is not affected by the Linux setup requirement above. Releases v0.1.3 and
+earlier contain only the GUI.
+
+Keep it that way: the CLI must stay publishable as a self-contained single file (`SelfContained` + `PublishSingleFile` in
+`src/TS4Tools.Cli/Properties/PublishProfiles/`). Do not add anything to `TS4Tools.Cli` that needs an installed .NET
+runtime or SDK, a display, or files outside the executable at run time.
 
 | Command | Purpose |
 |---|---|
 | `$T info <package> [--json]` | DBPF header fields and resource count |
 | `$T list <package> [--type 0xT[,0xT]] [--json]` | resources in index order (`T G I tag memsize compression`) |
-| `$T unpack <package> <dir> [--force]` | write `<dir>/manifest.json` + `<dir>/resources/<T>_<G>_<I>[.<n>]<ext>` (decompressed) |
-| `$T pack <dir> <package> [--force] [--no-compress-new]` | rebuild a package from an unpack directory |
-| `$T compare <a.package> <b.package>` | resource-for-resource diff; exit 1 if different |
+| `$T unpack <package> <dir> [--force] [--parallel N]` | write `<dir>/manifest.json` + `<dir>/resources/<T>_<G>_<I>[.<n>]<ext>` (decompressed) |
+| `$T pack <dir> <package> [--force] [--no-compress-new]` | rebuild a package from an unpack directory, or build a new one from a bare `<dir>/resources/` |
+| `$T compare <a.package> <b.package> [--parallel N]` | resource-for-resource diff; exit 1 if different |
 | `$T extract <package> <key> <file>` | write one resource's decompressed bytes |
-| `$T replace <package> <key> <file> [--output <new.package>]` | replace one resource (in place unless `--output`) |
-| `$T scan <path>... [--roundtrip] [--json f] [--markdown f] [--types 0xT,..]` | report types/versions the wrappers cannot handle |
+| `$T replace <package> <key> <file> [--output <new.package>] [--force]` | replace one resource (in place unless `--output`) |
+| `$T scan <path>... [--roundtrip] [--json f] [--markdown f] [--types 0xT,..] [--parallel N] [--all] [--quiet]` | report types/versions the wrappers cannot handle |
 
-Keys: `TTTTTTTT:GGGGGGGG:IIIIIIIIIIIIIIII`, `0xT-0xG-0xI`, or the unpack file-name stem. Exit codes: 0 ok, 1 failure / differences / scan issues, 2 usage error.
+Keys: `TTTTTTTT:GGGGGGGG:IIIIIIIIIIIIIIII`, `0xT-0xG-0xI`, `'T:0x.. G:0x.. I:0x..'`, or an unpack file name (with or
+without its extension). Leading zeros may be omitted in the first three forms. Exit codes: 0 ok, 1 failure / differences /
+scan issues, 2 usage error.
 
 Edit workflow:
 
 ```bash
 $T unpack in.package work/            # 1. extract
 #                                       2. edit work/resources/* (XML/text as text; STBL etc. via the library,
-#                                          see docs/agent-guide.md); add files named <T>_<G>_<I>.<ext> to add
+#                                          see "Typed edits" below); add files named <T>_<G>_<I>.<ext> to add
 #                                          resources, delete files to drop them
 $T pack work/ out.package             # 3. rebuild (header, order and compression restored from manifest.json)
 $T compare in.package out.package     # 4. review what changed
 $T scan out.package --roundtrip       # 5. every wrapped resource still parses and round-trips
 ```
 
+### Common tasks
+
+| Task | How |
+|---|---|
+| Dump a package | `$T info p.package`, `$T list p.package [--json]`, then `$T unpack p.package work/` for every resource as a file |
+| Read one resource | `$T extract p.package <key> out.bin` |
+| Edit a text resource (tuning XML, ...) | `unpack`, edit the file as text (keep UTF-8 and line endings), `pack`; or `extract`, edit, `replace --output` |
+| Edit a binary resource (STBL, SimData, CASP, images, ...) | through the library, see "Typed edits" below; the CLI only moves raw bytes |
+| Replace one resource with a file | `$T replace p.package <key> new.bin --output out.package` |
+| Add resources | `unpack`, drop files named `<T>_<G>_<I>.<ext>` (8/8/16 hex digits, any extension) into `work/resources/`, `pack`. Added entries go after the manifest's entries and are ZLIB-compressed unless `--no-compress-new` |
+| Remove resources | `unpack`, delete the files from `work/resources/`, `pack` (warns `file missing, entry ... dropped`) |
+| Change a resource's key | `unpack`, rename the file, `pack`: the old entry is dropped and the renamed file is added |
+| Create a package from nothing | put key-named files in `new/resources/` (no `manifest.json`), then `$T pack new/ out.package` |
+| Check the result | `$T compare in.package out.package` lists every difference; `$T scan out.package --roundtrip` |
+
+There is no single-resource `add` or `delete` command: use `unpack`/`pack`, or the library. `pack` ignores (with a
+warning) files in `resources/` whose names are not keys. `scan` exits 1 when a package holds any type without a wrapper,
+which is normal for game data: read its per-class counts (`parse-error` and `roundtrip-mismatch` must be 0) or compare
+them with a scan of the original.
+
+### Typed edits (library script)
+
+For anything the CLI cannot do (read or change the fields of a binary resource, add or delete in one step), write a
+single-file C# script against the libraries. Keep it outside the repository (so the repo's build rules do not apply to
+it) and point `#:project` at your checkout. This script was run as shown:
+
+```csharp
+#:project /path/to/TS4Tools/src/TS4Tools.Core/TS4Tools.Core.csproj
+#:project /path/to/TS4Tools/src/TS4Tools.Wrappers/TS4Tools.Wrappers.csproj
+using TS4Tools;
+using TS4Tools.Package;
+using TS4Tools.Wrappers;
+using TS4Tools.Wrappers.Hashing;
+
+// usage: dotnet run edit.cs -- <in.package> <out.package>
+File.Copy(args[0], args[1], overwrite: true);                       // never edit the original
+await using var package = await DbpfPackage.OpenAsync(args[1], readWrite: true);   // default is read-only
+
+var key = new ResourceKey(0x220557DA, 0, 0x1);                      // add a string table
+var stbl = new StblResource(key, ReadOnlyMemory<byte>.Empty);
+stbl.Add(FnvHash.Fnv32("Hello"), "Hello");
+package.SetCompression(package.AddResource(key, stbl)!, 0x5A42);    // new resources are stored raw unless asked
+
+foreach (var e in package.FindAll(e => e.Key.ResourceType == 0x220557DA).ToList())
+{
+    var s = (StblResource)await package.GetResourceAsync(e);        // typed read
+    foreach (var entry in s.Entries) Console.WriteLine($"{e.Key} 0x{entry.KeyHash:X8} {entry.Value}");
+    s[FnvHash.Fnv32("Hello")] = "Hello, edited";                    // typed edit
+    package.ReplaceResource(e, s);                                  // required: a wrapper is a snapshot
+}
+
+var gone = package.Find(new ResourceKey(0x03B33DDF, 0, 0x2));       // remove a resource
+if (gone is not null) package.DeleteResource(gone);
+await package.SaveAsync();
+```
+
+`dotnet run edit.cs -- in.package out.package` needs only the .NET 10 SDK (on Linux, Microsoft's build; see "Build and
+test"). [docs/agent-guide.md](docs/agent-guide.md)
+documents the API (opening, finding, each wrapper type, adding, deleting, re-keying, saving, hashing) with samples that
+the test suite compiles and runs.
+
 Notes:
 - Unchanged unpack -> pack is resource-for-resource identical, except RefPack-compressed (0xFFFF) resources, which are re-encoded as ZLIB (0x5A42); `pack` warns and `compare` reports the label change.
 - `pack` holds all resource data in memory (~3.5 GB peak for the 750 MB ClientFullBuild0).
 - Never point `pack`, `replace` or `--output` at files in the game install or a user's Mods folder; write to a scratch copy.
-- `scripts/scan-unsupported.sh [gameDir]` scans a game install read-only and regenerates `docs/unsupported-resources.md` (+ `artifacts/unsupported-resources.json`, gitignored).
+- `scripts/scan-unsupported.sh [gameDir]` (pass `gameDir`: the default is one machine's Steam path) scans a game install read-only and regenerates `docs/unsupported-resources.md` (+ `artifacts/unsupported-resources.json`, gitignored).
 
 ## Rules in brief
 
@@ -102,7 +196,8 @@ Notes:
 - Validate every count, offset and size read from a package before using it.
 - Unsubscribe event handlers you subscribe (track them; no lambdas in loops).
 - Never write to the game install or to a user's Mods folder from tests or tools. Use temp directories.
-- Dependencies must be under a GPLv3-compatible licence; see `docs/licensing.md`. CI checks this.
+- Dependencies must be under a GPLv3-compatible licence; see `docs/licensing.md`. CI checks this
+  (`python3 scripts/third_party_notices.py check`).
 - Commits: conventional (`feat|fix|docs|test|...`) with a body that explains WHY.
 
 The sections below give the full text of these rules.
@@ -124,7 +219,7 @@ Before implementing ANY feature:
 1. **Find the legacy implementation** - Search `legacy_references/Sims4Tools/s4pi/`, `s4pi Wrappers/`, and `s4pe/` for the relevant code
 2. **Understand the algorithm** - Read and understand what the legacy code does and why
 3. **Document the source** - Add comments referencing the legacy file and line numbers (e.g., `// Source: DSTResource.cs lines 197-270`)
-4. **Port with modern patterns** - Rewrite using C# 12+, Span<T>, async/await, but preserve the core logic
+4. **Port with modern patterns** - Rewrite using modern C#, Span<T>, async/await, but preserve the core logic
 5. **Validate against legacy** - Ensure equivalent behavior for the same inputs
 
 ### Source references apply to ALL files
@@ -162,7 +257,7 @@ When the legacy file you port from carries a notice that is not the GPL header (
 
 ### C# patterns
 
-- Use C# 12+ features (primary constructors, collection expressions)
+- Use modern C# features (primary constructors, collection expressions)
 - Async/await for all I/O operations
 - Nullable reference types with explicit handling
 - `Span<T>`/`Memory<T>` for efficient binary processing
@@ -178,8 +273,10 @@ Available in `TS4Tools.Wrappers.csproj`:
 - `System.Text` - Encoding, StringBuilder
 
 Available in `Directory.Build.props` (all projects):
-- `System.Collections.ObjectModel` - ObservableCollection
-- Common System namespaces
+- `System`, `System.Collections.Generic`, `System.IO`, `System.Linq`, `System.Threading`, `System.Threading.Tasks`
+
+Each project adds its own in its `.csproj` (for example `System.Collections.ObjectModel` in `TS4Tools.UI.csproj`); check
+the `<Using>` items of the project you are editing.
 
 ```csharp
 // BAD - DO NOT DO THIS
