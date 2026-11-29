@@ -20,7 +20,7 @@ namespace TS4Tools.Wrappers;
 /// ClientFullBuild6.package is a plain "DDS " file, so it is claimed here.</para>
 /// </remarks>
 [ResourceHandler(DstType)]
-[ResourceHandler(0xB6C8B6A0)]
+[ResourceHandler(PlainDdsType)]
 public sealed class ImageResourceFactory : IResourceFactory, IResourceTypeProvider
 {
     /// <summary>Manifest name of the embedded type list.</summary>
@@ -28,6 +28,9 @@ public sealed class ImageResourceFactory : IResourceFactory, IResourceTypeProvid
 
     /// <summary>DST image resource type (legacy DSTResourceHandler).</summary>
     public const uint DstType = 0x00B2D882;
+
+    /// <summary>Plain DDS image type (_IMG in legacy Extensions.txt, not in ImageResources.txt).</summary>
+    public const uint PlainDdsType = 0xB6C8B6A0;
 
     private static readonly Lazy<IReadOnlyList<uint>> Types =
         new(() => ResourceTypeList.LoadEmbedded(typeof(ImageResourceFactory).Assembly, TypeListResourceName));

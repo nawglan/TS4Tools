@@ -105,6 +105,30 @@ public sealed class ViewerRoutingTests
     }
 
     [Fact]
+    public void ImageType_WithUnrecognisedBytes_FallsBackToHex()
+    {
+        // Source: MainForm.cs lines 2956-2975 - data no control can show gets the hex view, not a blank image viewer.
+        var registry = CreateRegistry();
+        var key = new ResourceKey(ImageResourceFactory.PlainDdsType, 0, 1);
+        byte[] notAnImage = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+        var selection = ResourceViewerFactory.Create(key, notAnImage, registry, Defaults);
+
+        selection.Kind.Should().Be(ResourceViewKind.Hex);
+        selection.Wrapper.Should().BeOfType<ImageResource>("the property grid still gets the wrapper");
+    }
+
+    [Fact]
+    public void PlainDdsType_RoutesToImageViewer()
+    {
+        var registry = CreateRegistry();
+        var key = new ResourceKey(ImageResourceFactory.PlainDdsType, 0, 1);
+        var selection = ResourceViewerFactory.Create(key, CreateDds(), registry, Defaults);
+
+        selection.Kind.Should().Be(ResourceViewKind.Image);
+        selection.EditorViewModel.Should().BeOfType<ImageViewerViewModel>();
+    }
+
+    [Fact]
     public void LegacyDdsType_WithDefaultWrapper_GetsDdsPreview()
     {
         var registry = CreateRegistry();

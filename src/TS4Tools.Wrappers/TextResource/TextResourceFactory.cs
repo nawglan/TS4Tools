@@ -18,8 +18,8 @@ namespace TS4Tools.Wrappers;
 /// TextResources.txt, so they are claimed here instead of editing the verbatim embedded list.</para>
 /// </remarks>
 [ResourceHandler(JazzTuningType, Priority = 1)]
-[ResourceHandler(0x0333406C)]
-[ResourceHandler(0xA576C2E7)]
+[ResourceHandler(UiLegalTextType)]
+[ResourceHandler(Utf8XmlType)]
 public sealed class TextResourceFactory : IResourceFactory, IResourceTypeProvider
 {
     /// <summary>Manifest name of the embedded type list.</summary>
@@ -27,6 +27,12 @@ public sealed class TextResourceFactory : IResourceFactory, IResourceTypeProvide
 
     /// <summary>"JAZZ tuning" resource type from TextResources.txt.</summary>
     public const uint JazzTuningType = 0x02D5DF13;
+
+    /// <summary>UI.package EULA/legal text (_XML in legacy Extensions.txt, not in TextResources.txt).</summary>
+    public const uint UiLegalTextType = 0x0333406C;
+
+    /// <summary>UTF-8 XML, optionally with a BOM (_XML in legacy Extensions.txt, not in TextResources.txt).</summary>
+    public const uint Utf8XmlType = 0xA576C2E7;
 
     private static readonly Lazy<IReadOnlyList<uint>> Types =
         new(() => ResourceTypeList.LoadEmbedded(typeof(TextResourceFactory).Assembly, TypeListResourceName));
