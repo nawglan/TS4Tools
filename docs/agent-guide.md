@@ -154,7 +154,7 @@ Resource-specific notes:
 - **CASP** (`CasPartResource`, `0x034AEECB`): plain properties (`Name`, `BodyType`, `AgeGender`, `SwatchColors`, `LodBlocks`, ...). Other CAS types (`SkinToneResource`, `SimOutfitResource`, `StyleLookResource`, `GeomListResource`, ...) live in the same namespace.
 - **Catalog** (`CobjResource` and ~20 siblings, all deriving `AbstractCatalogResource`): `CommonBlock` has `Price`, `NameHash`, `DescriptionHash`, `Tags`, `PackId`, ... `CatalogTagRegistry.FetchTag(id)`/`GetTagName(id)`/`AllTags()` map tag ids to names.
 - **RCOL / GEOM / model chunks** (`RcolResource`): chunk list with `IRcolBlock`s; unknown block types are kept as `UnknownRcolBlock` bytes.
-- **Images**: `ImageResource` covers DDS, DST (shuffled DDS, type `0x00B2D882`) and PNG; `ToDds()` gives a standard DDS, `ImportToDst(dds)` converts a DDS in, `GetDecodedPixels()` returns RGBA32. `DdsImage` (`Load`, `CreateSolid`, `FromRgba32`, `ToRgba32`, `SaveToDds`, `Resize`) edits pixels. `RleResource` (`0x3453CF95`, `0xBA856C78`): `ToDds()`, `ImportToRle(dds)`. There is no PNG encoder in the libraries; hand `ToRgba32()` to one of your own. `LrleResource` (`0x2BC04EDF`) round-trips its compressed mips (`Mips`, `Palette`, `Version`; change `Version` only while `Mips` is empty). Its `DecodeMip(level)` is `[Experimental("TS4LRLE001")]`: it returns pixels in stream order (4x4 blocks), not raster order, with an unverified channel order, so it is not a drop-in for `ToRgba32()`; suppress `TS4LRLE001` to call it. The factory for `0x2BC04EDF` returns an `RleResource` instead when the data starts with `DXT5` (mods store RLE2 textures under that type).
+- **Images**: `ImageResource` covers DDS, DST (shuffled DDS, type `0x00B2D882`) and PNG; `ToDds()` gives a standard DDS, `ImportToDst(dds)` converts a DDS in, `GetDecodedPixels()` returns RGBA32. `DdsImage` (`Load`, `CreateSolid`, `FromRgba32`, `ToRgba32`, `SaveToDds`, `Resize`) edits pixels. `RleResource` (`0x3453CF95`, `0xBA856C78`): `ToDds()`, `ImportToRle(dds)`. There is no PNG encoder in the libraries; hand `ToRgba32()` to one of your own. `LrleResource` (`0x2BC04EDF`, tag `LRLE`) round-trips its compressed mips (`Mips`, `Palette`, `Version`; change `Version` only while `Mips` is empty). `DecodeMipRgba(level)` returns `MipWidth(level) * MipHeight(level) * 4` bytes of straight R,G,B,A in raster order, like `ToRgba32()`; the layout (4x4 blocks, stored B,G,R,A) is confirmed against Sims4Studio PNG exports (Sample 21). A mip whose data ends exactly one pixel short (some mods) decodes with that last pixel 0,0,0,0; anything shorter throws `ResourceFormatException`. `Palette` entries are stored B,G,R,A (read as a uint32: `0xAARRGGBB`). There is no LRLE encoder. The factory for `0x2BC04EDF` returns an `RleResource` instead when the data starts with `DXT5` (mods store RLE2 textures under that type).
 - **World data** (namespace `TS4Tools.Wrappers.WorldResource`): `WorldManifestResource` (WMRF), `CameraManifestResource` (CMRF), `WaterManifestResource` (H2OM), `WaterMaskResource` (WMSK), `QueryableWorldMaskResource` (QWMK), `QueryableWorldMaskManifestResource` (QWMM), `WorldRoadPolysResource` (WRPR), `CutoutPolyResource` (`0x07576A17`) and `LdnbResource` (`0x3EAAA87C`). Fields whose meaning is unknown are `UnknownN`/`ListN`; they round-trip but are not interpreted.
 
 **Sample 6: create NameMap and Text resources, then edit**
@@ -282,7 +282,7 @@ ulong stblInstance = (0x00UL << 56) | (FnvHash.Fnv64("my_stbl") & 0x00FFFFFFFFFF
 
 ## 9. Type tags and extensions
 
-`ExtList.GetTag(type)` gives the short tag (`STBL`), `GetExtension(type)` the extension (`.stbl`), unknown types give `UNKN`/`.bnry`, `IsKnown(type)` tells them apart, `KnownTypes` lists everything. Data is the verbatim legacy `Extensions.txt`.
+`ExtList.GetTag(type)` gives the short tag (`STBL`), `GetExtension(type)` the extension (`.stbl`), unknown types give `UNKN`/`.bnry`, `IsKnown(type)` tells them apart, `KnownTypes` lists everything. Data is the verbatim legacy `Extensions.txt` plus a TS4Tools additions list (`TS4ToolsExtensions.txt`) for types legacy does not name (so far `0x2BC04EDF LRLE .lrle`); legacy entries win. The s4pi compatibility layer's `ExtList` sees the legacy list only.
 
 **Sample 10: ExtList**
 
@@ -292,6 +292,7 @@ string tag = ExtList.GetTag(0x220557DA);          // "STBL"
 string ext = ExtList.GetExtension(0x220557DA);    // ".stbl"
 string unknown = ExtList.GetExtension(0xDEADBEEF);// ".bnry"
 bool known = ExtList.IsKnown(0xDEADBEEF);        // false
+string lrle = ExtList.GetTag(0x2BC04EDF);         // "LRLE" (a TS4Tools addition; legacy has no entry)
 ```
 
 ## 10. Limits, safety and errors
@@ -392,6 +393,19 @@ foreach (var entry in package.FindAll(e => e.Key.ResourceType == 0x00B2D882).ToL
 }
 ```
 
+**Sample 21: decode LRLE textures to RGBA**
+
+```csharp
+// Sample 21: decode every LRLE texture's largest mip to RGBA
+foreach (var entry in package.FindAll(e => e.Key.ResourceType == LrleResource.TypeId).ToList())
+{
+    if (await package.GetResourceAsync(entry) is not LrleResource lrle || lrle.Mips.Count == 0)
+        continue;                                // DXT5/RLE2 data under this type comes back as RleResource
+    byte[] rgba = lrle.DecodeMipRgba(0);         // Width x Height x 4 bytes: R,G,B,A, rows top to bottom
+    Console.WriteLine($"{entry.Key} {lrle.Width}x{lrle.Height}, {lrle.Mips.Count} mips, {rgba.Length} bytes");
+}
+```
+
 **Sample 17: find which package contains a key (file table)**
 
 ```csharp
@@ -443,7 +457,7 @@ ts4tools replace <package> <key> <file> [--output <package>] [--force]
 `ts4tools unpack in.package out/` writes:
 
 - `out/manifest.json`
-- `out/resources/<TTTTTTTT>_<GGGGGGGG>_<IIIIIIIIIIIIIIII>[.<n>]<ext>`: decompressed bytes. Type, group, instance are zero-padded upper-case hex. `<ext>` comes from `ExtList` (unknown types get `.bnry`). `.<n>` appears only for duplicate keys.
+- `out/resources/<TTTTTTTT>_<GGGGGGGG>_<IIIIIIIIIIIIIIII>[.<n>]<ext>`: decompressed bytes. Type, group, instance are zero-padded upper-case hex. `<ext>` comes from `ExtList` (unknown types get `.bnry`). `pack` takes file names from the manifest and keys from the name, not the extension, so a directory unpacked before an extension changed (LRLE was `.bnry` before it got `.lrle`) still packs. `.<n>` appears only for duplicate keys.
 
 Manifest (formatVersion 1):
 
