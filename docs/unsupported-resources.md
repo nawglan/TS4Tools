@@ -13,8 +13,8 @@ Classes: **ok** (a TS4Tools wrapper parsed it and re-serialised it byte-identica
 | Packages that failed to open | 0 |
 | Resources | 4,716,145 |
 | Resource types | 156 |
-| ok | 3,457,355 |
-| unwrapped | 1,163,403 |
+| ok | 3,751,409 |
+| unwrapped | 869,349 |
 | unsupported-version | 0 |
 | parse-error | 0 |
 | roundtrip-mismatch | 0 |
@@ -29,7 +29,6 @@ None.
 | Type | Tag | Count | Sample |
 |---|---|---:|---|
 | `0x01A527DB` | _AUD | 569,575 | `01A527DB:001407EC:800033EAFF4DA4BC` in `Data/Client/ClientDeltaBuild1.package` |
-| `0xBC4A5044` | CLHD | 289,248 | `BC4A5044:00000000:00066750C1BFE21F` in `Data/Client/ClientDeltaBuild0.package` |
 | `0xFD04E3BE` | PRPX | 198,961 | `FD04E3BE:00000000:000214009A648AA4` in `Data/Client/ClientDeltaBuild1.package` |
 | `0x033B2B66` | UNKN | 14,428 | `033B2B66:00000000:009612316C098F81` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x1B192049` | UNKN | 12,213 | `1B192049:0051185B:0002A9B827E546FC` in `Data/Client/ClientDeltaBuild0.package` |
@@ -39,7 +38,6 @@ None.
 | `0xC4DFAE6D` | UNKN | 5,410 | `C4DFAE6D:00000000:000000000001C433` in `Delta/EP04/ClientDeltaBuild0.package` |
 | `0x053A3E7B` | UNKN | 4,353 | `053A3E7B:00000000:00808335F5E2D725` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x06AC244F` | UNKN | 4,205 | `06AC244F:00000000:0048178E2BE00F76` in `Data/Client/ClientDeltaBuild0.package` |
-| `0x8E71065D` | UNKN | 3,542 | `8E71065D:00004402:000000000001C433` in `EP04/thumbnails.package` |
 | `0x9D1AB874` | UNKN | 3,542 | `9D1AB874:00000000:00BDD2DBEC762D1D` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x105205BA` | UNKN | 2,938 | `105205BA:00000000:000000000000324A` in `Data/Client/ClientDeltaBuild0.package` |
 | `0xB91E18DB` | UNKN | 2,840 | `B91E18DB:00000000:029DD3B547731892` in `Data/Client/magalog.package` |
@@ -58,14 +56,12 @@ None.
 | `0xE2249422` | UNKN | 752 | `E2249422:00000000:009C7150F3A9903D` in `Data/Simulation/SimulationDeltaBuild0.package` |
 | `0x4F726BBE` | FTPT | 516 | `4F726BBE:00000000:13D2C121114C9505` in `Data/Client/ClientDeltaBuild0.package` |
 | `0xA680EA4B` | UNKN | 515 | `A680EA4B:00000000:0000000000004F9D` in `Data/Client/ClientDeltaBuild0.package` |
-| `0xA1FF2FC4` | THUM | 510 | `A1FF2FC4:00000002:00000000000052C1` in `Data/Client/thumbnails.package` |
 | `0x9D7E7558` | UNKN | 464 | `9D7E7558:00000000:000000000001FC47` in `Data/Client/ClientDeltaBuild0.package` |
 | `0xFE33068E` | UNKN | 461 | `FE33068E:00000000:00000000000180FF` in `Data/Client/ClientDeltaBuild0.package` |
 | `0xD33C281E` | _BPI | 449 | `D33C281E:00000002:03BC13C0CB9E01CB` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x6DFF1A66` | UNKN | 442 | `6DFF1A66:00000000:2F6C476B5FD9E9E7` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x1C99B344` | ANCH | 440 | `1C99B344:00000000:226875BCDEE36B7F` in `Data/Simulation/SimulationDeltaBuild0.package` |
 | `0xAC03A936` | CMTX | 439 | `AC03A936:00000000:0000000000008E14` in `Data/Client/ClientDeltaBuild0.package` |
-| `0xB67673A2` | UNKN | 429 | `B67673A2:00000002:0000000000022EE8` in `EP04/thumbnails.package` |
 | `0x13CF0ED2` | UNKN | 396 | `13CF0ED2:00000000:000000000002EA8D` in `Delta/EP05/SimulationPreload.package` |
 | `0xB3C438F0` | HHBN | 372 | `B3C438F0:00000000:012C0F1C5EA7A2B4` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x78C8BCE4` | WRMF | 340 | `78C8BCE4:00000000:04B286D70C89C0AF` in `Data/Client/ClientDeltaBuild0.package` |
@@ -74,7 +70,6 @@ None.
 | `0x62E94D38` | _XML | 269 | `62E94D38:00000000:F1352E740C4710BA` in `Data/Simulation/SimulationDeltaBuild0.package` |
 | `0x346CB93E` | UNKN | 252 | `346CB93E:00000000:21635FF03B356AE4` in `Data/Simulation/SimulationDeltaBuild0.package` |
 | `0x62ECC59A` | _GFX | 243 | `62ECC59A:00000000:00E0F36A0E279671` in `Data/Client/UI.package` |
-| `0x0333406C` | _XML | 231 | `0333406C:00000000:015520F7B3784568` in `Data/Client/UI.package` |
 | `0x1709627D` | UNKN | 221 | `1709627D:00000000:1752ECE05ED238A8` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x669499DC` | UNKN | 210 | `669499DC:00000000:0D3C5BB387832C47` in `Data/Client/UI.package` |
 | `0xD65DAFF9` | UNKN | 209 | `D65DAFF9:00000000:0000000000001F96` in `Data/Client/ClientDeltaBuild0.package` |
@@ -89,13 +84,10 @@ None.
 | `0x26978421` | _CUR | 68 | `26978421:00000000:09C5D99F194CC8CF` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x73CB32C2` | UNKN | 60 | `73CB32C2:001407EC:05D868177B397137` in `Data/Client/ClientDeltaBuild1.package` |
 | `0x9151E6BC` | CWST | 60 | `9151E6BC:00000000:0000000000016E76` in `Data/Client/ClientDeltaBuild0.package` |
-| `0xB6C8B6A0` | _IMG | 49 | `B6C8B6A0:00000000:8B4E1439E4671FFB` in `Data/Client/ClientFullBuild6.package` |
 | `0x010FAF71` | UNKN | 44 | `010FAF71:00000000:0B957AC448989E80` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x1CC04273` | WMAP | 39 | `1CC04273:00000000:20DB0BCB8404FC80` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x2D277213` | UNKN | 34 | `2D277213:00000000:14FED81B91A70157` in `Data/Client/ClientDeltaBuild0.package` |
 | `0xA0451CBD` | CPMP | 30 | `A0451CBD:00000000:00000000000009BA` in `Data/Client/ClientDeltaBuild0.package` |
-| `0xAB19BCBA` | UNKN | 21 | `AB19BCBA:00000002:000000000001D00D` in `EP03/thumbnails.package` |
-| `0xBD491726` | UNKN | 21 | `BD491726:00000002:000000000001D00D` in `EP03/thumbnails.package` |
 | `0x1427C109` | UNKN | 18 | `1427C109:00000000:0000000000032113` in `Data/Client/ClientDeltaBuild0.package` |
 | `0xA7815676` | UNKN | 16 | `A7815676:00000000:0000000000025004` in `Delta/EP04/ClientDeltaBuild0.package` |
 | `0xFD57A8D7` | UNKN | 14 | `FD57A8D7:00000000:0FC8A34AFF6CD727` in `Data/Client/ClientDeltaBuild0.package` |
@@ -105,7 +97,6 @@ None.
 | `0x276CA4B9` | _TTF | 9 | `276CA4B9:00000000:08062BDC0F4AA1D2` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x3EAAA87C` | UNKN | 6 | `3EAAA87C:00000000:A27153E30B890A30` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x9AFE47F5` | UNKN | 4 | `9AFE47F5:00000000:3D561E2F86934133` in `Data/Client/ClientFullBuild0.package` |
-| `0xA576C2E7` | _XML | 3 | `A576C2E7:001407EC:262A4FAEC1E87472` in `Data/Client/ClientDeltaBuild1.package` |
 | `0xEA5118B0` | _SWB | 2 | `EA5118B0:0051185B:6F6664543F71A573` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x1B19204A` | UNKN | 1 | `1B19204A:0051185B:5A1E6D0162252B3E` in `Data/Client/ClientDeltaBuild0.package` |
 
@@ -123,6 +114,7 @@ None.
 | `0x025ED6F4` | SIMO | SimOutfitResource | 19,930 |
 | `0x02D5DF13` | JAZZ | TextResource | 18,385 |
 | `0x033260E3` | TkMk | TrackMaskResource | 370 |
+| `0x0333406C` | _XML | TextResource | 231 |
 | `0x034AEECB` | CASP | CasPartResource | 518,937 |
 | `0x0354796A` | TONE | SkinToneResource | 635 |
 | `0x0355E0A6` | BOND | RcolResource | 1,988 |
@@ -156,6 +148,7 @@ None.
 | `0x76BCF80C` | TRIM | TrimResource | 388 |
 | `0x81CA1A10` | MTBL | MtblResource | 49,427 |
 | `0x84C23219` | CFLT | CfltResource | 607 |
+| `0x8E71065D` | UNKN | ThumbnailResource | 3,542 |
 | `0x8EAF13DE` | _RIG | RigResource | 18,955 |
 | `0x91EDBD3E` | CRST | RoofStyleResource | 72 |
 | `0x99D98089` | _XML | TextResource | 4 |
@@ -163,14 +156,21 @@ None.
 | `0x9C925813` | THUM | ImageResource | 360 |
 | `0x9F5CFF10` | CSTL | CstlResource | 154 |
 | `0xA057811C` | CFRZ | CfrzResource | 904 |
+| `0xA1FF2FC4` | THUM | ThumbnailResource | 510 |
+| `0xA576C2E7` | _XML | TextResource | 3 |
 | `0xA5DFFCF3` | CPLT | CpltResource | 369 |
 | `0xA8F7B517` | CWNS | A8f7b517CatalogResource | 20 |
+| `0xAB19BCBA` | UNKN | ThumbnailResource | 21 |
 | `0xAC16FBEC` | RMAP | GeomListResource | 17,376 |
 | `0xB0118C15` | TMLT | TmltResource | 1,542 |
 | `0xB0311D0F` | CRTR | CrtrResource | 1,032 |
 | `0xB4F762C9` | CFLR | CflrResource | 7,143 |
+| `0xB67673A2` | UNKN | ThumbnailResource | 429 |
+| `0xB6C8B6A0` | _IMG | ImageResource | 98 |
 | `0xB8444447` | UNKN | (default) | 6 |
 | `0xBA856C78` | RLES | RleResource | 8,537 |
+| `0xBC4A5044` | CLHD | ClipHeaderResource | 292,994 |
+| `0xBD491726` | UNKN | ThumbnailResource | 21 |
 | `0xBDD82221` | AUEV | AuevResource | 3,160 |
 | `0xC0DB5AE7` | OBJD | ObjectDefinitionResource | 436,262 |
 | `0xC202C770` | _XML | TextResource | 98 |
