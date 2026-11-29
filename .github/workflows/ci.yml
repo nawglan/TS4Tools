@@ -28,6 +28,11 @@ jobs:
       - name: Restore dependencies
         run: dotnet restore
 
+      # Fails on a package (direct or transitive) whose licence is not GPLv3-compatible; see docs/licensing.md.
+      - name: Check package licences
+        if: matrix.os == 'ubuntu-latest'
+        run: python3 scripts/third_party_notices.py check
+
       - name: Build
         run: dotnet build --no-restore
 

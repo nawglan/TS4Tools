@@ -11,9 +11,9 @@ Audited on 2026-11-29 for issue #111. This is a technical licence review, not le
 - Everything **shipped in a release** is under a GPLv3-compatible licence (MIT, BSD-3-Clause, SIL OFL 1.1).
 - The **test-only** packages that were not compatible have been replaced: FluentAssertions 8 by AwesomeAssertions
   (#112), and Xunit.SkippableFact with its MS-PL dependency Validation by xUnit v3's built-in skipping (#113).
-- The licences are compatible, but the **notices they require are missing** from the repository and the release archives (#114).
+- The notices those licences require are in place: `LICENSE`, `NOTICE` and a generated `THIRD-PARTY-NOTICES.txt` (#114).
 
-Verdicts: **OK** (compatible), **OK, notice** (compatible; its licence text must accompany binaries, tracked in #114),
+Verdicts: **OK** (compatible), **OK, notice** (compatible; its licence text must accompany binaries, which `THIRD-PARTY-NOTICES.txt` or `NOTICE` does),
 **Replace** (incompatible; none at present), **Decide** (allowed either way; needs an owner decision).
 
 ## How the package list was produced
@@ -21,7 +21,7 @@ Verdicts: **OK** (compatible), **OK, notice** (compatible; its licence text must
 `dotnet list TS4Tools.sln package --include-transitive` gave the resolved packages. The licence of each was read from the
 `<license>` element of its `.nuspec` in the local NuGet cache, or from the `LICENSE` file inside the package where the
 `.nuspec` points to a file. The release column follows `.github/workflows/release.yml`: an archive holds the two
-self-contained single-file executables (`TS4Tools.UI` and `ts4tools`), so the UI project's dependencies and the .NET
+self-contained single-file executables (`TS4Tools.UI` and `ts4tools`) plus the licence files, so the UI project's dependencies and the .NET
 runtime are shipped; test and build packages are not.
 
 ## 1. Runtime dependencies (shipped)
@@ -44,7 +44,7 @@ runtime are shipped; test and build packages are not.
 third-party runtime packages.
 
 The bundled libraries listed in the SkiaSharp and .NET third-party notices were not checked one by one. Both lists are
-published by their projects as permissively licensed; the generated notices file in #114 will enumerate them.
+published by their projects as permissively licensed, and both are reproduced in full in `THIRD-PARTY-NOTICES.txt`.
 
 ## 2. Build, test and tooling dependencies (not shipped)
 
@@ -64,15 +64,20 @@ published by their projects as permissively licensed; the generated notices file
 
 | Item | Licence | Read from | Verdict |
 |---|---|---|---|
-| Legacy Sims4Tools (s4pi/s4pe) | GPL "version 3 of the License, or (at your option) any later version" | File headers (for example `s4pi/Package/Package.cs`) and `gpl-3.0.txt` in the legacy tree | OK. Porting into GPLv3 code is permitted. The original copyright notices are not yet carried over: #114 |
-| `TS4Tools.Compatibility` (reproduces the `s4pi.*` namespaces and API signatures) | Same as above | Same | OK; same attribution action, #114 |
-| DDS code (`src/TS4Tools.Wrappers/ImageResource/Dds*.cs`, ported from legacy `s4pi Extras/DDSPanel`) | Legacy code is GPLv3-or-later and is itself derived from Dean Ashton's "DDS File Type Plugin for Paint.NET", MIT | `ViewDDS-Licence.htm` in the legacy tree | OK, notice. The MIT notice must be kept: #114 |
+| Legacy Sims4Tools (s4pi/s4pe) | GPL "version 3 of the License, or (at your option) any later version" | File headers (for example `s4pi/Package/Package.cs`) and `gpl-3.0.txt` in the legacy tree | OK. Porting into GPLv3 code is permitted. The original copyright notices are carried in `NOTICE`. |
+| `TS4Tools.Compatibility` (reproduces the `s4pi.*` namespaces and API signatures) | Same as above | Same | OK; covered by `NOTICE` |
+| DDS code (`src/TS4Tools.Wrappers/ImageResource/Dds*.cs`, ported from legacy `s4pi Extras/DDSPanel`) | Legacy code is GPLv3-or-later and is itself derived from Dean Ashton's "DDS File Type Plugin for Paint.NET", MIT | `ViewDDS-Licence.htm` in the legacy tree | OK, notice. The MIT notice is in `NOTICE`. |
+| RLE image code (`src/TS4Tools.Wrappers/ImageResource/RleResource.cs`, ported from legacy `s4pi Wrappers/ImageResource/RLEResource.cs`) | zlib licence, Copyright (c) 2014 Rick | Header of the legacy file | OK, notice. The zlib notice is in `NOTICE`, which marks the port as an altered version. |
 | RefPack compression (`src/TS4Tools.Core/Compression`) | Ported from legacy `s4pi/Package/Compression.cs`, GPLv3-or-later | `// Source:` comments | OK |
 | FNV hashing | Ported from legacy; the FNV algorithm itself is public domain | Legacy code | OK |
-| Third-party binaries in the legacy tree (`System.Custom.dll`, `squishinterface_*.dll`) | `System.Custom.dll` is built from the GPLv3 "CS System Classes" folder; libsquish is MIT | Legacy tree | OK. `legacy_references/` is git-ignored: none of it is tracked, built or shipped. No squish code is used by TS4Tools. |
+| Third-party binaries in the legacy tree (`System.Custom.dll`, `squishinterface_*.dll`) | `System.Custom.dll` is built from the GPLv3 "CS System Classes" folder; libsquish is MIT | Legacy tree | OK. `legacy_references/` is git-ignored: none of it is tracked, built or shipped. TS4Tools does not call or bundle libsquish: `DxtEncoder.cs` is a managed compressor that replaces it. Whether any of it follows libsquish's source closely enough to need its MIT notice was not checked: **unclear**. |
 
-GPL-3.0-only versus GPL-3.0-or-later: the legacy code allows either. The project currently declares `GPL-3.0-only`.
-**Decide** and make the README, package metadata and headers agree (#114).
+GPL-3.0-only versus GPL-3.0-or-later: the legacy code allows either. The project declares `GPL-3.0-only`
+(`PackageLicenseExpression`, README and `NOTICE` all say version 3). **Decide**: switching to "or later" is permitted
+and would mean changing those three places.
+
+The legacy headers were read file by file for the files named above, not surveyed across the whole legacy tree. If
+other legacy files carry a non-GPL notice (as `RLEResource.cs` does), add it to `NOTICE` when porting from them.
 
 ## 4. Formats, names and data
 
@@ -93,12 +98,21 @@ Avalonia.Fonts.Inter (section 1).
 
 ## 6. Distribution obligations
 
-All tracked in #114:
-
-- No `LICENSE`/`COPYING` file with the GPLv3 text exists at the repository root, in the release archives or in the published NuGet packages.
-- Release archives contain only the two executables, with no third-party notices.
-- No policy yet for carrying the s4pi/s4pe copyright notices into ported files.
-- No CI check that fails when a package with a licence outside an allowed list is added.
+- **GPLv3 text**: `LICENSE` at the repository root, in every release archive and in every published NuGet package
+  (packed from `Directory.Build.props`).
+- **Attribution policy**: one `NOTICE` file at the repository root instead of per-file headers. It carries the
+  copyright and licence notices of the s4pi/s4pe code and of the non-GPL code that reached this project through it
+  (the zlib-licensed RLE code and the MIT-licensed DDS code). Each ported source file names its legacy origin in a
+  `// Source:` comment. `NOTICE` is shipped in the release archives and the NuGet packages. When porting from a legacy
+  file whose header is not GPL, add its notice to `NOTICE`.
+- **Third-party notices**: `scripts/third_party_notices.py notices` writes `THIRD-PARTY-NOTICES.txt` from the restored
+  packages of the published projects, for every runtime identifier with a publish profile: the .NET runtime's licence
+  and third-party notices, the licence file of each bundled package (or the MIT text with the package's copyright line
+  when it ships none), and the Inter font's OFL text from `scripts/licenses/`. The release workflow generates it and
+  puts it in every archive. It is not committed, because it changes with every package or runtime version.
+- **Keeping it current**: `scripts/third_party_notices.py check` runs in CI and fails when any resolved package, direct
+  or transitive, has a licence outside the allow-list in that script. A package that states its licence only as a file
+  fails until the file has been read and the package added to `FILE_LICENSES` in the script.
 
 The README no longer describes the project as "for non-commercial use". GPLv3 does not allow adding such a restriction
 to the licensed code.
@@ -106,5 +120,6 @@ to the licensed code.
 ## Adding a dependency
 
 Before adding a package, read its licence from the `.nuspec` (or the licence file in the package) and add a row here.
+Run `python3 scripts/third_party_notices.py check` after `dotnet restore`; CI runs the same check.
 Acceptable without further review: MIT, BSD-2-Clause, BSD-3-Clause, Apache-2.0, ISC, Zlib, SIL OFL 1.1 (fonts), LGPL,
 GPL-3.0. Not acceptable: non-commercial or other use-restricted licences, MS-PL, proprietary licences, GPL-2.0-only.
