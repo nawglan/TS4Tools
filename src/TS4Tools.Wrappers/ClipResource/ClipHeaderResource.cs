@@ -71,4 +71,17 @@ public sealed class ClipHeaderResource : ClipResource
 
         base.Parse(data);
     }
+
+    /// <inheritdoc/>
+    /// <exception cref="InvalidOperationException">The version has no verified layout.</exception>
+    protected override ReadOnlyMemory<byte> Serialize()
+    {
+        // Same gate as Parse: a version with no known layout would be written with a neighbouring layout and then
+        // refused on the next load. Data kept as raw bytes cannot get here with such a version: Parse has already
+        // refused it, and the Version setter refuses edits to unparsed data.
+        if (!IsSupportedVersion(Version))
+            throw new InvalidOperationException($"CLHD version {Version} has no known layout and cannot be written.");
+
+        return base.Serialize();
+    }
 }

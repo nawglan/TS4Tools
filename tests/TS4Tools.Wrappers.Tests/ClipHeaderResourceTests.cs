@@ -228,6 +228,33 @@ public class ClipHeaderResourceTests
             .Which.MaxSupportedVersion.Should().Be(ClipHeaderResource.MaxSupportedVersion);
     }
 
+    // The write side has the same gate as the read side: a header saved with an unverified version would be refused
+    // by this wrapper on the next load.
+    [Theory]
+    [InlineData(15u)]
+    [InlineData(19u)]
+    public void UnverifiedVersions_AreNotWritten(uint version)
+    {
+        var clhd = new ClipHeaderResource(Key, CreateHeader(18, CodecNoChannels()));
+
+        clhd.Version = version;
+
+        ((Func<ReadOnlyMemory<byte>>)(() => clhd.Data)).Should().Throw<InvalidOperationException>()
+            .WithMessage($"*{version}*");
+    }
+
+    [Fact]
+    public void SupportedVersionEdit_IsWrittenAndReparses()
+    {
+        var clhd = new ClipHeaderResource(Key, CreateHeader(18, CodecNoChannels()));
+
+        clhd.Version = 17;
+
+        var reparsed = new ClipHeaderResource(Key, clhd.Data);
+        reparsed.IsValid.Should().BeTrue();
+        reparsed.Version.Should().Be(17u);
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(4)]
