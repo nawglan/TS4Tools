@@ -254,6 +254,14 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
             return;
         }
 
+        // A stored width or height of 0 has no picture to show (the mip size clamps to 1, which the decoder refuses
+        // anyway); say so rather than leave a blank view.
+        if (resource.Width == 0 || resource.Height == 0)
+        {
+            StatusMessage = $"LRLE texture has a zero size ({resource.Width} x {resource.Height})";
+            return;
+        }
+
         try
         {
             _decodedPixels = resource.DecodeMipRgba(0);

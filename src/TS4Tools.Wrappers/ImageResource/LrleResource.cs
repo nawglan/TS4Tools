@@ -48,7 +48,9 @@ public sealed class LrleResource : TypedResource
     private const int HeaderSize = 16;   // magic + version + width + height + mipCount
     /// <summary>
     /// The most pixels <see cref="DecodeMipRgba"/> decodes for one mip (8192 x 8192; game data is at most
-    /// 2048 x 4096). It caps the 256 MiB output buffer that a few bytes of run commands could otherwise demand.
+    /// 2048 x 4096). It caps the output that a few bytes of run commands could otherwise demand: decoding holds two
+    /// buffers of 4 bytes per pixel at once (the stream-order pixels and the raster-order result), so the peak at the cap
+    /// is 512 MiB (2 x 256 MiB).
     /// </summary>
     public const int MaxDecodePixels = 8192 * 8192;
 
@@ -270,12 +272,13 @@ public sealed class LrleResource : TypedResource
     /// (3) each pixel's 4 stored bytes, inline or in a palette colour, are blue, green, red, alpha; the V002 raw-pixel
     /// commands, which the two game samples do not use, are read the same way. Raster order, column-major blocks and
     /// the other channel orders do not match the reference.</para>
-    /// <para>Mips with a side that is not a multiple of 4: none exists in the game or in the third-party resources
-    /// surveyed (all are 1024 x 2048, 2048 x 1024 or 2048 x 4096, and the smallest mip is 4 pixels on its short
-    /// side), so there is no reference for them. The stream is taken to hold exactly width x height pixels, as for
-    /// every other mip, with the blocks on the right and bottom edges cut to the part inside the mip (a block in the
-    /// last column of a 6-pixel-wide mip is 2 pixels wide, its pixels still row by row). A mip narrower or shorter
-    /// than 4 pixels is then a single row of blocks or column of blocks.</para>
+    /// <para>Mips with a side that is not a multiple of 4 are refused with <see cref="NotSupportedException"/>. None
+    /// exists in the game or in the third-party resources surveyed (10,088 resources, all 1024 x 2048, 2048 x 1024 or
+    /// 2048 x 4096 with 9 mips, so the smallest side is 4), which means there is no reference for how the 4 x 4 blocks
+    /// are cut or padded at the right and bottom edges. Rather than guess a layout that callers would come to depend on,
+    /// decoding stops there. Parsing and writing such a resource still work and are byte-identical, because the mip data
+    /// is kept as opaque blocks. A stored width or height of 0 is such a case (<see cref="MipWidth"/> and
+    /// <see cref="MipHeight"/> give 1).</para>
     /// <para>A mip whose data ends exactly one pixel short is accepted, and the missing last pixel (the bottom-right
     /// corner, the last pixel of the last block) is left 00 00 00 00 (transparent black). No game resource does this;
     /// 64 third-party resources do (in 63 of them only the smallest mip, 31 of 32 pixels; in one, every mip but the
@@ -285,7 +288,9 @@ public sealed class LrleResource : TypedResource
     /// would be invented. A mip that ends two or more pixels short is refused.</para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="level"/> is not a mip level.</exception>
-    /// <exception cref="NotSupportedException">The version is not 0 or V002.</exception>
+    /// <exception cref="NotSupportedException">
+    /// The version is not 0 or V002, or the mip has a side that is not a multiple of 4 (layout not confirmed).
+    /// </exception>
     /// <exception cref="ResourceFormatException">
     /// The mip data is malformed, or the mip has more than <see cref="MaxDecodePixels"/> pixels.
     /// </exception>
@@ -303,6 +308,10 @@ public sealed class LrleResource : TypedResource
             throw new ResourceFormatException(
                 $"LRLE mip {level} is {width} x {height} pixels; at most {MaxDecodePixels} pixels are decoded");
 
+        if ((width & 3) != 0 || (height & 3) != 0)
+            throw new NotSupportedException(
+                $"LRLE mip {level} is {width} x {height} pixels; the block layout for sides that are not a multiple of 4 is not confirmed, so it is not decoded");
+
         var stream = new byte[pixelCount * 4];
         if (Version == VersionZero)
             DecodeVersionZero(Mips[level], stream, (int)pixelCount, level);
@@ -317,19 +326,17 @@ public sealed class LrleResource : TypedResource
     }
 
     // Stream order (4x4 blocks, row-major blocks of row-major pixels, B G R A) to raster-order R G B A.
-    // Edge blocks are cut to the mip (see DecodeMipRgba remarks).
+    // Width and height are multiples of 4 (DecodeMipRgba refuses anything else).
     private static void Unswizzle(ReadOnlySpan<byte> stream, Span<byte> rgba, int width, int height)
     {
         int s = 0;
         for (int by = 0; by < height; by += 4)
         {
-            int rows = Math.Min(4, height - by);
             for (int bx = 0; bx < width; bx += 4)
             {
-                int columns = Math.Min(4, width - bx);
-                for (int y = by; y < by + rows; y++)
+                for (int y = by; y < by + 4; y++)
                 {
-                    for (int x = bx; x < bx + columns; x++, s += 4)
+                    for (int x = bx; x < bx + 4; x++, s += 4)
                     {
                         int d = (y * width + x) * 4;
                         rgba[d] = stream[s + 2];
@@ -347,8 +354,8 @@ public sealed class LrleResource : TypedResource
     {
         if (i < length)
             return false;
-        if (px == pixelCount - 1)
-            return true;
+        if (px > 0 && px == pixelCount - 1)
+            return true;   // at least one pixel was decoded: an empty mip is never tolerated
         throw new ResourceFormatException($"LRLE mip {level} ends after {px} of {pixelCount} pixels");
     }
 

@@ -180,6 +180,21 @@ public class ImageViewerViewModelTests
         vm.StatusMessage.Should().StartWith("Failed to decode LRLE");
     }
 
+    [Theory]
+    [InlineData(0, 4)]
+    [InlineData(4, 0)]
+    public void LoadLrleResource_ZeroWidthOrHeight_LeavesNoPixelsAndSaysWhy(ushort width, ushort height)
+    {
+        var resource = new LrleResource(new ResourceKey(LrleResource.TypeId, 0, 1), ViewerRoutingTests.CreateLrle(width, height, [0x40]));
+        var vm = new ImageViewerViewModel();
+
+        vm.LoadLrleResource(resource);
+
+        vm.DecodedPixels.Should().BeNull();
+        vm.IsPreviewAvailable.Should().BeFalse();
+        vm.StatusMessage.Should().Contain("zero size");
+    }
+
     /// <summary>
     /// Creates a minimal PNG resource with valid header for dimension parsing.
     /// </summary>

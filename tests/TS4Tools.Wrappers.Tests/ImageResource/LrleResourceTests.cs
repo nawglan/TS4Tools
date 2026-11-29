@@ -301,12 +301,12 @@ public class LrleResourceTests
     [Fact]
     public void DecodeMipRgba_SmallMipLevels_UseShiftedDimensions()
     {
-        // mip 1 of a 4x8 image is 2x4 = 8 pixels: op 0 count 8.
-        var resource = new LrleResource(TestKey, Build(0, 4, 8, null, [0x80, 0x01], [0x20]));
+        // mip 1 of an 8x16 image is 4x8 = 32 pixels: op 0 count 32.
+        var resource = new LrleResource(TestKey, Build(0, 8, 16, null, [0x00, 0x02], [0x80, 0x01]));
 
-        resource.MipWidth(1).Should().Be(2);
-        resource.MipHeight(1).Should().Be(4);
-        resource.DecodeMipRgba(1).Should().HaveCount(8 * 4).And.OnlyContain(b => b == 0);
+        resource.MipWidth(1).Should().Be(4);
+        resource.MipHeight(1).Should().Be(8);
+        resource.DecodeMipRgba(1).Should().HaveCount(32 * 4).And.OnlyContain(b => b == 0);
     }
 
     [Theory]
@@ -598,30 +598,63 @@ public class LrleResourceTests
         palette.DecodeMipRgba(0).Chunk(4).Should().AllSatisfy(px => px.Should().Equal(0x33, 0x22, 0x11, 0xFF));
     }
 
-    [Fact]
-    public void DecodeMipRgba_SideNotAMultipleOf4_CutsTheEdgeBlocks()
+    [Theory]
+    [InlineData(6, 5)]
+    [InlineData(4, 6)]
+    [InlineData(7, 8)]
+    [InlineData(0, 4)]   // a stored width of 0 gives a mip width of 1
+    [InlineData(4, 0)]
+    public void DecodeMipRgba_SideNotAMultipleOf4_IsNotSupported(ushort width, ushort height)
     {
-        // No real resource has such a mip; the stream holds width x height pixels and the right/bottom blocks are cut
-        // to the image: 6x5 is a 4x4 block (0-15), a 2x4 block (16-23), a 4x1 block (24-27) and a 2x1 block (28-29).
-        var resource = new LrleResource(TestKey, Build(0, 6, 5, null, LiteralRun(30)));
+        var resource = new LrleResource(TestKey, Build(0, width, height, null, [0x40]));
 
-        ShouldHaveStreamIndices(resource.DecodeMipRgba(0),
-        [
-             0,  1,  2,  3, 16, 17,
-             4,  5,  6,  7, 18, 19,
-             8,  9, 10, 11, 20, 21,
-            12, 13, 14, 15, 22, 23,
-            24, 25, 26, 27, 28, 29,
-        ]);
+        var act = () => resource.DecodeMipRgba(0);
+
+        act.Should().Throw<NotSupportedException>().WithMessage("*not a multiple of 4*not confirmed*");
     }
 
     [Fact]
-    public void DecodeMipRgba_SideBelow4_IsOneColumnOfBlocks()
+    public void DecodeMipRgba_SideBelow4_IsNotSupportedAndNamesTheMipSize()
     {
-        // Mip 1 of 4x16 is 2x8: two 2x4 blocks, one above the other, which is raster order.
+        // Mip 1 of 4x16 is 2x8.
         var resource = new LrleResource(TestKey, Build(0, 4, 16, null, [0x80, 0x02], LiteralRun(16)));
 
-        ShouldHaveStreamIndices(resource.DecodeMipRgba(1), [.. Enumerable.Range(0, 16)]);
+        var act = () => resource.DecodeMipRgba(1);
+
+        act.Should().Throw<NotSupportedException>().WithMessage("*mip 1 is 2 x 8*");
+        resource.DecodeMipRgba(0).Should().HaveCount(4 * 16 * 4);   // the 4 x 16 mip 0 still decodes
+    }
+
+    [Fact]
+    public void Parse_SideNotAMultipleOf4_StillParsesAndRoundTrips()
+    {
+        var data = Build(0, 6, 5, null, LiteralRun(30), [0x08]);
+
+        var resource = new LrleResource(TestKey, data);
+
+        resource.Width.Should().Be(6);
+        resource.Mips.Should().HaveCount(2);
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void DecodeMipRgba_EmptyMip_IsRefused()
+    {
+        var resource = new LrleResource(TestKey, Build(0, 4, 4, null, Array.Empty<byte>()));
+
+        var act = () => resource.DecodeMipRgba(0);
+
+        act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Fact]
+    public void DecodeMipRgba_EmptyV002Mip_IsRefused()
+    {
+        var resource = new LrleResource(TestKey, Build(LrleResource.VersionV002, 4, 4, SmallPalette, Array.Empty<byte>()));
+
+        var act = () => resource.DecodeMipRgba(0);
+
+        act.Should().Throw<ResourceFormatException>();
     }
 
     [Fact]
