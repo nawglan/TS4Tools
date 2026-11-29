@@ -5,7 +5,9 @@ namespace TS4Tools.Extensions;
 /// </summary>
 /// <remarks>
 /// Source: legacy_references/Sims4Tools/s4pi Extras/Extensions/ExtList.cs lines 32-82
-/// Data:   legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt (embedded verbatim)
+/// Data:   legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt (embedded verbatim), followed by
+///         TS4ToolsExtensions.txt (types legacy does not name, e.g. 0x2BC04EDF LRLE); a type both files name keeps
+///         its legacy entry.
 ///
 /// Legacy format: one entry per line, "0xTTTTTTTT TAG .ext", whitespace separated;
 /// lines starting with ';' are comments; lines with fewer than two fields are skipped;
@@ -14,6 +16,7 @@ namespace TS4Tools.Extensions;
 public static class ExtList
 {
     private const string ResourceName = "TS4Tools.Extensions.Extensions.txt";
+    private const string AdditionsResourceName = "TS4Tools.Extensions.TS4ToolsExtensions.txt";
     private const string FallbackKey = "*";
 
     private static readonly Lazy<Dictionary<string, IReadOnlyList<string>>> Entries = new(Load);
@@ -89,12 +92,35 @@ public static class ExtList
         return result;
     }
 
+    /// <summary>
+    /// Adds the TS4Tools entries to the legacy list: entries for keys the legacy list has are ignored, the others are
+    /// appended in their file order.
+    /// </summary>
+    internal static Dictionary<string, IReadOnlyList<string>> Merge(
+        Dictionary<string, IReadOnlyList<string>> legacy, Dictionary<string, IReadOnlyList<string>> additions)
+    {
+        foreach (var (key, parts) in additions)
+            legacy.TryAdd(key, parts);
+        return legacy;
+    }
+
+    /// <summary>The parsed TS4Tools additions file, before merging.</summary>
+    internal static Dictionary<string, IReadOnlyList<string>> LoadAdditions() => ParseEmbedded(AdditionsResourceName);
+
+    /// <summary>The parsed legacy Extensions.txt, before merging.</summary>
+    internal static Dictionary<string, IReadOnlyList<string>> LoadLegacy() => ParseEmbedded(ResourceName);
+
+    private static Dictionary<string, IReadOnlyList<string>> ParseEmbedded(string resourceName)
+    {
+        using var stream = typeof(ExtList).Assembly.GetManifestResourceStream(resourceName)
+            ?? throw new InvalidOperationException($"Embedded resource '{resourceName}' not found");
+        using var reader = new StreamReader(stream);
+        return Parse(reader);
+    }
+
     private static Dictionary<string, IReadOnlyList<string>> Load()
     {
-        using var stream = typeof(ExtList).Assembly.GetManifestResourceStream(ResourceName)
-            ?? throw new InvalidOperationException($"Embedded resource '{ResourceName}' not found");
-        using var reader = new StreamReader(stream);
-        var result = Parse(reader);
+        var result = Merge(LoadLegacy(), LoadAdditions());
         if (!result.ContainsKey(FallbackKey))
             throw new InvalidOperationException("Extensions list is missing the '*' fallback entry");
         return result;

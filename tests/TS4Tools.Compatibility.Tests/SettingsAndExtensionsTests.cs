@@ -64,6 +64,15 @@ public class SettingsAndExtensionsTests
     }
 
     [Fact]
+    public void ExtList_IsTheLegacyListWithoutTS4ToolsAdditions()
+    {
+        // TS4Tools names 0x2BC04EDF (LRLE) in an additions file; legacy s4pi does not, and neither does this layer.
+        TS4Tools.Extensions.ExtList.GetTag(0x2BC04EDF).Should().Be("LRLE");
+        ExtList.Ext.Should().NotContainKey("0x2BC04EDF");
+        ExtList.Ext[0x2BC04EDF].Should().Equal("UNKN", ".bnry");
+    }
+
+    [Fact]
     public void TGIN_RoundTripsExportFileName()
     {
         var tgin = new TGIN { ResType = 0x220557DA, ResGroup = 0x80000000, ResInstance = 0x0123456789ABCDEF, ResName = "My-Name" };
