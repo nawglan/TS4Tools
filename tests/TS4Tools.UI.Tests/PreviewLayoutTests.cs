@@ -1,0 +1,195 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Themes.Fluent;
+using Avalonia.VisualTree;
+using AwesomeAssertions;
+using SkiaSharp;
+using TS4Tools.UI.ViewModels.Editors;
+using TS4Tools.UI.Views.Controls;
+using TS4Tools.UI.Views.Editors;
+using TS4Tools.Wrappers;
+using Xunit;
+
+namespace TS4Tools.UI.Tests;
+
+/// <summary>
+/// Layout of the editors in the preview panel (issue #125).
+/// </summary>
+/// <remarks>
+/// The editors are hosted the way <c>MainWindow.axaml</c> hosts them: the preview zoom host, holding a
+/// <c>ContentControl</c>, in the star row of a <c>*,Auto,Auto</c> grid inside the <c>2*</c> column of the main layout
+/// grid. The window width is chosen so the preview column is a fractional number of pixels wide, as it usually is in
+/// the app. No legacy counterpart: s4pe docks its WinForms preview controls with DockStyle.Fill (MainForm.cs lines
+/// 2947-2983).
+/// </remarks>
+public sealed class PreviewLayoutTests
+{
+    // (1210 - 4) * 2/5 = 482.4: the preview column, 450.4 inside its 16 px padding.
+    private const double WindowWidth = 1210;
+    private const double WindowHeight = 643;
+
+    /// <summary>Entry point of the headless session, with the app's theme and font so controls measure as in the app.</summary>
+    public sealed class ThemedHeadlessApp : Application
+    {
+        public override void Initialize() => Styles.Add(new FluentTheme());
+
+        public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<ThemedHeadlessApp>()
+            .UseSkia()
+            .WithInterFont()
+            .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });
+    }
+
+    internal static async Task InSessionAsync(Action test)
+    {
+        var session = HeadlessUnitTestSession.StartNew(typeof(ThemedHeadlessApp));
+        try
+        {
+            await session.Dispatch(() =>
+            {
+                test();
+                return Task.CompletedTask;
+            }, CancellationToken.None);
+        }
+        finally
+        {
+            // See BitmapLifetimeTests.InSessionAsync: dispose from a thread-pool thread.
+            await Task.Run(session.Dispose);
+        }
+    }
+
+    /// <summary>Shows <paramref name="view"/> in a copy of the main window's preview area and lays it out.</summary>
+    private static (Window Window, Control Host) ShowInPreviewHost(Control view, double zoom)
+    {
+        var host = new PreviewZoomHost { Zoom = zoom, Child = new ContentControl() };
+        var rows = new Grid { RowDefinitions = new RowDefinitions("*,Auto,Auto") };
+        rows.Children.Add(host);
+        rows.Children.Add(new Border { Height = 30, [Grid.RowProperty] = 1 });
+
+        var columns = new Grid { ColumnDefinitions = new ColumnDefinitions("3*,Auto,2*") };
+        columns.Children.Add(new Border { [Grid.ColumnProperty] = 0 });
+        columns.Children.Add(new Border { Width = 4, [Grid.ColumnProperty] = 1 });
+        columns.Children.Add(new Border { Padding = new Thickness(16), Child = rows, [Grid.ColumnProperty] = 2 });
+
+        var window = new Window { Width = WindowWidth, Height = WindowHeight, Content = columns };
+        window.Show();
+        window.UpdateLayout();
+        // The main window swaps the editor in after the panel has been laid out.
+        ((ContentControl)host.Child!).Content = view;
+        window.UpdateLayout();
+        return (window, host);
+    }
+
+    private static string OneLongLine()
+    {
+        var sb = new StringBuilder("<I c=\"Test\" i=\"snippet\" n=\"x\" s=\"1\">");
+        while (sb.Length < 80_000) sb.Append("<T n=\"value\">12345</T>");
+        return sb.Append("</I>").ToString();
+    }
+
+    private static string ManyLines() => string.Join('\n', Enumerable.Range(0, 400).Select(i => $"<T n=\"v{i}\">{i}</T>"));
+
+    private static TextEditorView TextView(string text)
+    {
+        var vm = new TextEditorViewModel();
+        vm.LoadResource(new TextResource(new ResourceKey(0x28B64675, 0, 1), Encoding.UTF8.GetBytes(text)));
+        return new TextEditorView { DataContext = vm };
+    }
+
+    internal static Control CreateView(string kind)
+    {
+        switch (kind)
+        {
+            case "text-one-long-line": return TextView(OneLongLine());
+            case "text-many-lines": return TextView(ManyLines());
+            case "text-short": return TextView("<a/>");
+            case "hex":
+            {
+                var vm = new HexViewerViewModel();
+                vm.LoadData(Enumerable.Range(0, 4096).Select(i => (byte)i).ToArray());
+                return new HexViewerView { DataContext = vm };
+            }
+            case "image":
+            {
+                using var bitmap = new SKBitmap(64, 64);
+                bitmap.Erase(SKColors.Red);
+                using var png = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+                var vm = new ImageViewerViewModel();
+                vm.LoadResource(new ImageResource(new ResourceKey(0x2F7D0004, 0, 1), png.ToArray()));
+                return new ImageViewerView { DataContext = vm };
+            }
+            case "stbl":
+            {
+                var stbl = new StblResource(new ResourceKey(0x220557DA, 0, 1), ReadOnlyMemory<byte>.Empty);
+                stbl.Add(1, "Hello");
+                var vm = new StblEditorViewModel();
+                vm.LoadResource(stbl);
+                return new StblEditorView { DataContext = vm };
+            }
+            case "namemap":
+            {
+                var map = new NameMapResource(new ResourceKey(0x0166038C, 0, 1), ReadOnlyMemory<byte>.Empty);
+                map.Add(0x42, "name");
+                var vm = new NameMapEditorViewModel();
+                vm.LoadResource(map);
+                return new NameMapEditorView { DataContext = vm };
+            }
+            case "value":
+            {
+                var vm = new ValueViewerViewModel();
+                vm.LoadFallbackText("one short line"u8);
+                return new ValueViewerView { DataContext = vm };
+            }
+            default: throw new ArgumentOutOfRangeException(nameof(kind), kind, null);
+        }
+    }
+
+    public static TheoryData<string, double> HostCases => new()
+    {
+        { "text-one-long-line", 1.0 },
+        { "text-one-long-line", 1.5 },
+        { "text-one-long-line", 0.75 },
+        { "text-many-lines", 1.0 },
+        { "text-many-lines", 2.0 },
+        { "text-short", 1.0 },
+        { "text-short", 1.25 },
+        { "hex", 1.0 },
+        { "hex", 1.5 },
+        { "image", 1.0 },
+        { "stbl", 1.0 },
+        { "namemap", 1.0 },
+        { "value", 1.0 },
+        { "value", 1.5 },
+    };
+
+    [Theory]
+    [MemberData(nameof(HostCases))]
+    public Task Editor_FillsThePreviewRow(string kind, double zoom) => InSessionAsync(() =>
+    {
+        var view = CreateView(kind);
+        var (window, host) = ShowInPreviewHost(view, zoom);
+        try
+        {
+            // The view fills the host (the host's size divided by the zoom, in the view's own coordinates).
+            var context = $"host {host.Bounds}, view {view.Bounds} (desired {view.DesiredSize})";
+            view.Bounds.Width.Should().BeApproximately(host.Bounds.Width / zoom, 1, context);
+            view.Bounds.Height.Should().BeApproximately(host.Bounds.Height / zoom, 1, context);
+            view.TranslatePoint(default, host)!.Value.Y.Should().BeApproximately(0, 0.5,
+                "the view is not centred in the host: " + context);
+
+            if (view is TextEditorView)
+            {
+                // ... and the edit box fills the view below its header.
+                var editor = view.GetVisualDescendants().OfType<TextBox>().Single();
+                var header = editor.GetVisualParent()!.GetVisualChildren().OfType<Control>().First(c => c != editor);
+                editor.Bounds.Height.Should().BeApproximately(view.Bounds.Height - header.Bounds.Height, 1,
+                    "the edit box fills the space below the header");
+            }
+        }
+        finally
+        {
+            window.Close();
+            (view.DataContext as IDisposable)?.Dispose();
+        }
+    });
+}
