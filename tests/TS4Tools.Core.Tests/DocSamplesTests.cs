@@ -473,6 +473,24 @@ public class DocSamplesTests
     }
 
     [Fact]
+    public void Sample_ImportRgbaIntoLrle()
+    {
+        using var package = DbpfPackage.CreateNew();
+
+        // Sample 22: encode RGBA pixels as an LRLE texture (always V002, full mip chain)
+        var texture = new LrleResource(new ResourceKey(LrleResource.TypeId, 0, 2), ReadOnlyMemory<byte>.Empty);
+        byte[] pixels = new byte[8 * 8 * 4];             // R,G,B,A, rows top to bottom
+        for (int i = 0; i < pixels.Length; i += 4) { pixels[i] = 0x10; pixels[i + 1] = 0x20; pixels[i + 2] = 0x30; pixels[i + 3] = 0xFF; }
+        texture.ImportRgba(pixels, 8, 8);                // sides must give mips that are multiples of 4
+        package.AddResource(texture.Key, texture);
+        // end sample
+
+        texture.Version.Should().Be(LrleResource.VersionV002);
+        texture.Mips.Should().HaveCount(2);
+        texture.DecodeMipRgba(0).Should().Equal(pixels);
+    }
+
+    [Fact]
     public async Task Sample_FindKeyInFolderViaFileTable()
     {
         var dir = Path.Combine(Path.GetTempPath(), "ts4tools-doc-" + Guid.NewGuid().ToString("N"));

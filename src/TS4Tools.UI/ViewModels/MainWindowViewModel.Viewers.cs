@@ -108,7 +108,7 @@ public partial class MainWindowViewModel
     /// <summary>Whether a DDS can be imported into the current resource as DST.</summary>
     public bool CanImportDdsToDst => ResourceImageTools.CanImport(_currentResourceWrapper, ResourceImportKind.DdsToDst);
 
-    /// <summary>Whether the current resource is a DDS/DST/RLE image that can be edited (image import, HSV, alpha).</summary>
+    /// <summary>Whether the current resource is a DDS/DST/RLE/LRLE image that can be edited (image import, HSV, alpha).</summary>
     public bool CanEditDdsImage => ResourceImageTools.CanEditImage(_currentResourceWrapper);
 
     /// <summary>Whether the current resource is a deformer map.</summary>
@@ -184,7 +184,7 @@ public partial class MainWindowViewModel
     [RelayCommand]
     private Task ImportDdsToDstAsync() => PickAndImportAsync(ResourceImportKind.DdsToDst, "Import DDS as DST", "*.dds");
 
-    /// <summary>Replaces the image with a PNG/JPEG file (converted to the resource's DDS/DST/RLE layout).</summary>
+    /// <summary>Replaces the image with a PNG/JPEG file (converted to the resource's DDS/DST/RLE/LRLE layout).</summary>
     /// <remarks>Source: DDSPanel.cs lines 417-462 (Import(string/Stream)), DDSHelper/Import.cs lines 55-72.</remarks>
     [RelayCommand]
     private async Task ImportImageAsync()
@@ -311,9 +311,10 @@ public partial class MainWindowViewModel
         var decoded = await DecodeImageFileAsync(path);
         if (decoded is not { } image) return false;
 
+        (int Width, int Height)? scaledTo;
         try
         {
-            ResourceImageTools.ImportRgba(_currentResourceWrapper, image.Rgba, image.Width, image.Height);
+            scaledTo = ResourceImageTools.ImportRgba(_currentResourceWrapper, image.Rgba, image.Width, image.Height);
         }
         catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or NotSupportedException or ArgumentException)
         {
@@ -322,7 +323,8 @@ public partial class MainWindowViewModel
         }
 
         AfterWrapperImageChanged();
-        StatusMessage = $"Imported {_fileSystem.GetFileName(path)} - commit to keep the change";
+        var scaled = scaledTo is { } size ? $", scaled to {size.Width} x {size.Height}" : "";
+        StatusMessage = $"Imported {_fileSystem.GetFileName(path)}{scaled} - commit to keep the change";
         return true;
     }
 

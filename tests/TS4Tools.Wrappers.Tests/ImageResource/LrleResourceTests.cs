@@ -693,4 +693,540 @@ public class LrleResourceTests
         resource.Mips[0].Should().Equal(0x7A, 0x00);
         resource.Data.ToArray().Should().Equal(data);
     }
+
+    // ------------------------------------------------------------------ ImportRgba (encoder)
+    //
+    // There is no legacy encoder; the rules come from a survey of the game's 6,205 V002 resources (see the
+    // ImportRgba remarks): maximal runs of 2 or more equal pixels, literals with no two equal neighbours, the 1-byte
+    // run index below 256, raw commands only for colours outside a full palette, one palette for all mips, and mips
+    // made with an alpha-weighted 2 x 2 box filter.
+
+    private static LrleResource NewEmpty() => new(TestKey, ReadOnlyMemory<byte>.Empty);
+
+    // Stream position (4x4 blocks row by row, each block row-major) of raster pixel (x, y).
+    private static int StreamIndex(int x, int y, int width) => ((y / 4) * (width / 4) + x / 4) * 16 + (y % 4) * 4 + x % 4;
+
+    // Raster RGBA built from a colour per stream position; colour is 0xAARRGGBB.
+    private static byte[] FromStream(int width, int height, Func<int, uint> colourAt)
+    {
+        var rgba = new byte[width * height * 4];
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                uint c = colourAt(StreamIndex(x, y, width));
+                int d = (y * width + x) * 4;
+                rgba[d] = (byte)(c >> 16);
+                rgba[d + 1] = (byte)(c >> 8);
+                rgba[d + 2] = (byte)c;
+                rgba[d + 3] = (byte)(c >> 24);
+            }
+        }
+        return rgba;
+    }
+
+    private static byte[] Image(string kind, int width, int height)
+    {
+        var rgba = new byte[width * height * 4];
+        var random = new Random(1234);
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                int d = (y * width + x) * 4;
+                int p = y * width + x;
+                switch (kind)
+                {
+                    case "flat":
+                        rgba[d] = 0x40; rgba[d + 1] = 0x80; rgba[d + 2] = 0xC0; rgba[d + 3] = 0xFF;
+                        break;
+                    case "gradient":
+                        rgba[d] = (byte)(x * 255 / (width - 1)); rgba[d + 1] = (byte)(y * 255 / (height - 1));
+                        rgba[d + 2] = 0x20; rgba[d + 3] = (byte)(255 - x * 255 / (width - 1));
+                        break;
+                    case "noise":
+                        random.NextBytes(rgba.AsSpan(d, 4));
+                        break;
+                    case "transparent":
+                        // Fully transparent, with colour left in some pixels (the encoder must keep it).
+                        rgba[d] = (byte)(x < width / 2 ? 0 : 0x55); rgba[d + 3] = 0;
+                        break;
+                    case "manycolours":
+                        // Every pixel a different colour: more than 65,536 colours in mip 0 alone.
+                        rgba[d] = (byte)p; rgba[d + 1] = (byte)(p >> 8); rgba[d + 2] = (byte)(p >> 16); rgba[d + 3] = 0xFF;
+                        break;
+                }
+            }
+        }
+        return rgba;
+    }
+
+    // The mip filter the survey found: a 2 x 2 box, colour weighted by alpha (straight mean when all four are 0),
+    // each channel rounded to nearest.
+    private static byte[] ExpectedDownsample(byte[] src, int width, int height)
+    {
+        int nw = width / 2, nh = height / 2;
+        var dst = new byte[nw * nh * 4];
+        for (int y = 0; y < nh; y++)
+        {
+            for (int x = 0; x < nw; x++)
+            {
+                int[] o = [((2 * y) * width + 2 * x) * 4, ((2 * y) * width + 2 * x + 1) * 4,
+                    ((2 * y + 1) * width + 2 * x) * 4, ((2 * y + 1) * width + 2 * x + 1) * 4];
+                int sa = o.Sum(q => src[q + 3]);
+                int t = (y * nw + x) * 4;
+                for (int c = 0; c < 3; c++)
+                {
+                    dst[t + c] = sa == 0
+                        ? (byte)((o.Sum(q => src[q + c]) + 2) / 4)
+                        : (byte)((o.Sum(q => src[q + c] * src[q + 3]) + sa / 2) / sa);
+                }
+                dst[t + 3] = (byte)((sa + 2) / 4);
+            }
+        }
+        return dst;
+    }
+
+    private enum Cmd { IndexLiteral, RawLiteral, IndexRun1, IndexRun2, RawRun }
+
+    // Parses a V002 mip into its commands and the colour of each pixel in stream order (0xAARRGGBB).
+    private static List<(Cmd Kind, int Count, uint[] Colours)> Commands(byte[] mip, List<uint> palette)
+    {
+        var result = new List<(Cmd, int, uint[])>();
+        int i = 0;
+        uint Varint() { uint v = 0; for (int s = 0; ; s += 7) { byte b = mip[i++]; v |= (uint)(b & 0x7F) << s; if ((b & 0x80) == 0) return v; } }
+        while (i < mip.Length)
+        {
+            uint v = Varint();
+            if ((v & 3) == 1)
+            {
+                int n = (int)(v >> 2);
+                var colours = new uint[n];
+                for (int k = 0; k < n; k++) colours[k] = palette[(int)Varint()];
+                result.Add((Cmd.IndexLiteral, n, colours));
+            }
+            else if ((v & 3) == 3)
+            {
+                int n = (int)(v >> 2);
+                var colours = new uint[n];
+                for (int k = 0; k < n; k++, i += 4) colours[k] = BinaryPrimitives.ReadUInt32LittleEndian(mip.AsSpan(i));
+                result.Add((Cmd.RawLiteral, n, colours));
+            }
+            else
+            {
+                int n = (int)(v >> 3);
+                (Cmd kind, uint colour) = (v & 7) switch
+                {
+                    2 => (Cmd.IndexRun1, palette[mip[i++]]),
+                    4 => (Cmd.IndexRun2, palette[BinaryPrimitives.ReadUInt16LittleEndian(mip.AsSpan((i += 2) - 2))]),
+                    6 => (Cmd.RawRun, BinaryPrimitives.ReadUInt32LittleEndian(mip.AsSpan((i += 4) - 4))),
+                    _ => throw new InvalidOperationException($"command 0x{v:X} has low bits 000"),
+                };
+                result.Add((kind, n, [colour]));
+            }
+        }
+        return result;
+    }
+
+    [Theory]
+    [InlineData("flat", 16, 16)]
+    [InlineData("gradient", 64, 32)]
+    [InlineData("noise", 32, 64)]
+    [InlineData("transparent", 16, 32)]
+    [InlineData("manycolours", 512, 256)]
+    public void ImportRgba_Mip0DecodesToTheInputAndLowerMipsToTheFilter(string kind, int width, int height)
+    {
+        var rgba = Image(kind, width, height);
+        var resource = NewEmpty();
+
+        resource.ImportRgba(rgba, width, height);
+
+        resource.Version.Should().Be(LrleResource.VersionV002);
+        resource.Width.Should().Be((ushort)width);
+        resource.Height.Should().Be((ushort)height);
+        resource.Mips.Should().HaveCount(int.Log2(Math.Min(width, height)) - 1);
+        resource.Palette.Count.Should().BeLessThanOrEqualTo(65536);
+        resource.DecodeMipRgba(0).Should().Equal(rgba);
+        var expected = rgba;
+        for (int level = 1; level < resource.Mips.Count; level++)
+        {
+            expected = ExpectedDownsample(expected, resource.MipWidth(level - 1), resource.MipHeight(level - 1));
+            resource.DecodeMipRgba(level).Should().Equal(expected, $"mip {level}");
+        }
+    }
+
+    [Fact]
+    public void ImportRgba_SerializedResourceReparsesToTheSamePixels()
+    {
+        var rgba = Image("gradient", 32, 16);
+        var resource = NewEmpty();
+        resource.ImportRgba(rgba, 32, 16);
+
+        var data = resource.Data.ToArray();
+        var parsed = new LrleResource(TestKey, data);
+
+        BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4)).Should().Be(LrleResource.VersionV002);
+        BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(8)).Should().Be(32);
+        BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(10)).Should().Be(16);
+        BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(12)).Should().Be(3u);   // log2(16) - 1: 32x16, 16x8, 8x4
+        parsed.Palette.Should().Equal(resource.Palette);
+        for (int level = 0; level < 3; level++)
+            parsed.DecodeMipRgba(level).Should().Equal(resource.DecodeMipRgba(level));
+        parsed.DecodeMipRgba(0).Should().Equal(rgba);
+    }
+
+    [Fact]
+    public void ImportRgba_FlatImage_IsOneOneByteIndexRunPerMip()
+    {
+        var resource = NewEmpty();
+
+        resource.ImportRgba(Image("flat", 16, 16), 16, 16);
+
+        resource.Palette.Should().Equal(0xFF4080C0u);   // R 40, G 80, B C0, A FF is stored C0 80 40 FF
+        resource.Mips[0].Should().Equal(0x82, 0x10, 0x00);   // varint (256 << 3) | 2, index 0
+        resource.Mips[1].Should().Equal(0x82, 0x04, 0x00);   // 64 pixels: (64 << 3) | 2 = 0x202
+        resource.Mips[2].Should().Equal(0x82, 0x01, 0x00);   // 16 pixels
+    }
+
+    [Fact]
+    public void ImportRgba_RunOfAColourWithIndexOver255_UsesTheUInt16Run()
+    {
+        // 32x32, every stream pixel a different colour except stream pixels 0 and 1 (white). Colours with equal
+        // reference counts are ordered by value, so white (one run, the largest value) gets the last index (> 255).
+        var rgba = FromStream(32, 32, s => s <= 1 ? 0xFFFFFFFFu : 0xFF000000u | (uint)(s * 37));
+        var resource = NewEmpty();
+
+        resource.ImportRgba(rgba, 32, 32);
+
+        var commands = Commands(resource.Mips[0], resource.Palette);
+        commands[0].Kind.Should().Be(Cmd.IndexRun2);
+        commands[0].Count.Should().Be(2);
+        commands[0].Colours.Should().Equal(0xFFFFFFFFu);
+        resource.Palette.IndexOf(0xFFFFFFFFu).Should().BeGreaterThan(255);
+        commands.Skip(1).Should().AllSatisfy(c => c.Kind.Should().Be(Cmd.IndexLiteral));
+        resource.DecodeMipRgba(0).Should().Equal(rgba);
+    }
+
+    [Fact]
+    public void ImportRgba_MoreThan65536Colours_UsesRawCommandsForTheColoursLeftOut()
+    {
+        // 512x256, stream pattern a b c c (repeated with new colours): 2-pixel literals and 2-pixel runs, 98,304
+        // colours in mip 0, nearly all with one reference. Equal counts are ordered by value, so the palette keeps
+        // the smaller values (the start of the stream) and the colours of the end of the stream are stored raw.
+        var rgba = FromStream(512, 256, s => 0xFF000000u | (uint)(s % 4 == 3 ? s - 1 : s));
+        var resource = NewEmpty();
+
+        resource.ImportRgba(rgba, 512, 256);
+
+        resource.Palette.Should().HaveCount(65536);
+        var commands = Commands(resource.Mips[0], resource.Palette);
+        commands.Should().Contain(c => c.Kind == Cmd.IndexLiteral);
+        commands.Should().Contain(c => c.Kind == Cmd.IndexRun2);
+        commands.Should().Contain(c => c.Kind == Cmd.RawLiteral);
+        commands.Should().Contain(c => c.Kind == Cmd.RawRun);
+        var inPalette = resource.Palette.ToHashSet();
+        commands.Count(c => c.Kind == Cmd.RawRun && inPalette.Contains(c.Colours[0]))
+            .Should().Be(0, "a run of a palette colour is an index run");
+        // A literal with any colour outside the palette is raw as a whole, as in the two full-palette game resources.
+        commands.Count(c => c.Kind == Cmd.RawLiteral && c.Colours.All(inPalette.Contains))
+            .Should().Be(0, "a raw literal holds at least one colour outside the palette");
+        commands.Zip(commands.Skip(1)).Count(p => p.First.Kind is Cmd.IndexLiteral or Cmd.RawLiteral
+                && p.Second.Kind is Cmd.IndexLiteral or Cmd.RawLiteral)
+            .Should().Be(0, "a literal is never split");
+        resource.DecodeMipRgba(0).Should().Equal(rgba);
+    }
+
+    [Fact]
+    public void ImportRgba_Commands_FollowTheGameRules()
+    {
+        // Short repeats mixed with distinct pixels: every stretch of 2 or more equal pixels must be a run, no literal
+        // may hold two equal neighbours, and no two runs in a row may have the same colour.
+        uint[] pattern = [1, 2, 2, 3, 4, 4, 4, 5, 6, 7, 7, 8, 8, 9, 1, 1];
+        var rgba = FromStream(64, 64, s => 0xFF000000u | (pattern[s % pattern.Length] * 0x0F0F0Fu) + (uint)(s / 256));
+        var resource = NewEmpty();
+
+        resource.ImportRgba(rgba, 64, 64);
+
+        foreach (var mip in resource.Mips)
+        {
+            var commands = Commands(mip, resource.Palette);
+            commands.Should().NotBeEmpty();
+            commands.Should().AllSatisfy(c => c.Count.Should().BePositive());
+            uint? previousLast = null;
+            foreach (var (kind, count, colours) in commands)
+            {
+                if (kind is Cmd.IndexRun1 or Cmd.IndexRun2 or Cmd.RawRun)
+                {
+                    count.Should().BeGreaterThanOrEqualTo(2);
+                    if (kind == Cmd.IndexRun1)
+                        resource.Palette.IndexOf(colours[0]).Should().BeLessThan(256);
+                    else if (kind == Cmd.IndexRun2)
+                        resource.Palette.IndexOf(colours[0]).Should().BeGreaterThanOrEqualTo(256);
+                    previousLast.Should().NotBe(colours[0]);
+                    previousLast = colours[0];
+                }
+                else
+                {
+                    for (int k = 1; k < count; k++)
+                        colours[k].Should().NotBe(colours[k - 1]);
+                    previousLast.Should().NotBe(colours[0]);
+                    previousLast = colours[^1];
+                }
+            }
+        }
+        resource.DecodeMipRgba(0).Should().Equal(rgba);
+    }
+
+    [Fact]
+    public void ImportRgba_Palette_IsOrderedByReferenceCountThenValue()
+    {
+        // A reference is one palette index written to the stream: each literal pixel, and each run once. The counts
+        // are taken over all mips, which share the palette. A few repeated colours give unequal counts.
+        uint[] repeated = [0xFF102030, 0xFF405060, 0x80706050, 0x00000000];
+        var rgba = FromStream(16, 16, s => s % 5 == 0 ? repeated[(s / 5) % 4] : 0xFF000000u | (uint)(s * 977));
+        var resource = NewEmpty();
+
+        resource.ImportRgba(rgba, 16, 16);
+
+        var references = new Dictionary<uint, int>();
+        foreach (var mip in resource.Mips)
+        {
+            foreach (var (kind, _, colours) in Commands(mip, resource.Palette))
+            {
+                foreach (uint c in colours)
+                    references[c] = references.GetValueOrDefault(c) + 1;
+            }
+        }
+        resource.Palette.Should().OnlyHaveUniqueItems();
+        resource.Palette.Should().HaveCount(references.Count);
+        for (int k = 1; k < resource.Palette.Count; k++)
+        {
+            uint a = resource.Palette[k - 1], b = resource.Palette[k];
+            (references[a] > references[b] || (references[a] == references[b] && a < b))
+                .Should().BeTrue($"palette {k - 1} ({a:X8}, {references[a]} refs) comes before {k} ({b:X8}, {references[b]} refs)");
+        }
+    }
+
+    [Fact]
+    public void ImportRgba_IntoVersionZeroResource_SwitchesToV002AndRaisesChanged()
+    {
+        var resource = new LrleResource(TestKey, Build(0, 4, 4, null, MipAllOps));
+        int changed = 0;
+        EventHandler handler = (_, _) => changed++;
+        resource.Changed += handler;
+        var rgba = Image("gradient", 8, 8);
+
+        resource.ImportRgba(rgba, 8, 8);
+        resource.Changed -= handler;
+
+        resource.Version.Should().Be(LrleResource.VersionV002);
+        resource.Mips.Should().HaveCount(2);
+        resource.IsDirty.Should().BeTrue();
+        changed.Should().Be(1);
+        new LrleResource(TestKey, resource.Data).DecodeMipRgba(0).Should().Equal(rgba);
+    }
+
+    [Fact]
+    public void ImportRgba_SmallestImage_Is4x4WithOneMip()
+    {
+        var rgba = Image("noise", 4, 4);
+        var resource = NewEmpty();
+
+        resource.ImportRgba(rgba, 4, 4);
+
+        resource.Mips.Should().HaveCount(1);   // log2(4) - 1
+        resource.DecodeMipRgba(0).Should().Equal(rgba);
+    }
+
+    [Theory]
+    [InlineData(0, 4, 0)]                  // width 0
+    [InlineData(4, -4, 64)]                // negative height
+    [InlineData(65536, 4, 64)]             // width does not fit in uint16
+    [InlineData(16384, 8192, 64)]          // over MaxDecodePixels (checked before the buffer length)
+    [InlineData(8, 8, 255)]                // buffer length is not width * height * 4
+    [InlineData(6, 8, 6 * 8 * 4)]          // width not a multiple of 4
+    [InlineData(2, 2, 2 * 2 * 4)]          // smaller than one block
+    [InlineData(24, 24, 24 * 24 * 4)]      // 3 mips: 24, 12, 6; mip 2 is not a multiple of 4
+    [InlineData(8, 12, 8 * 12 * 4)]        // 2 mips: 8 x 12, 4 x 6
+    public void ImportRgba_InvalidInput_IsRefusedAndLeavesTheResourceUnchanged(int width, int height, int length)
+    {
+        var data = Build(LrleResource.VersionV002, 4, 4, SmallPalette, V002AllOps);
+        var resource = new LrleResource(TestKey, data);
+
+        var act = () => resource.ImportRgba(new byte[length], width, height);
+
+        act.Should().Throw<ArgumentException>();   // ArgumentOutOfRangeException derives from it
+        resource.IsDirty.Should().BeFalse();
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Theory]
+    [InlineData(4, 4, true)]
+    [InlineData(8, 4, true)]
+    [InlineData(16, 16, true)]             // 3 mips: 16, 8, 4
+    [InlineData(32768, 4, true)]           // a long side is fine while the pixel count is not over the cap
+    [InlineData(8192, 8192, true)]         // exactly MaxDecodePixels
+    [InlineData(0, 4, false)]
+    [InlineData(4, -4, false)]
+    [InlineData(65536, 4, false)]
+    [InlineData(16384, 8192, false)]       // over MaxDecodePixels
+    [InlineData(6, 8, false)]
+    [InlineData(2, 2, false)]
+    [InlineData(24, 24, false)]            // mip 2 is 6 x 6
+    [InlineData(8, 12, false)]             // mip 1 is 4 x 6
+    public void CanEncode_AgreesWithImportRgba(int width, int height, bool expected)
+    {
+        LrleResource.CanEncode(width, height).Should().Be(expected);
+
+        if (expected)
+        {
+            // A size ImportRgba accepts gets as far as the buffer length check.
+            var act = () => NewEmpty().ImportRgba(new byte[1], width, height);
+            act.Should().Throw<ArgumentException>().WithMessage("*length*");
+        }
+        else
+        {
+            // A refused size is refused for the size, also when the buffer has the right length.
+            long bytes = (long)width * height * 4;
+            var buffer = new byte[bytes is > 0 and <= 1 << 20 ? bytes : 1];
+            var act = () => NewEmpty().ImportRgba(buffer, width, height);
+            act.Should().Throw<ArgumentException>().Where(e => !e.Message.Contains("length"));
+        }
+    }
+
+    [Theory]
+    [InlineData(0, 4)]
+    [InlineData(65536, 4)]
+    [InlineData(16384, 8192)]
+    public void ImportRgba_BadSizes_AreArgumentOutOfRange(int width, int height)
+    {
+        var act = () => NewEmpty().ImportRgba(new byte[16], width, height);
+
+        act.Should().Throw<ArgumentOutOfRangeException>();
+    }
+
+    [Theory]
+    [InlineData(8, 8, 255, "*length*")]
+    [InlineData(24, 24, 24 * 24 * 4, "*multiple of 4*")]
+    public void ImportRgba_BadLayout_IsArgumentExceptionWithAClearMessage(int width, int height, int length, string message)
+    {
+        var act = () => NewEmpty().ImportRgba(new byte[length], width, height);
+
+        act.Should().Throw<ArgumentException>().WithMessage(message);
+    }
+
+    [Theory]
+    [InlineData(16384, 8192)]
+    [InlineData(8192, 16384)]   // the height is what makes it too large
+    public void ImportRgba_TooManyPixels_NamesBothSidesInTheMessage(int width, int height)
+    {
+        var act = () => NewEmpty().ImportRgba(new byte[16], width, height);
+
+        act.Should().Throw<ArgumentOutOfRangeException>()
+            .WithMessage($"*width {width} x height {height}*{(long)width * height}*{LrleResource.MaxDecodePixels}*");
+    }
+
+    [Fact]
+    public void ImportRgba_MipFilter_MatchesHandComputedValues()
+    {
+        // 8x8 gives 2 mips; mip 1 pixel (gx, gy) is filtered from mip 0 pixels (2gx..2gx+1, 2gy..2gy+1), listed
+        // below top left, top right, bottom left, bottom right as (R, G, B, A). The rest of the image is 0.
+        //
+        // Group (0, 0), alphas 255, 0, 0, 0 and distinct colours: only the opaque pixel counts.
+        //   sa = 255; R = (10 * 255 + 255 / 2) / 255 = (2550 + 127) / 255 = 2677 / 255 = 10 (10.498)
+        //   G = (5100 + 127) / 255 = 20, B = (7650 + 127) / 255 = 30; A = (255 + 2) / 4 = 64 (64.25)
+        //   (the straight box would give R = (10 + 200 + 7 + 99 + 2) / 4 = 79)
+        // Group (1, 0), all alphas 0: the plain mean, rounded.
+        //   R = (10 + 20 + 30 + 41 + 2) / 4 = 103 / 4 = 25 (mean 25.25), G = (140 + 2) / 4 = 35 (mean 35),
+        //   B = (30 + 40 + 50 + 61 + 2) / 4 = 183 / 4 = 45 (mean 45.25), A = 2 / 4 = 0
+        // Group (0, 1), alphas 1, 0, 0, 1: every channel lands on .5 and rounds up.
+        //   sa = 2; R = (10 + 11 + 1) / 2 = 11 (10.5), G = (100 + 103 + 1) / 2 = 102 (101.5),
+        //   B = (0 + 255 + 1) / 2 = 128 (127.5), A = (2 + 2) / 4 = 1 (0.5)
+        var rgba = new byte[8 * 8 * 4];
+        void Set(int x, int y, byte r, byte g, byte b, byte a)
+        {
+            int d = (y * 8 + x) * 4;
+            (rgba[d], rgba[d + 1], rgba[d + 2], rgba[d + 3]) = (r, g, b, a);
+        }
+        Set(0, 0, 10, 20, 30, 255); Set(1, 0, 200, 100, 50, 0); Set(0, 1, 7, 7, 7, 0); Set(1, 1, 99, 99, 99, 0);
+        Set(2, 0, 10, 20, 30, 0); Set(3, 0, 20, 30, 40, 0); Set(2, 1, 30, 40, 50, 0); Set(3, 1, 41, 50, 61, 0);
+        Set(0, 2, 10, 100, 0, 1); Set(1, 2, 50, 50, 50, 0); Set(0, 3, 60, 60, 60, 0); Set(1, 3, 11, 103, 255, 1);
+        var resource = NewEmpty();
+
+        resource.ImportRgba(rgba, 8, 8);
+
+        var mip1 = resource.DecodeMipRgba(1);
+        mip1.AsSpan(0, 4).ToArray().Should().Equal(10, 20, 30, 64);
+        mip1.AsSpan(4, 4).ToArray().Should().Equal(25, 35, 45, 0);
+        mip1.AsSpan(16, 4).ToArray().Should().Equal(11, 102, 128, 1);
+        mip1.AsSpan(8, 4).ToArray().Should().Equal(0, 0, 0, 0);   // an all-zero group stays zero
+    }
+
+    [Fact]
+    public void ImportRgba_Exactly65536Colours_AreAllInThePaletteWithNoRawCommands()
+    {
+        // 16384 x 4 has one mip (log2(4) - 1), so mip 0 holds all the colours: 65,536, all different, no equal
+        // neighbours, so the mip is one literal. Every colour has one reference, so the palette is in value order.
+        var rgba = FromStream(16384, 4, s => 0xFF000000u | (uint)s);
+        var resource = NewEmpty();
+
+        resource.ImportRgba(rgba, 16384, 4);
+
+        resource.Mips.Should().HaveCount(1);
+        resource.Palette.Should().HaveCount(65536);
+        resource.Palette.Should().Equal(Enumerable.Range(0, 65536).Select(s => 0xFF000000u | (uint)s));
+        var commands = Commands(resource.Mips[0], resource.Palette);
+        commands.Should().ContainSingle().Which.Kind.Should().Be(Cmd.IndexLiteral);
+        commands[0].Count.Should().Be(65536);
+        resource.DecodeMipRgba(0).Should().Equal(rgba);
+    }
+
+    [Fact]
+    public void ImportRgba_65537Colours_LeavesTheLastByOrderOutAndStoresItsLiteralRaw()
+    {
+        // 16388 x 4 (one mip, 65,552 pixels): stream pixels 0 to 65,536 are 65,537 different colours, and the last
+        // 15 pixels repeat colours 0 to 14, which so have 2 references. The palette keeps those 15 first, then the
+        // colours with one reference by value, and has no room for the largest, 0xFF010000. The mip is one literal
+        // (no equal neighbours) that holds that colour, so the whole literal is raw.
+        var rgba = FromStream(16388, 4, s => 0xFF000000u | (uint)(s <= 65536 ? s : s - 65537));
+        var resource = NewEmpty();
+
+        resource.ImportRgba(rgba, 16388, 4);
+
+        resource.Palette.Should().HaveCount(65536);
+        resource.Palette.Should().NotContain(0xFF010000u);
+        resource.Palette.Take(16).Should().Equal(Enumerable.Range(0, 16).Select(s => 0xFF000000u | (uint)s));
+        var commands = Commands(resource.Mips[0], resource.Palette);
+        commands.Should().ContainSingle().Which.Kind.Should().Be(Cmd.RawLiteral);
+        commands[0].Count.Should().Be(16388 * 4);
+        resource.DecodeMipRgba(0).Should().Equal(rgba);
+    }
+
+    [Fact]
+    public void ImportRgba_MoreThanAMillionColours_RanksThePaletteByCountThenValue()
+    {
+        // Over 2^20 colours the reference counts are found by sorting instead of in a dictionary; the palette must be
+        // the same: the 65,536 most referenced colours, equal counts by value. Every third stream pixel takes one of
+        // 150,000 colours (so those have 2 or 3 references in mip 0), the others are unique; the lower mips add more.
+        var rgba = FromStream(1024, 1024, s => s % 3 == 0
+            ? 0xFF000000u | (uint)(s / 3 % 150_000) * 7u
+            : 0x80000000u | (uint)s);
+        var resource = NewEmpty();
+
+        resource.ImportRgba(rgba, 1024, 1024);
+
+        var references = new Dictionary<uint, int>();
+        foreach (var mip in resource.Mips)
+        {
+            foreach (var (kind, _, colours) in Commands(mip, resource.Palette))
+            {
+                foreach (uint c in colours)
+                    references[c] = references.GetValueOrDefault(c) + 1;
+            }
+        }
+        references.Count.Should().BeGreaterThan(1 << 20, "the test needs the sorting path");
+        var expected = references.OrderByDescending(p => p.Value).ThenBy(p => p.Key).Take(65536).Select(p => p.Key);
+        resource.Palette.Should().Equal(expected);
+        resource.DecodeMipRgba(0).Should().Equal(rgba);
+    }
 }

@@ -21,6 +21,7 @@ public sealed class ImageEditTests
 {
     private static readonly ResourceKey DdsKey = new(ImageResourceFactory.DstType, 0, 1);
     private static readonly ResourceKey RleKey = new(RleResource.TypeId, 0, 2);
+    private static readonly ResourceKey LrleKey = new(LrleResource.TypeId, 0, 3);
     private readonly MockFileSystemService _fileSystem = new();
 
     private static byte[] Solid(int width, int height, byte r, byte g, byte b, byte a = 255)
@@ -38,6 +39,17 @@ public sealed class ImageEditTests
 
     private static byte[] SolidDds(byte r, byte g, byte b, byte a = 255, DdsFormat format = DdsFormat.Dxt5) =>
         DdsImage.FromRgba32(Solid(8, 8, r, g, b, a), 8, 8).SaveToDds(format);
+
+    /// <summary>An LRLE (V002) of the given size, one solid colour.</summary>
+    private static byte[] SolidLrle(int width, int height, byte r, byte g, byte b, byte a = 255)
+    {
+        var lrle = new LrleResource(LrleKey, ReadOnlyMemory<byte>.Empty);
+        lrle.ImportRgba(Solid(width, height, r, g, b, a), width, height);
+        return lrle.Data.ToArray();
+    }
+
+    private static async Task<LrleResource> ReadLrleAsync(DbpfPackage package) =>
+        new(LrleKey, await package.GetResourceDataAsync(package.Find(LrleKey)!));
 
     private async Task<(MainWindowViewModel Vm, DbpfPackage Package)> OpenAsync(ResourceKey key, byte[] data)
     {
@@ -168,6 +180,141 @@ public sealed class ImageEditTests
         vm.CanEditDdsImage.Should().BeFalse();
         (await vm.ImportImageIntoCurrentAsync("/in/pic.png")).Should().BeFalse();
         vm.ImportImageCommand.CanExecute(null).Should().BeTrue(); // the command guards itself
+    }
+
+    #endregion
+
+    #region LRLE
+
+    [Fact]
+    public async Task ImportImage_IntoLrle_ReencodesAsV002()
+    {
+        var (vm, package) = await OpenAsync(LrleKey, SolidLrle(16, 8, 255, 0, 0));
+        vm.CanEditDdsImage.Should().BeTrue();
+        _fileSystem.SetupFile("/in/pic.png", [1, 2, 3, 4]);
+
+        (await vm.ImportImageIntoCurrentAsync("/in/pic.png")).Should().BeTrue();
+        vm.StatusMessage.Should().NotContain("scaled");
+        vm.IsResourceDirty.Should().BeTrue();
+        vm.CommitCommand.Execute(null);
+
+        var lrle = await ReadLrleAsync(package);
+        lrle.Version.Should().Be(LrleResource.VersionV002);
+        (lrle.Width, lrle.Height).Should().Be((16, 8));
+        lrle.DecodeMipRgba(0).Chunk(4).Should().AllSatisfy(p => p.Should().Equal(0, 0, 255, 255));
+    }
+
+    [Fact]
+    public async Task ImportImage_IntoLrleOfAnotherSize_ScalesToTheResourceSize()
+    {
+        var (vm, package) = await OpenAsync(LrleKey, SolidLrle(32, 16, 255, 0, 0));
+        _fileSystem.SetupFile("/in/pic.png", [1, 2, 3, 4]); // the fake decoder returns a 16x8 blue image
+
+        (await vm.ImportImageIntoCurrentAsync("/in/pic.png")).Should().BeTrue();
+        vm.StatusMessage.Should().Be("Imported pic.png, scaled to 32 x 16 - commit to keep the change");
+        vm.CommitCommand.Execute(null);
+
+        var lrle = await ReadLrleAsync(package);
+        lrle.Version.Should().Be(LrleResource.VersionV002);
+        (lrle.Width, lrle.Height).Should().Be((32, 16));
+        var pixels = lrle.DecodeMipRgba(0);
+        pixels.Should().HaveCount(32 * 16 * 4);
+        pixels.Chunk(4).Should().AllSatisfy(p => p.Should().Equal(0, 0, 255, 255));
+    }
+
+    [Fact]
+    public async Task ImportImage_IntoLrle_ShowsTheNewPixelsInTheViewer()
+    {
+        var (vm, _) = await OpenAsync(LrleKey, SolidLrle(16, 8, 255, 0, 0));
+        var viewer = vm.CurrentEditorViewModel.Should().BeOfType<ImageViewerViewModel>().Subject;
+        _fileSystem.SetupFile("/in/pic.png", [1, 2, 3, 4]);
+
+        (await vm.ImportImageIntoCurrentAsync("/in/pic.png")).Should().BeTrue();
+
+        viewer.DecodedPixels!.Take(4).Should().Equal(0, 0, 255, 255);
+    }
+
+    [Fact]
+    public async Task ApplyHsvShift_OnLrle_ReencodesIt()
+    {
+        var (vm, package) = await OpenAsync(LrleKey, SolidLrle(8, 8, 255, 0, 0));
+        var viewer = vm.CurrentEditorViewModel.Should().BeOfType<ImageViewerViewModel>().Subject;
+
+        viewer.HueShift = 1f / 3f; // red -> green
+        vm.ApplyHsvShiftCommand.Execute(null);
+        vm.CommitCommand.Execute(null);
+
+        var lrle = await ReadLrleAsync(package);
+        lrle.Version.Should().Be(LrleResource.VersionV002);
+        var p = lrle.DecodeMipRgba(0);
+        p[1].Should().BeGreaterThan(200);
+        p[0].Should().BeLessThan(60);
+        p[3].Should().Be(255);
+    }
+
+    [Fact]
+    public async Task DeleteAlphaChannel_OnLrle_MakesTheImageOpaque()
+    {
+        var (vm, package) = await OpenAsync(LrleKey, SolidLrle(8, 8, 10, 200, 30, 64));
+
+        vm.DeleteAlphaChannelCommand.Execute(null);
+        vm.CommitCommand.Execute(null);
+
+        var lrle = await ReadLrleAsync(package);
+        lrle.DecodeMipRgba(0).Chunk(4).Should().AllSatisfy(p => p[3].Should().Be(255));
+    }
+
+    /// <summary>An 8x8 LRLE (V002) of distinct colours whose mip 0 is cut 3 bytes short, so it does not decode.</summary>
+    private static byte[] CorruptLrle()
+    {
+        var rgba = new byte[8 * 8 * 4];
+        for (var i = 0; i < 64; i++)
+        {
+            rgba[i * 4] = (byte)(i * 4);
+            rgba[(i * 4) + 1] = (byte)(255 - (i * 4));
+            rgba[(i * 4) + 2] = (byte)i;
+            rgba[(i * 4) + 3] = 255;
+        }
+        var lrle = new LrleResource(LrleKey, ReadOnlyMemory<byte>.Empty);
+        lrle.ImportRgba(rgba, 8, 8);
+        lrle.Mips[0] = lrle.Mips[0][..^3];
+        var data = lrle.Data.ToArray();
+
+        var reparsed = new LrleResource(LrleKey, data);
+        var decode = () => reparsed.DecodeMipRgba(0);
+        decode.Should().Throw<ResourceFormatException>("the test needs a mip 0 that does not decode");
+        return data;
+    }
+
+    [Fact]
+    public async Task EditCommands_OnLrleWhoseMip0DoesNotDecode_ReportAnErrorInTheStatus()
+    {
+        var data = CorruptLrle();
+        var (vm, package) = await OpenAsync(LrleKey, data);
+        vm.CanEditDdsImage.Should().BeTrue("only the dimensions are checked, not the pixels");
+
+        var delete = () => vm.DeleteAlphaChannelCommand.Execute(null);
+        delete.Should().NotThrow();
+        vm.StatusMessage.Should().StartWith("Image edit error: ");
+        vm.IsResourceDirty.Should().BeFalse();
+
+        // The mip does not decode, so there is no image viewer and no HSV sliders: the HSV command has no shift to
+        // apply and does nothing. It never reaches the decoder.
+        vm.CurrentEditorViewModel.Should().NotBeOfType<ImageViewerViewModel>();
+        vm.StatusMessage = "";
+        var hsv = () => vm.ApplyHsvShiftCommand.Execute(null);
+        hsv.Should().NotThrow();
+        vm.StatusMessage.Should().BeEmpty();
+        vm.IsResourceDirty.Should().BeFalse();
+
+        // Import does not decode the old pixels, so it still replaces the image.
+        _fileSystem.SetupFile("/in/pic.png", [1, 2, 3, 4]);
+        (await vm.ImportImageIntoCurrentAsync("/in/pic.png")).Should().BeTrue();
+        vm.StatusMessage.Should().StartWith("Imported pic.png");
+        vm.CommitCommand.Execute(null);
+        var lrle = await ReadLrleAsync(package);
+        (lrle.Width, lrle.Height).Should().Be((8, 8));
+        lrle.DecodeMipRgba(0).Chunk(4).Should().AllSatisfy(p => p.Should().Equal(0, 0, 255, 255));
     }
 
     #endregion

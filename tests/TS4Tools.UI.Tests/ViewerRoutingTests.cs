@@ -253,15 +253,52 @@ public sealed class ViewerRoutingTests
     }
 
     [Fact]
-    public void LrleTexture_HasNoImportExportOrEditTools()
+    public void LrleTexture_IsEditable_ButHasNoDdsImportOrExport()
     {
-        // View only: there is no LRLE encoder, so nothing may write pixels back into it.
         var lrle = new LrleResource(new ResourceKey(LrleResource.TypeId, 0, 1), CreateLrle(4, 4, [0x40]));
 
-        ResourceImageTools.CanEditImage(lrle).Should().BeFalse();
+        ResourceImageTools.CanEditImage(lrle).Should().BeTrue("ImportRgba can re-encode it at its own size");
         ResourceImageTools.CanImport(lrle, ResourceImportKind.Dds).Should().BeFalse();
         ResourceImageTools.CanImport(lrle, ResourceImportKind.DdsToDst).Should().BeFalse();
         ResourceImageTools.CanExport(lrle, ResourceExportKind.Dds).Should().BeFalse();
+    }
+
+    [Fact]
+    public void LrleTexture_WithASideOverTheDdsImageLimit_IsNotEditable()
+    {
+        // The encoder accepts 32768 x 4, but the edits run through DdsImage, which stops at 16384 per side.
+        var lrle = new LrleResource(new ResourceKey(LrleResource.TypeId, 0, 1), CreateLrle(4, 4, [0x40]));
+        lrle.Width = 32768;
+        LrleResource.CanEncode(lrle.Width, lrle.Height).Should().BeTrue();
+
+        ResourceImageTools.CanEditImage(lrle).Should().BeFalse();
+
+        lrle.Width = DdsImage.MaxDimension;
+        ResourceImageTools.CanEditImage(lrle).Should().BeTrue();
+    }
+
+    [Fact]
+    public void LrleTexture_WithoutMips_IsNotEditable()
+    {
+        var lrle = new LrleResource(new ResourceKey(LrleResource.TypeId, 0, 1), ReadOnlyMemory<byte>.Empty);
+        lrle.Width = 8;
+        lrle.Height = 8;
+
+        ResourceImageTools.CanEditImage(lrle).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(6, 4)]
+    [InlineData(4, 6)]
+    [InlineData(0, 4)]
+    [InlineData(12, 8)]   // 12 >> 1 = 6, and 8 gives 2 mips
+    public void LrleTexture_WithSidesTheEncoderRefuses_IsNotEditable(int width, int height)
+    {
+        var lrle = new LrleResource(new ResourceKey(LrleResource.TypeId, 0, 1), CreateLrle(4, 4, [0x40]));
+        lrle.Width = (ushort)width;
+        lrle.Height = (ushort)height;
+
+        ResourceImageTools.CanEditImage(lrle).Should().BeFalse();
     }
 
     [Fact]

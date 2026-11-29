@@ -156,7 +156,7 @@ public class ImageViewerViewModelTests
             .. Enumerable.Repeat<byte[]>([0xC0, 0xB0, 0xA0, 0x80], 4).SelectMany(p => p)];
         vm.DecodedPixels.Should().Equal([.. row, .. row, .. row, .. row]);
         vm.HasChannelControls.Should().BeTrue();
-        vm.HasImageEditControls.Should().BeFalse("LRLE has no encoder, so it is view only");
+        vm.HasImageEditControls.Should().BeTrue("LRLE can be re-encoded");
         vm.GetData().ToArray().Should().Equal(data);
         vm.DataSize.Should().Be(data.Length);
 
@@ -180,6 +180,29 @@ public class ImageViewerViewModelTests
             RleResource.EncodeFromDds(ViewerRoutingTests.CreateDds())));
         rle.HasChannelControls.Should().BeTrue();
         rle.HasImageEditControls.Should().BeTrue();
+    }
+
+    [Fact]
+    public void LrleTheEncoderCannotWriteBack_HidesTheImageEditControls()
+    {
+        // 12 x 8: mip 0 decodes (both sides are multiples of 4), but mip 1 would be 6 x 4, which ImportRgba refuses,
+        // so ResourceImageTools.CanEditImage is false and the edit bar must not show buttons that do nothing.
+        // Version 0 op 2 run of 96 pixels: varint (96 << 2) | 2 = 386 = 0x82 0x03, then one B G R A pixel.
+        var odd = new ImageViewerViewModel();
+        odd.LoadLrleResource(new LrleResource(new ResourceKey(LrleResource.TypeId, 0, 1),
+            ViewerRoutingTests.CreateLrle(12, 8, [0x82, 0x03, 0x10, 0x20, 0x30, 0xFF])));
+        odd.DecodedPixels.Should().NotBeNull();
+        odd.HasChannelControls.Should().BeTrue();
+        odd.HasImageEditControls.Should().BeFalse();
+
+        var noMips = new LrleResource(new ResourceKey(LrleResource.TypeId, 0, 1), ReadOnlyMemory<byte>.Empty)
+        {
+            Width = 8,
+            Height = 8,
+        };
+        var empty = new ImageViewerViewModel();
+        empty.LoadLrleResource(noMips);
+        empty.HasImageEditControls.Should().BeFalse();
     }
 
     [Fact]

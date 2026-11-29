@@ -50,7 +50,7 @@
         </Border>
 
         <!-- Image edits: import from PNG/JPEG, HSV shift, alpha. The commands belong to the main window.
-             Hidden for LRLE, which has no encoder (view only).
+             LRLE is re-encoded as V002 at its own size.
              Source: legacy_references/Sims4Tools/s4pi Extras/DDSPanel/DDSPanel.cs lines 417-462, 625-680 -->
         <Border DockPanel.Dock="Top" Padding="8,4" IsVisible="{Binding HasImageEditControls}"
                 BorderThickness="0,0,0,1" BorderBrush="{DynamicResource SystemControlForegroundBaseMediumLowBrush}">
