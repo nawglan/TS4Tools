@@ -46,6 +46,70 @@ public partial class MainWindow
         Opened += OnWindowOpened;
         PreviewZoomHost.PointerWheelChanged += OnPreviewWheel;
         ApplyPreviewZoom();
+        ApplyPaneVisibility();
+    }
+
+    private const double TopPaneMinWidth = 200;
+    private const double BottomPaneMinHeight = 60;
+
+    // The pane state the grids currently show, and the sizes the panes had when last shown.
+    private bool _listShown = true;
+    private bool _previewShown = true;
+    private bool _bottomShown = true;
+    private GridLength _browserWidth;
+    private GridLength _previewWidth;
+    private GridLength _bottomHeight;
+    private double _browserPixels;
+    private double _bottomPixels;
+
+    private ColumnDefinition PreviewColumnDefinition => MainLayoutGrid.ColumnDefinitions[2];
+
+    /// <summary>
+    /// Shows or hides the resource list, the preview panel and the bottom strip (View menu) with their
+    /// splitters. A hidden pane's column or row is set to 0 with its minimum lifted, and gets the size it
+    /// had back when it is shown again.
+    /// </summary>
+    /// <remarks>
+    /// No legacy counterpart: the s4pe panes are fixed SplitContainers
+    /// (legacy_references/Sims4Tools/s4pe/MainForm.Designer.cs lines 89-125).
+    /// </remarks>
+    private void ApplyPaneVisibility()
+    {
+        if (_viewModel == null) return;
+
+        // Remember the sizes while the grids still show the previous state
+        if (_listShown && _previewShown)
+        {
+            _browserWidth = BrowserColumnDefinition.Width;
+            _previewWidth = PreviewColumnDefinition.Width;
+            _browserPixels = BrowserColumnDefinition.ActualWidth;
+        }
+
+        if (_bottomShown)
+        {
+            _bottomHeight = PackageInfoRowDefinition.Height;
+            _bottomPixels = PackageInfoRowDefinition.ActualHeight;
+        }
+
+        _listShown = _viewModel.ShowResourceList;
+        _previewShown = _viewModel.ShowPreviewPanel || !_listShown;
+        _bottomShown = _viewModel.ShowBottomPanel;
+
+        // The only shown top pane is star sized so it fills the row (a pixel width would leave a gap)
+        var fill = new GridLength(1, GridUnitType.Star);
+        var both = _listShown && _previewShown;
+        BrowserColumnDefinition.MinWidth = _listShown ? TopPaneMinWidth : 0;
+        BrowserColumnDefinition.Width = both ? _browserWidth : _listShown ? fill : new GridLength(0);
+        PreviewColumnDefinition.MinWidth = _previewShown ? TopPaneMinWidth : 0;
+        PreviewColumnDefinition.Width = both ? _previewWidth : _previewShown ? fill : new GridLength(0);
+        BrowserPane.IsVisible = _listShown;
+        PreviewPane.IsVisible = _previewShown;
+        BrowserSplitter.IsVisible = both;
+
+        PackageInfoRowDefinition.MinHeight = _bottomShown ? BottomPaneMinHeight : 0;
+        PackageInfoRowDefinition.Height = _bottomShown ? _bottomHeight : new GridLength(0);
+        BottomPane.IsVisible = _bottomShown;
+        BottomSplitter.IsVisible = _bottomShown;
     }
 
     private void DisposeShell()
@@ -72,7 +136,7 @@ public partial class MainWindow
 
     private void RestoreWindowPlacement()
     {
-        var settings = SettingsService.Instance.Settings;
+        var settings = _viewModel!.ShellSettings;
         if (settings.LayoutVersion < CurrentLayoutVersion)
         {
             settings.Splitter1Position = -1;
@@ -109,10 +173,14 @@ public partial class MainWindow
 
     /// <summary>Stores the window placement, splitters and column widths.</summary>
     /// <remarks>Source: MainForm.cs lines 191-198 and BrowserWidget.cs lines 73-89 (SaveSettings)</remarks>
-    private void StoreShellSettings()
+    internal void StoreShellSettings()
     {
         if (_viewModel == null) return;
-        var settings = SettingsService.Instance.Settings;
+        var settings = _viewModel.ShellSettings;
+
+        // A hidden pane (View menu) keeps the size it had when it was last shown
+        var browserWidth = _listShown && _previewShown ? BrowserColumnDefinition.ActualWidth : _browserPixels;
+        var bottomHeight = _bottomShown ? PackageInfoRowDefinition.ActualHeight : _bottomPixels;
 
         var state = WindowState switch
         {
@@ -131,8 +199,8 @@ public partial class MainWindow
             normal ? Position.X : settings.WindowX,
             normal ? Position.Y : settings.WindowY,
             state,
-            BrowserColumnDefinition.ActualWidth > 0 ? BrowserColumnDefinition.ActualWidth : settings.Splitter1Position,
-            PackageInfoRowDefinition.ActualHeight > 0 ? PackageInfoRowDefinition.ActualHeight : settings.Splitter2Position);
+            browserWidth > 0 ? browserWidth : settings.Splitter1Position,
+            bottomHeight > 0 ? bottomHeight : settings.Splitter2Position);
 
         for (var i = 0; i < _browserColumns.Length && i < _columnWidths.Length; i++)
         {
@@ -149,7 +217,7 @@ public partial class MainWindow
     private void SetupBrowserColumns()
     {
         _browserColumns = [.. ResourceGrid.Columns];
-        var saved = BrowserColumns.ParseWidths(SettingsService.Instance.Settings.ColumnWidths);
+        var saved = BrowserColumns.ParseWidths(_viewModel!.ShellSettings.ColumnWidths);
         _columnWidths = new double[_browserColumns.Length];
         for (var i = 0; i < _browserColumns.Length; i++)
         {
@@ -203,6 +271,11 @@ public partial class MainWindow
             case nameof(MainWindowViewModel.SortOrder):
             case nameof(MainWindowViewModel.SortEnabled):
                 UpdateSortHeaders();
+                break;
+            case nameof(MainWindowViewModel.ShowResourceList):
+            case nameof(MainWindowViewModel.ShowPreviewPanel):
+            case nameof(MainWindowViewModel.ShowBottomPanel):
+                ApplyPaneVisibility();
                 break;
         }
     }

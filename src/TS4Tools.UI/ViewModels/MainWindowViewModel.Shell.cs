@@ -106,6 +106,49 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(EffectivePreviewZoom));
     }
 
+    /// <summary>Whether the resource list pane is shown (View menu).</summary>
+    /// <remarks>
+    /// No legacy counterpart: the s4pe panes are fixed SplitContainers
+    /// (legacy_references/Sims4Tools/s4pe/MainForm.Designer.cs lines 89-125). The resource list and the
+    /// preview panel are never both hidden: hiding one while the other is hidden shows the other.
+    /// </remarks>
+    [ObservableProperty]
+    private bool _showResourceList = true;
+
+    /// <summary>Whether the preview panel is shown (View menu).</summary>
+    [ObservableProperty]
+    private bool _showPreviewPanel = true;
+
+    /// <summary>Whether the bottom strip (package info and resource filter) is shown (View menu).</summary>
+    [ObservableProperty]
+    private bool _showBottomPanel = true;
+
+    partial void OnShowResourceListChanged(bool value)
+    {
+        ShellSettings.ShowResourceList = value;
+        if (!value && !ShowPreviewPanel) ShowPreviewPanel = true;
+    }
+
+    partial void OnShowPreviewPanelChanged(bool value)
+    {
+        ShellSettings.ShowPreviewPanel = value;
+        if (!value && !ShowResourceList) ShowResourceList = true;
+    }
+
+    partial void OnShowBottomPanelChanged(bool value) => ShellSettings.ShowBottomPanel = value;
+
+    /// <summary>Shows or hides the resource list pane.</summary>
+    [RelayCommand]
+    private void ToggleResourceList() => ShowResourceList = !ShowResourceList;
+
+    /// <summary>Shows or hides the preview panel.</summary>
+    [RelayCommand]
+    private void TogglePreviewPanel() => ShowPreviewPanel = !ShowPreviewPanel;
+
+    /// <summary>Shows or hides the bottom strip.</summary>
+    [RelayCommand]
+    private void ToggleBottomPanel() => ShowBottomPanel = !ShowBottomPanel;
+
     /// <summary>Multiplies the preview zoom, keeping it within limits.</summary>
     public void ZoomPreview(double factor)
         => PreviewZoom = Math.Clamp(PreviewZoom * factor, MinPreviewZoom, MaxPreviewZoom);
@@ -153,6 +196,15 @@ public partial class MainWindowViewModel
         SortOrder = Enum.IsDefined((BrowserSortOrder)settings.SortOrder)
             ? (BrowserSortOrder)settings.SortOrder
             : BrowserSortOrder.None;
+        // Read into locals first: the property setters write back to the settings, and the "one top
+        // pane stays shown" rule may change the other flag while the first is being set.
+        var (showList, showPreview) = (settings.ShowResourceList, settings.ShowPreviewPanel);
+        ShowResourceList = showList || !showPreview;
+        ShowPreviewPanel = showPreview;
+        ShowBottomPanel = settings.ShowBottomPanel;
+        // A setter that did not change its property wrote nothing back
+        settings.ShowResourceList = ShowResourceList;
+        settings.ShowPreviewPanel = ShowPreviewPanel;
 
         if (_shellInitialised) ApplyFilter();
         OnPropertyChanged(nameof(HasTextEditor));

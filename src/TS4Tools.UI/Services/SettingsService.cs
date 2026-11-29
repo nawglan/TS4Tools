@@ -266,6 +266,12 @@ public sealed class AppSettings
     public int Splitter1Position { get; set; } = -1;
     public int Splitter2Position { get; set; } = -1;
 
+    // Which main-window panes are shown (View menu). No legacy counterpart: the s4pe panes are fixed
+    // SplitContainers (s4pe/MainForm.Designer.cs lines 89-125).
+    public bool ShowResourceList { get; set; } = true;
+    public bool ShowPreviewPanel { get; set; } = true;
+    public bool ShowBottomPanel { get; set; } = true;
+
     /// <summary>
     /// Version of the main-window layout the splitter positions and column widths were saved for.
     /// Saved layout values from an older layout are discarded so they cannot squeeze the new one.

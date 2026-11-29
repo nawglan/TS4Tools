@@ -32,6 +32,10 @@ public static class MainWindowShortcuts
         new(Key.F, Ctrl, false, vm => vm.SearchCommand, vm => vm.HasOpenPackage),
         new(Key.F5, KeyModifiers.None, false, vm => vm.RefreshCommand, vm => vm.HasOpenPackage),
         new(Key.F1, KeyModifiers.None, false, vm => vm.AboutCommand),
+        // View menu pane toggles (no legacy counterpart)
+        new(Key.F6, KeyModifiers.None, false, vm => vm.ToggleResourceListCommand),
+        new(Key.F7, KeyModifiers.None, false, vm => vm.TogglePreviewPanelCommand),
+        new(Key.F8, KeyModifiers.None, false, vm => vm.ToggleBottomPanelCommand),
         new(Key.B, CtrlShift, false, vm => vm.AddCurrentToBookmarksCommand, vm => vm.HasOpenPackage),
         new(Key.M, CtrlShift, false, vm => vm.ImportResourceCommand, vm => vm.HasOpenPackage),
         new(Key.X, CtrlShift, false, vm => vm.ExportResourceCommand, vm => vm.HasSelectedResource),
