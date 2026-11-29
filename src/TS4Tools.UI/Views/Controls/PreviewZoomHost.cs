@@ -18,7 +18,8 @@ namespace TS4Tools.UI.Views.Controls;
 /// arranged at its desired height instead: one text line under the header, centred in the panel.</para>
 /// <para>Here the child is measured with the available size divided by <see cref="Zoom"/> and arranged at the final
 /// size divided by <see cref="Zoom"/>, then drawn scaled from the top-left corner, so it fills the host exactly at any
-/// zoom. A child larger than that is clipped (it scrolls itself), as any other control would be.</para>
+/// zoom. A child larger than that is clipped (it scrolls itself), as any other control would be. <c>Padding</c> is
+/// honoured (unscaled, around the scaled child).</para>
 /// </remarks>
 public sealed class PreviewZoomHost : Decorator
 {
@@ -43,6 +44,11 @@ public sealed class PreviewZoomHost : Decorator
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
+        if (change.Property == ChildProperty && change.OldValue is Control old)
+        {
+            // The host put the scale on the old child; take it off again.
+            old.RenderTransform = null;
+        }
         if (change.Property == ZoomProperty || change.Property == ChildProperty)
         {
             ApplyScale();
@@ -59,10 +65,12 @@ public sealed class PreviewZoomHost : Decorator
     /// <inheritdoc />
     protected override Size MeasureOverride(Size availableSize)
     {
-        if (Child is not { } child) return default;
+        var padding = Padding;
+        if (Child is not { } child) return new Size(padding.Left + padding.Right, padding.Top + padding.Bottom);
         var zoom = Zoom;
-        child.Measure(new Size(availableSize.Width / zoom, availableSize.Height / zoom));
-        return new Size(child.DesiredSize.Width * zoom, child.DesiredSize.Height * zoom);
+        var inner = availableSize.Deflate(padding);
+        child.Measure(new Size(inner.Width / zoom, inner.Height / zoom));
+        return new Size(child.DesiredSize.Width * zoom, child.DesiredSize.Height * zoom).Inflate(padding);
     }
 
     /// <inheritdoc />
@@ -71,7 +79,8 @@ public sealed class PreviewZoomHost : Decorator
         if (Child is { } child)
         {
             var zoom = Zoom;
-            child.Arrange(new Rect(0, 0, finalSize.Width / zoom, finalSize.Height / zoom));
+            var inner = finalSize.Deflate(Padding);
+            child.Arrange(new Rect(Padding.Left, Padding.Top, inner.Width / zoom, inner.Height / zoom));
         }
         return finalSize;
     }

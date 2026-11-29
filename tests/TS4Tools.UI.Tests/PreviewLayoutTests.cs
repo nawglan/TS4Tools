@@ -90,10 +90,10 @@ public sealed class PreviewLayoutTests
 
     private static string ManyLines() => string.Join('\n', Enumerable.Range(0, 400).Select(i => $"<T n=\"v{i}\">{i}</T>"));
 
-    private static TextEditorView TextView(string text)
+    private static TextEditorView TextView(string text, bool prettyPrint = false)
     {
         var vm = new TextEditorViewModel();
-        vm.LoadResource(new TextResource(new ResourceKey(0x28B64675, 0, 1), Encoding.UTF8.GetBytes(text)));
+        vm.LoadResource(new TextResource(new ResourceKey(0x28B64675, 0, 1), Encoding.UTF8.GetBytes(text)), prettyPrint);
         return new TextEditorView { DataContext = vm };
     }
 
@@ -104,6 +104,12 @@ public sealed class PreviewLayoutTests
             case "text-one-long-line": return TextView(OneLongLine());
             case "text-many-lines": return TextView(ManyLines());
             case "text-short": return TextView("<a/>");
+            case "text-pretty":
+            {
+                var view = TextView(OneLongLine(), prettyPrint: true);
+                ((TextEditorViewModel)view.DataContext!).IsPrettyPrinted.Should().BeTrue();
+                return view;
+            }
             case "hex":
             {
                 var vm = new HexViewerViewModel();
@@ -154,6 +160,8 @@ public sealed class PreviewLayoutTests
         { "text-many-lines", 2.0 },
         { "text-short", 1.0 },
         { "text-short", 1.25 },
+        { "text-pretty", 1.0 },
+        { "text-pretty", 1.5 },
         { "hex", 1.0 },
         { "hex", 1.5 },
         { "image", 1.0 },
@@ -177,6 +185,8 @@ public sealed class PreviewLayoutTests
             view.Bounds.Height.Should().BeApproximately(host.Bounds.Height / zoom, 1, context);
             view.TranslatePoint(default, host)!.Value.Y.Should().BeApproximately(0, 0.5,
                 "the view is not centred in the host: " + context);
+            // ... and is drawn at the zoom.
+            view.TranslatePoint(new Point(100, 100), host)!.Value.Should().Be(new Point(100 * zoom, 100 * zoom));
 
             if (view is TextEditorView)
             {
@@ -191,6 +201,39 @@ public sealed class PreviewLayoutTests
         {
             window.Close();
             (view.DataContext as IDisposable)?.Dispose();
+        }
+    });
+
+    [Fact]
+    public Task ZoomHost_ClearsItsScale_FromAReplacedChild() => InSessionAsync(() =>
+    {
+        var first = new Border();
+        var host = new PreviewZoomHost { Zoom = 2, Child = first };
+        first.RenderTransform.Should().NotBeNull();
+
+        var second = new Border();
+        host.Child = second;
+
+        first.RenderTransform.Should().BeNull();
+        second.RenderTransform.Should().NotBeNull();
+    });
+
+    [Fact]
+    public Task ZoomHost_HonoursPadding() => InSessionAsync(() =>
+    {
+        var child = new Border();
+        var host = new PreviewZoomHost { Zoom = 2, Padding = new Thickness(10, 20, 30, 40), Child = child };
+        var window = new Window { Width = 400, Height = 300, Content = host };
+        window.Show();
+        window.UpdateLayout();
+        try
+        {
+            child.Bounds.Should().Be(new Rect(10, 20, (400 - 40) / 2.0, (300 - 60) / 2.0));
+            child.TranslatePoint(new Point(10, 10), host)!.Value.Should().Be(new Point(30, 40));
+        }
+        finally
+        {
+            window.Close();
         }
     });
 
@@ -241,7 +284,7 @@ public sealed class PreviewLayoutTests
 
     public static TheoryData<string> HeaderCases => new()
     {
-        "text-one-long-line", "image-dds", "image", "hex", "stbl", "namemap", "value", "value-wrapper",
+        "text-one-long-line", "text-pretty", "image-dds", "image", "hex", "stbl", "namemap", "value", "value-wrapper",
         "deformer", "rcol", "simdata", "catalog", "propertygrid",
     };
 
@@ -280,6 +323,44 @@ public sealed class PreviewLayoutTests
                     rects[i].Rect.Intersects(rects[j].Rect).Should().BeFalse(
                         $"{Describe(rects[i].Control)} at {rects[i].Rect} overlaps {Describe(rects[j].Control)} at {rects[j].Rect}");
                 }
+            }
+        }
+        finally
+        {
+            window.Close();
+            (view.DataContext as IDisposable)?.Dispose();
+        }
+    });
+
+    public static TheoryData<string> WideHeaderCases => new() { "text-pretty", "text-short", "image-dds", "deformer" };
+
+    /// <summary>
+    /// At a wide preview the controls stay right-aligned on the information row, as the <c>*,Auto</c> header grids
+    /// had them before the headers learned to wrap.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(WideHeaderCases))]
+    public Task EditorHeader_ControlsAreRightAligned_At900Pixels(string kind) => InSessionAsync(() =>
+    {
+        var view = CreateHeaderView(kind);
+        var window = new Window { Width = 900, Height = 500, Content = view };
+        window.Show();
+        window.UpdateLayout();
+        try
+        {
+            var header = view.GetVisualDescendants().OfType<Border>().First(b => DockPanel.GetDock(b) == Dock.Top);
+            var items = HeaderItems(header);
+            Rect BoundsOf(Control c) => new(c.TranslatePoint(default, header)!.Value, c.Bounds.Size);
+            var title = BoundsOf(items.OfType<TextBlock>().First());
+            var controls = items.Where(c => c is CheckBox or RadioButton or Button).Select(BoundsOf).ToList();
+            controls.Should().NotBeEmpty();
+
+            var right = controls.Max(r => r.Right);
+            right.Should().BeApproximately(header.Bounds.Width - header.Padding.Right, 1,
+                "the controls end at the header's right edge");
+            foreach (var r in controls)
+            {
+                (r.Top < title.Bottom && title.Top < r.Bottom).Should().BeTrue($"control at {r} is on the title's row ({title})");
             }
         }
         finally
