@@ -99,7 +99,7 @@ public sealed class CutoutPolyResource : TypedResource
             throw new InvalidOperationException(
                 $"0x07576A17 can only be written as version 0x{SupportedVersion:X} (got 0x{Version:X})");
 
-        var buffer = new byte[HeaderSize + Edges.Count * EdgeSize];
+        var buffer = WorldBinary.Allocate(HeaderSize + (long)Edges.Count * EdgeSize, "0x07576A17");
         var span = buffer.AsSpan();
         BinaryPrimitives.WriteUInt32LittleEndian(span, Tag);
         BinaryPrimitives.WriteUInt32LittleEndian(span[4..], Version);

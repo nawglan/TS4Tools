@@ -12,7 +12,14 @@ public sealed class LdnbEntry
     public ulong Instance { get; set; }
 
     /// <summary>The payload, kept as opaque bytes.</summary>
-    public byte[] Data { get; set; } = [];
+    /// <exception cref="ArgumentNullException">The value is null.</exception>
+    public byte[] Data
+    {
+        get => _data;
+        set => _data = value ?? throw new ArgumentNullException(nameof(value));
+    }
+
+    private byte[] _data = [];
 }
 
 /// <summary>One group of an <see cref="LdnbResource"/>: a resource type and the entries stored for it.</summary>
@@ -25,7 +32,10 @@ public sealed class LdnbGroup
     /// <summary>Second uint32 of the group table row. Meaning unknown; 0 in all game data.</summary>
     public uint Unknown { get; set; }
 
-    /// <summary>The group's entries, in file order.</summary>
+    /// <summary>
+    /// The group's entries, in file order. Their instances must be unique and ascending for the resource to be written,
+    /// as they are in all game data.
+    /// </summary>
     public List<LdnbEntry> Entries { get; } = [];
 }
 
@@ -55,17 +65,24 @@ public sealed class LdnbGroup
 ///      uint24 big-endian offsets[entryCount + 1]   // payload i is data[offsets[i] .. offsets[i + 1]]
 /// </code>
 /// <para>Verified against all 6 dumped game resources (2.3 to 7.8 MB, 6 distinct, all version 3): every table
-/// boundary above holds, offsets[0] is 0 and the offsets strictly ascend, the padding is zero, the instances are
+/// boundary above holds, offsets[0] is 0 and the offsets strictly ascend (the parser also accepts equal offsets, that
+/// is empty payloads), the padding is zero, the instances are
 /// unique and ascending within each group, and the resources re-serialise byte-identically. The group ids are known
 /// resource types (CLHD 0xBC4A5044, LITE 0x03B4C61D, OBJD 0xC0DB5AE7, RSLT 0xD3044521, FTPT 0xD382BF57), and every
 /// LITE, RSLT and FTPT payload contains its own instance followed by that type id, which is why the groups are named
 /// by resource type and the ids by instance. The payloads themselves are kept as opaque bytes. Unknown1 equals the
 /// only group's type in the three single-group resources and is 0 otherwise; Unknown2 is always 0. Their meaning is
 /// not established.</para>
+/// <para>Naming: the class is named after the resource's <c>LDNB</c> magic. Extensions.txt (in
+/// legacy_references/Sims4Tools/s4pi Extras/Extensions/ and src/TS4Tools.Core/Extensions/) gives the tag LDNB to the
+/// unrelated type 0x12952634, so the tag column shows this type as UNKN, and a future wrapper for 0x12952634 needs
+/// another class name.</para>
 /// <para>No Sims4Studio type name is known for this resource. The user reports that Sims4Studio shows it as a collection
 /// of records that include ClipHeaderResource records (CLHD, 0xBC4A5044), which is consistent with the grouping by
 /// resource type described above.</para>
-/// <para>Other versions are refused on read and on write. Data whose tables do not line up as above is refused.</para>
+/// <para>Other versions are refused on read and on write. Data whose tables do not line up as above is refused. On
+/// write, a group whose instances are not unique and ascending is refused, since game data always keeps them so and
+/// the table is keyed by instance.</para>
 /// </remarks>
 public sealed class LdnbResource : TypedResource
 {
@@ -219,7 +236,8 @@ public sealed class LdnbResource : TypedResource
 
     /// <inheritdoc/>
     /// <exception cref="InvalidOperationException">
-    /// The version was set to one this wrapper cannot read back, or the payloads exceed what 24-bit offsets address.
+    /// The version was set to one this wrapper cannot read back, a group or entry is null, a group's instances are not
+    /// unique and ascending, or the payloads exceed what 24-bit offsets address.
     /// </exception>
     protected override ReadOnlyMemory<byte> Serialize()
     {
@@ -227,13 +245,20 @@ public sealed class LdnbResource : TypedResource
             throw new InvalidOperationException(
                 $"LDNB can only be written as version 0x{SupportedVersion:X} (got 0x{Version:X})");
 
+        WorldBinary.ThrowIfAnyNull(Groups, "LDNB", "group");
         long payloadEnd = 0;
         int entryCount = 0;
-        foreach (var group in Groups)
+        for (int g = 0; g < Groups.Count; g++)
         {
-            foreach (var entry in group.Entries)
+            var entries = Groups[g].Entries;
+            WorldBinary.ThrowIfAnyNull(entries, "LDNB", $"group {g} entry");
+            for (int i = 0; i < entries.Count; i++)
             {
-                payloadEnd += entry.Data.Length;
+                if (i > 0 && entries[i].Instance <= entries[i - 1].Instance)
+                    throw new InvalidOperationException(
+                        $"LDNB group {g} entry {i} has instance 0x{entries[i].Instance:X16}, which does not follow " +
+                        $"0x{entries[i - 1].Instance:X16}; instances must be unique and ascending");
+                payloadEnd += entries[i].Data.Length;
                 entryCount++;
             }
         }

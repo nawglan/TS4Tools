@@ -394,11 +394,47 @@ public class LrleResourceTests
     [Fact]
     public void DecodeMip_UnknownVersion_IsNotSupported()
     {
-        var resource = new LrleResource(TestKey, Build(0, 4, 4, null, MipAllOps)) { Version = 1 };
+        // An unknown version can only be set while there are no mips; mips added afterwards cannot be decoded.
+        var resource = new LrleResource(TestKey, ReadOnlyMemory<byte>.Empty) { Width = 4, Height = 4, Version = 1 };
+        resource.Mips.Add(MipAllOps);
 
         var act = () => resource.DecodeMip(0);
 
         act.Should().Throw<NotSupportedException>();
+    }
+
+    [Fact]
+    public void Version_ChangedWhileMipsHoldData_IsRefused()
+    {
+        var resource = new LrleResource(TestKey, Build(0, 4, 4, null, MipAllOps));
+
+        var act = () => resource.Version = LrleResource.VersionV002;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*clear Mips*");
+        resource.Version.Should().Be(LrleResource.VersionZero);
+    }
+
+    [Fact]
+    public void Version_ChangedAfterClearingMips_IsAllowed()
+    {
+        var resource = new LrleResource(TestKey, Build(0, 4, 4, null, MipAllOps));
+        resource.Mips.Clear();
+
+        resource.Version = LrleResource.VersionV002;
+        resource.Version = LrleResource.VersionV002;  // setting the current version is always allowed
+
+        resource.Version.Should().Be(LrleResource.VersionV002);
+    }
+
+    [Fact]
+    public void Serialize_NullMip_IsRefused()
+    {
+        var resource = new LrleResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        resource.Mips.Add(null!);
+
+        var act = () => resource.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*mip 0 is null*");
     }
 
     [Theory]

@@ -14,8 +14,8 @@ namespace TS4Tools.Wrappers.WorldResource;
 /// The layout was derived from game data alone.</para>
 /// <para>Names follow Sims4Studio, whose dump shows <c>Bounds</c> (<c>Min</c>/<c>Max</c>, held here as
 /// <see cref="BoundsMin"/> and <see cref="BoundsMax"/>), <c>Items</c> (each item a <c>Vectors</c> list; held here as
-/// <see cref="Polygons"/>, a list of vector lists) and the version 2 data as <c>List2</c> and <c>List3</c>. Both were
-/// empty in the dumped resource (version 2, 600 bytes of 3D data followed by two zero counts), so Sims4Studio gives no
+/// <see cref="Polygons"/>, a list of <see cref="WorldRoadPolygon"/>) and the version 2 data as <c>List2</c> and
+/// <c>List3</c>. Both were empty in the dumped resource (version 2, 600 bytes of 3D data followed by two zero counts), so Sims4Studio gives no
 /// field names for them; the 2D data keeps the neutral structure and names found in game data
 /// (<see cref="PointGroups"/> of <see cref="WorldRoadPolysPointGroup"/>), where Sims4Studio's "List2" corresponds to the
 /// shared 2D point array (the first version 2 count) and "List3" to the records (the second count). That pairing is an
@@ -71,8 +71,8 @@ public sealed class WorldRoadPolysResource : TypedResource
     /// <summary>Sims4Studio "Bounds" Max: maximum corner of the 3D box (the extent of all <see cref="Polygons"/> in game data).</summary>
     public MeshVector3 BoundsMax { get; set; }
 
-    /// <summary>Sims4Studio "Items": the 3D polygons, each a list of vectors (Sims4Studio "Vectors"), in file order (meaning not established).</summary>
-    public List<List<MeshVector3>> Polygons { get; } = [];
+    /// <summary>Sims4Studio "Items": the 3D polygons, each with its vectors (Sims4Studio "Vectors"), in file order (meaning not established).</summary>
+    public List<WorldRoadPolygon> Polygons { get; } = [];
 
     /// <summary>The 2D records with their point runs, in file order (version 2 only; Sims4Studio "List2"/"List3", whose fields it does not name).</summary>
     public List<WorldRoadPolysPointGroup> PointGroups { get; } = [];
@@ -89,9 +89,9 @@ public sealed class WorldRoadPolysResource : TypedResource
     {
         bool any = false;
         float minX = 0, minY = 0, minZ = 0, maxX = 0, maxY = 0, maxZ = 0;
-        foreach (var list in Polygons)
+        foreach (var polygon in Polygons)
         {
-            foreach (var p in list)
+            foreach (var p in polygon.Vectors)
             {
                 if (!any)
                 {
@@ -145,14 +145,15 @@ public sealed class WorldRoadPolysResource : TypedResource
         Polygons.Capacity = listCount;
         for (int i = 0; i < listCount; i++)
         {
-            Need(data, pos, 4, "point list count");
+            WorldBinary.Need(data, pos, 4, "WRPR", "point list count");
             uint storedPoints = BinaryPrimitives.ReadUInt32LittleEndian(data[pos..]);
             pos += 4;
             int points = CountGuard.Check(storedPoints, data.Length - pos, MeshVector3.Size, "WRPR 3D point");
-            var list = new List<MeshVector3>(points);
+            var polygon = new WorldRoadPolygon();
+            polygon.Vectors.Capacity = points;
             for (int j = 0; j < points; j++)
-                list.Add(MeshVector3.Read(data, ref pos));
-            Polygons.Add(list);
+                polygon.Vectors.Add(MeshVector3.Read(data, ref pos));
+            Polygons.Add(polygon);
         }
 
         if (Version == Version2)
@@ -164,7 +165,7 @@ public sealed class WorldRoadPolysResource : TypedResource
 
     private int ParseGroups(ReadOnlySpan<byte> data, int pos)
     {
-        Need(data, pos, Version2HeadSize, "version 2 counts");
+        WorldBinary.Need(data, pos, Version2HeadSize, "WRPR", "version 2 counts");
         uint storedPointCount = BinaryPrimitives.ReadUInt32LittleEndian(data[pos..]);
         uint storedRecordCount = BinaryPrimitives.ReadUInt32LittleEndian(data[(pos + 4)..]);
         pos += Version2HeadSize;
@@ -208,15 +209,11 @@ public sealed class WorldRoadPolysResource : TypedResource
         return pos;
     }
 
-    private static void Need(ReadOnlySpan<byte> data, int pos, int size, string what)
-    {
-        if (data.Length - pos < size)
-            throw new ResourceFormatException(
-                $"WRPR data truncated reading {what}: {data.Length - pos} of {size} bytes remain");
-    }
-
     /// <inheritdoc/>
-    /// <exception cref="InvalidOperationException">The version is unsupported or version 1 holds 2D records.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The version is unsupported, version 1 holds 2D records, a polygon or record is null, or the data would be too
+    /// large to write.
+    /// </exception>
     protected override ReadOnlyMemory<byte> Serialize()
     {
         if (Version != Version1 && Version != Version2)
@@ -224,11 +221,13 @@ public sealed class WorldRoadPolysResource : TypedResource
                 $"WRPR can only be written as version 1 or 2 (got 0x{Version:X})");
         if (Version == Version1 && PointGroups.Count != 0)
             throw new InvalidOperationException("WRPR version 1 has no 2D records to hold the point groups");
+        WorldBinary.ThrowIfAnyNull(Polygons, "WRPR", "polygon");
+        WorldBinary.ThrowIfAnyNull(PointGroups, "WRPR", "point group");
 
         long size = HeaderSize;
-        foreach (var list in Polygons)
-            size += 4 + (long)list.Count * MeshVector3.Size;
-        int pointCount = 0;
+        foreach (var polygon in Polygons)
+            size += 4 + (long)polygon.Vectors.Count * MeshVector3.Size;
+        long pointCount = 0;
         if (Version == Version2)
         {
             size += Version2HeadSize + (long)PointGroups.Count * RecordSize;
@@ -237,7 +236,7 @@ public sealed class WorldRoadPolysResource : TypedResource
             size += (long)pointCount * MeshVector2.Size;
         }
 
-        var buffer = new byte[size];
+        var buffer = WorldBinary.Allocate(size, "WRPR");
         var span = buffer.AsSpan();
         BinaryPrimitives.WriteUInt32LittleEndian(span, Magic);
         BinaryPrimitives.WriteUInt32LittleEndian(span[4..], Version);
@@ -246,17 +245,17 @@ public sealed class WorldRoadPolysResource : TypedResource
         BoundsMax.Write(span, ref pos);
         BinaryPrimitives.WriteInt32LittleEndian(span[pos..], Polygons.Count);
         pos += 4;
-        foreach (var list in Polygons)
+        foreach (var polygon in Polygons)
         {
-            BinaryPrimitives.WriteInt32LittleEndian(span[pos..], list.Count);
+            BinaryPrimitives.WriteInt32LittleEndian(span[pos..], polygon.Vectors.Count);
             pos += 4;
-            foreach (var point in list)
+            foreach (var point in polygon.Vectors)
                 point.Write(span, ref pos);
         }
 
         if (Version == Version2)
         {
-            BinaryPrimitives.WriteInt32LittleEndian(span[pos..], pointCount);
+            BinaryPrimitives.WriteInt32LittleEndian(span[pos..], (int)pointCount);
             BinaryPrimitives.WriteInt32LittleEndian(span[(pos + 4)..], PointGroups.Count);
             pos += Version2HeadSize;
             foreach (var group in PointGroups)

@@ -52,8 +52,8 @@ public class CameraManifestResourceTests
         resource.Unknown1.Should().Be(7);
         resource.Unknown2.Should().Be(4);
         resource.Unknown3.Should().Be(3);
-        resource.TerrainKDTreeReference.Should().Be(new ResourceKey(0x033B2B66, 0, 0xCEA578AA8B3AD00C));
-        resource.TerrainKDTreeList.Should().Equal(new ResourceKey(0x033B2B66, 0, 0xBBA7FA614512CE61));
+        resource.TerrainKDTree.Should().Be(new ResourceKey(0x033B2B66, 0, 0xCEA578AA8B3AD00C));
+        resource.TerrainKDTrees.Should().Equal(new ResourceKey(0x033B2B66, 0, 0xBBA7FA614512CE61));
         resource.Models.Should().Equal(new ResourceKey(0x01661233, 0, 0xBBA7FA614512CE61));
         resource.Points.Should().Equal(new MeshVector2(384, 256));
         resource.Data.ToArray().Should().Equal(Version2Sample);
@@ -68,7 +68,7 @@ public class CameraManifestResourceTests
         var resource = new CameraManifestResource(TestKey, data);
 
         resource.Version.Should().Be(1);
-        resource.TerrainKDTreeList.Should().HaveCount(1);
+        resource.TerrainKDTrees.Should().HaveCount(1);
         resource.Models.Should().BeEmpty();
         resource.Points.Should().BeEmpty();
         resource.Data.ToArray().Should().Equal(data);
@@ -84,7 +84,7 @@ public class CameraManifestResourceTests
 
         empty.Version.Should().Be(CameraManifestResource.Version2);
         data.Should().HaveCount(36 + 4 + 4 + 4);
-        parsed.TerrainKDTreeList.Should().BeEmpty();
+        parsed.TerrainKDTrees.Should().BeEmpty();
         parsed.Models.Should().BeEmpty();
         parsed.Points.Should().BeEmpty();
     }
@@ -93,7 +93,7 @@ public class CameraManifestResourceTests
     public void Edit_ThenReserialize_PreservesChanges()
     {
         var resource = new CameraManifestResource(TestKey, Version2Sample);
-        resource.TerrainKDTreeList.Add(new ResourceKey(0x033B2B66, 0, 0x0102030405060708));
+        resource.TerrainKDTrees.Add(new ResourceKey(0x033B2B66, 0, 0x0102030405060708));
         resource.Models.Add(new ResourceKey(0x01661233, 0, 0x0102030405060708));
         resource.Points.Clear();
         resource.Unknown3 = 0xAABBCCDD;
@@ -103,7 +103,7 @@ public class CameraManifestResourceTests
 
         data.Should().HaveCount(Version2Sample.Length + 32 - 8);
         parsed.Unknown3.Should().Be(0xAABBCCDD);
-        parsed.TerrainKDTreeList.Should().HaveCount(2);
+        parsed.TerrainKDTrees.Should().HaveCount(2);
         parsed.Models.Should().HaveCount(2).And.Contain(new ResourceKey(0x01661233, 0, 0x0102030405060708));
         parsed.Points.Should().BeEmpty();
     }
@@ -225,6 +225,6 @@ public class CameraManifestResourceTests
     {
         var resource = new CameraManifestResourceFactory().CreateEmpty(TestKey);
 
-        resource.Should().BeOfType<CameraManifestResource>().Which.TerrainKDTreeList.Should().BeEmpty();
+        resource.Should().BeOfType<CameraManifestResource>().Which.TerrainKDTrees.Should().BeEmpty();
     }
 }

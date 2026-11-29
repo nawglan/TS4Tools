@@ -16,28 +16,31 @@ namespace TS4Tools.Wrappers.WorldResource;
 /// <para>Names follow Sims4Studio, whose dump lists <c>U1</c>, <c>U2</c>, <c>U3</c>, <c>TerrainKDTreeReference</c>,
 /// <c>TerrainKDTreeList</c>, <c>Models</c> and <c>Points</c>; Sims4Studio type 0x033B2B66 is a terrain KD-tree. Byte order
 /// and field order were taken from game data (the file order matches the JSON order here). <see cref="Unknown1"/>,
-/// <see cref="Unknown2"/> and <see cref="Unknown3"/> are Sims4Studio "U1", "U2" and "U3".</para>
+/// <see cref="Unknown2"/> and <see cref="Unknown3"/> are Sims4Studio "U1", "U2" and "U3". The key and key list that
+/// Sims4Studio calls <c>TerrainKDTreeReference</c> and <c>TerrainKDTreeList</c> are named <see cref="TerrainKDTree"/>
+/// and <see cref="TerrainKDTrees"/> here, matching the same-shaped fields of <see cref="WorldManifestResource"/>.</para>
 /// <para>Verified against game data: 90 resources (all distinct), 6 of version 1 and 84 of version 2. A Python parse
 /// and re-serialise of this layout is byte-identical for all of them and consumes every byte. In all 90:
-/// <see cref="Unknown1"/> is 7; <see cref="TerrainKDTreeReference"/> has type 0x033B2B66 and group 0, and in 89 of 90 the resource's
-/// own instance; every <see cref="TerrainKDTreeList"/> key has type 0x033B2B66 and group 0. In all 84 version 2 resources
+/// <see cref="Unknown1"/> is 7; <see cref="TerrainKDTree"/> has type 0x033B2B66 and group 0, and in 89 of 90 the resource's
+/// own instance; every <see cref="TerrainKDTrees"/> key has type 0x033B2B66 and group 0. In all 84 version 2 resources
 /// <see cref="Models"/> holds MODL keys (type 0x01661233) with the same instances, in the same order, as
-/// <see cref="TerrainKDTreeList"/>, and <see cref="Points"/> has the same count (the values look like world coordinates,
+/// <see cref="TerrainKDTrees"/>, and <see cref="Points"/> has the same count (the values look like world coordinates,
 /// multiples of 128, but this is not established). <see cref="Unknown2"/> and <see cref="Unknown3"/> vary with no
 /// evident relation to the list counts.</para>
 /// <code>
 /// char[4] "CMRF", uint32 version (1 or 2),
 /// uint32 unknown1, uint32 unknown2, uint32 unknown3,   // S4S U1, U2, U3
-/// key terrainKDTreeReference,
-/// uint32 count, key[count] terrainKDTreeList,
+/// key terrainKDTree,                                 // S4S TerrainKDTreeReference
+/// uint32 count, key[count] terrainKDTrees,            // S4S TerrainKDTreeList
 /// -- version 2 only --
 /// uint32 count, key[count] models,
 /// uint32 count, float[2][count] points
 /// key = (uint64 instance, uint32 type, uint32 group)
 /// </code>
-/// <para>The part from <c>unknown1</c> to <c>terrainKDTreeList</c> has the same shape as the middle of
-/// <see cref="WorldManifestResource"/> (type 0x78C8BCE4), whose list helpers this class uses. Each list count is recomputed on
-/// write from its list; the three version 2 lists are not forced to the same length.</para>
+/// <para>The part from <c>unknown1</c> to <c>terrainKDTrees</c> has the same shape as the middle of
+/// <see cref="WorldManifestResource"/> (type 0x78C8BCE4), and both read it with the same <see cref="WorldBinary"/>
+/// helpers. Each list count is recomputed on write from its list; the three version 2 lists are not forced to the same
+/// length.</para>
 /// <para>Other versions have no verified layout and are refused, on read and on write. Writing version 1 with models
 /// or float pairs is refused. Truncated or over-long data is refused.</para>
 /// </remarks>
@@ -69,11 +72,11 @@ public sealed class CameraManifestResource : TypedResource
     /// <summary>Sims4Studio "U3": third unknown value.</summary>
     public uint Unknown3 { get; set; }
 
-    /// <summary>Sims4Studio "TerrainKDTreeReference": a key of type 0x033B2B66 (terrain KD-tree), almost always with this resource's own instance in game data.</summary>
-    public ResourceKey TerrainKDTreeReference { get; set; }
+    /// <summary>Sims4Studio "TerrainKDTreeReference" (named as in <see cref="WorldManifestResource.TerrainKDTree"/>): a key of type 0x033B2B66 (terrain KD-tree), almost always with this resource's own instance in game data.</summary>
+    public ResourceKey TerrainKDTree { get; set; }
 
-    /// <summary>Sims4Studio "TerrainKDTreeList": keys of type 0x033B2B66 (all game data), in file order.</summary>
-    public List<ResourceKey> TerrainKDTreeList { get; } = [];
+    /// <summary>Sims4Studio "TerrainKDTreeList" (named as in <see cref="WorldManifestResource.TerrainKDTrees"/>): keys of type 0x033B2B66 (all game data), in file order.</summary>
+    public List<ResourceKey> TerrainKDTrees { get; } = [];
 
     /// <summary>Sims4Studio "Models": model keys (type 0x01661233 in all game data), in file order (version 2 only).</summary>
     public List<ResourceKey> Models { get; } = [];
@@ -103,16 +106,16 @@ public sealed class CameraManifestResource : TypedResource
         Unknown1 = BinaryPrimitives.ReadUInt32LittleEndian(data[8..]);
         Unknown2 = BinaryPrimitives.ReadUInt32LittleEndian(data[12..]);
         Unknown3 = BinaryPrimitives.ReadUInt32LittleEndian(data[16..]);
-        TerrainKDTreeReference = WorldManifestResource.ReadKey(data[20..]);
+        TerrainKDTree = WorldBinary.ReadKey(data[20..]);
 
         int pos = HeaderSize;
-        WorldManifestResource.ReadKeyList(data, ref pos, TerrainKDTreeList, "CMRF", "0x033B2B66 key");
+        WorldBinary.ReadKeyList(data, ref pos, TerrainKDTrees, "CMRF", "0x033B2B66 key");
         Models.Clear();
         Points.Clear();
         if (Version == Version2)
         {
-            WorldManifestResource.ReadKeyList(data, ref pos, Models, "CMRF", "model");
-            WorldManifestResource.ReadPairList(data, ref pos, Points, "CMRF");
+            WorldBinary.ReadKeyList(data, ref pos, Models, "CMRF", "model");
+            WorldBinary.ReadPairList(data, ref pos, Points, "CMRF");
         }
 
         if (pos != data.Length)
@@ -129,24 +132,24 @@ public sealed class CameraManifestResource : TypedResource
         if (Version == Version1 && (Models.Count != 0 || Points.Count != 0))
             throw new InvalidOperationException("CMRF version 1 has no model or float pair lists to hold the values");
 
-        long size = HeaderSize + WorldManifestResource.KeyListSize(TerrainKDTreeList);
+        long size = HeaderSize + WorldBinary.KeyListSize(TerrainKDTrees);
         if (Version == Version2)
-            size += WorldManifestResource.KeyListSize(Models) + WorldManifestResource.PairListSize(Points);
+            size += WorldBinary.KeyListSize(Models) + WorldBinary.PairListSize(Points);
 
-        var buffer = new byte[size];
+        var buffer = WorldBinary.Allocate(size, "CMRF");
         var span = buffer.AsSpan();
         BinaryPrimitives.WriteUInt32LittleEndian(span, Magic);
         BinaryPrimitives.WriteUInt32LittleEndian(span[4..], Version);
         BinaryPrimitives.WriteUInt32LittleEndian(span[8..], Unknown1);
         BinaryPrimitives.WriteUInt32LittleEndian(span[12..], Unknown2);
         BinaryPrimitives.WriteUInt32LittleEndian(span[16..], Unknown3);
-        WorldManifestResource.WriteKey(span[20..], TerrainKDTreeReference);
+        WorldBinary.WriteKey(span[20..], TerrainKDTree);
         int pos = HeaderSize;
-        WorldManifestResource.WriteKeyList(span, ref pos, TerrainKDTreeList);
+        WorldBinary.WriteKeyList(span, ref pos, TerrainKDTrees);
         if (Version == Version2)
         {
-            WorldManifestResource.WriteKeyList(span, ref pos, Models);
-            WorldManifestResource.WritePairList(span, ref pos, Points);
+            WorldBinary.WriteKeyList(span, ref pos, Models);
+            WorldBinary.WritePairList(span, ref pos, Points);
         }
 
         return buffer;

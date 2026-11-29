@@ -17,15 +17,18 @@ namespace TS4Tools.Wrappers;
 /// uint32  version          0, or "V002" (0x32303056)
 /// uint16  width, uint16 height
 /// uint32  mipCount
-/// uint32  mipOffset[mipCount]   relative to the start of the mip data; mipOffset[0] = 0, strictly increasing
+/// uint32  mipOffset[mipCount]   relative to the start of the mip data; mipOffset[0] = 0, never decreasing
+///                               (strictly increasing in game data; equal offsets are empty mips)
 /// V002 only: uint32 paletteCount, uint32 palette[paletteCount]   (4 bytes per colour, stored order)
 /// byte    mipData[]        mip i runs from mipOffset[i] to mipOffset[i + 1] (the last one to the end)
 /// </code>
 /// <para>Verified against 8,974 game resources (2,769 version 0, 6,205 V002): parsing and re-serialising with the
 /// offsets recomputed from the block lengths is byte-identical for all of them. In all of them the mip count is
 /// log2(min(width, height)) - 1, so the smallest mip is 4 pixels on its short side.</para>
-/// <para>Mip data is kept as opaque compressed blocks. <see cref="DecodeMip"/> decodes both versions; see its
-/// remarks for what is and is not verified. Other versions are refused, on read and on write.</para>
+/// <para>Mip data is kept as opaque compressed blocks. <see cref="DecodeMip"/> (experimental, diagnostic
+/// <c>TS4LRLE001</c>) decodes both versions; see its remarks for what is and is not verified. Other versions are
+/// refused, on read and on write. The mip blocks are encoded for one version, so <see cref="Version"/> can only be
+/// changed while <see cref="Mips"/> is empty.</para>
 /// </remarks>
 public sealed class LrleResource : TypedResource
 {
@@ -44,13 +47,31 @@ public sealed class LrleResource : TypedResource
     private const int HeaderSize = 16;   // magic + version + width + height + mipCount
     /// <summary>
     /// The most pixels <see cref="DecodeMip"/> decodes for one mip (8192 x 8192; game data is at most 2048 x 4096).
+    /// This is a stable limit: it caps the 256 MiB output buffer that a few bytes of run commands could otherwise
+    /// demand, and it stays even if the experimental decoder changes.
     /// </summary>
     public const int MaxDecodePixels = 8192 * 8192;
 
     private const int MaxMipCount = 32;  // game data has 9 or 10; a 16-bit dimension allows at most 17
 
     /// <summary>Format version: <see cref="VersionZero"/> or <see cref="VersionV002"/>.</summary>
-    public uint Version { get; set; } = VersionZero;
+    /// <exception cref="InvalidOperationException">
+    /// The version is changed while <see cref="Mips"/> holds data: the mip blocks are encoded for the current version
+    /// and would not decode under another. Clear <see cref="Mips"/> first.
+    /// </exception>
+    public uint Version
+    {
+        get => _version;
+        set
+        {
+            if (value != _version && Mips.Count != 0)
+                throw new InvalidOperationException(
+                    $"LRLE mips are encoded for version 0x{_version:X8}; clear Mips before changing the version");
+            _version = value;
+        }
+    }
+
+    private uint _version = VersionZero;
 
     /// <summary>Image width in pixels (mip 0).</summary>
     public ushort Width { get; set; }
@@ -85,10 +106,11 @@ public sealed class LrleResource : TypedResource
         if (magic != Magic)
             throw new ResourceFormatException($"LRLE magic 0x{magic:X8} is not 'LRLE'");
 
-        Version = BinaryPrimitives.ReadUInt32LittleEndian(data[4..]);
-        if (Version != VersionZero && Version != VersionV002)
-            throw new UnsupportedResourceVersionException("LRLE", Version, VersionV002,
-                $"LRLE version 0x{Version:X8} has no verified layout (only 0 and 'V002' are supported)");
+        // Set the field, not the property: the mips are replaced below, so the version-change guard does not apply.
+        _version = BinaryPrimitives.ReadUInt32LittleEndian(data[4..]);
+        if (_version != VersionZero && _version != VersionV002)
+            throw new UnsupportedResourceVersionException("LRLE", _version, VersionV002,
+                $"LRLE version 0x{_version:X8} has no verified layout (only 0 and 'V002' are supported)");
 
         Width = BinaryPrimitives.ReadUInt16LittleEndian(data[8..]);
         Height = BinaryPrimitives.ReadUInt16LittleEndian(data[10..]);
@@ -139,8 +161,8 @@ public sealed class LrleResource : TypedResource
 
     /// <inheritdoc/>
     /// <exception cref="InvalidOperationException">
-    /// The version is not one this wrapper can read back, a version 0 resource has a palette, or there are more
-    /// mips than Parse accepts.
+    /// The version is not one this wrapper can read back, a version 0 resource has a palette, a mip is null, or there
+    /// are more mips than Parse accepts.
     /// </exception>
     protected override ReadOnlyMemory<byte> Serialize()
     {
@@ -153,8 +175,12 @@ public sealed class LrleResource : TypedResource
             throw new InvalidOperationException($"LRLE can hold at most {MaxMipCount} mips (got {Mips.Count})");
 
         long mipBytes = 0;
-        foreach (var mip in Mips)
-            mipBytes += mip.Length;
+        for (int i = 0; i < Mips.Count; i++)
+        {
+            if (Mips[i] is null)
+                throw new InvalidOperationException($"LRLE mip {i} is null");
+            mipBytes += Mips[i].Length;
+        }
         int paletteBytes = Version == VersionV002 ? 4 + 4 * Palette.Count : 0;
         long total = HeaderSize + 4L * Mips.Count + paletteBytes + mipBytes;
         if (total > Array.MaxLength)
@@ -209,7 +235,10 @@ public sealed class LrleResource : TypedResource
     /// Decodes a mip into 4 bytes per pixel, in the order the pixels occur in the stream.
     /// </summary>
     /// <param name="level">Mip level, 0 = largest.</param>
-    /// <returns><c>MipWidth(level) * MipHeight(level) * 4</c> bytes; each pixel's 4 bytes as stored.</returns>
+    /// <returns>
+    /// <c>MipWidth(level) * MipHeight(level) * 4</c> bytes in stream order; each pixel's 4 bytes as stored, except in
+    /// version 0 op 3 runs, whose channel-planar bytes are interleaved into pixels (see remarks).
+    /// </returns>
     /// <remarks>
     /// <para>Both grammars below are verified on game data: for every mip of every game resource (24,949 version 0
     /// mips, 55,849 V002 mips) decoding consumes exactly the mip's bytes, yields exactly width x height pixels and

@@ -9,17 +9,19 @@ namespace TS4Tools.Wrappers.WorldResource;
 /// </summary>
 /// <remarks>
 /// <para>Source: legacy s4pi has no wrapper for this type and
-/// legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt does not list it. The counted-list reads follow
-/// the guard described by <see cref="CountGuard"/>.</para>
+/// legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt does not list it. The counted lists are read and written
+/// by <see cref="WorldBinary"/>, shared with <see cref="WaterMaskResource"/>.</para>
 /// <para>The layout was verified against game data (834 resources, 417 distinct instances, 6 distinct sizes; every one
 /// is version 1 and every byte is consumed). Names follow Sims4Studio, whose dump shows <c>Items</c>
-/// as two entries that each hold a <c>Values</c> list: <see cref="Values1"/> is Items[0].Values and
-/// <see cref="Values2"/> is Items[1].Values (both empty in the dumped resource, so the meaning of the values is not
-/// established). Byte order and field order were taken from game data.</para>
+/// as two entries that each hold a <c>Values</c> list: <see cref="List1"/> is Items[0].Values and
+/// <see cref="List2"/> is Items[1].Values (both empty in the dumped resource, so the meaning of the values is not
+/// established). The lists are named <c>List1</c>/<c>List2</c>, like the identical lists of
+/// <see cref="WaterMaskResource"/>, rather than after Sims4Studio's <c>Items[n].Values</c>. Byte order and field order
+/// were taken from game data.</para>
 /// <code>
 /// char[4] "QWMM", uint32 version (1),
-/// uint16 count1, uint32[count1] values1,   // Items[0].Values
-/// uint16 count2, uint32[count2] values2    // Items[1].Values
+/// uint16 count1, uint32[count1] list1,   // S4S Items[0].Values
+/// uint16 count2, uint32[count2] list2    // S4S Items[1].Values
 /// </code>
 /// <para>Relationship to other types: in version 2 of <see cref="WaterMaskResource"/> (type 0x47FDDFBC, WMSK) the same two lists
 /// follow the fixed part of the water mask resource; in all 678 dumped files where a QWMM and a WMSK have the same package
@@ -40,7 +42,7 @@ public sealed class QueryableWorldMaskManifestResource : TypedResource
     public const uint Magic = 0x4D4D5751;
 
     /// <summary>Largest list length the 16-bit count can express.</summary>
-    public const int MaxListLength = ushort.MaxValue;
+    public const int MaxListLength = WorldBinary.MaxU16ListLength;
 
     private const int HeaderSize = 8;  // magic + version
 
@@ -48,10 +50,10 @@ public sealed class QueryableWorldMaskManifestResource : TypedResource
     public uint Version { get; set; } = SupportedVersion;
 
     /// <summary>Sims4Studio Items[0].Values: first list of 32-bit values (meaning not established; empty in most game data).</summary>
-    public List<uint> Values1 { get; } = [];
+    public List<uint> List1 { get; } = [];
 
     /// <summary>Sims4Studio Items[1].Values: second list of 32-bit values (meaning not established; empty in most game data).</summary>
-    public List<uint> Values2 { get; } = [];
+    public List<uint> List2 { get; } = [];
 
     /// <inheritdoc/>
     public QueryableWorldMaskManifestResource(ResourceKey key, ReadOnlyMemory<byte> data) : base(key, data) { }
@@ -72,7 +74,7 @@ public sealed class QueryableWorldMaskManifestResource : TypedResource
             throw new UnsupportedResourceVersionException("QWMM", Version, SupportedVersion,
                 $"QWMM version 0x{Version:X} has no verified layout (only 0x{SupportedVersion:X} is supported)");
 
-        int end = ReadLists(data, HeaderSize, "QWMM", Values1, Values2);
+        int end = WorldBinary.ReadU16Lists(data, HeaderSize, "QWMM", List1, List2);
         if (end != data.Length)
             throw new ResourceFormatException($"QWMM has {data.Length - end} unexpected trailing bytes");
     }
@@ -85,60 +87,11 @@ public sealed class QueryableWorldMaskManifestResource : TypedResource
             throw new InvalidOperationException(
                 $"QWMM can only be written as version 0x{SupportedVersion:X} (got 0x{Version:X})");
 
-        var buffer = new byte[HeaderSize + ListsSize(Values1, Values2)];
+        var buffer = new byte[HeaderSize + WorldBinary.U16ListsSize(List1, List2, "QWMM")];
         var span = buffer.AsSpan();
         BinaryPrimitives.WriteUInt32LittleEndian(span, Magic);
         BinaryPrimitives.WriteUInt32LittleEndian(span[4..], Version);
-        WriteLists(span[HeaderSize..], Values1, Values2);
+        WorldBinary.WriteU16Lists(span[HeaderSize..], List1, List2);
         return buffer;
-    }
-
-    /// <summary>Size in bytes of the two counted lists.</summary>
-    internal static int ListsSize(List<uint> a, List<uint> b)
-    {
-        if (a.Count > MaxListLength || b.Count > MaxListLength)
-            throw new InvalidOperationException($"A list holds more than {MaxListLength} values");
-        return 4 + 4 * (a.Count + b.Count);
-    }
-
-    /// <summary>Writes the two counted lists (sized by <see cref="ListsSize"/>) and returns nothing.</summary>
-    internal static void WriteLists(Span<byte> span, List<uint> a, List<uint> b)
-    {
-        int offset = 0;
-        foreach (var list in (ReadOnlySpan<List<uint>>)[a, b])
-        {
-            BinaryPrimitives.WriteUInt16LittleEndian(span[offset..], (ushort)list.Count);
-            offset += 2;
-            foreach (uint value in list)
-            {
-                BinaryPrimitives.WriteUInt32LittleEndian(span[offset..], value);
-                offset += 4;
-            }
-        }
-    }
-
-    /// <summary>
-    /// Reads two uint16-counted lists of uint32 starting at <paramref name="offset"/> and returns the offset after them.
-    /// </summary>
-    internal static int ReadLists(ReadOnlySpan<byte> data, int offset, string name, List<uint> a, List<uint> b)
-    {
-        a.Clear();
-        b.Clear();
-        foreach (var list in (ReadOnlySpan<List<uint>>)[a, b])
-        {
-            if (data.Length - offset < 2)
-                throw new ResourceFormatException($"{name} list count is truncated");
-            uint stored = BinaryPrimitives.ReadUInt16LittleEndian(data[offset..]);
-            offset += 2;
-            int count = CountGuard.Check(stored, data.Length - offset, 4, $"{name} list value");
-            list.Capacity = count;
-            for (int i = 0; i < count; i++)
-            {
-                list.Add(BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]));
-                offset += 4;
-            }
-        }
-
-        return offset;
     }
 }

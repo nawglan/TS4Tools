@@ -38,8 +38,8 @@ public class QueryableWorldMaskManifestResourceTests
         var resource = new QueryableWorldMaskManifestResource(TestKey, Empty);
 
         resource.Version.Should().Be(1);
-        resource.Values1.Should().BeEmpty();
-        resource.Values2.Should().BeEmpty();
+        resource.List1.Should().BeEmpty();
+        resource.List2.Should().BeEmpty();
         resource.Data.ToArray().Should().Equal(Empty);
     }
 
@@ -48,8 +48,8 @@ public class QueryableWorldMaskManifestResourceTests
     {
         var resource = new QueryableWorldMaskManifestResource(TestKey, Lists);
 
-        resource.Values1.Should().Equal(0x26641C53u, 0xB2F25639u);
-        resource.Values2.Should().Equal(0x12345678u);
+        resource.List1.Should().Equal(0x26641C53u, 0xB2F25639u);
+        resource.List2.Should().Equal(0x12345678u);
         resource.Data.ToArray().Should().Equal(Lists);
     }
 
@@ -62,20 +62,20 @@ public class QueryableWorldMaskManifestResourceTests
         var parsed = new QueryableWorldMaskManifestResource(TestKey, data);
 
         data.Should().Equal(Empty);
-        parsed.Values1.Should().BeEmpty();
+        parsed.List1.Should().BeEmpty();
     }
 
     [Fact]
     public void Edit_ThenReserialize_PreservesChanges()
     {
         var resource = new QueryableWorldMaskManifestResource(TestKey, Empty);
-        resource.Values2.Add(0xAABBCCDD);
+        resource.List2.Add(0xAABBCCDD);
 
         var data = resource.Data.ToArray();
 
         data.Should().Equal(
             0x51, 0x57, 0x4D, 0x4D, 0x01, 0, 0, 0, 0x00, 0x00, 0x01, 0x00, 0xDD, 0xCC, 0xBB, 0xAA);
-        new QueryableWorldMaskManifestResource(TestKey, data).Values2.Should().Equal(0xAABBCCDDu);
+        new QueryableWorldMaskManifestResource(TestKey, data).List2.Should().Equal(0xAABBCCDDu);
     }
 
     [Theory]
@@ -105,7 +105,7 @@ public class QueryableWorldMaskManifestResourceTests
     public void Serialize_ListLongerThan16BitCount_IsRefused()
     {
         var resource = new QueryableWorldMaskManifestResource(TestKey, ReadOnlyMemory<byte>.Empty);
-        resource.Values1.AddRange(new uint[QueryableWorldMaskManifestResource.MaxListLength + 1]);
+        resource.List1.AddRange(new uint[QueryableWorldMaskManifestResource.MaxListLength + 1]);
 
         var act = () => resource.Data;
 
@@ -182,7 +182,7 @@ public class QueryableWorldMaskManifestResourceTests
         registry.GetWrapperType(QueryableWorldMaskManifestResource.TypeId).Should().Be<QueryableWorldMaskManifestResourceFactory>();
         var resource = registry.CreateResource(TestKey, Lists, alwaysDefault: false);
 
-        resource.Should().BeOfType<QueryableWorldMaskManifestResource>().Which.Values1.Should().HaveCount(2);
+        resource.Should().BeOfType<QueryableWorldMaskManifestResource>().Which.List1.Should().HaveCount(2);
         resource.Data.ToArray().Should().Equal(Lists);
     }
 }

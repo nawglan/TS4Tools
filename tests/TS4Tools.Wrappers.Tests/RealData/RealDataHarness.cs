@@ -322,7 +322,7 @@ internal static class RealDataHarness
             "GeomListResourceFactory" or "SimOutfitResourceFactory" or "SkinToneResourceFactory" or
             "StyleLookResourceFactory" or "UserCAStPresetResourceFactory" or "BlendGeometryResourceFactory" => "CAS",
             "RcolResourceFactory" or "GeomResourceFactory" or "ModularResourceFactory" => "Rcol",
-            "ImageResourceFactory" or "RleResourceFactory" or "ThumbnailResourceFactory" or
+            "ImageResourceFactory" or "RleResourceFactory" or "LrleResourceFactory" or "ThumbnailResourceFactory" or
             "ThumResourceFactory" or "TxtcResourceFactory" => "Image",
             "TextResourceFactory" or "StblResourceFactory" or "SimDataResourceFactory" or
             "NameMapResourceFactory" or "NgmpHashMapResourceFactory" or "ObjKeyResourceFactory" or

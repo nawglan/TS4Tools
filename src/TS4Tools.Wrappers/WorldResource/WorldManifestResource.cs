@@ -39,7 +39,7 @@ namespace TS4Tools.Wrappers.WorldResource;
 /// key = (uint64 instance, uint32 type, uint32 group)
 /// </code>
 /// <para>The part from <c>unknown1</c> to <c>terrainKDTrees</c> has the same shape as the start of
-/// <see cref="CameraManifestResource"/> (type 0x656322B7), and the two share the list helpers of this class; the rest of the
+/// <see cref="CameraManifestResource"/> (type 0x656322B7), and the two read it with the same <see cref="WorldBinary"/> helpers; the rest of the
 /// two layouts differs. Each list count is recomputed on write from its list.</para>
 /// <para>Other versions have no verified layout and are refused, on read and on write. Truncated or over-long data is
 /// refused.</para>
@@ -55,7 +55,6 @@ public sealed class WorldManifestResource : TypedResource
     /// <summary>The magic <c>WMRF</c>, read as a little-endian uint32.</summary>
     public const uint Magic = 0x46524D57;
 
-    internal const int KeySize = 16;   // instance + type + group
     private const int HeaderSize = 8;  // magic + version
     private const int MidSize = 28;    // three uint32 + one key
 
@@ -109,18 +108,18 @@ public sealed class WorldManifestResource : TypedResource
                 $"WMRF version 0x{Version:X} has no verified layout (only 0x{SupportedVersion:X} is supported)");
 
         int pos = HeaderSize;
-        ReadKeyList(data, ref pos, Models, "WMRF", "model");
-        ReadKeyList(data, ref pos, WorldRoadPolygons, "WMRF", "WRPR key");
+        WorldBinary.ReadKeyList(data, ref pos, Models, "WMRF", "model");
+        WorldBinary.ReadKeyList(data, ref pos, WorldRoadPolygons, "WMRF", "WRPR key");
 
-        Need(data, pos, MidSize, "WMRF", "unknown values");
+        WorldBinary.Need(data, pos, MidSize, "WMRF", "unknown values");
         Unknown1 = BinaryPrimitives.ReadUInt32LittleEndian(data[pos..]);
         Unknown2 = BinaryPrimitives.ReadUInt32LittleEndian(data[(pos + 4)..]);
         Unknown3 = BinaryPrimitives.ReadUInt32LittleEndian(data[(pos + 8)..]);
-        TerrainKDTree = ReadKey(data[(pos + 12)..]);
+        TerrainKDTree = WorldBinary.ReadKey(data[(pos + 12)..]);
         pos += MidSize;
 
-        ReadKeyList(data, ref pos, TerrainKDTrees, "WMRF", "0x033B2B66 key");
-        ReadPairList(data, ref pos, Points, "WMRF");
+        WorldBinary.ReadKeyList(data, ref pos, TerrainKDTrees, "WMRF", "0x033B2B66 key");
+        WorldBinary.ReadPairList(data, ref pos, Points, "WMRF");
 
         if (pos != data.Length)
             throw new ResourceFormatException($"WMRF has {data.Length - pos} unexpected trailing bytes");
@@ -134,105 +133,22 @@ public sealed class WorldManifestResource : TypedResource
             throw new InvalidOperationException(
                 $"WMRF can only be written as version 0x{SupportedVersion:X} (got 0x{Version:X})");
 
-        long size = HeaderSize + KeyListSize(Models) + KeyListSize(WorldRoadPolygons) + MidSize + KeyListSize(TerrainKDTrees) +
-                    PairListSize(Points);
-        var buffer = new byte[size];
+        long size = HeaderSize + WorldBinary.KeyListSize(Models) + WorldBinary.KeyListSize(WorldRoadPolygons) + MidSize +
+                    WorldBinary.KeyListSize(TerrainKDTrees) + WorldBinary.PairListSize(Points);
+        var buffer = WorldBinary.Allocate(size, "WMRF");
         var span = buffer.AsSpan();
         BinaryPrimitives.WriteUInt32LittleEndian(span, Magic);
         BinaryPrimitives.WriteUInt32LittleEndian(span[4..], Version);
         int pos = HeaderSize;
-        WriteKeyList(span, ref pos, Models);
-        WriteKeyList(span, ref pos, WorldRoadPolygons);
+        WorldBinary.WriteKeyList(span, ref pos, Models);
+        WorldBinary.WriteKeyList(span, ref pos, WorldRoadPolygons);
         BinaryPrimitives.WriteUInt32LittleEndian(span[pos..], Unknown1);
         BinaryPrimitives.WriteUInt32LittleEndian(span[(pos + 4)..], Unknown2);
         BinaryPrimitives.WriteUInt32LittleEndian(span[(pos + 8)..], Unknown3);
-        WriteKey(span[(pos + 12)..], TerrainKDTree);
+        WorldBinary.WriteKey(span[(pos + 12)..], TerrainKDTree);
         pos += MidSize;
-        WriteKeyList(span, ref pos, TerrainKDTrees);
-        WritePairList(span, ref pos, Points);
+        WorldBinary.WriteKeyList(span, ref pos, TerrainKDTrees);
+        WorldBinary.WritePairList(span, ref pos, Points);
         return buffer;
-    }
-
-    // ---- helpers shared with CameraManifestResource ----
-
-    /// <summary>Throws unless <paramref name="size"/> bytes remain at <paramref name="pos"/>.</summary>
-    internal static void Need(ReadOnlySpan<byte> data, int pos, int size, string tag, string what)
-    {
-        if (data.Length - pos < size)
-            throw new ResourceFormatException(
-                $"{tag} data truncated reading {what}: {data.Length - pos} of {size} bytes remain");
-    }
-
-    /// <summary>Reads a key in "ITG" order.</summary>
-    // Source: SimModifierResource.cs lines 114-122 (TGIBlock "ITG" order).
-    internal static ResourceKey ReadKey(ReadOnlySpan<byte> data) => new(
-        BinaryPrimitives.ReadUInt32LittleEndian(data[8..]),
-        BinaryPrimitives.ReadUInt32LittleEndian(data[12..]),
-        BinaryPrimitives.ReadUInt64LittleEndian(data));
-
-    /// <summary>Writes a key in "ITG" order.</summary>
-    internal static void WriteKey(Span<byte> span, ResourceKey key)
-    {
-        BinaryPrimitives.WriteUInt64LittleEndian(span, key.Instance);
-        BinaryPrimitives.WriteUInt32LittleEndian(span[8..], key.ResourceType);
-        BinaryPrimitives.WriteUInt32LittleEndian(span[12..], key.ResourceGroup);
-    }
-
-    /// <summary>Reads a uint32 count followed by that many keys into <paramref name="list"/>.</summary>
-    internal static void ReadKeyList(ReadOnlySpan<byte> data, ref int pos, List<ResourceKey> list, string tag,
-        string what)
-    {
-        Need(data, pos, 4, tag, what + " count");
-        uint stored = BinaryPrimitives.ReadUInt32LittleEndian(data[pos..]);
-        pos += 4;
-        // The count comes from the file: check it against the bytes that remain before sizing the list.
-        int count = CountGuard.Check(stored, data.Length - pos, KeySize, $"{tag} {what}");
-        list.Clear();
-        list.Capacity = count;
-        for (int i = 0; i < count; i++)
-        {
-            list.Add(ReadKey(data[pos..]));
-            pos += KeySize;
-        }
-    }
-
-    /// <summary>Reads a uint32 count followed by that many float pairs into <paramref name="list"/>.</summary>
-    internal static void ReadPairList(ReadOnlySpan<byte> data, ref int pos, List<MeshVector2> list, string tag)
-    {
-        Need(data, pos, 4, tag, "float pair count");
-        uint stored = BinaryPrimitives.ReadUInt32LittleEndian(data[pos..]);
-        pos += 4;
-        int count = CountGuard.Check(stored, data.Length - pos, MeshVector2.Size, $"{tag} float pair");
-        list.Clear();
-        list.Capacity = count;
-        for (int i = 0; i < count; i++)
-            list.Add(MeshVector2.Read(data, ref pos));
-    }
-
-    /// <summary>Encoded size of a counted key list.</summary>
-    internal static long KeyListSize(List<ResourceKey> list) => 4 + (long)list.Count * KeySize;
-
-    /// <summary>Encoded size of a counted float pair list.</summary>
-    internal static long PairListSize(List<MeshVector2> list) => 4 + (long)list.Count * MeshVector2.Size;
-
-    /// <summary>Writes a uint32 count followed by the keys.</summary>
-    internal static void WriteKeyList(Span<byte> span, ref int pos, List<ResourceKey> list)
-    {
-        BinaryPrimitives.WriteInt32LittleEndian(span[pos..], list.Count);
-        pos += 4;
-        foreach (var key in list)
-        {
-            WriteKey(span[pos..], key);
-            pos += KeySize;
-        }
-    }
-
-    /// <summary>Writes a uint32 count followed by the float pairs.</summary>
-    internal static void WritePairList(Span<byte> span, ref int pos, List<MeshVector2> list)
-    {
-        BinaryPrimitives.WriteInt32LittleEndian(span[pos..], list.Count);
-        pos += 4;
-        foreach (var pair in list)
-            pair.Write(span, ref pos);
     }
 }

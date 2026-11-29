@@ -50,7 +50,7 @@ public class QueryableWorldMaskResourceTests
         resource.Cells.Should().Equal(0x00, 0x01, 0x02, 0xFF, 0xFE, 0x10);
         resource.Unknown1.Should().Be(BitConverter.UInt32BitsToSingle(0x3B2AAAAB));
         resource.Unknown2.Should().Be(BitConverter.UInt32BitsToSingle(0x3B2AAAAB));
-        BitConverter.SingleToUInt32Bits(resource.Unknown3).Should().Be(0x80000000);
+        resource.Unknown3.Should().Be(0x80000000u);
         resource.Data.ToArray().Should().Equal(Grid);
     }
 
@@ -97,7 +97,7 @@ public class QueryableWorldMaskResourceTests
         resource.Width = 2;
         resource.Height = 1;
         resource.Cells = [0x7F, 0x80];
-        resource.Unknown4 = 1.0f;
+        resource.Unknown4 = 0x3F800000;
 
         var data = resource.Data.ToArray();
         var parsed = new QueryableWorldMaskResource(TestKey, data);
@@ -105,7 +105,7 @@ public class QueryableWorldMaskResourceTests
         data.Should().HaveCount(34);
         data[^4..].Should().Equal(0x00, 0x00, 0x80, 0x3F);
         parsed.Cells.Should().Equal(0x7F, 0x80);
-        parsed.Unknown4.Should().Be(1.0f);
+        parsed.Unknown4.Should().Be(0x3F800000u);
     }
 
     [Fact]
@@ -139,6 +139,17 @@ public class QueryableWorldMaskResourceTests
         var act = () => resource.Data;
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*can only be written as version*");
+    }
+
+    [Fact]
+    public void Cells_SetToNull_IsRefused()
+    {
+        var resource = new QueryableWorldMaskResource(TestKey, Grid);
+
+        var act = () => resource.Cells = null!;
+
+        act.Should().Throw<ArgumentNullException>();
+        resource.Cells.Should().HaveCount(6);
     }
 
     [Fact]

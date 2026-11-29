@@ -22,12 +22,12 @@ namespace TS4Tools.Wrappers.WorldResource;
 /// only like that, so they keep neutral names here: <see cref="Unknown1"/> = "F1", <see cref="Unknown2"/> = "F2",
 /// <see cref="Unknown3"/> = "U1", <see cref="Unknown4"/> = "U2", <see cref="Unknown5"/> = "F3",
 /// <see cref="Unknown6"/> = "F4", <see cref="List1"/> = "L1", <see cref="List2"/> = "L2". Sims4Studio shows "U1" and
-/// "U2" (the third and fourth scalars) as uint32 (0x80000000 in the dumped resource); this wrapper reads and keeps
-/// them as floats (the bit pattern 0x80000000 is -0.0f) and round-trips the bytes either way.</para>
+/// "U2" (the third and fourth scalars) as uint32 (0x80000000 in the dumped resource), and this wrapper holds them as
+/// uint32 too (the same bits read as a float would be -0.0f).</para>
 /// <code>
 /// char[4] "WMSK", uint32 version (1 or 2),
 /// key waterMaskImage     (uint64 instance, uint32 type, uint32 group),
-/// float unknown1, unknown2, unknown3, unknown4,   // S4S F1, F2, U1, U2
+/// float unknown1, unknown2, uint32 unknown3, unknown4,   // S4S F1, F2, U1, U2
 /// key leafOverlayImage   (all zero when unused),
 /// float unknown5, unknown6,                        // S4S F3, F4
 /// -- version 2 only --
@@ -36,7 +36,7 @@ namespace TS4Tools.Wrappers.WorldResource;
 /// </code>
 /// <para>Relationships: the lists are laid out exactly like those of <see cref="QueryableWorldMaskManifestResource"/> (type 0x4E71B4E6), whose
 /// bytes after its header equal the WMSK tail wherever both exist under the same name. <see cref="Unknown1"/> to
-/// <see cref="Unknown4"/> equal the trailer floats of the <see cref="QueryableWorldMaskResource"/> (type 0x0119B36D) with the same
+/// <see cref="Unknown4"/> are bit-identical to the trailer values of the <see cref="QueryableWorldMaskResource"/> (type 0x0119B36D) with the same
 /// name (860 of 860 pairs). Every WMSK instance id also exists as a QWMK instance id.</para>
 /// <para>Other versions have no verified layout and are refused, on read and on write. In version 1 the lists do not
 /// exist, so writing a version 1 resource with non-empty lists is refused. Truncated or over-long data is refused.</para>
@@ -70,11 +70,11 @@ public sealed class WaterMaskResource : TypedResource
     /// <summary>Sims4Studio "F2": second float.</summary>
     public float Unknown2 { get; set; }
 
-    /// <summary>Sims4Studio "U1": third scalar (shown as uint32 by Sims4Studio; held as a float here).</summary>
-    public float Unknown3 { get; set; }
+    /// <summary>Sims4Studio "U1": third scalar, a uint32 (0x80000000 in the dumped resource).</summary>
+    public uint Unknown3 { get; set; }
 
-    /// <summary>Sims4Studio "U2": fourth scalar (shown as uint32 by Sims4Studio; held as a float here).</summary>
-    public float Unknown4 { get; set; }
+    /// <summary>Sims4Studio "U2": fourth scalar, a uint32 (0x80000000 in the dumped resource).</summary>
+    public uint Unknown4 { get; set; }
 
     /// <summary>Sims4Studio "LeafOverlayImage": a second image key; the all-zero key when unused.</summary>
     public ResourceKey LeafOverlayImage { get; set; }
@@ -110,12 +110,12 @@ public sealed class WaterMaskResource : TypedResource
             throw new UnsupportedResourceVersionException("WMSK", Version, Version2,
                 $"WMSK version 0x{Version:X} has no verified layout (only 0x1 and 0x2 are supported)");
 
-        WaterMaskImage = ReadKey(data[8..]);
+        WaterMaskImage = WorldBinary.ReadKey(data[8..]);
         Unknown1 = BinaryPrimitives.ReadSingleLittleEndian(data[24..]);
         Unknown2 = BinaryPrimitives.ReadSingleLittleEndian(data[28..]);
-        Unknown3 = BinaryPrimitives.ReadSingleLittleEndian(data[32..]);
-        Unknown4 = BinaryPrimitives.ReadSingleLittleEndian(data[36..]);
-        LeafOverlayImage = ReadKey(data[40..]);
+        Unknown3 = BinaryPrimitives.ReadUInt32LittleEndian(data[32..]);
+        Unknown4 = BinaryPrimitives.ReadUInt32LittleEndian(data[36..]);
+        LeafOverlayImage = WorldBinary.ReadKey(data[40..]);
         Unknown5 = BinaryPrimitives.ReadSingleLittleEndian(data[56..]);
         Unknown6 = BinaryPrimitives.ReadSingleLittleEndian(data[60..]);
 
@@ -123,7 +123,7 @@ public sealed class WaterMaskResource : TypedResource
         List2.Clear();
         int end = FixedSize;
         if (Version == Version2)
-            end = QueryableWorldMaskManifestResource.ReadLists(data, FixedSize, "WMSK", List1, List2);
+            end = WorldBinary.ReadU16Lists(data, FixedSize, "WMSK", List1, List2);
         if (end != data.Length)
             throw new ResourceFormatException($"WMSK has {data.Length - end} unexpected trailing bytes");
     }
@@ -138,34 +138,21 @@ public sealed class WaterMaskResource : TypedResource
         if (Version == Version1 && (List1.Count != 0 || List2.Count != 0))
             throw new InvalidOperationException("WMSK version 1 has no lists to hold the values");
 
-        int size = FixedSize + (Version == Version2 ? QueryableWorldMaskManifestResource.ListsSize(List1, List2) : 0);
+        int size = FixedSize + (Version == Version2 ? WorldBinary.U16ListsSize(List1, List2, "WMSK") : 0);
         var buffer = new byte[size];
         var span = buffer.AsSpan();
         BinaryPrimitives.WriteUInt32LittleEndian(span, Magic);
         BinaryPrimitives.WriteUInt32LittleEndian(span[4..], Version);
-        WriteKey(span[8..], WaterMaskImage);
+        WorldBinary.WriteKey(span[8..], WaterMaskImage);
         BinaryPrimitives.WriteSingleLittleEndian(span[24..], Unknown1);
         BinaryPrimitives.WriteSingleLittleEndian(span[28..], Unknown2);
-        BinaryPrimitives.WriteSingleLittleEndian(span[32..], Unknown3);
-        BinaryPrimitives.WriteSingleLittleEndian(span[36..], Unknown4);
-        WriteKey(span[40..], LeafOverlayImage);
+        BinaryPrimitives.WriteUInt32LittleEndian(span[32..], Unknown3);
+        BinaryPrimitives.WriteUInt32LittleEndian(span[36..], Unknown4);
+        WorldBinary.WriteKey(span[40..], LeafOverlayImage);
         BinaryPrimitives.WriteSingleLittleEndian(span[56..], Unknown5);
         BinaryPrimitives.WriteSingleLittleEndian(span[60..], Unknown6);
         if (Version == Version2)
-            QueryableWorldMaskManifestResource.WriteLists(span[FixedSize..], List1, List2);
+            WorldBinary.WriteU16Lists(span[FixedSize..], List1, List2);
         return buffer;
-    }
-
-    // Source: SimModifierResource.cs lines 114-122 (TGIBlock "ITG" order).
-    private static ResourceKey ReadKey(ReadOnlySpan<byte> data) => new(
-        BinaryPrimitives.ReadUInt32LittleEndian(data[8..]),
-        BinaryPrimitives.ReadUInt32LittleEndian(data[12..]),
-        BinaryPrimitives.ReadUInt64LittleEndian(data));
-
-    private static void WriteKey(Span<byte> span, ResourceKey key)
-    {
-        BinaryPrimitives.WriteUInt64LittleEndian(span, key.Instance);
-        BinaryPrimitives.WriteUInt32LittleEndian(span[8..], key.ResourceType);
-        BinaryPrimitives.WriteUInt32LittleEndian(span[12..], key.ResourceGroup);
     }
 }

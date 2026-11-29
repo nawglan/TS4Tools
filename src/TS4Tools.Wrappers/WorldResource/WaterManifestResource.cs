@@ -23,7 +23,8 @@ public readonly record struct WaterManifestEntry(uint Node, ResourceKey Key);
 /// <para>Source: legacy s4pi has no wrapper for this type and
 /// legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt does not list it. Keys use the "ITG" order
 /// legacy uses for key lists (legacy_references/Sims4Tools/s4pi Wrappers/MiscellaneousResource/SimModifierResource.cs
-/// lines 106-124), and counts are checked the way <see cref="CountGuard"/> describes.</para>
+/// lines 106-124; read and written by <see cref="WorldBinary"/>), and counts are checked the way
+/// <see cref="CountGuard"/> describes.</para>
 /// <para>Layout, worked out from game data:</para>
 /// <code>
 /// char[4] "H2OM", uint32 version (2 or 3)
@@ -148,11 +149,7 @@ public sealed class WaterManifestResource : TypedResource
         for (int i = 0; i < count; i++)
         {
             uint node = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
-            // Source: SimModifierResource.cs lines 114-122 (TGIBlock "ITG" order).
-            ulong instance = BinaryPrimitives.ReadUInt64LittleEndian(data[(offset + 4)..]);
-            uint type = BinaryPrimitives.ReadUInt32LittleEndian(data[(offset + 12)..]);
-            uint group = BinaryPrimitives.ReadUInt32LittleEndian(data[(offset + 16)..]);
-            list.Add(new WaterManifestEntry(node, new ResourceKey(type, group, instance)));
+            list.Add(new WaterManifestEntry(node, WorldBinary.ReadKey(data[(offset + 4)..])));
             offset += EntrySize;
         }
     }
@@ -174,7 +171,8 @@ public sealed class WaterManifestResource : TypedResource
                 "H2OM version 2 has no header values; clear Unknown1 to Unknown5 or write version 3");
 
         int headerSize = Version == Version3 ? Version3HeaderSize : Version2HeaderSize;
-        var buffer = new byte[headerSize + 8 + (Models.Count + TerrainKDTrees.Count) * EntrySize];
+        var buffer = WorldBinary.Allocate(
+            headerSize + 8 + ((long)Models.Count + TerrainKDTrees.Count) * EntrySize, "H2OM");
         var span = buffer.AsSpan();
         BinaryPrimitives.WriteUInt32LittleEndian(span, Magic);
         BinaryPrimitives.WriteUInt32LittleEndian(span[4..], Version);
@@ -200,9 +198,7 @@ public sealed class WaterManifestResource : TypedResource
         foreach (var entry in list)
         {
             BinaryPrimitives.WriteUInt32LittleEndian(span[offset..], entry.Node);
-            BinaryPrimitives.WriteUInt64LittleEndian(span[(offset + 4)..], entry.Key.Instance);
-            BinaryPrimitives.WriteUInt32LittleEndian(span[(offset + 12)..], entry.Key.ResourceType);
-            BinaryPrimitives.WriteUInt32LittleEndian(span[(offset + 16)..], entry.Key.ResourceGroup);
+            WorldBinary.WriteKey(span[(offset + 4)..], entry.Key);
             offset += EntrySize;
         }
     }

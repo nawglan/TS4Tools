@@ -159,6 +159,64 @@ public class LdnbResourceTests
         act.Should().Throw<InvalidOperationException>().WithMessage("*24-bit*");
     }
 
+    [Theory]
+    [InlineData(5ul, 3ul)]   // descending
+    [InlineData(5ul, 5ul)]   // duplicate
+    public void Serialize_InstancesNotUniqueAndAscending_AreRefused(ulong first, ulong second)
+    {
+        var resource = new LdnbResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        var group = new LdnbGroup { ResourceType = 1 };
+        group.Entries.Add(new LdnbEntry { Instance = first, Data = [1] });
+        group.Entries.Add(new LdnbEntry { Instance = second, Data = [2] });
+        resource.Groups.Add(group);
+
+        var act = () => resource.Data;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*unique and ascending*");
+    }
+
+    [Fact]
+    public void Serialize_SameInstanceInDifferentGroups_IsAllowed()
+    {
+        var resource = new LdnbResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        foreach (uint type in (uint[])[1, 2])
+        {
+            var group = new LdnbGroup { ResourceType = type };
+            group.Entries.Add(new LdnbEntry { Instance = 7, Data = [(byte)type] });
+            resource.Groups.Add(group);
+        }
+
+        var parsed = new LdnbResource(TestKey, resource.Data);
+
+        parsed.Groups.Should().HaveCount(2);
+        parsed.Groups[1].Entries.Should().ContainSingle().Which.Instance.Should().Be(7);
+    }
+
+    [Fact]
+    public void Serialize_NullGroupOrEntry_IsRefused()
+    {
+        var withNullGroup = new LdnbResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        withNullGroup.Groups.Add(null!);
+        var withNullEntry = new LdnbResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        withNullEntry.Groups.Add(new LdnbGroup());
+        withNullEntry.Groups[0].Entries.Add(null!);
+
+        ((Func<ReadOnlyMemory<byte>>)(() => withNullGroup.Data)).Should().Throw<InvalidOperationException>()
+            .WithMessage("*group 0 is null*");
+        ((Func<ReadOnlyMemory<byte>>)(() => withNullEntry.Data)).Should().Throw<InvalidOperationException>()
+            .WithMessage("*group 0 entry 0 is null*");
+    }
+
+    [Fact]
+    public void EntryData_SetToNull_IsRefused()
+    {
+        var entry = new LdnbEntry();
+
+        var act = () => entry.Data = null!;
+
+        act.Should().Throw<ArgumentNullException>();
+    }
+
     [Fact]
     public void Parse_WrongMagic_IsRefused()
     {

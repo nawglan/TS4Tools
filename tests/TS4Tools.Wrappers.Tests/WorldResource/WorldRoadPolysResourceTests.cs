@@ -79,8 +79,8 @@ public class WorldRoadPolysResourceTests
         resource.BoundsMin.Should().Be(new MeshVector3(1, 2, 3));
         resource.BoundsMax.Should().Be(new MeshVector3(4, 5, 6));
         resource.Polygons.Should().HaveCount(2);
-        resource.Polygons[0].Should().Equal(new MeshVector3(1, 5, 3));
-        resource.Polygons[1].Should().Equal(new MeshVector3(4, 2, 6));
+        resource.Polygons[0].Vectors.Should().Equal(new MeshVector3(1, 5, 3));
+        resource.Polygons[1].Vectors.Should().Equal(new MeshVector3(4, 2, 6));
         resource.PointGroups.Should().HaveCount(2);
         resource.PointGroups[0].Unknown1.Should().Be(0xDE081DBD);
         resource.PointGroups[0].Points.Should().Equal(new MeshVector2(1, 2));
@@ -117,7 +117,7 @@ public class WorldRoadPolysResourceTests
         var resource = new WorldRoadPolysResource(TestKey, data);
 
         resource.Version.Should().Be(1);
-        resource.Polygons.Should().ContainSingle().Which.Should().Equal(new MeshVector3(1, 2, 3));
+        resource.Polygons.Should().ContainSingle().Which.Vectors.Should().Equal(new MeshVector3(1, 2, 3));
         resource.PointGroups.Should().BeEmpty();
         resource.Data.ToArray().Should().Equal(data);
     }
@@ -160,7 +160,7 @@ public class WorldRoadPolysResourceTests
         group.Points.Add(new MeshVector2(2, -3));
         group.UpdateBounds();
         resource.PointGroups.Add(group);
-        resource.Polygons[0].Add(new MeshVector3(0, 9, 3));
+        resource.Polygons[0].Vectors.Add(new MeshVector3(0, 9, 3));
         resource.UpdateBounds();
 
         var data = resource.Data.ToArray();
@@ -208,6 +208,20 @@ public class WorldRoadPolysResourceTests
         var act = () => resource.Data;
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*version 1*");
+    }
+
+    [Fact]
+    public void Serialize_NullPolygonOrPointGroup_IsRefused()
+    {
+        var withNullPolygon = new WorldRoadPolysResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        withNullPolygon.Polygons.Add(null!);
+        var withNullGroup = new WorldRoadPolysResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        withNullGroup.PointGroups.Add(null!);
+
+        ((Func<ReadOnlyMemory<byte>>)(() => withNullPolygon.Data)).Should().Throw<InvalidOperationException>()
+            .WithMessage("*polygon 0 is null*");
+        ((Func<ReadOnlyMemory<byte>>)(() => withNullGroup.Data)).Should().Throw<InvalidOperationException>()
+            .WithMessage("*point group 0 is null*");
     }
 
     [Fact]

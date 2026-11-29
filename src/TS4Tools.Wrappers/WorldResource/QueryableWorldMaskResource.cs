@@ -3,7 +3,7 @@ using TS4Tools.Resources;
 namespace TS4Tools.Wrappers.WorldResource;
 
 /// <summary>
-/// Queryable world mask (magic <c>QWMK</c>): a width x height image mask of one-byte cells followed by four floats.
+/// Queryable world mask (magic <c>QWMK</c>): a width x height image mask of one-byte cells followed by four scalar values.
 /// Type ID: 0x0119B36D
 /// </summary>
 /// <remarks>
@@ -19,12 +19,13 @@ namespace TS4Tools.Wrappers.WorldResource;
 /// <code>
 /// char[4] "QWMK", uint32 version (1), uint32 width, uint32 height,
 /// byte[width * height] cells,
-/// float[4] transform
+/// float unknown1, float unknown2, uint32 unknown3, uint32 unknown4
 /// </code>
-/// <para>The 16-byte trailer is four floats. In the 860 cases where a <see cref="WaterMaskResource"/> (type 0x47FDDFBC) of
-/// the same name exists, the trailer is bit-identical to that resource's four floats
-/// (<see cref="WaterMaskResource.Unknown1"/> .. <see cref="WaterMaskResource.Unknown4"/>); the names are neutral because the game
-/// data does not say what they mean. Every one of the 417 WMSK instance ids also has a QWMK resource with the same
+/// <para>The 16-byte trailer is two floats and two uint32. In the 860 cases where a <see cref="WaterMaskResource"/>
+/// (type 0x47FDDFBC) of the same name exists, the trailer is bit-identical to that resource's four scalars
+/// (<see cref="WaterMaskResource.Unknown1"/> .. <see cref="WaterMaskResource.Unknown4"/>), so it uses the same types:
+/// Sims4Studio shows the water mask's third and fourth scalars as uint32. The names are neutral because the game data
+/// does not say what they mean. Every one of the 417 WMSK instance ids also has a QWMK resource with the same
 /// instance id (the QWMK population has 24 additional instances).</para>
 /// <para>Other versions have no verified layout and are refused, on read and on write. Data whose length does not
 /// match its dimensions is refused.</para>
@@ -41,7 +42,7 @@ public sealed class QueryableWorldMaskResource : TypedResource
     public const uint Magic = 0x4B4D5751;
 
     private const int HeaderSize = 16;   // magic + version + width + height
-    private const int TrailerSize = 16;  // four floats
+    private const int TrailerSize = 16;  // two floats + two uint32
 
     /// <summary>Format version (1 in all game data).</summary>
     public uint Version { get; set; } = SupportedVersion;
@@ -53,7 +54,14 @@ public sealed class QueryableWorldMaskResource : TypedResource
     public uint Height { get; set; }
 
     /// <summary>The cell bytes, row by row; must hold <see cref="Width"/> * <see cref="Height"/> bytes to be written.</summary>
-    public byte[] Cells { get; set; } = [];
+    /// <exception cref="ArgumentNullException">The value is null.</exception>
+    public byte[] Cells
+    {
+        get => _cells;
+        set => _cells = value ?? throw new ArgumentNullException(nameof(value));
+    }
+
+    private byte[] _cells = [];
 
     /// <summary>First trailer float (equals <see cref="WaterMaskResource.Unknown1"/> of the matching WMSK).</summary>
     public float Unknown1 { get; set; }
@@ -61,11 +69,11 @@ public sealed class QueryableWorldMaskResource : TypedResource
     /// <summary>Second trailer float.</summary>
     public float Unknown2 { get; set; }
 
-    /// <summary>Third trailer float.</summary>
-    public float Unknown3 { get; set; }
+    /// <summary>Third trailer value, a uint32 (equals <see cref="WaterMaskResource.Unknown3"/> of the matching WMSK).</summary>
+    public uint Unknown3 { get; set; }
 
-    /// <summary>Fourth trailer float.</summary>
-    public float Unknown4 { get; set; }
+    /// <summary>Fourth trailer value, a uint32 (equals <see cref="WaterMaskResource.Unknown4"/> of the matching WMSK).</summary>
+    public uint Unknown4 { get; set; }
 
     /// <inheritdoc/>
     public QueryableWorldMaskResource(ResourceKey key, ReadOnlyMemory<byte> data) : base(key, data) { }
@@ -99,8 +107,8 @@ public sealed class QueryableWorldMaskResource : TypedResource
         int t = HeaderSize + (int)cellCount;
         Unknown1 = BinaryPrimitives.ReadSingleLittleEndian(data[t..]);
         Unknown2 = BinaryPrimitives.ReadSingleLittleEndian(data[(t + 4)..]);
-        Unknown3 = BinaryPrimitives.ReadSingleLittleEndian(data[(t + 8)..]);
-        Unknown4 = BinaryPrimitives.ReadSingleLittleEndian(data[(t + 12)..]);
+        Unknown3 = BinaryPrimitives.ReadUInt32LittleEndian(data[(t + 8)..]);
+        Unknown4 = BinaryPrimitives.ReadUInt32LittleEndian(data[(t + 12)..]);
     }
 
     /// <inheritdoc/>
@@ -114,7 +122,7 @@ public sealed class QueryableWorldMaskResource : TypedResource
             throw new InvalidOperationException(
                 $"QWMK is {Width} x {Height} but holds {Cells.Length} cell bytes");
 
-        var buffer = new byte[HeaderSize + Cells.Length + TrailerSize];
+        var buffer = WorldBinary.Allocate((long)HeaderSize + Cells.Length + TrailerSize, "QWMK");
         var span = buffer.AsSpan();
         BinaryPrimitives.WriteUInt32LittleEndian(span, Magic);
         BinaryPrimitives.WriteUInt32LittleEndian(span[4..], Version);
@@ -124,8 +132,8 @@ public sealed class QueryableWorldMaskResource : TypedResource
         int t = HeaderSize + Cells.Length;
         BinaryPrimitives.WriteSingleLittleEndian(span[t..], Unknown1);
         BinaryPrimitives.WriteSingleLittleEndian(span[(t + 4)..], Unknown2);
-        BinaryPrimitives.WriteSingleLittleEndian(span[(t + 8)..], Unknown3);
-        BinaryPrimitives.WriteSingleLittleEndian(span[(t + 12)..], Unknown4);
+        BinaryPrimitives.WriteUInt32LittleEndian(span[(t + 8)..], Unknown3);
+        BinaryPrimitives.WriteUInt32LittleEndian(span[(t + 12)..], Unknown4);
         return buffer;
     }
 }

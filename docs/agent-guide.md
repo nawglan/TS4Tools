@@ -13,7 +13,7 @@ Legacy behavior is the source of truth: the code under `legacy_references/Sims4T
 |---|---|---|
 | `TS4Tools.Interfaces` | `IPackage`, `IMutablePackage`, `IResource`, `IResourceIndexEntry`, `ResourceKey`, `IResourceFactory`, `[ResourceHandler]`, exceptions, `PackageLimits` | writing plugins; pulled in transitively by Core |
 | `TS4Tools.Core` | `DbpfPackage`, `ResourceHandlerRegistry`, `TypedResource`, `ExtList`, `LibrarySettings`, compression, `FileTable/` | always (this is the package engine) |
-| `TS4Tools.Wrappers` | typed wrappers: STBL, NameMap, Text, SimData, CASP, catalog (COBJ, ...), RCOL/GEOM, images (DDS/DST/RLE), `Hashing/FNV*` | when you need parsed resources or hashes |
+| `TS4Tools.Wrappers` | typed wrappers: STBL, NameMap, Text, SimData, CASP, catalog (COBJ, ...), RCOL/GEOM, images (DDS/DST/RLE/LRLE), world data (`WorldResource/`), `Hashing/FNV*` | when you need parsed resources or hashes |
 | `TS4Tools.Compatibility` | legacy s4pi API shim (`WrapperDealer`, `s4pi.*` namespaces) | only to run old plugins |
 | `TS4Tools.UI` | Avalonia app | never from library code |
 
@@ -154,7 +154,8 @@ Resource-specific notes:
 - **CASP** (`CasPartResource`, `0x034AEECB`): plain properties (`Name`, `BodyType`, `AgeGender`, `SwatchColors`, `LodBlocks`, ...). Other CAS types (`SkinToneResource`, `SimOutfitResource`, `StyleLookResource`, `GeomListResource`, ...) live in the same namespace.
 - **Catalog** (`CobjResource` and ~20 siblings, all deriving `AbstractCatalogResource`): `CommonBlock` has `Price`, `NameHash`, `DescriptionHash`, `Tags`, `PackId`, ... `CatalogTagRegistry.FetchTag(id)`/`GetTagName(id)`/`AllTags()` map tag ids to names.
 - **RCOL / GEOM / model chunks** (`RcolResource`): chunk list with `IRcolBlock`s; unknown block types are kept as `UnknownRcolBlock` bytes.
-- **Images**: `ImageResource` covers DDS, DST (shuffled DDS, type `0x00B2D882`) and PNG; `ToDds()` gives a standard DDS, `ImportToDst(dds)` converts a DDS in, `GetDecodedPixels()` returns RGBA32. `DdsImage` (`Load`, `CreateSolid`, `FromRgba32`, `ToRgba32`, `SaveToDds`, `Resize`) edits pixels. `RleResource` (`0x3453CF95`, `0xBA856C78`): `ToDds()`, `ImportToRle(dds)`. There is no PNG encoder in the libraries; hand `ToRgba32()` to one of your own.
+- **Images**: `ImageResource` covers DDS, DST (shuffled DDS, type `0x00B2D882`) and PNG; `ToDds()` gives a standard DDS, `ImportToDst(dds)` converts a DDS in, `GetDecodedPixels()` returns RGBA32. `DdsImage` (`Load`, `CreateSolid`, `FromRgba32`, `ToRgba32`, `SaveToDds`, `Resize`) edits pixels. `RleResource` (`0x3453CF95`, `0xBA856C78`): `ToDds()`, `ImportToRle(dds)`. There is no PNG encoder in the libraries; hand `ToRgba32()` to one of your own. `LrleResource` (`0x2BC04EDF`) round-trips its compressed mips (`Mips`, `Palette`, `Version`; change `Version` only while `Mips` is empty). Its `DecodeMip(level)` is `[Experimental("TS4LRLE001")]`: it returns pixels in stream order (4x4 blocks), not raster order, with an unverified channel order, so it is not a drop-in for `ToRgba32()`; suppress `TS4LRLE001` to call it. The factory for `0x2BC04EDF` returns an `RleResource` instead when the data starts with `DXT5` (mods store RLE2 textures under that type).
+- **World data** (namespace `TS4Tools.Wrappers.WorldResource`): `WorldManifestResource` (WMRF), `CameraManifestResource` (CMRF), `WaterManifestResource` (H2OM), `WaterMaskResource` (WMSK), `QueryableWorldMaskResource` (QWMK), `QueryableWorldMaskManifestResource` (QWMM), `WorldRoadPolysResource` (WRPR), `CutoutPolyResource` (`0x07576A17`) and `LdnbResource` (`0x3EAAA87C`). Fields whose meaning is unknown are `UnknownN`/`ListN`; they round-trip but are not interpreted.
 
 **Sample 6: create NameMap and Text resources, then edit**
 
