@@ -58,7 +58,7 @@ public sealed class FileIdentityTests : IDisposable
         FileIdentity.Compare(a, b).Should().Be(FileMatch.Different);
     }
 
-    [SkippableFact]
+    [Fact]
     public void SymbolicLinkToFile_IsSame()
     {
         string target = CreateFile("target.package");
@@ -69,31 +69,31 @@ public sealed class FileIdentityTests : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
         {
-            Skip.If(true, $"symbolic links not supported here: {ex.Message}");
+            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
         }
 
         FileIdentity.Compare(link, target).Should().Be(FileMatch.Same);
         FileIdentity.Compare(target, link).Should().Be(FileMatch.Same);
     }
 
-    [SkippableFact]
+    [Fact]
     public void CaseSensitiveFileSystem_FilesDifferingOnlyByCase_AreNotSame()
     {
         string lower = CreateFile("case.package", "lower");
         string upper = Path.Combine(_dir, "CASE.package");
         File.WriteAllText(upper, "upper");
         // On a case-insensitive file system the second write replaced the first file's content.
-        Skip.If(File.ReadAllText(lower) == "upper", "temp directory is on a case-insensitive file system");
+        Assert.SkipWhen(File.ReadAllText(lower) == "upper", "temp directory is on a case-insensitive file system");
 
         FileIdentity.Compare(lower, upper).Should().Be(FileMatch.Different);
     }
 
-    [SkippableFact]
+    [Fact]
     public void CaseInsensitiveFileSystem_PathsDifferingOnlyByCase_AreSame()
     {
         string lower = CreateFile("fold.package", "lower");
         string upper = Path.Combine(_dir, "FOLD.package");
-        Skip.IfNot(File.Exists(upper), "temp directory is on a case-sensitive file system");
+        Assert.SkipUnless(File.Exists(upper), "temp directory is on a case-sensitive file system");
 
         FileIdentity.Compare(lower, upper).Should().Be(FileMatch.Same);
     }
@@ -106,7 +106,7 @@ public sealed class FileIdentityTests : IDisposable
             .Should().Be(FileMatch.Different);
     }
 
-    [SkippableFact]
+    [Fact]
     public void CaseInsensitiveFileSystem_FolderDifferingOnlyByCase_IsSame()
     {
         // Same file name, folder spelled differently: the case-folding decision must look at the folder component.
@@ -115,12 +115,12 @@ public sealed class FileIdentityTests : IDisposable
         string path = Path.Combine(folder, "a.package");
         File.WriteAllText(path, "x");
         string otherSpelling = Path.Combine(_dir, "mods", "a.package");
-        Skip.IfNot(File.Exists(otherSpelling), "temp directory is on a case-sensitive file system");
+        Assert.SkipUnless(File.Exists(otherSpelling), "temp directory is on a case-sensitive file system");
 
         FileIdentity.Compare(otherSpelling, path).Should().Be(FileMatch.Same);
     }
 
-    [SkippableFact]
+    [Fact]
     public void CaseSensitiveFileSystem_FoldersDifferingOnlyByCase_AreNotSame()
     {
         Directory.CreateDirectory(Path.Combine(_dir, "Mods"));
@@ -128,14 +128,14 @@ public sealed class FileIdentityTests : IDisposable
         File.WriteAllText(upper, "upper");
         Directory.CreateDirectory(Path.Combine(_dir, "mods"));
         string lower = Path.Combine(_dir, "mods", "a.package");
-        Skip.If(File.Exists(lower) && File.ReadAllText(lower) == "upper",
+        Assert.SkipWhen(File.Exists(lower) && File.ReadAllText(lower) == "upper",
             "temp directory is on a case-insensitive file system");
         File.WriteAllText(lower, "lower");
 
         FileIdentity.Compare(lower, upper).Should().Be(FileMatch.Different);
     }
 
-    [SkippableFact]
+    [Fact]
     public void CaseInsensitiveFileSystem_FolderAndFileDifferingOnlyByCase_AreSame()
     {
         string folder = Path.Combine(_dir, "Mods");
@@ -143,23 +143,23 @@ public sealed class FileIdentityTests : IDisposable
         string path = Path.Combine(folder, "A.package");
         File.WriteAllText(path, "x");
         string otherSpelling = Path.Combine(_dir, "mods", "a.package");
-        Skip.IfNot(File.Exists(otherSpelling), "temp directory is on a case-sensitive file system");
+        Assert.SkipUnless(File.Exists(otherSpelling), "temp directory is on a case-sensitive file system");
 
         FileIdentity.Compare(otherSpelling, path).Should().Be(FileMatch.Same);
     }
 
-    [SkippableFact]
+    [Fact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void UnlistableFolder_CaseOnlyDifference_IsUnknown()
     {
-        Skip.If(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
         string folder = Path.Combine(_dir, "locked");
         Directory.CreateDirectory(folder);
         string upper = Path.Combine(folder, "A.package");
         string lower = Path.Combine(folder, "a.package");
         File.WriteAllText(upper, "upper");
         File.WriteAllText(lower, "lower");
-        Skip.If(File.ReadAllText(upper) == "lower", "temp directory is on a case-insensitive file system");
+        Assert.SkipWhen(File.ReadAllText(upper) == "lower", "temp directory is on a case-insensitive file system");
 
         // Search (execute) but no read permission: files can be opened, the folder cannot be listed.
         File.SetUnixFileMode(folder, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -168,7 +168,7 @@ public sealed class FileIdentityTests : IDisposable
             bool canList;
             try { _ = Directory.EnumerateFileSystemEntries(folder).Any(); canList = true; }
             catch (UnauthorizedAccessException) { canList = false; }
-            Skip.If(canList, "the folder can still be listed (running as root?)");
+            Assert.SkipWhen(canList, "the folder can still be listed (running as root?)");
 
             FileIdentity.Compare(upper, lower).Should().Be(FileMatch.Unknown);
         }

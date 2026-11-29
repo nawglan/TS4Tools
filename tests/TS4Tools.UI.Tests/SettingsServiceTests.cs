@@ -68,17 +68,17 @@ public sealed class SettingsServiceTests : IDisposable
         (await File.ReadAllTextAsync(SettingsPath)).Should().Be(before);
     }
 
-    [SkippableFact]
+    [Fact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task UnwritableFolder_RaisesSaveFailed()
     {
-        Skip.If(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
         var service = SettingsService.CreateForTesting(SettingsPath);
         File.SetUnixFileMode(_dir, UnixFileMode.UserRead | UnixFileMode.UserExecute);
         bool canWrite;
         try { File.WriteAllText(Path.Combine(_dir, "probe"), "x"); canWrite = true; }
         catch (UnauthorizedAccessException) { canWrite = false; }
-        Skip.If(canWrite, "the folder is still writable (running as root?)");
+        Assert.SkipWhen(canWrite, "the folder is still writable (running as root?)");
 
         Exception? failure = null;
         service.SaveFailed += (_, e) => failure = e;

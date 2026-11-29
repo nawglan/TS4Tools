@@ -3,7 +3,6 @@
 using AwesomeAssertions;
 using TS4Tools.Package;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace TS4Tools.Wrappers.Tests.RealData;
 
@@ -26,28 +25,28 @@ public class PackageRoundTripTests(ITestOutputHelper output)
             .FirstOrDefault()?.FullName;
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SaveToStream_LargestMod_PreservesEveryResource()
     {
         var path = LargestMod();
-        Skip.If(path is null, "Mods folder not found");
+        Assert.SkipWhen(path is null, "Mods folder not found");
         await RoundTripAsync(path!, toFile: false);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SaveToStream_GamePackage_PreservesEveryResource()
     {
         // An expansion client delta: mixed resource types (meshes, textures, catalog, CAS), ~250 MB.
         var path = Path.Combine(RealDataCorpus.GameDir, "Delta", "EP01", "ClientDeltaBuild0.package");
-        Skip.IfNot(File.Exists(path), "Game package not found");
+        Assert.SkipUnless(File.Exists(path), "Game package not found");
         await RoundTripAsync(path, toFile: true);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SaveToStream_GameSimulationPackage_PreservesEveryResource()
     {
         var path = Path.Combine(RealDataCorpus.GameDir, "Delta", "EP01", "SimulationDeltaBuild0.package");
-        Skip.IfNot(File.Exists(path), "Game package not found");
+        Assert.SkipUnless(File.Exists(path), "Game package not found");
         await RoundTripAsync(path, toFile: false);
     }
 

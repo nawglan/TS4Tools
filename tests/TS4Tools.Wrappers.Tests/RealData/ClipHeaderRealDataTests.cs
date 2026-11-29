@@ -4,7 +4,6 @@
 using AwesomeAssertions;
 using TS4Tools.Package;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace TS4Tools.Wrappers.Tests.RealData;
 
@@ -26,20 +25,20 @@ public class ClipHeaderRealDataTests(ITestOutputHelper output)
         { "GP12/ClientFullBuild0.package", "GP12/ClientFullBuild0.package" },                   // game pack, version 17
     };
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Packages))]
     public async Task ClipHeaders_ParseAndMatchTheirClip(string clhdPackage, string clipPackage)
     {
         var clhdPath = Path.Combine(RealDataCorpus.GameDir, clhdPackage);
         var clipPath = Path.Combine(RealDataCorpus.GameDir, clipPackage);
-        Skip.IfNot(File.Exists(clhdPath) && File.Exists(clipPath), $"{clhdPackage} / {clipPackage} not found");
+        Assert.SkipUnless(File.Exists(clhdPath) && File.Exists(clipPath), $"{clhdPackage} / {clipPackage} not found");
 
         await using var headers = await DbpfPackage.OpenAsync(clhdPath);
         await using var clips = clipPath == clhdPath ? null : await DbpfPackage.OpenAsync(clipPath);
         var clipSource = clips ?? headers;
 
         var entries = headers.FindAll(e => e.Key.ResourceType == ClipHeaderResource.TypeId).ToList();
-        Skip.If(entries.Count == 0, $"no CLHD in {clhdPackage}");
+        Assert.SkipWhen(entries.Count == 0, $"no CLHD in {clhdPackage}");
         int cap = RealDataCorpus.Cap;
         var sample = entries.Count <= cap
             ? entries

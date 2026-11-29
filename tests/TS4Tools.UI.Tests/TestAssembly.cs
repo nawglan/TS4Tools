@@ -5,4 +5,4 @@ using Xunit;
 // it elsewhere and the session setup fails with "The calling thread cannot access this object because a different
 // thread owns it" (seen on the Windows CI runner). Running the classes one at a time removes the race; the whole
 // suite takes about a second either way.
-[assembly: CollectionBehavior(DisableTestParallelization = true)]
+[assembly: Xunit.v3.Parallelization(Mode = Xunit.Sdk.ParallelMode.None)]

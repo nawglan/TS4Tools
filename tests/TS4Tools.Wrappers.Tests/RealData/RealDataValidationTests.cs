@@ -2,7 +2,6 @@
 
 using AwesomeAssertions;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace TS4Tools.Wrappers.Tests.RealData;
 
@@ -15,9 +14,9 @@ public class RealDataValidationTests(ITestOutputHelper output)
 {
     private static async Task<CorpusResult> CorpusAsync()
     {
-        Skip.IfNot(RealDataCorpus.Available, "Sims 4 install / mods folder not found");
+        Assert.SkipUnless(RealDataCorpus.Available, "Sims 4 install / mods folder not found");
         var result = await RealDataHarness.GetAsync();
-        Skip.If(result.Packages.Count == 0, "No corpus packages found");
+        Assert.SkipWhen(result.Packages.Count == 0, "No corpus packages found");
         return result;
     }
 
@@ -25,7 +24,7 @@ public class RealDataValidationTests(ITestOutputHelper output)
     {
         var result = await CorpusAsync();
         var types = result.Types.Where(t => t.Family == family).ToList();
-        Skip.If(types.Count == 0, $"No {family} resources in corpus");
+        Assert.SkipWhen(types.Count == 0, $"No {family} resources in corpus");
 
         foreach (var t in types)
         {
@@ -42,32 +41,32 @@ public class RealDataValidationTests(ITestOutputHelper output)
         failing.Should().BeEmpty($"every {family} resource must parse and round-trip byte-identically");
     }
 
-    [SkippableFact]
+    [Fact]
     public Task Catalog_ResourcesRoundTrip() => AssertFamilyAsync("Catalog");
 
-    [SkippableFact]
+    [Fact]
     public Task Cas_ResourcesRoundTrip() => AssertFamilyAsync("CAS");
 
-    [SkippableFact]
+    [Fact]
     public Task Rcol_ResourcesRoundTrip() => AssertFamilyAsync("Rcol");
 
-    [SkippableFact]
+    [Fact]
     public Task Image_ResourcesRoundTrip() => AssertFamilyAsync("Image");
 
-    [SkippableFact]
+    [Fact]
     public Task Data_ResourcesRoundTrip() => AssertFamilyAsync("Data");
 
-    [SkippableFact]
+    [Fact]
     public Task AnimationMisc_ResourcesRoundTrip() => AssertFamilyAsync("Animation/Misc");
 
-    [SkippableFact]
+    [Fact]
     public async Task Corpus_AllPackagesOpen()
     {
         var result = await CorpusAsync();
         result.PackageErrors.Should().BeEmpty();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Summary_WritesReport()
     {
         var result = await CorpusAsync();

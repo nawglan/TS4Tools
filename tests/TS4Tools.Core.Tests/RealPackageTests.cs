@@ -42,16 +42,16 @@ public class RealPackageTests
     private static bool GameInstalled => Directory.Exists(GamePath);
     private static bool DeltaExists => Directory.Exists(DeltaPath);
 
-    [SkippableFact]
+    [Fact]
     public async Task OpenAsync_DeltaPackage_ReadsSuccessfully()
     {
-        Skip.IfNot(DeltaExists, "Sims 4 Delta directory not found");
+        Assert.SkipUnless(DeltaExists, "Sims 4 Delta directory not found");
 
         var packageFiles = Directory.GetFiles(DeltaPath, "*.package", SearchOption.AllDirectories)
             .Take(1)
             .ToList();
 
-        Skip.If(packageFiles.Count == 0, "No package files found in Delta directory");
+        Assert.SkipWhen(packageFiles.Count == 0, "No package files found in Delta directory");
 
         var path = packageFiles[0];
         await using var package = await DbpfPackage.OpenAsync(path);
@@ -61,16 +61,16 @@ public class RealPackageTests
         package.ResourceCount.Should().BeGreaterThan(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task OpenAsync_MultiplePackages_AllReadSuccessfully()
     {
-        Skip.IfNot(DeltaExists, "Sims 4 Delta directory not found");
+        Assert.SkipUnless(DeltaExists, "Sims 4 Delta directory not found");
 
         var packageFiles = Directory.GetFiles(DeltaPath, "*.package", SearchOption.AllDirectories)
             .Take(5) // Test first 5 packages
             .ToList();
 
-        Skip.If(packageFiles.Count == 0, "No package files found");
+        Assert.SkipWhen(packageFiles.Count == 0, "No package files found");
 
         foreach (var path in packageFiles)
         {
@@ -81,19 +81,19 @@ public class RealPackageTests
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task GetResourceDataAsync_RealResource_DecompressesSuccessfully()
     {
-        Skip.IfNot(DeltaExists, "Sims 4 Delta directory not found");
+        Assert.SkipUnless(DeltaExists, "Sims 4 Delta directory not found");
 
         var packageFile = Directory.GetFiles(DeltaPath, "*.package", SearchOption.AllDirectories)
             .FirstOrDefault();
 
-        Skip.If(packageFile == null, "No package files found");
+        Assert.SkipWhen(packageFile == null, "No package files found");
 
         await using var package = await DbpfPackage.OpenAsync(packageFile);
 
-        Skip.If(package.ResourceCount == 0, "Package has no resources");
+        Assert.SkipWhen(package.ResourceCount == 0, "Package has no resources");
 
         // Try to read the first resource
         var entry = package.Resources[0];
@@ -103,14 +103,14 @@ public class RealPackageTests
         data.Length.Should().Be((int)entry.MemorySize);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task OpenAsync_AllDeltaPackages_ListsResourceCounts()
     {
-        Skip.IfNot(DeltaExists, "Sims 4 Delta directory not found");
+        Assert.SkipUnless(DeltaExists, "Sims 4 Delta directory not found");
 
         var packageFiles = Directory.GetFiles(DeltaPath, "*.package", SearchOption.AllDirectories);
 
-        Skip.If(packageFiles.Length == 0, "No package files found");
+        Assert.SkipWhen(packageFiles.Length == 0, "No package files found");
 
         var results = new List<(string Name, int Count)>();
 
@@ -131,21 +131,21 @@ public class RealPackageTests
         results.Should().Contain(r => r.Count > 0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task RoundTrip_RealPackage_PreservesData()
     {
-        Skip.IfNot(DeltaExists, "Sims 4 Delta directory not found");
+        Assert.SkipUnless(DeltaExists, "Sims 4 Delta directory not found");
 
         var packageFile = Directory.GetFiles(DeltaPath, "*.package", SearchOption.AllDirectories)
             .FirstOrDefault();
 
-        Skip.If(packageFile == null, "No package files found");
+        Assert.SkipWhen(packageFile == null, "No package files found");
 
         // Read original
         Dictionary<ResourceKey, byte[]> originalData = [];
         await using (var original = await DbpfPackage.OpenAsync(packageFile))
         {
-            Skip.If(original.ResourceCount == 0, "Package has no resources");
+            Assert.SkipWhen(original.ResourceCount == 0, "Package has no resources");
 
             // Store first 10 resources for comparison
             foreach (var entry in original.Resources.Take(10))
@@ -204,11 +204,11 @@ public class RealPackageTests
     /// resource and saves again in the same session. Every resource must survive intact.
     /// Works on a temp copy; the original file is never opened for writing.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task SaveAsync_RealModPackage_InPlaceRoundTripPreservesEveryResource()
     {
         var modPackagePath = ModPackagePath;
-        Skip.If(modPackagePath is null || !File.Exists(modPackagePath), "Test mod package not found");
+        Assert.SkipWhen(modPackagePath is null || !File.Exists(modPackagePath), "Test mod package not found");
 
         var tempDir = Path.Combine(Path.GetTempPath(), "ts4tools-real-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
