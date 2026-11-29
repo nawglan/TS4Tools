@@ -199,6 +199,12 @@ public sealed class AppSettings
     public float PreviewZoomFactor { get; set; } = 1.0f;
 
     /// <summary>
+    /// Whether the text editor opens XML stored on a single line pretty-printed (a view only; the stored form is
+    /// kept). No legacy counterpart: s4pe shows text verbatim (BuiltInValueControl.cs lines 474-534).
+    /// </summary>
+    public bool PrettyPrintXml { get; set; } = true;
+
+    /// <summary>
     /// When true, always show hex view instead of automatic preview selection.
     /// </summary>
     /// <remarks>

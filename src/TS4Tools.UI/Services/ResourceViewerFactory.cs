@@ -35,17 +35,20 @@ public enum ResourceViewKind
 /// <param name="EnableDdsPreview">Legacy EnableDDSPreview: DDS/DST/RLE (and LRLE) textures get the image viewer.</param>
 /// <param name="EnableFallbackTextPreview">Legacy EnableFallbackTextPreview: unknown types shown as text.</param>
 /// <param name="EnableFallbackHexPreview">Legacy EnableFallbackHexPreview: unknown types shown as hex (checked first).</param>
+/// <param name="PrettyPrintXml">TS4Tools PrettyPrintXml: the text editor opens single-line XML pretty-printed.</param>
 public sealed record ResourceViewerOptions(
     bool ForceHex,
     bool EnableDdsPreview,
     bool EnableFallbackTextPreview,
-    bool EnableFallbackHexPreview)
+    bool EnableFallbackHexPreview,
+    bool PrettyPrintXml = true)
 {
     /// <summary>Builds options from settings.</summary>
     public static ResourceViewerOptions From(AppSettings settings, bool forceHex)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        return new(forceHex, settings.EnableDDSPreview, settings.EnableFallbackTextPreview, settings.EnableFallbackHexPreview);
+        return new(forceHex, settings.EnableDDSPreview, settings.EnableFallbackTextPreview, settings.EnableFallbackHexPreview,
+            settings.PrettyPrintXml);
     }
 }
 
@@ -130,7 +133,7 @@ public static class ResourceViewerFactory
                 case TextResource text:
                 {
                     var vm = new TextEditorViewModel();
-                    vm.LoadResource(text);
+                    vm.LoadResource(text, options.PrettyPrintXml);
                     return new(vm, wrapper, ResourceViewKind.Text);
                 }
                 case SimDataResource simData:

@@ -62,6 +62,7 @@ public partial class SettingsWindow : Window
         EnableDDSPreviewCheckBox.IsChecked = _settings.EnableDDSPreview;
         EnableTextPreviewCheckBox.IsChecked = _settings.EnableFallbackTextPreview;
         EnableHexPreviewCheckBox.IsChecked = _settings.EnableFallbackHexPreview;
+        PrettyPrintXmlCheckBox.IsChecked = _settings.PrettyPrintXml;
         HexRowSizeNumeric.Value = _settings.HexRowSize;
         PreviewZoomNumeric.Value = (decimal)_settings.PreviewZoomFactor;
 
@@ -98,6 +99,7 @@ public partial class SettingsWindow : Window
         _settings.EnableDDSPreview = EnableDDSPreviewCheckBox.IsChecked == true;
         _settings.EnableFallbackTextPreview = EnableTextPreviewCheckBox.IsChecked == true;
         _settings.EnableFallbackHexPreview = EnableHexPreviewCheckBox.IsChecked == true;
+        _settings.PrettyPrintXml = PrettyPrintXmlCheckBox.IsChecked == true;
         _settings.HexRowSize = (int)(HexRowSizeNumeric.Value ?? 16);
         _settings.PreviewZoomFactor = (float)(PreviewZoomNumeric.Value ?? 1.0m);
 
