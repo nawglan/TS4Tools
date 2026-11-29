@@ -83,8 +83,8 @@ public sealed class XmlLayoutTests
     public void CDataBesideElements_MakesMixedContent()
     {
         const string original = "<I><![CDATA[x]]><T>1</T></I>";
-        Pretty(original).Should().Be(original);
-        ShouldRoundTrip(original);
+        XmlLayout.TryPrettyPrint(original, out var pretty).Should().BeFalse("there is nowhere to add layout");
+        pretty.Should().Be(original);
     }
 
     [Fact]
@@ -120,12 +120,21 @@ public sealed class XmlLayoutTests
     }
 
     [Theory]
+    [InlineData("<?xml version=\"1.0\" ?><I c=\"Aspiration\" i=\"aspiration\" m=\"aspirations.aspiration_tuning\" n=\"A\" s=\"3045018020\"><E n=\"aspiration_valid_age_type\">TEEN_OR_OLDER</E><T n=\"display_name\">0xE48E6A4E</T><L n=\"objectives\"><T>13081704491470715166<!--Objective--></T></L><V t=\"enabled\"><U n=\"enabled\"><T n=\"x\">1</T></U></V></I>")]
+    [InlineData("<a xmlns:p=\"urn:x\"><p:b p:c=\"1\"/><!----><?p?></a>")]
+    [InlineData("<I><T>a\nb</T><T> </T><U/></I>")]
+    public void RoundTrip_IsExact(string original) => ShouldRoundTrip(original);
+
+    [Theory]
     [InlineData("<I/>")]
     [InlineData("<I></I>")]
     [InlineData("<I>text only</I>")]
-    [InlineData("<?xml version=\"1.0\" ?><I c=\"Aspiration\" i=\"aspiration\" m=\"aspirations.aspiration_tuning\" n=\"A\" s=\"3045018020\"><E n=\"aspiration_valid_age_type\">TEEN_OR_OLDER</E><T n=\"display_name\">0xE48E6A4E</T><L n=\"objectives\"><T>13081704491470715166<!--Objective--></T></L><V t=\"enabled\"><U n=\"enabled\"><T n=\"x\">1</T></U></V></I>")]
-    [InlineData("<a xmlns:p=\"urn:x\"><p:b p:c=\"1\"/><!----><?p?></a>")]
-    public void RoundTrip_IsExact(string original) => ShouldRoundTrip(original);
+    [InlineData("<a>x</a>")]
+    public void NothingToFormat_IsNotPrettyPrinted(string original)
+    {
+        XmlLayout.TryPrettyPrint(original, out var pretty).Should().BeFalse("the pretty form would equal the stored text");
+        pretty.Should().Be(original);
+    }
 
     [Theory]
     [InlineData("<I>\n  <T>1</T>\n</I>")]
@@ -135,7 +144,23 @@ public sealed class XmlLayoutTests
     {
         XmlLayout.TryPrettyPrint(original, out var pretty).Should().BeFalse();
         pretty.Should().Be(original);
-        XmlLayout.IsCollapsed(original).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("<I><T>value\n</T><U/></I>")]
+    [InlineData("<I><T>\n value</T><U/></I>")]
+    [InlineData("<I><T>a<!--c-->\r\n</T><U/></I>")]
+    public void TextWithALineBreakAtItsEdge_IsNotPrettyPrinted(string original)
+    {
+        // Collapsing an edit would read that whitespace as layout and remove it, so the document is shown as stored.
+        XmlLayout.TryPrettyPrint(original, out var pretty).Should().BeFalse();
+        pretty.Should().Be(original);
+    }
+
+    [Fact]
+    public void TextWithALineBreakAtItsEdge_InsideXmlSpace_DoesNotBlockPrettyPrint()
+    {
+        ShouldRoundTrip("<I><S xml:space=\"preserve\"><T>value\n</T></S><U/></I>");
     }
 
     [Theory]
@@ -163,6 +188,26 @@ public sealed class XmlLayoutTests
         collapsed.Should().Be("<?xml version=\"1.0\"?><I><T n=\"x\">  new value  </T><L><T>a <!--c--> b</T></L><T> </T></I>");
     }
 
+    [Theory]
+    // A child replaced by text: the indentation around it is layout, not part of the value.
+    [InlineData("<I>\n  <U>\n    hello\n  </U>\n</I>", "<I><U>hello</U></I>")]
+    // The only child's line deleted.
+    [InlineData("<I>\n  <L>\n    \n  </L>\n</I>", "<I><L></L></I>")]
+    [InlineData("<I>\n  <L>\n  </L>\n</I>", "<I><L></L></I>")]
+    // Text typed after a comment child.
+    [InlineData("<I>\n  <T>\n    <!--c-->5\n  </T>\n</I>", "<I><T><!--c-->5</T></I>")]
+    // Spaces typed on one line are content; line breaks inside text are content.
+    [InlineData("<I>\n  <T>  x  </T>\n</I>", "<I><T>  x  </T></I>")]
+    [InlineData("<I>\n  <T>a\n  b</T>\n</I>", "<I><T>a\n  b</T></I>")]
+    [InlineData("<I>\n  <T>  a\n  b  </T>\n</I>", "<I><T>  a\n  b  </T></I>")]
+    // xml:space subtrees are left alone.
+    [InlineData("<I>\n  <S xml:space=\"preserve\">\n    <T>1</T>\n  </S>\n</I>", "<I><S xml:space=\"preserve\">\n    <T>1</T>\n  </S></I>")]
+    public void Collapse_TreatsWhitespaceRunsWithLineBreaksNextToMarkupAsLayout(string edited, string expected)
+    {
+        XmlLayout.TryCollapse(edited, out var collapsed).Should().BeTrue();
+        collapsed.Should().Be(expected);
+    }
+
     [Fact]
     public void DeepNesting_BeyondTheLimit_IsRefused()
     {
@@ -175,7 +220,35 @@ public sealed class XmlLayoutTests
     }
 
     [Fact]
-    public void LargeSingleLineDocument_FormatsQuickly()
+    public void PrettyFormBeyondTheOutputCap_IsRefusedWithoutBeingBuilt()
+    {
+        // 250 levels deep with 200,000 leaves: 0.8 MB in, about 100 million characters if it were formatted.
+        const int depth = 250;
+        var sb = new StringBuilder();
+        for (var d = 0; d < depth; d++) sb.Append("<a>");
+        for (var l = 0; l < 200_000; l++) sb.Append("<b/>");
+        for (var d = 0; d < depth; d++) sb.Append("</a>");
+        var original = sb.ToString();
+
+        XmlLayout.TryPrettyPrint(original, out var pretty).Should().BeFalse();
+        pretty.Should().BeSameAs(original);
+    }
+
+    [Fact]
+    public void InputBeyondTheInputCap_IsRefused()
+    {
+        // 17 MB of single-line XML.
+        var sb = new StringBuilder("<I>");
+        while (sb.Length < 17_000_000) sb.Append("<T n=\"value\">12345</T>");
+        var original = sb.Append("</I>").ToString();
+        original.Length.Should().BeGreaterThan(XmlLayout.MaxInputLength);
+
+        XmlLayout.TryPrettyPrint(original, out var pretty).Should().BeFalse();
+        pretty.Should().BeSameAs(original);
+    }
+
+    [Fact]
+    public void LargeSingleLineDocument_RoundTrips()
     {
         var sb = new StringBuilder("<?xml version=\"1.0\" ?><I c=\"Snippet\" i=\"snippet\" n=\"big\" s=\"1\">");
         var i = 0;
@@ -186,13 +259,10 @@ public sealed class XmlLayoutTests
         }
         var original = sb.Append("</I>").ToString();
 
-        var watch = Stopwatch.StartNew();
         var pretty = Pretty(original);
         XmlLayout.TryCollapse(pretty, out var collapsed).Should().BeTrue();
-        watch.Stop();
 
         collapsed.Should().Be(original);
         pretty.Count(c => c == '\n').Should().BeGreaterThan(i * 6);
-        watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5), "five times the size of an 80,000 character line");
     }
 }

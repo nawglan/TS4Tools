@@ -1,8 +1,8 @@
 namespace TS4Tools.UI.Services;
 
 /// <summary>
-/// Pretty-prints XML for display and collapses it back to its single-line form, changing nothing but layout
-/// whitespace between markup.
+/// Pretty-prints XML for display and collapses text edited in that view back to the single-line form, changing
+/// nothing but layout whitespace next to markup.
 /// </summary>
 /// <remarks>
 /// <para>No legacy counterpart: s4pe shows a text resource verbatim in a read-only RichTextBox
@@ -12,13 +12,19 @@ namespace TS4Tools.UI.Services;
 /// is a TS4Tools addition (issue #125).</para>
 /// <para>The text is split into tokens (tags, comments, CDATA sections, processing instructions, the XML declaration,
 /// a DOCTYPE, text), and every token is copied verbatim; the document is never re-serialised, so quoting, entity
-/// references, attribute order and empty-element forms stay as written. Layout whitespace is a whitespace-only text
-/// token between two markup tokens either outside the root element or inside an element whose content is
-/// element-only: it has at least one child element, comment or processing instruction, no other text and no CDATA,
-/// and neither it nor an ancestor has an <c>xml:space</c> attribute. <see cref="TryCollapse"/> removes exactly the
-/// layout whitespace; <see cref="TryPrettyPrint"/> inserts a line break and indentation into exactly those gaps,
-/// and only for a document that has no layout whitespace yet, so <c>collapse(pretty(x)) == x</c>. Text content,
-/// mixed content and whitespace at the very start or end of the document are never touched.</para>
+/// references, attribute order and empty-element forms stay as written.</para>
+/// <para><see cref="TryPrettyPrint"/> inserts a line break and indentation between two adjacent markup tokens
+/// outside the root element or inside an element whose content is element-only (at least one child element, comment
+/// or processing instruction, no other text, no CDATA, no <c>xml:space</c> attribute on it or an ancestor). It only
+/// formats a document that has (1) no whitespace-only text between markup in those places (it is not laid out
+/// already) and (2) no text with a leading or trailing whitespace run that contains a line break (so that
+/// <see cref="TryCollapse"/> can treat every such run in edited text as layout), and whose formatted form differs
+/// from it and stays within <see cref="MaxInputLength"/> and <see cref="MaxPrettyLength"/>.</para>
+/// <para><see cref="TryCollapse"/> is for text edited in the pretty view. Outside <c>xml:space</c> subtrees, a
+/// whitespace-only text node that contains a line break is removed, and a leading or trailing whitespace run of a
+/// text node (next to a tag, comment, PI or CDATA section) is removed when it contains a line break. Whitespace
+/// without a line break, line breaks inside text and the whitespace at the very start or end of the document are
+/// kept. Given (1) and (2), <c>collapse(pretty(x)) == x</c>; <see cref="TryPrettyPrint"/> also checks it.</para>
 /// <para>Both refuse (return false) text that is not well-formed XML (checked with <see cref="XmlReader"/>, which
 /// only reads), that the tokenizer does not fully understand, or that nests deeper than <see cref="MaxDepth"/>.</para>
 /// </remarks>
@@ -26,6 +32,14 @@ public static class XmlLayout
 {
     /// <summary>Deepest element nesting that is formatted.</summary>
     public const int MaxDepth = 256;
+
+    /// <summary>Longest text that is pretty-printed (characters). The longest single-line XML seen in game and mod
+    /// data is about 260,000 characters.</summary>
+    public const int MaxInputLength = 2_000_000;
+
+    /// <summary>Longest pretty-printed text that is produced (characters); a document whose pretty form would be
+    /// longer is shown as stored. The longest pretty form seen in real data is under 1,000,000 characters.</summary>
+    public const int MaxPrettyLength = 4_000_000;
 
     private const string Indent = "  ";
 
@@ -42,7 +56,8 @@ public static class XmlLayout
     }
 
     /// <param name="Parent">Index of the start tag of the enclosing element, -1 outside the root.</param>
-    private readonly record struct Token(Kind Kind, int Start, int Length, int Parent);
+    /// <param name="Preserve">Whether the token is inside an element with (or below one with) <c>xml:space</c>.</param>
+    private readonly record struct Token(Kind Kind, int Start, int Length, int Parent, bool Preserve);
 
     private sealed class Document(List<Token> tokens, bool[] layoutContainer, int[] depth)
     {
@@ -55,89 +70,135 @@ public static class XmlLayout
         public int[] Depth { get; } = depth;
 
         public bool IsLayoutContext(int parent) => parent < 0 || LayoutContainer[parent];
+
+        /// <summary>Text before the first or after the last markup of the document, which is never changed.</summary>
+        public bool IsDocumentEdge(int index) => index == 0 || index == Tokens.Count - 1;
     }
 
     /// <summary>
-    /// Formats <paramref name="text"/> with one element per line, if it is well-formed XML in single-line form.
+    /// Formats <paramref name="text"/> with one element per line, if it is well-formed XML in single-line form (see
+    /// the remarks of <see cref="XmlLayout"/>).
     /// </summary>
-    /// <returns>False when the document is not well-formed, already has layout whitespace, or nests too deeply;
+    /// <returns>False when the document cannot be pretty-printed or its pretty form would equal it;
     /// <paramref name="pretty"/> is then <paramref name="text"/> unchanged.</returns>
     public static bool TryPrettyPrint(string text, out string pretty)
     {
         ArgumentNullException.ThrowIfNull(text);
         pretty = text;
-        if (Parse(text) is not { } doc) return false;
+        if (text.Length > MaxInputLength || Parse(text, validate: true) is not { } doc) return false;
 
         var tokens = doc.Tokens;
         for (var i = 0; i < tokens.Count; i++)
         {
-            if (IsLayoutWhitespace(doc, text, i)) return false;
+            var token = tokens[i];
+            if (token.Kind != Kind.Text || token.Preserve || doc.IsDocumentEdge(i)) continue;
+            var span = text.AsSpan(token.Start, token.Length);
+            // (1) already laid out, (2) text whose edge whitespace would read as layout after an edit.
+            if (IsWhitespace(span) ? doc.IsLayoutContext(token.Parent) : HasLineBreakAtEdge(span)) return false;
         }
 
-        var sb = new StringBuilder(text.Length + text.Length / 4);
+        // Size the result first, so an oversized pretty form is refused without being built.
+        long length = text.Length;
+        var insertions = 0;
+        for (var i = 1; i < tokens.Count; i++)
+        {
+            if (InsertionLevel(doc, i) is { } level)
+            {
+                length += 1 + (long)level * Indent.Length;
+                insertions++;
+                if (length > MaxPrettyLength) return false;
+            }
+        }
+        if (insertions == 0) return false;
+
+        var sb = new StringBuilder((int)length);
         for (var i = 0; i < tokens.Count; i++)
         {
-            var token = tokens[i];
-            if (i > 0 && token.Kind != Kind.Text && tokens[i - 1].Kind != Kind.Text)
+            if (i > 0 && InsertionLevel(doc, i) is { } level)
             {
-                var previous = tokens[i - 1];
-                var container = previous.Kind == Kind.StartTag ? i - 1 : previous.Parent;
-                if (doc.IsLayoutContext(container))
-                {
-                    // A closing tag lines up with its start tag; anything else is one level deeper.
-                    var level = container < 0 ? 0
-                        : token.Kind == Kind.EndTag && token.Parent == tokens[container].Parent ? doc.Depth[container]
-                        : doc.Depth[container] + 1;
-                    sb.Append('\n');
-                    for (var l = 0; l < level; l++) sb.Append(Indent);
-                }
+                sb.Append('\n');
+                for (var l = 0; l < level; l++) sb.Append(Indent);
             }
+            var token = tokens[i];
             sb.Append(text, token.Start, token.Length);
         }
 
         var result = sb.ToString();
         // The round trip holds by construction; check it anyway rather than ever show a view that would not
-        // collapse back to the stored text.
-        if (!TryCollapse(result, out var collapsed) || !string.Equals(collapsed, text, StringComparison.Ordinal))
-            return false;
+        // collapse back to the stored text. Inserting whitespace between markup keeps the text well-formed, so the
+        // check need not read it with XmlReader again.
+        if (!string.Equals(Collapse(result, validate: false), text, StringComparison.Ordinal)) return false;
 
         pretty = result;
         return true;
     }
 
     /// <summary>
-    /// Removes the layout whitespace from <paramref name="text"/> (see the remarks of <see cref="XmlLayout"/>).
+    /// The indentation level of the line break inserted before token <paramref name="index"/>, or null for none.
+    /// </summary>
+    private static int? InsertionLevel(Document doc, int index)
+    {
+        var tokens = doc.Tokens;
+        var token = tokens[index];
+        var previous = tokens[index - 1];
+        if (token.Kind == Kind.Text || previous.Kind == Kind.Text) return null;
+        var container = previous.Kind == Kind.StartTag ? index - 1 : previous.Parent;
+        if (!doc.IsLayoutContext(container)) return null;
+        // A closing tag lines up with its start tag; anything else is one level deeper.
+        return container < 0 ? 0
+            : token.Kind == Kind.EndTag ? doc.Depth[container]
+            : doc.Depth[container] + 1;
+    }
+
+    /// <summary>
+    /// Removes the layout whitespace from text edited in the pretty view (see the remarks of <see cref="XmlLayout"/>).
     /// </summary>
     /// <returns>False when the text is not well-formed XML or nests too deeply; <paramref name="collapsed"/> is then
     /// <paramref name="text"/> unchanged.</returns>
     public static bool TryCollapse(string text, out string collapsed)
     {
         ArgumentNullException.ThrowIfNull(text);
-        collapsed = text;
-        if (Parse(text) is not { } doc) return false;
+        var result = Collapse(text, validate: true);
+        collapsed = result ?? text;
+        return result != null;
+    }
+
+    private static string? Collapse(string text, bool validate)
+    {
+        if (Parse(text, validate) is not { } doc) return null;
 
         var sb = new StringBuilder(text.Length);
         for (var i = 0; i < doc.Tokens.Count; i++)
         {
-            if (IsLayoutWhitespace(doc, text, i)) continue;
             var token = doc.Tokens[i];
-            sb.Append(text, token.Start, token.Length);
+            var span = text.AsSpan(token.Start, token.Length);
+            if (token.Kind == Kind.Text && !token.Preserve && !doc.IsDocumentEdge(i))
+            {
+                if (IsWhitespace(span))
+                {
+                    if (HasLineBreak(span)) continue;
+                }
+                else
+                {
+                    var lead = span.Length - span.TrimStart(" \t\r\n").Length;
+                    if (HasLineBreak(span[..lead])) span = span[lead..];
+                    var trail = span.Length - span.TrimEnd(" \t\r\n").Length;
+                    if (HasLineBreak(span[^trail..])) span = span[..^trail];
+                }
+            }
+            sb.Append(span);
         }
-        collapsed = sb.ToString();
-        return true;
+        return sb.ToString();
     }
 
-    /// <summary>Whether <paramref name="text"/> is well-formed XML without layout whitespace (its single-line form).</summary>
-    public static bool IsCollapsed(string text) =>
-        TryCollapse(text, out var collapsed) && string.Equals(collapsed, text, StringComparison.Ordinal);
+    private static bool HasLineBreak(ReadOnlySpan<char> span) => span.IndexOfAny('\r', '\n') >= 0;
 
-    private static bool IsLayoutWhitespace(Document doc, string text, int index)
+    /// <summary>Whether a leading or trailing whitespace run of text contains a line break.</summary>
+    private static bool HasLineBreakAtEdge(ReadOnlySpan<char> span)
     {
-        var tokens = doc.Tokens;
-        var token = tokens[index];
-        if (token.Kind != Kind.Text || index == 0 || index == tokens.Count - 1) return false;
-        if (!doc.IsLayoutContext(token.Parent)) return false;
-        return IsWhitespace(text.AsSpan(token.Start, token.Length));
+        var lead = span.Length - span.TrimStart(" \t\r\n").Length;
+        var trail = span.Length - span.TrimEnd(" \t\r\n").Length;
+        return HasLineBreak(span[..lead]) || HasLineBreak(span[^trail..]);
     }
 
     private static bool IsWhitespace(ReadOnlySpan<char> span)
@@ -176,9 +237,9 @@ public static class XmlLayout
     }
 
     /// <summary>Splits <paramref name="text"/> into tokens and classifies its elements; null if it cannot.</summary>
-    private static Document? Parse(string text)
+    private static Document? Parse(string text, bool validate)
     {
-        if (!IsWellFormed(text)) return null;
+        if (validate && !IsWellFormed(text)) return null;
 
         var tokens = new List<Token>();
         // Per open element: start-tag index, whether xml:space applies, has a markup child, has other content.
@@ -190,6 +251,7 @@ public static class XmlLayout
         while (i < text.Length)
         {
             var parent = stack.Count > 0 ? stack[^1].Start : -1;
+            var inPreserve = stack.Count > 0 && stack[^1].Preserve;
             int end;
             Kind kind;
             if (text[i] != '<')
@@ -245,7 +307,7 @@ public static class XmlLayout
                 {
                     MarkChild(stack, markup: true);
                     var index = tokens.Count;
-                    tokens.Add(new Token(kind, i, length, parent));
+                    tokens.Add(new Token(kind, i, length, parent, inPreserve));
                     if (kind == Kind.StartTag)
                     {
                         if (stack.Count >= MaxDepth) return null;
@@ -263,25 +325,25 @@ public static class XmlLayout
                     if (!NameOf(text, tokens[open.Start].Start + 1).SequenceEqual(NameOf(text, i + 2))) return null;
                     stack.RemoveAt(stack.Count - 1);
                     layoutContainer[open.Start] = open.HasMarkupChild && !open.HasOtherContent && !open.Preserve;
-                    tokens.Add(new Token(kind, i, length, tokens[open.Start].Parent));
+                    tokens.Add(new Token(kind, i, length, tokens[open.Start].Parent, tokens[open.Start].Preserve));
                     break;
                 }
                 case Kind.Comment:
                 case Kind.ProcessingInstruction:
                     MarkChild(stack, markup: true);
-                    tokens.Add(new Token(kind, i, length, parent));
+                    tokens.Add(new Token(kind, i, length, parent, inPreserve));
                     break;
                 case Kind.Doctype:
                     if (stack.Count > 0) return null;
-                    tokens.Add(new Token(kind, i, length, parent));
+                    tokens.Add(new Token(kind, i, length, parent, inPreserve));
                     break;
                 case Kind.CData:
                     MarkChild(stack, markup: false);
-                    tokens.Add(new Token(kind, i, length, parent));
+                    tokens.Add(new Token(kind, i, length, parent, inPreserve));
                     break;
                 default:
                     if (!IsWhitespace(text.AsSpan(i, length))) MarkChild(stack, markup: false);
-                    tokens.Add(new Token(kind, i, length, parent));
+                    tokens.Add(new Token(kind, i, length, parent, inPreserve));
                     break;
             }
             i = end;
