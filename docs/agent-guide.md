@@ -422,7 +422,7 @@ ReadOnlyMemory<byte>? data = hit is null ? null : await hit.GetDataAsync();
 
 The CLI lives in `src/TS4Tools.Cli` (assembly `ts4tools`). See `ts4tools --help` / `ts4tools <command> --help` for the authoritative option list; if they disagree with this section, the help output wins. `AGENTS.md` has a quick-start.
 
-Run it with `dotnet run --project src/TS4Tools.Cli -- <command> ...`, or build it (`dotnet build src/TS4Tools.Cli -c Release`) and call `src/TS4Tools.Cli/bin/Release/net10.0/ts4tools`. Without a checkout, use the self-contained `ts4tools` (`ts4tools.exe` on Windows) that the release archives (`TS4Tools-<rid>.zip`/`.tar.gz`) ship next to the GUI executable; it needs no installed .NET runtime (releases made before the CLI was added to the archives contain only the GUI). Commands:
+Run it with `dotnet run --project src/TS4Tools.Cli -- <command> ...`, or build it (`dotnet build src/TS4Tools.Cli -c Release`) and call `src/TS4Tools.Cli/bin/Release/net10.0/ts4tools`. Without a checkout, use the self-contained `ts4tools` (`ts4tools.exe` on Windows) that the release archives (`TS4Tools-<rid>.zip`/`.tar.gz`) ship next to the GUI executable; it needs no installed .NET runtime (releases v0.1.3 and earlier contain only the GUI). Commands:
 
 ```
 ts4tools info    <package> [--json]

@@ -44,8 +44,8 @@ $T <command> --help                                   # authoritative options pe
 ```
 
 No checkout or .NET SDK needed: the release archives (`TS4Tools-<rid>.zip`/`.tar.gz`) also ship a self-contained `ts4tools`
-(`ts4tools.exe` on Windows) next to the GUI executable; set `T` to that file instead. Releases made before the CLI was added to
-the archives contain only the GUI.
+(`ts4tools.exe` on Windows) next to the GUI executable; set `T` to that file instead. Releases v0.1.3 and earlier contain only
+the GUI.
 
 | Command | Purpose |
 |---|---|

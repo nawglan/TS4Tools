@@ -49,7 +49,7 @@ single-file executables that need no installed .NET runtime:
 - `TS4Tools.UI` (`TS4Tools.UI.exe` on Windows) - the GUI package editor
 - `ts4tools` (`ts4tools.exe` on Windows) - the headless command-line tool (see `AGENTS.md` and `docs/agent-guide.md`)
 
-Releases made before the CLI was added to the archives contain only the GUI; for those, build `ts4tools` from source.
+Releases v0.1.3 and earlier contain only the GUI; for those, build `ts4tools` from source.
 
 ## Building
 
