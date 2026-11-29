@@ -404,8 +404,10 @@ public sealed class LrleResource : TypedResource
     /// <exception cref="ArgumentException">
     /// <paramref name="rgba"/> is not <c>width * height * 4</c> bytes, or a mip side is not a multiple of 4.
     /// </exception>
+    /// <seealso cref="CanEncode"/>
     public void ImportRgba(ReadOnlySpan<byte> rgba, int width, int height)
     {
+        // Keep CanEncode in step with the size checks below: it answers the same question without throwing.
         // Validate everything before changing anything (no legacy encoder; see the remarks for the surveyed rules).
         if (width < 1 || width > ushort.MaxValue)
             throw new ArgumentOutOfRangeException(nameof(width), width, $"LRLE width must be 1 to {ushort.MaxValue}");
@@ -423,15 +425,12 @@ public sealed class LrleResource : TypedResource
             throw new ArgumentException(
                 $"RGBA buffer length is {rgba.Length} bytes; a {width} x {height} image needs {pixelCount * 4}", nameof(rgba));
 
-        int mipCount = Math.Max(1, int.Log2(Math.Min(width, height)) - 1);
-        for (int level = 0; level < mipCount; level++)
-        {
-            int mw = width >> level, mh = height >> level;
-            if ((mw & 3) != 0 || (mh & 3) != 0)
-                throw new ArgumentException(
-                    $"LRLE {width} x {height} with {mipCount} mips has mip {level} of {mw} x {mh} pixels; every mip side must be a multiple of 4",
-                    nameof(width));
-        }
+        int mipCount = EncodedMipCount(width, height);
+        int badLevel = FirstUnencodableMip(width, height, mipCount);
+        if (badLevel >= 0)
+            throw new ArgumentException(
+                $"LRLE {width} x {height} with {mipCount} mips has mip {badLevel} of {width >> badLevel} x {height >> badLevel} pixels; every mip side must be a multiple of 4",
+                nameof(width));
 
         // Mip chain in stream order. Each lower mip is filtered from the raster pixels of the one above.
         var streams = new uint[mipCount][];
@@ -468,6 +467,30 @@ public sealed class LrleResource : TypedResource
         Mips.AddRange(mips);
         _version = VersionV002;   // the field, not the property: the mips were replaced with V002 data above
         OnChanged();
+    }
+
+    /// <summary>
+    /// Whether <see cref="ImportRgba"/> accepts an image of this size: both sides 1 to 65,535, no more than
+    /// <see cref="MaxDecodePixels"/> pixels, and every mip side a multiple of 4.
+    /// </summary>
+    /// <remarks>No legacy source (s4pi has no LRLE code). This is the size rule of <see cref="ImportRgba"/>.</remarks>
+    public static bool CanEncode(int width, int height) =>
+        width >= 1 && width <= ushort.MaxValue && height >= 1 && height <= ushort.MaxValue
+        && (long)width * height <= MaxDecodePixels
+        && FirstUnencodableMip(width, height, EncodedMipCount(width, height)) < 0;
+
+    // The mip chain ImportRgba writes: max(1, log2(min(width, height)) - 1) levels, so the smallest side ends at 4.
+    private static int EncodedMipCount(int width, int height) => Math.Max(1, int.Log2(Math.Min(width, height)) - 1);
+
+    // The first mip level with a side that is not a multiple of 4 (the decoder has no confirmed layout for it), or -1.
+    private static int FirstUnencodableMip(int width, int height, int mipCount)
+    {
+        for (int level = 0; level < mipCount; level++)
+        {
+            if (((width >> level) & 3) != 0 || ((height >> level) & 3) != 0)
+                return level;
+        }
+        return -1;
     }
 
     /// <summary>The most colours a V002 palette holds (its uint16 run index); further colours are stored raw.</summary>

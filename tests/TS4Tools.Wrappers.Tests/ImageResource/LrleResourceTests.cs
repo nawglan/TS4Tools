@@ -1061,6 +1061,40 @@ public class LrleResourceTests
     }
 
     [Theory]
+    [InlineData(4, 4, true)]
+    [InlineData(8, 4, true)]
+    [InlineData(16, 16, true)]             // 3 mips: 16, 8, 4
+    [InlineData(32768, 4, true)]           // a long side is fine while the pixel count is not over the cap
+    [InlineData(8192, 8192, true)]         // exactly MaxDecodePixels
+    [InlineData(0, 4, false)]
+    [InlineData(4, -4, false)]
+    [InlineData(65536, 4, false)]
+    [InlineData(16384, 8192, false)]       // over MaxDecodePixels
+    [InlineData(6, 8, false)]
+    [InlineData(2, 2, false)]
+    [InlineData(24, 24, false)]            // mip 2 is 6 x 6
+    [InlineData(8, 12, false)]             // mip 1 is 4 x 6
+    public void CanEncode_AgreesWithImportRgba(int width, int height, bool expected)
+    {
+        LrleResource.CanEncode(width, height).Should().Be(expected);
+
+        if (expected)
+        {
+            // A size ImportRgba accepts gets as far as the buffer length check.
+            var act = () => NewEmpty().ImportRgba(new byte[1], width, height);
+            act.Should().Throw<ArgumentException>().WithMessage("*length*");
+        }
+        else
+        {
+            // A refused size is refused for the size, also when the buffer has the right length.
+            long bytes = (long)width * height * 4;
+            var buffer = new byte[bytes is > 0 and <= 1 << 20 ? bytes : 1];
+            var act = () => NewEmpty().ImportRgba(buffer, width, height);
+            act.Should().Throw<ArgumentException>().Where(e => !e.Message.Contains("length"));
+        }
+    }
+
+    [Theory]
     [InlineData(0, 4)]
     [InlineData(65536, 4)]
     [InlineData(16384, 8192)]

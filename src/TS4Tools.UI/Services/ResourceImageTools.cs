@@ -128,8 +128,9 @@ public static class ResourceImageTools
 
     /// <summary>Whether the wrapper holds a DDS/DST/RLE/LRLE image that can be edited in place.</summary>
     /// <remarks>
-    /// An LRLE is editable when it has a mip and its own size passes the encoder's rule (every mip side a multiple of
-    /// 4), so it can be decoded and written back at the same size. Only the dimensions are checked, not the pixels.
+    /// An LRLE is editable when it has a mip, its own size passes the encoder's rule (LrleResource.CanEncode) and no
+    /// side is over the DdsImage limit the edits run through, so it can be decoded and written back at the same size.
+    /// Only the dimensions are checked, not the pixels.
     /// </remarks>
     public static bool CanEditImage(object? wrapper) => wrapper switch
     {
@@ -139,21 +140,10 @@ public static class ResourceImageTools
         _ => false,
     };
 
-    // Mirrors the size rule of LrleResource.ImportRgba: mip count max(1, log2(min(w, h)) - 1), every mip side a
-    // multiple of 4, and no more than MaxDecodePixels pixels.
-    private static bool CanEncodeLrle(LrleResource lrle)
-    {
-        int width = lrle.Width, height = lrle.Height;
-        if (lrle.Mips.Count == 0 || width < 1 || height < 1 || (long)width * height > LrleResource.MaxDecodePixels)
-            return false;
-        int mipCount = Math.Max(1, int.Log2(Math.Min(width, height)) - 1);
-        for (int level = 0; level < mipCount; level++)
-        {
-            if (((width >> level) & 3) != 0 || ((height >> level) & 3) != 0)
-                return false;
-        }
-        return true;
-    }
+    private static bool CanEncodeLrle(LrleResource lrle) =>
+        lrle.Mips.Count > 0
+        && lrle.Width <= DdsImage.MaxDimension && lrle.Height <= DdsImage.MaxDimension
+        && LrleResource.CanEncode(lrle.Width, lrle.Height);
 
     /// <summary>
     /// Decodes the wrapper's image for editing.
@@ -165,14 +155,7 @@ public static class ResourceImageTools
     public static DdsImage LoadForEdit(object wrapper)
     {
         ArgumentNullException.ThrowIfNull(wrapper);
-        var dds = wrapper switch
-        {
-            ImageResource { Format: ImageFormat.Dds or ImageFormat.Dst } image => ToPlainDds(image),
-            RleResource rle => rle.ToDds(),
-            // LRLE decodes to raw pixels, so it is wrapped in a DdsImage directly (no DDS file in between).
-            LrleResource => null,
-            _ => throw new InvalidOperationException($"{wrapper.GetType().Name} holds no editable image."),
-        };
+        // LRLE decodes to raw pixels, so it is wrapped in a DdsImage directly (no DDS file in between).
         if (wrapper is LrleResource lrleResource)
         {
             byte[] rgba;
@@ -187,6 +170,13 @@ public static class ResourceImageTools
             }
             return DdsImage.FromRgba32(rgba, lrleResource.Width, lrleResource.Height);
         }
+
+        var dds = wrapper switch
+        {
+            ImageResource { Format: ImageFormat.Dds or ImageFormat.Dst } image => ToPlainDds(image),
+            RleResource rle => rle.ToDds(),
+            _ => throw new InvalidOperationException($"{wrapper.GetType().Name} holds no editable image."),
+        };
         return dds != null ? DdsImage.Load(dds) : throw new InvalidDataException("The image cannot be converted to DDS.");
     }
 
@@ -224,7 +214,8 @@ public static class ResourceImageTools
                 break;
             case LrleResource lrle:
                 // Always V002 with a full mip chain (LrleResource.ImportRgba); the image keeps the resource's size.
-                lrle.ImportRgba(image.ToRgba32(), image.Width, image.Height);
+                // The base pixels, like SaveToDds in the other cases: a preview HSV shift on the image is not stored.
+                lrle.ImportRgba(image.ToRgba32(applyHsvShift: false), image.Width, image.Height);
                 break;
             default:
                 throw new InvalidOperationException($"{wrapper.GetType().Name} holds no editable image.");

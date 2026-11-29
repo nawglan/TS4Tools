@@ -264,6 +264,20 @@ public sealed class ViewerRoutingTests
     }
 
     [Fact]
+    public void LrleTexture_WithASideOverTheDdsImageLimit_IsNotEditable()
+    {
+        // The encoder accepts 32768 x 4, but the edits run through DdsImage, which stops at 16384 per side.
+        var lrle = new LrleResource(new ResourceKey(LrleResource.TypeId, 0, 1), CreateLrle(4, 4, [0x40]));
+        lrle.Width = 32768;
+        LrleResource.CanEncode(lrle.Width, lrle.Height).Should().BeTrue();
+
+        ResourceImageTools.CanEditImage(lrle).Should().BeFalse();
+
+        lrle.Width = DdsImage.MaxDimension;
+        ResourceImageTools.CanEditImage(lrle).Should().BeTrue();
+    }
+
+    [Fact]
     public void LrleTexture_WithoutMips_IsNotEditable()
     {
         var lrle = new LrleResource(new ResourceKey(LrleResource.TypeId, 0, 1), ReadOnlyMemory<byte>.Empty);

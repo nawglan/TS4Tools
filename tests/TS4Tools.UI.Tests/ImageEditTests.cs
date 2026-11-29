@@ -298,9 +298,13 @@ public sealed class ImageEditTests
         vm.StatusMessage.Should().StartWith("Image edit error: ");
         vm.IsResourceDirty.Should().BeFalse();
 
+        // The mip does not decode, so there is no image viewer and no HSV sliders: the HSV command has no shift to
+        // apply and does nothing. It never reaches the decoder.
+        vm.CurrentEditorViewModel.Should().NotBeOfType<ImageViewerViewModel>();
+        vm.StatusMessage = "";
         var hsv = () => vm.ApplyHsvShiftCommand.Execute(null);
         hsv.Should().NotThrow();
-        vm.StatusMessage.Should().StartWith("Image edit error: ");
+        vm.StatusMessage.Should().BeEmpty();
         vm.IsResourceDirty.Should().BeFalse();
 
         // Import does not decode the old pixels, so it still replaces the image.

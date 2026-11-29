@@ -220,7 +220,7 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
-    /// Loads an LRLE texture resource (type 0x2BC04EDF), showing mip 0. View only: there is no LRLE encoder.
+    /// Loads an LRLE texture resource (type 0x2BC04EDF), showing mip 0. Edits are written back by LrleResource.ImportRgba.
     /// </summary>
     /// <remarks>
     /// Legacy s4pe has no LRLE control (s4pi has no LRLE wrapper); the view follows RLEControl

@@ -108,7 +108,7 @@ public partial class MainWindowViewModel
     /// <summary>Whether a DDS can be imported into the current resource as DST.</summary>
     public bool CanImportDdsToDst => ResourceImageTools.CanImport(_currentResourceWrapper, ResourceImportKind.DdsToDst);
 
-    /// <summary>Whether the current resource is a DDS/DST/RLE image that can be edited (image import, HSV, alpha).</summary>
+    /// <summary>Whether the current resource is a DDS/DST/RLE/LRLE image that can be edited (image import, HSV, alpha).</summary>
     public bool CanEditDdsImage => ResourceImageTools.CanEditImage(_currentResourceWrapper);
 
     /// <summary>Whether the current resource is a deformer map.</summary>
@@ -184,7 +184,7 @@ public partial class MainWindowViewModel
     [RelayCommand]
     private Task ImportDdsToDstAsync() => PickAndImportAsync(ResourceImportKind.DdsToDst, "Import DDS as DST", "*.dds");
 
-    /// <summary>Replaces the image with a PNG/JPEG file (converted to the resource's DDS/DST/RLE layout).</summary>
+    /// <summary>Replaces the image with a PNG/JPEG file (converted to the resource's DDS/DST/RLE/LRLE layout).</summary>
     /// <remarks>Source: DDSPanel.cs lines 417-462 (Import(string/Stream)), DDSHelper/Import.cs lines 55-72.</remarks>
     [RelayCommand]
     private async Task ImportImageAsync()

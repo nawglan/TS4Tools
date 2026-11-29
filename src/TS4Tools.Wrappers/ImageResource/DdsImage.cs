@@ -528,9 +528,12 @@ public sealed class DdsImage
             _hsv = ColorHsva.FromArgbArray(_pixels);
     }
 
+    /// <summary>The largest width or height an image can have.</summary>
+    public const int MaxDimension = DdsHeader.MaxDimension;
+
     private static void ValidateSize(int width, int height)
     {
-        if (width <= 0 || height <= 0 || width > DdsHeader.MaxDimension || height > DdsHeader.MaxDimension)
+        if (width <= 0 || height <= 0 || width > MaxDimension || height > MaxDimension)
             throw new ArgumentOutOfRangeException(nameof(width), "Invalid image dimensions.");
     }
 }
