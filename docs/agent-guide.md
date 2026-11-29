@@ -17,7 +17,7 @@ Legacy behavior is the source of truth: the code under `legacy_references/Sims4T
 | `TS4Tools.Compatibility` | legacy s4pi API shim (`WrapperDealer`, `s4pi.*` namespaces) | only to run old plugins |
 | `TS4Tools.UI` | Avalonia app | never from library code |
 
-Minimum for scripts and tools: reference `TS4Tools.Core` and `TS4Tools.Wrappers` (project references; no NuGet package is published).
+Minimum for scripts and tools: reference `TS4Tools.Core` and `TS4Tools.Wrappers` (project references from a checkout; the release workflow also pushes NuGet packages of Interfaces, Core, Wrappers and Compatibility to GitHub Packages on each `v*` tag, but nothing is published to nuget.org).
 `TS4Tools.Core` cannot reference `TS4Tools.Wrappers`; the registry finds wrappers at run time (section 5).
 
 ### Namespaces
@@ -422,7 +422,7 @@ ReadOnlyMemory<byte>? data = hit is null ? null : await hit.GetDataAsync();
 
 The CLI lives in `src/TS4Tools.Cli` (assembly `ts4tools`). See `ts4tools --help` / `ts4tools <command> --help` for the authoritative option list; if they disagree with this section, the help output wins. `AGENTS.md` has a quick-start.
 
-Run it with `dotnet run --project src/TS4Tools.Cli -- <command> ...`, or build it (`dotnet build src/TS4Tools.Cli -c Release`) and call `src/TS4Tools.Cli/bin/Release/net10.0/ts4tools`. Commands:
+Run it with `dotnet run --project src/TS4Tools.Cli -- <command> ...`, or build it (`dotnet build src/TS4Tools.Cli -c Release`) and call `src/TS4Tools.Cli/bin/Release/net10.0/ts4tools`. Without a checkout, use the self-contained `ts4tools` (`ts4tools.exe` on Windows) that the release archives (`TS4Tools-<rid>.zip`/`.tar.gz`) ship next to the GUI executable; it needs no installed .NET runtime (releases made before the CLI was added to the archives contain only the GUI). Commands:
 
 ```
 ts4tools info    <package> [--json]

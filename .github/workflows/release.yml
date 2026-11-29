@@ -77,15 +77,19 @@ jobs:
           - os: ubuntu-latest
             rid: linux-x64
             exe: TS4Tools.UI
+            cli: ts4tools
           - os: windows-latest
             rid: win-x64
             exe: TS4Tools.UI.exe
+            cli: ts4tools.exe
           - os: macos-latest
             rid: osx-x64
             exe: TS4Tools.UI
+            cli: ts4tools
           - os: macos-latest
             rid: osx-arm64
             exe: TS4Tools.UI
+            cli: ts4tools
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -100,23 +104,42 @@ jobs:
         shell: bash
         run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
-      # The profile (Properties/PublishProfiles/<rid>.pubxml) publishes a self-contained
-      # single file to src/TS4Tools.UI/bin/publish/<rid>/.
+      # Each release archive holds two executables: the GUI and the headless CLI.
+      # The profile (Properties/PublishProfiles/<rid>.pubxml) publishes the GUI as a
+      # self-contained single file to src/TS4Tools.UI/bin/publish/<rid>/.
       - name: Publish
         run: dotnet publish src/TS4Tools.UI -p:PublishProfile=${{ matrix.rid }} -p:Version=${{ steps.version.outputs.version }}
 
-      # Archive so the Unix executable bit survives artifact transfer and the release download.
+      # The CLI has no publish profile, so the same settings are passed here; it goes to
+      # its own directory (cli-publish/) so it cannot collide with the GUI output.
+      # Command-line properties also reach the referenced libraries, where the single-file
+      # analyzer's IL3000 would fail the build (warnings are errors); the profile does not
+      # run that analyzer on them either, so it is switched off.
+      - name: Publish CLI
+        shell: bash
+        run: dotnet publish src/TS4Tools.Cli -c Release -r ${{ matrix.rid }} --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:PublishTrimmed=false -p:EnableSingleFileAnalyzer=false -p:Version=${{ steps.version.outputs.version }} -o cli-publish
+
+      # Skipped for osx-x64: it is cross-built on an arm64 runner and may not run there.
+      - name: Smoke-test CLI
+        if: matrix.rid != 'osx-x64'
+        shell: bash
+        run: cli-publish/${{ matrix.cli }} --help
+
+      # Stage both executables at the archive root. Archive so the Unix executable bit
+      # survives artifact transfer and the release download.
       - name: Package
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p dist
-          cd src/TS4Tools.UI/bin/publish/${{ matrix.rid }}
+          mkdir -p dist stage
+          cp -p "src/TS4Tools.UI/bin/publish/${{ matrix.rid }}/${{ matrix.exe }}" "cli-publish/${{ matrix.cli }}" stage/
+          cd stage
           test -f "${{ matrix.exe }}"
+          test -f "${{ matrix.cli }}"
           if [ "${{ matrix.rid }}" = "win-x64" ]; then
-            7z a "$GITHUB_WORKSPACE/dist/TS4Tools-${{ matrix.rid }}.zip" "${{ matrix.exe }}"
+            7z a "$GITHUB_WORKSPACE/dist/TS4Tools-${{ matrix.rid }}.zip" "${{ matrix.exe }}" "${{ matrix.cli }}"
           else
-            tar -czf "$GITHUB_WORKSPACE/dist/TS4Tools-${{ matrix.rid }}.tar.gz" "${{ matrix.exe }}"
+            tar -czf "$GITHUB_WORKSPACE/dist/TS4Tools-${{ matrix.rid }}.tar.gz" "${{ matrix.exe }}" "${{ matrix.cli }}"
           fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
