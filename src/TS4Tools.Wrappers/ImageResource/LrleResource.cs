@@ -237,14 +237,18 @@ public sealed class LrleResource : TypedResource
     /// (all first bytes, then all second bytes, ...) rather than pixel-interleaved; (2) stream order is 4x4 blocks
     /// row by row, each block's 16 pixels row-major; (3) the 4th byte of each pixel is alpha and the first three are
     /// R, G, B. On the version 0 mips with real content, (1) and (2) give the smoother image of the two
-    /// alternatives in every case tested, but no reference decoder confirmed them. This method returns pixels in
-    /// stream order and does not reorder them.</para>
+    /// alternatives in every case tested, but no reference decoder confirmed them. This method interleaves the
+    /// version 0 op 3 bytes into pixels according to (1), but does not reorder pixels: they are returned in stream
+    /// order, not raster order.</para>
+    /// <para>Because (1) to (3) may change once a reference decoder confirms the layout, this method is marked
+    /// experimental (diagnostic <c>TS4LRLE001</c>): callers opt in knowing its output may change.</para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="level"/> is not a mip level.</exception>
     /// <exception cref="NotSupportedException">The version is not 0 or V002.</exception>
     /// <exception cref="ResourceFormatException">
     /// The mip data is malformed, or the mip has more than <see cref="MaxDecodePixels"/> pixels.
     /// </exception>
+    [Experimental("TS4LRLE001")]
     public byte[] DecodeMip(int level)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(level);

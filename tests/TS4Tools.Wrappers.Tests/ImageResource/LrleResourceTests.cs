@@ -2,6 +2,9 @@ using FluentAssertions;
 using TS4Tools.Resources;
 using Xunit;
 
+// DecodeMip is experimental until its pixel layout is confirmed (see LrleResource.DecodeMip remarks).
+#pragma warning disable TS4LRLE001
+
 namespace TS4Tools.Wrappers.Tests;
 
 /// <summary>
