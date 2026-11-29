@@ -236,6 +236,73 @@ public sealed class XmlLayoutTests
         again.Should().Be(pretty);
     }
 
+    [Theory]
+    [InlineData("<a><b></a>", XmlLayoutRefusal.NotWellFormed)]
+    [InlineData("plain text", XmlLayoutRefusal.NotWellFormed)]
+    [InlineData("<a>\n<b/></a>", XmlLayoutRefusal.AlreadyLaidOut)]
+    [InlineData("<a> <b/></a>", XmlLayoutRefusal.AlreadyLaidOut)]
+    [InlineData("<a><b>\nx</b><c/></a>", XmlLayoutRefusal.LineBreakAtTextEdge)]
+    [InlineData("<a>text</a>", XmlLayoutRefusal.NothingToIndent)]
+    public void PrettyPrint_SaysWhyItRefuses(string original, XmlLayoutRefusal reason)
+    {
+        XmlLayout.TryPrettyPrint(original, out var pretty, out var problem).Should().BeFalse();
+
+        pretty.Should().BeSameAs(original);
+        problem!.Reason.Should().Be(reason);
+        problem.Message.Should().NotBeNullOrWhiteSpace().And.NotEndWith(".");
+    }
+
+    [Fact]
+    public void PrettyPrint_SaysWhyItRefuses_SizeAndDepthLimits()
+    {
+        var depth = XmlLayout.MaxDepth + 1;
+        var deep = string.Concat(Enumerable.Repeat("<a>", depth)) + string.Concat(Enumerable.Repeat("</a>", depth));
+        XmlLayout.TryPrettyPrint(deep, out _, out var tooDeep).Should().BeFalse();
+        tooDeep!.Reason.Should().Be(XmlLayoutRefusal.TooDeep);
+
+        var tooLong = "<a>" + new string('x', XmlLayout.MaxInputLength) + "</a>";
+        XmlLayout.TryPrettyPrint(tooLong, out _, out var problem).Should().BeFalse();
+        problem!.Reason.Should().Be(XmlLayoutRefusal.TooLong);
+
+        var wide = new StringBuilder();
+        for (var d = 0; d < 250; d++) wide.Append("<a>");
+        for (var l = 0; l < 200_000; l++) wide.Append("<b/>");
+        for (var d = 0; d < 250; d++) wide.Append("</a>");
+        XmlLayout.TryPrettyPrint(wide.ToString(), out _, out var prettyTooLong).Should().BeFalse();
+        prettyTooLong!.Reason.Should().Be(XmlLayoutRefusal.PrettyTooLong);
+    }
+
+    [Fact]
+    public void PrettyPrint_HasNoProblemWhenItFormats()
+    {
+        XmlLayout.TryPrettyPrint("<a><b/></a>", out _, out var problem).Should().BeTrue();
+        problem.Should().BeNull();
+    }
+
+    [Fact]
+    public void NotWellFormed_MessageCarriesTheParserError()
+    {
+        XmlLayout.TryCollapse("<a>\n  <b>\n</a>", out var collapsed, out var problem).Should().BeFalse();
+
+        collapsed.Should().Be("<a>\n  <b>\n</a>");
+        problem!.Reason.Should().Be(XmlLayoutRefusal.NotWellFormed);
+        problem.Message.Should().StartWith("the XML is not well-formed (").And.Contain("3", "the error is on line 3");
+    }
+
+    [Theory]
+    [InlineData("<a>\n  <b/>\n</a>", true)]
+    [InlineData("<a>\n  <b>\n</a>", false)]
+    [InlineData("<a>\n  <b/>\n", false)]
+    [InlineData("", false)]
+    public void CanCollapse_AgreesWithTryCollapse(string edited, bool expected)
+    {
+        XmlLayout.CanCollapse(edited, out var problem).Should().Be(expected);
+        XmlLayout.TryCollapse(edited, out _, out var collapseProblem).Should().Be(expected);
+
+        (problem == null).Should().Be(expected);
+        problem.Should().Be(collapseProblem);
+    }
+
     [Fact]
     public void DeepNesting_BeyondTheLimit_IsRefused()
     {

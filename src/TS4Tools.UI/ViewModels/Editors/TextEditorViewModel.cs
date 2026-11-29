@@ -17,6 +17,9 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// in the pretty view is collapsed back to the single-line form on Apply (<see cref="XmlLayout.TryCollapse"/>), or
 /// written as typed if it is no longer well-formed XML; an edit made in the as-stored view is written as typed. After
 /// Apply the editor shows the newly stored text, pretty-printed again in the pretty view.</para>
+/// <para>The editor says why: <see cref="PrettyPrintUnavailableReason"/> (in the toggle's tooltip) is the formatter's
+/// reason for showing a text as stored, and <see cref="MalformedWarning"/> is shown while an edit in the pretty view
+/// cannot be collapsed, before Apply or Commit stores it as typed.</para>
 /// </remarks>
 public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewModel, IDisposable
 {
@@ -52,6 +55,7 @@ public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewMod
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanTogglePrettyPrint))]
+    [NotifyPropertyChangedFor(nameof(PrettyPrintToolTip))]
     private bool _isModified;
 
     /// <summary>Whether the XML is shown pretty-printed.</summary>
@@ -68,6 +72,34 @@ public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewMod
 
     /// <summary>Whether the view can be switched now: switching while edits are unapplied would replace them.</summary>
     public bool CanTogglePrettyPrint => CanPrettyPrint && !IsModified;
+
+    /// <summary>
+    /// Why the stored text has no pretty-printed view (a sentence for the user); null when it has one or that is not
+    /// known yet.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PrettyPrintToolTip))]
+    private string? _prettyPrintUnavailableReason;
+
+    /// <summary>The tooltip of the pretty-print toggle: what it does and, when it is disabled, why.</summary>
+    public string PrettyPrintToolTip
+    {
+        get
+        {
+            const string what = "Show the XML indented, one element per line. Viewing it never changes the stored "
+                + "bytes; an edit made in this view is written back in single-line form (as typed if it leaves the "
+                + "XML malformed).";
+            if (PrettyPrintUnavailableReason is { } reason) return $"{what}\n\n{reason}";
+            return IsModified ? $"{what}\n\nUnavailable while edits are not applied." : what;
+        }
+    }
+
+    /// <summary>
+    /// Shown while the text edited in the pretty view cannot be collapsed to the single-line form (it is not
+    /// well-formed XML): what is wrong, and that Apply or Commit will store the text as typed. Null otherwise.
+    /// </summary>
+    [ObservableProperty]
+    private string? _malformedWarning;
 
     public TextEditorViewModel()
     {
@@ -105,8 +137,11 @@ public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewMod
         _storedText = text;
         _prettyText = null;
         _prettyComputed = false;
-        // Cheap guess for the toggle; settled by EnsurePrettyText.
-        CanPrettyPrint = text.Length <= XmlLayout.MaxInputLength && text.TrimStart().StartsWith('<');
+        PrettyPrintUnavailableReason = null;
+        // Cheap guess for the toggle; settled by EnsurePrettyText. A text the guess rules out is refused at once
+        // (too long, or no markup at its start), so its reason costs nothing to get now.
+        CanPrettyPrint = text.Length <= XmlLayout.MaxInputLength && text.AsSpan().TrimStart().StartsWith("<");
+        if (!CanPrettyPrint) EnsurePrettyText();
     }
 
     /// <summary>
@@ -129,7 +164,14 @@ public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewMod
         if (!_prettyComputed)
         {
             _prettyComputed = true;
-            _prettyText = CanPrettyPrint && XmlLayout.TryPrettyPrint(_storedText, out var pretty) ? pretty : null;
+            if (XmlLayout.TryPrettyPrint(_storedText, out var pretty, out var problem))
+            {
+                _prettyText = pretty;
+            }
+            else
+            {
+                PrettyPrintUnavailableReason = $"Not pretty-printed: {problem.Message}.";
+            }
             CanPrettyPrint = _prettyText != null;
         }
         return _prettyText != null;
@@ -192,10 +234,17 @@ public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewMod
         CharacterCount = Text.Length;
         IsXml = Text.AsSpan().TrimStart().StartsWith("<");
 
-        if (_resource != null && !_switchingView && !string.Equals(Text, _shownText, StringComparison.Ordinal))
+        var edited = _resource != null && !_switchingView && !string.Equals(Text, _shownText, StringComparison.Ordinal);
+        if (edited)
         {
             IsModified = true;
         }
+
+        // Warn before Apply or Commit: an edit in the pretty view that cannot be collapsed is stored as typed.
+        MalformedWarning = edited && IsPrettyPrinted && !XmlLayout.CanCollapse(Text, out var problem)
+            ? $"This edit cannot be written back in single-line form: {problem.Message}. "
+                + "Apply or Commit will store the text as typed, with this view's line breaks and indentation."
+            : null;
     }
 
     [RelayCommand]

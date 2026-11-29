@@ -394,6 +394,54 @@ public sealed class PreviewLayoutTests
         trailing.Bounds.Right.Should().BeApproximately(266, 0.01, "the controls stay right-aligned");
     });
 
+    /// <summary>
+    /// The malformed-edit warning takes a row of its own under the header only while there is one, and the toggle's
+    /// tooltip (the reason a text is shown as stored) also opens while the toggle is disabled.
+    /// </summary>
+    [Fact]
+    public Task TextEditor_ShowsTheMalformedWarningUnderTheHeader_OnlyWhileThereIsOne() => InSessionAsync(() =>
+    {
+        var view = TextView("<I><T>1</T><U>2</U></I>", prettyPrint: true);
+        var vm = (TextEditorViewModel)view.DataContext!;
+        var window = new Window { Width = HeaderTestWidth, Height = 500, Content = view };
+        window.Show();
+        window.UpdateLayout();
+        try
+        {
+            var header = view.GetVisualDescendants().OfType<Border>().First(b => DockPanel.GetDock(b) == Dock.Top);
+            var warning = view.FindControl<TextBlock>("MalformedWarningText")!;
+            var editor = view.GetVisualDescendants().OfType<TextBox>().Single();
+            var toggle = header.GetLogicalDescendants().OfType<CheckBox>().First();
+            warning.IsEffectivelyVisible.Should().BeFalse();
+            var editorTop = editor.TranslatePoint(default, view)!.Value.Y;
+            ToolTip.GetShowOnDisabled(toggle).Should().BeTrue();
+            ToolTip.GetTip(toggle).Should().Be(vm.PrettyPrintToolTip);
+
+            vm.Text = vm.Text.Replace("</U>", "</X>", StringComparison.Ordinal);
+            window.UpdateLayout();
+
+            warning.IsEffectivelyVisible.Should().BeTrue();
+            warning.Text.Should().Be(vm.MalformedWarning);
+            var warningRect = new Rect(warning.TranslatePoint(default, view)!.Value, warning.Bounds.Size);
+            warningRect.Top.Should().BeGreaterThanOrEqualTo(header.Bounds.Bottom, "the warning is below the header");
+            warningRect.Right.Should().BeLessThanOrEqualTo(view.Bounds.Width, "the warning wraps inside the panel");
+            editor.TranslatePoint(default, view)!.Value.Y.Should().BeGreaterThanOrEqualTo(warningRect.Bottom,
+                "the editor starts below the warning");
+            ToolTip.GetTip(toggle).Should().Be(vm.PrettyPrintToolTip);
+
+            vm.RevertChangesCommand.Execute(null);
+            window.UpdateLayout();
+
+            warning.IsEffectivelyVisible.Should().BeFalse();
+            editor.TranslatePoint(default, view)!.Value.Y.Should().Be(editorTop);
+        }
+        finally
+        {
+            window.Close();
+            vm.Dispose();
+        }
+    });
+
     private static string Describe(Control c) => c switch
     {
         TextBlock t => $"TextBlock '{t.Text}'",

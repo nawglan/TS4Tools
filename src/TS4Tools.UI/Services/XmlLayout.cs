@@ -28,7 +28,8 @@ namespace TS4Tools.UI.Services;
 /// without a line break, line breaks inside text and the whitespace at the very start or end of the document are
 /// kept. Given (1) and (2), <c>collapse(pretty(x)) == x</c>; <see cref="TryPrettyPrint"/> also checks it.</para>
 /// <para>Both refuse (return false) text that is not well-formed XML (checked with <see cref="XmlReader"/>, which
-/// only reads), that the tokenizer does not fully understand, or that nests deeper than <see cref="MaxDepth"/>.</para>
+/// only reads), that the tokenizer does not fully understand, or that nests deeper than <see cref="MaxDepth"/>.
+/// The overloads with an <see cref="XmlLayoutProblem"/> say why, so the editor can tell the user.</para>
 /// </remarks>
 public static class XmlLayout
 {
@@ -83,11 +84,26 @@ public static class XmlLayout
     /// </summary>
     /// <returns>False when the document cannot be pretty-printed or its pretty form would equal it;
     /// <paramref name="pretty"/> is then <paramref name="text"/> unchanged.</returns>
-    public static bool TryPrettyPrint(string text, out string pretty)
+    public static bool TryPrettyPrint(string text, out string pretty) => TryPrettyPrint(text, out pretty, out _);
+
+    /// <inheritdoc cref="TryPrettyPrint(string, out string)"/>
+    /// <param name="text">The text to format.</param>
+    /// <param name="pretty">The formatted text, or <paramref name="text"/> when it is refused.</param>
+    /// <param name="problem">Why the text is not pretty-printed; null when it is.</param>
+    public static bool TryPrettyPrint(string text, out string pretty, [NotNullWhen(false)] out XmlLayoutProblem? problem)
     {
         ArgumentNullException.ThrowIfNull(text);
         pretty = text;
-        if (text.Length > MaxInputLength || Parse(text, validate: true) is not { } doc) return false;
+        if (text.Length > MaxInputLength)
+        {
+            problem = Problem(XmlLayoutRefusal.TooLong);
+            return false;
+        }
+        if (Parse(text, validate: true, out problem) is not { } doc)
+        {
+            problem ??= Problem(XmlLayoutRefusal.Unsupported);
+            return false;
+        }
 
         var tokens = doc.Tokens;
         for (var i = 0; i < tokens.Count; i++)
@@ -96,7 +112,17 @@ public static class XmlLayout
             if (token.Kind != Kind.Text || token.Preserve || doc.IsDocumentEdge(i)) continue;
             var span = text.AsSpan(token.Start, token.Length);
             // (1) already laid out, (2) text whose edge whitespace would read as layout after an edit.
-            if (IsWhitespace(span) ? doc.IsLayoutContext(token.Parent) : HasLineBreakAtEdge(span)) return false;
+            if (IsWhitespace(span))
+            {
+                if (!doc.IsLayoutContext(token.Parent)) continue;
+                problem = Problem(XmlLayoutRefusal.AlreadyLaidOut);
+                return false;
+            }
+            if (HasLineBreakAtEdge(span))
+            {
+                problem = Problem(XmlLayoutRefusal.LineBreakAtTextEdge);
+                return false;
+            }
         }
 
         // Size the result first, so an oversized pretty form is refused without being built.
@@ -108,10 +134,18 @@ public static class XmlLayout
             {
                 length += 1 + (long)level * Indent.Length;
                 insertions++;
-                if (length > MaxPrettyLength) return false;
+                if (length > MaxPrettyLength)
+                {
+                    problem = Problem(XmlLayoutRefusal.PrettyTooLong);
+                    return false;
+                }
             }
         }
-        if (insertions == 0) return false;
+        if (insertions == 0)
+        {
+            problem = Problem(XmlLayoutRefusal.NothingToIndent);
+            return false;
+        }
 
         var sb = new StringBuilder((int)length);
         for (var i = 0; i < tokens.Count; i++)
@@ -129,7 +163,11 @@ public static class XmlLayout
         // The round trip holds by construction; check it anyway rather than ever show a view that would not
         // collapse back to the stored text. Inserting whitespace between markup keeps the text well-formed, so the
         // check need not read it with XmlReader again.
-        if (!string.Equals(Collapse(result, validate: false), text, StringComparison.Ordinal)) return false;
+        if (!string.Equals(Collapse(result, validate: false, out _), text, StringComparison.Ordinal))
+        {
+            problem = Problem(XmlLayoutRefusal.NotReversible);
+            return false;
+        }
 
         pretty = result;
         return true;
@@ -157,17 +195,35 @@ public static class XmlLayout
     /// </summary>
     /// <returns>False when the text is not well-formed XML or nests too deeply; <paramref name="collapsed"/> is then
     /// <paramref name="text"/> unchanged.</returns>
-    public static bool TryCollapse(string text, out string collapsed)
+    public static bool TryCollapse(string text, out string collapsed) => TryCollapse(text, out collapsed, out _);
+
+    /// <inheritdoc cref="TryCollapse(string, out string)"/>
+    /// <param name="text">The text edited in the pretty view.</param>
+    /// <param name="collapsed">The collapsed text, or <paramref name="text"/> when it is refused.</param>
+    /// <param name="problem">Why the text cannot be collapsed; null when it can.</param>
+    public static bool TryCollapse(string text, out string collapsed, [NotNullWhen(false)] out XmlLayoutProblem? problem)
     {
         ArgumentNullException.ThrowIfNull(text);
-        var result = Collapse(text, validate: true);
+        var result = Collapse(text, validate: true, out problem);
         collapsed = result ?? text;
         return result != null;
     }
 
-    private static string? Collapse(string text, bool validate)
+    /// <summary>
+    /// Whether <see cref="TryCollapse(string, out string)"/> would accept <paramref name="text"/>, without building
+    /// the collapsed text: the check the editor runs while the pretty view is being edited.
+    /// </summary>
+    /// <param name="text">The text edited in the pretty view.</param>
+    /// <param name="problem">Why the text cannot be collapsed; null when it can.</param>
+    public static bool CanCollapse(string text, [NotNullWhen(false)] out XmlLayoutProblem? problem)
     {
-        if (Parse(text, validate) is not { } doc) return null;
+        ArgumentNullException.ThrowIfNull(text);
+        return Parse(text, validate: true, out problem) != null;
+    }
+
+    private static string? Collapse(string text, bool validate, out XmlLayoutProblem? problem)
+    {
+        if (Parse(text, validate, out problem) is not { } doc) return null;
 
         var sb = new StringBuilder(text.Length);
         for (var i = 0; i < doc.Tokens.Count; i++)
@@ -213,7 +269,8 @@ public static class XmlLayout
         return true;
     }
 
-    private static bool IsWellFormed(string text)
+    /// <summary>The parser's message for the first well-formedness error in <paramref name="text"/>; null if none.</summary>
+    private static string? WellFormedError(string text)
     {
         var settings = new XmlReaderSettings
         {
@@ -231,18 +288,43 @@ public static class XmlLayout
             while (reader.Read())
             {
             }
-            return true;
+            return null;
         }
-        catch (XmlException)
+        catch (XmlException ex)
         {
-            return false;
+            return ex.Message;
         }
     }
 
-    /// <summary>Splits <paramref name="text"/> into tokens and classifies its elements; null if it cannot.</summary>
-    private static Document? Parse(string text, bool validate)
+    private static XmlLayoutProblem Problem(XmlLayoutRefusal reason, string? detail = null) => new(reason, reason switch
     {
-        if (validate && !IsWellFormed(text)) return null;
+        XmlLayoutRefusal.TooLong =>
+            string.Create(CultureInfo.CurrentCulture, $"the text is longer than {MaxInputLength:N0} characters"),
+        XmlLayoutRefusal.NotWellFormed => $"the XML is not well-formed ({detail?.TrimEnd('.')})",
+        XmlLayoutRefusal.TooDeep =>
+            string.Create(CultureInfo.CurrentCulture, $"elements are nested more than {MaxDepth:N0} deep"),
+        XmlLayoutRefusal.AlreadyLaidOut => "it already has whitespace between elements",
+        XmlLayoutRefusal.LineBreakAtTextEdge => "a text value starts or ends with a line break",
+        XmlLayoutRefusal.NothingToIndent => "it has nothing to indent",
+        XmlLayoutRefusal.PrettyTooLong =>
+            string.Create(CultureInfo.CurrentCulture, $"the indented text would be longer than {MaxPrettyLength:N0} characters"),
+        XmlLayoutRefusal.NotReversible => "the indented text would not collapse back to the stored text",
+        _ => "it uses markup the formatter does not handle",
+    });
+
+    /// <summary>Splits <paramref name="text"/> into tokens and classifies its elements; null if it cannot.</summary>
+    /// <param name="text">The text to split.</param>
+    /// <param name="validate">Whether to check well-formedness first (not needed for text this class produced).</param>
+    /// <param name="problem">Why the text is refused; null when a document is returned.</param>
+    private static Document? Parse(string text, bool validate, out XmlLayoutProblem? problem)
+    {
+        if (validate && WellFormedError(text) is { } error)
+        {
+            problem = Problem(XmlLayoutRefusal.NotWellFormed, error);
+            return null;
+        }
+        // Every other early return is markup the tokenizer does not understand, except the depth limit.
+        problem = Problem(XmlLayoutRefusal.Unsupported);
 
         var tokens = new List<Token>();
         // Per open element: start-tag index, whether xml:space applies, has a markup child, has other content.
@@ -313,7 +395,11 @@ public static class XmlLayout
                     tokens.Add(new Token(kind, i, length, parent, inPreserve));
                     if (kind == Kind.StartTag)
                     {
-                        if (stack.Count >= MaxDepth) return null;
+                        if (stack.Count >= MaxDepth)
+                        {
+                            problem = Problem(XmlLayoutRefusal.TooDeep);
+                            return null;
+                        }
                         var preserve = (stack.Count > 0 && stack[^1].Preserve)
                             || text.AsSpan(i, length).Contains("xml:space", StringComparison.Ordinal);
                         depth[index] = stack.Count;
@@ -358,6 +444,7 @@ public static class XmlLayout
         var depths = new int[tokens.Count];
         foreach (var (index, value) in layoutContainer) containers[index] = value;
         foreach (var (index, value) in depth) depths[index] = value;
+        problem = null;
         return new Document(tokens, containers, depths);
     }
 
@@ -449,3 +536,39 @@ public static class XmlLayout
         return text.AsSpan(from, end - from);
     }
 }
+
+/// <summary>Why <see cref="XmlLayout"/> refused a text.</summary>
+public enum XmlLayoutRefusal
+{
+    /// <summary>The text is longer than <see cref="XmlLayout.MaxInputLength"/>.</summary>
+    TooLong,
+
+    /// <summary>The text is not well-formed XML.</summary>
+    NotWellFormed,
+
+    /// <summary>The text is well-formed, but has markup the tokenizer does not understand.</summary>
+    Unsupported,
+
+    /// <summary>Elements nest deeper than <see cref="XmlLayout.MaxDepth"/>.</summary>
+    TooDeep,
+
+    /// <summary>There is whitespace between markup already, so the text is laid out as stored.</summary>
+    AlreadyLaidOut,
+
+    /// <summary>A text value starts or ends with a line break, which an edit could not be told apart from layout.</summary>
+    LineBreakAtTextEdge,
+
+    /// <summary>The pretty form would equal the text.</summary>
+    NothingToIndent,
+
+    /// <summary>The pretty form would be longer than <see cref="XmlLayout.MaxPrettyLength"/>.</summary>
+    PrettyTooLong,
+
+    /// <summary>The pretty form would not collapse back to the text.</summary>
+    NotReversible,
+}
+
+/// <summary>Why <see cref="XmlLayout"/> refused a text, with a message for the user.</summary>
+/// <param name="Reason">The kind of refusal.</param>
+/// <param name="Message">A clause that completes "not pretty-printed because ...", without a full stop.</param>
+public sealed record XmlLayoutProblem(XmlLayoutRefusal Reason, string Message);

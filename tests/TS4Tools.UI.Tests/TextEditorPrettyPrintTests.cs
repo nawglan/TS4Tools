@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using TS4Tools.UI.Services;
+using TS4Tools.UI.ViewModels;
 using TS4Tools.UI.ViewModels.Editors;
 using TS4Tools.Wrappers;
 using Xunit;
@@ -483,6 +484,183 @@ public sealed class TextEditorPrettyPrintTests
 
         vm.LineCount.Should().Be(lines);
         vm.CharacterCount.Should().Be(text.Length);
+    }
+
+    // ---- Why a text is shown as stored ----
+
+    [Fact]
+    public void TextWithAPrettyForm_HasNoReason()
+    {
+        using var vm = Open(Resource(SingleLine));
+
+        vm.PrettyPrintUnavailableReason.Should().BeNull();
+        vm.PrettyPrintToolTip.Should().StartWith("Show the XML indented").And.NotContain("Not pretty-printed");
+    }
+
+    [Fact]
+    public void TextTheFormatterRefuses_SaysWhy_InTheToggleToolTip()
+    {
+        using var vm = Open(Resource(MultiLine));
+
+        vm.IsPrettyPrinted.Should().BeFalse();
+        vm.CanTogglePrettyPrint.Should().BeFalse();
+        vm.PrettyPrintUnavailableReason.Should().Be("Not pretty-printed: it already has whitespace between elements.");
+        vm.PrettyPrintToolTip.Should().EndWith(vm.PrettyPrintUnavailableReason);
+    }
+
+    [Fact]
+    public void OptionOff_TheReasonIsKnownOnceTheToggleIsTried()
+    {
+        using var vm = Open(Resource(MultiLine), prettyPrint: false);
+        vm.PrettyPrintUnavailableReason.Should().BeNull("the pretty form is computed only when asked for");
+        var notified = new List<string?>();
+        PropertyChangedEventHandler onChanged = (_, e) => notified.Add(e.PropertyName);
+        vm.PropertyChanged += onChanged;
+        try
+        {
+            vm.IsPrettyPrinted = true;
+        }
+        finally
+        {
+            vm.PropertyChanged -= onChanged;
+        }
+
+        vm.IsPrettyPrinted.Should().BeFalse();
+        vm.PrettyPrintUnavailableReason.Should().Be("Not pretty-printed: it already has whitespace between elements.");
+        notified.Should().Contain(nameof(TextEditorViewModel.PrettyPrintToolTip));
+    }
+
+    [Fact]
+    public void TextTooLongToFormat_SaysSo_WithoutBeingAsked()
+    {
+        var text = "<a>" + new string('x', XmlLayout.MaxInputLength) + "</a>";
+        using var vm = Open(Resource(text), prettyPrint: false);
+
+        vm.CanPrettyPrint.Should().BeFalse();
+        vm.PrettyPrintUnavailableReason.Should().StartWith("Not pretty-printed: the text is longer than");
+    }
+
+    [Fact]
+    public void UnappliedEdits_AreTheToolTipsReason_WhileTheTextHasAPrettyForm()
+    {
+        using var vm = Open(Resource(SingleLine));
+
+        vm.Text = vm.Text.Replace("0xE48E6A4E", "0x1", StringComparison.Ordinal);
+
+        vm.CanTogglePrettyPrint.Should().BeFalse();
+        vm.PrettyPrintToolTip.Should().EndWith("Unavailable while edits are not applied.");
+    }
+
+    [Fact]
+    public void TheReasonFollowsTheStoredText()
+    {
+        var resource = Resource(MultiLine);
+        using var vm = Open(resource);
+        vm.PrettyPrintUnavailableReason.Should().NotBeNull();
+
+        resource.Text = SingleLine;
+        vm.RevertChangesCommand.Execute(null);
+
+        vm.PrettyPrintUnavailableReason.Should().BeNull();
+        vm.IsPrettyPrinted.Should().BeFalse("the view the user had is kept");
+        vm.CanTogglePrettyPrint.Should().BeTrue();
+    }
+
+    // ---- Warning before a malformed edit is stored ----
+
+    [Fact]
+    public void MalformedEditInThePrettyView_WarnsBeforeApply_AndWritesNothing()
+    {
+        var resource = Resource(SingleLine);
+        using var vm = Open(resource);
+        vm.MalformedWarning.Should().BeNull();
+
+        vm.Text = vm.Text.Replace("</L>", "</X>", StringComparison.Ordinal);
+
+        vm.MalformedWarning.Should().StartWith("This edit cannot be written back in single-line form: the XML is not well-formed (")
+            .And.EndWith("Apply or Commit will store the text as typed, with this view's line breaks and indentation.");
+        resource.Text.Should().Be(SingleLine, "the warning comes before anything is written");
+    }
+
+    [Fact]
+    public void MalformedWarning_ClearsWhenTheEditIsWellFormedAgain()
+    {
+        using var vm = Open(Resource(SingleLine));
+        var pretty = vm.Text;
+
+        vm.Text = pretty.Replace("</L>", "</X>", StringComparison.Ordinal);
+        vm.MalformedWarning.Should().NotBeNull();
+
+        vm.Text = pretty.Replace("0xE48E6A4E", "0x1", StringComparison.Ordinal);
+        vm.MalformedWarning.Should().BeNull();
+        vm.IsModified.Should().BeTrue();
+    }
+
+    [Fact]
+    public void MalformedWarning_ClearsOnRevert()
+    {
+        using var vm = Open(Resource(SingleLine));
+
+        vm.Text = vm.Text.Replace("</L>", "</X>", StringComparison.Ordinal);
+        vm.RevertChangesCommand.Execute(null);
+
+        vm.MalformedWarning.Should().BeNull();
+    }
+
+    [Fact]
+    public void MalformedEdit_Applied_IsStoredAsTyped_AndTheReasonSaysWhyItIsShownAsStored()
+    {
+        var resource = Resource(SingleLine);
+        using var vm = Open(resource);
+        var malformed = vm.Text.Replace("</L>", "</X>", StringComparison.Ordinal);
+
+        vm.Text = malformed;
+        vm.ApplyChangesCommand.Execute(null);
+
+        resource.Text.Should().Be(malformed);
+        vm.MalformedWarning.Should().BeNull("nothing is pending any more");
+        vm.IsPrettyPrinted.Should().BeFalse();
+        vm.PrettyPrintUnavailableReason.Should().StartWith("Not pretty-printed: the XML is not well-formed (");
+    }
+
+    [Fact]
+    public void MalformedEditInTheAsStoredView_DoesNotWarn()
+    {
+        using var vm = Open(Resource(SingleLine), prettyPrint: false);
+
+        vm.Text = SingleLine.Replace("</L>", "</X>", StringComparison.Ordinal);
+
+        vm.IsModified.Should().BeTrue();
+        vm.MalformedWarning.Should().BeNull("that view is written as typed either way; no layout is added to it");
+    }
+
+    [Fact]
+    public void BomOnlyEditInThePrettyView_DoesNotWarn()
+    {
+        using var vm = Open(Resource(SingleLine));
+
+        vm.HasBom = true;
+
+        vm.IsModified.Should().BeTrue();
+        vm.MalformedWarning.Should().BeNull();
+    }
+
+    // ---- Copy, Save Preview and Open in Text Editor ----
+
+    [Fact]
+    public void PreviewText_IsTheTextAsShown_PrettyWhenChecked_StoredWhenUnchecked()
+    {
+        using var vm = Open(Resource(SingleLine));
+        var pretty = vm.Text;
+        pretty.Should().NotBe(SingleLine);
+
+        MainWindowViewModel.GetPreviewTextFor(vm).Should().Be(pretty);
+
+        vm.IsPrettyPrinted = false;
+        MainWindowViewModel.GetPreviewTextFor(vm).Should().Be(SingleLine);
+
+        vm.IsPrettyPrinted = true;
+        MainWindowViewModel.GetPreviewTextFor(vm).Should().Be(pretty);
     }
 
     [Fact]

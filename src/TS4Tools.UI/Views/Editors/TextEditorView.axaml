@@ -34,7 +34,7 @@
                     <CheckBox Content="Pretty print" IsChecked="{Binding IsPrettyPrinted}"
                               IsVisible="{Binding IsXml}" IsEnabled="{Binding CanTogglePrettyPrint}"
                               VerticalAlignment="Center"
-                              ToolTip.Tip="Show the XML indented, one element per line. Viewing it never changes the stored bytes; an edit made in this view is written back in single-line form (as typed if it leaves the XML malformed). Unavailable while edits are not applied, and for XML that is not well-formed, is very large, already has whitespace (even one space) between elements, has text that starts or ends with a line break, or has nothing to indent." />
+                              ToolTip.Tip="{Binding PrettyPrintToolTip}" ToolTip.ShowOnDisabled="True" />
                     <CheckBox Content="UTF-8 BOM" IsChecked="{Binding HasBom}" VerticalAlignment="Center" />
                     <Button Content="Apply" Command="{Binding ApplyChangesCommand}"
                             IsEnabled="{Binding IsModified}" />
@@ -42,6 +42,12 @@
                             IsEnabled="{Binding IsModified}" />
                 </StackPanel>
             </ctrl:HeaderBar>
+        </Border>
+
+        <!-- Shown while an edit in the pretty view is not well-formed XML, before Apply or Commit stores it as typed -->
+        <Border DockPanel.Dock="Top" Padding="8,4" IsVisible="{Binding MalformedWarning, Converter={x:Static ObjectConverters.IsNotNull}}"
+                Background="{DynamicResource SystemControlBackgroundChromeMediumBrush}">
+            <TextBlock x:Name="MalformedWarningText" Text="{Binding MalformedWarning}" TextWrapping="Wrap" Foreground="Orange" />
         </Border>
 
         <!-- Text Editor -->

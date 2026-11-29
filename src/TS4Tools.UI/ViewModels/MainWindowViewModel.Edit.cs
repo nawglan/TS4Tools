@@ -107,6 +107,7 @@ public partial class MainWindowViewModel
 
                 return sb.ToString();
             case TextEditorViewModel text:
+                // The text as the editor shows it: indented with "Pretty print" checked, as stored with it unchecked.
                 return text.Text;
             case SimDataViewerViewModel simData:
                 // SimData viewer has HeaderInfo and HexPreview - combine them
