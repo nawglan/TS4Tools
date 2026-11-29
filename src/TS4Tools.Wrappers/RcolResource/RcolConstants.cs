@@ -175,8 +175,58 @@ public static class RcolConstants
     /// </summary>
     public const uint Vbsi = 0xFFFFFFFF;
 
+    // ------------------------------------------------------------------------------------------------
+    // Game types with no legacy RCOLResources.txt row.
+    // Legacy has no wrapper for these ids, so s4pe shows them as raw data. Tags are from
+    // legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt where it lists the id. The RCOL layout
+    // was checked against the full game install with `ts4tools scan --roundtrip` (2026-11-28). Every non-empty
+    // resource of each type is a version 3 GenericRCOL with exactly one chunk. The chunk TGI type is the
+    // resource's own type, the stored index is (0x2C + 16 * externals, rest of the data), and all resources
+    // re-serialise byte-identically.
+    // ------------------------------------------------------------------------------------------------
+
     /// <summary>
-    /// All standalone RCOL resource type IDs (Y=yes in RCOLResources.txt).
+    /// Footprint (Extensions.txt line 118: "0x4F726BBE FTPT .ftpt"). In the game, all 516 non-empty resources
+    /// hold one FTPT chunk, version 0x0C, area layout, parsed by <see cref="MeshChunks.FtptBlock"/>
+    /// (legacy s4piRCOLChunks/FTPT.cs).
+    /// </summary>
+    public const uint FtptAlt1 = 0x4F726BBE;
+
+    /// <summary>
+    /// Footprint (Extensions.txt line 199: "0xB734E44F FTPT .ftpt"). In the game, all 132 resources hold one FTPT
+    /// chunk, version 0x0C, area layout, parsed by <see cref="MeshChunks.FtptBlock"/> (legacy s4piRCOLChunks/FTPT.cs).
+    /// </summary>
+    public const uint FtptAlt2 = 0xB734E44F;
+
+    /// <summary>
+    /// World map (Extensions.txt line 65: "0x1CC04273 WMAP .worldmap"). In the game, all 39 resources hold one chunk
+    /// tagged WMAP, version 2. Legacy has no WMAP block, so the chunk is an <see cref="UnknownRcolBlock"/> (raw bytes).
+    /// </summary>
+    public const uint Wmap = 0x1CC04273;
+
+    /// <summary>
+    /// RNDP (Extensions.txt line 170: "0x9917EACD RNDP .bnry"). In the game, all 12 resources hold one chunk tagged
+    /// RNDP, version 2. Legacy has no RNDP block, so the chunk is an <see cref="UnknownRcolBlock"/> (raw bytes).
+    /// </summary>
+    public const uint Rndp = 0x9917EACD;
+
+    /// <summary>
+    /// Untagged binary (Extensions.txt line 17: "0x033B2B66 UNKN .bnry"). In the game, all 14,428 non-empty
+    /// resources (plus 2,106 empty ones) hold one untagged chunk with no external references. The chunk is an
+    /// <see cref="UnknownRcolBlock"/>.
+    /// </summary>
+    public const uint UntaggedBnry = 0x033B2B66;
+
+    /// <summary>
+    /// Untagged RCOL that legacy does not know at all (not in Extensions.txt). In the game, all 3,542 resources hold
+    /// one untagged chunk. 3,165 of them carry one external reference to a 0x067CAA11 (BGEO) key and 377 carry
+    /// none. The chunk is an <see cref="UnknownRcolBlock"/>.
+    /// </summary>
+    public const uint Untagged9D1AB874 = 0x9D1AB874;
+
+    /// <summary>
+    /// All standalone RCOL resource type IDs (Y=yes in RCOLResources.txt, then the game types with no legacy
+    /// row).
     /// </summary>
     /// <remarks>
     /// 0x02D5DF13 (Jazz) is commented out in RCOLResources.txt (legacy treats it as the text based
@@ -197,6 +247,14 @@ public static class RcolConstants
         Vpxy,    // 0x736884F1
         Rslt,    // 0xD3044521
         Ftpt,    // 0xD382BF57
+
+        // Game types with no legacy RCOLResources.txt row (verified on the game install, see above)
+        FtptAlt1,         // 0x4F726BBE
+        FtptAlt2,         // 0xB734E44F
+        Wmap,             // 0x1CC04273
+        Rndp,             // 0x9917EACD
+        UntaggedBnry,     // 0x033B2B66
+        Untagged9D1AB874, // 0x9D1AB874
     ];
 
     /// <summary>
@@ -223,6 +281,12 @@ public static class RcolConstants
         Vpxy => "VPXY",
         Rslt => "RSLT",
         Ftpt => "FTPT",
+        FtptAlt1 => "FTPT",
+        FtptAlt2 => "FTPT",
+        Wmap => "WMAP",
+        Rndp => "RNDP",
+        UntaggedBnry => "UNKN (.bnry)",
+        Untagged9D1AB874 => "UNKN",
         Vbsi => "VBSI",
         // Jazz State Machine types
         JazzStateMachine => "S_SM (Jazz State Machine)",
