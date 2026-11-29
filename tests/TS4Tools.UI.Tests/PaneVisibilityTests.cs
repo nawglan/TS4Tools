@@ -1,5 +1,8 @@
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using AwesomeAssertions;
+using TS4Tools.Package;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.Tests.Mocks;
 using TS4Tools.UI.ViewModels;
@@ -218,4 +221,89 @@ public sealed class PaneVisibilityTests
             shell.BottomRowHeight.Should().Be(BottomHeight);
         });
     }
+
+    [Fact]
+    public Task ClickingAMenuItem_TogglesThePane_AndKeepsTheCheckMarkInStep() => WithShellAsync(SavedLayout(), shell =>
+    {
+        var item = shell.Find<MenuItem>("ShowResourceListMenuItem");
+
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        shell.Layout();
+
+        shell.ViewModel.ShowResourceList.Should().BeFalse();
+        item.IsChecked.Should().BeFalse();
+        shell.BrowserPane.IsVisible.Should().BeFalse();
+
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        shell.Layout();
+
+        shell.ViewModel.ShowResourceList.Should().BeTrue();
+        item.IsChecked.Should().BeTrue();
+        shell.BrowserPane.IsVisible.Should().BeTrue();
+    });
+
+    [Fact]
+    public Task ClickingTheSecondTopPanesMenuItem_ChecksTheFirstAgain() => WithShellAsync(SavedLayout(), shell =>
+    {
+        var list = shell.Find<MenuItem>("ShowResourceListMenuItem");
+        var preview = shell.Find<MenuItem>("ShowPreviewPanelMenuItem");
+
+        list.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        preview.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+
+        (shell.ViewModel.ShowResourceList, shell.ViewModel.ShowPreviewPanel).Should().Be((true, false));
+        (list.IsChecked, preview.IsChecked).Should().Be((true, false));
+    });
+
+    [Theory]
+    [InlineData(Key.F6, "BrowserPane")]
+    [InlineData(Key.F7, "PreviewPane")]
+    [InlineData(Key.F8, "BottomPane")]
+    public Task PressingTheShortcutKey_HidesThePane_AndShowsItAgain(Key key, string pane) => WithShellAsync(SavedLayout(), shell =>
+    {
+        shell.Window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = key });
+        shell.Find<Control>(pane).IsVisible.Should().BeFalse();
+
+        shell.Window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = key });
+        shell.Find<Control>(pane).IsVisible.Should().BeTrue();
+    });
+
+    [Fact]
+    public Task ShowingAPaneAgain_RestoresTheMinimumSizesOfTheXaml() => WithShellAsync(SavedLayout(), shell =>
+    {
+        var (list, preview, bottom) = (shell.Main.ColumnDefinitions[0], shell.Main.ColumnDefinitions[2], shell.Outer.RowDefinitions[2]);
+        var before = (list.MinWidth, preview.MinWidth, bottom.MinHeight);
+        before.Should().NotBe((0d, 0d, 0d));
+
+        shell.ViewModel.ShowResourceList = false;
+        shell.ViewModel.ShowBottomPanel = false;
+        (list.MinWidth, bottom.MinHeight).Should().Be((0d, 0d), "a hidden pane has no minimum size");
+        shell.ViewModel.ShowResourceList = true;
+        shell.ViewModel.ShowPreviewPanel = false;
+        preview.MinWidth.Should().Be(0);
+        shell.ViewModel.ShowPreviewPanel = true;
+        shell.ViewModel.ShowBottomPanel = true;
+
+        (list.MinWidth, preview.MinWidth, bottom.MinHeight).Should().Be(before);
+    });
+
+    [Fact]
+    public Task StatusBar_SaysTheFilterIsOn_OnlyWhileTheBottomStripIsHidden() => WithShellAsync(SavedLayout(), shell =>
+    {
+        var hint = shell.Find<TextBlock>("HiddenFilterHint");
+        shell.ViewModel.AttachPackageAsync(DbpfPackage.CreateNew(), "").IsCompletedSuccessfully.Should().BeTrue();
+        shell.ViewModel.Filter.IsEnabled = true;
+        hint.IsVisible.Should().BeFalse("the filter strip itself shows that the filter is on");
+
+        shell.ViewModel.ShowBottomPanel = false;
+        hint.IsVisible.Should().BeTrue();
+        hint.Text.Should().Be("Filter on: 0 shown");
+
+        shell.ViewModel.Filter.IsEnabled = false;
+        hint.IsVisible.Should().BeFalse();
+
+        shell.ViewModel.Filter.IsEnabled = true;
+        shell.ViewModel.ShowBottomPanel = true;
+        hint.IsVisible.Should().BeFalse();
+    });
 }

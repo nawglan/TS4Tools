@@ -36,6 +36,10 @@ public partial class MainWindow
         RestoreWindowPlacement();
         SetupBrowserColumns();
 
+        // The minimum sizes come from the XAML; a hidden pane has its minimum lifted and gets it back
+        _topPaneMinWidth = (BrowserColumnDefinition.MinWidth, PreviewColumnDefinition.MinWidth);
+        _bottomPaneMinHeight = PackageInfoRowDefinition.MinHeight;
+
         _shellChangedHandler = OnShellPropertyChanged;
         _viewModel.PropertyChanged += _shellChangedHandler;
         _shellSettingsReloadedHandler = (_, _) => SyncControlPanelFromViewModel();
@@ -49,8 +53,8 @@ public partial class MainWindow
         ApplyPaneVisibility();
     }
 
-    private const double TopPaneMinWidth = 200;
-    private const double BottomPaneMinHeight = 60;
+    private (double Browser, double Preview) _topPaneMinWidth;
+    private double _bottomPaneMinHeight;
 
     // The pane state the grids currently show, and the sizes the panes had when last shown.
     private bool _listShown = true;
@@ -92,21 +96,22 @@ public partial class MainWindow
         }
 
         _listShown = _viewModel.ShowResourceList;
-        _previewShown = _viewModel.ShowPreviewPanel || !_listShown;
+        // The view model never hides both top panes
+        _previewShown = _viewModel.ShowPreviewPanel;
         _bottomShown = _viewModel.ShowBottomPanel;
 
         // The only shown top pane is star sized so it fills the row (a pixel width would leave a gap)
         var fill = new GridLength(1, GridUnitType.Star);
         var both = _listShown && _previewShown;
-        BrowserColumnDefinition.MinWidth = _listShown ? TopPaneMinWidth : 0;
+        BrowserColumnDefinition.MinWidth = _listShown ? _topPaneMinWidth.Browser : 0;
         BrowserColumnDefinition.Width = both ? _browserWidth : _listShown ? fill : new GridLength(0);
-        PreviewColumnDefinition.MinWidth = _previewShown ? TopPaneMinWidth : 0;
+        PreviewColumnDefinition.MinWidth = _previewShown ? _topPaneMinWidth.Preview : 0;
         PreviewColumnDefinition.Width = both ? _previewWidth : _previewShown ? fill : new GridLength(0);
         BrowserPane.IsVisible = _listShown;
         PreviewPane.IsVisible = _previewShown;
         BrowserSplitter.IsVisible = both;
 
-        PackageInfoRowDefinition.MinHeight = _bottomShown ? BottomPaneMinHeight : 0;
+        PackageInfoRowDefinition.MinHeight = _bottomShown ? _bottomPaneMinHeight : 0;
         PackageInfoRowDefinition.Height = _bottomShown ? _bottomHeight : new GridLength(0);
         BottomPane.IsVisible = _bottomShown;
         BottomSplitter.IsVisible = _bottomShown;

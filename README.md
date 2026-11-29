@@ -46,7 +46,8 @@ The original s4pe (Sims 4 Package Editor), based on the s4pi (Sims 4 Package Int
 - Show or hide the panes (a TS4Tools addition): View > Resource List (F6), Preview Panel (F7) and Package Info and Filter
   (F8) hide a pane with its splitter and give its space to the others. A pane gets its previous size back when shown again,
   and the choice is kept between runs. The resource list and the preview panel cannot both be hidden: hiding the second one
-  shows the first again
+  shows the first again. While the filter strip is hidden and the filter is on, the status bar says so and gives the
+  number of resources shown
 - `TS4Tools.Compatibility`: the s4pi public API (`s4pi.Interfaces`, `s4pi.Package`, `s4pi.WrapperDealer`, …) for recompiled plugins.
   Legacy-style wrapper plugins (`AResourceHandler` + `AResource`) placed in the `Wrappers` folder are used by the app's Value
   view, property grid and commit for resource types no built-in wrapper handles. **Binary compatibility with the original

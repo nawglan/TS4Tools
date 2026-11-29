@@ -337,6 +337,16 @@ public sealed class ShellSettingsTests
     }
 
     [Fact]
+    public void SaveSettings_OnTheSettingsServicesOwnSettings_IsNotTheNoOp()
+    {
+        // The app's view model: without this, "never save" would pass every other test. The save is
+        // only looked at, not run, so the user's file is not written.
+        var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(), _ => null);
+
+        vm.SaveSettingsAsync.Should().NotBeSameAs(MainWindowViewModel.NoSettingsSave);
+    }
+
+    [Fact]
     public async Task SaveSettings_AReplacedSave_IsUsedWhenTheWindowCloses()
     {
         var saves = 0;

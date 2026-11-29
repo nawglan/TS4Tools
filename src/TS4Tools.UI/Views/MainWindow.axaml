@@ -193,11 +193,25 @@
 
         <!-- Status Bar -->
         <Border DockPanel.Dock="Bottom" Background="{DynamicResource SystemControlBackgroundChromeMediumBrush}" Padding="8,4">
-            <Grid ColumnDefinitions="*,Auto,Auto">
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto">
                 <TextBlock Grid.Column="0" Text="{Binding StatusMessage}" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="1" Text="{Binding ResourceCount, StringFormat='Resources: {0}'}"
+                <!-- With the bottom strip hidden (View menu) nothing else says that the list is filtered.
+                     No legacy counterpart: the s4pe filter strip cannot be hidden. -->
+                <TextBlock x:Name="HiddenFilterHint" Grid.Column="1"
+                           Text="{Binding VisibleCount, StringFormat='Filter on: {0} shown'}"
+                           ToolTip.Tip="The resource filter is on. Show it with View > Package Info and Filter (F8)."
+                           Margin="16,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold">
+                    <TextBlock.IsVisible>
+                        <MultiBinding Converter="{x:Static BoolConverters.And}">
+                            <Binding Path="HasOpenPackage" />
+                            <Binding Path="!ShowBottomPanel" />
+                            <Binding Path="Filter.IsEnabled" />
+                        </MultiBinding>
+                    </TextBlock.IsVisible>
+                </TextBlock>
+                <TextBlock Grid.Column="2" Text="{Binding ResourceCount, StringFormat='Resources: {0}'}"
                            Margin="16,0" VerticalAlignment="Center" IsVisible="{Binding HasOpenPackage}" />
-                <TextBlock Grid.Column="2" Text="{Binding PackagePath}"
+                <TextBlock Grid.Column="3" Text="{Binding PackagePath}"
                            VerticalAlignment="Center" Opacity="0.7" IsVisible="{Binding HasOpenPackage}" />
             </Grid>
         </Border>

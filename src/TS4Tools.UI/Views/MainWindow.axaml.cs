@@ -19,7 +19,10 @@ public partial class MainWindow : Window, IAsyncDisposable
     {
     }
 
-    /// <summary>Creates the window for a given view model (tests pass one with its own settings).</summary>
+    /// <summary>
+    /// Creates the window for a given view model (tests pass one with its own settings). The window owns
+    /// the view model and disposes it when it is disposed or closed.
+    /// </summary>
     internal MainWindow(MainWindowViewModel viewModel)
     {
         InitializeComponent();
