@@ -35,7 +35,7 @@ original (*stable* = of those, how many re-parse to identical output); *fail* = 
 - `mods:mod-5 (15 MB)`
 - `mods:mod-6 (14 MB)`
 
-Resources without a registered wrapper (not checked): 15166.
+Resources without a registered wrapper (not checked): 15110.
 
 ## Results per type
 
@@ -74,6 +74,9 @@ Resources without a registered wrapper (not checked): 15166.
 | `0x1D6DF1CF` | Ccol | Catalog | 6 | 171 | 171 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x220557DA` | Stbl | Data | 2 | 111 | 111 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x2553F435` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x25796DCA` | Font | Animation/Misc | 1 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x26978421` | Cursor | Animation/Misc | 1 | 42 | 42 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x276CA4B9` | Font | Animation/Misc | 1 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x28B64675` | Text | Data | 1 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x2BC04EDF` | Lrle | Image | 5 | 1796 | 1796 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x2C70ADF8` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -83,6 +86,7 @@ Resources without a registered wrapper (not checked): 15166.
 | `0x319E4F1D` | Cobj | Catalog | 8 | 18486 | 18486 | 0 | 0 | 0 | 86 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x339BC5BD` | Text | Data | 1 | 562 | 562 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x3453CF95` | Rle | Image | 6 | 2422 | 2422 | 0 | 0 | 0 | 1187 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x376840D7` | Video | Animation/Misc | 1 | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x3C1AF1F2` | Thumbnail | Image | 2 | 1030 | 1030 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x3C2A8647` | Thumbnail | Image | 2 | 16983 | 16983 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x3EAAA87C` | Ldnb | Animation/Misc | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -177,7 +181,7 @@ wrapper cites the legacy code in each check):
 
 ## Totals
 
-- Types checked: 120
-- Resources sampled: 207580
+- Types checked: 124
+- Resources sampled: 207636
 - Refused (unsupported newer versions): 24
 - Failures: 0
