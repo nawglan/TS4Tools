@@ -253,6 +253,130 @@ public sealed class ShellSettingsTests
         vm.PackageInfo.Rows.Should().OnlyContain(r => r.Value.Length == 0);
     }
 
+    // Pane visibility (issue #128). No legacy counterpart: the s4pe panes are fixed SplitContainers.
+
+    [Fact]
+    public void PaneVisibility_IsReadFromSettingsAndStoredWhenToggled()
+    {
+        var settings = new AppSettings { ShowPreviewPanel = false, ShowBottomPanel = false };
+        var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(), _ => null) { ShellSettings = settings };
+
+        vm.ShowResourceList.Should().BeTrue();
+        vm.ShowPreviewPanel.Should().BeFalse();
+        vm.ShowBottomPanel.Should().BeFalse();
+
+        vm.TogglePreviewPanelCommand.Execute(null);
+        vm.ToggleBottomPanelCommand.Execute(null);
+        vm.ToggleResourceListCommand.Execute(null);
+
+        (settings.ShowResourceList, settings.ShowPreviewPanel, settings.ShowBottomPanel).Should().Be((false, true, true));
+    }
+
+    [Fact]
+    public void PaneVisibility_AllPanesAreShownByDefault_WithoutAnOpenPackage()
+    {
+        var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(), _ => null) { ShellSettings = new AppSettings() };
+
+        (vm.ShowResourceList, vm.ShowPreviewPanel, vm.ShowBottomPanel).Should().Be((true, true, true));
+        vm.ToggleResourceListCommand.CanExecute(null).Should().BeTrue();
+        vm.TogglePreviewPanelCommand.CanExecute(null).Should().BeTrue();
+        vm.ToggleBottomPanelCommand.CanExecute(null).Should().BeTrue();
+    }
+
+    [Fact]
+    public void PaneVisibility_HidingBothTopPanes_ShowsTheOtherOne()
+    {
+        var settings = new AppSettings();
+        var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(), _ => null) { ShellSettings = settings };
+
+        vm.ShowResourceList = false;
+        vm.ShowPreviewPanel = false;
+
+        (vm.ShowResourceList, vm.ShowPreviewPanel).Should().Be((true, false));
+        (settings.ShowResourceList, settings.ShowPreviewPanel).Should().Be((true, false));
+
+        vm.ShowResourceList = false;
+
+        (vm.ShowResourceList, vm.ShowPreviewPanel).Should().Be((false, true));
+        (settings.ShowResourceList, settings.ShowPreviewPanel).Should().Be((false, true));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void PaneVisibility_ReloadingSettings_ReplacesTheCurrentState(bool showList, bool showPreview)
+    {
+        var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(), _ => null)
+        {
+            ShellSettings = new AppSettings { ShowResourceList = !showList, ShowPreviewPanel = !showPreview }
+        };
+        var settings = new AppSettings { ShowResourceList = showList, ShowPreviewPanel = showPreview };
+
+        vm.ShellSettings = settings;
+
+        (vm.ShowResourceList, vm.ShowPreviewPanel).Should().Be((showList, showPreview));
+        (settings.ShowResourceList, settings.ShowPreviewPanel).Should().Be((showList, showPreview));
+    }
+
+    [Fact]
+    public void PaneVisibility_BothTopPanesHiddenInTheSettings_ShowsTheResourceList()
+    {
+        var settings = new AppSettings { ShowResourceList = false, ShowPreviewPanel = false };
+        var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(), _ => null) { ShellSettings = settings };
+
+        (vm.ShowResourceList, vm.ShowPreviewPanel).Should().Be((true, false));
+        settings.ShowResourceList.Should().BeTrue();
+    }
+
+    [Fact]
+    public void SaveSettings_WithItsOwnShellSettings_DoesNotWriteTheUsersFile()
+    {
+        var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(), _ => null) { ShellSettings = new AppSettings() };
+
+        vm.SaveSettingsAsync.Should().BeSameAs(MainWindowViewModel.NoSettingsSave);
+    }
+
+    [Fact]
+    public void SaveSettings_OnTheSettingsServicesOwnSettings_IsNotTheNoOp()
+    {
+        // The app's view model: without this, "never save" would pass every other test. The save is
+        // only looked at, not run, so the user's file is not written.
+        var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(), _ => null);
+
+        vm.SaveSettingsAsync.Should().NotBeSameAs(MainWindowViewModel.NoSettingsSave);
+    }
+
+    [Fact]
+    public async Task SaveSettings_AReplacedSave_IsUsedWhenTheWindowCloses()
+    {
+        var saves = 0;
+        var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(), _ => null)
+        {
+            ShellSettings = new AppSettings(),
+            SaveSettingsAsync = () =>
+            {
+                saves++;
+                return Task.CompletedTask;
+            }
+        };
+
+        (await vm.PrepareWindowCloseAsync()).Should().BeTrue();
+
+        saves.Should().Be(1);
+    }
+
+    [Fact]
+    public void PaneVisibility_SurvivesJsonRoundTrip_AndOldFilesShowEverything()
+    {
+        var settings = new AppSettings { ShowResourceList = false, ShowBottomPanel = false };
+
+        var loaded = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(System.Text.Json.JsonSerializer.Serialize(settings))!;
+        var old = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{\"MaxRecentFiles\":7}")!;
+
+        (loaded.ShowResourceList, loaded.ShowPreviewPanel, loaded.ShowBottomPanel).Should().Be((false, true, false));
+        (old.ShowResourceList, old.ShowPreviewPanel, old.ShowBottomPanel).Should().Be((true, true, true));
+    }
+
     [Fact]
     public void AutoCheckForUpdates_IsAPersistedSetting()
     {

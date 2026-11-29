@@ -15,10 +15,18 @@ public partial class MainWindow : Window, IAsyncDisposable
     private bool _closePromptActive;
     private PropertyChangedEventHandler? _viewModelPropertyChangedHandler;
 
-    public MainWindow()
+    public MainWindow() : this(new MainWindowViewModel())
+    {
+    }
+
+    /// <summary>
+    /// Creates the window for a given view model (tests pass one with its own settings). The window owns
+    /// the view model and disposes it when it is disposed or closed.
+    /// </summary>
+    internal MainWindow(MainWindowViewModel viewModel)
     {
         InitializeComponent();
-        _viewModel = new MainWindowViewModel();
+        _viewModel = viewModel;
         DataContext = _viewModel;
 
         // Wire up control panel events

@@ -138,6 +138,15 @@
             </MenuItem>
             <MenuItem Header="_View">
                 <MenuItem Header="_Refresh" Command="{Binding RefreshCommand}" InputGesture="F5" IsEnabled="{Binding HasOpenPackage}" />
+                <Separator />
+                <!-- Show or hide the three panes. No legacy counterpart: the s4pe panes are fixed
+                     SplitContainers (legacy_references/Sims4Tools/s4pe/MainForm.Designer.cs lines 89-125) -->
+                <MenuItem x:Name="ShowResourceListMenuItem" Header="Resource _List" Command="{Binding ToggleResourceListCommand}"
+                          ToggleType="CheckBox" InputGesture="F6" IsChecked="{Binding ShowResourceList, Mode=OneWay}" />
+                <MenuItem x:Name="ShowPreviewPanelMenuItem" Header="_Preview Panel" Command="{Binding TogglePreviewPanelCommand}"
+                          ToggleType="CheckBox" InputGesture="F7" IsChecked="{Binding ShowPreviewPanel, Mode=OneWay}" />
+                <MenuItem x:Name="ShowBottomPanelMenuItem" Header="Package _Info and Filter" Command="{Binding ToggleBottomPanelCommand}"
+                          ToggleType="CheckBox" InputGesture="F8" IsChecked="{Binding ShowBottomPanel, Mode=OneWay}" />
             </MenuItem>
             <!-- Bookmarks Menu -->
             <!-- Source: legacy_references/Sims4Tools/s4pe/Settings/OrganiseBookmarksDialog.cs -->
@@ -184,11 +193,25 @@
 
         <!-- Status Bar -->
         <Border DockPanel.Dock="Bottom" Background="{DynamicResource SystemControlBackgroundChromeMediumBrush}" Padding="8,4">
-            <Grid ColumnDefinitions="*,Auto,Auto">
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto">
                 <TextBlock Grid.Column="0" Text="{Binding StatusMessage}" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="1" Text="{Binding ResourceCount, StringFormat='Resources: {0}'}"
+                <!-- With the bottom strip hidden (View menu) nothing else says that the list is filtered.
+                     No legacy counterpart: the s4pe filter strip cannot be hidden. -->
+                <TextBlock x:Name="HiddenFilterHint" Grid.Column="1"
+                           Text="{Binding VisibleCount, StringFormat='Filter on: {0} shown'}"
+                           ToolTip.Tip="The resource filter is on. Show it with View > Package Info and Filter (F8)."
+                           Margin="16,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold">
+                    <TextBlock.IsVisible>
+                        <MultiBinding Converter="{x:Static BoolConverters.And}">
+                            <Binding Path="HasOpenPackage" />
+                            <Binding Path="!ShowBottomPanel" />
+                            <Binding Path="Filter.IsEnabled" />
+                        </MultiBinding>
+                    </TextBlock.IsVisible>
+                </TextBlock>
+                <TextBlock Grid.Column="2" Text="{Binding ResourceCount, StringFormat='Resources: {0}'}"
                            Margin="16,0" VerticalAlignment="Center" IsVisible="{Binding HasOpenPackage}" />
-                <TextBlock Grid.Column="2" Text="{Binding PackagePath}"
+                <TextBlock Grid.Column="3" Text="{Binding PackagePath}"
                            VerticalAlignment="Center" Opacity="0.7" IsVisible="{Binding HasOpenPackage}" />
             </Grid>
         </Border>
@@ -212,7 +235,7 @@
                 </Grid.ColumnDefinitions>
 
                 <!-- Browser: Source: legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs -->
-                <Border Grid.Column="0" BorderBrush="{DynamicResource SystemControlForegroundBaseMediumLowBrush}" BorderThickness="0,0,1,0">
+                <Border x:Name="BrowserPane" Grid.Column="0" BorderBrush="{DynamicResource SystemControlForegroundBaseMediumLowBrush}" BorderThickness="0,0,1,0">
                     <!-- Resource List -->
                     <!-- Columns: Name, Tag, Type, Group, Instance, Chunkoffset, Filesize, Memsize, Compressed.
                          Click a heading to sort. Source: legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs lines 584-621 -->
@@ -275,10 +298,10 @@
                     </DataGrid>
                 </Border>
 
-                <GridSplitter Grid.Column="1" Width="4" Background="Transparent" ResizeDirection="Columns" />
+                <GridSplitter x:Name="BrowserSplitter" Grid.Column="1" Width="4" Background="Transparent" ResizeDirection="Columns" />
 
                 <!-- Resource Detail Panel -->
-                <Border Grid.Column="2" Padding="16">
+                <Border x:Name="PreviewPane" Grid.Column="2" Padding="16">
                     <Grid>
                         <!-- Empty State -->
                         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center"
@@ -341,11 +364,11 @@
                 </Border>
             </Grid>
 
-            <GridSplitter Grid.Row="1" Height="4" HorizontalAlignment="Stretch" Background="Transparent" ResizeDirection="Rows" />
+            <GridSplitter x:Name="BottomSplitter" Grid.Row="1" Height="4" HorizontalAlignment="Stretch" Background="Transparent" ResizeDirection="Rows" />
 
             <!-- Bottom strip: package info and resource filter.
                  Source: PackageInfo/PackageInfoWidget.cs, Filter/ResourceFilterWidget.cs -->
-            <Grid Grid.Row="2" ColumnDefinitions="360,Auto,*"
+            <Grid x:Name="BottomPane" Grid.Row="2" ColumnDefinitions="360,Auto,*"
                   Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
                 <ScrollViewer Grid.Column="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
                     <ctrl:PackageInfoPanel />
