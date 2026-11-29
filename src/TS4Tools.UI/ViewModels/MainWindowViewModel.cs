@@ -692,9 +692,26 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     }
 
     /// <summary>
-    /// Persists the application settings. Replaceable so tests do not write the user's settings file.
+    /// Persists the application settings. Replaceable so tests can observe or fail the save.
     /// </summary>
-    internal Func<Task> SaveSettingsAsync { get; set; } = () => SettingsService.Instance.SaveAsync();
+    /// <remarks>
+    /// Unless replaced, it saves the user's settings file only while the shell works on the settings
+    /// service's own settings. A view model given its own <see cref="ShellSettings"/> saves nothing:
+    /// the service's settings are not the ones it edited, and writing them would replace the user's
+    /// file with whatever the service holds (defaults, in a test process).
+    /// </remarks>
+    internal Func<Task> SaveSettingsAsync
+    {
+        get => _saveSettingsAsync ?? (_shellSettings == null ? SaveUserSettings : NoSettingsSave);
+        set => _saveSettingsAsync = value;
+    }
+
+    /// <summary>The save used when the shell has its own settings: it writes nothing.</summary>
+    internal static readonly Func<Task> NoSettingsSave = () => Task.CompletedTask;
+
+    private static readonly Func<Task> SaveUserSettings = () => SettingsService.Instance.SaveAsync();
+
+    private Func<Task>? _saveSettingsAsync;
 
     /// <summary>
     /// Runs the main window's closing flow: prompts to commit/save the current package, then stores

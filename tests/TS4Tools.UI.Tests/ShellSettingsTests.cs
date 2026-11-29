@@ -329,6 +329,33 @@ public sealed class ShellSettingsTests
     }
 
     [Fact]
+    public void SaveSettings_WithItsOwnShellSettings_DoesNotWriteTheUsersFile()
+    {
+        var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(), _ => null) { ShellSettings = new AppSettings() };
+
+        vm.SaveSettingsAsync.Should().BeSameAs(MainWindowViewModel.NoSettingsSave);
+    }
+
+    [Fact]
+    public async Task SaveSettings_AReplacedSave_IsUsedWhenTheWindowCloses()
+    {
+        var saves = 0;
+        var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(), _ => null)
+        {
+            ShellSettings = new AppSettings(),
+            SaveSettingsAsync = () =>
+            {
+                saves++;
+                return Task.CompletedTask;
+            }
+        };
+
+        (await vm.PrepareWindowCloseAsync()).Should().BeTrue();
+
+        saves.Should().Be(1);
+    }
+
+    [Fact]
     public void PaneVisibility_SurvivesJsonRoundTrip_AndOldFilesShowEverything()
     {
         var settings = new AppSettings { ShowResourceList = false, ShowBottomPanel = false };

@@ -28,10 +28,9 @@ public sealed class PaneVisibilityTests
             Settings = settings;
             ViewModel = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(), _ => null)
             {
+                // Its own settings: closing the window then does not write the user's settings file either
                 ShellSettings = settings,
-                ResourceOpsDialogs = new FakeResourceOpsDialogService(),
-                // Closing the window must not write the user's settings file
-                SaveSettingsAsync = () => Task.CompletedTask
+                ResourceOpsDialogs = new FakeResourceOpsDialogService()
             };
             Window = new MainWindow(ViewModel);
             Window.Show();
