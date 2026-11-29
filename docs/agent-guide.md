@@ -423,17 +423,17 @@ ReadOnlyMemory<byte>? data = hit is null ? null : await hit.GetDataAsync();
 
 The CLI lives in `src/TS4Tools.Cli` (assembly `ts4tools`). See `ts4tools --help` / `ts4tools <command> --help` for the authoritative option list; if they disagree with this section, the help output wins. `AGENTS.md` has a quick-start.
 
-Run it with `dotnet run --project src/TS4Tools.Cli -- <command> ...`, or build it (`dotnet build src/TS4Tools.Cli -c Release`) and call `src/TS4Tools.Cli/bin/Release/net10.0/ts4tools`. Without a checkout, use the self-contained `ts4tools` (`ts4tools.exe` on Windows) that the release archives (`TS4Tools-<rid>.zip`/`.tar.gz`) ship next to the GUI executable; it needs no installed .NET runtime (releases v0.1.3 and earlier contain only the GUI). Commands:
+Run it with `dotnet run --project src/TS4Tools.Cli -- <command> ...`, or build it (`dotnet build src/TS4Tools.Cli -c Release`) and call `src/TS4Tools.Cli/bin/Release/net10.0/ts4tools`. Without a checkout, use the self-contained `ts4tools` (`ts4tools.exe` on Windows) that the release archives (`TS4Tools-<rid>.zip`/`.tar.gz`) ship next to the GUI executable; it needs no installed .NET runtime (releases v0.1.3 and earlier contain only the GUI). Running from source on Linux needs Microsoft's .NET build rather than a distribution package; see "Build and test" in `AGENTS.md`. Commands:
 
 ```
 ts4tools info    <package> [--json]
-ts4tools list    <package> [--type 0xTTTTTTTT] [--json]
+ts4tools list    <package> [--type 0xTTTTTTTT[,..]] [--json]
 ts4tools unpack  <package> <outdir> [--force] [--parallel N]
 ts4tools pack    <dir> <package> [--force] [--no-compress-new]
-ts4tools compare <a.package> <b.package>
+ts4tools compare <a.package> <b.package> [--parallel N]
 ts4tools scan    <path>... [--json <file>] [--markdown <file>] [--roundtrip] [--parallel N] [--types 0xT,0xT] [--all] [--quiet]
 ts4tools extract <package> <key> <file>
-ts4tools replace <package> <key> <file> [--output <package>]
+ts4tools replace <package> <key> <file> [--output <package>] [--force]
 ```
 
 `<key>` accepts every `ResourceKey.Parse` form (for example `0x220557DA-0x00000000-0x00000000DEADBEEF`).
