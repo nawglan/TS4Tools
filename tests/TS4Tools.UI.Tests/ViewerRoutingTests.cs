@@ -48,6 +48,18 @@ public sealed class ViewerRoutingTests
         return DdsImage.FromRgba32(rgba, width, height).SaveToDds(DdsFormat.Dxt5);
     }
 
+    /// <summary>An LRLE (version 0) resource with one mip, laid out as LrleResource documents.</summary>
+    internal static byte[] CreateLrle(ushort width, ushort height, byte[] mip)
+    {
+        var data = new byte[20 + mip.Length];
+        "LRLE"u8.CopyTo(data);
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(8), width);
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(10), height);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(12), 1);   // one mip, at offset 0 (bytes 16-19)
+        mip.CopyTo(data, 20);
+        return data;
+    }
+
     [Fact]
     public void StringTable_RoutesToStblEditor()
     {
@@ -145,6 +157,78 @@ public sealed class ViewerRoutingTests
         var selection = Route<RleResourceFactory>();
         selection.Kind.Should().Be(ResourceViewKind.Image);
         selection.Wrapper.Should().BeOfType<RleResource>();
+    }
+
+    [Fact]
+    public void LrleTexture_RoutesToImageViewer()
+    {
+        // 4x4 version 0, op 2 count 16: one colour stored B G R A = 01 02 03 FF.
+        var registry = CreateRegistry();
+        var key = new ResourceKey(LrleResource.TypeId, 0, 1);
+        var selection = ResourceViewerFactory.Create(key, CreateLrle(4, 4, [0x42, 0x01, 0x02, 0x03, 0xFF]), registry, Defaults);
+
+        selection.Kind.Should().Be(ResourceViewKind.Image);
+        selection.Wrapper.Should().BeOfType<LrleResource>();
+        var viewer = selection.EditorViewModel.Should().BeOfType<ImageViewerViewModel>().Subject;
+        viewer.DecodedPixels!.Chunk(4).Should().HaveCount(16).And.AllSatisfy(p => p.Should().Equal(0x03, 0x02, 0x01, 0xFF));
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0x38 })]             // two pixels short
+    [InlineData(new byte[] { 0x40, 0x00 })]       // a byte left over after the 16 pixels
+    public void LrleTexture_WithUndecodableMip_FallsBackToValueView(byte[] mip)
+    {
+        var registry = CreateRegistry();
+        var key = new ResourceKey(LrleResource.TypeId, 0, 1);
+        var selection = ResourceViewerFactory.Create(key, CreateLrle(4, 4, mip), registry, Defaults);
+
+        selection.Kind.Should().Be(ResourceViewKind.Value);
+        selection.EditorViewModel.Should().BeOfType<ValueViewerViewModel>();
+        selection.Wrapper.Should().BeOfType<LrleResource>("the property grid still gets the wrapper");
+    }
+
+    [Fact]
+    public void LrleTexture_WithoutMips_FallsBackToValueView()
+    {
+        Route<LrleResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+    }
+
+    [Fact]
+    public void LrleTexture_FallsBackToHex_WhenDdsPreviewDisabled()
+    {
+        var registry = CreateRegistry();
+        var key = new ResourceKey(LrleResource.TypeId, 0, 1);
+        var selection = ResourceViewerFactory.Create(key, CreateLrle(4, 4, [0x40]), registry, Defaults with { EnableDdsPreview = false });
+
+        selection.Kind.Should().Be(ResourceViewKind.Hex);
+        selection.Wrapper.Should().BeOfType<LrleResource>();
+    }
+
+    [Fact]
+    public void LrleType_HoldingRle2Data_PreviewsThroughTheRlePath()
+    {
+        // Mods store DXT5/RLE2 textures under the LRLE type id; LrleResourceFactory hands them to RleResource.
+        var registry = CreateRegistry();
+        var key = new ResourceKey(LrleResource.TypeId, 0, 1);
+        var selection = ResourceViewerFactory.Create(key, RleResource.EncodeFromDds(CreateDds(8, 8)), registry, Defaults);
+
+        selection.Kind.Should().Be(ResourceViewKind.Image);
+        selection.Wrapper.Should().BeOfType<RleResource>();
+        var viewer = selection.EditorViewModel.Should().BeOfType<ImageViewerViewModel>().Subject;
+        viewer.FormatName.Should().StartWith("RLE");
+        viewer.DecodedPixels.Should().HaveCount(8 * 8 * 4);
+    }
+
+    [Fact]
+    public void LrleTexture_HasNoImportExportOrEditTools()
+    {
+        // View only: there is no LRLE encoder, so nothing may write pixels back into it.
+        var lrle = new LrleResource(new ResourceKey(LrleResource.TypeId, 0, 1), CreateLrle(4, 4, [0x40]));
+
+        ResourceImageTools.CanEditImage(lrle).Should().BeFalse();
+        ResourceImageTools.CanImport(lrle, ResourceImportKind.Dds).Should().BeFalse();
+        ResourceImageTools.CanImport(lrle, ResourceImportKind.DdsToDst).Should().BeFalse();
+        ResourceImageTools.CanExport(lrle, ResourceExportKind.Dds).Should().BeFalse();
     }
 
     [Fact]

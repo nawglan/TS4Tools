@@ -32,7 +32,7 @@ public enum ResourceViewKind
 
 /// <summary>Display options read from the settings.</summary>
 /// <param name="ForceHex">Hex only / force hex view: wrap with the default wrapper and show hex.</param>
-/// <param name="EnableDdsPreview">Legacy EnableDDSPreview: DDS/DST/RLE textures get the image viewer.</param>
+/// <param name="EnableDdsPreview">Legacy EnableDDSPreview: DDS/DST/RLE (and LRLE) textures get the image viewer.</param>
 /// <param name="EnableFallbackTextPreview">Legacy EnableFallbackTextPreview: unknown types shown as text.</param>
 /// <param name="EnableFallbackHexPreview">Legacy EnableFallbackHexPreview: unknown types shown as hex (checked first).</param>
 public sealed record ResourceViewerOptions(
@@ -60,9 +60,9 @@ public sealed record ResourceViewerSelection(object EditorViewModel, IResource? 
 /// choice follows the wrapper type the registry produced, so a disabled wrapper (or one replaced by a plugin) changes
 /// the view, as in legacy where the default wrapper only offers hex.</para>
 /// <para>Routing: STBL, NameMap, Text, SimData, RCOL (incl. GEOM), DeformerMap and every catalog family use their
-/// dedicated editors; images (PNG/JPEG, DDS/DST when DDS preview is on), RLE/RLES (DDS preview on) and JFIF
-/// thumbnails use the image viewer; any other wrapper shows its Value text; the default wrapper falls back to a DDS
-/// preview for DDS data (legacy DDSControl also lists 0x8FFB80F6), then fallback hex, then fallback text when the
+/// dedicated editors; images (PNG/JPEG, DDS/DST when DDS preview is on), RLE/RLES and LRLE (DDS preview on) and
+/// JFIF thumbnails use the image viewer (an LRLE whose mip 0 does not decode gets its Value text); any other wrapper
+/// shows its Value text; the default wrapper falls back to a DDS preview for DDS data (legacy DDSControl also lists 0x8FFB80F6), then fallback hex, then fallback text when the
 /// data looks textual, and otherwise hex (legacy shows nothing, TS4Tools always offers hex).</para>
 /// </remarks>
 public static class ResourceViewerFactory
@@ -163,6 +163,21 @@ public static class ResourceViewerFactory
                     vm.LoadRleResource(rle);
                     return new(vm, wrapper, ResourceViewKind.Image);
                 }
+                case LrleResource lrle:
+                {
+                    // No legacy control (s4pi has no LRLE wrapper); gated like RLEControl, BuiltInValueControl.cs
+                    // line 253. Mip 0 that cannot be decoded keeps the Value view LRLE had before it had a preview.
+                    if (!options.EnableDdsPreview)
+                        return Fallback(key, data, wrapper, options);
+                    var vm = new ImageViewerViewModel();
+                    vm.LoadLrleResource(lrle);
+                    if (vm.DecodedPixels == null)
+                    {
+                        vm.Dispose();
+                        return ValueView(wrapper);
+                    }
+                    return new(vm, wrapper, ResourceViewKind.Image);
+                }
                 case ThumbnailResource thumbnail:
                 {
                     // Source: BuiltInValueControl.cs lines 428-472 (ThumbnailControl)
@@ -204,12 +219,8 @@ public static class ResourceViewerFactory
                 case DefaultResource:
                     return Fallback(key, data, wrapper, options);
                 default:
-                {
                     // Every other wrapper: its Value text (legacy HasStringValueContentField -> TextControl).
-                    var vm = new ValueViewerViewModel();
-                    vm.LoadWrapper(wrapper);
-                    return new(vm, wrapper, ResourceViewKind.Value);
-                }
+                    return ValueView(wrapper);
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -249,6 +260,13 @@ public static class ResourceViewerFactory
         }
 
         return new(Hex(data), wrapper, ResourceViewKind.Hex);
+    }
+
+    private static ResourceViewerSelection ValueView(IResource wrapper)
+    {
+        var vm = new ValueViewerViewModel();
+        vm.LoadWrapper(wrapper);
+        return new(vm, wrapper, ResourceViewKind.Value);
     }
 
     private static ResourceViewerSelection Error(ResourceKey key, Exception ex, IResource? wrapper)

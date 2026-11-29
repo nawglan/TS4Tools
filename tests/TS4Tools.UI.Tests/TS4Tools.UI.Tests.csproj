@@ -28,6 +28,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Using Include="System.Buffers.Binary" />
     <Using Include="System.ComponentModel" />
     <Using Include="System.Text" />
   </ItemGroup>
