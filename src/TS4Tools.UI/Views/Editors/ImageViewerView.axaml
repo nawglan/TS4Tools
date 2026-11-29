@@ -3,6 +3,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:vm="using:TS4Tools.UI.ViewModels.Editors"
+             xmlns:ctrl="using:TS4Tools.UI.Views.Controls"
              xmlns:main="using:TS4Tools.UI.ViewModels"
              mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
              x:Class="TS4Tools.UI.Views.Editors.ImageViewerView"
@@ -15,8 +16,9 @@
     <DockPanel>
         <!-- Header -->
         <Border DockPanel.Dock="Top" Padding="8" Background="{DynamicResource SystemControlBackgroundChromeMediumBrush}">
-            <!-- Wraps to more rows when the preview panel is narrow, so nothing is drawn over anything else (#125) -->
-            <WrapPanel ItemSpacing="16" LineSpacing="4">
+            <!-- Information left, controls right-aligned on the same row when they fit; otherwise the information wraps
+                 and the controls move to a row below, so nothing is drawn over anything else (#125) -->
+            <ctrl:HeaderBar Spacing="16" LineSpacing="4">
                 <WrapPanel ItemSpacing="16" LineSpacing="4" VerticalAlignment="Center">
                     <TextBlock Text="Image Viewer" FontWeight="SemiBold" VerticalAlignment="Center" />
                     <TextBlock Text="{Binding FormatName, StringFormat='Format: {0}'}"
@@ -44,7 +46,7 @@
                     <CheckBox Content="Invert A" IsChecked="{Binding InvertAlpha}"
                               ToolTip.Tip="Invert Alpha Channel" />
                 </StackPanel>
-            </WrapPanel>
+            </ctrl:HeaderBar>
         </Border>
 
         <!-- Image edits: import from PNG/JPEG, HSV shift, alpha. The commands belong to the main window.
