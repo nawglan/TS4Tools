@@ -117,8 +117,7 @@ public class FontResourceTests
     }
 
     [Theory]
-    [InlineData(0x74727565u)] // 'true'
-    [InlineData(0x74746366u)] // 'ttcf'
+    [InlineData(0x74727566u)] // 'truf'
     [InlineData(0x00020000u)]
     [InlineData(0u)]
     [InlineData(0x4D5A9000u)] // 'MZ' executable
@@ -178,6 +177,119 @@ public class FontResourceTests
         var data = TrueType().AsMemory(0, 51);
 
         new FontResource(TtfKey, data).Tables.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void Parse_AppleTrueTypeVersion_IsAcceptedAndRoundTrips()
+    {
+        // 'true' (from the specification; no game sample has it): same directory layout as 0x00010000.
+        var data = TrueType();
+        "true"u8.CopyTo(data);
+
+        var font = new FontResource(TtfKey, data);
+
+        font.SfntVersion.Should().Be(FontResource.AppleTrueTypeVersion);
+        font.IsCff.Should().BeFalse();
+        font.IsCollection.Should().BeFalse();
+        font.Tables.Should().HaveCount(2);
+        font.Data.ToArray().Should().Equal(data);
+    }
+
+    [Theory]
+    [InlineData(0u)]                // a zero-length table may carry any offset, including 0
+    [InlineData(0x10000u)]
+    [InlineData(0xFFFFFFFFu)]
+    public void Parse_ZeroLengthTable_IgnoresItsOffset(uint offset)
+    {
+        var data = WithTable(offset, 0);
+
+        var font = new FontResource(TtfKey, data);
+
+        font.Tables[0].Should().Be(new FontTable("head", 0x11223344, offset, 0));
+        font.Data.ToArray().Should().Equal(data);
+    }
+
+    /// <summary>A version 1 collection of two fonts at 20 and 32: header 12 + 2 offsets = 20, then 2 x 12 bytes.</summary>
+    private static byte[] Collection() =>
+    [
+        0x74, 0x74, 0x63, 0x66, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02,
+        0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00, 0x20,
+        0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x4F, 0x54, 0x54, 0x4F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x77,
+    ];
+
+    [Fact]
+    public void Parse_Collection_ReadsHeaderAndRoundTrips()
+    {
+        var data = Collection();
+
+        var font = new FontResource(TtfKey, data);
+
+        font.IsCollection.Should().BeTrue();
+        font.SfntVersion.Should().Be(FontResource.CollectionTag);
+        font.CollectionMajorVersion.Should().Be(1);
+        font.CollectionMinorVersion.Should().Be(0);
+        font.FontOffsets.Should().Equal(20u, 32u);
+        font.Tables.Should().BeEmpty();
+        font.IsCff.Should().BeFalse();
+        font.Data.ToArray().Should().Equal(data);
+    }
+
+    [Theory]
+    [InlineData(4)]     // header truncated
+    [InlineData(11)]
+    [InlineData(12)]    // numFonts 2 but no offsets
+    [InlineData(19)]    // second offset truncated
+    [InlineData(31)]    // first member has no room for an sfnt header at 20
+    public void Parse_CollectionTruncated_IsRefused(int length)
+    {
+        var act = () => new FontResource(TtfKey, Collection().AsMemory(0, length));
+
+        act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(3u)]
+    [InlineData(0x40000001u)]
+    [InlineData(0xFFFFFFFFu)]
+    public void Parse_CollectionHostileFontCount_IsRefused(uint count)
+    {
+        var data = Collection();
+        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(8), count);
+
+        var act = () => new FontResource(TtfKey, data);
+
+        act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Theory]
+    [InlineData(0u)]            // inside the collection header
+    [InlineData(19u)]           // inside the offset table
+    [InlineData(0x100u)]        // past the end
+    [InlineData(0xFFFFFFFFu)]
+    [InlineData(38u)]           // fewer than 12 bytes left for the sfnt header
+    public void Parse_CollectionHostileOffset_IsRefused(uint offset)
+    {
+        var data = Collection();
+        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(16), offset);
+
+        var act = () => new FontResource(TtfKey, data);
+
+        act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Theory]
+    [InlineData((ushort)0)]
+    [InlineData((ushort)3)]
+    public void Parse_CollectionUnknownMajorVersion_IsRefused(ushort major)
+    {
+        var data = Collection();
+        BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(4), major);
+
+        var act = () => new FontResource(TtfKey, data);
+
+        act.Should().Throw<ResourceFormatException>();
     }
 
     [Fact]

@@ -93,7 +93,6 @@ public class ScaleformResourceTests
     }
 
     [Theory]
-    [InlineData("CFX")]     // compressed Scaleform: no verified sample
     [InlineData("FWS")]     // plain SWF
     [InlineData("CWS")]
     [InlineData("gfx")]
@@ -156,6 +155,83 @@ public class ScaleformResourceTests
     public void Parse_MinimalFrameHeaderWithNoTags_IsAccepted()
     {
         new ScaleformResource(Key, WithDeclaredLength(21)).FrameCount.Should().Be(1);
+    }
+
+    /// <summary>CFX v15: declared UNCOMPRESSED length 1000, then a zlib stream (78 9C ...) of 8 bytes.</summary>
+    private static byte[] Cfx() =>
+    [
+        0x43, 0x46, 0x58, 0x0F, 0xE8, 0x03, 0x00, 0x00,
+        0x78, 0x9C, 0x63, 0x60, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01,
+    ];
+
+    [Fact]
+    public void Parse_Compressed_ExposesHeaderOnlyAndRoundTrips()
+    {
+        var data = Cfx();
+
+        var gfx = new ScaleformResource(Key, data);
+
+        gfx.IsCompressed.Should().BeTrue();
+        gfx.Version.Should().Be(15);
+        gfx.FileLength.Should().Be(1000u, "for CFX it is the uncompressed length, not the resource length");
+        gfx.Length.Should().Be(18);
+        gfx.FrameXMin.Should().Be(0);
+        gfx.FrameXMax.Should().Be(0);
+        gfx.FrameYMin.Should().Be(0);
+        gfx.FrameYMax.Should().Be(0);
+        gfx.FrameRate.Should().Be(0);
+        gfx.FrameCount.Should().Be(0);
+        gfx.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Parse_Uncompressed_IsNotCompressed()
+    {
+        new ScaleformResource(Key, Gfx()).IsCompressed.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(7)]     // header truncated
+    [InlineData(8)]     // no zlib stream
+    [InlineData(13)]    // stream shorter than a header plus checksum
+    public void Parse_CompressedTruncated_IsRefused(int length)
+    {
+        var act = () => new ScaleformResource(Key, Cfx().AsMemory(0, length));
+
+        act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(7u)]
+    public void Parse_CompressedHostileLength_IsRefused(uint uncompressed)
+    {
+        var data = Cfx();
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(4), uncompressed);
+
+        var act = () => new ScaleformResource(Key, data);
+
+        act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Fact]
+    public void Parse_CompressedWithoutZlibHeader_IsRefused()
+    {
+        var data = Cfx();
+        data[9] = 0x00;     // 0x7800 % 31 != 0
+
+        var act = () => new ScaleformResource(Key, data);
+
+        act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Fact]
+    public void Parse_CompressedWithHugeDeclaredLength_IsAcceptedWithoutDecompressing()
+    {
+        var data = Cfx();
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(4), 0xFFFFFFFF);
+
+        new ScaleformResource(Key, data).FileLength.Should().Be(0xFFFFFFFFu);
     }
 
     [Fact]
