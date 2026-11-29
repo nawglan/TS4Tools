@@ -11,11 +11,12 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// Apply, so becoming modified raises <see cref="ContentChanged"/> and
 /// <see cref="GetData"/> flushes the pending buffer before serializing.</para>
 /// <para>XML pretty print (issue #125) is a TS4Tools addition: s4pe shows the text verbatim
-/// (legacy_references/Sims4Tools/s4pe/BuiltInValueControl.cs lines 474-534, TextControl). It is a view only. The
-/// stored text is shown indented when it is well-formed XML in single-line form (<see cref="XmlLayout"/>); showing
-/// or switching that view is not an edit and writes nothing. When an edit is applied, the text is written in the
-/// form the resource was stored in: collapsed back to a single line if it was stored that way, as typed otherwise
-/// (and as typed when the edited text is no longer well-formed, since it cannot then be collapsed safely).</para>
+/// (legacy_references/Sims4Tools/s4pe/BuiltInValueControl.cs lines 474-534, TextControl). It is a view only: showing
+/// or switching it is not an edit and writes nothing. The pretty text is computed only when that view is shown, and a
+/// document <see cref="XmlLayout.TryPrettyPrint"/> refuses is shown as stored with the toggle disabled. An edit made
+/// in the pretty view is collapsed back to the single-line form on Apply (<see cref="XmlLayout.TryCollapse"/>), or
+/// written as typed if it is no longer well-formed XML; an edit made in the as-stored view is written as typed. After
+/// Apply the editor shows the newly stored text, pretty-printed again in the pretty view.</para>
 /// </remarks>
 public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewModel, IDisposable
 {
@@ -26,10 +27,11 @@ public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewMod
     private TextResource? _resource;
     private readonly PropertyChangedEventHandler _propertyChangedHandler;
 
-    // The resource text as last loaded or applied, its pretty-printed form (null when it has none), and the text
-    // the editor showed for it: an edit is a difference from that text.
+    // The resource text as last loaded or applied; its pretty form once computed (null when not yet computed or
+    // when it has none); and the text the editor showed for it: an edit is a difference from that text.
     private string _storedText = string.Empty;
     private string? _prettyText;
+    private bool _prettyComputed;
     private string _shownText = string.Empty;
     private bool _switchingView;
 
@@ -56,7 +58,10 @@ public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewMod
     [ObservableProperty]
     private bool _isPrettyPrinted;
 
-    /// <summary>Whether the stored text is well-formed XML in single-line form, so it has a pretty-printed view.</summary>
+    /// <summary>
+    /// Whether the stored text may have a pretty-printed view: true until the pretty text has been computed and
+    /// found missing (the document is not single-line XML, is too large, or would not change).
+    /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanTogglePrettyPrint))]
     private bool _canPrettyPrint;
@@ -87,18 +92,33 @@ public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewMod
     {
         ArgumentNullException.ThrowIfNull(resource);
         _resource = resource;
-        ReadStoredText();
+        SetStoredText(resource.Text);
         HasBom = resource.HasBom;
         ShowView(prettyPrintXml);
         IsModified = false;
         UpdateStats();
     }
 
-    private void ReadStoredText()
+    /// <summary>Records the stored text; its pretty form is computed when first needed.</summary>
+    private void SetStoredText(string text)
     {
-        _storedText = _resource?.Text ?? string.Empty;
-        CanPrettyPrint = XmlLayout.TryPrettyPrint(_storedText, out var pretty);
-        _prettyText = CanPrettyPrint ? pretty : null;
+        _storedText = text;
+        _prettyText = null;
+        _prettyComputed = false;
+        // Cheap guess for the toggle; settled by EnsurePrettyText.
+        CanPrettyPrint = text.Length <= XmlLayout.MaxInputLength && text.TrimStart().StartsWith('<');
+    }
+
+    /// <summary>Computes the pretty text of the stored text once; false when it has none.</summary>
+    private bool EnsurePrettyText()
+    {
+        if (!_prettyComputed)
+        {
+            _prettyComputed = true;
+            _prettyText = CanPrettyPrint && XmlLayout.TryPrettyPrint(_storedText, out var pretty) ? pretty : null;
+            CanPrettyPrint = _prettyText != null;
+        }
+        return _prettyText != null;
     }
 
     /// <summary>Shows the stored text, pretty-printed if asked and possible. Not an edit.</summary>
@@ -107,7 +127,7 @@ public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewMod
         _switchingView = true;
         try
         {
-            IsPrettyPrinted = prettyPrinted && _prettyText != null;
+            IsPrettyPrinted = prettyPrinted && EnsurePrettyText();
             _shownText = IsPrettyPrinted ? _prettyText! : _storedText;
             Text = _shownText;
         }
@@ -120,9 +140,9 @@ public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewMod
     partial void OnIsPrettyPrintedChanged(bool value)
     {
         if (_switchingView) return;
-        if (!CanTogglePrettyPrint)
+        // Nothing to switch to, or unapplied edits the switch would replace: keep the current view.
+        if (IsModified || (value && !EnsurePrettyText()))
         {
-            // Nothing to switch to, or unapplied edits the switch would replace: keep the current view.
             _switchingView = true;
             try { IsPrettyPrinted = !value; }
             finally { _switchingView = false; }
@@ -168,8 +188,9 @@ public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewMod
         if (_resource == null || !IsModified) return;
 
         var text = Text;
-        // Stored in single-line form: write it back that way (only layout whitespace between markup is removed).
-        if (_prettyText != null && XmlLayout.TryCollapse(text, out var collapsed))
+        // Edited in the pretty view: write it back in single-line form (only layout whitespace is removed). Text
+        // that is no longer well-formed cannot be collapsed safely and is written as typed.
+        if (IsPrettyPrinted && XmlLayout.TryCollapse(text, out var collapsed))
         {
             text = collapsed;
         }
@@ -177,19 +198,11 @@ public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewMod
         _resource.Text = text;
         _resource.HasBom = HasBom;
 
-        // Keep what the user typed on screen; it is now the text without edits.
-        ReadStoredText();
-        _switchingView = true;
-        try
-        {
-            if (IsPrettyPrinted && _prettyText == null) IsPrettyPrinted = false;
-            _shownText = Text;
-        }
-        finally
-        {
-            _switchingView = false;
-        }
+        // Show what is now stored: pretty-printed again in the pretty view (or as stored if it has no pretty form).
+        SetStoredText(_resource.Text);
+        ShowView(IsPrettyPrinted);
         IsModified = false;
+        UpdateStats();
     }
 
     [RelayCommand]

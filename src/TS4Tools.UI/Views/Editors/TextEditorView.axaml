@@ -32,7 +32,7 @@
                     <CheckBox Content="Pretty print" IsChecked="{Binding IsPrettyPrinted}"
                               IsVisible="{Binding IsXml}" IsEnabled="{Binding CanTogglePrettyPrint}"
                               VerticalAlignment="Center"
-                              ToolTip.Tip="Show the XML indented, one element per line. A view only: the resource keeps its stored form. Unavailable when the stored XML already has line breaks between elements or is not well-formed, and while edits are not applied." />
+                              ToolTip.Tip="Show the XML indented, one element per line. Viewing it never changes the stored bytes; an edit made in this view is written back in single-line form (as typed if it leaves the XML malformed). Unavailable while edits are not applied, and for XML that is not well-formed, is very large, already has whitespace (even one space) between elements, has text that starts or ends with a line break, or has nothing to indent." />
                     <CheckBox Content="UTF-8 BOM" IsChecked="{Binding HasBom}" VerticalAlignment="Center" />
                     <Button Content="Apply" Command="{Binding ApplyChangesCommand}"
                             IsEnabled="{Binding IsModified}" />

@@ -121,19 +121,170 @@ public sealed class TextEditorPrettyPrintTests
             .Replace("<L n=\"objectives\">", "<L n=\"objectives\"><T>  new  </T>", StringComparison.Ordinal));
         resource.Text.Should().NotContain("\n");
         vm.IsModified.Should().BeFalse();
-        vm.Text.Should().Contain("\n", "the editor keeps showing what the user typed");
+        vm.Text.Should().Be(Pretty(resource.Text), "the editor shows the stored result, pretty-printed again");
     }
 
     [Fact]
-    public void EditInRawViewOfSingleLineXml_IsAlsoWrittenInSingleLineForm()
+    public void EditInTheAsStoredView_IsWrittenExactlyAsTyped()
     {
         var resource = Resource(SingleLine);
         using var vm = Open(resource, prettyPrint: false);
 
-        vm.Text = vm.Text.Replace("<L ", "\n<L ", StringComparison.Ordinal);
+        var edited = vm.Text.Replace("<L ", "\n<L ", StringComparison.Ordinal);
+        vm.Text = edited;
         vm.GetData();
 
-        resource.Text.Should().Be(SingleLine, "the stored form was single-line, so the added line break is layout");
+        resource.Text.Should().Be(edited, "a layout the user typed in the as-stored view is theirs to keep");
+    }
+
+    // The three edits the review found stored with the formatter's indentation as content.
+    [Theory]
+    [InlineData("<I><U><T>x</T></U></I>", "<T>x</T>", "hello", "<I><U>hello</U></I>")]
+    [InlineData("<I><L><T>x</T></L></I>", "    <T>x</T>", "    ", "<I><L></L></I>")]
+    [InlineData("<I><L><T>x</T></L></I>", "\n    <T>x</T>", "", "<I><L></L></I>")]
+    [InlineData("<I><T><!--c--><U/></T></I>", "\n    <U/>", "5", "<I><T><!--c-->5</T></I>")]
+    // Spaces typed on one line and line breaks inside a value are content.
+    [InlineData("<I><U><T>x</T></U></I>", "<T>x</T>", "<T>  x  </T>", "<I><U><T>  x  </T></U></I>")]
+    [InlineData("<I><U><T>x</T></U></I>", "<T>x</T>", "<T>a\nb</T>", "<I><U><T>a\nb</T></U></I>")]
+    public void EditInThePrettyView_DropsTheFormattersIndentation(string stored, string find, string replace, string expected)
+    {
+        var resource = Resource(stored);
+        using var vm = Open(resource);
+        vm.IsPrettyPrinted.Should().BeTrue();
+        vm.Text.Should().Contain(find);
+
+        vm.Text = vm.Text.Replace(find, replace, StringComparison.Ordinal);
+        vm.ApplyChangesCommand.Execute(null);
+
+        resource.Text.Should().Be(expected);
+    }
+
+    [Fact]
+    public void StoredTextWithALineBreakAtATextEdge_IsShownAsStored()
+    {
+        const string stored = "<I><T>value\n</T><U/></I>";
+        using var vm = Open(Resource(stored));
+
+        vm.IsPrettyPrinted.Should().BeFalse();
+        vm.CanPrettyPrint.Should().BeFalse();
+        vm.Text.Should().Be(stored);
+    }
+
+    [Fact]
+    public void AfterApply_ToggleOff_ShowsExactlyTheStoredText()
+    {
+        var resource = Resource(SingleLine);
+        using var vm = Open(resource);
+
+        // An edit that also changes the layout: the stored result has none of it.
+        vm.Text = vm.Text.Replace("0xE48E6A4E", "0x1", StringComparison.Ordinal)
+            .Replace("\n  <L ", "\n\n        <L ", StringComparison.Ordinal);
+        vm.ApplyChangesCommand.Execute(null);
+        resource.Text.Should().NotContain("\n");
+        vm.Text.Should().Be(Pretty(resource.Text), "the pretty view is derived from what was stored");
+
+        vm.IsPrettyPrinted = false;
+        vm.Text.Should().Be(resource.Text);
+        vm.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public void ApplyEditApply_WritesBothEdits()
+    {
+        var resource = Resource(SingleLine);
+        using var vm = Open(resource);
+
+        vm.Text = vm.Text.Replace("0xE48E6A4E", "0x1", StringComparison.Ordinal);
+        vm.ApplyChangesCommand.Execute(null);
+        vm.Text = vm.Text.Replace("130817", "42", StringComparison.Ordinal);
+        vm.IsModified.Should().BeTrue();
+        vm.ApplyChangesCommand.Execute(null);
+
+        resource.Text.Should().Be(SingleLine.Replace("0xE48E6A4E", "0x1", StringComparison.Ordinal)
+            .Replace("130817", "42", StringComparison.Ordinal));
+        vm.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public void RevertAfterApply_ReturnsToTheAppliedText()
+    {
+        var resource = Resource(SingleLine);
+        using var vm = Open(resource);
+
+        vm.Text = vm.Text.Replace("0xE48E6A4E", "0x1", StringComparison.Ordinal);
+        vm.ApplyChangesCommand.Execute(null);
+        var applied = vm.Text;
+        vm.Text = "<broken";
+        vm.RevertChangesCommand.Execute(null);
+
+        vm.Text.Should().Be(applied);
+        vm.IsModified.Should().BeFalse();
+        resource.Text.Should().Contain("0x1");
+    }
+
+    [Fact]
+    public void ApplyInTheAsStoredView_ShowsTheStoredText()
+    {
+        var resource = Resource(SingleLine);
+        using var vm = Open(resource, prettyPrint: false);
+
+        vm.Text = SingleLine.Replace("0xE48E6A4E", "0x1", StringComparison.Ordinal);
+        vm.ApplyChangesCommand.Execute(null);
+
+        vm.Text.Should().Be(resource.Text);
+        vm.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public void GetData_WhileModifiedInThePrettyView_ReturnsWhatApplyWouldStore()
+    {
+        var resource = Resource(SingleLine, bom: false);
+        using var vm = Open(resource);
+
+        vm.Text = vm.Text.Replace("0xE48E6A4E", "0x1", StringComparison.Ordinal);
+        vm.HasBom = true;
+        var data = vm.GetData().ToArray();
+
+        byte[] expected = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(SingleLine.Replace("0xE48E6A4E", "0x1", StringComparison.Ordinal))];
+        data.Should().Equal(expected);
+        vm.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public void NothingToFormat_DisablesTheToggle()
+    {
+        using var vm = Open(Resource("<a>x</a>"));
+
+        vm.IsPrettyPrinted.Should().BeFalse();
+        vm.CanPrettyPrint.Should().BeFalse();
+        vm.CanTogglePrettyPrint.Should().BeFalse();
+        vm.Text.Should().Be("<a>x</a>");
+    }
+
+    [Fact]
+    public void OptionOff_ComputesThePrettyTextOnlyWhenToggled()
+    {
+        // Too large to pretty-print; with the option off this is only found out when the user asks for it.
+        var sb = new StringBuilder();
+        for (var d = 0; d < 250; d++) sb.Append("<a>");
+        for (var l = 0; l < 200_000; l++) sb.Append("<b/>");
+        for (var d = 0; d < 250; d++) sb.Append("</a>");
+        var stored = sb.ToString();
+        using var vm = Open(Resource(stored), prettyPrint: false);
+        vm.CanPrettyPrint.Should().BeTrue("not computed yet");
+
+        vm.IsPrettyPrinted = true;
+
+        vm.IsPrettyPrinted.Should().BeFalse();
+        vm.CanPrettyPrint.Should().BeFalse();
+        vm.Text.Should().Be(stored);
+        vm.IsModified.Should().BeFalse();
+    }
+
+    private static string Pretty(string text)
+    {
+        XmlLayout.TryPrettyPrint(text, out var pretty).Should().BeTrue();
+        return pretty;
     }
 
     [Fact]

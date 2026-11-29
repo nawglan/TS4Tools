@@ -42,7 +42,7 @@
                     <CheckBox x:Name="EnableHexPreviewCheckBox" Content="Enable fallback hex preview" />
                     <!-- TS4Tools addition (issue #125): no legacy counterpart -->
                     <CheckBox x:Name="PrettyPrintXmlCheckBox"
-                              Content="Pretty-print single-line XML in the text editor (the stored form is kept)" />
+                              Content="Pretty-print single-line XML in the text editor (viewing never changes the stored bytes)" />
 
                     <Grid ColumnDefinitions="200,*" Margin="0,8,0,0">
                         <TextBlock Text="Hex row size:" VerticalAlignment="Center" />
