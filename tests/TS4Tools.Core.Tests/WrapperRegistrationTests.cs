@@ -50,7 +50,7 @@ public class WrapperRegistrationTests
         ImageResourceFactory.SupportedTypes.Should().Contain([0x0580A2B4u, 0x2F7D0002u, 0xFCEAB65Bu]);
     }
 
-    [SkippableFact]
+    [Fact]
     public void EmbeddedTypeLists_AreVerbatimCopiesOfLegacy()
     {
         static string Embedded(string name)
@@ -62,7 +62,7 @@ public class WrapperRegistrationTests
 
         var root = FindRepoRoot();
         var legacy = Path.Combine(root, "legacy_references", "Sims4Tools", "s4pi Wrappers");
-        Skip.IfNot(Directory.Exists(legacy), "legacy references not available");
+        Assert.SkipUnless(Directory.Exists(legacy), "legacy references not available");
 
         Embedded(TextResourceFactory.TypeListResourceName)
             .Should().Be(File.ReadAllText(Path.Combine(legacy, "TextResource", "TextResources.txt")));

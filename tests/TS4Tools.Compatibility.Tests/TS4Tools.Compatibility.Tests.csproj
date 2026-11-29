@@ -3,18 +3,21 @@
   <PropertyGroup>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <!-- xUnit v3 test projects are executables. xUnit1051 (pass TestContext.Current.CancellationToken to every
+         cancellable call) is off: it only makes cancelling a run more responsive. -->
+    <OutputType>Exe</OutputType>
     <!--
       Allow underscores in test method names; no XML docs for tests.
       CA1305: TypedValue implements IConvertible, so the analyzer flags the legacy TypedValue.ToString() calls under test.
       CA1861: inline expected-value arrays in assertions.
     -->
-    <NoWarn>$(NoWarn);CA1707;CS1591;CA1305;CA1861</NoWarn>
+    <NoWarn>$(NoWarn);CA1707;CS1591;xUnit1051;CA1305;CA1861</NoWarn>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
-    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.v3.mtp-off" />
     <PackageReference Include="xunit.runner.visualstudio">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>

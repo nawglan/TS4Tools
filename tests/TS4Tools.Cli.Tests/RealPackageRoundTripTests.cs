@@ -2,7 +2,6 @@ using AwesomeAssertions;
 using TS4Tools.Cli.Commands;
 using TS4Tools.Package;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace TS4Tools.Cli.Tests;
 
@@ -69,12 +68,12 @@ public class RealPackageRoundTripTests(ITestOutputHelper output)
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task UnpackPack_SmallestDeltaPackage_IsIdentical()
     {
         // Smallest Delta package with a reasonable mix of resources, and no RefPack chunks (those are re-encoded).
         var path = await FindDeltaPackageAsync(20, p => p.Resources.All(e => e.CompressionType != 0xFFFF));
-        Skip.If(path is null, "Sims 4 Delta packages not found");
+        Assert.SkipWhen(path is null, "Sims 4 Delta packages not found");
 
         var result = await UnpackPackCompareAsync(path!);
 
@@ -82,23 +81,23 @@ public class RealPackageRoundTripTests(ITestOutputHelper output)
         result.Resources.Should().BeGreaterThanOrEqualTo(20);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task UnpackPack_DeltaPackageWithDeletionRecords_KeepsThem()
     {
         var path = await FindDeltaPackageAsync(1, p => p.Resources.Any(e => e.CompressionType == 0xFFE0) &&
                                                       p.Resources.All(e => e.CompressionType != 0xFFFF));
-        Skip.If(path is null, "No Delta package with 0xFFE0 deletion records found");
+        Assert.SkipWhen(path is null, "No Delta package with 0xFFE0 deletion records found");
 
         var result = await UnpackPackCompareAsync(path!);
 
         result.Identical.Should().BeTrue(string.Join("\n", result.Differences.Take(10)));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task UnpackPack_RefPackPackage_OnlyCompressionLabelChanges()
     {
         var path = await FindDeltaPackageAsync(1, p => p.Resources.Any(e => e.CompressionType == 0xFFFF));
-        Skip.If(path is null, "No Delta package with RefPack (0xFFFF) entries found");
+        Assert.SkipWhen(path is null, "No Delta package with RefPack (0xFFFF) entries found");
 
         var result = await UnpackPackCompareAsync(path!);
 

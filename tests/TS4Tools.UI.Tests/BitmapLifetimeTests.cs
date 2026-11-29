@@ -40,8 +40,18 @@ public sealed class BitmapLifetimeTests
 
     private static async Task InSessionAsync(Func<Task> test)
     {
-        using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
-        await session.Dispatch(test, CancellationToken.None);
+        var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
+        try
+        {
+            await session.Dispatch(test, CancellationToken.None);
+        }
+        finally
+        {
+            // The code after the await can run inline on the session's own thread (xUnit v3 installs no
+            // synchronization context that would move it elsewhere). Disposing the session there waits for that
+            // thread to finish, which never happens, so dispose from a thread-pool thread instead.
+            await Task.Run(session.Dispose);
+        }
     }
 
     private static Task InSessionAsync(Action test) => InSessionAsync(() =>
