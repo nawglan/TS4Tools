@@ -43,6 +43,10 @@ T=src/TS4Tools.Cli/bin/Release/net10.0/ts4tools      # (or: dotnet .../ts4tools.
 $T <command> --help                                   # authoritative options per command
 ```
 
+No checkout or .NET SDK needed: the release archives (`TS4Tools-<rid>.zip`/`.tar.gz`) also ship a self-contained `ts4tools`
+(`ts4tools.exe` on Windows) next to the GUI executable; set `T` to that file instead. Releases v0.1.3 and earlier contain only
+the GUI.
+
 | Command | Purpose |
 |---|---|
 | `$T info <package> [--json]` | DBPF header fields and resource count |

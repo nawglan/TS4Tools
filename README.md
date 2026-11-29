@@ -40,6 +40,17 @@ The original s4pe (Sims 4 Package Editor), based on the s4pi (Sims 4 Package Int
 - Legacy FNV hashing (FNV-24/32/64/64CLIP), ExtList type tags, catalog tag names, FileTable/GameFolders
 - Resource versions newer than the legacy s4pi snapshot (e.g. current-game CASP > v37) are shown raw rather than misparsed
 
+## Downloads
+
+Each tagged release on the GitHub Releases page has one archive per platform: `TS4Tools-win-x64.zip`, and
+`TS4Tools-<rid>.tar.gz` for `linux-x64`, `osx-x64` and `osx-arm64`. An archive contains two self-contained
+single-file executables that need no installed .NET runtime:
+
+- `TS4Tools.UI` (`TS4Tools.UI.exe` on Windows) - the GUI package editor
+- `ts4tools` (`ts4tools.exe` on Windows) - the headless command-line tool (see `AGENTS.md` and `docs/agent-guide.md`)
+
+Releases v0.1.3 and earlier contain only the GUI; for those, build `ts4tools` from source.
+
 ## Building
 
 ```bash

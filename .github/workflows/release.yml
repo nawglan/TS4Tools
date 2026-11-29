@@ -2,9 +2,14 @@ name: Release
 
 # Pushing a tag like v1.2.3 (or v1.2.3-beta.1 for a prerelease) builds, tests,
 # packs and publishes everything, then creates the GitHub Release itself.
+#
+# Dry run: start the workflow by hand (workflow_dispatch) on a branch to run the tests and
+# build, smoke-test and package every platform without publishing anything. The archives
+# are kept as workflow artifacts; the publish-nuget and release jobs only run for a v* tag.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions: {}
 
@@ -27,6 +32,7 @@ jobs:
   # Waits for the app builds so packages are not pushed for a release that fails to build.
   publish-nuget:
     needs: [test, build]
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -77,15 +83,19 @@ jobs:
           - os: ubuntu-latest
             rid: linux-x64
             exe: TS4Tools.UI
+            cli: ts4tools
           - os: windows-latest
             rid: win-x64
             exe: TS4Tools.UI.exe
+            cli: ts4tools.exe
           - os: macos-latest
             rid: osx-x64
             exe: TS4Tools.UI
+            cli: ts4tools
           - os: macos-latest
             rid: osx-arm64
             exe: TS4Tools.UI
+            cli: ts4tools
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -95,28 +105,62 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      # A dry run has no tag, so it builds a placeholder version.
       - name: Extract version from tag
         id: version
         shell: bash
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=0.0.0-dryrun" >> "$GITHUB_OUTPUT"
+          fi
 
-      # The profile (Properties/PublishProfiles/<rid>.pubxml) publishes a self-contained
-      # single file to src/TS4Tools.UI/bin/publish/<rid>/.
+      # Each release archive holds two executables: the GUI and the headless CLI.
+      # The profile (Properties/PublishProfiles/<rid>.pubxml) publishes the GUI as a
+      # self-contained single file to src/TS4Tools.UI/bin/publish/<rid>/.
+      # The version comes from the tag name, so it reaches the script through the
+      # environment instead of being pasted into it.
       - name: Publish
-        run: dotnet publish src/TS4Tools.UI -p:PublishProfile=${{ matrix.rid }} -p:Version=${{ steps.version.outputs.version }}
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: dotnet publish src/TS4Tools.UI -p:PublishProfile=${{ matrix.rid }} -p:Version="$VERSION"
 
-      # Archive so the Unix executable bit survives artifact transfer and the release download.
+      # The CLI has its own profiles with the same settings; it publishes to
+      # src/TS4Tools.Cli/bin/publish/<rid>/. Use the profile by name, not command-line
+      # properties: a named profile applies to the CLI project only, while properties such
+      # as PublishSingleFile would also reach the referenced libraries and fail their build
+      # on the single-file analyzer (IL3000; warnings are errors).
+      - name: Publish CLI
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: dotnet publish src/TS4Tools.Cli -p:PublishProfile=${{ matrix.rid }} -p:Version="$VERSION"
+
+      # Skipped for osx-x64: it is cross-built on an arm64 runner and may not run there.
+      - name: Smoke-test CLI
+        if: matrix.rid != 'osx-x64'
+        shell: bash
+        run: src/TS4Tools.Cli/bin/publish/${{ matrix.rid }}/${{ matrix.cli }} --help
+
+      # Stage both executables at the archive root. Archive so the Unix executable bit
+      # survives artifact transfer and the release download.
+      # The archive names and layout are documented in README.md (Downloads), AGENTS.md and
+      # docs/agent-guide.md; update those when changing them here.
       - name: Package
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p dist
-          cd src/TS4Tools.UI/bin/publish/${{ matrix.rid }}
+          mkdir -p dist stage
+          cp -p "src/TS4Tools.UI/bin/publish/${{ matrix.rid }}/${{ matrix.exe }}" "src/TS4Tools.Cli/bin/publish/${{ matrix.rid }}/${{ matrix.cli }}" stage/
+          cd stage
           test -f "${{ matrix.exe }}"
+          test -f "${{ matrix.cli }}"
           if [ "${{ matrix.rid }}" = "win-x64" ]; then
-            7z a "$GITHUB_WORKSPACE/dist/TS4Tools-${{ matrix.rid }}.zip" "${{ matrix.exe }}"
+            7z a "$GITHUB_WORKSPACE/dist/TS4Tools-${{ matrix.rid }}.zip" "${{ matrix.exe }}" "${{ matrix.cli }}"
           else
-            tar -czf "$GITHUB_WORKSPACE/dist/TS4Tools-${{ matrix.rid }}.tar.gz" "${{ matrix.exe }}"
+            tar -czf "$GITHUB_WORKSPACE/dist/TS4Tools-${{ matrix.rid }}.tar.gz" "${{ matrix.exe }}" "${{ matrix.cli }}"
           fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -127,6 +171,7 @@ jobs:
 
   release:
     needs: [test, publish-nuget, build]
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
