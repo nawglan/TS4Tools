@@ -26,6 +26,7 @@
     <Using Include="System.Text.Json" />
     <Using Include="System.Text.RegularExpressions" />
     <Using Include="System.Collections.Frozen" />
+    <Using Include="System.Xml" />
   </ItemGroup>
 
   <ItemGroup>

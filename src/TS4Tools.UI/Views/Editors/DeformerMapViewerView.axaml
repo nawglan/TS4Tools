@@ -3,6 +3,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:vm="using:TS4Tools.UI.ViewModels.Editors"
+             xmlns:ctrl="using:TS4Tools.UI.Views.Controls"
              mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
              x:Class="TS4Tools.UI.Views.Editors.DeformerMapViewerView"
              x:DataType="vm:DeformerMapViewerViewModel">
@@ -15,8 +16,10 @@
     <DockPanel>
         <!-- Header -->
         <Border DockPanel.Dock="Top" Padding="8" Background="{DynamicResource SystemControlBackgroundChromeMediumBrush}">
-            <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="16">
+            <!-- Information left, controls right-aligned on the same row when they fit; otherwise the information wraps
+                 and the controls move to a row below, so nothing is drawn over anything else (#125) -->
+            <ctrl:HeaderBar Spacing="16" LineSpacing="4">
+                <WrapPanel ItemSpacing="16" LineSpacing="4" VerticalAlignment="Center">
                     <TextBlock Text="Deformer Map" FontWeight="SemiBold" VerticalAlignment="Center" />
                     <TextBlock Text="{Binding Width, StringFormat='Width: {0}px'}"
                                VerticalAlignment="Center" Opacity="0.7" />
@@ -24,17 +27,16 @@
                                VerticalAlignment="Center" Opacity="0.7" />
                     <TextBlock Text="{Binding ScanLineCount, StringFormat='Scanlines: {0}'}"
                                VerticalAlignment="Center" Opacity="0.7" />
-                </StackPanel>
+                </WrapPanel>
 
                 <!-- View toggle -->
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12">
-                    <Separator Width="1" Margin="8,0" />
+                <StackPanel Orientation="Horizontal" Spacing="12">
                     <RadioButton Content="Skin" IsChecked="{Binding ShowSkin}"
                                  GroupName="ViewMode" ToolTip.Tip="Show Skin Tight Data" />
                     <RadioButton Content="Robe" IsChecked="{Binding ShowRobe}"
                                  GroupName="ViewMode" ToolTip.Tip="Show Robe Channel Data" />
                 </StackPanel>
-            </Grid>
+            </ctrl:HeaderBar>
         </Border>
 
         <!-- Metadata Panel -->

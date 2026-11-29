@@ -2,7 +2,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
-using Avalonia.Media;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.ViewModels;
 using TS4Tools.UI.Views.Controls;
@@ -210,8 +209,7 @@ public partial class MainWindow
 
     private void ApplyPreviewZoom()
     {
-        var zoom = _viewModel?.EffectivePreviewZoom ?? 1.0;
-        PreviewZoomHost.LayoutTransform = new ScaleTransform(zoom, zoom);
+        PreviewZoomHost.Zoom = _viewModel?.EffectivePreviewZoom ?? 1.0;
     }
 
     /// <summary>Ctrl+wheel over a text preview zooms it, as in a RichTextBox.</summary>

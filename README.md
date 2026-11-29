@@ -37,6 +37,12 @@ The original s4pe (Sims 4 Package Editor), based on the s4pi (Sims 4 Package Int
   scan folders for wrapper coverage, without a display (`docs/agent-guide.md`)
 - s4pe GUI parity: multi-column browser and filter, editors/viewers for every wrapped type, property grid, commit/save workflow,
   import/export/copy/paste, helpers, DDS/RLE/DMAP tools, 3D model viewer
+- Text editor XML pretty print (a TS4Tools addition): XML stored on one line opens indented, one element per line. Viewing
+  it never changes the stored bytes; an edit made in that view is collapsed back to the single-line form on Apply (an edit
+  that leaves the XML malformed is written as typed, and the editor warns about it while you type), and an edit made in the
+  as-stored view is written as typed. Toggle it in the editor header; the default is the "Pretty-print single-line XML"
+  option in Settings > Display. When a text cannot be pretty-printed, the toggle's tooltip says why. Copy, Save Preview and
+  Open in Text Editor use the text as shown: indented with the toggle checked, as stored with it unchecked
 - `TS4Tools.Compatibility`: the s4pi public API (`s4pi.Interfaces`, `s4pi.Package`, `s4pi.WrapperDealer`, …) for recompiled plugins.
   Legacy-style wrapper plugins (`AResourceHandler` + `AResource`) placed in the `Wrappers` folder are used by the app's Value
   view, property grid and commit for resource types no built-in wrapper handles. **Binary compatibility with the original

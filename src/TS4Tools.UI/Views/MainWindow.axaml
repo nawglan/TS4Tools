@@ -312,10 +312,11 @@
 
                             <!-- Editor Content with optional property grid -->
                             <Grid RowDefinitions="*,Auto,Auto">
-                                <!-- Text previews are zoomed by the PreviewZoomFactor setting (Ctrl+wheel changes it) -->
-                                <LayoutTransformControl x:Name="PreviewZoomHost" Grid.Row="0">
+                                <!-- Text previews are zoomed by the PreviewZoomFactor setting (Ctrl+wheel changes it).
+                                     The host always gives the editor the whole row (see PreviewZoomHost). -->
+                                <ctrl:PreviewZoomHost x:Name="PreviewZoomHost" Grid.Row="0">
                                     <ContentControl Content="{Binding EditorContent}" />
-                                </LayoutTransformControl>
+                                </ctrl:PreviewZoomHost>
 
                                 <!-- Property Grid Toggle -->
                                 <Border Grid.Row="1" Padding="8,4"

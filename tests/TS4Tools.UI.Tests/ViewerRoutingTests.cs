@@ -20,7 +20,7 @@ namespace TS4Tools.UI.Tests;
 /// </remarks>
 public sealed class ViewerRoutingTests
 {
-    private static readonly ResourceViewerOptions Defaults = new(false, true, false, false);
+    private static readonly ResourceViewerOptions Defaults = new(false, true, false, false, PrettyPrintXml: true);
 
     private static ResourceHandlerRegistry CreateRegistry() =>
         WrapperRegistryService.CreateRegistry([], null, out _, out _);

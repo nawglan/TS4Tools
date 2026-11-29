@@ -3,6 +3,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:vm="using:TS4Tools.UI.ViewModels.Editors"
+             xmlns:ctrl="using:TS4Tools.UI.Views.Controls"
              xmlns:main="using:TS4Tools.UI.ViewModels"
              mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
              x:Class="TS4Tools.UI.Views.Editors.ImageViewerView"
@@ -15,8 +16,10 @@
     <DockPanel>
         <!-- Header -->
         <Border DockPanel.Dock="Top" Padding="8" Background="{DynamicResource SystemControlBackgroundChromeMediumBrush}">
-            <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="16">
+            <!-- Information left, controls right-aligned on the same row when they fit; otherwise the information wraps
+                 and the controls move to a row below, so nothing is drawn over anything else (#125) -->
+            <ctrl:HeaderBar Spacing="16" LineSpacing="4">
+                <WrapPanel ItemSpacing="16" LineSpacing="4" VerticalAlignment="Center">
                     <TextBlock Text="Image Viewer" FontWeight="SemiBold" VerticalAlignment="Center" />
                     <TextBlock Text="{Binding FormatName, StringFormat='Format: {0}'}"
                                VerticalAlignment="Center" Opacity="0.7" />
@@ -26,13 +29,12 @@
                                VerticalAlignment="Center" Opacity="0.7" />
                     <TextBlock Text="{Binding DataSize, StringFormat='Size: {0:N0} bytes'}"
                                VerticalAlignment="Center" Opacity="0.7" />
-                </StackPanel>
+                </WrapPanel>
 
                 <!-- Channel toggles for DDS/DST textures -->
                 <!-- Source: legacy_references/Sims4Tools/s4pe/BuiltInValueControl.cs lines 119-133 -->
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12"
+                <StackPanel Orientation="Horizontal" Spacing="12"
                             IsVisible="{Binding HasChannelControls}">
-                    <Separator Width="1" Margin="8,0" />
                     <CheckBox Content="R" IsChecked="{Binding ShowRedChannel}"
                               ToolTip.Tip="Show Red Channel" Foreground="IndianRed" />
                     <CheckBox Content="G" IsChecked="{Binding ShowGreenChannel}"
@@ -44,7 +46,7 @@
                     <CheckBox Content="Invert A" IsChecked="{Binding InvertAlpha}"
                               ToolTip.Tip="Invert Alpha Channel" />
                 </StackPanel>
-            </Grid>
+            </ctrl:HeaderBar>
         </Border>
 
         <!-- Image edits: import from PNG/JPEG, HSV shift, alpha. The commands belong to the main window.

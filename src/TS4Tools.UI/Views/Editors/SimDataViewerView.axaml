@@ -14,7 +14,8 @@
     <DockPanel>
         <!-- Header -->
         <Border DockPanel.Dock="Top" Padding="8" Background="{DynamicResource SystemControlBackgroundChromeMediumBrush}">
-            <StackPanel Orientation="Horizontal" Spacing="16">
+            <!-- Wraps to more rows when the preview panel is narrow, so nothing is drawn over anything else (#125) -->
+            <WrapPanel ItemSpacing="16" LineSpacing="4">
                 <TextBlock Text="SimData Viewer" FontWeight="SemiBold" VerticalAlignment="Center" />
                 <TextBlock Text="{Binding VersionHex, StringFormat='Version: {0}'}"
                            VerticalAlignment="Center" Opacity="0.7" />
@@ -26,7 +27,7 @@
                            VerticalAlignment="Center" Opacity="0.7" />
                 <TextBlock Text="(Invalid)" IsVisible="{Binding !IsValid}"
                            VerticalAlignment="Center" Foreground="Red" />
-            </StackPanel>
+            </WrapPanel>
         </Border>
 
         <!-- Main Content - Three Columns -->
