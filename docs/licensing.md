@@ -68,16 +68,31 @@ published by their projects as permissively licensed, and both are reproduced in
 | `TS4Tools.Compatibility` (reproduces the `s4pi.*` namespaces and API signatures) | Same as above | Same | OK; covered by `NOTICE` |
 | DDS code (`src/TS4Tools.Wrappers/ImageResource/Dds*.cs`, ported from legacy `s4pi Extras/DDSPanel`) | Legacy code is GPLv3-or-later and is itself derived from Dean Ashton's "DDS File Type Plugin for Paint.NET", MIT | `ViewDDS-Licence.htm` in the legacy tree | OK, notice. The MIT notice is in `NOTICE`. |
 | RLE image code (`src/TS4Tools.Wrappers/ImageResource/RleResource.cs`, ported from legacy `s4pi Wrappers/ImageResource/RLEResource.cs`) | zlib licence, Copyright (c) 2014 Rick | Header of the legacy file | OK, notice. The zlib notice is in `NOTICE`, which marks the port as an altered version. |
+| DXT compressor (`src/TS4Tools.Wrappers/ImageResource/DxtEncoder.cs`) | MIT, Copyright (c) 2006 Simon Brown. The file is a C# translation of libsquish's `alpha.cpp`, `colourblock.cpp`, `rangefit.cpp` and `maths.cpp` (same function names, variables and expressions), compared against the libsquish source on 2026-11-29. | libsquish source headers | OK, notice. The MIT notice is in `NOTICE`. `DxtDecoder.cs` is written from the format specification and does not follow libsquish's code. |
 | RefPack compression (`src/TS4Tools.Core/Compression`) | Ported from legacy `s4pi/Package/Compression.cs`, GPLv3-or-later | `// Source:` comments | OK |
 | FNV hashing | Ported from legacy; the FNV algorithm itself is public domain | Legacy code | OK |
-| Third-party binaries in the legacy tree (`System.Custom.dll`, `squishinterface_*.dll`) | `System.Custom.dll` is built from the GPLv3 "CS System Classes" folder; libsquish is MIT | Legacy tree | OK. `legacy_references/` is git-ignored: none of it is tracked, built or shipped. TS4Tools does not call or bundle libsquish: `DxtEncoder.cs` is a managed compressor that replaces it. Whether any of it follows libsquish's source closely enough to need its MIT notice was not checked: **unclear**. |
+| Third-party binaries in the legacy tree (`System.Custom.dll`, `squishinterface_*.dll`) | `System.Custom.dll` is built from the GPLv3 "CS System Classes" folder; libsquish is MIT | Legacy tree | OK. `legacy_references/` is git-ignored: none of it is tracked, built or shipped. The native libsquish DLLs are not called or bundled; see the DXT compressor row for the managed translation. |
 
 GPL-3.0-only versus GPL-3.0-or-later: the legacy code allows either. The project declares `GPL-3.0-only`
 (`PackageLicenseExpression`, README and `NOTICE` all say version 3). **Decide**: switching to "or later" is permitted
 and would mean changing those three places.
 
-The legacy headers were read file by file for the files named above, not surveyed across the whole legacy tree. If
-other legacy files carry a non-GPL notice (as `RLEResource.cs` does), add it to `NOTICE` when porting from them.
+### Survey of the legacy source headers
+
+All 397 `.cs` files in the legacy tree (outside `bin/` and `obj/`) were searched for copyright and licence notices on
+2026-11-29.
+
+| Legacy files | Notice | Ported into TS4Tools? |
+|---|---|---|
+| 300 files | GPL "version 3 or (at your option) any later version". Holders: Peter L Jones (2009, 2010), Keyi Zhang (2014), Inge Jones (2014, 2016), Snaitf (2014), ChaosMageX (2014), Cmar and Peter Jones (2016), the Sims 4 Tools development team (2009 to 2016) | Yes. All are named in `NOTICE`. |
+| `s4pi Wrappers/ImageResource/RLEResource.cs` | zlib licence, Copyright (c) 2014 Rick | Yes. Notice in `NOTICE`. |
+| 14 files in `s4pi/Package/Compression/` and `s4pi/Package/SharpZipException/` | SharpZipLib: GPL version 2 or later with a linking exception. Mike Krueger (2001), John Reilly (2004), Free Software Foundation (2001) | No. TS4Tools uses .NET's `ZLibStream`; the `// Source:` comments mention SharpZipLib only to describe what legacy did. |
+| `s4pe/DDSPreviewWidget/DDSRenderEngine.cs`, `DDSSurface.xaml.cs` | BSD-style, Copyright (c) 2010 LizardTech | No. No TS4Tools file names them as a source. |
+| `s4pe Helpers/ModelViewer/Properties/AssemblyInfo.cs` | "Copyright Microsoft 2010" in a project-template assembly attribute | No. |
+| 82 files with no notice | 34 `AssemblyVersion.cs`, 21 designer files, and 27 source files that carry no header | Some of the 27 are ported (for example the ModelViewer window and CAS part helper lists). They are part of the GPLv3-or-later s4pi/s4pe distribution, which ships `gpl-3.0.txt`. |
+
+No further non-GPL code reaches TS4Tools through the legacy tree. The libsquish translation (above) did not come
+through legacy source: legacy only called the native DLL.
 
 ## 4. Formats, names and data
 
@@ -102,9 +117,9 @@ Avalonia.Fonts.Inter (section 1).
   (packed from `Directory.Build.props`).
 - **Attribution policy**: one `NOTICE` file at the repository root instead of per-file headers. It carries the
   copyright and licence notices of the s4pi/s4pe code and of the non-GPL code that reached this project through it
-  (the zlib-licensed RLE code and the MIT-licensed DDS code). Each ported source file names its legacy origin in a
-  `// Source:` comment. `NOTICE` is shipped in the release archives and the NuGet packages. When porting from a legacy
-  file whose header is not GPL, add its notice to `NOTICE`.
+  (the zlib-licensed RLE code, the MIT-licensed DDS code and the MIT-licensed libsquish translation). Each ported source file names its legacy origin in a
+  `// Source:` comment. `NOTICE` is shipped in the release archives and the NuGet packages. When porting from one of the
+  legacy files listed as not ported in section 3 (SharpZipLib, LizardTech), add its notice to `NOTICE` first.
 - **Third-party notices**: `scripts/third_party_notices.py notices` writes `THIRD-PARTY-NOTICES.txt` from the restored
   packages of the published projects, for every runtime identifier with a publish profile: the .NET runtime's licence
   and third-party notices, the licence file of each bundled package (or the MIT text with the package's copyright line
