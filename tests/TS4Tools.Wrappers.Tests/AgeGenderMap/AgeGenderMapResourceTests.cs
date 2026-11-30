@@ -19,14 +19,15 @@ namespace TS4Tools.Wrappers.Tests;
 ///   010FAF71:00000000:368EBA3AABD46398 of EP11/ClientFullBuild0.package (version 2, 148 bytes), the 12-byte
 ///   010FAF71:00000000:91EEB4A0A3086124 of EP14/ClientFullBuild0.package (version 3, no sets), and the first 3 rows
 ///   of 010FAF71:00000000:47024C087EADDC8A of EP01/ClientFullBuild0.package (version 1) behind a header with row
-///   count 3. The first 2 rows of each set of C4326C6E60E9F6CA (Delta/GP12/SimulationPreload.package) and of
-///   3695DA3AABDAB889 (Delta/EP04/ClientDeltaBuild0.package), both version 3, are also used behind a header with row
-///   count 2. The other inputs are built from the layout.
+///   count 3. The first 2 rows of each set of C4326C6E60E9F6CA (Delta/GP12/SimulationPreload.package),
+///   3695DA3AABDAB889 (Delta/EP04/ClientDeltaBuild0.package) and 1BC42CA34553068A (EP14/ClientFullBuild0.package), all
+///   version 3, are also used behind a header with row count 2. The other inputs are built from the layout.
 /// - The names (Sets, SetLength, AgeGenderFlags, Species, OccultFlags, Instances) are the Sims4Studio names. Its exports
-///   of 47024C087EADDC8A (version 1 and 3), 0B957AC448989E80, C4326C6E60E9F6CA, 6FCBF884A8004E4C and 3695DA3AABDAB889
-///   (version 3) match the parse of the game bytes. They confirm species 0 "None", 1 "Human", 2 "LargeDog" and
-///   4 "SmallDog", and occult flags 0x1 Human and 0x20 Werewolf. Version 1 stores no species and occult word, so the
-///   wrapper gives null (Sims4Studio shows "Human" and 0).
+///   of 47024C087EADDC8A (version 1 and 3), 0B957AC448989E80, C4326C6E60E9F6CA, 6FCBF884A8004E4C, 3695DA3AABDAB889,
+///   367DCC3AABC60F37 (Delta/EP04), 368EBA3AABD46398 (Delta/EP11) and 1BC42CA34553068A (EP14) (version 3) match the
+///   parse of the game bytes. They confirm every species number in game data (0 "None", 1 "Human", 2 "LargeDog",
+///   3 "Cat", 4 "SmallDog", 5 "Fox", 6 "Horse") and the occult flags 0x1 Human and 0x20 Werewolf. Version 1 stores no
+///   species and occult word, so the wrapper gives null (Sims4Studio shows "Human" and 0).
 /// </summary>
 public class AgeGenderMapResourceTests
 {
@@ -65,6 +66,13 @@ public class AgeGenderMapResourceTests
         "03000000040000000200000020300000020000000000000054aecbde03186bef407195802fdedc00000000000000000000000000" +
         "ffffffffffffffffffffffffffffffff2030000004000000000000001c2d32c6072f114578a2aed760ab19af04300000020000000000" +
         "0000ffffffffffffffffffffffffffffffff");
+
+    // The first 2 rows of each set of 010FAF71:00000000:1BC42CA34553068A of EP14/ClientFullBuild0.package (version 3,
+    // 2 sets, 62 rows) behind a header with row count 2. Sims4Studio shows both sets as species "Horse" with the occult
+    // flag "Human" (value 0x1).
+    private static byte[] Ep14HorseFirstRows() => Convert.FromHexString(
+        "030000000200000002000000043000000600000001000000ffde8975fb237d63340404504bdeb323783000000600000001000000" +
+        "ed0838476a25c275c61d571df2e9b952");
 
     private static AgeGenderMapResource Parse(byte[] data) => new(Key, data);
 
@@ -235,6 +243,23 @@ public class AgeGenderMapResourceTests
         r.Sets[1].Instances.Should().Equal(AgeGenderMapResource.NoInstance, AgeGenderMapResource.NoInstance);
         r.Sets[2].Instances.Should().Equal(0x45112F07C6322D1Cul, 0xAF19AB60D7AEA278ul);
         r.Sets[3].Instances.Should().Equal(AgeGenderMapResource.NoInstance, AgeGenderMapResource.NoInstance);
+        r.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void RealEp14HorseRows_HaveSpecies6AndOccultFlag0x1()
+    {
+        var data = Ep14HorseFirstRows();
+        data.Should().HaveCount(68);
+
+        var r = Parse(data);
+
+        r.Version.Should().Be(3u);
+        r.SetLength.Should().Be(2u);
+        r.Sets.Select(s => (uint)s.AgeGenderFlags).Should().Equal(0x3004u, 0x3078u);
+        r.Sets.Should().OnlyContain(s => s.Species == 6u && s.OccultFlags == 1u);
+        r.Sets[0].Instances.Should().Equal(0x637D23FB7589DEFFul, 0x23B3DE4B50040434ul);
+        r.Sets[1].Instances.Should().Equal(0x75C2256A473808EDul, 0x52B9E9F21D571DC6ul);
         r.Data.ToArray().Should().Equal(data);
     }
 
