@@ -122,7 +122,7 @@ Resources without a registered wrapper (not checked): 4853.
 | `0x7DF2169C` | Text | Data | 4 | 60 | 60 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x81CA1A10` | Mtbl | Animation/Misc | 8 | 2186 | 2186 | 0 | 0 | 0 | 2123 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x84C23219` | Cflt | Catalog | 1 | 53 | 53 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x8B18FF6E` | HotspotControl | Animation/Misc | 4 | 181 | 181 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x8B18FF6E` | SimHotspotControl | Animation/Misc | 4 | 181 | 181 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x8EAF13DE` | Rig | Animation/Misc | 8 | 1245 | 1245 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x91EDBD3E` | RoofStyle | Catalog | 1 | 12 | 12 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9917EACD` | Rcol | Rcol | 1 | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -178,7 +178,7 @@ Resources without a registered wrapper (not checked): 4853.
 | `0xF958A092` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xFA0FFA34` | Text | Data | 1 | 10 | 10 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xFBC3AEEB` | Text | Data | 1 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xFD04E3BE` | AudioProperty | Animation/Misc | 4 | 7235 | 7235 | 0 | 0 | 0 | 1438 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xFD04E3BE` | AudioConfiguration | Animation/Misc | 4 | 7235 | 7235 | 0 | 0 | 0 | 1438 | 0 | 0/0 | 0 (0) | 0 |  |
 
 ## Documented legacy limitations
 

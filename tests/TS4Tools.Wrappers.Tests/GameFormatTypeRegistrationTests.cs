@@ -386,24 +386,24 @@ public class GameFormatTypeRegistrationTests
     }
 
     // ------------------------------------------------------------------
-    // CAS, animation and audio side types found by the full-game scan: CAS preset, hotspot control, pelt layer, pet
-    // coat pattern, sim preset, clip companion data, transform path, color timeline and audio property (PRPX). No
-    // legacy wrapper; Extensions.txt names only 0xEAA32ADD, 0x8B18FF6E and 0x105205BA (as UNKN .bnry) and
-    // 0xFD04E3BE (as PRPX .propx). The color timeline reuses the legacy
+    // CAS, animation and audio side types found by the full-game scan: CAS preset, sim hotspot control, pelt layer,
+    // pelt preset, sim preset, timeline events, path, color timeline data and audio configuration (PRPX); the class
+    // names are the Sims4Studio type names. No legacy wrapper; Extensions.txt names only 0xEAA32ADD, 0x8B18FF6E and
+    // 0x105205BA (as UNKN .bnry) and 0xFD04E3BE (as PRPX .propx). The color timeline data reuses the legacy
     // ColorTimeLine layout (WorldColorTimelineResource.cs lines 203-239). Each class has its own layout tests; the
     // game ships 0-byte resources of some of these types in its delta packages, so every one must wrap empty.
     // ------------------------------------------------------------------
 
     [Theory]
     [InlineData(0xEAA32ADDu, typeof(CasPresetResource))]
-    [InlineData(0x8B18FF6Eu, typeof(HotspotControlResource))]
+    [InlineData(0x8B18FF6Eu, typeof(SimHotspotControlResource))]
     [InlineData(0x26AF8338u, typeof(PeltLayerResource))]
-    [InlineData(0xC4DFAE6Du, typeof(PetCoatPatternResource))]
+    [InlineData(0xC4DFAE6Du, typeof(PeltPresetResource))]
     [InlineData(0x105205BAu, typeof(SimPresetResource))]
-    [InlineData(0x06AC244Fu, typeof(ClipCompanionResource))]
-    [InlineData(0x3A1E944Eu, typeof(TransformPathResource))]
-    [InlineData(0xFD57A8D7u, typeof(ColorTimelineResource))]
-    [InlineData(0xFD04E3BEu, typeof(AudioPropertyResource))]
+    [InlineData(0x06AC244Fu, typeof(TimelineEventsResource))]
+    [InlineData(0x3A1E944Eu, typeof(PathResource))]
+    [InlineData(0xFD57A8D7u, typeof(ColorTimelineDataResource))]
+    [InlineData(0xFD04E3BEu, typeof(AudioConfigurationResource))]
     public void CasAndAnimationSideTypes_ResolveToWrapper_AndWrapEmptyAsEmpty(uint type, Type expected)
     {
         Registry.GetFactory(type).Should().NotBeNull();

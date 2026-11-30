@@ -98,7 +98,7 @@ through legacy source: legacy only called the native DLL.
 
 | Item | Finding | Verdict |
 |---|---|---|
-| Field and type names observed in Sims4Studio JSON output (#108, #109, #131 and the description wrappers of the simulation packages) | No Sims4Studio code or files are used; only names of fields. No licence was found that covers such names. | No issue identified. Not a legal opinion. |
+| Field and type names observed in Sims4Studio JSON output (#108, #109, #131, the description wrappers of the simulation packages, and the CAS preset, hotspot, pelt, sim preset, timeline events, path, color timeline data and audio configuration wrappers of #133) | No Sims4Studio code or files are used; only names of fields. No licence was found that covers such names. | No issue identified. Not a legal opinion. |
 | Reverse-engineered game file formats | Independent implementations for interoperability, as in the legacy project. | No issue identified. Not a legal opinion. |
 | S3TC/DXT texture compression | The S3TC patents have expired. | OK |
 | VP6 video and EA audio formats | No wrapper decodes them today. | Re-check before adding a decoder. |

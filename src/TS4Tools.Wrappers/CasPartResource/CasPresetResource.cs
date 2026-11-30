@@ -2,59 +2,68 @@ using TS4Tools.Resources;
 
 namespace TS4Tools.Wrappers.CasPartResource;
 
-/// <summary>One entry of <see cref="CasPresetResource.Sculpts"/>.</summary>
-/// <param name="SculptInstance">Instance id of a sculpt (0x9D1AB874) resource.</param>
+/// <summary>One entry of <see cref="CasPresetResource.Sculpts"/> (Sims4Studio <c>Sculpts</c>).</summary>
+/// <param name="Instance">Sims4Studio <c>Instance</c>: instance id of a sculpt (0x9D1AB874) resource.</param>
 /// <param name="Region">
 /// Version 7 only (null in version 12): the same kind of value as <see cref="CasPresetResource.Region"/>; it equals the
-/// preset's region in nearly all game data.
+/// preset's region in nearly all game data. Sims4Studio shows a <c>Region</c> for each sculpt of a version 12 preset
+/// too, where the data has none.
 /// </param>
-public readonly record struct CasPresetSculpt(ulong SculptInstance, uint? Region);
+public readonly record struct CasPresetSculpt(ulong Instance, uint? Region);
 
-/// <summary>One entry of <see cref="CasPresetResource.Modifiers"/>.</summary>
-/// <param name="ModifierInstance">Instance id of a sim modifier (0xC5F6763E) resource.</param>
-/// <param name="Weight">How strongly the modifier is applied (0 to 1 in game data; the name is inferred).</param>
+/// <summary>One entry of <see cref="CasPresetResource.Modifiers"/> (Sims4Studio <c>Modifiers</c>).</summary>
+/// <param name="Instance">Sims4Studio <c>Instance</c>: instance id of a sim modifier (0xC5F6763E) resource.</param>
+/// <param name="Weight">Sims4Studio <c>Weight</c>: how strongly the modifier is applied (0 to 1 in game data).</param>
 /// <param name="Region">
-/// Version 7 only (null in version 12): the region of the face or body that the modifier changes (inferred: a full-face
-/// preset lists modifiers of regions 0 to 10, a body preset modifiers of regions 14 to 27).
+/// Version 7 only (null in version 12): the region of the face or body that the modifier changes (a full-face preset
+/// lists modifiers of regions 0 to 10, a body preset modifiers of regions 14 to 27). Sims4Studio shows a <c>Region</c>
+/// for each modifier of a version 12 preset too, where the data has none.
 /// </param>
-public readonly record struct CasPresetModifier(ulong ModifierInstance, float Weight, uint? Region);
-
-/// <summary>The optional CAS part reference of a version 12 <see cref="CasPresetResource"/>.</summary>
-/// <param name="CasPartInstance">Instance id of a CAS part (0x034AEECB) resource.</param>
-/// <param name="Unknown">Value after the instance id (59 in all game data; meaning not established).</param>
-public readonly record struct CasPresetPartReference(ulong CasPartInstance, uint Unknown);
+public readonly record struct CasPresetModifier(ulong Instance, float Weight, uint? Region);
 
 /// <summary>
-/// CAS preset: a face or body preset of Create a Sim, made of sculpts and weighted sim modifiers.
+/// CAS preset (Sims4Studio <c>CASPreset</c>): a face or body preset of Create a Sim, made of sculpts and weighted sim
+/// modifiers.
 /// Type ID: 0xEAA32ADD
 /// </summary>
 /// <remarks>
 /// <para>Source: legacy s4pi has no wrapper for this type. legacy_references/Sims4Tools/s4pi Extras/Extensions/
-/// Extensions.txt line 257 lists it only as <c>UNKN .bnry</c>. Community tools call it a CAS preset; the content agrees:
-/// it lists sculpt (0x9D1AB874) and sim modifier (0xC5F6763E) instance ids, each modifier with a weight, plus CAS tags
-/// in the format of CAS parts (legacy CASPartResource/Handlers/Flag.cs, see <see cref="CaspFlag"/>).</para>
+/// Extensions.txt line 257 lists it only as <c>UNKN .bnry</c>. The content lists sculpt (0x9D1AB874) and sim modifier
+/// (0xC5F6763E) instance ids, each modifier with a weight, plus CAS tags in the format of CAS parts (legacy
+/// CASPartResource/Handlers/Flag.cs, see <see cref="CaspFlag"/>).</para>
 /// <para>The layout was verified against every resource of this type in the game install (7,115 resources, 2,720
 /// distinct contents, none empty). Two versions exist:</para>
 /// <code>
-/// uint32 version (7 or 12), uint32 ageGender,
-/// version 12 only: uint32 unknown1, uint32 unknown2,
+/// uint32 version (7 or 12), uint32 ageGenderFlags,
+/// version 12 only: uint32 bodyFrameGender, uint32 species,
 /// uint32 region,
-/// version 12 only: uint32 unknown3,
-/// uint32 unknown4, float unknown5, uint32 unknown6, uint32 unknown7,
-/// uint32 sculptCount,   sculptCount times:   uint64 sculpt, (version 7: uint32 region)
-/// uint32 modifierCount, modifierCount times: uint64 modifier, float weight, (version 7: uint32 region)
-/// uint8 hasUnknownFloats (0 or 1), if 1: float x 4,
-/// version 12 only: uint8 hasPartReference (0 or 1), if 1: uint64 casPart, uint32 unknown,
-/// float unknown8,
+/// version 12 only: uint32 bodySubType,
+/// uint32 archetype, float displayIndex, uint32 presetNameKey, uint32 presetDescKey,
+/// uint32 sculptCount,   sculptCount times:   uint64 instance, (version 7: uint32 region)
+/// uint32 modifierCount, modifierCount times: uint64 instance, float weight, (version 7: uint32 region)
+/// uint8 isPhysiqueSet (0 or 1), if 1: float heavyValue, fitValue, leanValue, bonyValue,
+/// version 12 only: uint8 isPartSet (0 or 1), if 1: uint64 casPartInstance, uint32 partBodyType,
+/// float chanceForRandom,
 /// uint32 tagCount, tagCount times: uint16 category, uint16 value (version 7) or uint32 value (version 12)
 /// </code>
-/// <para>Confirmed from game data: the instance ids (every sculpt, modifier and CAS part id is the instance of a
-/// resource of that type in the game), the age and gender flags, and the tags. <see cref="Region"/> is inferred: its
-/// values (0 to 12, 28, 32) match the face and body regions of the game, and in version 7 the region of each sculpt and
-/// modifier agrees with it. All other values have neutral names: <see cref="Unknown1"/> holds only gender bits (0x1000,
-/// 0x2000 or 0x3000), <see cref="Unknown4"/> holds the bits 0x01 to 0x10 or 0x1F, <see cref="Unknown5"/> looks like a
-/// sort order (0 to 1200, for example 10, 30, 999), and <see cref="Unknown6"/> and <see cref="Unknown7"/> are 0x811C9DC5 (the
-/// 32-bit FNV hash of an empty string) in all game data.</para>
+/// <para>The names come from the Sims4Studio exports of 4 version 12 resources (<c>EAA32ADD:00000000:</c>
+/// <c>0000000000001FFC</c>, <c>0000000000001FFD</c>, <c>00000000000063B4</c> and <c>0000000000027B28</c>), whose values
+/// match the data: <c>AgeGenderFlags</c>, <c>BodyFrameGender</c> (0x2000, 0x3000), <c>Species</c> ("Human" 1,
+/// "LargeDog" 2), <c>Region</c> ("EYES" 0, "BODY" 28, "FUR" 32), <c>BodySubType</c> 0, <c>Archetype</c> ("NONE" 0,
+/// "CAUCASIAN" 1, "ASIAN" 4), <c>DisplayIndex</c> (0, 10, 30), <c>PresetNameKey</c> and <c>PresetDescKey</c>
+/// 0x811C9DC5 (the FNV-32 hash of an empty string, in all game data), the sculpts, the modifiers with their weights,
+/// <c>IsPhisyiqueSet</c> (Sims4Studio's spelling; the property is <see cref="IsPhysiqueSet"/>), <c>IsPartSet</c>,
+/// <c>ChanceForRandom</c> 1 and the tags. The physique preset 63B4 has <c>HeavyValue</c> 0.41, <c>FitValue</c> 0,
+/// <c>LeanValue</c> 0 and <c>BonyValue</c> 0.26, and the data holds 0.41, 0, 0, 0.26: Heavy is first and Bony last,
+/// while the order of Fit and Lean (both 0) follows the Sims4Studio order. The fur preset 27B28 has
+/// <c>CASPartInstance</c> 0x26475 and <c>PartBodyType</c> "FurBody", and the data holds the instance and then the
+/// uint32 59. In 27B28 the uint32 after <see cref="BodyFrameGender"/> is 2 ("LargeDog"), which places
+/// <see cref="Species"/>. Two places come from the data, not from the exports, because the values there are equal or 0
+/// in every export: <see cref="BodySubType"/> is the uint32 that version 12 adds after <see cref="Region"/> (0, 1 or 2
+/// in game data), and <see cref="PresetNameKey"/> comes before <see cref="PresetDescKey"/> as in the Sims4Studio order.
+/// Sims4Studio also shows a <c>Region</c> text for each sculpt and modifier of a version 12 preset, where the data has
+/// none; that text is "EYES" even for the body modifiers of 63B4, so it is not used. <see cref="Archetype"/> holds the
+/// bits 0x01 to 0x10, or 0x1F, in game data; <see cref="DisplayIndex"/> 0 to 1200.</para>
 /// <para>Other versions have no verified layout and are refused. The original bytes are kept and written back
 /// unchanged. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
@@ -88,57 +97,94 @@ public sealed class CasPresetResource : TypedResource
     /// <summary>Format version (7 or 12); 0 when empty.</summary>
     public uint Version { get; private set; }
 
-    /// <summary>The ages and genders the preset is for.</summary>
-    public AgeGenderFlags AgeGender { get; private set; }
-
-    /// <summary>Version 12 only: gender bits 0x1000, 0x2000 or 0x3000 (meaning not established); null in version 7.</summary>
-    public uint? Unknown1 { get; private set; }
-
-    /// <summary>Version 12 only: 1 to 6 in game data (meaning not established); null in version 7.</summary>
-    public uint? Unknown2 { get; private set; }
+    /// <summary>Sims4Studio <c>AgeGenderFlags</c>: the ages and genders the preset is for.</summary>
+    public AgeGenderFlags AgeGenderFlags { get; private set; }
 
     /// <summary>
-    /// The face or body region of the preset (inferred, see remarks; for example 12 for a full-face preset and 28 for a
-    /// body preset).
+    /// Sims4Studio <c>BodyFrameGender</c>, version 12 only: gender bits 0x1000, 0x2000 or 0x3000 in game data; null in
+    /// version 7.
+    /// </summary>
+    public uint? BodyFrameGender { get; private set; }
+
+    /// <summary>
+    /// Sims4Studio <c>Species</c>, version 12 only, which Sims4Studio shows as text: 1 is "Human" and 2 "LargeDog" (1 to
+    /// 6 in game data); null in version 7.
+    /// </summary>
+    public uint? Species { get; private set; }
+
+    /// <summary>
+    /// Sims4Studio <c>Region</c>, the face or body region, which Sims4Studio shows as text: 0 is "EYES", 28 "BODY" and 32
+    /// "FUR" (0 to 12, 28 and 32 in game data; for example 12 for a full-face preset).
     /// </summary>
     public uint Region { get; private set; }
 
-    /// <summary>Version 12 only: 0, 1 or 2 in game data (meaning not established); null in version 7.</summary>
-    public uint? Unknown3 { get; private set; }
+    /// <summary>Sims4Studio <c>BodySubType</c>, version 12 only: 0, 1 or 2 in game data; null in version 7.</summary>
+    public uint? BodySubType { get; private set; }
 
-    /// <summary>Bits 0x01 to 0x10, 0x1F or 0 in game data (meaning not established).</summary>
-    public uint Unknown4 { get; private set; }
+    /// <summary>
+    /// Sims4Studio <c>Archetype</c>, which Sims4Studio shows as text: 0 is "NONE", 1 "CAUCASIAN" and 4 "ASIAN" (bits
+    /// 0x01 to 0x10, 0x1F or 0 in game data).
+    /// </summary>
+    public uint Archetype { get; private set; }
 
-    /// <summary>0 to 1200 in game data (for example 10, 30, 999); perhaps a sort order (meaning not established).</summary>
-    public float Unknown5 { get; private set; }
+    /// <summary>Sims4Studio <c>DisplayIndex</c> (0 to 1200 in game data, for example 10, 30, 999).</summary>
+    public float DisplayIndex { get; private set; }
 
-    /// <summary>0x811C9DC5 (FNV-32 of an empty string) in all game data (meaning not established).</summary>
-    public uint Unknown6 { get; private set; }
+    /// <summary>Sims4Studio <c>PresetNameKey</c>: a string table key (0x811C9DC5, the hash of an empty string, in all game data).</summary>
+    public uint PresetNameKey { get; private set; }
 
-    /// <summary>0x811C9DC5 (FNV-32 of an empty string) in all game data (meaning not established).</summary>
-    public uint Unknown7 { get; private set; }
+    /// <summary>Sims4Studio <c>PresetDescKey</c>: a string table key (0x811C9DC5, the hash of an empty string, in all game data).</summary>
+    public uint PresetDescKey { get; private set; }
 
-    /// <summary>The sculpts, in file order.</summary>
+    /// <summary>Sims4Studio <c>Sculpts</c>, in file order.</summary>
     public IReadOnlyList<CasPresetSculpt> Sculpts { get; private set; } = [];
 
-    /// <summary>The weighted sim modifiers, in file order.</summary>
+    /// <summary>Sims4Studio <c>Modifiers</c>: the weighted sim modifiers, in file order.</summary>
     public IReadOnlyList<CasPresetModifier> Modifiers { get; private set; } = [];
 
     /// <summary>
-    /// Four floats that follow a flag byte of 1 (0 to 1 in game data; meaning not established); null when the flag
-    /// is 0.
+    /// Sims4Studio <c>IsPhisyiqueSet</c> (spelled so by Sims4Studio): true when the flag byte after the modifiers is 1, and
+    /// the four physique values follow.
     /// </summary>
-    public IReadOnlyList<float>? UnknownFloats { get; private set; }
+    public bool IsPhysiqueSet { get; private set; }
 
-    /// <summary>Version 12 only: the CAS part that follows a flag byte of 1; null when the flag is 0 and in version 7.</summary>
-    public CasPresetPartReference? PartReference { get; private set; }
+    /// <summary>Sims4Studio <c>HeavyValue</c>, the first float (0 to 1 in game data); null when <see cref="IsPhysiqueSet"/> is false.</summary>
+    public float? HeavyValue { get; private set; }
 
-    /// <summary>Float before the tags (1 in most game data, otherwise 0 to 0.8; meaning not established).</summary>
-    public float Unknown8 { get; private set; }
+    /// <summary>Sims4Studio <c>FitValue</c> (0 to 1 in game data; place among the middle two inferred, see remarks); null when <see cref="IsPhysiqueSet"/> is false.</summary>
+    public float? FitValue { get; private set; }
+
+    /// <summary>Sims4Studio <c>LeanValue</c> (0 to 1 in game data; place among the middle two inferred, see remarks); null when <see cref="IsPhysiqueSet"/> is false.</summary>
+    public float? LeanValue { get; private set; }
+
+    /// <summary>Sims4Studio <c>BonyValue</c>, the last float (0 to 1 in game data); null when <see cref="IsPhysiqueSet"/> is false.</summary>
+    public float? BonyValue { get; private set; }
 
     /// <summary>
-    /// The CAS tags, in file order. Version 7 stores each value in 16 bits, version 12 in 32 bits, like CAS parts before
-    /// and from version 37.
+    /// Sims4Studio <c>IsPartSet</c>, version 12 only: true when the flag byte is 1, and a CAS part follows; null in
+    /// version 7.
+    /// </summary>
+    public bool? IsPartSet { get; private set; }
+
+    /// <summary>
+    /// Sims4Studio <c>CASPartInstance</c>: instance id of a CAS part (0x034AEECB) resource; null when
+    /// <see cref="IsPartSet"/> is not true.
+    /// </summary>
+    public ulong? CasPartInstance { get; private set; }
+
+    /// <summary>
+    /// Sims4Studio <c>PartBodyType</c>: the uint32 after <see cref="CasPartInstance"/>, a body type that Sims4Studio
+    /// shows as text: 59 (the only value in game data) is "FurBody", and "None" is shown when there is no part; null
+    /// when <see cref="IsPartSet"/> is not true.
+    /// </summary>
+    public uint? PartBodyType { get; private set; }
+
+    /// <summary>Sims4Studio <c>ChanceForRandom</c> (1 in most game data, otherwise 0 to 0.8).</summary>
+    public float ChanceForRandom { get; private set; }
+
+    /// <summary>
+    /// Sims4Studio <c>Tags</c>, in file order. Version 7 stores each value in 16 bits, version 12 in 32 bits, like CAS
+    /// parts before and from version 37.
     /// </summary>
     public IReadOnlyList<CaspFlag> Tags { get; private set; } = [];
 
@@ -155,15 +201,15 @@ public sealed class CasPresetResource : TypedResource
             throw new UnsupportedResourceVersionException(Name, version, MaxSupportedVersion);
         bool v12 = version == Version12;
 
-        var ageGender = (AgeGenderFlags)reader.ReadUInt32();
-        uint? unknown1 = v12 ? reader.ReadUInt32() : null;
-        uint? unknown2 = v12 ? reader.ReadUInt32() : null;
+        var ageGenderFlags = (AgeGenderFlags)reader.ReadUInt32();
+        uint? bodyFrameGender = v12 ? reader.ReadUInt32() : null;
+        uint? species = v12 ? reader.ReadUInt32() : null;
         uint region = reader.ReadUInt32();
-        uint? unknown3 = v12 ? reader.ReadUInt32() : null;
-        uint unknown4 = reader.ReadUInt32();
-        float unknown5 = reader.ReadSingle();
-        uint unknown6 = reader.ReadUInt32();
-        uint unknown7 = reader.ReadUInt32();
+        uint? bodySubType = v12 ? reader.ReadUInt32() : null;
+        uint archetype = reader.ReadUInt32();
+        float displayIndex = reader.ReadSingle();
+        uint presetNameKey = reader.ReadUInt32();
+        uint presetDescKey = reader.ReadUInt32();
 
         int sculptCount = reader.CheckCount(reader.ReadUInt32(), v12 ? 8 : 12, "sculpts");
         var sculpts = new CasPresetSculpt[sculptCount];
@@ -182,38 +228,52 @@ public sealed class CasPresetResource : TypedResource
             modifiers[i] = new CasPresetModifier(instance, weight, v12 ? null : reader.ReadUInt32());
         }
 
-        float[]? unknownFloats = null;
-        if (ReadFlag(ref reader, "unknown floats"))
-            unknownFloats = [reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle()];
-
-        CasPresetPartReference? partReference = null;
-        if (v12 && ReadFlag(ref reader, "CAS part reference"))
+        bool isPhysiqueSet = ReadFlag(ref reader, "physique");
+        float? heavy = null, fit = null, lean = null, bony = null;
+        if (isPhysiqueSet)
         {
-            ulong instance = reader.ReadUInt64();
-            partReference = new CasPresetPartReference(instance, reader.ReadUInt32());
+            heavy = reader.ReadSingle();
+            fit = reader.ReadSingle();
+            lean = reader.ReadSingle();
+            bony = reader.ReadSingle();
         }
 
-        float unknown8 = reader.ReadSingle();
+        bool? isPartSet = v12 ? ReadFlag(ref reader, "CAS part") : null;
+        ulong? casPartInstance = null;
+        uint? partBodyType = null;
+        if (isPartSet == true)
+        {
+            casPartInstance = reader.ReadUInt64();
+            partBodyType = reader.ReadUInt32();
+        }
+
+        float chanceForRandom = reader.ReadSingle();
 
         var tags = CaspFlagList.ReadTags(ref reader, use32BitValue: v12);
         reader.ExpectEnd();
 
         _raw = data.ToArray();
         Version = version;
-        AgeGender = ageGender;
-        Unknown1 = unknown1;
-        Unknown2 = unknown2;
+        AgeGenderFlags = ageGenderFlags;
+        BodyFrameGender = bodyFrameGender;
+        Species = species;
         Region = region;
-        Unknown3 = unknown3;
-        Unknown4 = unknown4;
-        Unknown5 = unknown5;
-        Unknown6 = unknown6;
-        Unknown7 = unknown7;
+        BodySubType = bodySubType;
+        Archetype = archetype;
+        DisplayIndex = displayIndex;
+        PresetNameKey = presetNameKey;
+        PresetDescKey = presetDescKey;
         Sculpts = sculpts;
         Modifiers = modifiers;
-        UnknownFloats = unknownFloats;
-        PartReference = partReference;
-        Unknown8 = unknown8;
+        IsPhysiqueSet = isPhysiqueSet;
+        HeavyValue = heavy;
+        FitValue = fit;
+        LeanValue = lean;
+        BonyValue = bony;
+        IsPartSet = isPartSet;
+        CasPartInstance = casPartInstance;
+        PartBodyType = partBodyType;
+        ChanceForRandom = chanceForRandom;
         Tags = tags;
     }
 

@@ -4,7 +4,8 @@ using TS4Tools.Wrappers.MiscResource;
 namespace TS4Tools.Wrappers;
 
 /// <summary>
-/// A single version 16 color timeline: the lighting, sky, cloud, fog and bloom curves of one day/night cycle.
+/// Color timeline data (Sims4Studio <c>ColorTimelineDataResource</c>): a single version 16 color timeline, the lighting,
+/// sky, cloud, fog and bloom curves of one day/night cycle.
 /// Type ID: 0xFD57A8D7
 /// </summary>
 /// <remarks>
@@ -20,20 +21,24 @@ namespace TS4Tools.Wrappers;
 /// 16 curves (ambient ... cloud shadow), uint32 pointOfInterestId, 2 curves (bloom),
 /// float sunriseTime, float sunsetTime, 5 curves (dense fog, moon and sun radius),
 /// float starsAppearTime, float starsDisappearTime, uint8 remapTimeline,
-/// 1 curve (unknownColors), uint32 unknown1, uint32 unknown2
+/// 1 curve (unknownList), float unknown1, float unknown2
 /// curve = uint32 count, then count times: float r, float g, float b, float a, float time
 /// </code>
 /// <para>The names up to <see cref="RemapTimeline"/> are the legacy names, and the game values fit them: sunrise 6,
-/// sunset 18, stars appear 18 and disappear 6, remap 1, point of interest 0 in every resource. Legacy does not know
-/// the rest, so it has neutral names: <see cref="UnknownColors"/> has 8 points with times 0 to 1 and color-like values
-/// (for example 37, 38, 42, 1 or 128, 128, 128, 1), and <see cref="Unknown1"/> and <see cref="Unknown2"/> are 0 in
-/// every resource. Which of these version 15 added and which version 16 added is not known.</para>
+/// sunset 18, stars appear 18 and disappear 6, remap 1, point of interest 0 in every resource. The Sims4Studio exports of
+/// 2 resources (<c>FD57A8D7:00000000:0FC8A34AFF6CD727</c> and <c>FD57A8D7:00000000:288A55F9A30BC07E</c>) show the same
+/// names in the same order and the same values. They label the rest only <c>U1</c> (a curve), <c>F1</c> and <c>F2</c>
+/// (two floats), so it has neutral names: <see cref="UnknownList"/> has 8 points with times 0 to 1 and color-like
+/// values (for example 37, 38, 42, 1 or 128, 128, 128, 1), and <see cref="Unknown1"/> and <see cref="Unknown2"/> are 0
+/// in every resource. Sims4Studio shows these two as floats, so they are read as floats (the wrapper read them as
+/// uint32 before; the bytes are the same). Which of these version 15 added and which version 16 added is not
+/// known.</para>
 /// <para>Other versions have no verified layout and are refused. The original bytes are kept and written back
 /// unchanged. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
-public sealed class ColorTimelineResource : TypedResource
+public sealed class ColorTimelineDataResource : TypedResource
 {
-    /// <summary>Type ID for color timelines.</summary>
+    /// <summary>Type ID for color timeline data.</summary>
     public const uint TypeId = 0xFD57A8D7;
 
     /// <summary>The highest (and only) version found in game data.</summary>
@@ -140,27 +145,29 @@ public sealed class ColorTimelineResource : TypedResource
     /// <summary>Legacy <c>RemapTimeline</c> (version 14 and later; true in all game data).</summary>
     public bool RemapTimeline { get; private set; }
 
-    /// <summary>A curve that legacy does not know (8 points in all game data; meaning not established).</summary>
-    public IReadOnlyList<TimelineColorData> UnknownColors { get; private set; } = [];
+    /// <summary>
+    /// Sims4Studio <c>U1</c>: a curve that legacy does not know (8 points in all game data; meaning not established).
+    /// </summary>
+    public IReadOnlyList<TimelineColorData> UnknownList { get; private set; } = [];
 
-    /// <summary>First uint32 after <see cref="UnknownColors"/> (0 in all game data; meaning not established).</summary>
-    public uint Unknown1 { get; private set; }
+    /// <summary>Sims4Studio <c>F1</c>: first float after <see cref="UnknownList"/> (0 in all game data; meaning not established).</summary>
+    public float Unknown1 { get; private set; }
 
-    /// <summary>Last uint32 of the resource (0 in all game data; meaning not established).</summary>
-    public uint Unknown2 { get; private set; }
+    /// <summary>Sims4Studio <c>F2</c>: last float of the resource (0 in all game data; meaning not established).</summary>
+    public float Unknown2 { get; private set; }
 
     /// <inheritdoc/>
-    public ColorTimelineResource(ResourceKey key, ReadOnlyMemory<byte> data) : base(key, data) { }
+    public ColorTimelineDataResource(ResourceKey key, ReadOnlyMemory<byte> data) : base(key, data) { }
 
     /// <inheritdoc/>
     protected override void Parse(ReadOnlySpan<byte> data)
     {
         // Source: WorldColorTimelineResource.cs lines 203-239 (field order up to remapTimeline); the rest is from game
         // data (see class remarks).
-        var reader = new BoundedSpanReader(data, "Color timeline");
+        var reader = new BoundedSpanReader(data, "Color timeline data");
         uint version = reader.ReadUInt32();
         if (!SupportedVersions.Contains(version))
-            throw new UnsupportedResourceVersionException("Color timeline", version, MaxSupportedVersion);
+            throw new UnsupportedResourceVersionException("Color timeline data", version, MaxSupportedVersion);
 
         var ambient = ReadCurve(ref reader);
         var directional = ReadCurve(ref reader);
@@ -191,9 +198,9 @@ public sealed class ColorTimelineResource : TypedResource
         float starsAppear = reader.ReadSingle();
         float starsDisappear = reader.ReadSingle();
         bool remap = reader.ReadByte() != 0;
-        var unknownColors = ReadCurve(ref reader);
-        uint unknown1 = reader.ReadUInt32();
-        uint unknown2 = reader.ReadUInt32();
+        var unknownList = ReadCurve(ref reader);
+        float unknown1 = reader.ReadSingle();
+        float unknown2 = reader.ReadSingle();
         reader.ExpectEnd();
 
         _raw = data.ToArray();
@@ -227,7 +234,7 @@ public sealed class ColorTimelineResource : TypedResource
         StarsAppearTime = starsAppear;
         StarsDisappearTime = starsDisappear;
         RemapTimeline = remap;
-        UnknownColors = unknownColors;
+        UnknownList = unknownList;
         Unknown1 = unknown1;
         Unknown2 = unknown2;
     }

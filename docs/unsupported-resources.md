@@ -65,7 +65,7 @@ None.
 | `0x0418FE2A` | CFEN | CfenResource | 5,548 |
 | `0x053A3E7B` | UNKN | TextResource | 4,375 |
 | `0x067CAA11` | BGEO | BlendGeometryResource | 4,778 |
-| `0x06AC244F` | UNKN | ClipCompanionResource | 4,205 |
+| `0x06AC244F` | UNKN | TimelineEventsResource | 4,205 |
 | `0x07576A17` | UNKN | CutoutPolyResource | 1,089 |
 | `0x07936CE0` | SPLT | CblkResource | 244 |
 | `0x0D338A3A` | THUM | ThumbnailResource | 468 |
@@ -97,7 +97,7 @@ None.
 | `0x346CB93E` | UNKN | PythonPickleResource | 252 |
 | `0x376840D7` | _AVI | VideoResource | 277 |
 | `0x3924DE26` | _BPT | BlueprintResource | 88 |
-| `0x3A1E944E` | UNKN | TransformPathResource | 332 |
+| `0x3A1E944E` | UNKN | PathResource | 332 |
 | `0x3BD45407` | _HHI | ThumbnailResource | 1,190 |
 | `0x3C1AF1F2` | THUM | ThumbnailResource | 298,897 |
 | `0x3C2A8647` | THUM | ThumbnailResource | 397,590 |
@@ -125,7 +125,7 @@ None.
 | `0x78C8BCE4` | WRMF | WorldManifestResource | 340 |
 | `0x81CA1A10` | MTBL | MtblResource | 49,427 |
 | `0x84C23219` | CFLT | CfltResource | 607 |
-| `0x8B18FF6E` | UNKN | HotspotControlResource | 2,226 |
+| `0x8B18FF6E` | UNKN | SimHotspotControlResource | 2,226 |
 | `0x8E71065D` | UNKN | ThumbnailResource | 3,542 |
 | `0x8EAF13DE` | _RIG | RigResource | 18,955 |
 | `0x9151E6BC` | CWST | HalfWallResource | 60 |
@@ -165,7 +165,7 @@ None.
 | `0xBDD82221` | AUEV | AuevResource | 3,160 |
 | `0xC0DB5AE7` | OBJD | ObjectDefinitionResource | 436,262 |
 | `0xC202C770` | _XML | TextResource | 98 |
-| `0xC4DFAE6D` | UNKN | PetCoatPatternResource | 5,410 |
+| `0xC4DFAE6D` | UNKN | PeltPresetResource | 5,410 |
 | `0xC582D2FB` | _XML | TextResource | 79 |
 | `0xC5F6763E` | CNTX | SimModifierResource | 5,935 |
 | `0xCC09004D` | UNKN | LadderResource | 152 |
@@ -185,8 +185,8 @@ None.
 | `0xEAA32ADD` | UNKN | CasPresetResource | 7,115 |
 | `0xEBCBB16C` | CTPT | CtptResource | 374 |
 | `0xF1EDBD86` | CRPT | CrptResource | 1,424 |
-| `0xFD04E3BE` | PRPX | AudioPropertyResource | 209,041 |
-| `0xFD57A8D7` | UNKN | ColorTimelineResource | 14 |
+| `0xFD04E3BE` | PRPX | AudioConfigurationResource | 209,041 |
+| `0xFD57A8D7` | UNKN | ColorTimelineDataResource | 14 |
 | `0xFE33068E` | UNKN | WallTrimResource | 461 |
 | `0xFF56010C` | UNKN | ObjectCatalogSetResource | 1,421 |
 

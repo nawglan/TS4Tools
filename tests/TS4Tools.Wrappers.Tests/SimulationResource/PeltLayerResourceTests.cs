@@ -11,9 +11,10 @@ namespace TS4Tools.Wrappers.Tests.SimulationResource;
 /// LEGACY ANALYSIS:
 /// - Legacy s4pi has no wrapper and does not name the type (it is not in Extensions.txt). The tag list is the CAS part
 ///   flag list (Handlers/Flag.cs: uint16 category, uint32 value).
-/// - Layout verified against all 2,545 game resources (versions 5, 6 and 8): uint32 version, uint32 species flags,
-///   float, uint8, [v6+] uint64 linked layer, uint32 name key, [v8] uint32 locked description key + uint8, uint64 RLE
-///   image, uint64 DST image, uint32 tag count, 6-byte tags.
+/// - Layout verified against all 2,545 game resources (versions 5, 6 and 8): uint32 version, uint32 unknown1, float
+///   sortOrder, uint8 layerUsage, [v6+] uint64 linkedPeltLayer, uint32 nameKey, [v8] uint32
+///   gameplayLockedDescriptionKey + uint8 unknown2, uint64 textureKey (RLE image), uint64 thumbnailKey (DST image),
+///   uint32 tag count, 6-byte tags. Names from the Sims4Studio exports (PeltLayerResource) of 1C0FD and 1C1B1.
 /// - The literals below are real resources from the game. The wrapper keeps the original bytes, so a round trip is
 ///   byte-identical.
 /// </summary>
@@ -40,15 +41,15 @@ public class PeltLayerResourceTests
 
         layer.IsEmpty.Should().BeFalse();
         layer.Version.Should().Be(5u);
-        layer.SpeciesFlags.Should().Be(0x14u);
-        layer.Unknown1.Should().Be(5f);
-        layer.Unknown2.Should().Be(2);
-        layer.LinkedLayerInstance.Should().BeNull();
+        layer.Unknown1.Should().Be(0x14u);
+        layer.SortOrder.Should().Be(5f);
+        layer.LayerUsage.Should().Be(2);
+        layer.LinkedPeltLayer.Should().BeNull();
         layer.NameKey.Should().Be(0xC4FA1C4Cu);
         layer.GameplayLockedDescriptionKey.Should().BeNull();
-        layer.Unknown3.Should().BeNull();
-        layer.RleImageInstance.Should().Be(0x8BDE22F69D4D2893ul);
-        layer.DstImageInstance.Should().Be(0x53165E0EAC2492C1ul);
+        layer.Unknown2.Should().BeNull();
+        layer.TextureKey.Should().Be(0x8BDE22F69D4D2893ul);
+        layer.ThumbnailKey.Should().Be(0x53165E0EAC2492C1ul);
         layer.Tags.Should().Equal(new CaspFlag(0x75, 0x6B0));
     }
 
@@ -58,13 +59,13 @@ public class PeltLayerResourceTests
         var layer = new PeltLayerResource(Key, Version6());
 
         layer.Version.Should().Be(6u);
-        layer.SpeciesFlags.Should().Be(0x02u);
-        layer.Unknown2.Should().Be(1);
-        layer.LinkedLayerInstance.Should().Be(0x4ACF9ul);
+        layer.Unknown1.Should().Be(0x02u);
+        layer.LayerUsage.Should().Be(1);
+        layer.LinkedPeltLayer.Should().Be(0x4ACF9ul);
         layer.NameKey.Should().Be(0u);
         layer.GameplayLockedDescriptionKey.Should().BeNull();
-        layer.RleImageInstance.Should().Be(0xCA2467E0A4D2B860ul);
-        layer.DstImageInstance.Should().Be(0ul);
+        layer.TextureKey.Should().Be(0xCA2467E0A4D2B860ul);
+        layer.ThumbnailKey.Should().Be(0ul);
         layer.Tags.Should().Equal(new CaspFlag(0x6D, 0xADB));
     }
 
@@ -74,13 +75,72 @@ public class PeltLayerResourceTests
         var layer = new PeltLayerResource(Key, Version8());
 
         layer.Version.Should().Be(8u);
-        layer.Unknown2.Should().Be(6);
-        layer.LinkedLayerInstance.Should().Be(0ul);
+        layer.LayerUsage.Should().Be(6);
+        layer.LinkedPeltLayer.Should().Be(0ul);
         layer.NameKey.Should().Be(0u);
         layer.GameplayLockedDescriptionKey.Should().Be(0x159BEC65u);
-        layer.Unknown3.Should().Be((byte)2);
-        layer.RleImageInstance.Should().Be(0xB5B23004EA77D96Cul);
-        layer.DstImageInstance.Should().Be(0x04A750E892EEB0B3ul);
+        layer.Unknown2.Should().Be((byte)2);
+        layer.TextureKey.Should().Be(0xB5B23004EA77D96Cul);
+        layer.ThumbnailKey.Should().Be(0x04A750E892EEB0B3ul);
+        layer.Tags.Should().BeEmpty();
+    }
+
+    /// <summary>26AF8338:00000000:000000000001C0FD from Delta/EP04/ClientDeltaBuild0.package (version 8, 8 tags).</summary>
+    private static byte[] Export1C0FD() => Convert.FromHexString(
+        "080000001400000000000000000000000000000000000000000000000000CB45BEC5747654B3000000000000000008000000750003070000" +
+        "7500A20700007500090700007500C306000075000C0700007500E00600007500F60600007500F7060000");
+
+    /// <summary>26AF8338:00000000:000000000001C1B1 from Delta/EP04/ClientDeltaBuild0.package (version 8, 4 tags).</summary>
+    private static byte[] Export1C1B1() => Convert.FromHexString(
+        "08000000140000000000000000000000000000000000000000000000000022207682723E51CA0000000000000000040000007500CC060000" +
+        "75000F0700007500F40600007500FA060000");
+
+    [Fact]
+    public void Parse_ExportedLayers_MatchSims4StudioExports()
+    {
+        // Sims4Studio 1C0FD: Version 8, LayerUsage "Pattern", SortOrder 0, U2 0x14, NameKey 0, TextureKey
+        // 0xB3547674C5BE45CB, ThumbnailKey 0, LinkedPeltLayer 0, B1 0, GameplayLockedDescriptionKey 0, 8 Breed tags.
+        var a = new PeltLayerResource(Key, Export1C0FD());
+        a.Version.Should().Be(8u);
+        a.LayerUsage.Should().Be(0);
+        a.SortOrder.Should().Be(0f);
+        a.Unknown1.Should().Be(0x14u);
+        a.NameKey.Should().Be(0u);
+        a.TextureKey.Should().Be(0xB3547674C5BE45CBul);
+        a.ThumbnailKey.Should().Be(0ul);
+        a.LinkedPeltLayer.Should().Be(0ul);
+        a.Unknown2.Should().Be((byte)0);
+        a.GameplayLockedDescriptionKey.Should().Be(0u);
+        a.Tags.Should().Equal(
+            new CaspFlag(0x75, 0x703), new CaspFlag(0x75, 0x7A2), new CaspFlag(0x75, 0x709), new CaspFlag(0x75, 0x6C3),
+            new CaspFlag(0x75, 0x70C), new CaspFlag(0x75, 0x6E0), new CaspFlag(0x75, 0x6F6), new CaspFlag(0x75, 0x6F7));
+
+        // Sims4Studio 1C1B1: the same, with TextureKey 0xCA513E7282762022 and 4 Breed tags.
+        var b = new PeltLayerResource(Key, Export1C1B1());
+        b.Unknown1.Should().Be(0x14u);
+        b.TextureKey.Should().Be(0xCA513E7282762022ul);
+        b.Tags.Should().Equal(
+            new CaspFlag(0x75, 0x6CC), new CaspFlag(0x75, 0x70F), new CaspFlag(0x75, 0x6F4), new CaspFlag(0x75, 0x6FA));
+        b.Data.ToArray().Should().Equal(Export1C1B1());
+    }
+
+    [Fact]
+    public void Parse_Version8_MatchesSims4StudioExport()
+    {
+        // Version8() is 26AF8338:00000000:000000000006E5A5. Sims4Studio: LayerUsage 6, SortOrder 0, U2 2, NameKey 0,
+        // LinkedPeltLayer 0, GameplayLockedDescriptionKey 0x159BEC65, B1 2, TextureKey 0xB5B23004EA77D96C,
+        // ThumbnailKey 0x04A750E892EEB0B3, no tags. U2 is 2 here and 0x14 in the dog layers, which places it.
+        var layer = new PeltLayerResource(Key, Version8());
+
+        layer.Unknown1.Should().Be(2u);
+        layer.SortOrder.Should().Be(0f);
+        layer.LayerUsage.Should().Be(6);
+        layer.LinkedPeltLayer.Should().Be(0ul);
+        layer.NameKey.Should().Be(0u);
+        layer.GameplayLockedDescriptionKey.Should().Be(0x159BEC65u);
+        layer.Unknown2.Should().Be((byte)2);
+        layer.TextureKey.Should().Be(0xB5B23004EA77D96Cul);
+        layer.ThumbnailKey.Should().Be(0x04A750E892EEB0B3ul);
         layer.Tags.Should().BeEmpty();
     }
 

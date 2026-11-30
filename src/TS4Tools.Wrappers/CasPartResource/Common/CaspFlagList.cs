@@ -77,7 +77,7 @@ public sealed class CaspFlagList : List<CaspFlag>
     /// <summary>
     /// Reads a uint32 tag count and that many tags from a bounded reader. The count is checked against the bytes
     /// that remain before anything is allocated. Used by the wrappers that store the same counted list outside CAS
-    /// parts (CAS presets, color palettes, pelt layers, pet coat patterns, sim presets).
+    /// parts (CAS presets, color palettes, pelt layers, pelt presets, sim presets).
     /// </summary>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/Handlers/Flag.cs lines 36-42 and 49-54 (one
