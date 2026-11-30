@@ -359,6 +359,31 @@ public class GameFormatTypeRegistrationTests
         resource.Data.Length.Should().Be(0);
     }
 
+    // ------------------------------------------------------------------
+    // Description resources of the simulation packages (lot, world, region, household), pelt brush, CAS color palette
+    // and sync point schema: no legacy wrapper; only 0x729F6C4F and 0xD65DAFF9 are named in Extensions.txt (lines 148
+    // and 225). Each class has its own layout tests (SimulationResource folder); the game ships 0-byte resources of
+    // four of these types in its delta packages, so every one of them must wrap and round-trip empty.
+    // ------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(0x01942E2Cu, typeof(LotDescriptionResource))]
+    [InlineData(0xA680EA4Bu, typeof(WorldDescriptionResource))]
+    [InlineData(0xD65DAFF9u, typeof(RegionDescriptionResource))]
+    [InlineData(0x729F6C4Fu, typeof(HouseholdDescriptionResource))]
+    [InlineData(0x9D7E7558u, typeof(PeltBrushResource))]
+    [InlineData(0xA7815676u, typeof(CasColorPaletteResource))]
+    [InlineData(0x2D277213u, typeof(SyncPointSchemaResource))]
+    public void SimulationDescriptionTypes_ResolveToWrapper_AndWrapEmptyAsEmpty(uint type, Type expected)
+    {
+        Registry.GetFactory(type).Should().NotBeNull();
+
+        var resource = Registry.CreateResource(new ResourceKey(type, 0, 1), ReadOnlyMemory<byte>.Empty, alwaysDefault: false);
+
+        resource.Should().BeOfType(expected);
+        resource.Data.Length.Should().Be(0);
+    }
+
     [Theory]
     [InlineData(0x6DFF1A66u)]
     [InlineData(0xB93A9915u)]

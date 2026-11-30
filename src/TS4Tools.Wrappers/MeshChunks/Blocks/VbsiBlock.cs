@@ -65,7 +65,7 @@ public sealed class VbsiBlock : RcolBlock
     /// </summary>
     protected override void Parse(ReadOnlySpan<byte> data)
     {
-        var r = new RcolSpanReader(data);
+        var r = new BoundedSpanReader(data);
         Segments.Clear();
         int count = r.ReadCount(12);
         for (int i = 0; i < count; i++)

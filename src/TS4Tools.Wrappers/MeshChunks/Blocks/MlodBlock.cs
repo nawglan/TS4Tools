@@ -77,7 +77,7 @@ public sealed class MlodBlock : RcolBlock
         if (tag != Tag)
             throw new InvalidDataException($"Invalid MLOD tag: expected '{Tag}', got '{tag}'");
 
-        var r = new RcolSpanReader(data, 4);
+        var r = new BoundedSpanReader(data, 4);
         Version = r.ReadUInt32();
 
         Meshes.Clear();
@@ -203,7 +203,7 @@ public sealed class MlodMesh
     /// <summary>
     /// Parses a mesh. Source: MLOD.cs lines 324-362 (version 0x206 extra bounds: see <see cref="ExtraBounds"/>).
     /// </summary>
-    internal static MlodMesh Parse(ref RcolSpanReader r, uint version)
+    internal static MlodMesh Parse(ref BoundedSpanReader r, uint version)
     {
         uint expectedSize = r.ReadUInt32();
         int start = r.Position;
