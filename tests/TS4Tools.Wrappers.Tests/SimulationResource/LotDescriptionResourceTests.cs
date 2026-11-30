@@ -127,8 +127,10 @@ public class LotDescriptionResourceTests
     }
 
     [Fact]
-    public void Parse_Version12WithHousehold_ReadsTheLastField()
+    public void Parse_Version12WithHousehold_MatchesSims4StudioExport()
     {
+        // Export of 01942E2C:00000000:0000000000059C66: BuildingNameKey 0xECAD83E7, HouseholdTemplateId
+        // 0x015B0D092891F142, Unknown 0, Unknown2 0.
         var lot = new LotDescriptionResource(Key, Version12WithHousehold());
 
         lot.LotSizeX.Should().Be(20);

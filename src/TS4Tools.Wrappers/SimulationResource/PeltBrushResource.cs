@@ -20,10 +20,9 @@ namespace TS4Tools.Wrappers;
 /// <c>9D7E7558:00000000:0000000000075B1A</c> (both version 8); the keys and the six scalars of both exports match the
 /// bytes. Sims4Studio labels the scalars only <c>B1</c> and <c>F1</c> to <c>F5</c>, so they have neutral names here:
 /// <see cref="Unknown1"/> is "B1" and <see cref="Unknown2"/> to <see cref="Unknown6"/> are "F1" to "F5".</para>
-/// <para>For the 8 bytes that version 8 adds, Sims4Studio lists <c>GameplayLockedDescriptionKey</c> and <c>U1</c>, both
-/// 0 in the two exports. The first uint32 holds a 32-bit hash in 9 of the 140 distinct version 8 contents and the
-/// second is 0 in all of them, so the first is taken as the description key. This order is not confirmed by an export
-/// with a non-zero value.</para>
+/// <para>For the 8 bytes that version 8 adds, Sims4Studio lists <c>GameplayLockedDescriptionKey</c> and <c>U1</c>. An
+/// export of <c>9D7E7558:00000000:000000000006DC85</c> shows the key 0x37EC212A, which is the first uint32. The
+/// second (<see cref="Unknown7"/>) is 0 in all game data.</para>
 /// <para>Other versions have no verified layout and are refused. The original bytes are kept and written back
 /// unchanged. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
@@ -72,7 +71,7 @@ public sealed class PeltBrushResource : TypedResource
 
     /// <summary>
     /// Sims4Studio "GameplayLockedDescriptionKey": string table key of the text shown while the brush is locked; null
-    /// in version 6. See the class remarks: the position is taken from game data.
+    /// in version 6.
     /// </summary>
     public uint? GameplayLockedDescriptionKey { get; private set; }
 

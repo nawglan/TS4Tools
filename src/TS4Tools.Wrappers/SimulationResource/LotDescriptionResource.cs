@@ -25,13 +25,14 @@ namespace TS4Tools.Wrappers;
 /// version 11 (84 bytes) adds:  uint32 unknown2
 /// version 12 (92 bytes) adds:  uint64 householdTemplateId
 /// </code>
-/// <para>The names come from Sims4Studio JSON exports of <c>01942E2C:00000000:0000000000005096</c> (version 6) and
-/// <c>01942E2C:00000000:0000000000078D34</c> (version 12). The world id, lot id, price, lot size, the editable and
-/// auto-test bytes and the ambience id of the exports match the bytes. The other fields are 0 in both exports; their
+/// <para>The names come from Sims4Studio JSON exports of <c>01942E2C:00000000:0000000000005096</c> (version 6),
+/// <c>01942E2C:00000000:0000000000078D34</c> and <c>01942E2C:00000000:0000000000059C66</c> (both version 12). The world
+/// id, lot id, price, lot size, the editable and auto-test bytes, the ambience id, the building name key and the
+/// household template id of the exports match the bytes. The other fields are 0 in all three exports; their
 /// names follow from their size and from the order in which Sims4Studio lists them. The file order of the last three
 /// fields comes from game data, because each one arrives with its own version: Sims4Studio lists
 /// <c>HouseholdTemplateId</c> before the two it labels only <c>Unknown</c> (a number) and <c>Unknown2</c> (8 hex
-/// digits), but the uint64 is the last field in the file. <see cref="Unknown1"/> is "Unknown" and
+/// digits), but the uint64 is the last field in the file, and the third export confirms it there (0x015B0D092891F142). <see cref="Unknown1"/> is "Unknown" and
 /// <see cref="Unknown2"/> is "Unknown2".</para>
 /// <para>Versions 7 and 8 and versions above 12 are not in game data and are refused. The original bytes are kept and
 /// written back unchanged. A resource of length 0 is valid and stays empty.</para>

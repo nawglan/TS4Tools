@@ -62,9 +62,8 @@ public class HouseholdDescriptionResourceTests
     /// <summary>729F6C4F:00000000:0000000000059C63 from EP15/ClientFullBuild0.package: version 18 with rental values.</summary>
     private static byte[] Version18Rental() => Convert.FromHexString(
         "1200000016B68E59C1F2CF00" + Reserved +
-        "0000000000000000000000000000000000000030000000000000000000000000000000000000010000000000000004" +
-        "00F6CF000000000000000000000000669C05000000000000000000000000000000000000000000000000000000000000" +
-        "0000000063000100000000000000002C0100000E000000");
+        "000000000000000000000000000000000000003000000000000000000000000000000000000000010000000000000400F6CF0000" +
+        "00000000000000000000669C050000000000000000000000000000000000000000000000000000000000000000000063000100000000000000002C0100000E000000");
 
     [Fact]
     public void Parse_Version18_MatchesSims4StudioExport()
@@ -98,6 +97,10 @@ public class HouseholdDescriptionResourceTests
         household.VenueTuningId.Should().Be(0ul);
         household.Unknown3.Should().Be(1);
         household.Unknown4.Should().Be(0f);
+        household.RentalLeaseLength.Should().Be(0);
+        household.RentalUnitNumber.Should().Be(0);
+        household.RentalActivePlex.Should().Be(0u);
+        household.RentalUnitSize.Should().Be(0u);
         household.RentalData.ToArray().Should().Equal(new byte[19]);
     }
 
@@ -125,6 +128,10 @@ public class HouseholdDescriptionResourceTests
         household.VenueTuningId.Should().BeNull();
         household.Unknown3.Should().BeNull();
         household.Unknown4.Should().BeNull();
+        household.RentalLeaseLength.Should().BeNull();
+        household.RentalUnitNumber.Should().BeNull();
+        household.RentalActivePlex.Should().BeNull();
+        household.RentalUnitSize.Should().BeNull();
         household.RentalData.Length.Should().Be(0);
     }
 
@@ -223,11 +230,22 @@ public class HouseholdDescriptionResourceTests
     }
 
     [Fact]
-    public void Parse_Version18Rental_ExposesTheRentalBytes()
+    public void Parse_Version18Rental_MatchesSims4StudioExport()
     {
+        // Export of 729F6C4F:00000000:0000000000059C63: U1 0x100, LotTemplateId 0xCFF60004, LotDescription 0x59C66,
+        // B1 0, RentalLeaseLength 99, RentalUnitNumber 1, RentalActivePlex 0x12C, RentalUnitSize 14.
         var household = new HouseholdDescriptionResource(Key, Version18Rental());
 
+        household.LotNameHash.Should().Be(0x598EB616u);
+        household.LotDescriptionHash.Should().Be(0x00CFF2C1u);
+        household.Unknown1.Should().Be(0x100u);
+        household.LotTemplateId.Should().Be(0xCFF60004ul);
         household.LotDescription.Should().Be(0x59C66ul);
+        household.Unknown3.Should().Be(0);
+        household.RentalLeaseLength.Should().Be(99);
+        household.RentalUnitNumber.Should().Be(1);
+        household.RentalActivePlex.Should().Be(0x12Cu);
+        household.RentalUnitSize.Should().Be(14u);
         household.RentalData.ToArray().Should().Equal(
             Convert.FromHexString("63000100000000000000002C0100000E000000"));
     }
@@ -293,6 +311,20 @@ public class HouseholdDescriptionResourceTests
         var act = () => new HouseholdDescriptionResource(Key, data);
 
         act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Theory]
+    [InlineData(144)]   // between the lease length and the unit number
+    [InlineData(146)]
+    [InlineData(153)]
+    public void Parse_NonZeroUnsplitRentalByte_IsRefused(int offset)
+    {
+        var data = Version18Rental();
+        data[offset] = 1;
+
+        var act = () => new HouseholdDescriptionResource(Key, data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*rental*");
     }
 
     [Theory]

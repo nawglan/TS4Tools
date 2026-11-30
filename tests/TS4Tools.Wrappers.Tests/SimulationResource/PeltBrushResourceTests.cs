@@ -28,7 +28,10 @@ public class PeltBrushResourceTests
     private static byte[] Version6() => Convert.FromHexString(
         "06000000EAE5E1253BB366034659CF790EFF6AA700000020400000E03F0000403F0000A04000002041");
 
-    /// <summary>9D7E7558:00000000:000000000006DC85 (EP18, version 8): a non-zero first uint32 after the floats.</summary>
+    /// <summary>
+    /// 9D7E7558:00000000:000000000006DC85 (EP18, version 8). Its Sims4Studio export shows B1 9 and
+    /// GameplayLockedDescriptionKey 0x37EC212A.
+    /// </summary>
     private static byte[] Version8Locked() => Convert.FromHexString(
         "08000000937EF5D46ED6FCEEB5CA88000D7B1422090000A040000080400000004000001041000000002A21EC3700000000");
 
