@@ -191,6 +191,14 @@ public static class ResourceViewerFactory
                     vm.LoadThumbnailResource(thumbnail);
                     return new(vm, wrapper, ResourceViewKind.Image);
                 }
+                case BlueprintImageResource { IsEmpty: false } blueprintImage:
+                {
+                    // No legacy control: the de-obfuscated picture is JFIF+ALFA, shown like a thumbnail
+                    // (BuiltInValueControl.cs lines 428-472). The wrapper stays the BPI one, so nothing is imported.
+                    var vm = new ImageViewerViewModel();
+                    vm.LoadThumbnailResource(new ThumbnailResource(key, blueprintImage.Picture));
+                    return new(vm, wrapper, ResourceViewKind.Image);
+                }
                 case RcolResource rcol:
                 {
                     var vm = new RcolViewerViewModel();

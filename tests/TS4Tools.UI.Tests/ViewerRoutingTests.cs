@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using SkiaSharp;
 using TS4Tools.Resources;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.ViewModels.Editors;
@@ -307,6 +308,31 @@ public sealed class ViewerRoutingTests
         var selection = Route<ThumbnailResourceFactory>();
         selection.Kind.Should().Be(ResourceViewKind.Image);
         selection.Wrapper.Should().BeOfType<ThumbnailResource>();
+    }
+
+    [Fact]
+    public void BlueprintImage_RoutesToImageViewer_AndEmptyToValueView()
+    {
+        // The de-obfuscated picture of a blueprint image is shown like a thumbnail; an empty one has no picture.
+        Route<BlueprintImageResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+
+        using var bitmap = new SKBitmap(6, 4);
+        bitmap.Erase(SKColors.Green);
+        using var image = SKImage.FromBitmap(bitmap);
+        using var encoded = image.Encode(SKEncodedImageFormat.Jpeg, 90);
+        var jpeg = encoded.ToArray();
+        var data = new byte[BlueprintImageResource.HeaderSize + jpeg.Length];
+        BinaryPrimitives.WriteUInt32LittleEndian(data, (uint)jpeg.Length);
+        BlueprintImageResource.TransformPayload(jpeg).CopyTo(data, BlueprintImageResource.HeaderSize);
+        var key = new ResourceKey(BlueprintImageResource.TypeId, 2, 1);
+
+        var selection = ResourceViewerFactory.Create(key, data, CreateRegistry(), Defaults);
+
+        selection.Kind.Should().Be(ResourceViewKind.Image);
+        selection.Wrapper.Should().BeOfType<BlueprintImageResource>();
+        var vm = selection.EditorViewModel.Should().BeOfType<ImageViewerViewModel>().Subject;
+        vm.FormatName.Should().Be("JFIF");
+        vm.DataSize.Should().Be(jpeg.Length, "the viewer gets the decoded picture, not the obfuscated resource");
     }
 
     [Fact]
