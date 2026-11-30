@@ -347,7 +347,12 @@ public sealed class SwarmItemList<T> : IReadOnlyList<T>
     }
 
     /// <summary>Offset of item <paramref name="index"/> from the start of the resource.</summary>
-    public int GetOffset(int index) => _offsets[index];
+    public int GetOffset(int index)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, _offsets.Length);
+        return _offsets[index];
+    }
 
     /// <inheritdoc/>
     public IEnumerator<T> GetEnumerator()

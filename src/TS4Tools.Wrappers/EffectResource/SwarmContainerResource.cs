@@ -299,6 +299,8 @@ public abstract class SwarmContainerResource : TypedResource
         {
             effectOffsets[i] = r.Position;
             var effect = SwarmVisualEffect.Read(ref r);
+            // A block of type VisualEffect may reference its own effect, and such references may form a cycle; only
+            // the range is checked here. Code that follows these references needs a visited set.
             for (int b = 0; b < effect.Blocks.Count; b++)
             {
                 var block = effect.Blocks[b];

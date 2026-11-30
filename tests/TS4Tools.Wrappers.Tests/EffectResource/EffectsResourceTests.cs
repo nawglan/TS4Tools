@@ -789,6 +789,10 @@ public class EffectsResourceTests
     {
         var r = Parse(ParticleHex);
         r.Particles.GetOffset(0).Should().Be(11);
+        var offsetAfter = () => r.Particles.GetOffset(1);
+        offsetAfter.Should().Throw<ArgumentOutOfRangeException>();
+        var offsetBefore = () => r.Particles.GetOffset(-1);
+        offsetBefore.Should().Throw<ArgumentOutOfRangeException>();
         r.Particles.Should().ContainSingle();
         var act = () => r.Particles[1];
         act.Should().Throw<ArgumentOutOfRangeException>();
@@ -893,6 +897,25 @@ public class EffectsResourceTests
         // Below the limit but larger than the bytes that remain.
         var fit = () => new EffectsResource(Key, PatchU32(Bytes(SoundHex), SoundLodDistanceCountOffset, 4000));
         fit.Should().Throw<ResourceFormatException>().WithMessage("*count 4000*does not fit*");
+    }
+
+    [Fact]
+    public void ParticleUnknown29_ThatDoesNotFit_IsRefused()
+    {
+        // Offset 592 of ParticleHex is the byte count of the optional 37-byte structures (0 in the file).
+        var act = () => new EffectsResource(Key, Patch(Bytes(ParticleHex), 592, 0xFF));
+        act.Should().Throw<ResourceFormatException>().WithMessage("*particle Unknown29: 255 structures do not fit*");
+    }
+
+    [Fact]
+    public void SequenceElementCount_IsChecked()
+    {
+        // Offset 35 of SequenceHex is the element count of the sequence (3 in the file).
+        var over = () => new EffectsResource(Key, PatchU32(Bytes(SequenceHex), 35, 5000));
+        over.Should().Throw<ResourceFormatException>().WithMessage("*sequence elements: count 5000*more than the limit of 4096*");
+
+        var fit = () => new EffectsResource(Key, PatchU32(Bytes(SequenceHex), 35, 4000));
+        fit.Should().Throw<ResourceFormatException>().WithMessage("*sequence elements: count 4000*does not fit*");
     }
 
     [Fact]
