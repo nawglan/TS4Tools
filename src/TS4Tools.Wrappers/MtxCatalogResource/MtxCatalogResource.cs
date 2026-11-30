@@ -73,8 +73,10 @@ namespace TS4Tools.Wrappers;
 /// the first byte is 0x01 and the rest is a whole number of 256-byte blocks in all 439. The following points suggest
 /// encryption (a guess): the byte entropy is 7.97 to 8.0 bits per byte; zlib, raw deflate, LZMA and bzip2 at offsets
 /// 0 to 16 give nothing longer than 60 bytes; no 16-byte block occurs twice in all 2.1 million blocks; and the same
-/// instance in FP01 and GP01 has the same length but different bytes. No key is in the file, so the payload is kept as
-/// bytes. Sims4Studio does not open these resources either.</para>
+/// instance in FP01 and GP01 has the same length but different bytes. The blocks behave like 2048-bit RSA blocks: in
+/// all 131,704 blocks the first byte is 0x00 to 0x9E with an even spread, and the last byte takes all 256 values, as
+/// for big-endian numbers below a modulus that starts with 0x9E. What the blocks hold is not known. No key is in the
+/// file, so the payload is kept as bytes. Sims4Studio does not open these resources either.</para>
 /// <para>The wrapper refuses: an opaque payload that is empty or not a multiple of 256 bytes; protobuf that is not
 /// well formed; a catalog, product, instance, country or price field that has a property here but another wire type; a
 /// product without <c>id</c> or <c>offerid</c>; a uint32 field (<c>type</c>, <c>group</c>, the three key hashes,

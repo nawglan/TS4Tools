@@ -33,7 +33,7 @@ None.
 | Type | Tag | Wrapper | Count |
 |---|---|---|---:|
 | `0x00B2D882` | _IMG | ImageResource | 234,527 |
-| `0x010FAF71` | UNKN | ModifierVariantTableResource | 46 |
+| `0x010FAF71` | UNKN | AgeGenderMapResource | 46 |
 | `0x0119B36D` | UNKN | QueryableWorldMaskResource | 922 |
 | `0x015A1849` | GEOM | GeomResource | 185,627 |
 | `0x0166038C` | _KEY | NameMapResource | 4 |
@@ -109,7 +109,7 @@ None.
 | `0x656322B7` | UNKN | CameraManifestResource | 90 |
 | `0x669499DC` | UNKN | TextResource | 210 |
 | `0x6B20C4F3` | CLIP | ClipResource | 87,118 |
-| `0x6DFF1A66` | UNKN | StoreDataResource | 883 |
+| `0x6DFF1A66` | UNKN | MtxCatalogResource | 883 |
 | `0x6F40796A` | WRPR | WorldRoadPolysResource | 9,474 |
 | `0x71BDB8A2` | STLK | StyleLookResource | 13,608 |
 | `0x729F6C4F` | UNKN | HouseholdDescriptionResource | 2,561 |
