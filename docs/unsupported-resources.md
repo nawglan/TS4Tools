@@ -13,8 +13,8 @@ Classes: **ok** (a TS4Tools wrapper parsed it and re-serialised it byte-identica
 | Packages that failed to open | 0 |
 | Resources | 4,716,145 |
 | Resource types | 156 |
-| ok | 4,033,850 |
-| unwrapped | 586,908 |
+| ok | 4,619,823 |
+| unwrapped | 935 |
 | unsupported-version | 0 |
 | parse-error | 0 |
 | roundtrip-mismatch | 0 |
@@ -28,17 +28,9 @@ None.
 
 | Type | Tag | Count | Sample |
 |---|---|---:|---|
-| `0x01A527DB` | _AUD | 569,575 | `01A527DB:001407EC:800033EAFF4DA4BC` in `Data/Client/ClientDeltaBuild1.package` |
-| `0x1B192049` | UNKN | 12,213 | `1B192049:0051185B:0002A9B827E546FC` in `Data/Client/ClientDeltaBuild0.package` |
-| `0xB91E18DB` | UNKN | 2,840 | `B91E18DB:00000000:029DD3B547731892` in `Data/Client/magalog.package` |
-| `0x01EEF63A` | _AUD | 1,057 | `01EEF63A:001407EC:82FB2D2FB7DD306F` in `Data/Client/ClientDeltaBuild1.package` |
 | `0xD33C281E` | _BPI | 449 | `D33C281E:00000002:03BC13C0CB9E01CB` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x6DFF1A66` | UNKN | 442 | `6DFF1A66:00000000:2F6C476B5FD9E9E7` in `Data/Client/ClientDeltaBuild0.package` |
-| `0xC71CA490` | UNKN | 167 | `C71CA490:00000000:905BE3F9F06EDEAD` in `Data/Client/ClientDeltaBuild0.package` |
-| `0xB93A9915` | UNKN | 118 | `B93A9915:00000000:0000000000000000` in `Data/Client/thumbnails.package` |
 | `0x010FAF71` | UNKN | 44 | `010FAF71:00000000:0B957AC448989E80` in `Data/Client/ClientDeltaBuild0.package` |
-| `0xEA5118B0` | _SWB | 2 | `EA5118B0:0051185B:6F6664543F71A573` in `Data/Client/ClientDeltaBuild0.package` |
-| `0x1B19204A` | UNKN | 1 | `1B19204A:0051185B:5A1E6D0162252B3E` in `Data/Client/ClientDeltaBuild0.package` |
 
 ## Fully supported types
 
@@ -50,8 +42,10 @@ None.
 | `0x0166038C` | _KEY | NameMapResource | 4 |
 | `0x01661233` | MODL | RcolResource | 53,114 |
 | `0x01942E2C` | UNKN | LotDescriptionResource | 1,956 |
+| `0x01A527DB` | _AUD | SoundHeaderResource | 604,499 |
 | `0x01D0E75D` | MATD | RcolResource | 28,554 |
 | `0x01D10F34` | MLOD | RcolResource | 107,828 |
+| `0x01EEF63A` | _AUD | SoundStreamResource | 1,058 |
 | `0x02019972` | MTST | RcolResource | 520 |
 | `0x025ED6F4` | SIMO | SimOutfitResource | 19,930 |
 | `0x02D5DF13` | JAZZ | TextResource | 18,385 |
@@ -76,6 +70,8 @@ None.
 | `0x16CA6BC4` | _THM | ThumResource | 2,366 |
 | `0x1709627D` | UNKN | WaterManifestResource | 221 |
 | `0x1A8506C5` | _XML | TextResource | 2 |
+| `0x1B192049` | UNKN | EffectsResource | 12,213 |
+| `0x1B19204A` | UNKN | EffectsIndexResource | 1 |
 | `0x1B25A024` | _XML | TextResource | 2 |
 | `0x1C1CF1F7` | CRAL | CralResource | 2,514 |
 | `0x1C99B344` | ANCH | PythonPickleResource | 442 |
@@ -159,6 +155,8 @@ None.
 | `0xB6C8B6A0` | _IMG | ImageResource | 98 |
 | `0xB734E44F` | FTPT | RcolResource | 132 |
 | `0xB8444447` | UNKN | (default) | 6 |
+| `0xB91E18DB` | UNKN | MagalogResource | 2,840 |
+| `0xB93A9915` | UNKN | ThumbnailIndexResource | 118 |
 | `0xBA856C78` | RLES | RleResource | 8,537 |
 | `0xBC4A5044` | CLHD | ClipHeaderResource | 292,994 |
 | `0xBD491726` | UNKN | ThumbnailResource | 21 |
@@ -168,6 +166,7 @@ None.
 | `0xC4DFAE6D` | UNKN | PeltPresetResource | 5,410 |
 | `0xC582D2FB` | _XML | TextResource | 79 |
 | `0xC5F6763E` | CNTX | SimModifierResource | 5,935 |
+| `0xC71CA490` | UNKN | TexturePreviewTableResource | 167 |
 | `0xCC09004D` | UNKN | LadderResource | 152 |
 | `0xCD9DE247` | THUM | ThumbnailResource | 3,734 |
 | `0xD2DC5BAD` | _XML | TextResource | 103 |
@@ -182,6 +181,7 @@ None.
 | `0xE4EF61F1` | UNKN | (default) | 1 |
 | `0xE7ADA79D` | CFTR | CftrResource | 197 |
 | `0xE8E9FA42` | UNKN | (default) | 2 |
+| `0xEA5118B0` | _SWB | EffectsLibraryResource | 2 |
 | `0xEAA32ADD` | UNKN | CasPresetResource | 7,115 |
 | `0xEBCBB16C` | CTPT | CtptResource | 374 |
 | `0xF1EDBD86` | CRPT | CrptResource | 1,424 |
