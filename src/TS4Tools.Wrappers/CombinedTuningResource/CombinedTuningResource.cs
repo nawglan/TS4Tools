@@ -34,11 +34,11 @@ namespace TS4Tools.Wrappers.CombinedTuning;
 /// (EP01/SimulationFullBuild0.package) the schema offsets of tables 1 and 2 do not point at a schema entry, so the
 /// tables are found by their row sizes, not by their schema offsets, and table schema offsets are only bounds checked
 /// (legacy Data.Parse would refuse that resource).</para>
-/// <para>The mapping was checked against a Sims4Studio XML export of 62E94D38:00000000:F1352E740C4710BA. That export
-/// came from a newer game patch than the install that was surveyed, so it is not byte-identical to
-/// <see cref="ToXml"/> of the install's copy; but the output format is the same (declaration, no whitespace,
-/// <c>" /&gt;"</c> for empty elements, the same escaping), and after resolving <c>&lt;r x=".."/&gt;</c> references
-/// 39,834 of the 46,479 instances present in both are identical; the others differ by content added in the patch.</para>
+/// <para>The mapping is confirmed against a Sims4Studio XML export of 62E94D38:00000000:F1352E740C4710BA taken from the
+/// surveyed install's Data/Simulation/SimulationDeltaBuild0.package: <see cref="ToXml"/> of that resource is
+/// byte-identical to the export (41,934,261 bytes: declaration, no whitespace, <c>" /&gt;"</c> for empty elements,
+/// the same escaping). No game string holds a tab, line feed or carriage return, so how Sims4Studio writes those
+/// characters is not confirmed.</para>
 /// <para><see cref="Parse"/> validates the container (header, directories, schema and table entries, the packed XML
 /// schemas and the document row). The node tree itself is validated while <see cref="WriteXml"/> walks it. The
 /// original bytes are kept and written back unchanged in both forms. A resource of length 0 is valid and stays
