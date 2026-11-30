@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using TS4Tools.Resources;
 using TS4Tools.Wrappers;
+using TS4Tools.Wrappers.CasPartResource;
 using TS4Tools.Wrappers.MeshChunks;
 using Xunit;
 
@@ -375,6 +376,33 @@ public class GameFormatTypeRegistrationTests
     [InlineData(0xA7815676u, typeof(CasColorPaletteResource))]
     [InlineData(0x2D277213u, typeof(SyncPointSchemaResource))]
     public void SimulationDescriptionTypes_ResolveToWrapper_AndWrapEmptyAsEmpty(uint type, Type expected)
+    {
+        Registry.GetFactory(type).Should().NotBeNull();
+
+        var resource = Registry.CreateResource(new ResourceKey(type, 0, 1), ReadOnlyMemory<byte>.Empty, alwaysDefault: false);
+
+        resource.Should().BeOfType(expected);
+        resource.Data.Length.Should().Be(0);
+    }
+
+    // ------------------------------------------------------------------
+    // CAS and animation side types found by the full-game scan: CAS preset, hotspot control, pelt layer, pet coat
+    // pattern, sim preset, clip companion data, transform path and color timeline. No legacy wrapper; Extensions.txt
+    // names only 0xEAA32ADD, 0x8B18FF6E and 0x105205BA (as UNKN .bnry). The color timeline reuses the legacy
+    // ColorTimeLine layout (WorldColorTimelineResource.cs lines 203-239). Each class has its own layout tests; the
+    // game ships 0-byte resources of some of these types in its delta packages, so every one must wrap empty.
+    // ------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(0xEAA32ADDu, typeof(CasPresetResource))]
+    [InlineData(0x8B18FF6Eu, typeof(HotspotControlResource))]
+    [InlineData(0x26AF8338u, typeof(PeltLayerResource))]
+    [InlineData(0xC4DFAE6Du, typeof(PetCoatPatternResource))]
+    [InlineData(0x105205BAu, typeof(SimPresetResource))]
+    [InlineData(0x06AC244Fu, typeof(ClipCompanionResource))]
+    [InlineData(0x3A1E944Eu, typeof(TransformPathResource))]
+    [InlineData(0xFD57A8D7u, typeof(ColorTimelineResource))]
+    public void CasAndAnimationSideTypes_ResolveToWrapper_AndWrapEmptyAsEmpty(uint type, Type expected)
     {
         Registry.GetFactory(type).Should().NotBeNull();
 
