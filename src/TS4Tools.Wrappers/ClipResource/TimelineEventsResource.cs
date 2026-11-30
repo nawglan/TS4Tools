@@ -3,13 +3,51 @@ using TS4Tools.Resources;
 namespace TS4Tools.Wrappers;
 
 /// <summary>
+/// The payload of a "Parent" or "Unparent" timeline event (Sims4Studio <c>U3</c> to <c>U7</c>): five uint32 values.
+/// The meaning of the values is not established.
+/// </summary>
+/// <param name="Unknown3">Sims4Studio <c>U3</c>.</param>
+/// <param name="Unknown4">Sims4Studio <c>U4</c>.</param>
+/// <param name="Unknown5">Sims4Studio <c>U5</c>.</param>
+/// <param name="Unknown6">Sims4Studio <c>U6</c>.</param>
+/// <param name="Unknown7">Sims4Studio <c>U7</c>.</param>
+public readonly record struct TimelineParentEvent(uint Unknown3, uint Unknown4, uint Unknown5, uint Unknown6, uint Unknown7);
+
+/// <summary>
+/// The payload of a "Sound" or "UnmuteLocomotionSoundEvent" timeline event (Sims4Studio <c>U3</c>): one uint32 value.
+/// The meaning of the value is not established.
+/// </summary>
+/// <param name="Unknown3">Sims4Studio <c>U3</c>.</param>
+public readonly record struct TimelineSoundEvent(uint Unknown3);
+
+/// <summary>
+/// The payload of a "Script" timeline event (Sims4Studio <c>U3</c> to <c>U5</c>): two uint32 values and a float.
+/// The meaning of the values is not established.
+/// </summary>
+/// <param name="Unknown3">Sims4Studio <c>U3</c>.</param>
+/// <param name="Unknown4">Sims4Studio <c>U4</c>.</param>
+/// <param name="Unknown5">Sims4Studio <c>U5</c>: a float (for example 20).</param>
+public readonly record struct TimelineScriptEvent(uint Unknown3, uint Unknown4, float Unknown5);
+
+/// <summary>
+/// The payload of an "EnableLocomotionVFXEvent" timeline event (Sims4Studio <c>U3</c> to <c>U5</c>): two uint32 values
+/// and a uint16. The meaning of the values is not established.
+/// </summary>
+/// <param name="Unknown3">Sims4Studio <c>U3</c>.</param>
+/// <param name="Unknown4">Sims4Studio <c>U4</c>.</param>
+/// <param name="Unknown5">Sims4Studio <c>U5</c>: a uint16.</param>
+public readonly record struct TimelineEnableLocomotionVfxEvent(uint Unknown3, uint Unknown4, ushort Unknown5);
+
+/// <summary>
 /// One entry of <see cref="TimelineEventsResource.EventData"/> (Sims4Studio <c>EventData</c>): an event type, two header
 /// values and a payload whose length depends on the type.
 /// </summary>
 /// <remarks>
-/// Sims4Studio shows the payload of the event types it names as the fields <c>U3</c> to <c>U7</c>; the wrapper gives
-/// them as <see cref="Unknown3"/> to <see cref="Unknown7"/> for those types (see each property) and null for the other
-/// types, whose payload stays raw in <see cref="Payload"/>.
+/// Sims4Studio shows the payload of the event types it names as the fields <c>U3</c> to <c>U7</c>. The wrapper gives
+/// them through one typed property for each named type: <see cref="Parent"/>, <see cref="Unparent"/>,
+/// <see cref="Sound"/>, <see cref="Script"/>, <see cref="UnmuteLocomotionSound"/> and
+/// <see cref="EnableLocomotionVfx"/>. Each one is null for an event of another type. The payload of the other types
+/// stays raw in <see cref="Payload"/>.
 /// </remarks>
 /// <param name="Type">
 /// Sims4Studio <c>Type</c>: the event type. Sims4Studio names <see cref="ParentType"/>, <see cref="UnparentType"/>,
@@ -46,45 +84,39 @@ public readonly record struct TimelineEvent(uint Type, uint Unknown1, uint Unkno
     /// </summary>
     public const uint EnableLocomotionVfxEventType = 0xF6D864D1;
 
-    private bool IsNamed => Type is ParentType or UnparentType or SoundType or ScriptType
-        or UnmuteLocomotionSoundEventType or EnableLocomotionVfxEventType;
+    /// <summary>The fields of a "Parent" event; null for another type.</summary>
+    public TimelineParentEvent? Parent => Type == ParentType ? ReadParent() : null;
 
-    private bool HasFiveWords => Type is ParentType or UnparentType;
+    /// <summary>The fields of an "Unparent" event; null for another type.</summary>
+    public TimelineParentEvent? Unparent => Type == UnparentType ? ReadParent() : null;
 
-    /// <summary>
-    /// Sims4Studio <c>U3</c>: the first uint32 of the payload of every event type that Sims4Studio names; null for the
-    /// other types.
-    /// </summary>
-    public uint? Unknown3 => IsNamed ? Word(0) : null;
+    /// <summary>The field of a "Sound" event; null for another type.</summary>
+    public TimelineSoundEvent? Sound => Type == SoundType ? ReadSound() : null;
 
-    /// <summary>
-    /// Sims4Studio <c>U4</c>: the second uint32 of the payload of a parent, unparent, script or enable-locomotion-VFX
-    /// event; null for the other types.
-    /// </summary>
-    public uint? Unknown4 => HasFiveWords || Type is ScriptType or EnableLocomotionVfxEventType ? Word(4) : null;
+    /// <summary>The fields of a "Script" event; null for another type.</summary>
+    public TimelineScriptEvent? Script =>
+        Type == ScriptType && Payload.Length >= 12
+            ? new TimelineScriptEvent(Word(0), Word(4), BinaryPrimitives.ReadSingleLittleEndian(Payload.Span[8..]))
+            : null;
 
-    /// <summary>
-    /// Sims4Studio <c>U5</c>, whose type depends on the event type: a float for a script event (for example 20), a
-    /// uint16 for an enable-locomotion-VFX event, a uint32 for a parent or unparent event; null for the other types.
-    /// </summary>
-    public object? Unknown5 => Type switch
-    {
-        ScriptType when Payload.Length >= 12 => BinaryPrimitives.ReadSingleLittleEndian(Payload.Span[8..]),
-        EnableLocomotionVfxEventType when Payload.Length >= 10 => BinaryPrimitives.ReadUInt16LittleEndian(Payload.Span[8..]),
-        ParentType or UnparentType => Word(8),
-        _ => null,
-    };
+    /// <summary>The field of an "UnmuteLocomotionSoundEvent" event; null for another type.</summary>
+    public TimelineSoundEvent? UnmuteLocomotionSound => Type == UnmuteLocomotionSoundEventType ? ReadSound() : null;
 
-    /// <summary>Sims4Studio <c>U6</c>: the fourth uint32 of the payload of a parent or unparent event; otherwise null.</summary>
-    public uint? Unknown6 => HasFiveWords ? Word(12) : null;
-
-    /// <summary>Sims4Studio <c>U7</c>: the fifth uint32 of the payload of a parent or unparent event; otherwise null.</summary>
-    public uint? Unknown7 => HasFiveWords ? Word(16) : null;
+    /// <summary>The fields of an "EnableLocomotionVFXEvent" event; null for another type.</summary>
+    public TimelineEnableLocomotionVfxEvent? EnableLocomotionVfx =>
+        Type == EnableLocomotionVfxEventType && Payload.Length >= 10
+            ? new TimelineEnableLocomotionVfxEvent(
+                Word(0), Word(4), BinaryPrimitives.ReadUInt16LittleEndian(Payload.Span[8..]))
+            : null;
 
     // A parsed event has the payload length of its type (TimelineEventsResource.PayloadSizes); an event built by hand
-    // may be shorter, so a field that does not fit is null.
-    private uint? Word(int offset) =>
-        Payload.Length >= offset + 4 ? BinaryPrimitives.ReadUInt32LittleEndian(Payload.Span[offset..]) : null;
+    // may be shorter, so a typed property whose fields do not fit is null.
+    private TimelineParentEvent? ReadParent() =>
+        Payload.Length >= 20 ? new TimelineParentEvent(Word(0), Word(4), Word(8), Word(12), Word(16)) : null;
+
+    private TimelineSoundEvent? ReadSound() => Payload.Length >= 4 ? new TimelineSoundEvent(Word(0)) : null;
+
+    private uint Word(int offset) => BinaryPrimitives.ReadUInt32LittleEndian(Payload.Span[offset..]);
 
     /// <summary>True when the type, both header values and the payload bytes (compared by content) are equal.</summary>
     public bool Equals(TimelineEvent other) =>
@@ -102,9 +134,21 @@ public readonly record struct TimelineEvent(uint Type, uint Unknown1, uint Unkno
         return hash.ToHashCode();
     }
 
-    /// <summary>The type in hex, the two header values and the payload in hex.</summary>
-    public override string ToString() =>
-        $"0x{Type:X8}: {Unknown1}, {Unknown2}, payload {Convert.ToHexString(Payload.Span)}";
+    /// <summary>The type in hex, the two header values, then the typed fields or the payload in hex.</summary>
+    public override string ToString()
+    {
+        string fields = Type switch
+        {
+            ParentType when Parent is { } v => $"Parent {v}",
+            UnparentType when Unparent is { } v => $"Unparent {v}",
+            SoundType when Sound is { } v => $"Sound {v}",
+            ScriptType when Script is { } v => $"Script {v}",
+            UnmuteLocomotionSoundEventType when UnmuteLocomotionSound is { } v => $"UnmuteLocomotionSoundEvent {v}",
+            EnableLocomotionVfxEventType when EnableLocomotionVfx is { } v => $"EnableLocomotionVFXEvent {v}",
+            _ => $"payload {Convert.ToHexString(Payload.Span)}",
+        };
+        return $"0x{Type:X8}: {Unknown1}, {Unknown2}, {fields}";
+    }
 }
 
 /// <summary>
@@ -151,7 +195,8 @@ public sealed record SyncPointSchemaOverride(ulong BaseSyncPointSchema, IReadOnl
 /// <para>The type and property names come from the Sims4Studio exports of 3 resources (version 6:
 /// <c>06AC244F:00000000:0048178E2BE00F76</c>, <c>06AC244F:00000000:00A61BB6B5C9CAC4</c> and
 /// <c>06AC244F:00000000:0599623C4B13EC9D</c>). They show the header values as <c>U1</c> and <c>U2</c> and split the
-/// payload of the six types they name into the fields <c>U3</c> to <c>U7</c>, which match the payload lengths above:
+/// payload of the six types they name into the fields <c>U3</c> to <c>U7</c>, which match the payload lengths above
+/// (<see cref="TimelineEvent"/> has one typed property for each of these types):
 /// "Parent" (1) and "Unparent" (2) five uint32 (<c>U3</c> to <c>U7</c>); "Sound" (3) and "UnmuteLocomotionSoundEvent"
 /// (0x07807B9D) one uint32 (<c>U3</c>); "Script" (4) two uint32 and a float (<c>U3</c>, <c>U4</c>, <c>U5</c>, for example
 /// 20); "EnableLocomotionVFXEvent" (0xF6D864D1) two uint32 and a uint16 (<c>U3</c>, <c>U4</c>, <c>U5</c>). The display

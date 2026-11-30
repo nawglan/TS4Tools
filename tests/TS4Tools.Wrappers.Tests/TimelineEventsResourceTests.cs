@@ -43,9 +43,9 @@ public class TimelineEventsResourceTests
         e.Type.Should().Be(TimelineEvent.SoundType);
         e.Unknown1.Should().Be(0u);
         e.Unknown2.Should().Be(0u);
-        e.Unknown3.Should().Be(0x4Bu);
-        e.Unknown4.Should().BeNull();
-        e.Unknown5.Should().BeNull();
+        e.Sound.Should().Be(new TimelineSoundEvent(0x4B));
+        e.Script.Should().BeNull();
+        e.Parent.Should().BeNull();
         resource.SyncPointSchemaOverrides.Should().BeEmpty();
     }
 
@@ -63,14 +63,11 @@ public class TimelineEventsResourceTests
         resource.EventData.Select(e => e.Type).Should().Equal(TimelineEvent.ScriptType, TimelineEvent.ScriptType);
         resource.EventData[0].Unknown1.Should().Be(0u);
         resource.EventData[0].Unknown2.Should().Be(0u);
-        resource.EventData[0].Unknown3.Should().Be(0x47u);
-        resource.EventData[0].Unknown4.Should().Be(0xCE00CB5Cu);
-        resource.EventData[0].Unknown5.Should().Be(20f);
+        resource.EventData[0].Script.Should().Be(new TimelineScriptEvent(0x47, 0xCE00CB5C, 20f));
+        resource.EventData[0].Sound.Should().BeNull();
         resource.EventData[1].Unknown1.Should().Be(0x27u);
         resource.EventData[1].Unknown2.Should().Be(0u);
-        resource.EventData[1].Unknown3.Should().Be(0x1Fu);
-        resource.EventData[1].Unknown4.Should().Be(0x92BA31A8u);
-        resource.EventData[1].Unknown5.Should().Be(0f);
+        resource.EventData[1].Script.Should().Be(new TimelineScriptEvent(0x1F, 0x92BA31A8, 0f));
         var o = resource.SyncPointSchemaOverrides.Should().ContainSingle().Subject;
         o.BaseSyncPointSchema.Should().Be(0x894671BDF6A40B0AUL);
         o.Overrides.Should().Equal(
@@ -96,43 +93,56 @@ public class TimelineEventsResourceTests
             TimelineEvent.EnableLocomotionVfxEventType, TimelineEvent.EnableLocomotionVfxEventType,
             TimelineEvent.EnableLocomotionVfxEventType, TimelineEvent.EnableLocomotionVfxEventType,
             TimelineEvent.UnparentType);
-        (e[0].Unknown3, e[0].Unknown4, e[0].Unknown5, e[0].Unknown6, e[0].Unknown7)
-            .Should().Be(((uint?)4, (uint?)0xCAB05D80, (object?)0u, (uint?)0, (uint?)0));
-        e.Skip(1).Take(3).Select(x => x.Unknown3).Should().Equal(0x99896C65u, 0x7AA3904Du, 0x3CB1DF62u);
-        e[1].Unknown4.Should().BeNull();
+        e[0].Parent.Should().Be(new TimelineParentEvent(4, 0xCAB05D80, 0, 0, 0));
+        e[0].Unparent.Should().BeNull();
+        e.Skip(1).Take(3).Select(x => x.UnmuteLocomotionSound).Should().Equal(
+            new TimelineSoundEvent(0x99896C65), new TimelineSoundEvent(0x7AA3904D), new TimelineSoundEvent(0x3CB1DF62));
+        e[1].Sound.Should().BeNull();
         e[4].Unknown1.Should().Be(1u);
-        e[4].Unknown3.Should().Be(0x7B5882D2u);
-        e[4].Unknown4.Should().Be(0x870C6333u);
-        e[4].Unknown5.Should().Be((ushort)0);
-        e[7].Unknown3.Should().Be(0x9A8E4C97u);
-        e[7].Unknown4.Should().Be(0xF4B36EB4u);
-        e[7].Unknown6.Should().BeNull();
+        e[4].EnableLocomotionVfx.Should().Be(new TimelineEnableLocomotionVfxEvent(0x7B5882D2, 0x870C6333, 0));
+        e[7].EnableLocomotionVfx.Should().Be(new TimelineEnableLocomotionVfxEvent(0x9A8E4C97, 0xF4B36EB4, 0));
+        e[7].Parent.Should().BeNull();
         e[8].Unknown1.Should().Be(0x16u);
-        (e[8].Unknown3, e[8].Unknown4, e[8].Unknown5, e[8].Unknown6, e[8].Unknown7)
-            .Should().Be(((uint?)7, (uint?)0xEDD7421B, (object?)7u, (uint?)0, (uint?)0));
+        e[8].Unparent.Should().Be(new TimelineParentEvent(7, 0xEDD7421B, 7, 0, 0));
+        e[8].Parent.Should().BeNull();
         resource.SyncPointSchemaOverrides.Should().BeEmpty();
     }
 
     [Fact]
-    public void UnknownPayloadFields_OfAShortHandMadePayload_AreNull()
+    public void TypedProperties_OfAShortHandMadePayload_AreNull()
     {
-        var e = new TimelineEvent(TimelineEvent.ParentType, 0, 0, new byte[] { 1, 0, 0, 0 });
+        byte[] four = [1, 0, 0, 0];
 
-        e.Unknown3.Should().Be(1u);
-        e.Unknown4.Should().BeNull();
-        e.Unknown5.Should().BeNull();
-        e.Unknown7.Should().BeNull();
+        new TimelineEvent(TimelineEvent.ParentType, 0, 0, four).Parent.Should().BeNull();
+        new TimelineEvent(TimelineEvent.UnparentType, 0, 0, four).Unparent.Should().BeNull();
+        new TimelineEvent(TimelineEvent.ScriptType, 0, 0, four).Script.Should().BeNull();
+        new TimelineEvent(TimelineEvent.EnableLocomotionVfxEventType, 0, 0, four).EnableLocomotionVfx.Should().BeNull();
+        new TimelineEvent(TimelineEvent.SoundType, 0, 0, Array.Empty<byte>()).Sound.Should().BeNull();
+        new TimelineEvent(TimelineEvent.SoundType, 0, 0, four).Sound.Should().Be(new TimelineSoundEvent(1));
     }
 
     [Fact]
-    public void UnknownPayloadFields_AreNullForOtherTypes()
+    public void ToString_ShowsTheTypedFields_OrThePayloadInHex()
+    {
+        new TimelineEvent(TimelineEvent.SoundType, 0, 0, new byte[] { 0x4B, 0, 0, 0 }).ToString()
+            .Should().Be("0x00000003: 0, 0, Sound TimelineSoundEvent { Unknown3 = 75 }");
+        new TimelineEvent(0x2D48E903, 1, 2, new byte[] { 0xAB, 0xCD }).ToString()
+            .Should().Be("0x2D48E903: 1, 2, payload ABCD");
+    }
+
+    [Fact]
+    public void TypedProperties_AreNullForOtherTypes()
     {
         var resource = new TimelineEventsResource(Key, FiveRecords());
 
         // Event 2 has type 0x2D48E903, which no export names.
-        resource.EventData[2].Unknown3.Should().BeNull();
-        resource.EventData[2].Unknown4.Should().BeNull();
-        resource.EventData[2].Unknown5.Should().BeNull();
+        var e = resource.EventData[2];
+        e.Parent.Should().BeNull();
+        e.Unparent.Should().BeNull();
+        e.Sound.Should().BeNull();
+        e.Script.Should().BeNull();
+        e.UnmuteLocomotionSound.Should().BeNull();
+        e.EnableLocomotionVfx.Should().BeNull();
     }
 
     /// <summary>06AC244F:00000000:434142521A77BD00 (Delta/EP07), version 6, 144 bytes: types 4, 4, 0x2D48E903, 1, 1.</summary>
