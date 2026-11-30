@@ -1,0 +1,502 @@
+using AwesomeAssertions;
+using TS4Tools.Resources;
+using Xunit;
+
+namespace TS4Tools.Wrappers.Tests.ProtobufResource;
+
+/// <summary>
+/// Tests for <see cref="MtxCatalogResource"/> (<c>UNKN</c> 0x6DFF1A66, Sims4Studio <c>MTXCatalogResource</c>).
+///
+/// LEGACY ANALYSIS:
+/// - Legacy s4pi has no wrapper; the type is only named in
+///   legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt line 141 (0x6DFF1A66 UNKN .xml).
+/// - Layouts verified against all 883 game resources: 441 empty, 3 protobuf catalogs (instance
+///   0x256C7FC9171B2C76) and 439 opaque resources (byte 0x01, then whole 256-byte blocks).
+/// - The field names come from a Sims4Studio export of 6DFF1A66:00000000:256C7FC9171B2C76 in
+///   Data/Client/ClientFullBuild0.package; the expected values of the real products below are the values of that
+///   export.
+/// - <see cref="RealOffer"/> is the first product of that catalog (products[0] of the export), with the catalog's
+///   field 1 in front of it. <see cref="RealCatalog"/> adds products 7 and 41 of the same catalog.
+/// - The wrapper keeps the original bytes, so a round trip is byte-identical.
+/// </summary>
+public class MtxCatalogResourceTests
+{
+    private static readonly ResourceKey Key = new(MtxCatalogResource.TypeId, 0, 0x256C7FC9171B2C76);
+
+    /// <summary>Catalog field 1 = 0, then field 2 with one real 258-byte product.</summary>
+    private static byte[] RealOffer() => Convert.FromHexString(
+        "080012820208b6f701122153494d53342e4f46462e534f4c502e307830303030303030303030303037424236220c089d9ef98c03100018b7" +
+        "f701220c089d9ef98c03100018e38a02220c089d9ef98c03100018e48a02220c089d9ef98c03100018e58a02220c089d9ef98c03100018e6" +
+        "8a02220c089d9ef98c0310001897e203220c089d9ef98c0310001899e203220c089d9ef98c031000189be2032a187363756c707457616c6c" +
+        "55414e42616c6c6f6f6e735f303132270a02555312210d0000000012035553441a045245414c220b53414c45535f50524943452800300038" +
+        "004001500058b1a2bdb60b608eb0d9900e68007000780180010188019003900100980100a00100");
+
+    /// <summary>Product 7 of the Data/Client catalog (lightTableER_01: LOOSE, one instance, nonzero keyImage).</summary>
+    private const string RealProduct7 =
+        "129e0108b38602122153494d53342e4f46462e534f4c502e307830303030303030303030303038333333220c089d9ef98c03100018b48602" +
+        "2a0f6c696768745461626c6545525f303132270a02555312210d0000000012035553441a045245414c220b53414c45535f50524943452800" +
+        "300038004000500058cff3cc85076080aac27e68007000780180010188019003900100980100a001db8ec4d2f49e93b811";
+
+    /// <summary>Product 41 of the Data/Client catalog (OriginExclusivePack: a bundle with childProductIds).</summary>
+    private const string RealProduct41 =
+        "12ab0108c2b102122153494d53342e4f46462e534f4c502e3078303030303030303030303030393843322a264f726967696e4578636c7573" +
+        "6976655061636b5f30783030303030303030303030303938433232270a02555312210d0000c84212035553441a045245414c220b53414c45" +
+        "535f505249434528003000380140004a09d1af02d9af02d8cc02500158d8e7f5e70c608dd3a8e7046800700078008001008801ac02900100" +
+        "980100a00100";
+
+    /// <summary>The catalog's field 1, then products 0, 7 and 41 of the Data/Client catalog.</summary>
+    private static byte[] RealCatalog() => [.. RealOffer(), .. Convert.FromHexString(RealProduct7 + RealProduct41)];
+
+    // ------------------------------------------------------------------
+    // Synthetic protobuf builders
+    // ------------------------------------------------------------------
+
+    private static byte[] Varint(ulong value)
+    {
+        var bytes = new List<byte>();
+        while (value >= 0x80)
+        {
+            bytes.Add((byte)(value | 0x80));
+            value >>= 7;
+        }
+
+        bytes.Add((byte)value);
+        return [.. bytes];
+    }
+
+    private static byte[] VarintField(int number, ulong value) => [.. Varint((ulong)number << 3), .. Varint(value)];
+
+    private static byte[] BytesField(int number, byte[] payload) =>
+        [.. Varint(((ulong)number << 3) | 2), .. Varint((ulong)payload.Length), .. payload];
+
+    private static byte[] TextField(int number, string text) => BytesField(number, Encoding.UTF8.GetBytes(text));
+
+    private static byte[] FloatField(int number, float value)
+    {
+        var bytes = new byte[4];
+        BinaryPrimitives.WriteSingleLittleEndian(bytes, value);
+        return [.. Varint(((ulong)number << 3) | 5), .. bytes];
+    }
+
+    private static byte[] Fixed32Field(int number, uint value)
+    {
+        var bytes = new byte[4];
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes, value);
+        return [.. Varint(((ulong)number << 3) | 5), .. bytes];
+    }
+
+    private static byte[] PriceMessage(float amount, string currency) =>
+    [
+        .. FloatField(1, amount), .. TextField(2, currency), .. TextField(3, "REAL"), .. TextField(4, "SALE_PRICE"),
+        .. VarintField(5, 0), .. VarintField(6, 0),
+    ];
+
+    private static byte[] Country(string country, params byte[][] prices) =>
+        BytesField(6, [.. TextField(1, country), .. prices.SelectMany(p => BytesField(2, p))]);
+
+    private static byte[] Product(ulong id, params byte[][] extra) =>
+        BytesField(2, [
+            .. VarintField(1, id),
+            .. TextField(2, $"SIMS4.OFF.SOLP.0x{id:X16}"),
+            .. extra.SelectMany(e => e),
+        ]);
+
+    private static byte[] Opaque(int blocks)
+    {
+        var data = new byte[1 + blocks * MtxCatalogResource.OpaqueBlockSize];
+        data[0] = MtxCatalogResource.OpaqueMarker;
+        for (int i = 1; i < data.Length; i++)
+            data[i] = (byte)(i * 151 + 7);
+        return data;
+    }
+
+    private static void ShouldRefuse(byte[] data, string message) =>
+        FluentActions.Invoking(() => new MtxCatalogResource(Key, data))
+            .Should().Throw<ResourceFormatException>().WithMessage(message);
+
+    // ------------------------------------------------------------------
+    // Catalog: real products, values from the Sims4Studio export
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public void Parse_RealOffer_ReadsTheExportValues()
+    {
+        var data = RealOffer();
+
+        var catalog = new MtxCatalogResource(Key, data);
+
+        catalog.Layout.Should().Be(MtxCatalogLayout.Catalog);
+        catalog.IsEmpty.Should().BeFalse();
+        catalog.Length.Should().Be(263);
+        catalog.Payload.IsEmpty.Should().BeTrue();
+        catalog.Timestamp.Should().Be(0ul);
+        catalog.Fields.Select(f => f.Number).Should().Equal(1, 2);
+
+        var product = catalog.Products.Should().ContainSingle().Subject;
+        product.Id.Should().Be(0x7BB6ul);
+        product.OfferId.Should().Be("SIMS4.OFF.SOLP.0x0000000000007BB6");
+        product.Name.Should().Be("sculptWallUANBalloons_01");
+        product.Message.Length.Should().Be(258);
+
+        product.Instances.Should().HaveCount(8);
+        product.Instances[0].Should().Be(new MtxCatalogInstance(0x319E4F1D, 0, 0x7BB7));
+        product.Instances[1].Should().Be(new MtxCatalogInstance(0x319E4F1D, 0, 0x8563));
+        product.Instances[^1].Should().Be(new MtxCatalogInstance(0x319E4F1D, 0, 0xF11B));
+
+        var country = product.Countries.Should().ContainSingle().Subject;
+        country.CountryCode.Should().Be("US");
+        country.Prices.Should().ContainSingle().Which.Should().Be(new MtxCatalogPrice(0f, "USD", "REAL", "SALES_PRICE", 0, 0));
+
+        product.IsBundle.Should().BeFalse();
+        product.ContainmentType.Should().Be(MtxContainmentType.Tight);
+        product.ChildProductIds.Should().BeEmpty();
+        product.BundlePriority.Should().Be(0ul);
+        product.KeyNameHash.Should().Be(0xB6CF5131u);
+        product.KeyDescriptionHash.Should().Be(0xE216580Eu);
+        product.KeyUpsellDescriptionHash.Should().Be(0u);
+        product.ThumbnailResourceInstanceIdHash.Should().Be(0ul);
+        product.HiddenInCatalog.Should().BeTrue();
+        product.IsPurchasable.Should().BeTrue();
+        product.CelebrationPriority.Should().Be(0x190u);
+        product.LocalizedImages.Should().BeFalse();
+        product.ShowVariants.Should().BeFalse();
+        product.KeyImage.Should().Be(0ul);
+    }
+
+    [Fact]
+    public void Parse_RealCatalog_ReadsLooseProductAndBundle()
+    {
+        var catalog = new MtxCatalogResource(Key, RealCatalog());
+
+        catalog.Products.Select(p => p.Id).Should().Equal(0x7BB6ul, 0x8333ul, 0x98C2ul);
+
+        var table = catalog.Products[1];
+        table.Name.Should().Be("lightTableER_01");
+        table.Instances.Should().Equal(new MtxCatalogInstance(0x319E4F1D, 0, 0x8334));
+        table.ContainmentType.Should().Be(MtxContainmentType.Loose);
+        table.KeyNameHash.Should().Be(0x70B339CFu);
+        table.KeyDescriptionHash.Should().Be(0x0FD09500u);
+        table.KeyImage.Should().Be(0x11704CF74A51075Bul);
+        table.ChildProductIds.Should().BeEmpty();
+
+        var bundle = catalog.Products[2];
+        bundle.OfferId.Should().Be("SIMS4.OFF.SOLP.0x00000000000098C2");
+        bundle.Name.Should().Be("OriginExclusivePack_0x00000000000098C2");
+        bundle.Instances.Should().BeEmpty();
+        bundle.Countries.Single().Prices.Single().Should().Be(new MtxCatalogPrice(100f, "USD", "REAL", "SALES_PRICE", 0, 0));
+        bundle.IsBundle.Should().BeTrue();
+        bundle.ContainmentType.Should().Be(MtxContainmentType.Loose);
+        bundle.ChildProductIds.Should().Equal(0x97D1ul, 0x97D9ul, 0xA658ul);
+        bundle.BundlePriority.Should().Be(1ul);
+        bundle.KeyNameHash.Should().Be(0xCCFD73D8u);
+        bundle.KeyDescriptionHash.Should().Be(0x4CEA298Du);
+        bundle.HiddenInCatalog.Should().BeFalse();
+        bundle.IsPurchasable.Should().BeFalse();
+        bundle.CelebrationPriority.Should().Be(0x12Cu);
+        bundle.KeyImage.Should().Be(0ul);
+    }
+
+    [Fact]
+    public void RoundTrip_RealCatalog_IsByteIdentical()
+    {
+        var data = RealCatalog();
+
+        new MtxCatalogResource(Key, data).Data.ToArray().Should().Equal(data);
+    }
+
+    // ------------------------------------------------------------------
+    // Catalog: synthetic data
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public void Parse_SyntheticCatalog_ReadsCountriesPricesAndRawFields()
+    {
+        byte[] data =
+        [
+            .. VarintField(1, 0),
+            .. Product(0x8333,
+                Country("AT", PriceMessage(14.99f, "EUR")),
+                Country("GB", PriceMessage(149.95f, "GBP"), PriceMessage(1f, "GBP")),
+                TextField(5, "lightTableER_01")),
+            .. Product(0x8335, BytesField(9, [.. Varint(0x8333), .. Varint(0x7BB6)]), VarintField(21, 3), VarintField(23, 1)),
+        ];
+
+        var catalog = new MtxCatalogResource(Key, data);
+
+        catalog.Products.Should().HaveCount(2);
+        var first = catalog.Products[0];
+        first.Name.Should().Be("lightTableER_01");
+        first.Countries.Select(c => c.CountryCode).Should().Equal("AT", "GB");
+        first.Countries[0].Prices.Select(p => p.Currency).Should().Equal("EUR");
+        first.Countries[1].Prices.Select(p => p.Price).Should().Equal(149.95f, 1f);
+        first.Countries[0].Prices[0].PriceType.Should().Be("SALE_PRICE");
+
+        var second = catalog.Products[1];
+        second.Name.Should().BeNull();
+        second.Countries.Should().BeEmpty();
+        second.ChildProductIds.Should().Equal(0x8333ul, 0x7BB6ul);
+        second.Fields.Select(f => f.Number).Should().Equal(1, 2, 9, 21, 23);
+        ProtobufWireReader.FindLast(second.Fields, 21)!.Value.Value.Should().Be(3ul);
+        catalog.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Parse_AbsentFields_AreNullOrEmpty()
+    {
+        // The export shows defaults (null childProductIds, isAvailable true, packId -1, ...) where the bytes hold
+        // nothing; the wrapper gives null for a scalar and an empty list for a repeated field instead.
+        byte[] data = Product(1, BytesField(4, []), BytesField(6, [.. TextField(1, "US"), .. BytesField(2, [])]));
+
+        var catalog = new MtxCatalogResource(Key, data);
+
+        catalog.Timestamp.Should().BeNull();
+        var product = catalog.Products.Single();
+        product.Instances.Should().Equal(new MtxCatalogInstance(null, null, null));
+        product.Countries.Single().Prices.Single().Should().Be(new MtxCatalogPrice(null, null, null, null, null, null));
+        product.Name.Should().BeNull();
+        product.IsBundle.Should().BeNull();
+        product.ContainmentType.Should().BeNull();
+        product.ChildProductIds.Should().BeEmpty();
+        product.BundlePriority.Should().BeNull();
+        product.KeyNameHash.Should().BeNull();
+        product.KeyDescriptionHash.Should().BeNull();
+        product.KeyUpsellDescriptionHash.Should().BeNull();
+        product.ThumbnailResourceInstanceIdHash.Should().BeNull();
+        product.HiddenInCatalog.Should().BeNull();
+        product.IsPurchasable.Should().BeNull();
+        product.CelebrationPriority.Should().BeNull();
+        product.LocalizedImages.Should().BeNull();
+        product.ShowVariants.Should().BeNull();
+        product.KeyImage.Should().BeNull();
+    }
+
+    [Fact]
+    public void Parse_CountryWithoutPrices_HasNoPrices()
+    {
+        byte[] data = Product(1, BytesField(6, TextField(1, "US")));
+
+        var country = new MtxCatalogResource(Key, data).Products[0].Countries.Should().ContainSingle().Subject;
+
+        country.CountryCode.Should().Be("US");
+        country.Prices.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Parse_NonzeroBoolAndUnnamedContainmentType_AreKept()
+    {
+        byte[] data = Product(1, VarintField(7, 2), VarintField(8, 5));
+
+        var product = new MtxCatalogResource(Key, data).Products[0];
+
+        product.IsBundle.Should().BeTrue();
+        product.ContainmentType.Should().Be((MtxContainmentType)5);
+    }
+
+    [Fact]
+    public void Parse_CatalogWithoutProducts_IsAccepted()
+    {
+        byte[] data = VarintField(1, 0);
+
+        var catalog = new MtxCatalogResource(Key, data);
+
+        catalog.Layout.Should().Be(MtxCatalogLayout.Catalog);
+        catalog.Products.Should().BeEmpty();
+        catalog.Data.ToArray().Should().Equal(data);
+    }
+
+    // ------------------------------------------------------------------
+    // Catalog: refused data
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public void Parse_ProductWithoutId_Throws() =>
+        ShouldRefuse(BytesField(2, TextField(2, "SIMS4.OFF.SOLP.0x1")), "*no id*");
+
+    [Fact]
+    public void Parse_ProductWithoutOfferId_Throws() =>
+        ShouldRefuse(BytesField(2, VarintField(1, 1)), "*no offerid*");
+
+    [Fact]
+    public void Parse_ProductAsVarint_Throws() => ShouldRefuse(VarintField(2, 5), "*product 0*expected LengthDelimited*");
+
+    [Fact]
+    public void Parse_TimestampAsBytes_Throws() => ShouldRefuse(TextField(1, "x"), "*timestamp*expected Varint*");
+
+    [Theory]
+    [InlineData(1, "id")]
+    [InlineData(7, "isBundle")]
+    [InlineData(8, "containmentType")]
+    [InlineData(10, "bundlePriority")]
+    [InlineData(11, "keyNameHash")]
+    [InlineData(12, "keyDescriptionHash")]
+    [InlineData(13, "keyUpsellDescriptionHash")]
+    [InlineData(14, "thumbnailResourceInstanceIdHash")]
+    [InlineData(15, "hiddenInCatalog")]
+    [InlineData(16, "isPurchasable")]
+    [InlineData(17, "celebrationPriority")]
+    [InlineData(18, "localizedImages")]
+    [InlineData(19, "show_variants")]
+    [InlineData(20, "keyImage")]
+    public void Parse_ProductVarintFieldWithOtherWireType_Throws(int number, string name)
+    {
+        // The id comes first, so a product whose field 1 is text has no valid id.
+        byte[] data = number == 1
+            ? BytesField(2, [.. TextField(1, "x"), .. TextField(2, "SIMS4.OFF.SOLP.0x1")])
+            : Product(1, TextField(number, "x"));
+
+        ShouldRefuse(data, $"*{name} (field {number})*expected Varint*");
+    }
+
+    [Theory]
+    [InlineData(2, "offerid")]
+    [InlineData(4, "instance 0")]
+    [InlineData(5, "name")]
+    [InlineData(6, "country 0")]
+    [InlineData(9, "childProductIds")]
+    public void Parse_ProductLengthDelimitedFieldWithOtherWireType_Throws(int number, string name)
+    {
+        byte[] data = number == 2
+            ? BytesField(2, [.. VarintField(1, 1), .. VarintField(2, 7)])
+            : Product(1, VarintField(number, 7));
+
+        ShouldRefuse(data, $"*{name} (field {number})*expected LengthDelimited*");
+    }
+
+    [Theory]
+    [InlineData(1, "type")]
+    [InlineData(2, "group")]
+    [InlineData(3, "instance")]
+    public void Parse_InstanceFieldWithOtherWireType_Throws(int number, string name) =>
+        ShouldRefuse(Product(1, BytesField(4, TextField(number, "x"))), $"*instance 0 {name} (field {number})*expected Varint*");
+
+    [Theory]
+    [InlineData(1, "type")]
+    [InlineData(2, "group")]
+    public void Parse_InstanceTypeOrGroupAbove32Bits_Throws(int number, string name) =>
+        ShouldRefuse(Product(1, BytesField(4, VarintField(number, 0x1_0000_0000))), $"*{name} (field {number})*32 bits*");
+
+    [Fact]
+    public void Parse_InstanceThatIsNotAMessage_Throws() =>
+        ShouldRefuse(Product(1, BytesField(4, [0x08])), "*truncated*");
+
+    [Theory]
+    [InlineData(11, "keyNameHash")]
+    [InlineData(12, "keyDescriptionHash")]
+    [InlineData(13, "keyUpsellDescriptionHash")]
+    [InlineData(17, "celebrationPriority")]
+    public void Parse_UInt32FieldAbove32Bits_Throws(int number, string name) =>
+        ShouldRefuse(Product(1, VarintField(number, 0x1_0000_0000)), $"*{name} (field {number})*32 bits*");
+
+    [Fact]
+    public void Parse_ContainmentTypeAboveEnumRange_Throws() =>
+        ShouldRefuse(Product(1, VarintField(8, 0x8000_0000)), "*containmentType*enum range*");
+
+    [Theory]
+    [InlineData(1, "countryCode")]
+    [InlineData(2, "price 0")]
+    public void Parse_CountryFieldWithOtherWireType_Throws(int number, string name) =>
+        ShouldRefuse(Product(1, BytesField(6, VarintField(number, 1))), $"*country 0 {name} (field {number})*expected LengthDelimited*");
+
+    [Theory]
+    [InlineData(2, "currency")]
+    [InlineData(3, "currencyType")]
+    [InlineData(4, "priceType")]
+    public void Parse_PriceTextFieldWithOtherWireType_Throws(int number, string name) =>
+        ShouldRefuse(Product(1, Country("US", VarintField(number, 1))), $"*{name} (field {number})*expected LengthDelimited*");
+
+    [Theory]
+    [InlineData(5, "startDate")]
+    [InlineData(6, "endDate")]
+    public void Parse_PriceDateFieldWithOtherWireType_Throws(int number, string name) =>
+        ShouldRefuse(Product(1, Country("US", Fixed32Field(number, 1))), $"*{name} (field {number})*expected Varint*");
+
+    [Fact]
+    public void Parse_PriceAsVarint_Throws() =>
+        ShouldRefuse(Product(1, Country("US", VarintField(1, 3))), "*price (field 1)*expected Fixed32*");
+
+    [Fact]
+    public void Parse_ProductLengthPastEnd_Throws() => ShouldRefuse([0x12, 0x10, 0x08, 0x01], "*declares 16 bytes*");
+
+    [Fact]
+    public void Parse_TruncatedPackedChildProductIds_Throws() =>
+        ShouldRefuse(Product(1, BytesField(9, [0x80])), "*truncated*");
+
+    [Fact]
+    public void Parse_OfferIdThatIsNotUtf8_Throws() =>
+        ShouldRefuse(BytesField(2, [.. VarintField(1, 1), .. BytesField(2, [0xC3, 0x28])]), "*offerid*not valid UTF-8*");
+
+    [Fact]
+    public void Parse_CountryCodeThatIsNotUtf8_Throws() =>
+        ShouldRefuse(Product(1, BytesField(6, BytesField(1, [0xFF]))), "*countryCode*not valid UTF-8*");
+
+    [Fact]
+    public void Parse_NotProtobuf_Throws()
+    {
+        // 0x07 is field 0 with wire type 7: neither the opaque marker nor a valid protobuf tag.
+        byte[] data = [0x07, 0x00];
+
+        FluentActions.Invoking(() => new MtxCatalogResource(Key, data))
+            .Should().Throw<ResourceFormatException>();
+    }
+
+    // ------------------------------------------------------------------
+    // Opaque layout
+    // ------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void Parse_Opaque_KeepsPayloadAndRoundTrips(int blocks)
+    {
+        var data = Opaque(blocks);
+
+        var resource = new MtxCatalogResource(new ResourceKey(MtxCatalogResource.TypeId, 0, 0x328B73765CC51DC1), data);
+
+        resource.Layout.Should().Be(MtxCatalogLayout.Opaque);
+        resource.Payload.Length.Should().Be(blocks * 256);
+        resource.Payload.ToArray().Should().Equal(data[1..]);
+        resource.Products.Should().BeEmpty();
+        resource.Fields.Should().BeEmpty();
+        resource.Timestamp.Should().BeNull();
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Theory]
+    [InlineData(1)]     // marker only
+    [InlineData(2)]     // 1 payload byte
+    [InlineData(256)]   // 255 payload bytes
+    [InlineData(258)]   // 257 payload bytes
+    public void Parse_OpaquePayloadNotWholeBlocks_Throws(int length)
+    {
+        var data = new byte[length];
+        data[0] = MtxCatalogResource.OpaqueMarker;
+
+        ShouldRefuse(data, "*opaque payload*");
+    }
+
+    // ------------------------------------------------------------------
+    // Empty and factory
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public void Empty_StaysEmpty()
+    {
+        var resource = new MtxCatalogResource(Key, ReadOnlyMemory<byte>.Empty);
+
+        resource.IsEmpty.Should().BeTrue();
+        resource.Layout.Should().Be(MtxCatalogLayout.Empty);
+        resource.Length.Should().Be(0);
+        resource.Products.Should().BeEmpty();
+        resource.Payload.IsEmpty.Should().BeTrue();
+        resource.Data.Length.Should().Be(0);
+    }
+
+    [Fact]
+    public void Factory_CreatesMtxCatalogResource()
+    {
+        var factory = new MtxCatalogResourceFactory();
+
+        factory.Create(Key, RealOffer()).Should().BeOfType<MtxCatalogResource>();
+        factory.CreateEmpty(Key).Data.Length.Should().Be(0);
+    }
+}

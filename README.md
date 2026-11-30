@@ -31,7 +31,7 @@ The original s4pe (Sims 4 Package Editor), based on the s4pi (Sims 4 Package Int
 - 80+ resource wrappers (CAS, Catalog, RCOL/Mesh, Jazz, Image/DDS/DST/RLE/Thumbnail, SimData, STBL, NameMap, Text, …), including
   types legacy s4pi never handled (LRLE images, world data, further catalog types, tray items, households, lot blueprints,
   combined tuning, pickled Python data, lot, world, region and household descriptions, CAS presets, pelt presets, color
-  timeline data, audio configurations, magalogs, visual effects, blueprint images, store data, age/gender maps)
+  timeline data, audio configurations, magalogs, visual effects, blueprint images, MTX catalogs, age/gender maps)
 - Validated against a real game install and mod packages: every wrapped resource must parse and re-serialise byte-identically.
   In the latest scan all 156 resource types found in the game are wrapped, with no parse errors or round-trip
   mismatches (`docs/real-data-validation.md`, `docs/unsupported-resources.md`)
