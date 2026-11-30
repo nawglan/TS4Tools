@@ -337,7 +337,7 @@ public class GameFormatTypeRegistrationTests
     }
 
     // ------------------------------------------------------------------
-    // Pickle container, protobuf (TRAY, HHBN) and lot blueprint: no legacy wrapper, tags from Extensions.txt. Each
+    // Pickle container, protobuf (TRAY, HHBN), lot blueprint and combined tuning: no legacy wrapper, tags from Extensions.txt. Each
     // class has its own layout tests; every one of them must wrap and round-trip empty.
     // ------------------------------------------------------------------
 
@@ -348,6 +348,7 @@ public class GameFormatTypeRegistrationTests
     [InlineData(0x2A8A5E22u, typeof(TS4Tools.Wrappers.ProtobufResource.TrayItemResource))]
     [InlineData(0xB3C438F0u, typeof(TS4Tools.Wrappers.ProtobufResource.HouseholdBinaryResource))]
     [InlineData(0x3924DE26u, typeof(TS4Tools.Wrappers.Blueprint.BlueprintResource))]
+    [InlineData(0x62E94D38u, typeof(TS4Tools.Wrappers.CombinedTuning.CombinedTuningResource))]
     public void PickleProtobufAndBlueprintTypes_ResolveToWrapper_AndWrapEmptyAsEmpty(uint type, Type expected)
     {
         Registry.GetFactory(type).Should().NotBeNull();
@@ -360,11 +361,10 @@ public class GameFormatTypeRegistrationTests
 
     [Theory]
     [InlineData(0x6DFF1A66u)]
-    [InlineData(0x62E94D38u)]
     [InlineData(0xB93A9915u)]
     public void NonMatchingTypes_StayUnwrapped(uint type)
     {
-        // Payloads are not text/JFIF/DDS (encrypted blob, "DATA" binary, binary table): deliberately not registered.
+        // Payloads are not text/JFIF/DDS (encrypted blob, binary table): deliberately not registered.
         // Remove a type from this list when a real wrapper for it lands.
         Registry.GetFactory(type).Should().BeNull();
     }

@@ -365,13 +365,14 @@ public sealed class ViewerRoutingTests
     [Fact]
     public void PickleProtobufAndBlueprintWrappers_RouteToValueView()
     {
-        // The pickle container, TRAY, HHBN and blueprint wrappers have no dedicated editor: they take the default
+        // The pickle container, TRAY, HHBN, blueprint and combined tuning wrappers have no dedicated editor: they take the default
         // branch of ResourceViewerFactory.CreateForWrapper and show their properties as text. Pinned so a change of
         // view is deliberate. The blueprint wrapper accepts empty data, so the empty resource routes like the others.
         Route<PythonPickleResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<TrayItemResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<HouseholdBinaryResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<BlueprintResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<TS4Tools.Wrappers.CombinedTuning.CombinedTuningResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
     }
 
     [Fact]
