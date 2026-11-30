@@ -37,7 +37,10 @@ namespace TS4Tools.Wrappers;
 /// CRC-32 or FNV-1/FNV-1a 64 of the picture or of the header plus picture). Every picture has, right after its JFIF
 /// APP0 segment, an APP0 segment <c>ALFA</c> with a big-endian uint32 length and a PNG whose red channel is the alpha
 /// of the picture (the layout of <see cref="ThumbnailResource"/>). Every picture decodes with libjpeg and Pillow, and
-/// every alpha PNG decodes to the size of its picture.</para>
+/// every alpha PNG decodes to the size of its picture. Sims4Studio exports this type as a PNG picture with no field
+/// list. Its exports of group 0x00000002 of the instances 0x03BC13C0CB9E01CB, 0x03BC13C0CBFD020A and 0x03BC13C0CC770252
+/// (Data/Client/ClientDeltaBuild0.package) have the size of <see cref="Picture"/> and differ from it by about one
+/// level of 255 for each color channel on average, which is the difference between two JPEG decoders.</para>
 /// <para>The resource group appears to encode which picture this is: in game data a group <c>0x00000002</c> picture is
 /// 300 x 200 pixels, and a group <c>0x0000NN03</c> picture is 591 x 394 pixels with NN from 0 to 5 (one instance has
 /// up to six of them). Every instance is also the instance of a tray item (<c>0x2A8A5E22</c>) and, for 82 of the 83,
