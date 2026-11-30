@@ -64,8 +64,8 @@ public sealed record ResourceViewerSelection(object EditorViewModel, IResource? 
 /// the view, as in legacy where the default wrapper only offers hex.</para>
 /// <para>Routing: STBL, NameMap, Text, SimData, RCOL (incl. GEOM), DeformerMap and every catalog family use their
 /// dedicated editors; images (PNG/JPEG, DDS/DST when DDS preview is on), RLE/RLES and LRLE (DDS preview on) and
-/// JFIF thumbnails use the image viewer (an LRLE whose mip 0 does not decode gets its Value text); any other wrapper
-/// shows its Value text; the default wrapper falls back to a DDS preview for DDS data (legacy DDSControl also lists 0x8FFB80F6), then fallback hex, then fallback text when the
+/// JFIF thumbnails use the image viewer (an LRLE whose mip 0 does not decode gets its Value text); combined tuning
+/// shows its properties (a short summary for the text form) with its XML below them (decoded for the DATA form); any other wrapper shows its Value text; the default wrapper falls back to a DDS preview for DDS data (legacy DDSControl also lists 0x8FFB80F6), then fallback hex, then fallback text when the
 /// data looks textual, and otherwise hex (legacy shows nothing, TS4Tools always offers hex).</para>
 /// </remarks>
 public static class ResourceViewerFactory
@@ -222,6 +222,8 @@ public static class ResourceViewerFactory
                     vm.LoadResource(objectCatalog);
                     return new(vm, wrapper, ResourceViewKind.Catalog);
                 }
+                case CombinedTuningResource { IsEmpty: false } combined:
+                    return CombinedTuningView(combined, options);
                 case DefaultResource:
                     return Fallback(key, data, wrapper, options);
                 default:
@@ -268,11 +270,173 @@ public static class ResourceViewerFactory
         return new(Hex(data), wrapper, ResourceViewKind.Hex);
     }
 
-    private static ResourceViewerSelection ValueView(IResource wrapper, string? note = null)
+    private static ResourceViewerSelection ValueView(
+        IResource wrapper, string? note = null, string? appendix = null, object? valueOf = null)
     {
         var vm = new ValueViewerViewModel();
-        vm.LoadWrapper(wrapper, note);
+        vm.LoadWrapper(wrapper, note, appendix, valueOf);
         return new(vm, wrapper, ResourceViewKind.Value);
+    }
+
+    /// <summary>
+    /// Most characters of decoded combined tuning XML (the DATA form) shown below the Value text: the longest text
+    /// <see cref="XmlLayout"/> formats. The largest game resource decodes to about 42 million characters, which a
+    /// text box cannot show; a longer result is not decoded further and not shown. The text form needs no decoding,
+    /// so its limit is the one of every Value text, <see cref="ValueBuilder.MaxLength"/>.
+    /// </summary>
+    internal const int MaxCombinedTuningPreviewChars = XmlLayout.MaxInputLength;
+
+    /// <summary>
+    /// Longest line of combined tuning XML that is shown. Decoded XML is one line until it is laid out, and a text
+    /// box is slow with a very long line; the longest single-line XML in game and mod data, which the text editor
+    /// shows, has about 260,000 characters (see <see cref="XmlLayout.MaxInputLength"/>).
+    /// </summary>
+    internal const int MaxCombinedTuningLineChars = 300_000;
+
+    /// <summary>
+    /// The read-only Value view model for <paramref name="wrapper"/>: what the Value view shows for a wrapper
+    /// without a dedicated editor, and what the floating Value window shows for any wrapper. Both go through this
+    /// method, so a wrapper with its own presentation (combined tuning) looks the same in both.
+    /// </summary>
+    /// <remarks>Source: MainForm.cs lines 2867-2890 (ValueClick) and 2947-2955 (GetPreviewControl: Value text).</remarks>
+    public static ValueViewerViewModel CreateValueViewer(object wrapper, ResourceViewerOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(wrapper);
+        ArgumentNullException.ThrowIfNull(options);
+        if (wrapper is CombinedTuningResource { IsEmpty: false } combined)
+            return (ValueViewerViewModel)CombinedTuningView(combined, options).EditorViewModel;
+
+        var vm = new ValueViewerViewModel();
+        vm.LoadWrapper(wrapper);
+        return vm;
+    }
+
+    private static ResourceViewerSelection CombinedTuningView(CombinedTuningResource combined, ResourceViewerOptions options) =>
+        CombinedTuningView(combined, options.PrettyPrintXml,
+            combined.IsXml ? ValueBuilder.MaxLength : MaxCombinedTuningPreviewChars, MaxCombinedTuningLineChars);
+
+    /// <summary>
+    /// The Value view of a combined tuning resource with its XML below the properties. For the binary DATA form the
+    /// XML comes from a method (<see cref="CombinedTuningResource.WriteXml"/>), so the Value text, which lists
+    /// properties, does not hold it. For the text form the Value text would hold the whole XML as one property
+    /// value, so a short summary takes its place.
+    /// </summary>
+    /// <remarks>
+    /// <para>No legacy equivalent: legacy s4pi has no wrapper for type 0x62E94D38.</para>
+    /// <para>When <paramref name="layOut"/> is set (the PrettyPrintXml setting), the XML is shown in the form of
+    /// <see cref="XmlLayout.TryPrettyPrint(string, out string)"/>, one element per line, as the text editor shows
+    /// single-line tuning XML. XML longer than <paramref name="maxChars"/>, or with a line longer than
+    /// <paramref name="maxLineChars"/> after that step, is not shown; a note gives the reason.</para>
+    /// </remarks>
+    internal static ResourceViewerSelection CombinedTuningView(
+        CombinedTuningResource combined, bool layOut, int maxChars, int maxLineChars)
+    {
+        object valueOf = combined.IsXml ? new CombinedTuningTextSummary(combined.IsXml, combined.Length) : combined;
+
+        string xml;
+        try
+        {
+            xml = ReadCombinedTuningXml(combined, maxChars);
+        }
+        catch (PreviewLimitException)
+        {
+            return ValueView(combined, $"XML preview not shown: the XML is longer than {maxChars:N0} characters",
+                valueOf: valueOf);
+        }
+        catch (ResourceFormatException ex)
+        {
+            return ValueView(combined, $"XML preview not available: {ex.Message}", valueOf: valueOf);
+        }
+
+        // On a refusal TryPrettyPrint returns the text unchanged and says why.
+        string shown = xml;
+        string? notLaidOut = "the PrettyPrintXml setting is off";
+        if (layOut)
+            notLaidOut = XmlLayout.TryPrettyPrint(xml, out shown, out var problem) ? null : problem.Message;
+
+        int longestLine = LongestLine(shown);
+        if (longestLine > maxLineChars)
+        {
+            string why = notLaidOut is null ? string.Empty : $", and it is not laid out because {notLaidOut}";
+            return ValueView(combined,
+                $"XML preview not shown: it has a line of {longestLine:N0} characters{why}", valueOf: valueOf);
+        }
+
+        return ValueView(combined, appendix: shown, valueOf: valueOf);
+    }
+
+    /// <summary>The XML of both forms, or <see cref="PreviewLimitException"/> when it is longer than the limit.</summary>
+    private static string ReadCombinedTuningXml(CombinedTuningResource combined, int maxChars)
+    {
+        if (combined.IsXml)
+        {
+            // UTF-8 uses at most 3 bytes per UTF-16 character, so more bytes than this (plus a 3-byte BOM, which
+            // Text leaves out) cannot fit: do not decode.
+            if (combined.Length > 3L * maxChars + 3)
+                throw new PreviewLimitException();
+            string text = combined.Text;
+            return text.Length <= maxChars ? text : throw new PreviewLimitException();
+        }
+
+        using var writer = new LimitedStringWriter(maxChars);
+        combined.WriteXml(writer);
+        return writer.ToString();
+    }
+
+    private static int LongestLine(string text)
+    {
+        int longest = 0;
+        var rest = text.AsSpan();
+        while (true)
+        {
+            int end = rest.IndexOf('\n');
+            if (end < 0)
+                return Math.Max(longest, rest.Length);
+            longest = Math.Max(longest, end);
+            rest = rest[(end + 1)..];
+        }
+    }
+
+    /// <summary>What the Value text shows for the text form, whose <c>Text</c> property is the XML below it.</summary>
+    private sealed record CombinedTuningTextSummary(bool IsXml, int Length);
+
+    /// <summary>Thrown to stop reading XML that is longer than the preview shows.</summary>
+    private sealed class PreviewLimitException : Exception;
+
+    /// <summary>A <see cref="StringWriter"/> that refuses text beyond a number of characters.</summary>
+    private sealed class LimitedStringWriter(int limit) : StringWriter
+    {
+        public override void Write(char value)
+        {
+            Reserve(1);
+            base.Write(value);
+        }
+
+        public override void Write(char[] buffer, int index, int count)
+        {
+            Reserve(count);
+            base.Write(buffer, index, count);
+        }
+
+        public override void Write(ReadOnlySpan<char> buffer)
+        {
+            Reserve(buffer.Length);
+            base.Write(buffer);
+        }
+
+        public override void Write(string? value)
+        {
+            if (value is null)
+                return;
+            Reserve(value.Length);
+            base.Write(value);
+        }
+
+        private void Reserve(int characters)
+        {
+            if (GetStringBuilder().Length + (long)characters > limit)
+                throw new PreviewLimitException();
+        }
     }
 
     private static ResourceViewerSelection Error(ResourceKey key, Exception ex, IResource? wrapper)

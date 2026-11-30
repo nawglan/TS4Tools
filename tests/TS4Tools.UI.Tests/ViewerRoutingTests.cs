@@ -360,6 +360,214 @@ public sealed class ViewerRoutingTests
     }
 
     [Fact]
+    public void PickleProtobufAndBlueprintWrappers_RouteToValueView()
+    {
+        // The pickle container, TRAY, HHBN, blueprint and combined tuning wrappers have no dedicated editor: they show
+        // their properties as text (ResourceViewerFactory.CreateForWrapper). Pinned so a change of view is deliberate.
+        // Route uses an empty resource, which every one of these wrappers accepts and which takes the default branch;
+        // combined tuning with data adds its XML to the same view (see the CombinedTuning tests below).
+        Route<PythonPickleResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<TrayItemResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<HouseholdBinaryResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<BlueprintResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<CombinedTuningResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+    }
+
+    /// <summary>
+    /// A combined tuning resource in the binary DATA form that packs
+    /// <c>&lt;combined&gt;&lt;I n="x"&gt;15116&lt;/I&gt;&lt;/combined&gt;</c>, as Base64. It was built with the
+    /// PackedXml builder of TS4Tools.Wrappers.Tests (CombinedTuningResourceTests), which follows the game's layout.
+    /// </summary>
+    private const string CombinedTuningDataSample =
+        "REFUQQEBAAAYAAAABwAAANQAAAADAAAAAAAAAAAAAABBAgAAAAAAALwAAAANAAAAFAAAAKwBAAABAAAAJAIAAAAAAAC4AAAADQAA" +
+        "AAwAAACkAQAAAwAAAAgCAAAAAAAAtAAAAA0AAAAIAAAArAEAAAEAAADsAQAAAAAAAAAAAIANAAAABAAAAJgBAAAEAAAA0AEAAAAA" +
+        "AAAAAACADQAAAAQAAACMAQAAAgAAALQBAAAAAAAAAAAAgAsAAAAEAAAAeAEAAAUAAAAAAACAAAAAAAAAAIABAAAAAQAAAHABAAAV" +
+        "AAAAhwEAAAAAAAAAAAAAFAAAADgAAAAEAAAAgQEAAAAAAAAAAAAADAAAAHAAAAADAAAAdwEAAAAAAAAAAAAACAAAAJQAAAACAAAA" +
+        "jAEAAAAAAAAHAAAACAAAAAAAAIBeAQAAAAAAAA0AAAAAAAAAAAAAgFgBAAAAAAAADQAAAAQAAAAAAACAXgEAAAAAAAAOAAAADAAA" +
+        "AAAAAIBiAQAAAAAAAA0AAAAIAAAAAAAAgEMBAAAAAAAABwAAAAAAAAAAAACANAEAAAAAAAANAAAABAAAAAAAAIA0AQAAAAAAAAcA" +
+        "AAAEAAAAAAAAgBsBAAAAAAAABwAAAAAAAAAAAACAIAAAACgAAAACAAAATAAAAAUAAAAEAAAAAAAAgAAAAIABAAAALAAAABgAAAAA" +
+        "AAAAAAAAgBQAAAACAAAAAwAAANT///8AAACA2P///wAAAIDo////AAAAgBQAAAAZAAAAFwAAABUAAAATAAAAY29tYmluZWQASQBu" +
+        "AHgAMTUxMTYAZG9jdW1lbnRzAFBhY2tlZFhtbERvY3VtZW50AFBhY2tlZFhtbE5vZGUAUGFja2VkWG1sQXR0cmlidXRlAGZpcnN0" +
+        "X2VsZW1lbnQAdG9wX2VsZW1lbnQAZWxlbWVudF9jb3VudABzdHJpbmdfdGFibGUAdGV4dABhdHRycwBjaGlsZHJlbgBuYW1lAHZh" +
+        "bHVlAA==";
+
+    [Fact]
+    public void CombinedTuningData_ShowsTheDecodedXmlBelowTheValueText()
+    {
+        // The decoded XML comes from a method, so the Value text (properties) does not hold it: the view adds it.
+        var registry = CreateRegistry();
+        var key = new ResourceKey(CombinedTuningResource.TypeId, 0, 1);
+
+        var selection = ResourceViewerFactory.Create(key, Convert.FromBase64String(CombinedTuningDataSample), registry, Defaults);
+
+        selection.Kind.Should().Be(ResourceViewKind.Value);
+        selection.Wrapper.Should().BeOfType<CombinedTuningResource>().Which.IsXml.Should().BeFalse();
+        var vm = selection.EditorViewModel.Should().BeOfType<ValueViewerViewModel>().Which;
+        vm.Text.Should().Contain("ElementCount");
+        // The decoded XML is one line; the view lays it out with XmlLayout, one element per line.
+        vm.Text.Should().EndWith(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<combined>\n  <I n=\"x\">15116</I>\n</combined>");
+
+        vm.Refresh();
+        vm.Text.Should().EndWith("<combined>\n  <I n=\"x\">15116</I>\n</combined>", "the XML stays after a refresh");
+    }
+
+    [Fact]
+    public void CombinedTuningData_WithABrokenTree_ShowsTheValueTextWithANote()
+    {
+        // Byte 0 of the top element row is its name index: 0xFFFFFFFF is outside the string table, so the container
+        // parses but WriteXml refuses the tree. The view must still show the properties, with the reason.
+        var data = Convert.FromBase64String(CombinedTuningDataSample);
+        var wrapper = new CombinedTuningResource(new ResourceKey(CombinedTuningResource.TypeId, 0, 1), data);
+        int documentRow = FindDocumentRow(data);
+        int top = documentRow + 4 + (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(documentRow + 4));
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(top), 0xFFFFFFFF);
+        var registry = CreateRegistry();
+
+        var selection = ResourceViewerFactory.Create(wrapper.Key, data, registry, Defaults);
+
+        selection.Kind.Should().Be(ResourceViewKind.Value);
+        var vm = selection.EditorViewModel.Should().BeOfType<ValueViewerViewModel>().Which;
+        vm.Text.Should().StartWith("(XML preview not available: ");
+        vm.Text.Should().Contain("ElementCount");
+    }
+
+    [Fact]
+    public void CombinedTuningData_ThatXmlLayoutRefuses_IsShownAsDecoded()
+    {
+        // Change the text "15116" to a line feed and "1511" (same length). A text value with a line break at its
+        // edge is one of the cases XmlLayout refuses; the short XML is then shown as decoded.
+        var data = Convert.FromBase64String(CombinedTuningDataSample);
+        "\n1511"u8.CopyTo(data.AsSpan(data.AsSpan().IndexOf("15116"u8)));
+        var registry = CreateRegistry();
+        var key = new ResourceKey(CombinedTuningResource.TypeId, 0, 1);
+
+        var selection = ResourceViewerFactory.Create(key, data, registry, Defaults);
+
+        selection.EditorViewModel.Should().BeOfType<ValueViewerViewModel>().Which.Text.Should().EndWith(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?><combined><I n=\"x\">\n1511</I></combined>");
+    }
+
+    [Fact]
+    public void CombinedTuningData_LongerThanThePreviewLimit_ShowsANoteAndNoXml()
+    {
+        var combined = new CombinedTuningResource(new ResourceKey(CombinedTuningResource.TypeId, 0, 1),
+            Convert.FromBase64String(CombinedTuningDataSample));
+
+        var selection = ResourceViewerFactory.CombinedTuningView(combined, layOut: true, maxChars: 40, maxLineChars: 1000);
+
+        var vm = selection.EditorViewModel.Should().BeOfType<ValueViewerViewModel>().Which;
+        vm.Text.Should().StartWith("(XML preview not shown: the XML is longer than 40 characters)");
+        vm.Text.Should().Contain("ElementCount").And.NotContain("<combined>");
+    }
+
+    [Fact]
+    public void CombinedTuningData_WithALineLongerThanTheLimit_ShowsANoteWithTheReason()
+    {
+        // Not laid out (the PrettyPrintXml setting is off), the decoded XML is one line of 77 characters.
+        var combined = new CombinedTuningResource(new ResourceKey(CombinedTuningResource.TypeId, 0, 1),
+            Convert.FromBase64String(CombinedTuningDataSample));
+
+        var selection = ResourceViewerFactory.CombinedTuningView(combined, layOut: false, maxChars: 1000, maxLineChars: 50);
+
+        var vm = selection.EditorViewModel.Should().BeOfType<ValueViewerViewModel>().Which;
+        vm.Text.Should().StartWith(
+            "(XML preview not shown: it has a line of 77 characters, and it is not laid out because the PrettyPrintXml setting is off)");
+        vm.Text.Should().NotContain("<combined>");
+
+        // Laid out, no line is that long, so the same limits show the XML.
+        ResourceViewerFactory.CombinedTuningView(combined, layOut: true, maxChars: 1000, maxLineChars: 50)
+            .EditorViewModel.Should().BeOfType<ValueViewerViewModel>().Which.Text.Should().EndWith("\n</combined>");
+    }
+
+    [Fact]
+    public void CombinedTuningText_ShowsASummaryAndTheXmlOnce()
+    {
+        // The text form's Text property is the XML itself: the Value text shows a summary, so the XML appears once,
+        // laid out like the DATA form.
+        var registry = CreateRegistry();
+        var key = new ResourceKey(CombinedTuningResource.TypeId, 0, 1);
+
+        var selection = ResourceViewerFactory.Create(key, "<combined><I n=\"x\">15116</I></combined>"u8.ToArray(), registry, Defaults);
+
+        selection.Kind.Should().Be(ResourceViewKind.Value);
+        selection.Wrapper.Should().BeOfType<CombinedTuningResource>().Which.IsXml.Should().BeTrue();
+        var vm = selection.EditorViewModel.Should().BeOfType<ValueViewerViewModel>().Which;
+        vm.Text.Should().Contain("IsXml").And.EndWith("<combined>\n  <I n=\"x\">15116</I>\n</combined>");
+        vm.Text.Split("<combined>").Should().HaveCount(2, "the XML is shown once");
+    }
+
+    [Fact]
+    public void CombinedTuningText_LongerThanTheLimit_ShowsANoteAndTheSummary()
+    {
+        var combined = new CombinedTuningResource(new ResourceKey(CombinedTuningResource.TypeId, 0, 1),
+            "<combined><I n=\"x\">15116</I></combined>"u8.ToArray());
+
+        // 39 characters and bytes: maxChars 12 refuses after decoding (39 <= 3 * 12 + 3), maxChars 10 before it.
+        foreach (int maxChars in new[] { 12, 10 })
+        {
+            var selection = ResourceViewerFactory.CombinedTuningView(combined, layOut: true, maxChars, maxLineChars: 1000);
+
+            var vm = selection.EditorViewModel.Should().BeOfType<ValueViewerViewModel>().Which;
+            vm.Text.Should().StartWith($"(XML preview not shown: the XML is longer than {maxChars} characters)");
+            vm.Text.Should().Contain("IsXml").And.NotContain("<combined>", "the summary, not the Text property, is shown");
+        }
+    }
+
+    [Fact]
+    public void CombinedTuningText_WithALineLongerThanTheLimit_ShowsANoteAndTheSummary()
+    {
+        var combined = new CombinedTuningResource(new ResourceKey(CombinedTuningResource.TypeId, 0, 1),
+            "<combined><I n=\"x\">15116</I></combined>"u8.ToArray());
+
+        var selection = ResourceViewerFactory.CombinedTuningView(combined, layOut: false, maxChars: 1000, maxLineChars: 10);
+
+        var vm = selection.EditorViewModel.Should().BeOfType<ValueViewerViewModel>().Which;
+        vm.Text.Should().StartWith("(XML preview not shown: it has a line of 39 characters, ");
+        vm.Text.Should().Contain("IsXml").And.NotContain("<combined>");
+    }
+
+    [Fact]
+    public void CombinedTuningText_WithABom_FitsALimitOfExactlyItsLength()
+    {
+        // Text leaves the BOM out, so the 3 BOM bytes must not count against the limit: 13 characters, 16 bytes.
+        byte[] data = [0xEF, 0xBB, 0xBF, .. "<combined />"u8, (byte)'\n'];
+        var combined = new CombinedTuningResource(new ResourceKey(CombinedTuningResource.TypeId, 0, 1), data);
+
+        var selection = ResourceViewerFactory.CombinedTuningView(combined, layOut: false, maxChars: 13, maxLineChars: 1000);
+
+        selection.EditorViewModel.Should().BeOfType<ValueViewerViewModel>().Which.Text.Should().EndWith("<combined />\n");
+    }
+
+    [Fact]
+    public void CreateValueViewer_ShowsCombinedTuningLikeTheValueView()
+    {
+        // The floating Value window uses CreateValueViewer: combined tuning must look there as in the Value view.
+        var key = new ResourceKey(CombinedTuningResource.TypeId, 0, 1);
+        var data = new CombinedTuningResource(key, Convert.FromBase64String(CombinedTuningDataSample));
+        var text = new CombinedTuningResource(key, "<combined><I n=\"x\">15116</I></combined>"u8.ToArray());
+
+        var dataText = ResourceViewerFactory.CreateValueViewer(data, Defaults).Text;
+        var textText = ResourceViewerFactory.CreateValueViewer(text, Defaults).Text;
+
+        dataText.Should().Contain("ElementCount").And.EndWith("<combined>\n  <I n=\"x\">15116</I>\n</combined>");
+        textText.Should().EndWith("<combined>\n  <I n=\"x\">15116</I>\n</combined>");
+        textText.Split("<combined>").Should().HaveCount(2, "the XML is shown once");
+
+        // Any other wrapper gets its plain Value text.
+        var registry = CreateRegistry();
+        var scaleform = registry.CreateNewResource(new ResourceKey(ScaleformResource.TypeId, 0, 1));
+        ResourceViewerFactory.CreateValueViewer(scaleform, Defaults).Wrapper.Should().BeSameAs(scaleform);
+    }
+
+    /// <summary>The row of the "documents" table: the first table entry, whose rows offset is at entry + 20.</summary>
+    private static int FindDocumentRow(byte[] data)
+    {
+        int tables = 8 + (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(8));
+        return tables + 20 + (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(tables + 20));
+    }
+
+    [Fact]
     public void MediaWrappers_WithData_RouteToValueViewWithTheWrapper()
     {
         var registry = CreateRegistry();

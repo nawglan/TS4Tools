@@ -336,13 +336,35 @@ public class GameFormatTypeRegistrationTests
         resource.Data.Length.Should().Be(0);
     }
 
+    // ------------------------------------------------------------------
+    // Pickle container, protobuf (TRAY, HHBN), lot blueprint and combined tuning: no legacy wrapper, tags from Extensions.txt. Each
+    // class has its own layout tests; every one of them must wrap and round-trip empty.
+    // ------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(0x1C99B344u, typeof(PythonPickleResource))]
+    [InlineData(0xE2249422u, typeof(PythonPickleResource))]
+    [InlineData(0x346CB93Eu, typeof(PythonPickleResource))]
+    [InlineData(0x2A8A5E22u, typeof(TrayItemResource))]
+    [InlineData(0xB3C438F0u, typeof(HouseholdBinaryResource))]
+    [InlineData(0x3924DE26u, typeof(BlueprintResource))]
+    [InlineData(0x62E94D38u, typeof(CombinedTuningResource))]
+    public void PickleProtobufAndBlueprintTypes_ResolveToWrapper_AndWrapEmptyAsEmpty(uint type, Type expected)
+    {
+        Registry.GetFactory(type).Should().NotBeNull();
+
+        var resource = Registry.CreateResource(new ResourceKey(type, 0, 1), ReadOnlyMemory<byte>.Empty, alwaysDefault: false);
+
+        resource.Should().BeOfType(expected);
+        resource.Data.Length.Should().Be(0);
+    }
+
     [Theory]
     [InlineData(0x6DFF1A66u)]
-    [InlineData(0x62E94D38u)]
     [InlineData(0xB93A9915u)]
     public void NonMatchingTypes_StayUnwrapped(uint type)
     {
-        // Payloads are not text/JFIF/DDS (encrypted blob, "DATA" binary, binary table): deliberately not registered.
+        // Payloads are not text/JFIF/DDS (encrypted blob, binary table): deliberately not registered.
         // Remove a type from this list when a real wrapper for it lands.
         Registry.GetFactory(type).Should().BeNull();
     }

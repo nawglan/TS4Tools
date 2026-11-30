@@ -35,7 +35,7 @@ original (*stable* = of those, how many re-parse to identical output); *fail* = 
 - `mods:mod-5 (15 MB)`
 - `mods:mod-6 (14 MB)`
 
-Resources without a registered wrapper (not checked): 15110.
+Resources without a registered wrapper (not checked): 15081.
 
 ## Results per type
 
@@ -70,6 +70,7 @@ Resources without a registered wrapper (not checked): 15110.
 | `0x16CA6BC4` | Thum | Image | 5 | 240 | 240 | 0 | 0 | 0 | 4 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x1709627D` | WaterManifest | Animation/Misc | 3 | 11 | 11 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x1C1CF1F7` | Cral | Catalog | 4 | 147 | 147 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x1C99B344` | PythonPickle | Animation/Misc | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x1CC04273` | Rcol | Rcol | 2 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x1D6DF1CF` | Ccol | Catalog | 6 | 171 | 171 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x220557DA` | Stbl | Data | 2 | 111 | 111 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -78,6 +79,7 @@ Resources without a registered wrapper (not checked): 15110.
 | `0x26978421` | Cursor | Animation/Misc | 1 | 42 | 42 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x276CA4B9` | Font | Animation/Misc | 1 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x28B64675` | Text | Data | 1 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x2A8A5E22` | TrayItem | Animation/Misc | 1 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x2BC04EDF` | Lrle | Image | 5 | 1796 | 1796 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x2C70ADF8` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x2E47A104` | Text | Data | 1 | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -86,6 +88,7 @@ Resources without a registered wrapper (not checked): 15110.
 | `0x319E4F1D` | Cobj | Catalog | 8 | 18486 | 18486 | 0 | 0 | 0 | 86 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x339BC5BD` | Text | Data | 1 | 562 | 562 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x3453CF95` | Rle | Image | 6 | 2422 | 2422 | 0 | 0 | 0 | 1187 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x346CB93E` | PythonPickle | Animation/Misc | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x376840D7` | Video | Animation/Misc | 1 | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x3C1AF1F2` | Thumbnail | Image | 2 | 1030 | 1030 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x3C2A8647` | Thumbnail | Image | 2 | 16983 | 16983 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -102,6 +105,7 @@ Resources without a registered wrapper (not checked): 15110.
 | `0x598F28E7` | Text | Data | 1 | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x5B02819E` | Text | Data | 1 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x6017E896` | Text | Data | 1 | 324 | 324 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x62E94D38` | CombinedTuning | Animation/Misc | 3 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x656322B7` | CameraManifest | Animation/Misc | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x6B20C4F3` | Clip | Animation/Misc | 6 | 11890 | 11890 | 0 | 0 | 0 | 403 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x6E0DDA9F` | Text | Data | 1 | 20 | 20 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -134,6 +138,7 @@ Resources without a registered wrapper (not checked): 15110.
 | `0xAEE860E4` | CrossblendedTexture | Animation/Misc | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB0118C15` | Tmlt | Animation/Misc | 4 | 176 | 176 | 0 | 0 | 0 | 1 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB0311D0F` | Crtr | Catalog | 1 | 50 | 50 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xB3C438F0` | HouseholdBinary | Animation/Misc | 1 | 13 | 13 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB4F762C9` | Cflr | Catalog | 6 | 319 | 319 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB61DE6B4` | Text | Data | 1 | 60 | 60 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB6C8B6A0` | Image | Image | 2 | 10 | 10 | 0 | 0 | 0 | 9 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -153,6 +158,7 @@ Resources without a registered wrapper (not checked): 15110.
 | `0xDB43E069` | DeformerMap | CAS | 1 | 250 | 250 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xDEBAFB73` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xE04A24A3` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xE2249422` | PythonPickle | Animation/Misc | 1 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xE350DBD8` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xE6BBD7DE` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xE7ADA79D` | Cftr | Catalog | 1 | 22 | 22 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -181,7 +187,7 @@ wrapper cites the legacy code in each check):
 
 ## Totals
 
-- Types checked: 124
-- Resources sampled: 207636
+- Types checked: 130
+- Resources sampled: 207665
 - Refused (unsupported newer versions): 24
 - Failures: 0

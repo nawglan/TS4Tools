@@ -36,7 +36,9 @@ public partial class ValueViewerViewModel : ViewModelBase
         "== == == == == == == == == == == == == == == == ==\n\n\n";
 
     private object? _wrapper;
+    private object? _valueSource;
     private string? _note;
+    private string? _appendix;
 
     [ObservableProperty]
     private string _title = "Value";
@@ -59,10 +61,22 @@ public partial class ValueViewerViewModel : ViewModelBase
     /// A line put above the Value text and kept across <see cref="Refresh"/>, e.g. why a preview is not shown
     /// (no legacy equivalent: legacy has no control that falls back to the Value text).
     /// </param>
-    public void LoadWrapper(object wrapper, string? note = null)
+    /// <param name="appendix">
+    /// Text put below the Value text and kept across <see cref="Refresh"/>, e.g. a decoded form of the resource
+    /// that the wrapper offers through a method and not through a property (no legacy equivalent).
+    /// </param>
+    /// <param name="valueOf">
+    /// The object whose Value text is shown when that is not the wrapper itself, e.g. a summary of a wrapper whose
+    /// own Value text would repeat the appendix; null for the wrapper (no legacy equivalent). <see cref="Refresh"/>
+    /// reads this object again, so pass it only when it stays true for the wrapper (a read-only wrapper, or an
+    /// object that reads the wrapper). A bridged legacy wrapper always shows its own Value text and ignores it.
+    /// </param>
+    public void LoadWrapper(object wrapper, string? note = null, string? appendix = null, object? valueOf = null)
     {
         _wrapper = wrapper ?? throw new ArgumentNullException(nameof(wrapper));
+        _valueSource = valueOf ?? wrapper;
         _note = note;
+        _appendix = appendix;
         Kind = ValueViewKind.Value;
         Title = $"Value ({(wrapper is LegacyResourceAdapter legacy ? legacy.LegacyWrapperType : wrapper.GetType()).Name})";
         Refresh();
@@ -105,19 +119,27 @@ public partial class ValueViewerViewModel : ViewModelBase
     [RelayCommand]
     public void Refresh()
     {
-        if (_wrapper == null) return;
+        if (_wrapper == null || _valueSource == null) return;
         try
         {
             // A bridged legacy wrapper shows its own Value text, as s4pe does (MainForm.cs lines 2951-2953).
-            Text = WithNote(_wrapper is LegacyResourceAdapter legacy ? legacy.GetValueText() : ValueBuilder.Build(_wrapper));
+            Text = Decorate(_wrapper is LegacyResourceAdapter legacy
+                ? legacy.GetValueText()
+                : ValueBuilder.Build(_valueSource));
         }
         catch (Exception ex) when (ex is TargetInvocationException or InvalidOperationException or NotSupportedException or ArgumentException)
         {
-            Text = WithNote($"(Exception building value: {(ex.InnerException ?? ex).Message})");
+            Text = Decorate($"(Exception building value: {(ex.InnerException ?? ex).Message})");
         }
     }
 
-    private string WithNote(string text) => string.IsNullOrEmpty(_note) ? text : $"({_note})\n\n{text}";
+    /// <summary>Puts the note above and the appendix below the Value text.</summary>
+    private string Decorate(string text)
+    {
+        if (!string.IsNullOrEmpty(_note))
+            text = $"({_note})\n\n{text}";
+        return string.IsNullOrEmpty(_appendix) ? text : $"{text}\n\n{_appendix}";
+    }
 
     /// <summary>
     /// Whether raw data looks like text: valid UTF-8 (BOM allowed) with no NUL and few control characters.
