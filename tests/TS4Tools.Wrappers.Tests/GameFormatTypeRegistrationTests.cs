@@ -406,6 +406,7 @@ public class GameFormatTypeRegistrationTests
     [InlineData(0xFD04E3BEu, typeof(AudioConfigurationResource))]
     [InlineData(0x01A527DBu, typeof(SoundHeaderResource))]
     [InlineData(0x01EEF63Au, typeof(SoundStreamResource))]
+    [InlineData(0xB91E18DBu, typeof(MagalogResource))]
     public void CasAndAnimationSideTypes_ResolveToWrapper_AndWrapEmptyAsEmpty(uint type, Type expected)
     {
         Registry.GetFactory(type).Should().NotBeNull();
