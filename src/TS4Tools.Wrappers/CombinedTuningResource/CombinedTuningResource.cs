@@ -55,9 +55,16 @@ public sealed class CombinedTuningResource : TypedResource
     /// <summary>
     /// Most characters <see cref="WriteXml"/> writes before refusing the data: about 3 times the largest real output
     /// (about 42 million). Shared subtrees let a very small resource describe an output of any size, so this limit is
-    /// what bounds the memory of <see cref="ToXml"/>.
+    /// what bounds the output. An empty text node writes no characters, so <see cref="MaxEmptyTextNodes"/> limits
+    /// those separately.
     /// </summary>
     public const long MaxXmlChars = 128L * 1024 * 1024;
+
+    /// <summary>
+    /// Most empty text nodes <see cref="WriteXml"/> visits before refusing the data (game data: at most 1). Without this
+    /// limit, many pointers to one shared empty text node would cost time and never reach <see cref="MaxXmlChars"/>.
+    /// </summary>
+    public const int MaxEmptyTextNodes = 1 << 22;
 
     /// <summary>Deepest element nesting <see cref="WriteXml"/> accepts (game data: at most 33).</summary>
     public const int MaxDepth = 512;
@@ -300,7 +307,8 @@ public sealed class CombinedTuningResource : TypedResource
     /// <exception cref="ResourceFormatException">
     /// A node, attribute, pointer list or string offset is out of place, a string is not valid UTF-8 or holds a
     /// character XML cannot represent, a tag or attribute name is not an XML name, the tree is deeper than
-    /// <see cref="MaxDepth"/>, or the output would exceed <see cref="MaxXmlChars"/>.
+    /// <see cref="MaxDepth"/>, the output would exceed <see cref="MaxXmlChars"/>, or the tree holds more than
+    /// <see cref="MaxEmptyTextNodes"/> empty text nodes.
     /// </exception>
     public void WriteXml(TextWriter writer)
     {
@@ -408,6 +416,7 @@ public sealed class CombinedTuningResource : TypedResource
         private readonly string?[] _attrCache = new string?[owner.StringCount];
         private readonly string?[] _nameCache = new string?[owner.StringCount];
         private long _written;
+        private int _emptyTexts;
 
         public void Write()
         {
@@ -431,7 +440,12 @@ public sealed class CombinedTuningResource : TypedResource
                 if (child < owner._firstElement)
                 {
                     RequireNoLists(child);
-                    Emit(TextString(U32(child)));
+                    string text = TextString(U32(child));
+                    // An empty text node writes nothing, so the character limit does not count it.
+                    if (text.Length == 0 && ++_emptyTexts > MaxEmptyTextNodes)
+                        throw new ResourceFormatException(
+                            $"Combined tuning XML has more than {MaxEmptyTextNodes} empty text nodes");
+                    Emit(text);
                     continue;
                 }
                 if (stack.Count >= MaxDepth)

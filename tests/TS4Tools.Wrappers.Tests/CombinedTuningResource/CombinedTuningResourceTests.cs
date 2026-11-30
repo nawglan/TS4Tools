@@ -350,6 +350,22 @@ public class CombinedTuningResourceTests
     }
 
     [Fact]
+    public void WriteXml_SharedEmptyTextNodesPastTheLimit_AreRefused()
+    {
+        // An empty text node writes no characters. The root holds 2,100 pointers to one leaf, and the leaf holds
+        // 2,100 pointers to one empty text node: under 20 KB of data, about 4.4 million visits, and only about
+        // 15,000 characters of output. The character limit cannot stop this walk, so empty text nodes have their own.
+        const int pointers = 2_100;
+        var leaf = new PackedXml.Element("a", [], Enumerable.Repeat<object>(string.Empty, pointers).ToArray());
+        var root = new PackedXml.Element("a", [], Enumerable.Repeat<object>(leaf, pointers).ToArray());
+        var resource = new CombinedTuningResource(Key, PackedXml.Build(root).Data);
+
+        var act = () => resource.WriteXml(TextWriter.Null);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*empty text nodes*");
+    }
+
+    [Fact]
     public void Parse_SchemaNameLongerThanTheLimit_IsRefused()
     {
         // Point the first schema's name at a 300-byte string: names are limited so that a hostile resource cannot
