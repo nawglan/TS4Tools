@@ -412,6 +412,7 @@ public class GameFormatTypeRegistrationTests
     [InlineData(0x1B192049u, typeof(EffectsResource))]
     [InlineData(0xEA5118B0u, typeof(EffectsLibraryResource))]
     [InlineData(0x1B19204Au, typeof(EffectsIndexResource))]
+    [InlineData(0x010FAF71u, typeof(ModifierVariantTableResource))]
     public void CasAndAnimationSideTypes_ResolveToWrapper_AndWrapEmptyAsEmpty(uint type, Type expected)
     {
         Registry.GetFactory(type).Should().NotBeNull();
