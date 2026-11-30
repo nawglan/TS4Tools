@@ -12,11 +12,15 @@ namespace TS4Tools.Wrappers.Tests.ProtobufResource;
 ///   legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt line 141 (0x6DFF1A66 UNKN .xml).
 /// - Layouts verified against all 883 game resources: 441 empty, 3 protobuf catalogs (instance
 ///   0x256C7FC9171B2C76) and 439 opaque resources (byte 0x01, then whole 256-byte blocks).
-/// - The field names come from a Sims4Studio export of 6DFF1A66:00000000:256C7FC9171B2C76 in
-///   Data/Client/ClientFullBuild0.package; the expected values of the real products below are the values of that
-///   export.
-/// - <see cref="RealOffer"/> is the first product of that catalog (products[0] of the export), with the catalog's
-///   field 1 in front of it. <see cref="RealCatalog"/> adds products 7 and 41 of the same catalog.
+/// - The field names come from two Sims4Studio exports of 6DFF1A66:00000000:256C7FC9171B2C76: one of
+///   Data/Client/ClientFullBuild0.package (63 products; checked when it existed, later replaced on disk) and one of
+///   FP01/ClientFullBuild0.package (278 products; GP01 holds the same bytes). The expected values of the real products
+///   below are the values of those exports.
+/// - <see cref="RealOffer"/> is the first product of the Data/Client catalog (products[0] of its export), with the
+///   catalog's field 1 in front of it. <see cref="RealCatalog"/> adds products 7 and 41 of the same catalog.
+/// - The FP01 products below are products 35 (CAS), 8 (BB) and 56 (GENERIC_MTX) of the FP01 catalog as they are, and
+///   products 70 (INVALID_MTX) and 254 (the one nonzero thumbnailResourceInstanceIdHash) with their country entries
+///   (field 6) left out to keep them short. Every other byte is the game's.
 /// - The wrapper keeps the original bytes, so a round trip is byte-identical.
 /// </summary>
 public class MtxCatalogResourceTests
@@ -46,6 +50,44 @@ public class MtxCatalogResourceTests
 
     /// <summary>The catalog's field 1, then products 0, 7 and 41 of the Data/Client catalog.</summary>
     private static byte[] RealCatalog() => [.. RealOffer(), .. Convert.FromHexString(RealProduct7 + RealProduct41)];
+
+    /// <summary>FP01 product 35 (yuHat_XUaNGrimReaper): productType 0 "CAS", held explicitly; field 23 is 1.</summary>
+    private const string Fp01Product35Cas =
+        "12a10108d6a902122153494d53342e4f46462e534f4c502e307830303030303030303030303039344436220b08cbddab1a100018d7a9022a" +
+        "1479754861745f5855614e4772696d52656170657232270a02555312210d0000000012035553441a045245414c220b53414c45535f505249" +
+        "43452800300038004001500058ece8ebd30160dcee82a40668007000780180010188019003900100980100a00100a80100b80101";
+
+    /// <summary>FP01 product 8 (lightTableER_01): productType 1 "BB".</summary>
+    private const string Fp01Product8Bb =
+        "12a40108b38602122153494d53342e4f46462e534f4c502e307830303030303030303030303038333333220c089d9ef98c03100018b48602" +
+        "2a0f6c696768745461626c6545525f303132270a02555312210d0000000012035553441a045245414c220b53414c45535f50524943452800" +
+        "300038004000500058cff3cc85076080aac27e68007000780180010188019003900100980100a001db8ec4d2f49e93b811a80101b80101";
+
+    /// <summary>FP01 product 56 (CostumeParty_0x000000000000A598): productType 3 "GENERIC_MTX".</summary>
+    private const string Fp01Product56GenericMtx =
+        "1297010898cb02122153494d53342e4f46462e534f4c502e3078303030303030303030303030413539382a1f436f7374756d655061727479" +
+        "5f30783030303030303030303030304135393832270a02555312210d0000000012035553441a045245414c220b53414c45535f5052494345" +
+        "280030003800400050005800600068007000780180010188019003900100980100a00100a80103b80101";
+
+    /// <summary>FP01 product 70 (CampingForest_0x00000000000101BF) without its 28 countries: productType 4 "INVALID_MTX".</summary>
+    private const string Fp01Product70InvalidMtx =
+        "126f08bf8304122153494d53342e4f46462e534f4c502e3078303030303030303030303031303142462a2043616d70696e67466f72657374" +
+        "5f3078303030303030303030303031303142463801400150015800600068007000780080010188019003900100980100a00100a80104b801" +
+        "01";
+
+    /// <summary>
+    /// FP01 product 254 (Sims4HolidayObjectsBundle_0x000000000001266C) without its 140 countries: the only product with
+    /// a nonzero thumbnailResourceInstanceIdHash (field 14).
+    /// </summary>
+    private const string Fp01Product254Thumbnail =
+        "12d40108eccc04122153494d53342e4f46462e534f4c502e3078303030303030303030303031323636432a2c53696d7334486f6c69646179" +
+        "4f626a6563747342756e646c655f307830303030303030303030303132363643380140014a3ff2c4048fc504b8c504c9c50487c6048bc604" +
+        "97c60498c604b7c604c7c60480ca0481ca0494ce04bad004bcd004a6d1048cd304c8d3048dd404a8d404c5e604500158ffe4fff60860d0ee" +
+        "9aff0c680070b3d88fafd381b99b61780180010188019003900100980100a001b3d88fafd381b99b61a80103b80101";
+
+    /// <summary>The catalog's field 1 = 0, then the five FP01 products above.</summary>
+    private static byte[] RealFp01Products() => Convert.FromHexString(
+        "0800" + Fp01Product35Cas + Fp01Product8Bb + Fp01Product56GenericMtx + Fp01Product70InvalidMtx + Fp01Product254Thumbnail);
 
     // ------------------------------------------------------------------
     // Synthetic protobuf builders
@@ -204,6 +246,78 @@ public class MtxCatalogResourceTests
         new MtxCatalogResource(Key, data).Data.ToArray().Should().Equal(data);
     }
 
+    [Fact]
+    public void Parse_RealDataClientProducts_HaveNoProductTypeOrIsAvailable()
+    {
+        // The Data/Client catalog holds neither field 21 nor field 23. Sims4Studio shows "CAS" and true there; the
+        // wrapper gives null.
+        var catalog = new MtxCatalogResource(Key, RealCatalog());
+
+        catalog.Products.Should().OnlyContain(p => p.ProductType == null && p.IsAvailable == null);
+    }
+
+    [Fact]
+    public void Parse_RealFp01Products_ReadProductTypeByValue()
+    {
+        var catalog = new MtxCatalogResource(Key, RealFp01Products());
+
+        catalog.Products.Select(p => p.Name).Should().Equal(
+            "yuHat_XUaNGrimReaper", "lightTableER_01", "CostumeParty_0x000000000000A598",
+            "CampingForest_0x00000000000101BF", "Sims4HolidayObjectsBundle_0x000000000001266C");
+        // Export: "CAS", "BB", "GENERIC_MTX", "INVALID_MTX", "GENERIC_MTX".
+        catalog.Products.Select(p => p.ProductType).Should().Equal(
+            MtxProductType.Cas, MtxProductType.Bb, MtxProductType.GenericMtx, MtxProductType.InvalidMtx,
+            MtxProductType.GenericMtx);
+        // CAS is value 0, and the FP01 bytes hold it explicitly (a80100), so it is not null.
+        ProtobufWireReader.FindLast(catalog.Products[0].Fields, 21)!.Value.Value.Should().Be(0ul);
+        // Field 23 is 1 in every FP01 product; the export shows isAvailable true.
+        catalog.Products.Should().OnlyContain(p => p.IsAvailable == true);
+        catalog.Products.SelectMany(p => p.Fields).Select(f => f.Number).Should().NotContain([3, 22, 24, 25]);
+    }
+
+    [Fact]
+    public void Parse_RealFp01Products_ReadTheExportValues()
+    {
+        var products = new MtxCatalogResource(Key, RealFp01Products()).Products;
+
+        var hat = products[0];
+        hat.Id.Should().Be(0x94D6ul);
+        hat.Instances.Should().Equal(new MtxCatalogInstance(0x034AEECB, 0, 0x94D7));
+        hat.ContainmentType.Should().Be(MtxContainmentType.Tight);
+        hat.KeyNameHash.Should().Be(0x1A7AF46Cu);
+        hat.KeyDescriptionHash.Should().Be(0x6480B75Cu);
+        hat.ThumbnailResourceInstanceIdHash.Should().Be(0ul);
+
+        var forest = products[3];
+        forest.Countries.Should().BeEmpty();
+        forest.IsBundle.Should().BeTrue();
+        forest.BundlePriority.Should().Be(1ul);
+        forest.ChildProductIds.Should().BeEmpty();
+        forest.HiddenInCatalog.Should().BeFalse();
+
+        var bundle = products[4];
+        bundle.Id.Should().Be(0x1266Cul);
+        bundle.ThumbnailResourceInstanceIdHash.Should().Be(0x6136E40D35E3EC33ul);
+        bundle.KeyImage.Should().Be(0x6136E40D35E3EC33ul);
+        bundle.IsBundle.Should().BeTrue();
+        bundle.BundlePriority.Should().Be(1ul);
+        bundle.ContainmentType.Should().Be(MtxContainmentType.Tight);
+        bundle.ChildProductIds.Should().HaveCount(21);
+        bundle.ChildProductIds[0].Should().Be(0x12272ul);
+        bundle.ChildProductIds[^1].Should().Be(0x13345ul);
+        bundle.KeyNameHash.Should().Be(0x8EDFF27Fu);
+        bundle.KeyDescriptionHash.Should().Be(0xCFE6B750u);
+        bundle.CelebrationPriority.Should().Be(0x190u);
+    }
+
+    [Fact]
+    public void RoundTrip_RealFp01Products_IsByteIdentical()
+    {
+        var data = RealFp01Products();
+
+        new MtxCatalogResource(Key, data).Data.ToArray().Should().Equal(data);
+    }
+
     // ------------------------------------------------------------------
     // Catalog: synthetic data
     // ------------------------------------------------------------------
@@ -236,7 +350,8 @@ public class MtxCatalogResourceTests
         second.Countries.Should().BeEmpty();
         second.ChildProductIds.Should().Equal(0x8333ul, 0x7BB6ul);
         second.Fields.Select(f => f.Number).Should().Equal(1, 2, 9, 21, 23);
-        ProtobufWireReader.FindLast(second.Fields, 21)!.Value.Value.Should().Be(3ul);
+        second.ProductType.Should().Be(MtxProductType.GenericMtx);
+        second.IsAvailable.Should().BeTrue();
         catalog.Data.ToArray().Should().Equal(data);
     }
 
@@ -268,6 +383,8 @@ public class MtxCatalogResourceTests
         product.LocalizedImages.Should().BeNull();
         product.ShowVariants.Should().BeNull();
         product.KeyImage.Should().BeNull();
+        product.ProductType.Should().BeNull();
+        product.IsAvailable.Should().BeNull();
     }
 
     [Fact]
@@ -290,6 +407,19 @@ public class MtxCatalogResourceTests
 
         product.IsBundle.Should().BeTrue();
         product.ContainmentType.Should().Be((MtxContainmentType)5);
+    }
+
+    [Fact]
+    public void Parse_UnnamedProductTypeAndNonzeroIsAvailable_AreKept()
+    {
+        // No product in game data has productType 2, so it has no name; it is kept as the plain enum value.
+        byte[] data = Product(1, VarintField(21, 2), VarintField(23, 7));
+
+        var product = new MtxCatalogResource(Key, data).Products[0];
+
+        product.ProductType.Should().Be((MtxProductType)2);
+        Enum.IsDefined(product.ProductType!.Value).Should().BeFalse();
+        product.IsAvailable.Should().BeTrue();
     }
 
     [Fact]
@@ -337,6 +467,8 @@ public class MtxCatalogResourceTests
     [InlineData(18, "localizedImages")]
     [InlineData(19, "show_variants")]
     [InlineData(20, "keyImage")]
+    [InlineData(21, "productType")]
+    [InlineData(23, "isAvailable")]
     public void Parse_ProductVarintFieldWithOtherWireType_Throws(int number, string name)
     {
         // The id comes first, so a product whose field 1 is text has no valid id.
@@ -390,6 +522,21 @@ public class MtxCatalogResourceTests
     [Fact]
     public void Parse_ContainmentTypeAboveEnumRange_Throws() =>
         ShouldRefuse(Product(1, VarintField(8, 0x8000_0000)), "*containmentType*enum range*");
+
+    [Theory]
+    [InlineData(0x8000_0000ul)]
+    [InlineData(ulong.MaxValue)]
+    public void Parse_ProductTypeAboveEnumRange_Throws(ulong value) =>
+        ShouldRefuse(Product(1, VarintField(21, value)), "*productType (field 21)*enum range*");
+
+    [Fact]
+    public void Parse_ProductTypeAtTheTopOfTheEnumRange_IsKept() =>
+        new MtxCatalogResource(Key, Product(1, VarintField(21, int.MaxValue))).Products[0].ProductType
+            .Should().Be((MtxProductType)int.MaxValue);
+
+    [Fact]
+    public void Parse_ProductTypeAsFixed32_Throws() =>
+        ShouldRefuse(Product(1, Fixed32Field(21, 1)), "*productType (field 21)*expected Varint*");
 
     [Theory]
     [InlineData(1, "countryCode")]

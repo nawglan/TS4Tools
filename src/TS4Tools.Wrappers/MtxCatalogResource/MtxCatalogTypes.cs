@@ -1,7 +1,8 @@
 // Source: legacy s4pi has no wrapper for type 0x6DFF1A66. It only names it in
 // legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt line 141 ("0x6DFF1A66  UNKN   .xml"). These types
-// hold the parsed parts of the catalog layout of the type (see MtxCatalogResource.cs). The names are those of a
-// Sims4Studio export of 6DFF1A66:00000000:256C7FC9171B2C76; the field numbers were matched to them by value.
+// hold the parsed parts of the catalog layout of the type (see MtxCatalogResource.cs). The names are those of two
+// Sims4Studio exports of 6DFF1A66:00000000:256C7FC9171B2C76 (Data/Client and FP01); the field numbers were matched to
+// them by value where the values allow it, else by the order of the export (see the class remarks).
 
 namespace TS4Tools.Wrappers;
 
@@ -27,7 +28,8 @@ public enum MtxCatalogLayout
 /// <summary>
 /// The <c>containmentType</c> of a <see cref="MtxCatalogProduct"/> (product field 8). Sims4Studio shows the names; the
 /// numbers are proven by value: all 38 products of the Data/Client catalog with 0 show "LOOSE", all 25 with 1 show
-/// "TIGHT". A number without a name here is kept as the plain enum value.
+/// "TIGHT", and in the FP01 catalog all 42 with 0 show "LOOSE" and all 236 with 1 show "TIGHT". A number without a name
+/// here is kept as the plain enum value.
 /// </summary>
 public enum MtxContainmentType
 {
@@ -36,6 +38,33 @@ public enum MtxContainmentType
 
     /// <summary>"TIGHT" in Sims4Studio (value 1).</summary>
     Tight = 1,
+}
+
+/// <summary>
+/// The <c>productType</c> of a <see cref="MtxCatalogProduct"/> (product field 21). Sims4Studio shows the names; the
+/// numbers are proven by value in the FP01 catalog, where every product holds field 21: all 126 products with 0 show
+/// "CAS", all 125 with 1 show "BB", all 24 with 3 show "GENERIC_MTX" and all 3 with 4 show "INVALID_MTX". No product
+/// has 2, so its name is not known. A number without a name here is kept as the plain enum value.
+/// </summary>
+public enum MtxProductType
+{
+    /// <summary>
+    /// "CAS" in Sims4Studio (value 0). In the FP01 catalog these products hold CAS part (0x034AEECB) or styled look
+    /// (0x71BDB8A2) instances, or none.
+    /// </summary>
+    Cas = 0,
+
+    /// <summary>
+    /// "BB" in Sims4Studio (value 1). In the FP01 catalog these products hold object catalog (0x319E4F1D), wall,
+    /// floor or magazine collection instances.
+    /// </summary>
+    Bb = 1,
+
+    /// <summary>"GENERIC_MTX" in Sims4Studio (value 3). In the FP01 catalog these products hold no instances.</summary>
+    GenericMtx = 3,
+
+    /// <summary>"INVALID_MTX" in Sims4Studio (value 4).</summary>
+    InvalidMtx = 4,
 }
 
 /// <summary>
@@ -142,7 +171,10 @@ public sealed class MtxCatalogProduct
     /// <summary>Field 13 (<c>keyUpsellDescriptionHash</c>, uint32): a string table key (0 in all game data).</summary>
     public uint? KeyUpsellDescriptionHash { get; internal init; }
 
-    /// <summary>Field 14 (<c>thumbnailResourceInstanceIdHash</c>, uint64).</summary>
+    /// <summary>
+    /// Field 14 (<c>thumbnailResourceInstanceIdHash</c>, uint64): 0 in every product but one of the FP01 catalog, which
+    /// has 0x6136E40D35E3EC33.
+    /// </summary>
     public ulong? ThumbnailResourceInstanceIdHash { get; internal init; }
 
     /// <summary>Field 15 (<c>hiddenInCatalog</c>).</summary>
@@ -162,4 +194,18 @@ public sealed class MtxCatalogProduct
 
     /// <summary>Field 20 (<c>keyImage</c>, uint64): an image instance, or 0.</summary>
     public ulong? KeyImage { get; internal init; }
+
+    /// <summary>
+    /// Field 21 (<c>productType</c>), proven by value in the FP01 catalog. Null when the bytes do not hold the field, as
+    /// in every product of the Data/Client catalog; Sims4Studio then shows "CAS", the name of value 0, which is the
+    /// protobuf default of an enum.
+    /// </summary>
+    public MtxProductType? ProductType { get; internal init; }
+
+    /// <summary>
+    /// Field 23 (<c>isAvailable</c>), placed by the order of the export only: field 23 is 1 in every product of the
+    /// FP01 catalog, and Sims4Studio shows <c>isAvailable</c> true also for every product of the Data/Client catalog,
+    /// which has no field 23. Null when the bytes do not hold the field.
+    /// </summary>
+    public bool? IsAvailable { get; internal init; }
 }
