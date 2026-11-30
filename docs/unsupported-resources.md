@@ -13,8 +13,8 @@ Classes: **ok** (a TS4Tools wrapper parsed it and re-serialised it byte-identica
 | Packages that failed to open | 0 |
 | Resources | 4,716,145 |
 | Resource types | 156 |
-| ok | 3,804,355 |
-| unwrapped | 816,403 |
+| ok | 3,810,106 |
+| unwrapped | 810,652 |
 | unsupported-version | 0 |
 | parse-error | 0 |
 | roundtrip-mismatch | 0 |
@@ -36,22 +36,15 @@ None.
 | `0x06AC244F` | UNKN | 4,205 | `06AC244F:00000000:0048178E2BE00F76` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x105205BA` | UNKN | 2,938 | `105205BA:00000000:000000000000324A` in `Data/Client/ClientDeltaBuild0.package` |
 | `0xB91E18DB` | UNKN | 2,840 | `B91E18DB:00000000:029DD3B547731892` in `Data/Client/magalog.package` |
-| `0x729F6C4F` | UNKN | 2,559 | `729F6C4F:00000000:00000000000052C1` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x26AF8338` | UNKN | 2,545 | `26AF8338:00000000:000000000001C0FD` in `Delta/EP04/ClientDeltaBuild0.package` |
 | `0x8B18FF6E` | UNKN | 2,226 | `8B18FF6E:00000000:0000000000001FFB` in `Data/Client/ClientDeltaBuild0.package` |
-| `0x01942E2C` | UNKN | 1,954 | `01942E2C:00000000:0000000000005096` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x01EEF63A` | _AUD | 1,057 | `01EEF63A:001407EC:82FB2D2FB7DD306F` in `Data/Client/ClientDeltaBuild1.package` |
-| `0xA680EA4B` | UNKN | 515 | `A680EA4B:00000000:0000000000004F9D` in `Data/Client/ClientDeltaBuild0.package` |
-| `0x9D7E7558` | UNKN | 464 | `9D7E7558:00000000:000000000001FC47` in `Data/Client/ClientDeltaBuild0.package` |
 | `0xD33C281E` | _BPI | 449 | `D33C281E:00000002:03BC13C0CB9E01CB` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x6DFF1A66` | UNKN | 442 | `6DFF1A66:00000000:2F6C476B5FD9E9E7` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x3A1E944E` | UNKN | 330 | `3A1E944E:00000000:03D2B1441A3084AD` in `Data/Client/ClientDeltaBuild0.package` |
-| `0xD65DAFF9` | UNKN | 209 | `D65DAFF9:00000000:0000000000001F96` in `Data/Client/ClientDeltaBuild0.package` |
 | `0xC71CA490` | UNKN | 167 | `C71CA490:00000000:905BE3F9F06EDEAD` in `Data/Client/ClientDeltaBuild0.package` |
 | `0xB93A9915` | UNKN | 118 | `B93A9915:00000000:0000000000000000` in `Data/Client/thumbnails.package` |
 | `0x010FAF71` | UNKN | 44 | `010FAF71:00000000:0B957AC448989E80` in `Data/Client/ClientDeltaBuild0.package` |
-| `0x2D277213` | UNKN | 34 | `2D277213:00000000:14FED81B91A70157` in `Data/Client/ClientDeltaBuild0.package` |
-| `0xA7815676` | UNKN | 16 | `A7815676:00000000:0000000000025004` in `Delta/EP04/ClientDeltaBuild0.package` |
 | `0xFD57A8D7` | UNKN | 14 | `FD57A8D7:00000000:0FC8A34AFF6CD727` in `Data/Client/ClientDeltaBuild0.package` |
 | `0xEA5118B0` | _SWB | 2 | `EA5118B0:0051185B:6F6664543F71A573` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x1B19204A` | UNKN | 1 | `1B19204A:0051185B:5A1E6D0162252B3E` in `Data/Client/ClientDeltaBuild0.package` |
@@ -65,6 +58,7 @@ None.
 | `0x015A1849` | GEOM | GeomResource | 185,627 |
 | `0x0166038C` | _KEY | NameMapResource | 4 |
 | `0x01661233` | MODL | RcolResource | 53,114 |
+| `0x01942E2C` | UNKN | LotDescriptionResource | 1,956 |
 | `0x01D0E75D` | MATD | RcolResource | 28,554 |
 | `0x01D10F34` | MLOD | RcolResource | 107,828 |
 | `0x02019972` | MTST | RcolResource | 520 |
@@ -101,6 +95,7 @@ None.
 | `0x27C01D95` | UNKN | TextResource | 1,904 |
 | `0x2A8A5E22` | TRAY | TrayItemResource | 101 |
 | `0x2BC04EDF` | LRLE | LrleResource | 8,974 |
+| `0x2D277213` | UNKN | SyncPointSchemaResource | 34 |
 | `0x2F7D0004` | IMAG | ImageResource | 2,078 |
 | `0x2FAE983E` | CFND | CfndResource | 1,518 |
 | `0x319E4F1D` | COBJ | CobjResource | 452,728 |
@@ -128,6 +123,7 @@ None.
 | `0x6B20C4F3` | CLIP | ClipResource | 87,118 |
 | `0x6F40796A` | WRPR | WorldRoadPolysResource | 9,474 |
 | `0x71BDB8A2` | STLK | StyleLookResource | 13,608 |
+| `0x729F6C4F` | UNKN | HouseholdDescriptionResource | 2,561 |
 | `0x73CB32C2` | UNKN | TextResource | 60 |
 | `0x74050B1F` | STRM | StrmResource | 4,196 |
 | `0x76BCF80C` | TRIM | TrimResource | 388 |
@@ -145,12 +141,15 @@ None.
 | `0x9AFE47F5` | UNKN | TextResource | 6 |
 | `0x9C925813` | THUM | ImageResource | 360 |
 | `0x9D1AB874` | UNKN | RcolResource | 3,542 |
+| `0x9D7E7558` | UNKN | PeltBrushResource | 646 |
 | `0x9F5CFF10` | CSTL | CstlResource | 154 |
 | `0xA0451CBD` | CPMP | ModularPieceCatalogResource | 30 |
 | `0xA057811C` | CFRZ | CfrzResource | 904 |
 | `0xA1FF2FC4` | THUM | ThumbnailResource | 510 |
 | `0xA576C2E7` | _XML | TextResource | 3 |
 | `0xA5DFFCF3` | CPLT | CpltResource | 369 |
+| `0xA680EA4B` | UNKN | WorldDescriptionResource | 519 |
+| `0xA7815676` | UNKN | CasColorPaletteResource | 16 |
 | `0xA8F7B517` | CWNS | A8f7b517CatalogResource | 20 |
 | `0xAB19BCBA` | UNKN | ThumbnailResource | 21 |
 | `0xAC03A936` | CMTX | GenericMtxResource | 449 |
@@ -178,6 +177,7 @@ None.
 | `0xD3044521` | RSLT | RcolResource | 19,839 |
 | `0xD382BF57` | FTPT | RcolResource | 53,276 |
 | `0xD5F0F921` | CWAL | CwalResource | 22,946 |
+| `0xD65DAFF9` | UNKN | RegionDescriptionResource | 209 |
 | `0xD99F5E5C` | UNKN | (default) | 2 |
 | `0xDB43E069` | DMAP | DeformerMapResource | 1,568 |
 | `0xE2249422` | UNKN | PythonPickleResource | 754 |

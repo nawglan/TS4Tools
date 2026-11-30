@@ -35,7 +35,7 @@ original (*stable* = of those, how many re-parse to identical output); *fail* = 
 - `mods:mod-5 (15 MB)`
 - `mods:mod-6 (14 MB)`
 
-Resources without a registered wrapper (not checked): 15081.
+Resources without a registered wrapper (not checked): 14827.
 
 ## Results per type
 
@@ -47,6 +47,7 @@ Resources without a registered wrapper (not checked): 15081.
 | `0x015A1849` | Geom | Rcol | 7 | 11415 | 11415 | 0 | 0 | 0 | 67 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0166038C` | NameMap | Data | 2 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x01661233` | Rcol | Rcol | 5 | 7023 | 7023 | 0 | 0 | 0 | 310 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x01942E2C` | LotDescription | Animation/Misc | 6 | 93 | 93 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x01D0E75D` | Rcol | Rcol | 3 | 7141 | 7141 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x01D10F34` | Rcol | Rcol | 5 | 13833 | 13833 | 0 | 0 | 0 | 142 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x02019972` | Rcol | Rcol | 2 | 42 | 42 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -112,6 +113,7 @@ Resources without a registered wrapper (not checked): 15081.
 | `0x6F40796A` | WorldRoadPolys | Animation/Misc | 4 | 1245 | 1245 | 0 | 0 | 0 | 50 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x6FA49828` | Text | Data | 1 | 7 | 7 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x71BDB8A2` | StyleLook | CAS | 5 | 586 | 586 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x729F6C4F` | HouseholdDescription | Animation/Misc | 6 | 93 | 93 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x73996BEB` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x74050B1F` | Strm | Catalog | 7 | 263 | 263 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x76BCF80C` | Trim | Animation/Misc | 2 | 35 | 35 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -132,6 +134,7 @@ Resources without a registered wrapper (not checked): 15081.
 | `0xA0451CBD` | ModularPieceCatalog | Catalog | 1 | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xA057811C` | Cfrz | Catalog | 1 | 46 | 46 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xA1FF2FC4` | Thumbnail | Image | 1 | 25 | 25 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xA680EA4B` | WorldDescription | Animation/Misc | 6 | 44 | 44 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xA8F7B517` | A8f7b517Catalog | Catalog | 1 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xAC03A936` | GenericMtx | Catalog | 2 | 11 | 11 | 0 | 0 | 0 | 5 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xAC16FBEC` | GeomList | CAS | 8 | 888 | 888 | 0 | 0 | 0 | 12 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -155,6 +158,7 @@ Resources without a registered wrapper (not checked): 15081.
 | `0xD3044521` | Rcol | Rcol | 8 | 1231 | 1231 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xD382BF57` | Rcol | Rcol | 6 | 4083 | 4083 | 0 | 0 | 0 | 83 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xD5F0F921` | Cwal | Catalog | 6 | 1553 | 1553 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xD65DAFF9` | RegionDescription | Animation/Misc | 6 | 24 | 24 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xDB43E069` | DeformerMap | CAS | 1 | 250 | 250 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xDEBAFB73` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xE04A24A3` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -187,7 +191,7 @@ wrapper cites the legacy code in each check):
 
 ## Totals
 
-- Types checked: 130
-- Resources sampled: 207665
+- Types checked: 134
+- Resources sampled: 207919
 - Refused (unsupported newer versions): 24
 - Failures: 0

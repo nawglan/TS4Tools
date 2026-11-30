@@ -373,6 +373,21 @@ public sealed class ViewerRoutingTests
         Route<CombinedTuningResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
     }
 
+    [Fact]
+    public void SimulationDescriptionWrappers_RouteToValueView()
+    {
+        // The lot, world, region and household descriptions, the pelt brush, the CAS color palette and the sync point
+        // schema have no dedicated editor: they show their properties as text
+        // (ResourceViewerFactory.CreateForWrapper). Pinned so a change of view is deliberate.
+        Route<LotDescriptionResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<WorldDescriptionResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<RegionDescriptionResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<HouseholdDescriptionResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<PeltBrushResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<CasColorPaletteResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<SyncPointSchemaResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+    }
+
     /// <summary>
     /// A combined tuning resource in the binary DATA form that packs
     /// <c>&lt;combined&gt;&lt;I n="x"&gt;15116&lt;/I&gt;&lt;/combined&gt;</c>, as Base64. It was built with the

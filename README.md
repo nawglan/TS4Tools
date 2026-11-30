@@ -30,10 +30,10 @@ The original s4pe (Sims 4 Package Editor), based on the s4pi (Sims 4 Package Int
 - WrapperDealer-style handler registry: all legacy wrapper types registered, disabled wrappers, plugin DLLs from a `Wrappers` folder
 - 80+ resource wrappers (CAS, Catalog, RCOL/Mesh, Jazz, Image/DDS/DST/RLE/Thumbnail, SimData, STBL, NameMap, Text, …), including
   types legacy s4pi never handled (LRLE images, world data, further catalog types, tray items, households, lot blueprints,
-  combined tuning, pickled Python data)
+  combined tuning, pickled Python data, lot, world, region and household descriptions)
 - Validated against a real game install and mod packages: every wrapped resource must parse and re-serialise byte-identically.
-  In the latest scan 129 of the 156 resource types found in the game are wrapped, with no parse errors or round-trip
-  mismatches; the other 27 types are handled as raw bytes (`docs/real-data-validation.md`, `docs/unsupported-resources.md`)
+  In the latest scan 136 of the 156 resource types found in the game are wrapped, with no parse errors or round-trip
+  mismatches; the other 20 types are handled as raw bytes (`docs/real-data-validation.md`, `docs/unsupported-resources.md`)
 - `ts4tools` command-line tool: inspect, list, extract and replace resources, unpack and pack packages, compare packages and
   scan folders for wrapper coverage, without a display (`docs/agent-guide.md`)
 - s4pe GUI parity: multi-column browser and filter, editors/viewers for every wrapped type, property grid, commit/save workflow,
