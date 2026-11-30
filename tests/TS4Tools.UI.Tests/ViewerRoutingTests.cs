@@ -392,7 +392,7 @@ public sealed class ViewerRoutingTests
     public void CasAndAnimationSideWrappers_RouteToValueView()
     {
         // The CAS preset, sim hotspot control, pelt layer, pelt preset, sim preset, timeline events, path, color
-        // timeline data and audio configuration (PRPX) and magalog have no dedicated editor: they show their properties as text
+        // timeline data, audio configuration (PRPX), magalog and visual effects (Swarm) types have no dedicated editor: they show their properties as text
         // (ResourceViewerFactory.CreateForWrapper). Pinned so a change of view is deliberate.
         Route<CasPresetResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<SimHotspotControlResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
@@ -408,6 +408,9 @@ public sealed class ViewerRoutingTests
         Route<MagalogResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<TexturePreviewTableResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<ThumbnailIndexResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<EffectsResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<EffectsLibraryResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<EffectsIndexResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
     }
 
     /// <summary>

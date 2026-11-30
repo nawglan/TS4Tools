@@ -409,6 +409,9 @@ public class GameFormatTypeRegistrationTests
     [InlineData(0xB91E18DBu, typeof(MagalogResource))]
     [InlineData(0xC71CA490u, typeof(TexturePreviewTableResource))]
     [InlineData(0xB93A9915u, typeof(ThumbnailIndexResource))]
+    [InlineData(0x1B192049u, typeof(EffectsResource))]
+    [InlineData(0xEA5118B0u, typeof(EffectsLibraryResource))]
+    [InlineData(0x1B19204Au, typeof(EffectsIndexResource))]
     public void CasAndAnimationSideTypes_ResolveToWrapper_AndWrapEmptyAsEmpty(uint type, Type expected)
     {
         Registry.GetFactory(type).Should().NotBeNull();

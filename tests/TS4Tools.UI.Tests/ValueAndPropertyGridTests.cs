@@ -59,6 +59,27 @@ public sealed class ValueAndPropertyGridTests
     }
 
     [Fact]
+    public void ValueBuilder_ShowsSwarmEffectsAndTheirLazyItemLists()
+    {
+        // 1B192049:0051185B:FD4FBC2771A390B3 from Data/Client/ClientDeltaBuild0.package: the smallest visual effects
+        // file (239 bytes; one visual effect and empty component sections). Its items are in SwarmItemList, which has
+        // an indexer and Count but is not an IList, so the dump goes through the indexer.
+        var data = Convert.FromHexString(
+            "0200020001001b000000000002000400000000000300020000000000040001000000000005000a0000000000060001000000000007000100" +
+            "00000000080001000000000009000100000000000b000100000000000c000100000000000d000100000000000e000300000000000f000500" +
+            "000000ffff00000000000000000001000000000000ffff001000000001000000000000000000000000000000000000000000000000000000" +
+            "000000000000000000000000000000000000000000000000000000000000fd4fbc2771a390b3ffffffff00000000657030345f6361745f77" +
+            "616e645f6e756c6c5f3600ffffffff");
+        var effects = new EffectsResource(new ResourceKey(EffectsResource.TypeId, 0x0051185B, 0xFD4FBC2771A390B3), data);
+
+        var text = ValueBuilder.Build(effects);
+
+        text.Should().Contain("[0]: 0: 0xFD4FBC2771A390B3 ep04_cat_wand_null_6");
+        text.Should().Contain("--- SwarmItemList`1: VisualEffects (0x1) ---");
+        text.Should().Contain("--- SwarmItemList`1: Particles (0x0) ---");
+    }
+
+    [Fact]
     public void ValueViewer_ShowsWrapperValue()
     {
         var vm = new ValueViewerViewModel();
