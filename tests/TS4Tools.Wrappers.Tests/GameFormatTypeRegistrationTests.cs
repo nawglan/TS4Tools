@@ -336,6 +336,28 @@ public class GameFormatTypeRegistrationTests
         resource.Data.Length.Should().Be(0);
     }
 
+    // ------------------------------------------------------------------
+    // Pickle container, protobuf (TRAY, HHBN) and lot blueprint: no legacy wrapper, tags from Extensions.txt. Each
+    // class has its own layout tests; every one of them must wrap and round-trip empty.
+    // ------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(0x1C99B344u, typeof(TS4Tools.Wrappers.PickleResource.PythonPickleResource))]
+    [InlineData(0xE2249422u, typeof(TS4Tools.Wrappers.PickleResource.PythonPickleResource))]
+    [InlineData(0x346CB93Eu, typeof(TS4Tools.Wrappers.PickleResource.PythonPickleResource))]
+    [InlineData(0x2A8A5E22u, typeof(TS4Tools.Wrappers.ProtobufResource.TrayItemResource))]
+    [InlineData(0xB3C438F0u, typeof(TS4Tools.Wrappers.ProtobufResource.HouseholdBinaryResource))]
+    [InlineData(0x3924DE26u, typeof(TS4Tools.Wrappers.Blueprint.BlueprintResource))]
+    public void PickleProtobufAndBlueprintTypes_ResolveToWrapper_AndWrapEmptyAsEmpty(uint type, Type expected)
+    {
+        Registry.GetFactory(type).Should().NotBeNull();
+
+        var resource = Registry.CreateResource(new ResourceKey(type, 0, 1), ReadOnlyMemory<byte>.Empty, alwaysDefault: false);
+
+        resource.Should().BeOfType(expected);
+        resource.Data.Length.Should().Be(0);
+    }
+
     [Theory]
     [InlineData(0x6DFF1A66u)]
     [InlineData(0x62E94D38u)]

@@ -5,7 +5,10 @@ using TS4Tools.UI.ViewModels.Editors;
 using TS4Tools.Wrappers;
 using TS4Tools.Wrappers.CasPartResource;
 using TS4Tools.Wrappers.CatalogResource;
+using TS4Tools.Wrappers.Blueprint;
 using TS4Tools.Wrappers.MediaResource;
+using TS4Tools.Wrappers.PickleResource;
+using TS4Tools.Wrappers.ProtobufResource;
 using Xunit;
 
 namespace TS4Tools.UI.Tests;
@@ -357,6 +360,18 @@ public sealed class ViewerRoutingTests
         Route<CursorResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<VideoResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<ScaleformResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+    }
+
+    [Fact]
+    public void PickleProtobufAndBlueprintWrappers_RouteToValueView()
+    {
+        // The pickle container, TRAY, HHBN and blueprint wrappers have no dedicated editor: they take the default
+        // branch of ResourceViewerFactory.CreateForWrapper and show their properties as text. Pinned so a change of
+        // view is deliberate. The blueprint wrapper accepts empty data, so the empty resource routes like the others.
+        Route<PythonPickleResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<TrayItemResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<HouseholdBinaryResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<BlueprintResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
     }
 
     [Fact]
