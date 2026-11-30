@@ -35,7 +35,7 @@ original (*stable* = of those, how many re-parse to identical output); *fail* = 
 - `mods:mod-5 (15 MB)`
 - `mods:mod-6 (14 MB)`
 
-Resources without a registered wrapper (not checked): 377.
+Resources without a registered wrapper (not checked): 81.
 
 ## Results per type
 
@@ -43,6 +43,7 @@ Resources without a registered wrapper (not checked): 377.
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | `0x0069453E` | Text | Data | 1 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x00B2D882` | Image | Image | 5 | 1340 | 1340 | 0 | 0 | 0 | 156 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x010FAF71` | ModifierVariantTable | Animation/Misc | 3 | 3 | 3 | 0 | 0 | 0 | 2 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0119B36D` | QueryableWorldMask | Animation/Misc | 3 | 45 | 45 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x015A1849` | Geom | Rcol | 7 | 11415 | 11415 | 0 | 0 | 0 | 67 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0166038C` | NameMap | Data | 2 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -112,6 +113,7 @@ Resources without a registered wrapper (not checked): 377.
 | `0x62E94D38` | CombinedTuning | Animation/Misc | 3 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x656322B7` | CameraManifest | Animation/Misc | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x6B20C4F3` | Clip | Animation/Misc | 6 | 11890 | 11890 | 0 | 0 | 0 | 403 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x6DFF1A66` | StoreData | Animation/Misc | 2 | 293 | 293 | 0 | 0 | 0 | 148 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x6E0DDA9F` | Text | Data | 1 | 20 | 20 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x6F40796A` | WorldRoadPolys | Animation/Misc | 4 | 1245 | 1245 | 0 | 0 | 0 | 50 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x6FA49828` | Text | Data | 1 | 7 | 7 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -200,7 +202,7 @@ wrapper cites the legacy code in each check):
 
 ## Totals
 
-- Types checked: 143
-- Resources sampled: 222369
+- Types checked: 145
+- Resources sampled: 222665
 - Refused (unsupported newer versions): 24
 - Failures: 0
