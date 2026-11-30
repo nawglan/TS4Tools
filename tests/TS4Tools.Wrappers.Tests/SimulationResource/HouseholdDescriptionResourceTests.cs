@@ -97,11 +97,12 @@ public class HouseholdDescriptionResourceTests
         household.VenueTuningId.Should().Be(0ul);
         household.Unknown3.Should().Be(1);
         household.Unknown4.Should().Be(0f);
-        household.RentalLeaseLength.Should().Be(0);
-        household.RentalUnitNumber.Should().Be(0);
+        household.RentalLeaseLength.Should().Be(0u);
+        household.RentalUnitNumber.Should().Be(0u);
         household.RentalActivePlex.Should().Be(0u);
         household.RentalUnitSize.Should().Be(0u);
         household.RentalData.ToArray().Should().Equal(new byte[19]);
+        household.Reserved.ToArray().Should().Equal(new byte[32]);
     }
 
     [Fact]
@@ -242,8 +243,8 @@ public class HouseholdDescriptionResourceTests
         household.LotTemplateId.Should().Be(0xCFF60004ul);
         household.LotDescription.Should().Be(0x59C66ul);
         household.Unknown3.Should().Be(0);
-        household.RentalLeaseLength.Should().Be(99);
-        household.RentalUnitNumber.Should().Be(1);
+        household.RentalLeaseLength.Should().Be(99u);
+        household.RentalUnitNumber.Should().Be(1u);
         household.RentalActivePlex.Should().Be(0x12Cu);
         household.RentalUnitSize.Should().Be(14u);
         household.RentalData.ToArray().Should().Equal(
@@ -264,6 +265,7 @@ public class HouseholdDescriptionResourceTests
 
         household.IsEmpty.Should().BeTrue();
         household.Version.Should().Be(0u);
+        household.Reserved.Length.Should().Be(0);
         household.RentalData.Length.Should().Be(0);
         household.Data.Length.Should().Be(0);
     }
@@ -317,27 +319,44 @@ public class HouseholdDescriptionResourceTests
     [InlineData(144)]   // between the lease length and the unit number
     [InlineData(146)]
     [InlineData(153)]
-    public void Parse_NonZeroUnsplitRentalByte_IsRefused(int offset)
+    public void Parse_NonZeroUnsplitRentalByte_LeavesLeaseAndUnitUnread(int offset)
     {
+        // The 9 bytes may hold the high parts of the two values, so the wrapper does not guess them. It is read-only
+        // and keeps the bytes, so it has no reason to refuse the resource.
         var data = Version18Rental();
         data[offset] = 1;
 
-        var act = () => new HouseholdDescriptionResource(Key, data);
+        var household = new HouseholdDescriptionResource(Key, data);
 
-        act.Should().Throw<ResourceFormatException>().WithMessage("*rental*");
+        household.RentalLeaseLength.Should().BeNull();
+        household.RentalUnitNumber.Should().BeNull();
+        household.RentalActivePlex.Should().Be(0x12Cu);
+        household.RentalUnitSize.Should().Be(14u);
+        household.RentalData.ToArray().Should().Equal(data.AsSpan(143, 19).ToArray());
+        household.Data.ToArray().Should().Equal(data);
     }
 
     [Theory]
     [InlineData(12)]
     [InlineData(43)]
-    public void Parse_NonZeroReservedByte_IsRefused(int offset)
+    public void Parse_NonZeroReservedByte_IsExposedInReserved(int offset)
     {
         var data = Version18();
         data[offset] = 1;
 
-        var act = () => new HouseholdDescriptionResource(Key, data);
+        var household = new HouseholdDescriptionResource(Key, data);
 
-        act.Should().Throw<ResourceFormatException>().WithMessage("*reserved*");
+        household.Reserved.ToArray().Should().Equal(data.AsSpan(12, 32).ToArray());
+        household.Reserved.Span[offset - 12].Should().Be(1);
+        household.BedroomCount.Should().Be(1);
+        household.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void SupportedVersions_ListsTheFiveVerifiedVersions()
+    {
+        HouseholdDescriptionResource.SupportedVersions.Should().Equal(7u, 10u, 11u, 14u, 18u);
+        HouseholdDescriptionResource.MaxSupportedVersion.Should().Be(18u);
     }
 
     [Fact]

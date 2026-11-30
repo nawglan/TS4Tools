@@ -37,6 +37,15 @@ public sealed class PeltBrushResource : TypedResource
     /// <summary>The newer version found in game data.</summary>
     public const uint Version8 = 8;
 
+    /// <summary>The highest version found in game data.</summary>
+    public const uint MaxSupportedVersion = Version8;
+
+    /// <summary>
+    /// The versions the wrapper reads, in ascending order. A version below <see cref="MaxSupportedVersion"/> that is
+    /// not in this list has no verified layout and is refused.
+    /// </summary>
+    public static IReadOnlyList<uint> SupportedVersions { get; } = [Version6, Version8];
+
     private byte[] _raw = [];
 
     /// <summary>True when the resource holds no data.</summary>
@@ -85,10 +94,10 @@ public sealed class PeltBrushResource : TypedResource
     protected override void Parse(ReadOnlySpan<byte> data)
     {
         // Layout verified against game data (see class remarks); no legacy parser exists.
-        var reader = new SimulationDataReader(data, "Pelt brush");
+        var reader = new BoundedSpanReader(data, "Pelt brush");
         uint version = reader.ReadUInt32();
-        if (version != Version6 && version != Version8)
-            throw new UnsupportedResourceVersionException("Pelt brush", version, Version8);
+        if (!SupportedVersions.Contains(version))
+            throw new UnsupportedResourceVersionException("Pelt brush", version, MaxSupportedVersion);
 
         ulong brushImageKey = reader.ReadUInt64();
         ulong thumbnailKey = reader.ReadUInt64();

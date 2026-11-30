@@ -46,7 +46,13 @@ public sealed class RegionDescriptionResource : TypedResource
     public const uint TypeId = 0xD65DAFF9;
 
     /// <summary>The highest version found in game data.</summary>
-    public const uint MaxVersion = 12;
+    public const uint MaxSupportedVersion = 12;
+
+    /// <summary>
+    /// The versions the wrapper reads, in ascending order. A version below <see cref="MaxSupportedVersion"/> that is
+    /// not in this list has no verified layout and is refused.
+    /// </summary>
+    public static IReadOnlyList<uint> SupportedVersions { get; } = [7, 9, 11, 12];
 
     private const int ParallaxLayerCount = 5;
 
@@ -134,10 +140,10 @@ public sealed class RegionDescriptionResource : TypedResource
     protected override void Parse(ReadOnlySpan<byte> data)
     {
         // Layout verified against game data (see class remarks); no legacy parser exists.
-        var reader = new SimulationDataReader(data, "Region description");
+        var reader = new BoundedSpanReader(data, "Region description");
         uint version = reader.ReadUInt32();
-        if (version is not (7 or 9 or 11 or 12))
-            throw new UnsupportedResourceVersionException("Region description", version, MaxVersion);
+        if (!SupportedVersions.Contains(version))
+            throw new UnsupportedResourceVersionException("Region description", version, MaxSupportedVersion);
 
         uint regionNameKey = reader.ReadUInt32();
         uint regionDescriptionKey = reader.ReadUInt32();

@@ -1,4 +1,5 @@
 using TS4Tools.Resources;
+using TS4Tools.Wrappers.CasPartResource;
 
 namespace TS4Tools.Wrappers;
 
@@ -9,15 +10,6 @@ public readonly record struct CasColorPair(uint Color1, uint Color2)
 {
     /// <summary>Both colors as <c>#AARRGGBB</c>, the form Sims4Studio shows.</summary>
     public override string ToString() => $"#{Color1:X8} #{Color2:X8}";
-}
-
-/// <summary>One entry of <see cref="CasColorPaletteResource.Tags"/>.</summary>
-/// <param name="Category">Sims4Studio's <c>CategoryNumber</c>.</param>
-/// <param name="Value">Sims4Studio's <c>TagValueNumber</c>.</param>
-public readonly record struct CasColorPaletteTag(ushort Category, uint Value)
-{
-    /// <summary>Category and value in hex.</summary>
-    public override string ToString() => $"0x{Category:X4}: 0x{Value:X8}";
 }
 
 /// <summary>
@@ -53,7 +45,6 @@ public sealed class CasColorPaletteResource : TypedResource
     public const uint SupportedVersion = 3;
 
     private const int PairSize = 8;
-    private const int TagSize = 6;
 
     private byte[] _raw = [];
 
@@ -72,8 +63,12 @@ public sealed class CasColorPaletteResource : TypedResource
     /// <summary>The color pairs (Sims4Studio's <c>Colors</c>), in file order; 36 in all game data.</summary>
     public IReadOnlyList<CasColorPair> Colors { get; private set; } = [];
 
-    /// <summary>The tags (Sims4Studio's <c>Tags</c>), in file order.</summary>
-    public IReadOnlyList<CasColorPaletteTag> Tags { get; private set; } = [];
+    /// <summary>
+    /// The tags (Sims4Studio's <c>Tags</c>), in file order. Each is a CAS tag in the 6-byte form that CAS parts use from
+    /// version 37: <see cref="CaspFlag.Category"/> is Sims4Studio's <c>CategoryNumber</c> and
+    /// <see cref="CaspFlag.Value"/> is its <c>TagValueNumber</c>.
+    /// </summary>
+    public IReadOnlyList<CaspFlag> Tags { get; private set; } = [];
 
     /// <inheritdoc/>
     public CasColorPaletteResource(ResourceKey key, ReadOnlyMemory<byte> data) : base(key, data) { }
@@ -82,7 +77,7 @@ public sealed class CasColorPaletteResource : TypedResource
     protected override void Parse(ReadOnlySpan<byte> data)
     {
         // Layout verified against game data (see class remarks); no legacy parser exists.
-        var reader = new SimulationDataReader(data, "CAS color palette");
+        var reader = new BoundedSpanReader(data, "CAS color palette");
         uint version = reader.ReadUInt32();
         if (version != SupportedVersion)
             throw new UnsupportedResourceVersionException("CAS color palette", version, SupportedVersion);
@@ -95,10 +90,10 @@ public sealed class CasColorPaletteResource : TypedResource
         for (int i = 0; i < colorCount; i++)
             colors[i] = new CasColorPair(reader.ReadUInt32(), reader.ReadUInt32());
 
-        int tagCount = reader.CheckCount(reader.ReadUInt32(), TagSize, "tags");
-        var tags = new CasColorPaletteTag[tagCount];
+        int tagCount = reader.CheckCount(reader.ReadUInt32(), CaspFlag.SerializedSize32, "tags");
+        var tags = new CaspFlag[tagCount];
         for (int i = 0; i < tagCount; i++)
-            tags[i] = new CasColorPaletteTag(reader.ReadUInt16(), reader.ReadUInt32());
+            tags[i] = CaspFlag.Parse(reader.ReadSpan(CaspFlag.SerializedSize32), use32BitValue: true);
         reader.ExpectEnd();
 
         _raw = data.ToArray();

@@ -81,7 +81,7 @@ public sealed class FtptBlock : RcolBlock
     /// </summary>
     protected override void Parse(ReadOnlySpan<byte> data)
     {
-        var r = new RcolSpanReader(data);
+        var r = new BoundedSpanReader(data);
 
         string tag = ExtractTag(data);
         if (tag != Tag)
@@ -117,7 +117,7 @@ public sealed class FtptBlock : RcolBlock
     }
 
     /// <summary>Source: FTPT.cs lines 183-195 (byte count, then nameHash + height).</summary>
-    private static void ParseHeightOverrides(ref RcolSpanReader r, List<FtptPolygonHeightOverride> list)
+    private static void ParseHeightOverrides(ref BoundedSpanReader r, List<FtptPolygonHeightOverride> list)
     {
         int count = r.ReadByte();
         r.CheckCount(count, 8);
@@ -130,7 +130,7 @@ public sealed class FtptBlock : RcolBlock
     }
 
     /// <summary>Source: FTPT.cs lines 322-395 (Area.Parse) and 515-535 (AreaList, byte count).</summary>
-    private static void ParseAreas(ref RcolSpanReader r, List<FtptArea> list)
+    private static void ParseAreas(ref BoundedSpanReader r, List<FtptArea> list)
     {
         int count = r.ReadByte();
         // Minimum area size: name(4) + priority(1) + flags(4) + pointCount(1) + 4 flag words(16) + level(1) + bbox(24)

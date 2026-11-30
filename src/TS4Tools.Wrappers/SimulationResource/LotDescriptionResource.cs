@@ -43,7 +43,13 @@ public sealed class LotDescriptionResource : TypedResource
     public const uint TypeId = 0x01942E2C;
 
     /// <summary>The highest version found in game data.</summary>
-    public const uint MaxVersion = 12;
+    public const uint MaxSupportedVersion = 12;
+
+    /// <summary>
+    /// The versions the wrapper reads, in ascending order. A version below <see cref="MaxSupportedVersion"/> that is
+    /// not in this list has no verified layout and is refused.
+    /// </summary>
+    public static IReadOnlyList<uint> SupportedVersions { get; } = [6, 9, 10, 11, 12];
 
     private byte[] _raw = [];
 
@@ -132,10 +138,10 @@ public sealed class LotDescriptionResource : TypedResource
     protected override void Parse(ReadOnlySpan<byte> data)
     {
         // Layout verified against game data (see class remarks); no legacy parser exists.
-        var reader = new SimulationDataReader(data, "Lot description");
+        var reader = new BoundedSpanReader(data, "Lot description");
         uint version = reader.ReadUInt32();
-        if (version is not (6 or 9 or 10 or 11 or 12))
-            throw new UnsupportedResourceVersionException("Lot description", version, MaxVersion);
+        if (!SupportedVersions.Contains(version))
+            throw new UnsupportedResourceVersionException("Lot description", version, MaxSupportedVersion);
 
         ulong world = reader.ReadUInt64();
         uint lotId = reader.ReadUInt32();

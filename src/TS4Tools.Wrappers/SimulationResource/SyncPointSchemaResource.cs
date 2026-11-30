@@ -52,7 +52,7 @@ public sealed class SyncPointSchemaResource : TypedResource
     protected override void Parse(ReadOnlySpan<byte> data)
     {
         // Layout verified against game data (see class remarks); no legacy parser exists.
-        var reader = new SimulationDataReader(data, "Sync point schema");
+        var reader = new BoundedSpanReader(data, "Sync point schema");
         int count = reader.CheckCount(reader.ReadUInt32(), PointSize, "points");
         var points = new SyncPoint[count];
         for (int i = 0; i < count; i++)

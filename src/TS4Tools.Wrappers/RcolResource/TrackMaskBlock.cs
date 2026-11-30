@@ -77,7 +77,7 @@ public sealed class TrackMaskBlock : RcolBlock
         if (tag != Tag)
             throw new InvalidDataException($"Invalid TkMk tag: expected '{Tag}', got '{tag}'");
 
-        var r = new RcolSpanReader(data, 4);
+        var r = new BoundedSpanReader(data, 4);
         Version = r.ReadUInt32();
         if (Version < 0x201)
         {

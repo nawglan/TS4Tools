@@ -42,12 +42,13 @@ namespace TS4Tools.Wrappers;
 /// bytes (offset 144 and offsets 146 to 153) are 0 in every game resource. They hold the high bytes of the lease
 /// length and of the unit number (if these are wider than one byte), <c>RentalUnknown</c> (0 in the export) and the
 /// empty <c>RentalName</c>, but the data cannot show how they are divided. The wrapper reads the lease length and the
-/// unit number as one byte each and refuses a resource with a non-zero value in the 9 bytes, so the properties are
-/// never wrong. <see cref="RentalData"/> gives all 19 bytes.</para>
-/// <para>The 32 reserved bytes (Sims4Studio's <c>Blanks</c>) are 0 in every game resource. Their meaning is not known,
-/// so a resource with other values there is refused. Versions other than the five above are not in game data and are
-/// refused. The original bytes are kept and written back unchanged. A resource of length 0 is valid and stays
-/// empty.</para>
+/// unit number from one byte each. When any of the 9 bytes is not 0, the two values cannot be read with certainty, so
+/// <see cref="RentalLeaseLength"/> and <see cref="RentalUnitNumber"/> are null and the properties are never wrong.
+/// <see cref="RentalData"/> gives all 19 bytes in every case.</para>
+/// <para>The 32 reserved bytes (Sims4Studio's <c>Blanks</c>) are 0 in every game resource. Their meaning is not known;
+/// <see cref="Reserved"/> gives them as they are. The wrapper is read-only and writes the original bytes back, so it
+/// does not refuse a resource for values in bytes it cannot name. Versions other than the five above are not in game
+/// data and are refused. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
 public sealed class HouseholdDescriptionResource : TypedResource
 {
@@ -55,8 +56,15 @@ public sealed class HouseholdDescriptionResource : TypedResource
     public const uint TypeId = 0x729F6C4F;
 
     /// <summary>The highest version found in game data.</summary>
-    public const uint MaxVersion = 18;
+    public const uint MaxSupportedVersion = 18;
 
+    /// <summary>
+    /// The versions the wrapper reads, in ascending order. A version below <see cref="MaxSupportedVersion"/> that is
+    /// not in this list has no verified layout and is refused.
+    /// </summary>
+    public static IReadOnlyList<uint> SupportedVersions { get; } = [7, 10, 11, 14, 18];
+
+    private const int ReservedOffset = 12;
     private const int ReservedSize = 32;
     private const int RentalDataSize = 19;
     private const int RentalUnsplitSize = 8;   // offsets 146 to 153: all 0 in game data
@@ -75,6 +83,13 @@ public sealed class HouseholdDescriptionResource : TypedResource
 
     /// <summary>Sims4Studio "LotDescriptionHash": string table key of the lot description text.</summary>
     public uint LotDescriptionHash { get; private set; }
+
+    /// <summary>
+    /// Sims4Studio "Blanks": the 32 bytes after the two lot hashes (all 0 in game data; meaning not established);
+    /// empty when the resource is empty.
+    /// </summary>
+    public ReadOnlyMemory<byte> Reserved =>
+        IsEmpty ? ReadOnlyMemory<byte>.Empty : _raw.AsMemory(ReservedOffset, ReservedSize);
 
     /// <summary>Sims4Studio "BedroomCount".</summary>
     public byte BedroomCount { get; private set; }
@@ -141,11 +156,18 @@ public sealed class HouseholdDescriptionResource : TypedResource
     /// <summary>Sims4Studio "F1" (meaning not established); null before version 14.</summary>
     public float? Unknown4 { get; private set; }
 
-    /// <summary>Sims4Studio "RentalLeaseLength" (7 or 99 where set in game data); null before version 18.</summary>
-    public byte? RentalLeaseLength { get; private set; }
+    /// <summary>
+    /// Sims4Studio "RentalLeaseLength" (7 or 99 where set in game data). Null before version 18, and null when the
+    /// rental bytes of unknown layout are not all 0 (see the class remarks); <see cref="RentalData"/> then still gives
+    /// the bytes. The type is wider than the one byte that is read, because the width of the field is not established.
+    /// </summary>
+    public uint? RentalLeaseLength { get; private set; }
 
-    /// <summary>Sims4Studio "RentalUnitNumber" (1 to 4 where set in game data); null before version 18.</summary>
-    public byte? RentalUnitNumber { get; private set; }
+    /// <summary>
+    /// Sims4Studio "RentalUnitNumber" (1 to 4 where set in game data). Null in the same cases as
+    /// <see cref="RentalLeaseLength"/>, and wider than the one byte that is read for the same reason.
+    /// </summary>
+    public uint? RentalUnitNumber { get; private set; }
 
     /// <summary>Sims4Studio "RentalActivePlex"; null before version 18.</summary>
     public uint? RentalActivePlex { get; private set; }
@@ -166,16 +188,14 @@ public sealed class HouseholdDescriptionResource : TypedResource
     protected override void Parse(ReadOnlySpan<byte> data)
     {
         // Layout verified against game data (see class remarks); no legacy parser exists.
-        var reader = new SimulationDataReader(data, "Household description");
+        var reader = new BoundedSpanReader(data, "Household description");
         uint version = reader.ReadUInt32();
-        if (version is not (7 or 10 or 11 or 14 or 18))
-            throw new UnsupportedResourceVersionException("Household description", version, MaxVersion);
+        if (!SupportedVersions.Contains(version))
+            throw new UnsupportedResourceVersionException("Household description", version, MaxSupportedVersion);
 
         uint lotNameHash = reader.ReadUInt32();
         uint lotDescriptionHash = reader.ReadUInt32();
-        if (reader.ReadBytes(ReservedSize).ContainsAnyExcept((byte)0))
-            throw new ResourceFormatException(
-                "Household description has non-zero values in its 32 reserved bytes; their meaning is not known");
+        reader.ReadSpan(ReservedSize);   // exposed as Reserved, from the kept bytes
         byte bedroomCount = reader.ReadByte();
         byte bathroomCount = reader.ReadByte();
 
@@ -217,16 +237,20 @@ public sealed class HouseholdDescriptionResource : TypedResource
         }
 
         int rentalOffset = reader.Position;
-        byte? rentalLeaseLength = null, rentalUnitNumber = null;
+        uint? rentalLeaseLength = null, rentalUnitNumber = null;
         uint? rentalActivePlex = null, rentalUnitSize = null;
         if (version >= 18)
         {
-            rentalLeaseLength = reader.ReadByte();
+            byte leaseLength = reader.ReadByte();
             byte afterLease = reader.ReadByte();
-            rentalUnitNumber = reader.ReadByte();
-            if (afterLease != 0 || reader.ReadBytes(RentalUnsplitSize).ContainsAnyExcept((byte)0))
-                throw new ResourceFormatException(
-                    "Household description has non-zero values in the rental bytes whose layout is not known");
+            byte unitNumber = reader.ReadByte();
+            bool unsplitIsZero = !reader.ReadSpan(RentalUnsplitSize).ContainsAnyExcept((byte)0);
+            // The two values are certain only while the bytes that may hold their high parts are 0.
+            if (afterLease == 0 && unsplitIsZero)
+            {
+                rentalLeaseLength = leaseLength;
+                rentalUnitNumber = unitNumber;
+            }
             rentalActivePlex = reader.ReadUInt32();
             rentalUnitSize = reader.ReadUInt32();
         }

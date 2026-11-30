@@ -91,7 +91,7 @@ public sealed class ModlBlock : RcolBlock
         if (tag != Tag)
             throw new InvalidDataException($"Invalid MODL tag: expected '{Tag}', got '{tag}'");
 
-        var r = new RcolSpanReader(data, 4);
+        var r = new BoundedSpanReader(data, 4);
         Version = r.ReadUInt32();
         int count = r.ReadInt32();
         Bounds = r.ReadBoundingBox();

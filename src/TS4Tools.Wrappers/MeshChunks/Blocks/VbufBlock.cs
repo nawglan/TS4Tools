@@ -68,7 +68,7 @@ public class VbufBlock : RcolBlock
         if (tag != Tag)
             throw new InvalidDataException($"Invalid VBUF tag: expected '{Tag}', got '{tag}'");
 
-        var r = new RcolSpanReader(data, 4);
+        var r = new BoundedSpanReader(data, 4);
         Version = r.ReadUInt32();
         Flags = (VbufFormat)r.ReadUInt32();
         SwizzleInfoIndex = r.ReadUInt32();

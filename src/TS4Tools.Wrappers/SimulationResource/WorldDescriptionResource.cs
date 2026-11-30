@@ -43,7 +43,13 @@ public sealed class WorldDescriptionResource : TypedResource
     public const uint TypeId = 0xA680EA4B;
 
     /// <summary>The highest version found in game data.</summary>
-    public const uint MaxVersion = 11;
+    public const uint MaxSupportedVersion = 11;
+
+    /// <summary>
+    /// The versions the wrapper reads, in ascending order. A version below <see cref="MaxSupportedVersion"/> that is
+    /// not in this list has no verified layout and is refused.
+    /// </summary>
+    public static IReadOnlyList<uint> SupportedVersions { get; } = [7, 8, 11];
 
     private byte[] _raw = [];
 
@@ -114,17 +120,17 @@ public sealed class WorldDescriptionResource : TypedResource
     protected override void Parse(ReadOnlySpan<byte> data)
     {
         // Layout verified against game data (see class remarks); no legacy parser exists.
-        var reader = new SimulationDataReader(data, "World description");
+        var reader = new BoundedSpanReader(data, "World description");
         uint version = reader.ReadUInt32();
-        if (version is not (7 or 8 or 11))
-            throw new UnsupportedResourceVersionException("World description", version, MaxVersion);
+        if (!SupportedVersions.Contains(version))
+            throw new UnsupportedResourceVersionException("World description", version, MaxSupportedVersion);
 
         uint worldNameKey = reader.ReadUInt32();
         uint worldDescriptionKey = reader.ReadUInt32();
         uint simoleonPrice = reader.ReadUInt32();
         ulong region = reader.ReadUInt64();
         int nameLength = reader.CheckCount(reader.ReadUInt32(), 1, "name bytes");
-        string name = Encoding.UTF8.GetString(reader.ReadBytes(nameLength));
+        string name = Encoding.UTF8.GetString(reader.ReadSpan(nameLength));
         ulong ambience = reader.ReadUInt64();
         uint auralMaterial = reader.ReadUInt32();
         byte enableTimeOverride = reader.ReadByte();

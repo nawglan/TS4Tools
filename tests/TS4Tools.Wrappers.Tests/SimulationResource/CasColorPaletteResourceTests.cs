@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using TS4Tools.Resources;
+using TS4Tools.Wrappers.CasPartResource;
 using Xunit;
 
 namespace TS4Tools.Wrappers.Tests.SimulationResource;
@@ -49,7 +50,7 @@ public class CasColorPaletteResourceTests
         palette.Colors[0].Should().Be(new CasColorPair(0xE3090D0D, 0x8C000000));
         palette.Colors[1].Should().Be(new CasColorPair(0xE32C2C2C, 0xE3281B39));
         palette.Colors[35].Should().Be(new CasColorPair(0x6EE7D9D6, 0x6EFFF8BF));
-        palette.Tags.Should().Equal(new CasColorPaletteTag(0x6D, 0x51E));
+        palette.Tags.Should().Equal(new CaspFlag(0x6D, 0x51E));
     }
 
     [Fact]
@@ -67,11 +68,10 @@ public class CasColorPaletteResourceTests
     }
 
     [Fact]
-    public void PairAndTag_ToString_UseHex()
+    public void Pair_ToString_UsesHex()
     {
         // The UI value view shows a value type with its own ToString (ValueBuilder); Sims4Studio shows #AARRGGBB.
         new CasColorPair(0xE3090D0D, 0x8C000000).ToString().Should().Be("#E3090D0D #8C000000");
-        new CasColorPaletteTag(0x6D, 0x51E).ToString().Should().Be("0x006D: 0x0000051E");
     }
 
     [Fact]
