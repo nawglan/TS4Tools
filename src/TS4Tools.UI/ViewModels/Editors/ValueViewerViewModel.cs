@@ -36,6 +36,7 @@ public partial class ValueViewerViewModel : ViewModelBase
         "== == == == == == == == == == == == == == == == ==\n\n\n";
 
     private object? _wrapper;
+    private object? _valueSource;
     private string? _note;
     private string? _appendix;
 
@@ -64,9 +65,14 @@ public partial class ValueViewerViewModel : ViewModelBase
     /// Text put below the Value text and kept across <see cref="Refresh"/>, e.g. a decoded form of the resource
     /// that the wrapper offers through a method and not through a property (no legacy equivalent).
     /// </param>
-    public void LoadWrapper(object wrapper, string? note = null, string? appendix = null)
+    /// <param name="valueOf">
+    /// The object whose Value text is shown when that is not the wrapper itself, e.g. a summary of a wrapper whose
+    /// own Value text would repeat the appendix; null for the wrapper (no legacy equivalent).
+    /// </param>
+    public void LoadWrapper(object wrapper, string? note = null, string? appendix = null, object? valueOf = null)
     {
         _wrapper = wrapper ?? throw new ArgumentNullException(nameof(wrapper));
+        _valueSource = valueOf ?? wrapper;
         _note = note;
         _appendix = appendix;
         Kind = ValueViewKind.Value;
@@ -115,15 +121,18 @@ public partial class ValueViewerViewModel : ViewModelBase
         try
         {
             // A bridged legacy wrapper shows its own Value text, as s4pe does (MainForm.cs lines 2951-2953).
-            Text = WithNote(_wrapper is LegacyResourceAdapter legacy ? legacy.GetValueText() : ValueBuilder.Build(_wrapper));
+            Text = Decorate(_wrapper is LegacyResourceAdapter legacy
+                ? legacy.GetValueText()
+                : ValueBuilder.Build(_valueSource ?? _wrapper));
         }
         catch (Exception ex) when (ex is TargetInvocationException or InvalidOperationException or NotSupportedException or ArgumentException)
         {
-            Text = WithNote($"(Exception building value: {(ex.InnerException ?? ex).Message})");
+            Text = Decorate($"(Exception building value: {(ex.InnerException ?? ex).Message})");
         }
     }
 
-    private string WithNote(string text)
+    /// <summary>Puts the note above and the appendix below the Value text.</summary>
+    private string Decorate(string text)
     {
         if (!string.IsNullOrEmpty(_note))
             text = $"({_note})\n\n{text}";

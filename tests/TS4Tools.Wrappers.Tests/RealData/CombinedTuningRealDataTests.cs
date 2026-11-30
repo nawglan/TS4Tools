@@ -54,7 +54,9 @@ public class CombinedTuningRealDataTests(ITestOutputHelper output)
         output.WriteLine($"{resources} combined tuning resources ({binary} in the DATA form); " +
             $"longest XML {longest} characters; {failures.Count} failures");
         failures.Should().BeEmpty("every game resource must decode to XML");
-        longest.Should().BeLessThan(CombinedTuningResource.MaxXmlChars / 2,
+        // The limit is about 3 times the largest resource. A game update that brings the largest one within a
+        // quarter of the limit is the signal to raise MaxXmlChars before real data reaches it.
+        longest.Should().BeLessThan(CombinedTuningResource.MaxXmlChars / 4 * 3,
             "the output limit must stay well above the largest game resource");
     }
 

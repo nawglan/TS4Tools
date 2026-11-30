@@ -539,7 +539,9 @@ public sealed class CombinedTuningResource : TypedResource
             }
             catch (XmlException)
             {
-                throw new ResourceFormatException($"Combined tuning name '{s}' is not an XML name");
+                // The name comes from the data and has no length limit, so the message quotes only its start.
+                string start = s.Length <= MaxNameBytes ? s : s[..MaxNameBytes] + "...";
+                throw new ResourceFormatException($"Combined tuning name '{start}' is not an XML name");
             }
             return _nameCache[index] = s;
         }

@@ -353,7 +353,7 @@ public class CombinedTuningResourceTests
     {
         // An empty text node writes no characters. The root holds many pointers to one leaf, and the leaf holds as
         // many pointers to one empty text node: a few kilobytes of data and of output, but millions of visits. Each
-        // visit counts as EmptyTextCost characters, so the count below is the first that passes MaxXmlChars.
+        // visit counts as EmptyTextCost characters, so the count below is just past what MaxXmlChars allows.
         int pointers = (int)Math.Sqrt(CombinedTuningResource.MaxXmlChars / CombinedTuningResource.EmptyTextCost) + 1;
         var leaf = new PackedXml.Element("a", [], Enumerable.Repeat<object>(string.Empty, pointers).ToArray());
         var root = new PackedXml.Element("a", [], Enumerable.Repeat<object>(leaf, pointers).ToArray());
@@ -400,6 +400,18 @@ public class CombinedTuningResourceTests
         var act = () => new CombinedTuningResource(Key, data);
 
         act.Should().Throw<ResourceFormatException>().WithMessage("*columns in all*");
+    }
+
+    [Fact]
+    public void ToXml_VeryLongInvalidName_IsRefusedWithAShortMessage()
+    {
+        // A name has no length limit in the data; the message must not carry all of it.
+        var resource = new CombinedTuningResource(Key,
+            PackedXml.Build(new PackedXml.Element("1" + new string('a', 100_000), [], [])).Data);
+
+        var act = () => resource.ToXml();
+
+        act.Should().Throw<ResourceFormatException>().Which.Message.Length.Should().BeLessThan(400);
     }
 
     [Fact]

@@ -113,7 +113,9 @@ public sealed class BlueprintResource : TypedResource
 
     /// <summary>
     /// The lot id (S4S <c>lot_id</c>): varint field 1 of the message; null if there is none. When the field repeats,
-    /// the last value counts, as it does for a protobuf parser.
+    /// the last value counts, as it does for a protobuf parser. Unlike a protobuf parser, the wrapper refuses the
+    /// resource when the last field 1 has another wire type, as the TRAY and HHBN wrappers do for their fields: no
+    /// game blueprint has one, and such a value cannot be a lot id.
     /// </summary>
     public ulong? LotId { get; private set; }
 
