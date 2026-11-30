@@ -13,8 +13,8 @@ Classes: **ok** (a TS4Tools wrapper parsed it and re-serialised it byte-identica
 | Packages that failed to open | 0 |
 | Resources | 4,716,145 |
 | Resource types | 156 |
-| ok | 3,810,106 |
-| unwrapped | 810,652 |
+| ok | 4,033,850 |
+| unwrapped | 586,908 |
 | unsupported-version | 0 |
 | parse-error | 0 |
 | roundtrip-mismatch | 0 |
@@ -29,23 +29,14 @@ None.
 | Type | Tag | Count | Sample |
 |---|---|---:|---|
 | `0x01A527DB` | _AUD | 569,575 | `01A527DB:001407EC:800033EAFF4DA4BC` in `Data/Client/ClientDeltaBuild1.package` |
-| `0xFD04E3BE` | PRPX | 198,961 | `FD04E3BE:00000000:000214009A648AA4` in `Data/Client/ClientDeltaBuild1.package` |
 | `0x1B192049` | UNKN | 12,213 | `1B192049:0051185B:0002A9B827E546FC` in `Data/Client/ClientDeltaBuild0.package` |
-| `0xEAA32ADD` | UNKN | 7,115 | `EAA32ADD:00000000:0000000000001FFC` in `Data/Client/ClientDeltaBuild0.package` |
-| `0xC4DFAE6D` | UNKN | 5,410 | `C4DFAE6D:00000000:000000000001C433` in `Delta/EP04/ClientDeltaBuild0.package` |
-| `0x06AC244F` | UNKN | 4,205 | `06AC244F:00000000:0048178E2BE00F76` in `Data/Client/ClientDeltaBuild0.package` |
-| `0x105205BA` | UNKN | 2,938 | `105205BA:00000000:000000000000324A` in `Data/Client/ClientDeltaBuild0.package` |
 | `0xB91E18DB` | UNKN | 2,840 | `B91E18DB:00000000:029DD3B547731892` in `Data/Client/magalog.package` |
-| `0x26AF8338` | UNKN | 2,545 | `26AF8338:00000000:000000000001C0FD` in `Delta/EP04/ClientDeltaBuild0.package` |
-| `0x8B18FF6E` | UNKN | 2,226 | `8B18FF6E:00000000:0000000000001FFB` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x01EEF63A` | _AUD | 1,057 | `01EEF63A:001407EC:82FB2D2FB7DD306F` in `Data/Client/ClientDeltaBuild1.package` |
 | `0xD33C281E` | _BPI | 449 | `D33C281E:00000002:03BC13C0CB9E01CB` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x6DFF1A66` | UNKN | 442 | `6DFF1A66:00000000:2F6C476B5FD9E9E7` in `Data/Client/ClientDeltaBuild0.package` |
-| `0x3A1E944E` | UNKN | 330 | `3A1E944E:00000000:03D2B1441A3084AD` in `Data/Client/ClientDeltaBuild0.package` |
 | `0xC71CA490` | UNKN | 167 | `C71CA490:00000000:905BE3F9F06EDEAD` in `Data/Client/ClientDeltaBuild0.package` |
 | `0xB93A9915` | UNKN | 118 | `B93A9915:00000000:0000000000000000` in `Data/Client/thumbnails.package` |
 | `0x010FAF71` | UNKN | 44 | `010FAF71:00000000:0B957AC448989E80` in `Data/Client/ClientDeltaBuild0.package` |
-| `0xFD57A8D7` | UNKN | 14 | `FD57A8D7:00000000:0FC8A34AFF6CD727` in `Data/Client/ClientDeltaBuild0.package` |
 | `0xEA5118B0` | _SWB | 2 | `EA5118B0:0051185B:6F6664543F71A573` in `Data/Client/ClientDeltaBuild0.package` |
 | `0x1B19204A` | UNKN | 1 | `1B19204A:0051185B:5A1E6D0162252B3E` in `Data/Client/ClientDeltaBuild0.package` |
 
@@ -74,9 +65,11 @@ None.
 | `0x0418FE2A` | CFEN | CfenResource | 5,548 |
 | `0x053A3E7B` | UNKN | TextResource | 4,375 |
 | `0x067CAA11` | BGEO | BlendGeometryResource | 4,778 |
+| `0x06AC244F` | UNKN | TimelineEventsResource | 4,205 |
 | `0x07576A17` | UNKN | CutoutPolyResource | 1,089 |
 | `0x07936CE0` | SPLT | CblkResource | 244 |
 | `0x0D338A3A` | THUM | ThumbnailResource | 468 |
+| `0x105205BA` | UNKN | SimPresetResource | 2,982 |
 | `0x122FC66A` | _XML | TextResource | 1 |
 | `0x13CF0ED2` | UNKN | DecoTrimResource | 396 |
 | `0x1427C109` | UNKN | TerrainToolResource | 18 |
@@ -91,6 +84,7 @@ None.
 | `0x220557DA` | STBL | StblResource | 2,145 |
 | `0x25796DCA` | _OTF | FontResource | 9 |
 | `0x26978421` | _CUR | CursorResource | 68 |
+| `0x26AF8338` | UNKN | PeltLayerResource | 2,545 |
 | `0x276CA4B9` | _TTF | FontResource | 9 |
 | `0x27C01D95` | UNKN | TextResource | 1,904 |
 | `0x2A8A5E22` | TRAY | TrayItemResource | 101 |
@@ -103,6 +97,7 @@ None.
 | `0x346CB93E` | UNKN | PythonPickleResource | 252 |
 | `0x376840D7` | _AVI | VideoResource | 277 |
 | `0x3924DE26` | _BPT | BlueprintResource | 88 |
+| `0x3A1E944E` | UNKN | PathResource | 332 |
 | `0x3BD45407` | _HHI | ThumbnailResource | 1,190 |
 | `0x3C1AF1F2` | THUM | ThumbnailResource | 298,897 |
 | `0x3C2A8647` | THUM | ThumbnailResource | 397,590 |
@@ -130,6 +125,7 @@ None.
 | `0x78C8BCE4` | WRMF | WorldManifestResource | 340 |
 | `0x81CA1A10` | MTBL | MtblResource | 49,427 |
 | `0x84C23219` | CFLT | CfltResource | 607 |
+| `0x8B18FF6E` | UNKN | SimHotspotControlResource | 2,226 |
 | `0x8E71065D` | UNKN | ThumbnailResource | 3,542 |
 | `0x8EAF13DE` | _RIG | RigResource | 18,955 |
 | `0x9151E6BC` | CWST | HalfWallResource | 60 |
@@ -169,6 +165,7 @@ None.
 | `0xBDD82221` | AUEV | AuevResource | 3,160 |
 | `0xC0DB5AE7` | OBJD | ObjectDefinitionResource | 436,262 |
 | `0xC202C770` | _XML | TextResource | 98 |
+| `0xC4DFAE6D` | UNKN | PeltPresetResource | 5,410 |
 | `0xC582D2FB` | _XML | TextResource | 79 |
 | `0xC5F6763E` | CNTX | SimModifierResource | 5,935 |
 | `0xCC09004D` | UNKN | LadderResource | 152 |
@@ -185,8 +182,11 @@ None.
 | `0xE4EF61F1` | UNKN | (default) | 1 |
 | `0xE7ADA79D` | CFTR | CftrResource | 197 |
 | `0xE8E9FA42` | UNKN | (default) | 2 |
+| `0xEAA32ADD` | UNKN | CasPresetResource | 7,115 |
 | `0xEBCBB16C` | CTPT | CtptResource | 374 |
 | `0xF1EDBD86` | CRPT | CrptResource | 1,424 |
+| `0xFD04E3BE` | PRPX | AudioConfigurationResource | 209,041 |
+| `0xFD57A8D7` | UNKN | ColorTimelineDataResource | 14 |
 | `0xFE33068E` | UNKN | WallTrimResource | 461 |
 | `0xFF56010C` | UNKN | ObjectCatalogSetResource | 1,421 |
 

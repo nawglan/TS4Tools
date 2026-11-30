@@ -74,6 +74,26 @@ public sealed class CaspFlagList : List<CaspFlag>
         return list;
     }
 
+    /// <summary>
+    /// Reads a uint32 tag count and that many tags from a bounded reader. The count is checked against the bytes
+    /// that remain before anything is allocated. Used by the wrappers that store the same counted list outside CAS
+    /// parts (CAS presets, color palettes, pelt layers, pelt presets, sim presets).
+    /// </summary>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/Handlers/Flag.cs lines 36-42 and 49-54 (one
+    /// tag: uint16 category, then a uint32 or uint16 value) and Lists/FlagList.cs lines 54-60 (uint32 count, then the
+    /// tags).
+    /// </remarks>
+    internal static CaspFlag[] ReadTags(ref BoundedSpanReader reader, bool use32BitValue)
+    {
+        int size = CaspFlag.GetSerializedSize(use32BitValue);
+        int count = reader.CheckCount(reader.ReadUInt32(), size, "tags");
+        var tags = new CaspFlag[count];
+        for (int i = 0; i < count; i++)
+            tags[i] = CaspFlag.Parse(reader.ReadSpan(size), use32BitValue);
+        return tags;
+    }
+
     /// <summary>Writes this list with 16-bit values to a span.</summary>
     /// <returns>The number of bytes written.</returns>
     public int WriteTo(Span<byte> buffer)

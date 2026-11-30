@@ -35,7 +35,7 @@ original (*stable* = of those, how many re-parse to identical output); *fail* = 
 - `mods:mod-5 (15 MB)`
 - `mods:mod-6 (14 MB)`
 
-Resources without a registered wrapper (not checked): 14827.
+Resources without a registered wrapper (not checked): 4853.
 
 ## Results per type
 
@@ -68,6 +68,7 @@ Resources without a registered wrapper (not checked): 14827.
 | `0x0C772E27` | Text | Data | 1 | 217 | 217 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0D338A3A` | Thumbnail | Image | 1 | 25 | 25 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0E4D15FB` | Text | Data | 1 | 23 | 23 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x105205BA` | SimPreset | Animation/Misc | 3 | 327 | 327 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x16CA6BC4` | Thum | Image | 5 | 240 | 240 | 0 | 0 | 0 | 4 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x1709627D` | WaterManifest | Animation/Misc | 3 | 11 | 11 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x1C1CF1F7` | Cral | Catalog | 4 | 147 | 147 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -121,6 +122,7 @@ Resources without a registered wrapper (not checked): 14827.
 | `0x7DF2169C` | Text | Data | 4 | 60 | 60 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x81CA1A10` | Mtbl | Animation/Misc | 8 | 2186 | 2186 | 0 | 0 | 0 | 2123 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x84C23219` | Cflt | Catalog | 1 | 53 | 53 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x8B18FF6E` | SimHotspotControl | Animation/Misc | 4 | 181 | 181 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x8EAF13DE` | Rig | Animation/Misc | 8 | 1245 | 1245 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x91EDBD3E` | RoofStyle | Catalog | 1 | 12 | 12 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9917EACD` | Rcol | Rcol | 1 | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -167,6 +169,7 @@ Resources without a registered wrapper (not checked): 14827.
 | `0xE6BBD7DE` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xE7ADA79D` | Cftr | Catalog | 1 | 22 | 22 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xE882D22F` | Text | Data | 1 | 733 | 733 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xEAA32ADD` | CasPreset | Animation/Misc | 4 | 2231 | 2231 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xEBCBB16C` | Ctpt | Catalog | 3 | 43 | 43 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xEC3DA10E` | Text | Data | 1 | 11 | 11 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xEC6A8FC6` | Text | Data | 1 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -175,6 +178,7 @@ Resources without a registered wrapper (not checked): 14827.
 | `0xF958A092` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xFA0FFA34` | Text | Data | 1 | 10 | 10 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xFBC3AEEB` | Text | Data | 1 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xFD04E3BE` | AudioConfiguration | Animation/Misc | 4 | 7235 | 7235 | 0 | 0 | 0 | 1438 | 0 | 0/0 | 0 (0) | 0 |  |
 
 ## Documented legacy limitations
 
@@ -191,7 +195,7 @@ wrapper cites the legacy code in each check):
 
 ## Totals
 
-- Types checked: 134
-- Resources sampled: 207919
+- Types checked: 138
+- Resources sampled: 217893
 - Refused (unsupported newer versions): 24
 - Failures: 0

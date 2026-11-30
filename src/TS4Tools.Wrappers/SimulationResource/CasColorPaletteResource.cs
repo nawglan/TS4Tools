@@ -90,10 +90,7 @@ public sealed class CasColorPaletteResource : TypedResource
         for (int i = 0; i < colorCount; i++)
             colors[i] = new CasColorPair(reader.ReadUInt32(), reader.ReadUInt32());
 
-        int tagCount = reader.CheckCount(reader.ReadUInt32(), CaspFlag.SerializedSize32, "tags");
-        var tags = new CaspFlag[tagCount];
-        for (int i = 0; i < tagCount; i++)
-            tags[i] = CaspFlag.Parse(reader.ReadSpan(CaspFlag.SerializedSize32), use32BitValue: true);
+        var tags = CaspFlagList.ReadTags(ref reader, use32BitValue: true);
         reader.ExpectEnd();
 
         _raw = data.ToArray();
