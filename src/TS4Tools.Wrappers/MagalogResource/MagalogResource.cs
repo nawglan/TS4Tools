@@ -1,6 +1,7 @@
 // Source: legacy s4pi has no wrapper for type 0xB91E18DB. legacy_references/Sims4Tools/s4pi Extras/Extensions/
 // Extensions.txt line 202 names it (0xB91E18DB UNKN .bnry) and nothing else. The layout below comes from a survey of
-// every resource of the type in the game install (2,840 resources in 94 packages), not from legacy code.
+// every resource of the type in the game install (2,840 resources in 94 packages) and from 13 Sims4Studio JSON exports,
+// not from legacy code.
 using TS4Tools.Resources;
 
 namespace TS4Tools.Wrappers;
@@ -23,10 +24,15 @@ public readonly record struct MagalogQuaternion(float X, float Y, float Z, float
 /// <param name="Orientation">Sims4Studio <c>orientation</c>: the rotation as a unit quaternion (field 2).</param>
 public readonly record struct MagalogQuatPos(MagalogVector3 Translation, MagalogQuaternion Orientation);
 
-/// <summary>A pair of 64-bit values of the compact tail of a magalog (meaning not established).</summary>
-/// <param name="Unknown1">First value.</param>
-/// <param name="Unknown2">Second value.</param>
-public readonly record struct MagalogTailPair(ulong Unknown1, ulong Unknown2);
+/// <summary>Sims4Studio <c>ItemType</c> of a magalog: the uint32 that versions 11 to 15 store in the header.</summary>
+public enum MagalogItemType : uint
+{
+    /// <summary>Sims4Studio "Room" (0): the resource has <see cref="MagalogResource.RoomData"/>.</summary>
+    Room = 0,
+
+    /// <summary>Sims4Studio "ObjectSet" (2): the resource has no room data.</summary>
+    ObjectSet = 2,
+}
 
 /// <summary>
 /// One entry of <c>lot_objects</c> (a record of the second protobuf message). The names are the ones Sims4Studio shows,
@@ -96,54 +102,50 @@ public sealed record MagalogLotObject(
 /// <remarks>
 /// <para>Source: legacy s4pi has no wrapper for this type. It is only named in
 /// legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt line 202 (0xB91E18DB UNKN .bnry). The layout
-/// comes from a survey of every resource of the type in the game install: 2,840 resources in 94 packages. Every byte
-/// of all of them is accounted for by the layout below, except the content of the opaque tail blob.</para>
+/// comes from a survey of every resource of the type in the game install (2,840 resources in 94 packages) and from 13
+/// Sims4Studio JSON exports that cover resource versions 8 to 15 and every wall version. A reader of this layout
+/// consumes every byte of all 2,840 resources, writes each one back byte for byte, and gives the values of all 13
+/// exports.</para>
 /// <para><see cref="CatalogResource.ObjectCatalogSetResource.MagalogRef"/> points at this type (Sims4Studio's
 /// <c>MagalogResource</c>). The survey did not follow that reference to a magalog, so the link is known only from the
 /// field's name.</para>
 /// <para>All integers are little-endian. <c>LP(x)</c> is a uint32 length followed by that many bytes of the protobuf
-/// message x. Message <c>A</c> is a list of resource keys and message <c>B</c> is a list of placed objects.</para>
+/// message x. Message <c>A</c> is Sims4Studio <c>KeyList</c> and message <c>B</c> is <c>LotObjects</c>.</para>
 /// <code>
 /// versions 8, 9, 10:  uint32 version, LP(B), LP(A), Tail
-/// version 11:         uint32 version, uint32 k, LP(B), LP(A), Tail
-/// version 13:         uint32 version, LP(A), uint32 k, LP(B), Tail
-/// versions 14, 15:    uint32 version, LP(A), uint32 k, float32 f, LP(B), Tail
+/// version 11:         uint32 version, uint32 ItemType, LP(B), LP(A), Tail
+/// version 13:         uint32 version, LP(A), uint32 ItemType, LP(B), Tail
+/// versions 14, 15:    uint32 version, LP(A), uint32 ItemType, float32 F1, LP(B), Tail
+///
+/// Tail:  versions 13 to 15:      uint32 1, uint32 n, uint64 RugObjectIDList[n]
+///        ItemType 0 or absent:   RoomData (see MagalogRoomData)
+///        versions 9 to 15:       uint32 1, uint32 m, { uint64 From, uint64 To } ObjectFallbacks[m]
+///        versions 10 to 15:      uint32 0
 /// </code>
-/// <para>The names <c>k</c> and <c>f</c> are inferred. <c>k</c> is 0 or 2 and decides the tail: with <c>k</c> = 2 the
-/// tail is the compact form, with <c>k</c> = 0 it is an opaque blob. Versions 8 to 10 have no <c>k</c>; their tail is
-/// always the blob. <c>f</c> is 3.0 in all version 14 and nearly all version 15 resources and 5.0 in 42 version 15
-/// resources.</para>
-/// <code>
-/// Tail, version 13, 14, 15:  uint32 1, uint32 N, uint64 ids[N], then (k = 2) Compact or (k = 0) blob
-/// Tail, version 11, k = 2:   Compact
-/// Tail, other:               blob
-/// Compact:                   uint32 1, uint32 M, { uint64, uint64 } pairs[M], uint32 0   (ends the resource)
-/// </code>
-/// <para>The names are the ones Sims4Studio shows, from its JSON export of <c>B91E18DB:00000000:029DD3B547731892</c>
-/// (version 8). Sims4Studio's members are <c>KeyList</c> (<c>resource_keys</c>), <c>ItemType</c> ("Room"), <c>F1</c> (0),
-/// <c>LotObjects</c> (<c>lot_id</c>, <c>lot_objects</c>), <c>RugObjectIDList</c> (empty), <c>RoomData</c>,
-/// <c>ObjectFallbacks</c> (empty) and <c>Version</c>. By value: message A is <c>KeyList</c> (<see cref="ResourceKeys"/>,
-/// one key <c>D5F0F921:00000000:99AE</c>), message B is <c>LotObjects</c> (<see cref="LotId"/> and
-/// <see cref="LotObjects"/>, 6 objects with the positions, parents and definitions of the export), and the leading
-/// <c>uint32</c> is <c>Version</c>. The names of the object fields are explained at <see cref="MagalogLotObject"/>.
-/// <c>k</c>, <c>f</c>, the id list and the compact pairs only exist in versions 11 to 15 and the export is version 8,
-/// so Sims4Studio gives no name for them and they keep their survey names.</para>
-/// <para>The tail blob is not decoded, so <c>ItemType</c>, <c>F1</c>, <c>RugObjectIDList</c> and <c>ObjectFallbacks</c>
-/// are not exposed; they must be inside it (the version 8 blob of the export ends with the words 0, 1, 1, which may be
-/// part of them, but that is a guess). The blob holds <c>RoomData</c>: <see cref="RoomWallCount"/> walls, each starting
-/// with a 16-bit <c>Version</c> and a 16-bit <c>BlockID</c>; then keys (a count, then 16 bytes each: a uint64 instance,
-/// a uint32 type and a uint32 group) and the floor and ceiling sections. Only the first wall's header fields are
-/// confirmed against the export (version 29 in the export; 29 to 36 in game data). The wall record changes with its
-/// version, and the export covers version 29 only, so the rest of the blob has no verified reader and stays raw bytes
-/// in <see cref="TailBlob"/>.</para>
+/// <para>The Sims4Studio names and where they are confirmed (21 exports, all versions and both item types):
+/// Sims4Studio lists <c>KeyList</c>, <c>ItemType</c>, <c>F1</c> and <c>LotObjects</c> in the order of the version 14
+/// and 15 header. <see cref="ItemType"/> is confirmed by value: the exports with the word 0 show "Room" and those with
+/// the word 2 show "ObjectSet" (versions 8 to 10 have no such word; Sims4Studio shows "Room" for them).
+/// <see cref="Unknown1"/> (<c>F1</c>) is confirmed by value: 3.0 in the version 14 and 15 exports and 0 (absent) in
+/// the others. <see cref="RugObjectIdList"/> (6 exports with 1 to 3 ids), <see cref="ObjectFallbacks"/> (11 exports
+/// with 1 to 11 entries, in both item types) and all of <see cref="RoomData"/> are confirmed by value; the members
+/// of the room data records say which of their fields are known only from the order of the export. The two exports
+/// of version 11 ObjectSet resources come from a newer game install where the same keys are version 13; their
+/// fallbacks still match the version 11 bytes, but no version 11 export comes from the same file. The two words that
+/// are always 1 (before the rug list and before the fallbacks) and the final word 0 have no Sims4Studio name.</para>
+/// <para>An ObjectSet (1,076 resources) has no room data: the tail is only the rug list (versions 13 to 15), the
+/// fallbacks and the final 0. Sims4Studio shows its <c>RoomData</c> with no walls and no keys; the wrapper gives
+/// null.</para>
 /// <para>Message A: <c>repeated A1 (field 1)</c> with <c>A1 { uint32 type = 1; uint32 group = 2; uint64 instance = 3; }</c>,
 /// exposed as <see cref="ResourceKeys"/>. Message B: <c>optional uint64 field 1</c> (<c>lot_id</c>, 0 in game data) and
 /// <c>repeated B2 (field 2)</c>, exposed as <see cref="LotObjects"/>. Every message in game data has minimal varints,
 /// ascending field numbers and no unknown fields, but the wrapper does not check that: like the other protobuf wrappers
 /// it ignores a field it does not know and refuses a known field with the wrong wire type.</para>
-/// <para>Only versions 8, 9, 10, 11, 13, 14 and 15 are read; version 12 does not occur in game data and is refused,
-/// like any other version. The wrapper also refuses a length that runs past the data, a <c>k</c> other than 0 or 2, a
-/// compact tail that does not fit exactly, and more than 65,535 resource keys or lot objects (the game has at most 64 and 184). The
+/// <para>Only versions 8, 9, 10, 11, 13, 14 and 15 are read, and only wall versions 29, 31, 32, 33, 35 and 36; any other
+/// version is refused with <see cref="UnsupportedResourceVersionException"/>. Version 12 does not occur in game data.
+/// The wrapper refuses with <see cref="ResourceFormatException"/> a length or count that runs past the data, an
+/// <see cref="ItemType"/> other than 0 or 2, a word that should be 1 or 0 and is not, a wall with a number of segment
+/// lists other than 1, bytes after the end, and more than 65,535 entries in any list (the game has at most 1,984). The
 /// original bytes are kept and written back unchanged. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
 public sealed class MagalogResource : TypedResource
@@ -154,7 +156,10 @@ public sealed class MagalogResource : TypedResource
     /// <summary>The highest version found in game data.</summary>
     public const uint MaxSupportedVersion = 15;
 
-    /// <summary>Largest count of links, objects, ids or pairs the wrapper accepts (the game has at most 184).</summary>
+    /// <summary>The highest wall version found in game data.</summary>
+    public const ushort MaxSupportedWallVersion = 36;
+
+    /// <summary>Largest count of any list the wrapper accepts (the game's largest is 1,984 floor points).</summary>
     public const int MaxCount = 65535;
 
     /// <summary>Largest resource the wrapper reads (the game's largest is 71,575 bytes).</summary>
@@ -166,6 +171,17 @@ public sealed class MagalogResource : TypedResource
     /// </summary>
     public static IReadOnlyList<uint> SupportedVersions { get; } = [8, 9, 10, 11, 13, 14, 15];
 
+    /// <summary>The wall versions the wrapper reads, in ascending order (all that occur in game data).</summary>
+    public static IReadOnlyList<ushort> SupportedWallVersions { get; } = [29, 31, 32, 33, 35, 36];
+
+    // Smallest sizes, used to check a count against the bytes that remain before anything is allocated.
+    private const int MinWallSize = 36;      // header 12, list count 2, segment count 2, 16 bytes, definition count 4
+    private const int MinSegmentSize = 43;   // X, Y and the 41-byte record of wall versions 29, 32 and 33
+    private const int ItemDefinitionSize = 24;
+    private const int RoomKeySize = 16;
+    private const int FloorPointSize = 9;
+    private const int UnknownBytesLength = 16;
+
     private byte[] _raw = [];
 
     /// <summary>True when the resource holds no data.</summary>
@@ -175,13 +191,17 @@ public sealed class MagalogResource : TypedResource
     public uint Version { get; private set; }
 
     /// <summary>
-    /// The word that the survey calls <c>k</c> (0 or 2): 2 exactly when the tail is the compact form. Null in versions
-    /// 8 to 10, which have none, and when empty.
+    /// Sims4Studio <c>ItemType</c>: <see cref="MagalogItemType.Room"/> when the resource has <see cref="RoomData"/>,
+    /// <see cref="MagalogItemType.ObjectSet"/> when it has none. Null in versions 8 to 10, which have no such word (they
+    /// always have room data, and Sims4Studio shows "Room"), and when empty.
     /// </summary>
-    public uint? K { get; private set; }
+    public MagalogItemType? ItemType { get; private set; }
 
-    /// <summary>The float that the survey calls <c>f</c> (3.0 or 5.0 in game data), versions 14 and 15 only; otherwise null.</summary>
-    public float? F { get; private set; }
+    /// <summary>
+    /// Sims4Studio <c>F1</c>: the float of versions 14 and 15 (3.0, or 5.0 in 42 version 15 resources; meaning not
+    /// established). Null in other versions.
+    /// </summary>
+    public float? Unknown1 { get; private set; }
 
     /// <summary>
     /// Sims4Studio <c>KeyList.resource_keys</c> (message A): the resource keys that the object set references, in file
@@ -196,35 +216,22 @@ public sealed class MagalogResource : TypedResource
     public IReadOnlyList<MagalogLotObject> LotObjects { get; private set; } = [];
 
     /// <summary>
-    /// Versions 13 to 15: the 64-bit values (0 to 13 in game data) that precede the tail form; they look like object
-    /// definition instance ids. Empty in other versions.
+    /// Sims4Studio <c>RugObjectIDList</c>: 64-bit object ids (0 to 13 of them in game data), versions 13 to 15 only;
+    /// empty in other versions.
     /// </summary>
-    public IReadOnlyList<ulong> TailIds { get; private set; } = [];
-
-    /// <summary>True when the tail is the compact counted form (<see cref="K"/> is 2); false for the opaque blob.</summary>
-    public bool HasCompactTail { get; private set; }
-
-    /// <summary>The pairs of the compact tail (0 to 6 in game data); empty unless <see cref="HasCompactTail"/>.</summary>
-    public IReadOnlyList<MagalogTailPair> TailPairs { get; private set; } = [];
+    public IReadOnlyList<ulong> RugObjectIdList { get; private set; } = [];
 
     /// <summary>
-    /// The tail blob, not decoded; empty when <see cref="HasCompactTail"/>. It holds the Sims4Studio <c>RoomData</c>
-    /// (walls, keys, four floors and a ceiling), and probably <c>ItemType</c>, <c>F1</c>, <c>RugObjectIDList</c> and
-    /// <c>ObjectFallbacks</c>; see the remarks of <see cref="MagalogResource"/>.
+    /// Sims4Studio <c>RoomData</c>: the walls, floors and ceiling. Null for an <see cref="MagalogItemType.ObjectSet"/> and
+    /// when empty.
     /// </summary>
-    public ReadOnlyMemory<byte> TailBlob { get; private set; } = ReadOnlyMemory<byte>.Empty;
+    public MagalogRoomData? RoomData { get; private set; }
 
     /// <summary>
-    /// The first word of <see cref="TailBlob"/>: the number of <c>RoomData.Walls</c> in the Sims4Studio export (1). It
-    /// is 1 to 12 in all 1,444 game blobs. Null when the blob is shorter than 4 bytes.
+    /// Sims4Studio <c>ObjectFallbacks</c>: objects and their replacements (0 to 29 in game data), versions 9 to 15 only;
+    /// empty in version 8.
     /// </summary>
-    public uint? RoomWallCount { get; private set; }
-
-    /// <summary>
-    /// The first 16-bit word after <see cref="RoomWallCount"/>: the <c>Version</c> of the first wall (29 in the export).
-    /// It is 29, 31, 32, 33, 34, 35 or 36 in the game blobs. Null when the blob is shorter than 6 bytes.
-    /// </summary>
-    public ushort? FirstWallVersion { get; private set; }
+    public IReadOnlyList<MagalogObjectFallback> ObjectFallbacks { get; private set; } = [];
 
     /// <summary>Length of the data in bytes.</summary>
     public int Length => _raw.Length;
@@ -235,7 +242,7 @@ public sealed class MagalogResource : TypedResource
     /// <inheritdoc/>
     protected override void Parse(ReadOnlySpan<byte> data)
     {
-        // Layout verified against game data (see class remarks); no legacy parser exists.
+        // Layout verified against game data and Sims4Studio exports (see class remarks); no legacy parser exists.
         if (data.Length > MaxResourceSize)
             throw new ResourceFormatException($"Magalog data is {data.Length} bytes, more than the limit of {MaxResourceSize}");
 
@@ -244,8 +251,8 @@ public sealed class MagalogResource : TypedResource
         if (!SupportedVersions.Contains(version))
             throw new UnsupportedResourceVersionException("Magalog", version, MaxSupportedVersion);
 
-        uint? k = null;
-        float? f = null;
+        MagalogItemType? itemType = null;
+        float? unknown1 = null;
         ReadOnlySpan<byte> a, b;
         if (version <= 10)
         {
@@ -254,69 +261,191 @@ public sealed class MagalogResource : TypedResource
         }
         else if (version == 11)
         {
-            k = ReadK(ref reader);
+            itemType = ReadItemType(ref reader);
             b = ReadBlock(ref reader, "B");
             a = ReadBlock(ref reader, "A");
         }
         else if (version == 13)
         {
             a = ReadBlock(ref reader, "A");
-            k = ReadK(ref reader);
+            itemType = ReadItemType(ref reader);
             b = ReadBlock(ref reader, "B");
         }
         else
         {
             a = ReadBlock(ref reader, "A");
-            k = ReadK(ref reader);
-            f = reader.ReadSingle();
+            itemType = ReadItemType(ref reader);
+            unknown1 = reader.ReadSingle();
             b = ReadBlock(ref reader, "B");
         }
 
         var links = ReadLinks(a);
         ulong? lotId = ReadObjects(b, out var objects);
 
-        ulong[] ids = [];
+        ulong[] rugs = [];
         if (version >= 13)
         {
-            ExpectOne(ref reader, "tail id list");
-            int n = reader.CheckCount(reader.ReadUInt32(), 8, "tail ids");
-            CheckCap(n, "tail ids");
-            ids = new ulong[n];
+            ExpectWord(ref reader, 1, "rug object id list");
+            int n = ReadCount(ref reader, 8, "rug object ids");
+            rugs = new ulong[n];
             for (int i = 0; i < n; i++)
-                ids[i] = reader.ReadUInt64();
+                rugs[i] = reader.ReadUInt64();
         }
 
-        bool compact = k == 2;
-        MagalogTailPair[] pairs = [];
-        int blobOffset = reader.Position;
-        if (compact)
+        MagalogRoomData? room = itemType == MagalogItemType.ObjectSet ? null : ReadRoomData(ref reader, version);
+
+        MagalogObjectFallback[] fallbacks = [];
+        if (version >= 9)
         {
-            ExpectOne(ref reader, "compact tail");
-            int m = reader.CheckCount(reader.ReadUInt32(), 16, "tail pairs");
-            CheckCap(m, "tail pairs");
-            pairs = new MagalogTailPair[m];
+            ExpectWord(ref reader, 1, "object fallback list");
+            int m = ReadCount(ref reader, 16, "object fallbacks");
+            fallbacks = new MagalogObjectFallback[m];
             for (int i = 0; i < m; i++)
-                pairs[i] = new MagalogTailPair(reader.ReadUInt64(), reader.ReadUInt64());
-            uint terminator = reader.ReadUInt32();
-            if (terminator != 0)
-                throw new ResourceFormatException($"Magalog: the compact tail ends with {terminator}, expected 0");
-            reader.ExpectEnd();
+                fallbacks[i] = new MagalogObjectFallback(reader.ReadUInt64(), reader.ReadUInt64());
         }
 
-        var raw = data.ToArray();
-        _raw = raw;
+        if (version >= 10)
+            ExpectWord(ref reader, 0, "end of the resource");
+        reader.ExpectEnd();
+
+        _raw = data.ToArray();
         Version = version;
-        K = k;
-        F = f;
+        ItemType = itemType;
+        Unknown1 = unknown1;
         ResourceKeys = links;
         LotId = lotId;
         LotObjects = objects;
-        TailIds = ids;
-        HasCompactTail = compact;
-        TailPairs = pairs;
-        TailBlob = compact ? ReadOnlyMemory<byte>.Empty : raw.AsMemory(blobOffset);
-        RoomWallCount = TailBlob.Length >= 4 ? BinaryPrimitives.ReadUInt32LittleEndian(TailBlob.Span) : null;
-        FirstWallVersion = TailBlob.Length >= 6 ? BinaryPrimitives.ReadUInt16LittleEndian(TailBlob.Span[4..]) : null;
+        RugObjectIdList = rugs;
+        RoomData = room;
+        ObjectFallbacks = fallbacks;
+    }
+
+    private static MagalogRoomData ReadRoomData(ref BoundedSpanReader reader, uint version)
+    {
+        int wallCount = ReadCount(ref reader, MinWallSize, "walls");
+        var walls = new MagalogWall[wallCount];
+        for (int i = 0; i < wallCount; i++)
+            walls[i] = ReadWall(ref reader);
+
+        int keyCount = ReadCount(ref reader, RoomKeySize, "room keys");
+        var keys = new ResourceKey[keyCount];
+        for (int i = 0; i < keyCount; i++)
+        {
+            uint type = reader.ReadUInt32();
+            uint group = reader.ReadUInt32();
+            keys[i] = new ResourceKey(type, group, reader.ReadUInt64());
+        }
+
+        var floor1 = ReadFloor(ref reader);
+        var floor2 = ReadFloor(ref reader);
+        var floor3 = ReadFloor(ref reader);
+        MagalogFloor? floor4 = null, ceiling = null;
+        if (version >= 15)
+        {
+            floor4 = ReadFloor(ref reader);
+            ceiling = ReadFloor(ref reader);
+        }
+
+        return new MagalogRoomData(walls, keys, floor1, floor2, floor3, floor4, ceiling);
+    }
+
+    private static MagalogWall ReadWall(ref BoundedSpanReader reader)
+    {
+        ushort wallVersion = reader.ReadUInt16();
+        if (!SupportedWallVersions.Contains(wallVersion))
+            throw new UnsupportedResourceVersionException("Magalog wall", wallVersion, MaxSupportedWallVersion);
+
+        ushort blockId = reader.ReadUInt16();
+        byte floorLevel = reader.ReadByte();
+        byte unknown1 = reader.ReadByte();
+        ushort? unknown2 = wallVersion == 36 ? reader.ReadUInt16() : null;
+        byte unknown3 = reader.ReadByte();
+        byte unknown4 = reader.ReadByte();
+        float unknown5 = reader.ReadSingle();
+        byte? unknown6 = wallVersion is 31 or 32 ? reader.ReadByte() : null;
+        float? unknown7 = wallVersion is 35 or 36 ? reader.ReadSingle() : null;
+
+        ushort lists = reader.ReadUInt16();
+        if (lists != 1)
+            throw new ResourceFormatException(
+                $"Magalog: a wall has {lists} segment lists; only 1 is known (the layout of more is not established)");
+
+        bool hasPlatformTrim = wallVersion is 31 or 35 or 36;
+        int recordSize = hasPlatformTrim ? 45 : 41;
+        int n = reader.CheckCount(reader.ReadUInt16(), 2 + recordSize, "wall segments");
+        var points = reader.ReadSpan(2 * n);
+        var segments = new MagalogWallSegment[n];
+        for (int i = 0; i < n; i++)
+        {
+            byte b1 = reader.ReadByte();
+            uint wallCovering = reader.ReadUInt32();
+            uint wall = reader.ReadUInt32();
+            uint fence = reader.ReadUInt32();
+            uint spandrel = reader.ReadUInt32();
+            uint foundation = reader.ReadUInt32();
+            uint u1 = reader.ReadUInt32();
+            uint floorTrim = reader.ReadUInt32();
+            uint wallTrim = reader.ReadUInt32();
+            uint? platformTrim = hasPlatformTrim ? reader.ReadUInt32() : null;
+            uint u2 = reader.ReadUInt32();
+            uint u3 = reader.ReadUInt32();
+            segments[i] = new MagalogWallSegment(
+                points[2 * i], points[(2 * i) + 1], b1, wallCovering, wall, fence, spandrel, foundation, u1, floorTrim,
+                wallTrim, platformTrim, u2, u3);
+        }
+
+        byte[] unknownBytes = reader.ReadBytes(UnknownBytesLength);
+        var definitions = ReadItemDefinitions(ref reader, "build item definitions");
+        return new MagalogWall(
+            wallVersion, blockId, floorLevel, unknown1, unknown2, unknown3, unknown4, unknown5, unknown6, unknown7,
+            segments, unknownBytes, definitions);
+    }
+
+    private static MagalogFloor ReadFloor(ref BoundedSpanReader reader)
+    {
+        int n = ReadCount(ref reader, FloorPointSize, "floor points");
+        var points = new MagalogFloorPoint[n];
+        for (int i = 0; i < n; i++)
+        {
+            byte x = reader.ReadByte();
+            byte y = reader.ReadByte();
+            ushort s1 = reader.ReadUInt16();
+            uint index = reader.ReadUInt32();
+            points[i] = new MagalogFloorPoint(x, y, s1, index, reader.ReadByte());
+        }
+
+        var floorKey = ReadInstanceTypeGroup(ref reader);
+        var definitions = ReadItemDefinitions(ref reader, "floor item definitions");
+        return new MagalogFloor(points, floorKey, definitions);
+    }
+
+    private static MagalogItemDefinition[] ReadItemDefinitions(ref BoundedSpanReader reader, string what)
+    {
+        int n = ReadCount(ref reader, ItemDefinitionSize, what);
+        var definitions = new MagalogItemDefinition[n];
+        for (int i = 0; i < n; i++)
+        {
+            var key = ReadInstanceTypeGroup(ref reader);
+            uint u1 = reader.ReadUInt32();
+            definitions[i] = new MagalogItemDefinition(key, u1, reader.ReadUInt32());
+        }
+
+        return definitions;
+    }
+
+    // A key stored as uint64 instance, uint32 type, uint32 group (FloorKey and the item definitions).
+    private static ResourceKey ReadInstanceTypeGroup(ref BoundedSpanReader reader)
+    {
+        ulong instance = reader.ReadUInt64();
+        uint type = reader.ReadUInt32();
+        return new ResourceKey(type, reader.ReadUInt32(), instance);
+    }
+
+    private static int ReadCount(ref BoundedSpanReader reader, int elementSize, string what)
+    {
+        int count = reader.CheckCount(reader.ReadUInt32(), elementSize, what);
+        CheckCap(count, what);
+        return count;
     }
 
     private static ReadOnlySpan<byte> ReadBlock(scoped ref BoundedSpanReader reader, string name)
@@ -326,19 +455,19 @@ public sealed class MagalogResource : TypedResource
         return reader.ReadSpan(count);
     }
 
-    private static uint ReadK(ref BoundedSpanReader reader)
+    private static MagalogItemType ReadItemType(ref BoundedSpanReader reader)
     {
-        uint k = reader.ReadUInt32();
-        if (k != 0 && k != 2)
-            throw new ResourceFormatException($"Magalog: the word k is {k}; only 0 and 2 are known");
-        return k;
+        uint itemType = reader.ReadUInt32();
+        if (itemType != (uint)MagalogItemType.Room && itemType != (uint)MagalogItemType.ObjectSet)
+            throw new ResourceFormatException($"Magalog: ItemType is {itemType}; only 0 (Room) and 2 (ObjectSet) are known");
+        return (MagalogItemType)itemType;
     }
 
-    private static void ExpectOne(ref BoundedSpanReader reader, string what)
+    private static void ExpectWord(ref BoundedSpanReader reader, uint expected, string what)
     {
-        uint one = reader.ReadUInt32();
-        if (one != 1)
-            throw new ResourceFormatException($"Magalog: the {what} starts with {one}, expected 1");
+        uint value = reader.ReadUInt32();
+        if (value != expected)
+            throw new ResourceFormatException($"Magalog: the word before the {what} is {value}, expected {expected}");
     }
 
     private static void CheckCap(int count, string what)
