@@ -1,6 +1,6 @@
 using TS4Tools.Resources;
 
-namespace TS4Tools.Wrappers.Blueprint;
+namespace TS4Tools.Wrappers;
 
 /// <summary>
 /// Decoder for the raw (unframed) Snappy block format that compresses the body of a blueprint (<c>_BPT</c>).

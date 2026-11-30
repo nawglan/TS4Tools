@@ -1,7 +1,5 @@
 using AwesomeAssertions;
 using TS4Tools.Resources;
-using TS4Tools.Wrappers.Blueprint;
-using TS4Tools.Wrappers.ProtobufResource;
 using Xunit;
 
 namespace TS4Tools.Wrappers.Tests.Blueprint;
@@ -53,7 +51,8 @@ public class BlueprintResourceTests
         U64(0x9484);
         U32(0);
 
-        // Bundle: 0x28 header, 15 bytes of records, 1 byte padding, instances at 0x38, keys at 0x48, offsets at 0x6C.
+        // Bundle: 0x28 header, 15 bytes of records, 1 byte padding, instances at 0x38, the group table at 0x48
+        // (two rows and the terminating row), offsets at 0x6C.
         b.AddRange("LDNB"u8.ToArray());
         U32(3);
         U32(0);
@@ -190,6 +189,24 @@ public class BlueprintResourceTests
     }
 
     [Fact]
+    public void Snappy_DeclaredLengthAboveTheLimit_IsRefused()
+    {
+        // The declared length is one byte above MaxDecompressedLength. The stream is long enough (more than 1/32 of
+        // that length) to pass the expansion check, so only the size limit can refuse it.
+        var stream = new byte[BlueprintSnappy.MaxDecompressedLength / 32 + 64];
+        uint declared = BlueprintSnappy.MaxDecompressedLength + 1;
+        for (int i = 0; ; i++, declared >>= 7)
+        {
+            if (declared < 0x80) { stream[i] = (byte)declared; break; }
+            stream[i] = (byte)(declared | 0x80);
+        }
+
+        var act = () => BlueprintSnappy.Decompress(stream);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*implausible length*");
+    }
+
+    [Fact]
     public void EmptyData_IsEmptyAndRoundTripsEmpty()
     {
         var bpt = new BlueprintResource(Key, ReadOnlyMemory<byte>.Empty);
@@ -285,6 +302,37 @@ public class BlueprintResourceTests
     }
 
     [Fact]
+    public void Parse_GroupRowSecondValue_IsTheGroupOfTheRecordKey()
+    {
+        // 0x4C is the second value of the first group row; Sims4Studio shows it as the group of the record key.
+        var data = WithBody(b => BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(BundleAt + 0x4C), 0x80000001));
+
+        var bpt = new BlueprintResource(Key, data);
+
+        bpt.Records[0].Key.Should().Be(new ResourceKey(0x44E749F6, 0x80000001, 1));
+        bpt.Records[1].Key.Should().Be(new ResourceKey(0xC9106475, 0, 1));
+    }
+
+    [Fact]
+    public void Parse_RepeatedLotId_KeepsTheLastValue()
+    {
+        // Replace field 2 (12 02 08 01) with two more varint fields 1 (values 5 and 7): a protobuf parser keeps the
+        // last value of a repeated scalar field.
+        var data = WithBody(b => new byte[] { 0x08, 0x05, 0x08, 0x07 }.CopyTo(b, 17));
+
+        new BlueprintResource(Key, data).LotId.Should().Be(7ul);
+    }
+
+    [Fact]
+    public void Parse_LotIdWithWrongWireType_IsRefused()
+    {
+        // Field 2 (12 02 08 01) becomes field 1 with the length-delimited wire type (0A 02 08 01).
+        var act = () => new BlueprintResource(Key, WithBody(b => b[17] = 0x0A));
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*lot_id*");
+    }
+
+    [Fact]
     public void Parse_NonZeroPadding_IsRefused()
     {
         var act = () => new BlueprintResource(Key, WithBody(b => b[BundleAt + 0x37] = 1));
@@ -339,7 +387,7 @@ public class BlueprintResourceTests
         bpt.Records.Should().BeEmpty();
         bpt.ObjectFallbacks.Should().BeEmpty();
         bpt.ObjectsFields.Should().BeEmpty();
-        bpt.LotId.Should().Be(0ul);
+        bpt.LotId.Should().BeNull();
     }
 
     [Fact]

@@ -1,8 +1,7 @@
 using TS4Tools.Resources;
-using TS4Tools.Wrappers.ProtobufResource;
 using TS4Tools.Wrappers.WorldResource;
 
-namespace TS4Tools.Wrappers.Blueprint;
+namespace TS4Tools.Wrappers;
 
 /// <summary>One entry of <see cref="BlueprintResource.ObjectFallbacks"/>: an object definition and its replacement.
 /// </summary>
@@ -112,8 +111,11 @@ public sealed class BlueprintResource : TypedResource
     /// <summary>Length of the lot-objects protobuf message in bytes.</summary>
     public int ObjectsLength { get; private set; }
 
-    /// <summary>The lot id (S4S <c>lot_id</c>): the first varint field 1 of the message; 0 if there is none.</summary>
-    public ulong LotId { get; private set; }
+    /// <summary>
+    /// The lot id (S4S <c>lot_id</c>): varint field 1 of the message; null if there is none. When the field repeats,
+    /// the last value counts, as it does for a protobuf parser.
+    /// </summary>
+    public ulong? LotId { get; private set; }
 
     /// <summary>
     /// The top-level fields of the lot-objects message, in file order (not decoded further). Each field's
@@ -176,15 +178,7 @@ public sealed class BlueprintResource : TypedResource
             throw new ResourceFormatException($"Blueprint lot-objects length {objectsLength} runs past the data");
         const int objectsOffset = 12;
         var fields = ProtobufWireReader.ReadFields(b.Slice(objectsOffset, (int)objectsLength));
-        ulong lotId = 0;
-        foreach (var field in fields)
-        {
-            if (field.Number == 1 && field.WireType == ProtobufWireType.Varint)
-            {
-                lotId = field.Value;
-                break;
-            }
-        }
+        ulong? lotId = ProtobufWireReader.GetVarint(fields, 1, "Blueprint lot_id");
         int pos = objectsOffset + (int)objectsLength;
 
         // U2 and object fallbacks.

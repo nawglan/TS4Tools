@@ -1,6 +1,6 @@
 using TS4Tools.Resources;
 
-namespace TS4Tools.Wrappers.PickleResource;
+namespace TS4Tools.Wrappers;
 
 /// <summary>
 /// Versioned Python pickle stored in a package: the 12 ASCII bytes <c>version#NNNN</c>, then a pickle stream.
@@ -41,8 +41,11 @@ public sealed class PythonPickleResource : TypedResource
     /// <summary>Type ID 0xE2249422 (tag UNKN in legacy Extensions.txt).</summary>
     public const uint E2249422TypeId = 0xE2249422;
 
-    /// <summary>Type ID 0x346CB93E (not named in legacy).</summary>
-    public const uint Type346CB93EId = 0x346CB93E;
+    /// <summary>
+    /// Type ID 0x346CB93E (not named in legacy). The three constants are named <c>&lt;tag or hex&gt;TypeId</c>; the
+    /// leading X only makes this one a valid identifier.
+    /// </summary>
+    public const uint X346CB93ETypeId = 0x346CB93E;
 
     /// <summary>Highest pickle protocol whose opcodes the walk knows.</summary>
     public const int HighestProtocol = 4;

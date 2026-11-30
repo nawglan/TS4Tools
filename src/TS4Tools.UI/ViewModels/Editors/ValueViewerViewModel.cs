@@ -37,6 +37,7 @@ public partial class ValueViewerViewModel : ViewModelBase
 
     private object? _wrapper;
     private string? _note;
+    private string? _appendix;
 
     [ObservableProperty]
     private string _title = "Value";
@@ -59,10 +60,15 @@ public partial class ValueViewerViewModel : ViewModelBase
     /// A line put above the Value text and kept across <see cref="Refresh"/>, e.g. why a preview is not shown
     /// (no legacy equivalent: legacy has no control that falls back to the Value text).
     /// </param>
-    public void LoadWrapper(object wrapper, string? note = null)
+    /// <param name="appendix">
+    /// Text put below the Value text and kept across <see cref="Refresh"/>, e.g. a decoded form of the resource
+    /// that the wrapper offers through a method and not through a property (no legacy equivalent).
+    /// </param>
+    public void LoadWrapper(object wrapper, string? note = null, string? appendix = null)
     {
         _wrapper = wrapper ?? throw new ArgumentNullException(nameof(wrapper));
         _note = note;
+        _appendix = appendix;
         Kind = ValueViewKind.Value;
         Title = $"Value ({(wrapper is LegacyResourceAdapter legacy ? legacy.LegacyWrapperType : wrapper.GetType()).Name})";
         Refresh();
@@ -117,7 +123,12 @@ public partial class ValueViewerViewModel : ViewModelBase
         }
     }
 
-    private string WithNote(string text) => string.IsNullOrEmpty(_note) ? text : $"({_note})\n\n{text}";
+    private string WithNote(string text)
+    {
+        if (!string.IsNullOrEmpty(_note))
+            text = $"({_note})\n\n{text}";
+        return string.IsNullOrEmpty(_appendix) ? text : $"{text}\n\n{_appendix}";
+    }
 
     /// <summary>
     /// Whether raw data looks like text: valid UTF-8 (BOM allowed) with no NUL and few control characters.

@@ -1,6 +1,6 @@
 using TS4Tools.Resources;
 
-namespace TS4Tools.Wrappers.ProtobufResource;
+namespace TS4Tools.Wrappers;
 
 /// <summary>
 /// Factory for creating household template (<c>HHBN</c>) resources.

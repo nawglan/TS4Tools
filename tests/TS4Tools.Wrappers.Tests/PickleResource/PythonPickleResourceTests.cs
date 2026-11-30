@@ -1,6 +1,5 @@
 using AwesomeAssertions;
 using TS4Tools.Resources;
-using TS4Tools.Wrappers.PickleResource;
 using Xunit;
 
 namespace TS4Tools.Wrappers.Tests.PickleResource;
@@ -234,7 +233,7 @@ public class PythonPickleResourceTests
     [Theory]
     [InlineData(PythonPickleResource.AnchTypeId)]
     [InlineData(PythonPickleResource.E2249422TypeId)]
-    [InlineData(PythonPickleResource.Type346CB93EId)]
+    [InlineData(PythonPickleResource.X346CB93ETypeId)]
     public void Registry_ResolvesTypeToFactory(uint typeId)
     {
         var registry = ResourceHandlerRegistry.CreateDefault();
@@ -253,7 +252,7 @@ public class PythonPickleResourceTests
     {
         PythonPickleResource.AnchTypeId.Should().Be(0x1C99B344);
         PythonPickleResource.E2249422TypeId.Should().Be(0xE2249422);
-        PythonPickleResource.Type346CB93EId.Should().Be(0x346CB93E);
+        PythonPickleResource.X346CB93ETypeId.Should().Be(0x346CB93E);
     }
 
     [Fact]

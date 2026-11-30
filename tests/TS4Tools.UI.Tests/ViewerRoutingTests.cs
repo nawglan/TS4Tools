@@ -5,10 +5,7 @@ using TS4Tools.UI.ViewModels.Editors;
 using TS4Tools.Wrappers;
 using TS4Tools.Wrappers.CasPartResource;
 using TS4Tools.Wrappers.CatalogResource;
-using TS4Tools.Wrappers.Blueprint;
 using TS4Tools.Wrappers.MediaResource;
-using TS4Tools.Wrappers.PickleResource;
-using TS4Tools.Wrappers.ProtobufResource;
 using Xunit;
 
 namespace TS4Tools.UI.Tests;
@@ -372,7 +369,71 @@ public sealed class ViewerRoutingTests
         Route<TrayItemResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<HouseholdBinaryResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<BlueprintResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
-        Route<TS4Tools.Wrappers.CombinedTuning.CombinedTuningResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<CombinedTuningResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+    }
+
+    /// <summary>
+    /// A combined tuning resource in the binary DATA form that packs
+    /// <c>&lt;combined&gt;&lt;I n="x"&gt;15116&lt;/I&gt;&lt;/combined&gt;</c>, as Base64. It was built with the
+    /// PackedXml builder of TS4Tools.Wrappers.Tests (CombinedTuningResourceTests), which follows the game's layout.
+    /// </summary>
+    private const string CombinedTuningDataSample =
+        "REFUQQEBAAAYAAAABwAAANQAAAADAAAAAAAAAAAAAABBAgAAAAAAALwAAAANAAAAFAAAAKwBAAABAAAAJAIAAAAAAAC4AAAADQAA" +
+        "AAwAAACkAQAAAwAAAAgCAAAAAAAAtAAAAA0AAAAIAAAArAEAAAEAAADsAQAAAAAAAAAAAIANAAAABAAAAJgBAAAEAAAA0AEAAAAA" +
+        "AAAAAACADQAAAAQAAACMAQAAAgAAALQBAAAAAAAAAAAAgAsAAAAEAAAAeAEAAAUAAAAAAACAAAAAAAAAAIABAAAAAQAAAHABAAAV" +
+        "AAAAhwEAAAAAAAAAAAAAFAAAADgAAAAEAAAAgQEAAAAAAAAAAAAADAAAAHAAAAADAAAAdwEAAAAAAAAAAAAACAAAAJQAAAACAAAA" +
+        "jAEAAAAAAAAHAAAACAAAAAAAAIBeAQAAAAAAAA0AAAAAAAAAAAAAgFgBAAAAAAAADQAAAAQAAAAAAACAXgEAAAAAAAAOAAAADAAA" +
+        "AAAAAIBiAQAAAAAAAA0AAAAIAAAAAAAAgEMBAAAAAAAABwAAAAAAAAAAAACANAEAAAAAAAANAAAABAAAAAAAAIA0AQAAAAAAAAcA" +
+        "AAAEAAAAAAAAgBsBAAAAAAAABwAAAAAAAAAAAACAIAAAACgAAAACAAAATAAAAAUAAAAEAAAAAAAAgAAAAIABAAAALAAAABgAAAAA" +
+        "AAAAAAAAgBQAAAACAAAAAwAAANT///8AAACA2P///wAAAIDo////AAAAgBQAAAAZAAAAFwAAABUAAAATAAAAY29tYmluZWQASQBu" +
+        "AHgAMTUxMTYAZG9jdW1lbnRzAFBhY2tlZFhtbERvY3VtZW50AFBhY2tlZFhtbE5vZGUAUGFja2VkWG1sQXR0cmlidXRlAGZpcnN0" +
+        "X2VsZW1lbnQAdG9wX2VsZW1lbnQAZWxlbWVudF9jb3VudABzdHJpbmdfdGFibGUAdGV4dABhdHRycwBjaGlsZHJlbgBuYW1lAHZh" +
+        "bHVlAA==";
+
+    [Fact]
+    public void CombinedTuningData_ShowsTheDecodedXmlBelowTheValueText()
+    {
+        // The decoded XML comes from a method, so the Value text (properties) does not hold it: the view adds it.
+        var registry = CreateRegistry();
+        var key = new ResourceKey(CombinedTuningResource.TypeId, 0, 1);
+
+        var selection = ResourceViewerFactory.Create(key, Convert.FromBase64String(CombinedTuningDataSample), registry, Defaults);
+
+        selection.Kind.Should().Be(ResourceViewKind.Value);
+        selection.Wrapper.Should().BeOfType<CombinedTuningResource>().Which.IsXml.Should().BeFalse();
+        var vm = selection.EditorViewModel.Should().BeOfType<ValueViewerViewModel>().Which;
+        vm.Text.Should().Contain("ElementCount");
+        vm.Text.Should().EndWith("<?xml version=\"1.0\" encoding=\"utf-8\"?><combined><I n=\"x\">15116</I></combined>");
+
+        vm.Refresh();
+        vm.Text.Should().EndWith("<combined><I n=\"x\">15116</I></combined>", "the XML stays after a refresh");
+    }
+
+    [Fact]
+    public void CombinedTuningData_WithABrokenTree_ShowsTheValueTextWithANote()
+    {
+        // Byte 0 of the top element row is its name index: 0xFFFFFFFF is outside the string table, so the container
+        // parses but WriteXml refuses the tree. The view must still show the properties, with the reason.
+        var data = Convert.FromBase64String(CombinedTuningDataSample);
+        var wrapper = new CombinedTuningResource(new ResourceKey(CombinedTuningResource.TypeId, 0, 1), data);
+        int documentRow = FindDocumentRow(data);
+        int top = documentRow + 4 + (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(documentRow + 4));
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(top), 0xFFFFFFFF);
+        var registry = CreateRegistry();
+
+        var selection = ResourceViewerFactory.Create(wrapper.Key, data, registry, Defaults);
+
+        selection.Kind.Should().Be(ResourceViewKind.Value);
+        var vm = selection.EditorViewModel.Should().BeOfType<ValueViewerViewModel>().Which;
+        vm.Text.Should().StartWith("(XML preview not available: ");
+        vm.Text.Should().Contain("ElementCount");
+    }
+
+    /// <summary>The row of the "documents" table: the first table entry, whose rows offset is at entry + 20.</summary>
+    private static int FindDocumentRow(byte[] data)
+    {
+        int tables = 8 + (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(8));
+        return tables + 20 + (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(tables + 20));
     }
 
     [Fact]

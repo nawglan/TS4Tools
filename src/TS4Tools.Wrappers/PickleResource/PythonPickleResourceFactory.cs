@@ -1,6 +1,6 @@
 using TS4Tools.Resources;
 
-namespace TS4Tools.Wrappers.PickleResource;
+namespace TS4Tools.Wrappers;
 
 /// <summary>
 /// Factory for creating versioned Python pickle resources (types 0x1C99B344, 0xE2249422, 0x346CB93E).
@@ -11,7 +11,7 @@ namespace TS4Tools.Wrappers.PickleResource;
 /// </summary>
 [ResourceHandler(PythonPickleResource.AnchTypeId)]
 [ResourceHandler(PythonPickleResource.E2249422TypeId)]
-[ResourceHandler(PythonPickleResource.Type346CB93EId)]
+[ResourceHandler(PythonPickleResource.X346CB93ETypeId)]
 public sealed class PythonPickleResourceFactory : IResourceFactory
 {
     /// <inheritdoc/>

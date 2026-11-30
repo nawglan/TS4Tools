@@ -1,6 +1,6 @@
 using TS4Tools.Resources;
 
-namespace TS4Tools.Wrappers.CombinedTuning;
+namespace TS4Tools.Wrappers;
 
 /// <summary>
 /// Combined tuning (<c>_XML .bnry</c>): all tuning instances and modules of a pack merged into one
@@ -55,22 +55,20 @@ public sealed class CombinedTuningResource : TypedResource
     /// <summary>
     /// Most characters <see cref="WriteXml"/> writes before refusing the data: about 3 times the largest real output
     /// (about 42 million). Shared subtrees let a very small resource describe an output of any size, so this limit is
-    /// what bounds the output. An empty text node writes no characters, so <see cref="MaxEmptyTextNodes"/> limits
-    /// those separately.
+    /// what bounds the output and the time of the walk. An empty text node writes no characters, so each visit of one
+    /// counts as 32 characters against this limit; otherwise many pointers to one shared empty text node would cost
+    /// time and never reach it. No game resource holds more than one empty text node.
     /// </summary>
     public const long MaxXmlChars = 128L * 1024 * 1024;
 
-    /// <summary>
-    /// Most empty text nodes <see cref="WriteXml"/> visits before refusing the data (game data: at most 1). Without this
-    /// limit, many pointers to one shared empty text node would cost time and never reach <see cref="MaxXmlChars"/>.
-    /// </summary>
-    public const int MaxEmptyTextNodes = 1 << 22;
+    /// <summary>What one visit of an empty text node counts against <see cref="MaxXmlChars"/>.</summary>
+    internal const int EmptyTextCost = 32;
 
     /// <summary>Deepest element nesting <see cref="WriteXml"/> accepts (game data: at most 33).</summary>
     public const int MaxDepth = 512;
 
     private const uint DataMagic = 0x41544144; // "DATA"
-    private const uint NullOffset = 0x80000000;
+    private const uint NullOffset = SimDataReader.NullOffset;
     private const int HeaderSize = 24;
     private const int TableEntrySize = 28;
     private const int SchemaEntrySize = 24;
@@ -137,7 +135,7 @@ public sealed class CombinedTuningResource : TypedResource
 
         // Text form: UTF-8, optional BOM and XML declaration, then the <combined> root.
         var text = TextBytes(data);
-        if (!System.Text.Unicode.Utf8.IsValid(text))
+        if (!Utf8.IsValid(text))
             throw new ResourceFormatException("Combined tuning text is not valid UTF-8");
         var rest = SkipWhitespace(text);
         if (rest.StartsWith("<?xml"u8))
@@ -289,14 +287,16 @@ public sealed class CombinedTuningResource : TypedResource
     /// (with an XML declaration, no whitespace between elements) for the <c>DATA</c> form, and an empty string when the
     /// resource is empty. For large resources prefer <see cref="WriteXml"/>, which streams.
     /// </summary>
-    /// <exception cref="ResourceFormatException">The node tree is malformed (see <see cref="WriteXml"/>).</exception>
+    /// <exception cref="ResourceFormatException">
+    /// The node tree is malformed or exceeds a limit of <see cref="WriteXml"/>.
+    /// </exception>
     public string ToXml()
     {
         if (IsEmpty)
             return string.Empty;
         if (IsXml)
             return Text;
-        using var writer = new StringWriter(new StringBuilder(Math.Min(_raw.Length * 2, 1 << 28)));
+        using var writer = new StringWriter(new StringBuilder((int)Math.Min((long)_raw.Length * 2, MaxXmlChars)));
         WriteXml(writer);
         return writer.ToString();
     }
@@ -307,8 +307,9 @@ public sealed class CombinedTuningResource : TypedResource
     /// <exception cref="ResourceFormatException">
     /// A node, attribute, pointer list or string offset is out of place, a string is not valid UTF-8 or holds a
     /// character XML cannot represent, a tag or attribute name is not an XML name, the tree is deeper than
-    /// <see cref="MaxDepth"/>, the output would exceed <see cref="MaxXmlChars"/>, or the tree holds more than
-    /// <see cref="MaxEmptyTextNodes"/> empty text nodes.
+    /// <see cref="MaxDepth"/>, or the output would exceed <see cref="MaxXmlChars"/> (a shared node counts each time
+    /// the walk visits it). The text written before the exception stays in <paramref name="writer"/>: write to a
+    /// temporary target if a partial result must not be kept.
     /// </exception>
     public void WriteXml(TextWriter writer)
     {
@@ -349,17 +350,10 @@ public sealed class CombinedTuningResource : TypedResource
 
     private static bool TryOffset(ReadOnlySpan<byte> data, int position, out int offset)
     {
-        offset = -1;
-        if (position < 0 || position > data.Length - 4)
-            return false;
-        uint rel = BinaryPrimitives.ReadUInt32LittleEndian(data[position..]);
-        if (rel == NullOffset)
-            return false;
-        long abs = (long)position + (int)rel; // relative offsets may point backwards
-        if (abs < 0 || abs >= data.Length)
-            return false;
-        offset = (int)abs;
-        return true;
+        // Relative offsets may point backwards: SimDataReader adds them with the same wrap as legacy Util.GetOffset.
+        bool valid = SimDataReader.TryGetOffset(data, position, out uint absolute);
+        offset = valid ? (int)absolute : -1;
+        return valid;
     }
 
     private static int Count(ReadOnlySpan<byte> data, int position, string what)
@@ -412,11 +406,12 @@ public sealed class CombinedTuningResource : TypedResource
     private sealed class PackedXmlWriter(CombinedTuningResource owner, TextWriter writer)
     {
         private readonly byte[] _data = owner._raw;
-        private readonly string?[] _textCache = new string?[owner.StringCount];
-        private readonly string?[] _attrCache = new string?[owner.StringCount];
-        private readonly string?[] _nameCache = new string?[owner.StringCount];
+        // Decoded strings by string-table index. The caches grow with the strings the tree uses, not with the
+        // declared string count, which a hostile resource can set far above what it uses.
+        private readonly Dictionary<uint, string> _textCache = [];
+        private readonly Dictionary<uint, string> _attrCache = [];
+        private readonly Dictionary<uint, string> _nameCache = [];
         private long _written;
-        private int _emptyTexts;
 
         public void Write()
         {
@@ -441,11 +436,10 @@ public sealed class CombinedTuningResource : TypedResource
                 {
                     RequireNoLists(child);
                     string text = TextString(U32(child));
-                    // An empty text node writes nothing, so the character limit does not count it.
-                    if (text.Length == 0 && ++_emptyTexts > MaxEmptyTextNodes)
-                        throw new ResourceFormatException(
-                            $"Combined tuning XML has more than {MaxEmptyTextNodes} empty text nodes");
-                    Emit(text);
+                    if (text.Length == 0)
+                        Charge(EmptyTextCost); // writes nothing, but the visit must count (see MaxXmlChars)
+                    else
+                        Emit(text);
                     continue;
                 }
                 if (stack.Count >= MaxDepth)
@@ -534,16 +528,16 @@ public sealed class CombinedTuningResource : TypedResource
 
         private string NameString(uint index)
         {
-            if (index < (uint)_nameCache.Length && _nameCache[index] is { } cached)
+            if (_nameCache.TryGetValue(index, out string? cached))
                 return cached;
             string s = RawString(index);
             if (s.Length == 0) // VerifyName throws ArgumentNullException for an empty name, not XmlException
                 throw new ResourceFormatException("Combined tuning has an empty tag or attribute name");
             try
             {
-                System.Xml.XmlConvert.VerifyName(s);
+                XmlConvert.VerifyName(s);
             }
-            catch (System.Xml.XmlException)
+            catch (XmlException)
             {
                 throw new ResourceFormatException($"Combined tuning name '{s}' is not an XML name");
             }
@@ -551,12 +545,12 @@ public sealed class CombinedTuningResource : TypedResource
         }
 
         private string TextString(uint index) =>
-            index < (uint)_textCache.Length && _textCache[index] is { } cached
+            _textCache.TryGetValue(index, out string? cached)
                 ? cached
                 : _textCache[index] = Escape(RawString(index), attribute: false);
 
         private string AttrString(uint index) =>
-            index < (uint)_attrCache.Length && _attrCache[index] is { } cached
+            _attrCache.TryGetValue(index, out string? cached)
                 ? cached
                 : _attrCache[index] = Escape(RawString(index), attribute: true);
 
@@ -593,10 +587,17 @@ public sealed class CombinedTuningResource : TypedResource
 
         private void Emit(string s)
         {
-            _written += s.Length;
-            if (_written > MaxXmlChars)
-                throw new ResourceFormatException($"Combined tuning XML would be longer than {MaxXmlChars} characters");
+            Charge(s.Length);
             writer.Write(s);
+        }
+
+        private void Charge(int characters)
+        {
+            _written += characters;
+            if (_written > MaxXmlChars)
+                throw new ResourceFormatException(
+                    $"Combined tuning XML would be longer than {MaxXmlChars} characters " +
+                    $"(an empty text node counts as {EmptyTextCost})");
         }
     }
 }

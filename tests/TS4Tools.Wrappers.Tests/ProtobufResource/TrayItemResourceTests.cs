@@ -1,6 +1,5 @@
 using AwesomeAssertions;
 using TS4Tools.Resources;
-using TS4Tools.Wrappers.ProtobufResource;
 using Xunit;
 
 namespace TS4Tools.Wrappers.Tests.ProtobufResource;

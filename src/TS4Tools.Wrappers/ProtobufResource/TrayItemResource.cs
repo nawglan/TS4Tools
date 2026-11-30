@@ -1,6 +1,6 @@
 using TS4Tools.Resources;
 
-namespace TS4Tools.Wrappers.ProtobufResource;
+namespace TS4Tools.Wrappers;
 
 /// <summary>
 /// Tray item metadata (<c>TRAY</c>, <c>.trayitem</c>): an 8-byte header followed by one protobuf message that

@@ -342,13 +342,13 @@ public class GameFormatTypeRegistrationTests
     // ------------------------------------------------------------------
 
     [Theory]
-    [InlineData(0x1C99B344u, typeof(TS4Tools.Wrappers.PickleResource.PythonPickleResource))]
-    [InlineData(0xE2249422u, typeof(TS4Tools.Wrappers.PickleResource.PythonPickleResource))]
-    [InlineData(0x346CB93Eu, typeof(TS4Tools.Wrappers.PickleResource.PythonPickleResource))]
-    [InlineData(0x2A8A5E22u, typeof(TS4Tools.Wrappers.ProtobufResource.TrayItemResource))]
-    [InlineData(0xB3C438F0u, typeof(TS4Tools.Wrappers.ProtobufResource.HouseholdBinaryResource))]
-    [InlineData(0x3924DE26u, typeof(TS4Tools.Wrappers.Blueprint.BlueprintResource))]
-    [InlineData(0x62E94D38u, typeof(TS4Tools.Wrappers.CombinedTuning.CombinedTuningResource))]
+    [InlineData(0x1C99B344u, typeof(PythonPickleResource))]
+    [InlineData(0xE2249422u, typeof(PythonPickleResource))]
+    [InlineData(0x346CB93Eu, typeof(PythonPickleResource))]
+    [InlineData(0x2A8A5E22u, typeof(TrayItemResource))]
+    [InlineData(0xB3C438F0u, typeof(HouseholdBinaryResource))]
+    [InlineData(0x3924DE26u, typeof(BlueprintResource))]
+    [InlineData(0x62E94D38u, typeof(CombinedTuningResource))]
     public void PickleProtobufAndBlueprintTypes_ResolveToWrapper_AndWrapEmptyAsEmpty(uint type, Type expected)
     {
         Registry.GetFactory(type).Should().NotBeNull();

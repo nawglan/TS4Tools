@@ -1,6 +1,6 @@
 using TS4Tools.Resources;
 
-namespace TS4Tools.Wrappers.ProtobufResource;
+namespace TS4Tools.Wrappers;
 
 /// <summary>
 /// Household template (<c>HHBN</c>, <c>.householdbinary</c>): a versioned header followed by one protobuf message that

@@ -222,6 +222,8 @@ public static class ResourceViewerFactory
                     vm.LoadResource(objectCatalog);
                     return new(vm, wrapper, ResourceViewKind.Catalog);
                 }
+                case CombinedTuningResource { IsXml: false, IsEmpty: false } combined:
+                    return CombinedTuningView(combined);
                 case DefaultResource:
                     return Fallback(key, data, wrapper, options);
                 default:
@@ -268,11 +270,59 @@ public static class ResourceViewerFactory
         return new(Hex(data), wrapper, ResourceViewKind.Hex);
     }
 
-    private static ResourceViewerSelection ValueView(IResource wrapper, string? note = null)
+    private static ResourceViewerSelection ValueView(IResource wrapper, string? note = null, string? appendix = null)
     {
         var vm = new ValueViewerViewModel();
-        vm.LoadWrapper(wrapper, note);
+        vm.LoadWrapper(wrapper, note, appendix);
         return new(vm, wrapper, ResourceViewKind.Value);
+    }
+
+    /// <summary>
+    /// Most characters of decoded combined tuning XML shown below the Value text. The largest game resource decodes
+    /// to about 42 million characters, which a text box cannot show; a longer result is not shown at all.
+    /// </summary>
+    internal const int MaxCombinedTuningPreviewChars = 2_000_000;
+
+    /// <summary>
+    /// The Value view of a combined tuning resource in the binary DATA form, with the decoded XML below the
+    /// properties. The XML comes from a method (<see cref="CombinedTuningResource.WriteXml"/>), so the Value text,
+    /// which lists properties, does not hold it.
+    /// </summary>
+    /// <remarks>No legacy equivalent: legacy s4pi has no wrapper for type 0x62E94D38.</remarks>
+    private static ResourceViewerSelection CombinedTuningView(CombinedTuningResource combined)
+    {
+        using var writer = new LimitedStringWriter(MaxCombinedTuningPreviewChars);
+        try
+        {
+            combined.WriteXml(writer);
+        }
+        catch (PreviewLimitException)
+        {
+            return ValueView(combined,
+                $"XML preview not shown: the decoded XML is longer than {MaxCombinedTuningPreviewChars:N0} characters");
+        }
+        catch (ResourceFormatException ex)
+        {
+            return ValueView(combined, $"XML preview not available: {ex.Message}");
+        }
+
+        return ValueView(combined, appendix: writer.ToString());
+    }
+
+    /// <summary>Thrown by <see cref="LimitedStringWriter"/> to stop a writer that produced too much text.</summary>
+    private sealed class PreviewLimitException : Exception;
+
+    /// <summary>A <see cref="StringWriter"/> that refuses text beyond a number of characters.</summary>
+    private sealed class LimitedStringWriter(int limit) : StringWriter
+    {
+        public override void Write(string? value)
+        {
+            if (value is null)
+                return;
+            if (GetStringBuilder().Length + (long)value.Length > limit)
+                throw new PreviewLimitException();
+            base.Write(value);
+        }
     }
 
     private static ResourceViewerSelection Error(ResourceKey key, Exception ex, IResource? wrapper)

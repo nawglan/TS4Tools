@@ -1,6 +1,6 @@
 using TS4Tools.Resources;
 
-namespace TS4Tools.Wrappers.Blueprint;
+namespace TS4Tools.Wrappers;
 
 /// <summary>
 /// Factory for creating blueprint (<c>_BPT</c>) resources.

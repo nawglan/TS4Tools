@@ -1,4 +1,4 @@
-namespace TS4Tools.Wrappers.ProtobufResource;
+namespace TS4Tools.Wrappers;
 
 /// <summary>Protocol Buffers wire types that can appear in a message (the deprecated group types 3 and 4 are refused).</summary>
 public enum ProtobufWireType

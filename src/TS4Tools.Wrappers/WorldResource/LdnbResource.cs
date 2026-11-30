@@ -29,7 +29,11 @@ public sealed class LdnbGroup
     /// <summary>The resource type of the group's entries (first uint32 of the group table row).</summary>
     public uint ResourceType { get; set; }
 
-    /// <summary>Second uint32 of the group table row. Meaning unknown; 0 in all game data.</summary>
+    /// <summary>
+    /// Second uint32 of the group table row. Meaning unknown; 0 in all game data. Sims4Studio shows it as the group
+    /// of the record key in the architecture bundle of a blueprint, which has this layout, and
+    /// <c>BlueprintRecord.Key</c> does the same.
+    /// </summary>
     public uint Unknown { get; set; }
 
     /// <summary>
@@ -98,10 +102,6 @@ public sealed class LdnbResource : TypedResource
     /// <summary>The largest payload area the 24-bit offset table can address.</summary>
     public const int MaxDataSize = 0xFFFFFF;
 
-    private const int HeaderSize = LdnbLayout.HeaderSize;
-    private const int InstanceSize = 8;
-    private const int GroupRowSize = 12;
-    private const int OffsetSize = 3;
 
     /// <summary>Format version (3 in all game data).</summary>
     public uint Version { get; set; } = SupportedVersion;
@@ -122,7 +122,7 @@ public sealed class LdnbResource : TypedResource
     protected override void Parse(ReadOnlySpan<byte> data)
     {
         // Layout verified against game data (see class remarks); no legacy parser exists.
-        if (data.Length < HeaderSize)
+        if (data.Length < LdnbLayout.HeaderSize)
             throw new ResourceFormatException($"LDNB data too short: {data.Length} bytes");
 
         uint magic = BinaryPrimitives.ReadUInt32LittleEndian(data);
@@ -158,7 +158,6 @@ public sealed class LdnbResource : TypedResource
         }
     }
 
-    private static long AlignedDataEnd(long payloadEnd) => LdnbLayout.AlignedDataEnd(payloadEnd);
 
     /// <inheritdoc/>
     /// <exception cref="InvalidOperationException">
@@ -193,10 +192,10 @@ public sealed class LdnbResource : TypedResource
             throw new InvalidOperationException(
                 $"LDNB payloads total {payloadEnd} bytes; 24-bit offsets address at most {MaxDataSize}");
 
-        long instanceTable = AlignedDataEnd(payloadEnd);
-        long groupTable = instanceTable + (long)InstanceSize * entryCount;
-        long offsetTable = groupTable + (long)GroupRowSize * (Groups.Count + 1);
-        long total = offsetTable + (long)OffsetSize * (entryCount + 1);
+        long instanceTable = LdnbLayout.AlignedDataEnd(payloadEnd);
+        long groupTable = instanceTable + (long)LdnbLayout.InstanceSize * entryCount;
+        long offsetTable = groupTable + (long)LdnbLayout.GroupRowSize * (Groups.Count + 1);
+        long total = offsetTable + (long)LdnbLayout.OffsetSize * (entryCount + 1);
         if (total > Array.MaxLength)
             throw new InvalidOperationException($"LDNB would be {total} bytes, too large to write");
 
@@ -209,7 +208,7 @@ public sealed class LdnbResource : TypedResource
         BinaryPrimitives.WriteInt32LittleEndian(span[16..], entryCount);
         BinaryPrimitives.WriteUInt32LittleEndian(span[20..], (uint)instanceTable);
         BinaryPrimitives.WriteUInt32LittleEndian(span[24..], (uint)offsetTable);
-        BinaryPrimitives.WriteUInt32LittleEndian(span[28..], HeaderSize);
+        BinaryPrimitives.WriteUInt32LittleEndian(span[28..], LdnbLayout.HeaderSize);
         BinaryPrimitives.WriteInt32LittleEndian(span[32..], Groups.Count);
         BinaryPrimitives.WriteUInt32LittleEndian(span[36..], (uint)groupTable);
 
@@ -218,25 +217,25 @@ public sealed class LdnbResource : TypedResource
         for (int g = 0; g < Groups.Count; g++)
         {
             var group = Groups[g];
-            int row = (int)groupTable + GroupRowSize * g;
+            int row = (int)groupTable + LdnbLayout.GroupRowSize * g;
             BinaryPrimitives.WriteUInt32LittleEndian(span[row..], group.ResourceType);
             BinaryPrimitives.WriteUInt32LittleEndian(span[(row + 4)..], group.Unknown);
             BinaryPrimitives.WriteInt32LittleEndian(span[(row + 8)..], index);
 
             foreach (var entry in group.Entries)
             {
-                BinaryPrimitives.WriteUInt64LittleEndian(span[((int)instanceTable + InstanceSize * index)..],
+                BinaryPrimitives.WriteUInt64LittleEndian(span[((int)instanceTable + LdnbLayout.InstanceSize * index)..],
                     entry.Instance);
-                WriteOffset(span, (int)offsetTable + OffsetSize * index, payload);
-                entry.Data.CopyTo(span[(HeaderSize + payload)..]);
+                WriteOffset(span, (int)offsetTable + LdnbLayout.OffsetSize * index, payload);
+                entry.Data.CopyTo(span[(LdnbLayout.HeaderSize + payload)..]);
                 payload += entry.Data.Length;
                 index++;
             }
         }
 
         // Terminating group row (0, 0, entryCount) and the closing payload offset; the padding stays zero.
-        BinaryPrimitives.WriteInt32LittleEndian(span[((int)groupTable + GroupRowSize * Groups.Count + 8)..], index);
-        WriteOffset(span, (int)offsetTable + OffsetSize * index, payload);
+        BinaryPrimitives.WriteInt32LittleEndian(span[((int)groupTable + LdnbLayout.GroupRowSize * Groups.Count + 8)..], index);
+        WriteOffset(span, (int)offsetTable + LdnbLayout.OffsetSize * index, payload);
         return buffer;
     }
 

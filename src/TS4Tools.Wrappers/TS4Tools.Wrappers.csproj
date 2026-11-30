@@ -11,6 +11,8 @@
     <Using Include="System.Diagnostics.CodeAnalysis" />
     <Using Include="System.Runtime.InteropServices" />
     <Using Include="System.Text" />
+    <Using Include="System.Text.Unicode" />
+    <Using Include="System.Xml" />
   </ItemGroup>
 
   <ItemGroup>

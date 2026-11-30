@@ -15,11 +15,19 @@ internal static class LdnbLayout
     /// <summary>Size of the header; the payloads start here.</summary>
     internal const int HeaderSize = 0x28;
 
-    private const int InstanceSize = 8;
-    private const int GroupRowSize = 12;
-    private const int OffsetSize = 3;
+    /// <summary>Size of one instance table entry (uint64).</summary>
+    internal const int InstanceSize = 8;
 
-    /// <summary>One row of the group table, with the range of entries that belong to it.</summary>
+    /// <summary>Size of one group table row (three uint32).</summary>
+    internal const int GroupRowSize = 12;
+
+    /// <summary>Size of one payload offset (big-endian uint24).</summary>
+    internal const int OffsetSize = 3;
+
+    /// <summary>
+    /// One row of the group table, with the range of entries that belong to it. <c>Unknown</c> is the row's second
+    /// value (see <see cref="LdnbGroup.Unknown"/>).
+    /// </summary>
     internal readonly record struct Group(uint ResourceType, uint Unknown, int FirstEntry, int EntryCount);
 
     /// <summary>The validated tables. All positions are from the first byte of the bundle.</summary>

@@ -1,6 +1,6 @@
 using TS4Tools.Resources;
 
-namespace TS4Tools.Wrappers.CombinedTuning;
+namespace TS4Tools.Wrappers;
 
 /// <summary>
 /// Factory for creating combined tuning (<c>_XML .bnry</c>) resources.

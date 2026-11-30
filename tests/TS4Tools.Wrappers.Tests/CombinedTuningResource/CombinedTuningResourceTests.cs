@@ -1,6 +1,5 @@
 using AwesomeAssertions;
 using TS4Tools.Resources;
-using TS4Tools.Wrappers.CombinedTuning;
 using Xunit;
 
 namespace TS4Tools.Wrappers.Tests.CombinedTuning;
@@ -352,17 +351,26 @@ public class CombinedTuningResourceTests
     [Fact]
     public void WriteXml_SharedEmptyTextNodesPastTheLimit_AreRefused()
     {
-        // An empty text node writes no characters. The root holds 2,100 pointers to one leaf, and the leaf holds
-        // 2,100 pointers to one empty text node: under 20 KB of data, about 4.4 million visits, and only about
-        // 15,000 characters of output. The character limit cannot stop this walk, so empty text nodes have their own.
-        const int pointers = 2_100;
+        // An empty text node writes no characters. The root holds many pointers to one leaf, and the leaf holds as
+        // many pointers to one empty text node: a few kilobytes of data and of output, but millions of visits. Each
+        // visit counts as EmptyTextCost characters, so the count below is the first that passes MaxXmlChars.
+        int pointers = (int)Math.Sqrt(CombinedTuningResource.MaxXmlChars / CombinedTuningResource.EmptyTextCost) + 1;
         var leaf = new PackedXml.Element("a", [], Enumerable.Repeat<object>(string.Empty, pointers).ToArray());
         var root = new PackedXml.Element("a", [], Enumerable.Repeat<object>(leaf, pointers).ToArray());
         var resource = new CombinedTuningResource(Key, PackedXml.Build(root).Data);
 
         var act = () => resource.WriteXml(TextWriter.Null);
 
-        act.Should().Throw<ResourceFormatException>().WithMessage("*empty text nodes*");
+        act.Should().Throw<ResourceFormatException>().WithMessage("*longer than*characters*");
+    }
+
+    [Fact]
+    public void WriteXml_FewEmptyTextNodes_AreWrittenAsNothing()
+    {
+        var resource = new CombinedTuningResource(Key,
+            PackedXml.Build(new PackedXml.Element("combined", [], [string.Empty, "a", string.Empty])).Data);
+
+        resource.ToXml().Should().Be("<?xml version=\"1.0\" encoding=\"utf-8\"?><combined>a</combined>");
     }
 
     [Fact]
