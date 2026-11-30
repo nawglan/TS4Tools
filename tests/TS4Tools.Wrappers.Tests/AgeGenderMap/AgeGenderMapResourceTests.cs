@@ -19,10 +19,14 @@ namespace TS4Tools.Wrappers.Tests;
 ///   010FAF71:00000000:368EBA3AABD46398 of EP11/ClientFullBuild0.package (version 2, 148 bytes), the 12-byte
 ///   010FAF71:00000000:91EEB4A0A3086124 of EP14/ClientFullBuild0.package (version 3, no sets), and the first 3 rows
 ///   of 010FAF71:00000000:47024C087EADDC8A of EP01/ClientFullBuild0.package (version 1) behind a header with row
-///   count 3. The other inputs are built from the layout.
+///   count 3. The first 2 rows of each set of C4326C6E60E9F6CA (Delta/GP12/SimulationPreload.package) and of
+///   3695DA3AABDAB889 (Delta/EP04/ClientDeltaBuild0.package), both version 3, are also used behind a header with row
+///   count 2. The other inputs are built from the layout.
 /// - The names (Sets, SetLength, AgeGenderFlags, Species, OccultFlags, Instances) are the Sims4Studio names. Its exports
-///   of 47024C087EADDC8A (version 1 and 3) and 0B957AC448989E80 (version 3) match the parse of the game bytes. Version
-///   1 stores no species and occult word, so the wrapper gives null (Sims4Studio shows "Human" and 0).
+///   of 47024C087EADDC8A (version 1 and 3), 0B957AC448989E80, C4326C6E60E9F6CA, 6FCBF884A8004E4C and 3695DA3AABDAB889
+///   (version 3) match the parse of the game bytes. They confirm species 0 "None", 1 "Human", 2 "LargeDog" and
+///   4 "SmallDog", and occult flags 0x1 Human and 0x20 Werewolf. Version 1 stores no species and occult word, so the
+///   wrapper gives null (Sims4Studio shows "Human" and 0).
 /// </summary>
 public class AgeGenderMapResourceTests
 {
@@ -46,6 +50,21 @@ public class AgeGenderMapResourceTests
 
     private static byte[] Ep01V1FirstRows() => Convert.FromHexString(
         "0100000001000000030000007820000040f4f69bd0ba5dee43f4f69bd0ba5dee42f4f69bd0ba5dee");
+
+    // The first 2 rows of each set of 010FAF71:00000000:C4326C6E60E9F6CA of Delta/GP12/SimulationPreload.package
+    // (version 3, 3 sets, 167 rows) behind a header with row count 2. Sims4Studio shows sets 0 and 2 as species
+    // "Human" with the occult flag "Werewolf" (value 0x20).
+    private static byte[] Gp12WerewolfFirstRows() => Convert.FromHexString(
+        "03000000030000000200000078200000010000002000000023409179f83f7aa320409179f83f7aa300000000000000000000000" +
+        "04a6f6cd22f299ec7496f6cd22f299ec7781000000100000020000000a8a7baf656e0844caba7baf656e0844c");
+
+    // The first 2 rows of each set of 010FAF71:00000000:3695DA3AABDAB889 of Delta/EP04/ClientDeltaBuild0.package
+    // (version 3, 4 sets, 36 rows) behind a header with row count 2. Sims4Studio shows the species as "LargeDog",
+    // "None", "SmallDog" and "LargeDog".
+    private static byte[] DeltaEp04DogFirstRows() => Convert.FromHexString(
+        "03000000040000000200000020300000020000000000000054aecbde03186bef407195802fdedc00000000000000000000000000" +
+        "ffffffffffffffffffffffffffffffff2030000004000000000000001c2d32c6072f114578a2aed760ab19af04300000020000000000" +
+        "0000ffffffffffffffffffffffffffffffff");
 
     private static AgeGenderMapResource Parse(byte[] data) => new(Key, data);
 
@@ -170,6 +189,52 @@ public class AgeGenderMapResourceTests
         set.Species.Should().BeNull();
         set.OccultFlags.Should().BeNull();
         set.Instances.Should().Equal(0xEE5DBAD09BF6F440ul, 0xEE5DBAD09BF6F443ul, 0xEE5DBAD09BF6F442ul);
+        r.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void RealGp12WerewolfRows_HaveOccultFlag0x20()
+    {
+        var data = Gp12WerewolfFirstRows();
+        data.Should().HaveCount(96);
+
+        var r = Parse(data);
+
+        r.Version.Should().Be(3u);
+        r.SetLength.Should().Be(2u);
+        r.Sets.Should().HaveCount(3);
+        r.Sets[0].AgeGenderFlags.Should().Be((AgeGenderFlags)0x2078);
+        r.Sets[0].Species.Should().Be(1u);
+        r.Sets[0].OccultFlags.Should().Be(0x20u);
+        r.Sets[0].Instances.Should().Equal(0xA37A3FF879914023ul, 0xA37A3FF879914020ul);
+        r.Sets[1].AgeGenderFlags.Should().Be(AgeGenderFlags.None);
+        r.Sets[1].Species.Should().Be(0u);
+        r.Sets[1].OccultFlags.Should().Be(0u);
+        r.Sets[1].Instances.Should().Equal(0xC79E292FD26C6F4Aul, 0xC79E292FD26C6F49ul);
+        r.Sets[2].AgeGenderFlags.Should().Be((AgeGenderFlags)0x1078);
+        r.Sets[2].Species.Should().Be(1u);
+        r.Sets[2].OccultFlags.Should().Be(0x20u);
+        r.Sets[2].Instances.Should().Equal(0x4C84E056F6BAA7A8ul, 0x4C84E056F6BAA7ABul);
+        r.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void RealDeltaEp04DogRows_HaveSpecies2And4()
+    {
+        var data = DeltaEp04DogFirstRows();
+        data.Should().HaveCount(124);
+
+        var r = Parse(data);
+
+        r.Version.Should().Be(3u);
+        r.SetLength.Should().Be(2u);
+        r.Sets.Select(s => s.Species).Should().Equal(2u, 0u, 4u, 2u);
+        r.Sets.Select(s => (uint)s.AgeGenderFlags).Should().Equal(0x3020u, 0u, 0x3020u, 0x3004u);
+        r.Sets.Should().OnlyContain(s => s.OccultFlags == 0u);
+        r.Sets[0].Instances.Should().Equal(0xEF6B1803DECBAE54ul, 0x00DCDE2F80957140ul);
+        r.Sets[1].Instances.Should().Equal(AgeGenderMapResource.NoInstance, AgeGenderMapResource.NoInstance);
+        r.Sets[2].Instances.Should().Equal(0x45112F07C6322D1Cul, 0xAF19AB60D7AEA278ul);
+        r.Sets[3].Instances.Should().Equal(AgeGenderMapResource.NoInstance, AgeGenderMapResource.NoInstance);
         r.Data.ToArray().Should().Equal(data);
     }
 

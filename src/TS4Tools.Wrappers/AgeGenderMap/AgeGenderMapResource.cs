@@ -3,7 +3,7 @@
 // comes from a survey of every resource of the type in the game install (46 index entries in 22 packages, 44 of them
 // non-empty, 16 distinct contents, versions 1, 2 and 3; every size equals the size that the header gives). The names
 // (AgeGenderMapResource, Sets, SetLength, AgeGenderFlags, Species, OccultFlags, Instances) are the Sims4Studio names,
-// taken from its exports of three resources (see the class remarks). The AgeGenderFlags type is the legacy one
+// taken from its exports of six resources (see the class remarks). The AgeGenderFlags type is the legacy one
 // (legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/CASPFlags.cs).
 
 using TS4Tools.Resources;
@@ -20,12 +20,13 @@ namespace TS4Tools.Wrappers;
 /// name. 0 together with species 0 and occult flags 0 is a set that Sims4Studio shows as age/gender 0, species None.
 /// </param>
 /// <param name="Species">
-/// The species number of the set (Sims4Studio <c>Species</c>, shown as text: 1 is "Human", 0 is "None"). Null when the
-/// version does not store it (version 1); Sims4Studio then shows "Human".
+/// The species number of the set (Sims4Studio <c>Species</c>, shown as text: 0 is "None", 1 "Human", 2 "LargeDog" and
+/// 4 "SmallDog"; the other numbers are inferred, see the class remarks). Null when the version does not store it
+/// (version 1); Sims4Studio then shows "Human".
 /// </param>
 /// <param name="OccultFlags">
-/// The occult flags of the set (Sims4Studio <c>OccultFlags</c>; bit 0 is Human). Null when the version does not store it
-/// (versions 1 and 2); Sims4Studio then shows 0.
+/// The occult flags of the set (Sims4Studio <c>OccultFlags</c>; 0x1 is Human and 0x20 Werewolf). Null when the version
+/// does not store it (versions 1 and 2); Sims4Studio then shows 0.
 /// </param>
 /// <param name="Instances">
 /// One instance id per row (Sims4Studio <c>Instances</c>). It is the instance of a sculpt (0x9D1AB874) or sim modifier
@@ -59,12 +60,24 @@ public sealed record AgeGenderMapSet(
 /// <para>Names confirmed by Sims4Studio exports: the type name AgeGenderMapResource, <c>Version</c>, <c>SetLength</c>,
 /// <c>Sets</c>, and per set <c>AgeGenderFlags</c>, <c>Species</c>, <c>OccultFlags</c> and <c>Instances</c>. The exports
 /// are of 010FAF71:00000000:47024C087EADDC8A in ClientFullBuild0 (version 1, 3 sets, 162 rows) and in ClientDeltaBuild0
-/// (version 3, 6 sets, 185 rows), and of 010FAF71:00000000:0B957AC448989E80 in ClientDeltaBuild0 (version 3, 5 sets,
-/// 249 rows). For all three the set order, version, row count, the age/gender word, the species word (1 is "Human", 0
-/// is "None"), the occult word (1 is the Human flag) and every instance in order equal the values parsed from the
-/// bytes. The age/gender flag bits that Sims4Studio names are Baby 0x1, Toddler 0x2, Child 0x4, Teen 0x8, YoungAdult
-/// 0x10, Adult 0x20, Elder 0x40, Infant 0x80, Male 0x1000 and Female 0x2000, and the export of the version 3 resources
-/// has a set with Infant (0x80).</para>
+/// (version 3, 6 sets, 185 rows), of 010FAF71:00000000:0B957AC448989E80 in ClientDeltaBuild0 (version 3, 5 sets, 249
+/// rows), of 010FAF71:00000000:C4326C6E60E9F6CA (version 3, 3 sets, 167 rows) and 010FAF71:00000000:6FCBF884A8004E4C
+/// (version 3, 3 sets, 301 rows) in Delta/GP12/SimulationPreload, and of 010FAF71:00000000:3695DA3AABDAB889 in
+/// Delta/EP04/ClientDeltaBuild0 (version 3, 4 sets, 36 rows). For all six the set order, version, row count, the
+/// age/gender word, the species word, the occult word and every instance in order equal the values parsed from the
+/// bytes (no mismatch). The age/gender flag bits that Sims4Studio names are Baby 0x1, Toddler 0x2, Child 0x4, Teen 0x8,
+/// YoungAdult 0x10, Adult 0x20, Elder 0x40, Infant 0x80, Male 0x1000 and Female 0x2000, and the export of the version 3
+/// resources has a set with Infant (0x80).</para>
+/// <para>Values confirmed by these exports (the word in the bytes and the text Sims4Studio shows for it):</para>
+/// <list type="table">
+/// <listheader><term>Word</term><description>Confirmed values</description></listheader>
+/// <item><term>Species</term><description>0 "None", 1 "Human", 2 "LargeDog", 4 "SmallDog"</description></item>
+/// <item><term>OccultFlags</term><description>0x1 Human, 0x20 Werewolf</description></item>
+/// </list>
+/// <para>Sims4Studio lists the occult flags in the order Human, Alien, Vampire, Mermaid, Spellcaster, Werewolf, Fairy.
+/// If they were consecutive bits from 0x1, that order would give Werewolf 0x20, which matches; it would also give Alien
+/// 0x2, Vampire 0x4, Mermaid 0x8, Spellcaster 0x10 and Fairy 0x40, but that is the order only: no export shows one of
+/// these flags set, and no table in the game install holds those bits.</para>
 /// <para>Sims4Studio fills a default for a word that the version does not store (it shows "Human" and occult flags 0
 /// for every set of the version 1 export). The wrapper does not: <see cref="AgeGenderMapSet.Species"/> is null before
 /// version 2 and <see cref="AgeGenderMapSet.OccultFlags"/> is null before version 3.</para>
@@ -78,10 +91,11 @@ public sealed record AgeGenderMapSet(
 /// which the legacy enum predates). Every referenced sim modifier carries its own age and gender value (its
 /// <c>Gender</c> field), and it always shares bits with the set value; for the 0x3002, 0x3080, 0x3004, 0x3078 and
 /// 0x307C sets it is equal in every case.</para>
-/// <para>Still inferred from which packs carry which values (the exports only show Human and None): the species
-/// numbers other than 0 and 1 (2, 3 and 4 in EP04 Cats and Dogs, 5 in EP11 Cottage Living, 6 in EP14 Horse Ranch, the
-/// numbering that CasPresetResource and SimHotspotControlResource read), and the occult flag 32 (only in GP12
-/// Werewolves; 1 for humans and horses, 0 for cats and dogs). The wrapper keeps both as raw numbers.</para>
+/// <para>Still inferred from which packs carry which values (no export shows them): species 3 (EP04 Cats and Dogs,
+/// with the dogs 2 and 4, so most likely cat), 5 (only in EP11 Cottage Living, most likely fox) and 6 (only in EP14
+/// Horse Ranch, most likely horse); this is the numbering that CasPresetResource and SimHotspotControlResource read.
+/// The occult words in the game install are 0, 0x1 and 0x20 only (0x20 only in GP12 Werewolves; 0x1 for humans and
+/// horses, 0 for species 2 to 5 and the all-zero set). The wrapper keeps both words as raw numbers.</para>
 /// <para>A version 3 table has a set whose three words are all 0: age/gender 0, species None, occult flags 0.
 /// Sims4Studio shows it as such, and the wrapper keeps it as a normal set. Its cells are not instances of resources in
 /// the game packages; in one table they are 0xFFFFFFFFFFFFFFFF in the same rows as another set.</para>
