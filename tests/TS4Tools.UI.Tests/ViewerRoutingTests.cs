@@ -406,6 +406,8 @@ public sealed class ViewerRoutingTests
         Route<SoundHeaderResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<SoundStreamResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<MagalogResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<TexturePreviewTableResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<ThumbnailIndexResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
     }
 
     /// <summary>

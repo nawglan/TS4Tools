@@ -407,6 +407,8 @@ public class GameFormatTypeRegistrationTests
     [InlineData(0x01A527DBu, typeof(SoundHeaderResource))]
     [InlineData(0x01EEF63Au, typeof(SoundStreamResource))]
     [InlineData(0xB91E18DBu, typeof(MagalogResource))]
+    [InlineData(0xC71CA490u, typeof(TexturePreviewTableResource))]
+    [InlineData(0xB93A9915u, typeof(ThumbnailIndexResource))]
     public void CasAndAnimationSideTypes_ResolveToWrapper_AndWrapEmptyAsEmpty(uint type, Type expected)
     {
         Registry.GetFactory(type).Should().NotBeNull();
@@ -419,10 +421,9 @@ public class GameFormatTypeRegistrationTests
 
     [Theory]
     [InlineData(0x6DFF1A66u)]
-    [InlineData(0xB93A9915u)]
     public void NonMatchingTypes_StayUnwrapped(uint type)
     {
-        // Payloads are not text/JFIF/DDS (encrypted blob, binary table): deliberately not registered.
+        // Payloads are not text/JFIF/DDS (encrypted blob): deliberately not registered.
         // Remove a type from this list when a real wrapper for it lands.
         Registry.GetFactory(type).Should().BeNull();
     }
