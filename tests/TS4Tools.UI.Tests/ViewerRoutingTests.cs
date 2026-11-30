@@ -424,6 +424,7 @@ public sealed class ViewerRoutingTests
         Route<SimHotspotControlResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<PeltLayerResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<PeltPresetResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<StoreDataResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<SimPresetResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<TimelineEventsResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<PathResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);

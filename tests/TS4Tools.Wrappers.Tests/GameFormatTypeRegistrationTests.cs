@@ -348,6 +348,7 @@ public class GameFormatTypeRegistrationTests
     [InlineData(0x346CB93Eu, typeof(PythonPickleResource))]
     [InlineData(0x2A8A5E22u, typeof(TrayItemResource))]
     [InlineData(0xB3C438F0u, typeof(HouseholdBinaryResource))]
+    [InlineData(0x6DFF1A66u, typeof(StoreDataResource))]
     [InlineData(0x3924DE26u, typeof(BlueprintResource))]
     [InlineData(0xD33C281Eu, typeof(BlueprintImageResource))]
     [InlineData(0x62E94D38u, typeof(CombinedTuningResource))]
@@ -422,14 +423,5 @@ public class GameFormatTypeRegistrationTests
 
         resource.Should().BeOfType(expected);
         resource.Data.Length.Should().Be(0);
-    }
-
-    [Theory]
-    [InlineData(0x6DFF1A66u)]
-    public void NonMatchingTypes_StayUnwrapped(uint type)
-    {
-        // Payloads are not text/JFIF/DDS (encrypted blob): deliberately not registered.
-        // Remove a type from this list when a real wrapper for it lands.
-        Registry.GetFactory(type).Should().BeNull();
     }
 }
