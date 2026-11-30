@@ -112,6 +112,8 @@ This project builds upon the foundation laid by the original s4pe/s4pi contribut
 
 Without Peter Jones' work on s3pe/s3pi, this project would not exist. His philosophy to share and distribute this as an open source project will be carried on.
 
+[Sims4Studio](https://sims4studio.com) names the resource types and fields that legacy s4pi never handled. The wrappers for those types take their type and field names from what Sims4Studio shows.
+
 ## Related Projects
 
 - [s4pe/s4pi (Sims4Tools)](https://github.com/s4ptacle/Sims4Tools) - The original project this is based on

@@ -43,7 +43,7 @@ public class TimelineEventsResourceTests
         e.Type.Should().Be(TimelineEvent.SoundType);
         e.Unknown1.Should().Be(0u);
         e.Unknown2.Should().Be(0u);
-        e.Sound.Should().Be(new TimelineSoundEvent(0x4B));
+        e.Sound.Should().Be(new TimelineValueEvent(0x4B));
         e.Script.Should().BeNull();
         e.Parent.Should().BeNull();
         resource.SyncPointSchemaOverrides.Should().BeEmpty();
@@ -96,16 +96,136 @@ public class TimelineEventsResourceTests
         e[0].Parent.Should().Be(new TimelineParentEvent(4, 0xCAB05D80, 0, 0, 0));
         e[0].Unparent.Should().BeNull();
         e.Skip(1).Take(3).Select(x => x.UnmuteLocomotionSound).Should().Equal(
-            new TimelineSoundEvent(0x99896C65), new TimelineSoundEvent(0x7AA3904D), new TimelineSoundEvent(0x3CB1DF62));
+            new TimelineValueEvent(0x99896C65), new TimelineValueEvent(0x7AA3904D), new TimelineValueEvent(0x3CB1DF62));
         e[1].Sound.Should().BeNull();
         e[4].Unknown1.Should().Be(1u);
-        e[4].EnableLocomotionVfx.Should().Be(new TimelineEnableLocomotionVfxEvent(0x7B5882D2, 0x870C6333, 0));
-        e[7].EnableLocomotionVfx.Should().Be(new TimelineEnableLocomotionVfxEvent(0x9A8E4C97, 0xF4B36EB4, 0));
+        e[4].EnableLocomotionVfx.Should().Be(new TimelineLocomotionVfxEvent(0x7B5882D2, 0x870C6333, 0));
+        e[7].EnableLocomotionVfx.Should().Be(new TimelineLocomotionVfxEvent(0x9A8E4C97, 0xF4B36EB4, 0));
         e[7].Parent.Should().BeNull();
         e[8].Unknown1.Should().Be(0x16u);
         e[8].Unparent.Should().Be(new TimelineParentEvent(7, 0xEDD7421B, 7, 0, 0));
         e[8].Parent.Should().BeNull();
         resource.SyncPointSchemaOverrides.Should().BeEmpty();
+    }
+
+    // The nine resources below are Sims4Studio exports that, with the three above, show all 18 event types.
+
+    [Fact]
+    public void Parse_LocomotionAndTerrainEvents_MatchSims4StudioExport()
+    {
+        // 06AC244F:00000000:445847D3CF728281 (Delta/EP10), version 6. Sims4Studio: two "DisableLocomotionVFXEvent"
+        // (U3 0xC34F55FE / 0xA6DAF589, U4 0x63126441, U5 0), "DisableTerrainAlignmentFrameRange" (U3 0x17, U4 0, U5 5)
+        // and "MuteLocomotionSoundEvent" (U1 8, U3 0x5B8692A8).
+        var e = new TimelineEventsResource(Key, Convert.FromHexString(
+            "060000000400000014A1650D0000000000000000FE554FC341641263000014A1650D000000000000000089F5DAA6416412630000" +
+            "251E6E980000000000000000170000000000000005000000C2D15A9E0800000000000000A892865B00000000")).EventData;
+
+        e.Select(x => x.TypeName).Should().Equal(
+            "DisableLocomotionVFXEvent", "DisableLocomotionVFXEvent", "DisableTerrainAlignmentFrameRange",
+            "MuteLocomotionSoundEvent");
+        e[0].DisableLocomotionVfx.Should().Be(new TimelineLocomotionVfxEvent(0xC34F55FE, 0x63126441, 0));
+        e[1].DisableLocomotionVfx.Should().Be(new TimelineLocomotionVfxEvent(0xA6DAF589, 0x63126441, 0));
+        e[0].EnableLocomotionVfx.Should().BeNull();
+        e[2].DisableTerrainAlignmentFrameRange.Should().Be(new TimelineTerrainAlignmentFrameRangeEvent(0x17, 0, 5));
+        e[3].Unknown1.Should().Be(8u);
+        e[3].MuteLocomotionSound.Should().Be(new TimelineValueEvent(0x5B8692A8));
+        e[3].UnmuteLocomotionSound.Should().BeNull();
+    }
+
+    [Fact]
+    public void Parse_ClientLocationEvents_MatchSims4StudioExport()
+    {
+        // 06AC244F:00000000:CB6E851C1BB5A06A (Delta/EP04). Sims4Studio: "ClientLocationCapture" (U1 0, U3 0xBA03CD08)
+        // and "ClientLocationRestore" (U1 0x57, U3 0xBA03CD08).
+        var e = new TimelineEventsResource(Key, Convert.FromHexString(
+            "0600000002000000F7946BF7000000000000000008CD03BA8F6F3310570000000000000008CD03BA00000000")).EventData;
+
+        e[0].TypeName.Should().Be("ClientLocationCapture");
+        e[0].ClientLocationCapture.Should().Be(new TimelineValueEvent(0xBA03CD08));
+        e[0].ClientLocationRestore.Should().BeNull();
+        e[1].TypeName.Should().Be("ClientLocationRestore");
+        e[1].Unknown1.Should().Be(0x57u);
+        e[1].ClientLocationRestore.Should().Be(new TimelineValueEvent(0xBA03CD08));
+    }
+
+    [Fact]
+    public void Parse_OverrideReferenceMotionFrameRange_MatchesSims4StudioExport()
+    {
+        // 06AC244F:00000000:03C2B08D51B70E94 (Data/Client delta). Sims4Studio: U3 0xC and Floats with 19 zeros.
+        byte[] data = Convert.FromHexString("060000000100000072EF2D5B00000000000000000C000000" + new string('0', 152) + "00000000");
+        var e = new TimelineEventsResource(Key, data).EventData.Should().ContainSingle().Subject;
+
+        e.TypeName.Should().Be("OverrideReferenceMotionFrameRange");
+        var fields = e.OverrideReferenceMotionFrameRange;
+        fields.Should().NotBeNull();
+        fields!.Unknown3.Should().Be(0xCu);
+        fields.Floats.Should().Equal(new float[19]);
+        fields.Should().Be(new TimelineReferenceMotionFrameRangeEvent(0xC, new float[19]));
+    }
+
+    [Fact]
+    public void OverrideReferenceMotionFrameRange_ReadsTheFloatsInFileOrder()
+    {
+        // Game data has non-zero floats (0.5, 1, 10, ...); no export shows them, so this pins the order only.
+        var payload = new byte[80];
+        BinaryPrimitives.WriteUInt32LittleEndian(payload, 7);
+        for (int i = 0; i < 19; i++)
+            BinaryPrimitives.WriteSingleLittleEndian(payload.AsSpan(4 + i * 4), i + 0.5f);
+
+        var fields = new TimelineEvent(TimelineEvent.OverrideReferenceMotionFrameRangeType, 0, 0, payload)
+            .OverrideReferenceMotionFrameRange;
+
+        fields!.Unknown3.Should().Be(7u);
+        fields.Floats.Should().Equal(Enumerable.Range(0, 19).Select(i => i + 0.5f));
+    }
+
+    [Theory]
+    // 4D20BA786BA51AAC: "OverrideIKFrameRange" U3 0x1C, U4 1.
+    [InlineData("060000000100000003E9482D00000000000000001C0000000100000000000000", "OverrideIKFrameRange", 0u)]
+    // 724EFBE5C9F8D389: "TimelineScript" U1 0x16, U3 0x64.
+    [InlineData("06000000010000008A37A6CE16000000000000006400000000000000", "TimelineScript", 0x16u)]
+    // 2650FEFF55B9CB6B: "AdvanceFlipBook" U1 0x2C.
+    [InlineData("0600000001000000FB99A2CC2C0000000000000000000000", "AdvanceFlipBook", 0x2Cu)]
+    // 11230C205AEFD449: "EnableDropShadowEvent" U1 0x75.
+    [InlineData("0600000001000000FBD672CA750000000000000000000000", "EnableDropShadowEvent", 0x75u)]
+    // 43C5944C056BF8FA: "DisableDropShadowEvent" U1 0.
+    [InlineData("060000000100000054C01EBA000000000000000000000000", "DisableDropShadowEvent", 0u)]
+    // 1866A8986810AD78: "PreFootstepEvent" U1 8.
+    [InlineData("0600000001000000AADDF00A080000000000000000000000", "PreFootstepEvent", 8u)]
+    public void Parse_SingleEvent_HasTheSims4StudioTypeName(string hex, string typeName, uint unknown1)
+    {
+        var e = new TimelineEventsResource(Key, Convert.FromHexString(hex)).EventData.Should().ContainSingle().Subject;
+
+        e.TypeName.Should().Be(typeName);
+        e.Unknown1.Should().Be(unknown1);
+        e.Unknown2.Should().Be(0u);
+    }
+
+    [Fact]
+    public void Parse_SingleEvents_HaveTheSims4StudioFields()
+    {
+        new TimelineEventsResource(Key, Convert.FromHexString(
+            "060000000100000003E9482D00000000000000001C0000000100000000000000")).EventData[0]
+            .OverrideIkFrameRange.Should().Be(new TimelineIkFrameRangeEvent(0x1C, 1));
+        new TimelineEventsResource(Key, Convert.FromHexString(
+            "06000000010000008A37A6CE16000000000000006400000000000000")).EventData[0]
+            .TimelineScript.Should().Be(new TimelineValueEvent(0x64));
+    }
+
+    [Fact]
+    public void DisableTerrainAlignmentFrameRange_InVersion4_HasOnlyTheFirstField()
+    {
+        new TimelineEventsResource(Key, Version4Record()).EventData[0]
+            .DisableTerrainAlignmentFrameRange.Should().Be(new TimelineTerrainAlignmentFrameRangeEvent(0xF1, null, null));
+        new TimelineEventsResource(Key, Version6Record()).EventData[0]
+            .DisableTerrainAlignmentFrameRange.Should().Be(new TimelineTerrainAlignmentFrameRangeEvent(0xF1, 0, 0));
+    }
+
+    [Fact]
+    public void EveryTypeWithAPayloadSize_HasATypeName()
+    {
+        foreach (uint type in TimelineEventsResource.PayloadSizes.Keys)
+            new TimelineEvent(type, 0, 0, ReadOnlyMemory<byte>.Empty).TypeName.Should().NotBeNull();
     }
 
     [Fact]
@@ -118,16 +238,20 @@ public class TimelineEventsResourceTests
         new TimelineEvent(TimelineEvent.ScriptType, 0, 0, four).Script.Should().BeNull();
         new TimelineEvent(TimelineEvent.EnableLocomotionVfxEventType, 0, 0, four).EnableLocomotionVfx.Should().BeNull();
         new TimelineEvent(TimelineEvent.SoundType, 0, 0, Array.Empty<byte>()).Sound.Should().BeNull();
-        new TimelineEvent(TimelineEvent.SoundType, 0, 0, four).Sound.Should().Be(new TimelineSoundEvent(1));
+        new TimelineEvent(TimelineEvent.SoundType, 0, 0, four).Sound.Should().Be(new TimelineValueEvent(1));
     }
 
     [Fact]
     public void ToString_ShowsTheTypedFields_OrThePayloadInHex()
     {
         new TimelineEvent(TimelineEvent.SoundType, 0, 0, new byte[] { 0x4B, 0, 0, 0 }).ToString()
-            .Should().Be("0x00000003: 0, 0, Sound TimelineSoundEvent { Unknown3 = 75 }");
-        new TimelineEvent(0x2D48E903, 1, 2, new byte[] { 0xAB, 0xCD }).ToString()
-            .Should().Be("0x2D48E903: 1, 2, payload ABCD");
+            .Should().Be("Sound: 0, 0, TimelineValueEvent { Unknown3 = 75 }");
+        // A hand-made payload that is too short for the typed fields, a type with no payload, and an unknown type.
+        new TimelineEvent(TimelineEvent.OverrideIkFrameRangeType, 1, 2, new byte[] { 0xAB, 0xCD }).ToString()
+            .Should().Be("OverrideIKFrameRange: 1, 2, payload ABCD");
+        new TimelineEvent(TimelineEvent.PreFootstepEventType, 8, 0, Array.Empty<byte>()).ToString()
+            .Should().Be("PreFootstepEvent: 8, 0");
+        new TimelineEvent(0x12345678, 0, 0, new byte[] { 1 }).ToString().Should().Be("0x12345678: 0, 0, payload 01");
     }
 
     [Fact]
@@ -135,8 +259,10 @@ public class TimelineEventsResourceTests
     {
         var resource = new TimelineEventsResource(Key, FiveRecords());
 
-        // Event 2 has type 0x2D48E903, which no export names.
+        // Event 2 is an "OverrideIKFrameRange" event (0x2D48E903): U3 0x25, U4 1.
         var e = resource.EventData[2];
+        e.TypeName.Should().Be("OverrideIKFrameRange");
+        e.OverrideIkFrameRange.Should().Be(new TimelineIkFrameRangeEvent(0x25, 1));
         e.Parent.Should().BeNull();
         e.Unparent.Should().BeNull();
         e.Sound.Should().BeNull();
@@ -304,7 +430,8 @@ public class TimelineEventsResourceTests
     {
         var resource = new TimelineEventsResource(Key, FiveRecords());
 
-        resource.EventData[2].ToString().Should().Be("0x2D48E903: 0, 0, payload 2500000001000000");
+        resource.EventData[2].ToString()
+            .Should().Be("OverrideIKFrameRange: 0, 0, TimelineIkFrameRangeEvent { Unknown3 = 37, Unknown4 = 1 }");
     }
 
     [Fact]
