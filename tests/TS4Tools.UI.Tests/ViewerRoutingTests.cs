@@ -403,6 +403,8 @@ public sealed class ViewerRoutingTests
         Route<PathResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<ColorTimelineDataResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<AudioConfigurationResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<SoundHeaderResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<SoundStreamResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
     }
 
     /// <summary>
