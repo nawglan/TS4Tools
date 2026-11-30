@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using TS4Tools.Resources;
 using TS4Tools.Wrappers.Blueprint;
+using TS4Tools.Wrappers.ProtobufResource;
 using Xunit;
 
 namespace TS4Tools.Wrappers.Tests.Blueprint;
@@ -120,9 +121,12 @@ public class BlueprintResourceTests
         bpt.ObjectsOffset.Should().Be(12);
         bpt.ObjectsLength.Should().Be(9);
         bpt.LotId.Should().Be(0x7284C0ul);
+        // Field offsets are relative to the objects message, which starts at ObjectsOffset (12).
         bpt.ObjectsFields.Should().Equal(
-            new BlueprintProtobufField(1, 0, 13, 4),
-            new BlueprintProtobufField(2, 2, 19, 2));
+            new ProtobufField(1, ProtobufWireType.Varint, 0x7284C0, 1, 4),
+            new ProtobufField(2, ProtobufWireType.LengthDelimited, 0, 7, 2));
+        var message = bpt.DecompressedData.Span.Slice(bpt.ObjectsOffset, bpt.ObjectsLength);
+        bpt.ObjectsFields[1].Slice(message).ToArray().Should().Equal(0x08, 0x01);
         bpt.U2.Should().Be(1u);
         bpt.ObjectFallbacks.Should().Equal(new BlueprintObjectFallback(0x9488, 0x9484));
         bpt.ArchitectureBundleOffset.Should().Be(BundleAt);

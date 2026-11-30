@@ -1,4 +1,5 @@
 using TS4Tools.Resources;
+using TS4Tools.Wrappers.ProtobufResource;
 
 namespace TS4Tools.Wrappers.Blueprint;
 
@@ -24,7 +25,9 @@ public readonly record struct BlueprintRecord(ResourceKey Key, int Offset, int L
 /// <remarks>
 /// <para>Source: legacy s4pi has no wrapper for this type. It is only named in
 /// legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt line 102 (0x3924DE26 _BPT .blueprint) and
-/// legacy_references/Sims4Tools/s4pi Extras/Extensions/FileNameConverter.cs line 39 ("blueprint" -> 0x3924de26).</para>
+/// legacy_references/Sims4Tools/s4pi Extras/Extensions/FileNameConverter.cs line 39 ("blueprint" -> 0x3924de26).
+/// The lot-objects message is read with the shared <see cref="ProtobufWireReader"/>, which follows the public
+/// protobuf wire format.</para>
 /// <para>The layout was worked out from game data (88 resources, 82 keys, in the base game, packs and deltas) and a
 /// walker accounted for every byte of all 88 with this one layout. Part names (<c>Version</c>, <c>U1</c>,
 /// <c>Objects</c>, <c>lot_id</c>, <c>lot_objects</c>, <c>U2</c>, <c>ObjectFallbacks</c> <c>From</c>/<c>To</c>,
@@ -96,7 +99,10 @@ public sealed class BlueprintResource : TypedResource
     /// <summary>The value after the signature (S4S <c>BluePrintData.U1</c>); 2 in all game data.</summary>
     public uint U1 { get; private set; }
 
-    /// <summary>Offset of the lot-objects protobuf (S4S <c>Objects</c>) in <see cref="DecompressedData"/>.</summary>
+    /// <summary>
+    /// Offset of the lot-objects protobuf (S4S <c>Objects</c>) in <see cref="DecompressedData"/>. The offsets of
+    /// <see cref="ObjectsFields"/> are relative to this position, not to the start of <see cref="DecompressedData"/>.
+    /// </summary>
     public int ObjectsOffset { get; private set; }
 
     /// <summary>Length of the lot-objects protobuf message in bytes.</summary>
@@ -105,8 +111,12 @@ public sealed class BlueprintResource : TypedResource
     /// <summary>The lot id (S4S <c>lot_id</c>): the first varint field 1 of the message; 0 if there is none.</summary>
     public ulong LotId { get; private set; }
 
-    /// <summary>The top-level fields of the lot-objects message, in file order (not decoded further).</summary>
-    public IReadOnlyList<BlueprintProtobufField> ObjectsFields { get; private set; } = [];
+    /// <summary>
+    /// The top-level fields of the lot-objects message, in file order (not decoded further). Each field's
+    /// <see cref="ProtobufField.Offset"/> is relative to the start of the message, which is at
+    /// <see cref="ObjectsOffset"/> in <see cref="DecompressedData"/>.
+    /// </summary>
+    public IReadOnlyList<ProtobufField> ObjectsFields { get; private set; } = [];
 
     /// <summary>The value after the lot-objects message (S4S <c>BluePrintData.U2</c>); 1 in all game data.</summary>
     public uint U2 { get; private set; }
@@ -161,7 +171,16 @@ public sealed class BlueprintResource : TypedResource
         if (objectsLength > (uint)(b.Length - 12))
             throw new ResourceFormatException($"Blueprint lot-objects length {objectsLength} runs past the data");
         const int objectsOffset = 12;
-        var fields = BlueprintProtobufWalk.WalkTopLevel(b, objectsOffset, (int)objectsLength, out ulong lotId);
+        var fields = ProtobufWireReader.ReadFields(b.Slice(objectsOffset, (int)objectsLength));
+        ulong lotId = 0;
+        foreach (var field in fields)
+        {
+            if (field.Number == 1 && field.WireType == ProtobufWireType.Varint)
+            {
+                lotId = field.Value;
+                break;
+            }
+        }
         int pos = objectsOffset + (int)objectsLength;
 
         // U2 and object fallbacks.
@@ -200,7 +219,7 @@ public sealed class BlueprintResource : TypedResource
         ObjectsOffset = objectsOffset;
         ObjectsLength = (int)objectsLength;
         LotId = lotId;
-        ObjectsFields = fields.AsReadOnly();
+        ObjectsFields = fields;
         U2 = u2;
         ObjectFallbacks = Array.AsReadOnly(fallbacks);
         ArchitectureBundleOffset = bundle;
