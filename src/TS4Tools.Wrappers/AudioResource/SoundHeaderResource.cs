@@ -1,3 +1,9 @@
+// Source: legacy s4pi has no wrapper for types 0x01A527DB and 0x01EEF63A. It only names them in
+// legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt line 8 ("0x01A527DB  _AUD   .snr") and line 11
+// ("0x01EEF63A  _AUD   .sns"). The layout comes from a survey of every resource of both types in the game install
+// (570,632 resources with data, 0 exceptions); the codec names follow the publicly documented EA SNR/SNS container.
+// No code was copied from another project.
+
 using TS4Tools.Resources;
 
 namespace TS4Tools.Wrappers;

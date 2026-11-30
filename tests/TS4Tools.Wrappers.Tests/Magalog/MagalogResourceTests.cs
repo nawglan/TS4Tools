@@ -442,6 +442,47 @@ public class MagalogResourceTests
     }
 
     [Fact]
+    public void Parse_MoreThanMaxCountLinks_IsRefused()
+    {
+        var links = Enumerable.Range(0, MagalogResource.MaxCount + 1).Select(i => ((uint)1, (ulong)i)).ToArray();
+
+        var act = () => new MagalogResource(Key, Build(15, 0, a: MessageA(links)));
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*links*limit*");
+    }
+
+    [Fact]
+    public void Parse_MoreThanMaxCountTailIds_IsRefused()
+    {
+        var ids = new ulong[MagalogResource.MaxCount + 1];
+
+        var act = () => new MagalogResource(Key, Build(13, 0, tail: [.. IdList(ids), .. Blob]));
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*tail ids*limit*");
+    }
+
+    [Fact]
+    public void Parse_MoreThanMaxCountTailPairs_IsRefused()
+    {
+        var pairs = new (ulong, ulong)[MagalogResource.MaxCount + 1];
+
+        var act = () => new MagalogResource(Key, Build(11, 2, tail: Compact(pairs)));
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*tail pairs*limit*");
+    }
+
+    [Fact]
+    public void Parse_DataOverMaxResourceSize_IsRefused()
+    {
+        var data = new byte[MagalogResource.MaxResourceSize + 1];
+        data[0] = 8;
+
+        var act = () => new MagalogResource(Key, data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*limit*");
+    }
+
+    [Fact]
     public void Parse_LargeIdsAndEmptyObjectMessage_UseDefaults()
     {
         // A runtime-sized object id (bit 47 set) and an object message with no fields at all.

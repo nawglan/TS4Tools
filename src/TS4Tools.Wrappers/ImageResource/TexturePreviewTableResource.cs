@@ -1,3 +1,10 @@
+// Source: legacy s4pi has no wrapper for type 0xC71CA490. It only names it in
+// legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt line 217 ("0xC71CA490  UNKN   .bnry"). The layout
+// comes from a survey of every resource of the type in the game install (167 resources, 300,501 records, 0
+// exceptions). The format codes match the texture headers of legacy_references/Sims4Tools/s4pi Wrappers/ImageResource/
+// DDS.cs lines 30-35 (FourCC DST1/DST3/DST5 and DXT1/DXT3/DXT5), and the blobs hold the blocks that
+// DSTResource.cs lines 197-270 (Unshuffle) restores: standard BC1/BC2/BC3 blocks, not DST-shuffled.
+
 using TS4Tools.Resources;
 
 namespace TS4Tools.Wrappers;

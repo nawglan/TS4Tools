@@ -1,3 +1,9 @@
+// Source: legacy s4pi has no wrapper for type 0xB93A9915. It only names it in
+// legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt line 203 ("0xB93A9915  UNKN   .bnry"). The layout,
+// the types and the parameter table come from a survey of every resource of the type in the game install (118
+// resources, 414,357 records, 0 exceptions). The names are the ones that Sims4Studio shows (ThumbnailCacheResource) in
+// an export of the 18,587-record index of EP01/thumbnails.package; a value of that export confirms each named member.
+
 using TS4Tools.Resources;
 
 namespace TS4Tools.Wrappers;

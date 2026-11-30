@@ -542,4 +542,30 @@ public class SoundResourceTests
 
         act.Should().Throw<ResourceFormatException>();
     }
+
+    private static byte[] MinimalBlocks(int count)
+    {
+        var data = new byte[count * 8];
+        for (int i = 0; i < count; i++)
+            data[i * 8 + 3] = 8;
+        return data;
+    }
+
+    [Fact]
+    public void Stream_MaxBlockCount_Loads()
+    {
+        var r = new SoundStreamResource(StreamKey, MinimalBlocks(SoundStreamResource.MaxBlockCount));
+
+        r.Blocks.Should().HaveCount(SoundStreamResource.MaxBlockCount);
+    }
+
+    [Fact]
+    public void Stream_MoreThanMaxBlockCount_IsRefused()
+    {
+        var data = MinimalBlocks(SoundStreamResource.MaxBlockCount + 1);
+
+        var act = () => new SoundStreamResource(StreamKey, data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*more than*blocks*");
+    }
 }
