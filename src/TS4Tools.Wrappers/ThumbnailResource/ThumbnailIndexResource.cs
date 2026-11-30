@@ -3,9 +3,9 @@ using TS4Tools.Resources;
 namespace TS4Tools.Wrappers;
 
 /// <summary>
-/// Thumbnail index of a thumbnails package: one record per thumbnail, with the source item (kind, size, instance and
-/// variant parameters) and the key of its thumbnail resource. It looks like a legacy lookup cache: newer packs have it
-/// empty (inferred).
+/// Thumbnail index of a thumbnails package (Sims4Studio <c>ThumbnailCacheResource</c>): one record per thumbnail, with
+/// the source item (type, size, resource id and parameters) and the key of its thumbnail resource. It looks like a
+/// legacy lookup cache: newer packs have it empty (inferred).
 /// Type ID: 0xB93A9915
 /// </summary>
 /// <remarks>
@@ -17,22 +17,31 @@ namespace TS4Tools.Wrappers;
 /// <code>
 /// uint32 version (6, 7 or 8), uint32 reserved0 (0), uint32 reserved1 (0), uint32 count
 /// count records:
-///   uint32 kind, uint32 size, uint32 extra, uint64 instance, uint32 variant, uint8 hasParams (0 or 1)
-///   if hasParams == 1 and kind is not 20, 31, 36 or 37:
-///     uint32 parameterMask, then L parameter bytes (L from the (kind, mask) table, see ParameterLength)
+///   uint32 type, uint32 size, uint32 versionType, uint64 resourceId, uint32 index, uint8 isPresent (0 or 1)
+///   if isPresent == 1 and type is not 20, 31, 36 or 37:
+///     uint32 parameterHeader, then L parameter bytes (L from the (type, header) table, see ParameterLength)
 ///   uint32 thumbType, uint32 thumbGroup, uint64 thumbInstance, uint8 trailer (0)
 /// </code>
+/// <para>The names are the ones that Sims4Studio shows. They come from a Sims4Studio export of the index of
+/// EP01/thumbnails.package (version 6, 18,587 records). Every record of the export matches the parsed record: its
+/// <c>Type</c>, <c>Size</c>, <c>ResourceId</c>, <c>Index</c>, <c>IsPresent</c> and <c>Key</c>, the <c>Flags</c> of an
+/// object (the parameter header), its <c>ModelIndex</c> (the one parameter byte) and <c>GeoState</c> (the first 4
+/// parameter bytes when the flags have 0x40000000), and the <c>ThumbnailID</c> (the parameter header, 0x11111111) and
+/// <c>Gender</c> (the one parameter byte) of a CAS part. <c>VersionType</c> is 0 in the export and is named from its
+/// place in the Sims4Studio field order. Types and sizes that the export does not have keep a number.</para>
 /// <para>A record is 42 bytes, or 46 + L with a parameter block. All three versions use the same record layout. The
-/// parameter length cannot be derived from the mask by one rule, so it comes from a table of the 13 (kind, mask) pairs
-/// in game data. An unknown pair, an unknown kind, a <c>hasParams</c> byte other than 0 or 1 and a nonzero trailer byte
-/// are refused: each would leave the record length uncertain. The two reserved header words are 0 in game data but do
-/// not change the layout, so they are kept and not checked. Versions other than 6, 7 and 8 are refused. The original
-/// bytes are kept and written back unchanged. A resource of length 0 is valid and stays empty.</para>
-/// <para>Parameter meanings (inferred): kind 0 mask 0x04000000 to 0x18000000 has one byte, <c>mask &gt;&gt; 26</c>,
-/// which becomes the top nibble of the thumbnail instance; kind 0 masks 0x02000000 and 0x40000000 have a uint32 equal
-/// to the high half of the thumbnail instance, and 0x42000000 has both; kind 4 has one byte, 1 or 2 (2 sets bit 8 of
-/// the thumbnail group); kind 9 has the uint64 instance again; kind 39 has 2 bytes that map into bits 8-15 of the
-/// thumbnail group.</para>
+/// parameter length comes from a table of the 13 (type, header) pairs in game data. For objects the flags look like a
+/// field mask (0x40000000 GeoState, 0x02000000 a second uint32 that is probably <c>MaterialState</c>, 0x04000000 to
+/// 0x18000000 a ModelIndex byte; with 0x42000000 the GeoState comes first), but for a CAS part the header is a
+/// serialization id, not a mask, and the game never combines the object fields in other ways. So the wrapper keeps
+/// the table and does not derive lengths from the bits. An unknown pair, an unknown type, an <c>isPresent</c> byte
+/// other than 0 or 1 and a nonzero trailer byte are refused: each would leave the record length uncertain. The two
+/// reserved header words are 0 in game data but do not change the layout, so they are kept and not checked. Versions
+/// other than 6, 7 and 8 are refused. The original bytes are kept and written back unchanged. A resource of length 0
+/// is valid and stays empty.</para>
+/// <para>Parameter meanings that the export does not show (inferred from game data): the object field of flags
+/// 0x02000000 equals the high half of the thumbnail instance, as the GeoState does; type 9 has the uint64 resource id
+/// again; type 39 has 2 bytes that map into bits 8-15 of the thumbnail group.</para>
 /// </remarks>
 public sealed class ThumbnailIndexResource : TypedResource
 {
@@ -71,35 +80,35 @@ public sealed class ThumbnailIndexResource : TypedResource
     public ThumbnailIndexResource(ResourceKey key, ReadOnlyMemory<byte> data) : base(key, data) { }
 
     /// <summary>
-    /// The number of parameter bytes after the parameter mask, by kind and mask; null for a pair that is not in game
-    /// data. This is the complete set of pairs observed in the game install (13 pairs over 414,357 records); the length
-    /// cannot be derived from the mask by one rule, so a new pair cannot be read.
+    /// The number of parameter bytes after the parameter header, by record type and header; null for a pair that is not
+    /// in game data. This is the complete set of pairs observed in the game install (13 pairs over 414,357 records). The
+    /// header is a field mask for objects but a serialization id for CAS parts, so a new pair cannot be read.
     /// </summary>
-    public static int? ParameterLength(ThumbnailIndexKind kind, uint mask) => (kind, mask) switch
+    public static int? ParameterLength(ThumbnailIndexType type, uint header) => (type, header) switch
     {
-        (ThumbnailIndexKind.CatalogObject, 0x0000_0000) => 0,
-        (ThumbnailIndexKind.CatalogObject, 0x0400_0000) => 1,
-        (ThumbnailIndexKind.CatalogObject, 0x0800_0000) => 1,
-        (ThumbnailIndexKind.CatalogObject, 0x0C00_0000) => 1,
-        (ThumbnailIndexKind.CatalogObject, 0x1000_0000) => 1,
-        (ThumbnailIndexKind.CatalogObject, 0x1400_0000) => 1,
-        (ThumbnailIndexKind.CatalogObject, 0x1800_0000) => 1,
-        (ThumbnailIndexKind.CatalogObject, 0x0200_0000) => 4,
-        (ThumbnailIndexKind.CatalogObject, 0x4000_0000) => 4,
-        (ThumbnailIndexKind.CatalogObject, 0x4200_0000) => 8,
-        (ThumbnailIndexKind.CasPart, 0x1111_1111) => 1,
-        (ThumbnailIndexKind.Household, 0x0000_0002) => 8,
-        (ThumbnailIndexKind.PeltPreset, 0x1111_1112) => 2,
+        (ThumbnailIndexType.CatalogObject, 0x0000_0000) => 0,
+        (ThumbnailIndexType.CatalogObject, 0x0400_0000) => 1,   // ModelIndex 1
+        (ThumbnailIndexType.CatalogObject, 0x0800_0000) => 1,   // ModelIndex 2
+        (ThumbnailIndexType.CatalogObject, 0x0C00_0000) => 1,   // ModelIndex 3
+        (ThumbnailIndexType.CatalogObject, 0x1000_0000) => 1,   // ModelIndex 4
+        (ThumbnailIndexType.CatalogObject, 0x1400_0000) => 1,   // ModelIndex 5
+        (ThumbnailIndexType.CatalogObject, 0x1800_0000) => 1,   // ModelIndex 6
+        (ThumbnailIndexType.CatalogObject, 0x0200_0000) => 4,   // probably MaterialState (not in the export)
+        (ThumbnailIndexType.CatalogObject, 0x4000_0000) => 4,   // GeoState
+        (ThumbnailIndexType.CatalogObject, 0x4200_0000) => 8,   // GeoState, then the 0x02000000 field
+        (ThumbnailIndexType.SimCasPart, ThumbnailIndexRecord.CasPartThumbnailSerializationId) => 1,   // Gender
+        (ThumbnailIndexType.Kind9, 0x0000_0002) => 8,
+        (ThumbnailIndexType.Kind39, 0x1111_1112) => 2,
         _ => null,
     };
 
     /// <summary>
-    /// True for the kinds whose <c>hasParams</c> byte is 1 in game data but which have no parameter mask and no
-    /// parameter bytes.
+    /// True for the record types whose <c>isPresent</c> byte is 1 in game data but which have no parameter header and
+    /// no parameter bytes.
     /// </summary>
-    public static bool HasNoParameterBlock(ThumbnailIndexKind kind) =>
-        kind is ThumbnailIndexKind.HouseholdDescription or ThumbnailIndexKind.Kind31
-            or ThumbnailIndexKind.LotDescription or ThumbnailIndexKind.Kind37;
+    public static bool HasNoParameterBlock(ThumbnailIndexType type) =>
+        type is ThumbnailIndexType.LotPreview or ThumbnailIndexType.WorldmapLot
+            or ThumbnailIndexType.Kind36 or ThumbnailIndexType.Kind37;
 
     /// <inheritdoc/>
     protected override void Parse(ReadOnlySpan<byte> data)
@@ -126,40 +135,40 @@ public sealed class ThumbnailIndexResource : TypedResource
             int start = pos;
             Need(raw, pos, 25, i);
             var span = raw.AsSpan(pos);
-            uint kindValue = BinaryPrimitives.ReadUInt32LittleEndian(span);
-            var kind = (ThumbnailIndexKind)kindValue;
-            if (!Enum.IsDefined(kind))
-                throw new ResourceFormatException($"{Name}: record {i} at offset {start} has unknown kind {kindValue}");
-            uint size = BinaryPrimitives.ReadUInt32LittleEndian(span[4..]);
-            uint extra = BinaryPrimitives.ReadUInt32LittleEndian(span[8..]);
-            ulong instance = BinaryPrimitives.ReadUInt64LittleEndian(span[12..]);
-            uint variant = BinaryPrimitives.ReadUInt32LittleEndian(span[20..]);
-            byte hasParams = span[24];
-            if (hasParams > 1)
+            uint typeValue = BinaryPrimitives.ReadUInt32LittleEndian(span);
+            var type = (ThumbnailIndexType)typeValue;
+            if (!Enum.IsDefined(type))
+                throw new ResourceFormatException($"{Name}: record {i} at offset {start} has unknown type {typeValue}");
+            var size = (ThumbnailIndexSize)BinaryPrimitives.ReadUInt32LittleEndian(span[4..]);
+            uint versionType = BinaryPrimitives.ReadUInt32LittleEndian(span[8..]);
+            ulong resourceId = BinaryPrimitives.ReadUInt64LittleEndian(span[12..]);
+            uint index = BinaryPrimitives.ReadUInt32LittleEndian(span[20..]);
+            byte isPresent = span[24];
+            if (isPresent > 1)
                 throw new ResourceFormatException(
-                    $"{Name}: record {i} at offset {start} has parameter flag {hasParams} (only 0 and 1 are known)");
+                    $"{Name}: record {i} at offset {start} has IsPresent byte {isPresent} (only 0 and 1 are known)");
             pos += 25;
 
-            uint? mask = null;
+            uint? header = null;
             ReadOnlyMemory<byte> parameters = ReadOnlyMemory<byte>.Empty;
-            if (hasParams == 1 && !HasNoParameterBlock(kind))
+            if (isPresent == 1 && !HasNoParameterBlock(type))
             {
                 Need(raw, pos, 4, i);
                 uint m = BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(pos));
                 pos += 4;
-                int length = ParameterLength(kind, m)
+                int length = ParameterLength(type, m)
                     ?? throw new ResourceFormatException(
-                        $"{Name}: record {i} at offset {start} has kind {kind} with parameter mask 0x{m:X8}, which is not " +
+                        $"{Name}: record {i} at offset {start} has type {type} with parameter header 0x{m:X8}, which is not " +
                         "in game data, so its parameter length is unknown");
                 Need(raw, pos, length, i);
-                mask = m;
+                header = m;
                 parameters = raw.AsMemory(pos, length);
                 pos += length;
             }
 
             Need(raw, pos, 17, i);
             span = raw.AsSpan(pos);
-            var thumbnailKey = new ResourceKey(
+            var key = new ResourceKey(
                 BinaryPrimitives.ReadUInt32LittleEndian(span),
                 BinaryPrimitives.ReadUInt32LittleEndian(span[4..]),
                 BinaryPrimitives.ReadUInt64LittleEndian(span[8..]));
@@ -168,8 +177,8 @@ public sealed class ThumbnailIndexResource : TypedResource
                     $"{Name}: record {i} at offset {start} ends with byte {span[16]} where 0 is expected");
             pos += 17;
 
-            records[i] = new ThumbnailIndexRecord(start, kind, size, extra, instance, variant, hasParams == 1, mask,
-                parameters, thumbnailKey);
+            records[i] = new ThumbnailIndexRecord(start, type, size, versionType, resourceId, index, isPresent == 1, header,
+                parameters, key);
         }
 
         if (pos != raw.Length)
