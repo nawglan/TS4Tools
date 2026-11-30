@@ -35,7 +35,7 @@ original (*stable* = of those, how many re-parse to identical output); *fail* = 
 - `mods:mod-5 (15 MB)`
 - `mods:mod-6 (14 MB)`
 
-Resources without a registered wrapper (not checked): 4853.
+Resources without a registered wrapper (not checked): 377.
 
 ## Results per type
 
@@ -48,8 +48,10 @@ Resources without a registered wrapper (not checked): 4853.
 | `0x0166038C` | NameMap | Data | 2 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x01661233` | Rcol | Rcol | 5 | 7023 | 7023 | 0 | 0 | 0 | 310 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x01942E2C` | LotDescription | Animation/Misc | 6 | 93 | 93 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x01A527DB` | SoundHeader | Animation/Misc | 5 | 4469 | 4469 | 0 | 0 | 0 | 4401 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x01D0E75D` | Rcol | Rcol | 3 | 7141 | 7141 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x01D10F34` | Rcol | Rcol | 5 | 13833 | 13833 | 0 | 0 | 0 | 142 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x01EEF63A` | SoundStream | Animation/Misc | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x02019972` | Rcol | Rcol | 2 | 42 | 42 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x025ED6F4` | SimOutfit | CAS | 6 | 1182 | 1182 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x02D5DF13` | Text | Data | 8 | 1004 | 1004 | 0 | 0 | 0 | 44 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -148,6 +150,7 @@ Resources without a registered wrapper (not checked): 4853.
 | `0xB61DE6B4` | Text | Data | 1 | 60 | 60 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB6C8B6A0` | Image | Image | 2 | 10 | 10 | 0 | 0 | 0 | 9 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB734E44F` | Rcol | Rcol | 1 | 14 | 14 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xB93A9915` | ThumbnailIndex | Animation/Misc | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xBA7B60B8` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xBA856C78` | Rle | Image | 4 | 127 | 127 | 0 | 0 | 0 | 6 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xBC4A5044` | ClipHeader | Animation/Misc | 10 | 35461 | 35461 | 0 | 0 | 0 | 588 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -156,6 +159,7 @@ Resources without a registered wrapper (not checked): 4853.
 | `0xC0DB5AE7` | ObjectDefinition | Catalog | 8 | 18671 | 18671 | 0 | 0 | 0 | 86 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xC202C770` | Text | Data | 3 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xC5F6763E` | SimModifier | Animation/Misc | 2 | 286 | 286 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xC71CA490` | TexturePreviewTable | Animation/Misc | 4 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xCB5FDDC7` | Text | Data | 1 | 77 | 77 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xD3044521` | Rcol | Rcol | 8 | 1231 | 1231 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xD382BF57` | Rcol | Rcol | 6 | 4083 | 4083 | 0 | 0 | 0 | 83 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -169,6 +173,7 @@ Resources without a registered wrapper (not checked): 4853.
 | `0xE6BBD7DE` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xE7ADA79D` | Cftr | Catalog | 1 | 22 | 22 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xE882D22F` | Text | Data | 1 | 733 | 733 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xEA5118B0` | EffectsLibrary | Animation/Misc | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xEAA32ADD` | CasPreset | Animation/Misc | 4 | 2231 | 2231 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xEBCBB16C` | Ctpt | Catalog | 3 | 43 | 43 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xEC3DA10E` | Text | Data | 1 | 11 | 11 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -195,7 +200,7 @@ wrapper cites the legacy code in each check):
 
 ## Totals
 
-- Types checked: 138
-- Resources sampled: 217893
+- Types checked: 143
+- Resources sampled: 222369
 - Refused (unsupported newer versions): 24
 - Failures: 0
