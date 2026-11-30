@@ -65,6 +65,41 @@ ported and modified, of s4pi's RLEResource.cs, which carries this notice:
     distribution.
 
 ===============================================================================
+Visual effect (Swarm) field names
+===============================================================================
+
+The Swarm visual effect wrappers in src/TS4Tools.Wrappers/EffectResource/ were
+written from a survey of the game files. No code was copied. The order and
+names of the container, the visual effect and its blocks, and some particle
+fields follow Gibbed.Sims4 (https://github.com/gibbed/Gibbed.Sims4,
+Gibbed.Sims4.SwarmFormats), which carries this notice:
+
+    Copyright (c) 2014 Rick (rick 'at' gibbed 'dot' us)
+
+    This software is provided 'as-is', without any express or implied
+    warranty. In no event will the authors be held liable for any damages
+    arising from the use of this software.
+
+    Permission is granted to anyone to use this software for any purpose,
+    including commercial applications, and to alter it and redistribute it
+    freely, subject to the following restrictions:
+
+    1. The origin of this software must not be misrepresented; you must not
+    claim that you wrote the original software. If you use this software
+    in a product, an acknowledgment in the product documentation would be
+    appreciated but is not required.
+
+    2. Altered source versions must be plainly marked as such, and must not be
+    misrepresented as being the original software.
+
+    3. This notice may not be removed or altered from any source
+    distribution.
+
+Most component field names follow the Sims 3 s3pi EffectResource wrapper
+(s3pi-wrappers by ChaosMageX, https://github.com/ChaosMageX/s3pi-wrappers).
+Only names were taken from it, not code.
+
+===============================================================================
 DDS image code
 ===============================================================================
 

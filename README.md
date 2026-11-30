@@ -31,7 +31,7 @@ The original s4pe (Sims 4 Package Editor), based on the s4pi (Sims 4 Package Int
 - 80+ resource wrappers (CAS, Catalog, RCOL/Mesh, Jazz, Image/DDS/DST/RLE/Thumbnail, SimData, STBL, NameMap, Text, …), including
   types legacy s4pi never handled (LRLE images, world data, further catalog types, tray items, households, lot blueprints,
   combined tuning, pickled Python data, lot, world, region and household descriptions, CAS presets, pelt presets, color
-  timeline data, audio configurations, magalogs)
+  timeline data, audio configurations, magalogs, visual effects)
 - Validated against a real game install and mod packages: every wrapped resource must parse and re-serialise byte-identically.
   In the latest scan 145 of the 156 resource types found in the game are wrapped, with no parse errors or round-trip
   mismatches; the other 11 types are handled as raw bytes (`docs/real-data-validation.md`, `docs/unsupported-resources.md`)
@@ -113,6 +113,10 @@ This project builds upon the foundation laid by the original s4pe/s4pi contribut
 Without Peter Jones' work on s3pe/s3pi, this project would not exist. His philosophy to share and distribute this as an open source project will be carried on.
 
 [Sims4Studio](https://sims4studio.com) names the resource types and fields that legacy s4pi never handled. The wrappers for those types take their type and field names from what Sims4Studio shows.
+
+The visual effect (Swarm) wrappers take their field names from [Gibbed.Sims4](https://github.com/gibbed/Gibbed.Sims4)
+by Rick Gibbed and from the Sims 3 s3pi EffectResource wrapper ([s3pi-wrappers](https://github.com/ChaosMageX/s3pi-wrappers)
+by ChaosMageX). See `NOTICE`.
 
 ## Related Projects
 
