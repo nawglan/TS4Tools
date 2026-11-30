@@ -1,7 +1,8 @@
 // Source: legacy s4pi has no wrapper for the Swarm visual effect types; legacy_references/Sims4Tools/s4pi Extras/
 // Extensions/Extensions.txt line 256 names only 0xEA5118B0 ("_SWB"). The version 27 particle layout comes from a survey
 // of every particle of the game install (36,901 in the merged library, 34,899 in the split files), all parsed
-// byte-exactly. The named fields follow the Sims 3 s3pi EffectResource ParticleEffect; the TS4-only fields are
+// byte-exactly. Version 7 comes from a survey of the 4,696 particles of the older library in ClientFullBuild0.package;
+// its field order follows Gibbed.Sims4's particle reader (versions 1 to 7, zlib licence, see NOTICE). The named fields follow the Sims 3 s3pi EffectResource ParticleEffect; the TS4-only fields are
 // UnknownN, numbered in file order. No code was copied from another project.
 
 namespace TS4Tools.Wrappers;
@@ -28,12 +29,13 @@ public readonly record struct SwarmParticleUnknownBlock(
 public readonly record struct SwarmParticleUnknownTail(uint Unknown1, byte Unknown2, byte Unknown3, byte Unknown4);
 
 /// <summary>
-/// A particle emitter (section 1, version 27). Fields are in file order. Lists of floats are curves (big-endian
-/// floats); colours, vectors and bounding boxes are little-endian.
+/// A particle emitter (section 1, version 27, or version 7 in the older library). Fields are in file order. Lists of
+/// floats are curves (big-endian floats); colours, vectors and bounding boxes are little-endian. Version 7 lacks the
+/// fields that TS4 added (they are null there) and stores <see cref="Flags"/> in 32 bits.
 /// </summary>
 public sealed class SwarmParticleEffect
 {
-    /// <summary>Flags (64-bit in TS4; 32-bit in Sims 3).</summary>
+    /// <summary>Flags (64-bit in version 27; 32-bit in version 7 and in Sims 3).</summary>
     public ulong Flags { get; private set; }
 
     /// <summary>Particle lifetime range.</summary>
@@ -54,11 +56,11 @@ public sealed class SwarmParticleEffect
     /// <summary>Emit speed range.</summary>
     public SwarmVector2 EmitSpeed { get; private set; }
 
-    /// <summary>A big-endian float (TS4 only; 0 by default).</summary>
-    public float Unknown1 { get; private set; }
+    /// <summary>A big-endian float (TS4 only; 0 by default). Version 27 only; null in version 7.</summary>
+    public float? Unknown1 { get; private set; }
 
-    /// <summary>A big-endian float (TS4 only; 1 by default).</summary>
-    public float Unknown2 { get; private set; }
+    /// <summary>A big-endian float (TS4 only; 1 by default). Version 27 only; null in version 7.</summary>
+    public float? Unknown2 { get; private set; }
 
     /// <summary>Emit volume box.</summary>
     public SwarmBoundingBox EmitVolume { get; private set; }
@@ -78,35 +80,35 @@ public sealed class SwarmParticleEffect
     /// <summary>Rate speed scale.</summary>
     public float RateSpeedScale { get; private set; }
 
-    /// <summary>A big-endian float (1 or 0 in game data).</summary>
-    public float Unknown3 { get; private set; }
+    /// <summary>A big-endian float (1 or 0 in game data). Version 27 only; null in version 7.</summary>
+    public float? Unknown3 { get; private set; }
 
-    /// <summary>A curve.</summary>
-    public IReadOnlyList<float> Unknown4 { get; private set; } = [];
+    /// <summary>A curve. Version 27 only; null in version 7.</summary>
+    public IReadOnlyList<float>? Unknown4 { get; private set; }
 
-    /// <summary>A curve.</summary>
-    public IReadOnlyList<float> Unknown5 { get; private set; } = [];
+    /// <summary>A curve. Version 27 only; null in version 7.</summary>
+    public IReadOnlyList<float>? Unknown5 { get; private set; }
 
-    /// <summary>12 bytes, always 0 in game data (type not provable).</summary>
-    public IReadOnlyList<byte> Unknown6 { get; private set; } = [];
+    /// <summary>12 bytes, always 0 in game data (type not provable). Version 27 only; null in version 7.</summary>
+    public IReadOnlyList<byte>? Unknown6 { get; private set; }
 
-    /// <summary>A list, always empty in game data (read as big-endian floats).</summary>
-    public IReadOnlyList<float> Unknown7 { get; private set; } = [];
+    /// <summary>A list, always empty in game data (read as big-endian floats). Version 27 only; null in version 7.</summary>
+    public IReadOnlyList<float>? Unknown7 { get; private set; }
 
-    /// <summary>A curve.</summary>
-    public IReadOnlyList<float> Unknown8 { get; private set; } = [];
+    /// <summary>A curve. Version 27 only; null in version 7.</summary>
+    public IReadOnlyList<float>? Unknown8 { get; private set; }
 
-    /// <summary>Four bytes read as a big-endian uint32 (always 0 in game data).</summary>
-    public uint Unknown9 { get; private set; }
+    /// <summary>Four bytes read as a big-endian uint32 (always 0 in game data). Version 27 only; null in version 7.</summary>
+    public uint? Unknown9 { get; private set; }
 
-    /// <summary>A list, always empty in game data (read as big-endian floats).</summary>
-    public IReadOnlyList<float> Unknown10 { get; private set; } = [];
+    /// <summary>A list, always empty in game data (read as big-endian floats). Version 27 only; null in version 7.</summary>
+    public IReadOnlyList<float>? Unknown10 { get; private set; }
 
-    /// <summary>A curve.</summary>
-    public IReadOnlyList<float> Unknown11 { get; private set; } = [];
+    /// <summary>A curve. Version 27 only; null in version 7.</summary>
+    public IReadOnlyList<float>? Unknown11 { get; private set; }
 
-    /// <summary>A list, always empty in game data (read as big-endian floats).</summary>
-    public IReadOnlyList<float> Unknown12 { get; private set; } = [];
+    /// <summary>A list, always empty in game data (read as big-endian floats). Version 27 only; null in version 7.</summary>
+    public IReadOnlyList<float>? Unknown12 { get; private set; }
 
     /// <summary>Size curve.</summary>
     public IReadOnlyList<float> SizeCurve { get; private set; } = [];
@@ -195,17 +197,17 @@ public sealed class SwarmParticleEffect
     /// <summary>Screw rate.</summary>
     public float ScrewRate { get; private set; }
 
-    /// <summary>A curve (TS4 only).</summary>
-    public IReadOnlyList<float> Unknown13 { get; private set; } = [];
+    /// <summary>A curve (TS4 only). Version 27 only; null in version 7.</summary>
+    public IReadOnlyList<float>? Unknown13 { get; private set; }
 
-    /// <summary>A big-endian float (TS4 only).</summary>
-    public float Unknown14 { get; private set; }
+    /// <summary>A big-endian float (TS4 only). Version 27 only; null in version 7.</summary>
+    public float? Unknown14 { get; private set; }
 
-    /// <summary>A curve (TS4 only).</summary>
-    public IReadOnlyList<float> Unknown15 { get; private set; } = [];
+    /// <summary>A curve (TS4 only). Version 27 only; null in version 7.</summary>
+    public IReadOnlyList<float>? Unknown15 { get; private set; }
 
-    /// <summary>A big-endian float (TS4 only).</summary>
-    public float Unknown16 { get; private set; }
+    /// <summary>A big-endian float (TS4 only). Version 27 only; null in version 7.</summary>
+    public float? Unknown16 { get; private set; }
 
     /// <summary>Wiggles.</summary>
     public IReadOnlyList<SwarmWiggle> Wiggles { get; private set; } = [];
@@ -270,8 +272,8 @@ public sealed class SwarmParticleEffect
     /// <summary>Attractor origin.</summary>
     public SwarmVector3 AttractorOrigin { get; private set; }
 
-    /// <summary>A vector (TS4 only).</summary>
-    public SwarmVector3 Unknown17 { get; private set; }
+    /// <summary>A vector (TS4 only). Version 27 only; null in version 7.</summary>
+    public SwarmVector3? Unknown17 { get; private set; }
 
     /// <summary>Attractor strength curve.</summary>
     public IReadOnlyList<float> AttractorStrengthCurve { get; private set; } = [];
@@ -282,8 +284,8 @@ public sealed class SwarmParticleEffect
     /// <summary>Attractor kill range.</summary>
     public float AttractorKillRange { get; private set; }
 
-    /// <summary>A byte (TS4 only; 0, 1 or 2 in game data).</summary>
-    public byte Unknown18 { get; private set; }
+    /// <summary>A byte (TS4 only; 0, 1 or 2 in game data). Version 27 only; null in version 7.</summary>
+    public byte? Unknown18 { get; private set; }
 
     /// <summary>Path points.</summary>
     public IReadOnlyList<SwarmPathPoint> PathPoints { get; private set; } = [];
@@ -327,61 +329,70 @@ public sealed class SwarmParticleEffect
     /// <summary>The 7 bytes that follow a non-zero <see cref="Unknown30"/>; null otherwise.</summary>
     public SwarmParticleUnknownTail? Unknown31 { get; private set; }
 
-    /// <summary>A curve.</summary>
-    public IReadOnlyList<float> Unknown32 { get; private set; } = [];
+    /// <summary>A curve. Version 27 only; null in version 7.</summary>
+    public IReadOnlyList<float>? Unknown32 { get; private set; }
 
-    /// <summary>A big-endian float.</summary>
-    public float Unknown33 { get; private set; }
+    /// <summary>A big-endian float. Version 27 only; null in version 7.</summary>
+    public float? Unknown33 { get; private set; }
 
-    /// <summary>A byte (0 or 1 in game data).</summary>
-    public byte Unknown34 { get; private set; }
+    /// <summary>A byte (0 or 1 in game data). Version 27 only; null in version 7.</summary>
+    public byte? Unknown34 { get; private set; }
 
-    /// <summary>A list of bytes.</summary>
-    public IReadOnlyList<byte> Unknown35 { get; private set; } = [];
+    /// <summary>A list of bytes. Version 27 only; null in version 7.</summary>
+    public IReadOnlyList<byte>? Unknown35 { get; private set; }
 
-    /// <summary>A list of vectors ((1, 1, 1) by default).</summary>
-    public IReadOnlyList<SwarmVector3> Unknown36 { get; private set; } = [];
+    /// <summary>A list of vectors ((1, 1, 1) by default). Version 27 only; null in version 7.</summary>
+    public IReadOnlyList<SwarmVector3>? Unknown36 { get; private set; }
 
-    /// <summary>A vector.</summary>
-    public SwarmVector3 Unknown37 { get; private set; }
+    /// <summary>A vector. Version 27 only; null in version 7.</summary>
+    public SwarmVector3? Unknown37 { get; private set; }
 
-    /// <summary>A big-endian float (0.65 in game data).</summary>
-    public float Unknown38 { get; private set; }
+    /// <summary>A big-endian float (0.65 in game data). Version 27 only; null in version 7.</summary>
+    public float? Unknown38 { get; private set; }
 
-    /// <summary>A byte (0 or 1 in game data).</summary>
-    public byte Unknown39 { get; private set; }
+    /// <summary>A byte (0 or 1 in game data). Version 27 only; null in version 7.</summary>
+    public byte? Unknown39 { get; private set; }
 
-    /// <summary>A byte (0 or 1 in game data).</summary>
-    public byte Unknown40 { get; private set; }
+    /// <summary>A byte (0 or 1 in game data). Version 27 only; null in version 7.</summary>
+    public byte? Unknown40 { get; private set; }
 
-    internal static SwarmParticleEffect Read(ref SwarmReader r)
+    internal static SwarmParticleEffect Read(ref SwarmReader r, ushort version)
     {
+        bool current = version >= 27;
         var p = new SwarmParticleEffect();
-        p.Flags = r.U64();
+        p.Flags = current ? r.U64() : r.U32();
         p.ParticleLifetime = r.Vector2();
         p.PrerollTime = r.FloatBE();
         p.EmitDelay = r.Vector2();
         p.EmitRetrigger = r.Vector2();
         p.EmitDirection = r.BoundingBox();
         p.EmitSpeed = r.Vector2();
-        p.Unknown1 = r.FloatBE();
-        p.Unknown2 = r.FloatBE();
+        if (current)
+        {
+            p.Unknown1 = r.FloatBE();
+            p.Unknown2 = r.FloatBE();
+        }
+
         p.EmitVolume = r.BoundingBox();
         p.EmitTorusWidth = r.FloatBE();
         p.RateCurve = r.FloatList("particle rate curve");
         p.RateCurveTime = r.FloatBE();
         p.RateCurveCycles = r.U16();
         p.RateSpeedScale = r.FloatBE();
-        p.Unknown3 = r.FloatBE();
-        p.Unknown4 = r.FloatList("particle Unknown4");
-        p.Unknown5 = r.FloatList("particle Unknown5");
-        p.Unknown6 = r.Bytes(12);
-        p.Unknown7 = r.FloatList("particle Unknown7");
-        p.Unknown8 = r.FloatList("particle Unknown8");
-        p.Unknown9 = r.U32();
-        p.Unknown10 = r.FloatList("particle Unknown10");
-        p.Unknown11 = r.FloatList("particle Unknown11");
-        p.Unknown12 = r.FloatList("particle Unknown12");
+        if (current)
+        {
+            p.Unknown3 = r.FloatBE();
+            p.Unknown4 = r.FloatList("particle Unknown4");
+            p.Unknown5 = r.FloatList("particle Unknown5");
+            p.Unknown6 = r.Bytes(12);
+            p.Unknown7 = r.FloatList("particle Unknown7");
+            p.Unknown8 = r.FloatList("particle Unknown8");
+            p.Unknown9 = r.U32();
+            p.Unknown10 = r.FloatList("particle Unknown10");
+            p.Unknown11 = r.FloatList("particle Unknown11");
+            p.Unknown12 = r.FloatList("particle Unknown12");
+        }
+
         p.SizeCurve = r.FloatList("particle size curve");
         p.SizeVary = r.FloatBE();
         p.AspectCurve = r.FloatList("particle aspect curve");
@@ -411,10 +422,14 @@ public sealed class SwarmParticleEffect
         p.Drag = r.FloatBE();
         p.VelocityStretch = r.FloatBE();
         p.ScrewRate = r.FloatBE();
-        p.Unknown13 = r.FloatList("particle Unknown13");
-        p.Unknown14 = r.FloatBE();
-        p.Unknown15 = r.FloatList("particle Unknown15");
-        p.Unknown16 = r.FloatBE();
+        if (current)
+        {
+            p.Unknown13 = r.FloatList("particle Unknown13");
+            p.Unknown14 = r.FloatBE();
+            p.Unknown15 = r.FloatList("particle Unknown15");
+            p.Unknown16 = r.FloatBE();
+        }
+
         p.Wiggles = SwarmWiggle.ReadList(ref r);
         p.ScreenBloomAlphaRate = r.U8();
         p.ScreenBloomAlphaBase = r.U8();
@@ -436,11 +451,19 @@ public sealed class SwarmParticleEffect
         p.EmitColorMapId = r.U64();
         p.RandomWalk = SwarmRandomWalk.Read(ref r);
         p.AttractorOrigin = r.Vector3();
-        p.Unknown17 = r.Vector3();
+        if (current)
+        {
+            p.Unknown17 = r.Vector3();
+        }
+
         p.AttractorStrengthCurve = r.FloatList("particle attractor strength curve");
         p.AttractorRange = r.FloatBE();
         p.AttractorKillRange = r.FloatBE();
-        p.Unknown18 = r.U8();
+        if (current)
+        {
+            p.Unknown18 = r.U8();
+        }
+
         p.PathPoints = SwarmPathPoint.ReadList(ref r);
         p.Unknown19 = r.Vector3();
         p.Unknown20 = r.Vector3List("particle Unknown20");
@@ -456,15 +479,19 @@ public sealed class SwarmParticleEffect
         p.Unknown30 = r.U8();
         if (p.Unknown30 != 0)
             p.Unknown31 = new SwarmParticleUnknownTail(r.U32(), r.U8(), r.U8(), r.U8());
-        p.Unknown32 = r.FloatList("particle Unknown32");
-        p.Unknown33 = r.FloatBE();
-        p.Unknown34 = r.U8();
-        p.Unknown35 = r.ByteList("particle Unknown35");
-        p.Unknown36 = r.Vector3List("particle Unknown36");
-        p.Unknown37 = r.Vector3();
-        p.Unknown38 = r.FloatBE();
-        p.Unknown39 = r.U8();
-        p.Unknown40 = r.U8();
+        if (current)
+        {
+            p.Unknown32 = r.FloatList("particle Unknown32");
+            p.Unknown33 = r.FloatBE();
+            p.Unknown34 = r.U8();
+            p.Unknown35 = r.ByteList("particle Unknown35");
+            p.Unknown36 = r.Vector3List("particle Unknown36");
+            p.Unknown37 = r.Vector3();
+            p.Unknown38 = r.FloatBE();
+            p.Unknown39 = r.U8();
+            p.Unknown40 = r.U8();
+        }
+
         return p;
     }
 

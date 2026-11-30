@@ -1,14 +1,18 @@
 // Source: legacy s4pi has no wrapper for the Swarm visual effect types; legacy_references/Sims4Tools/s4pi Extras/
 // Extensions/Extensions.txt line 256 names only 0xEA5118B0 ("_SWB"). The layouts of the component families below come
 // from a survey of every item of every resource of types 0x1B192049 and 0xEA5118B0 in the game install, all parsed
-// byte-exactly. The field names follow the Sims 3 s3pi EffectResource wrapper (MetaparticleEffect, DecalEffect,
+// byte-exactly; the older versions (metaparticle 1, sound 2, ribbon 2) come from a survey of the older library in
+// ClientFullBuild0.package and follow the version branches of Gibbed.Sims4's Swarm reader. The field names follow the Sims 3 s3pi EffectResource wrapper (MetaparticleEffect, DecalEffect,
 // SequenceEffect, SoundEffect, ShakeEffect, GameEffect, DistributeEffect, RibbonEffect, SpriteEffect); fields that
 // the TS4 layout added, or whose meaning is not known, are UnknownN in file order. No code was copied from another
 // project.
 
 namespace TS4Tools.Wrappers;
 
-/// <summary>An emitter of child effects (section 2, version 4). Fields are in file order.</summary>
+/// <summary>
+/// An emitter of child effects (section 2, version 4, or version 1 in the older library). Fields are in file order;
+/// a field that a version does not have is null.
+/// </summary>
 public sealed class SwarmMetaparticleEffect
 {
     /// <summary>Flags.</summary>
@@ -203,8 +207,8 @@ public sealed class SwarmMetaparticleEffect
     /// <summary>Attractor origin.</summary>
     public SwarmVector3 AttractorOrigin { get; init; }
 
-    /// <summary>A vector (TS4 only; the same slot as <see cref="SwarmParticleEffect.Unknown17"/>).</summary>
-    public SwarmVector3 Unknown1 { get; init; }
+    /// <summary>A vector (version 4; the same slot as <see cref="SwarmParticleEffect.Unknown17"/>); null in version 1.</summary>
+    public SwarmVector3? Unknown1 { get; init; }
 
     /// <summary>Attractor strength curve.</summary>
     public IReadOnlyList<float> AttractorStrengthCurve { get; init; } = [];
@@ -215,8 +219,8 @@ public sealed class SwarmMetaparticleEffect
     /// <summary>Attractor kill range.</summary>
     public float AttractorKillRange { get; init; }
 
-    /// <summary>A byte (TS4 only; 0 to 3 in game data).</summary>
-    public byte Unknown2 { get; init; }
+    /// <summary>A byte (version 4; 0 to 3 in game data); null in version 1.</summary>
+    public byte? Unknown2 { get; init; }
 
     /// <summary>Path points.</summary>
     public IReadOnlyList<SwarmPathPoint> PathPoints { get; init; } = [];
@@ -224,10 +228,10 @@ public sealed class SwarmMetaparticleEffect
     /// <summary>Tractor reset speed.</summary>
     public float TractorResetSpeed { get; init; }
 
-    /// <summary>A byte (TS4 only; 0 or 1 in game data).</summary>
-    public byte Unknown3 { get; init; }
+    /// <summary>A byte (version 4; 0 or 1 in game data); null in version 1.</summary>
+    public byte? Unknown3 { get; init; }
 
-    internal static SwarmMetaparticleEffect Read(ref SwarmReader r) => new()
+    internal static SwarmMetaparticleEffect Read(ref SwarmReader r, ushort version) => new()
     {
         Flags = r.U64(),
         ParticleLifetime = r.Vector2(),
@@ -293,14 +297,14 @@ public sealed class SwarmMetaparticleEffect
         BankAmount = r.FloatBE(),
         BankRestore = r.FloatBE(),
         AttractorOrigin = r.Vector3(),
-        Unknown1 = r.Vector3(),
+        Unknown1 = version >= 4 ? r.Vector3() : null,
         AttractorStrengthCurve = r.FloatList("metaparticle attractor strength curve"),
         AttractorRange = r.FloatBE(),
         AttractorKillRange = r.FloatBE(),
-        Unknown2 = r.U8(),
+        Unknown2 = version >= 4 ? r.U8() : null,
         PathPoints = SwarmPathPoint.ReadList(ref r),
         TractorResetSpeed = r.FloatBE(),
-        Unknown3 = r.U8(),
+        Unknown3 = version >= 4 ? r.U8() : null,
     };
 }
 
@@ -361,7 +365,7 @@ public sealed class SwarmDecalEffect
     /// <summary>A byte (version 2).</summary>
     public byte Unknown4 { get; init; }
 
-    internal static SwarmDecalEffect Read(ref SwarmReader r) => new()
+    internal static SwarmDecalEffect Read(ref SwarmReader r, ushort version) => new()
     {
         Flags = r.U32(),
         TextureId = r.U64(),
@@ -402,7 +406,7 @@ public sealed class SwarmSequenceEffect
     /// <summary>Flags.</summary>
     public uint Flags { get; init; }
 
-    internal static SwarmSequenceEffect Read(ref SwarmReader r)
+    internal static SwarmSequenceEffect Read(ref SwarmReader r, ushort version)
     {
         int n = r.Count(SwarmSequenceElement.MinSize, "sequence elements");
         var elements = n == 0 ? [] : new SwarmSequenceElement[n];
@@ -411,7 +415,10 @@ public sealed class SwarmSequenceEffect
     }
 }
 
-/// <summary>A sound (section 5, version 10). Fields are in file order.</summary>
+/// <summary>
+/// A sound (section 5, version 10, or version 2 in the older library). Fields are in file order. Version 2 ends after
+/// <see cref="Unknown1"/>, so the later fields are null there.
+/// </summary>
 public sealed class SwarmSoundEffect
 {
     /// <summary>Flags.</summary>
@@ -432,46 +439,52 @@ public sealed class SwarmSoundEffect
     /// <summary>A byte (0 or 2 in game data).</summary>
     public byte Unknown1 { get; init; }
 
-    /// <summary>A list of 64-bit values, perhaps more sound ids (non-empty in one item of the game).</summary>
-    public IReadOnlyList<ulong> Unknown2 { get; init; } = [];
+    /// <summary>A list of 64-bit values, perhaps more sound ids (non-empty in one item of the game); null in version 2.</summary>
+    public IReadOnlyList<ulong>? Unknown2 { get; init; }
 
     /// <summary>A list of bytes (non-empty in the same item as <see cref="Unknown2"/>).</summary>
-    public IReadOnlyList<byte> Unknown3 { get; init; } = [];
+    public IReadOnlyList<byte>? Unknown3 { get; init; }
 
     /// <summary>A name (empty in all but two items of the game).</summary>
-    public string Unknown4 { get; init; } = string.Empty;
+    public string? Unknown4 { get; init; }
 
     /// <summary>A 64-bit value, perhaps a hash.</summary>
-    public ulong Unknown5 { get; init; }
+    public ulong? Unknown5 { get; init; }
 
     /// <summary>A byte (0 in game data).</summary>
-    public byte Unknown6 { get; init; }
+    public byte? Unknown6 { get; init; }
 
     /// <summary>A big-endian float.</summary>
-    public float Unknown7 { get; init; }
+    public float? Unknown7 { get; init; }
 
     /// <summary>A big-endian float.</summary>
-    public float Unknown8 { get; init; }
+    public float? Unknown8 { get; init; }
 
-    internal static SwarmSoundEffect Read(ref SwarmReader r)
+    internal static SwarmSoundEffect Read(ref SwarmReader r, ushort version)
     {
-        uint flags = r.U32();
-        ulong soundId = r.U64();
-        float delta = r.FloatBE();
-        float playTime = r.FloatBE();
-        float volume = r.FloatBE();
-        byte unknown1 = r.U8();
+        var sound = new SwarmSoundEffect
+        {
+            Flags = r.U32(),
+            SoundId = r.U64(),
+            LocationUpdateDelta = r.FloatBE(),
+            PlayTime = r.FloatBE(),
+            Volume = r.FloatBE(),
+            Unknown1 = r.U8(),
+        };
+        if (version < 10)
+            return sound;
+
         int n = r.Count(8, "sound Unknown2");
         var ids = n == 0 ? [] : new ulong[n];
         for (int i = 0; i < n; i++) ids[i] = r.U64();
         return new SwarmSoundEffect
         {
-            Flags = flags,
-            SoundId = soundId,
-            LocationUpdateDelta = delta,
-            PlayTime = playTime,
-            Volume = volume,
-            Unknown1 = unknown1,
+            Flags = sound.Flags,
+            SoundId = sound.SoundId,
+            LocationUpdateDelta = sound.LocationUpdateDelta,
+            PlayTime = sound.PlayTime,
+            Volume = sound.Volume,
+            Unknown1 = sound.Unknown1,
             Unknown2 = ids,
             Unknown3 = r.ByteList("sound Unknown3"),
             Unknown4 = r.String(),
@@ -507,7 +520,7 @@ public sealed class SwarmShakeEffect
     /// <summary>Falloff.</summary>
     public float Falloff { get; init; }
 
-    internal static SwarmShakeEffect Read(ref SwarmReader r) => new()
+    internal static SwarmShakeEffect Read(ref SwarmReader r, ushort version) => new()
     {
         Lifetime = r.FloatBE(),
         FadeTime = r.FloatBE(),
@@ -549,7 +562,7 @@ public sealed class SwarmGameEffect
     /// <summary>16 bytes that TS4 added (all 0 in game data; their fields are not known).</summary>
     public IReadOnlyList<byte> Unknown1 { get; init; } = [];
 
-    internal static SwarmGameEffect Read(ref SwarmReader r) => new()
+    internal static SwarmGameEffect Read(ref SwarmReader r, ushort version) => new()
     {
         Flags = r.U32(),
         MessageId = r.U32(),
@@ -656,7 +669,7 @@ public sealed class SwarmDistributeEffect
     /// <summary>Message id.</summary>
     public uint MessageId { get; init; }
 
-    internal static SwarmDistributeEffect Read(ref SwarmReader r) => new()
+    internal static SwarmDistributeEffect Read(ref SwarmReader r, ushort version) => new()
     {
         Flags = r.U32(),
         Density = r.U32(),
@@ -691,7 +704,10 @@ public sealed class SwarmDistributeEffect
     };
 }
 
-/// <summary>A ribbon trail (section 14, version 3). Fields are in file order.</summary>
+/// <summary>
+/// A ribbon trail (section 14, version 3, or version 2 in the older library). Fields are in file order; a field that
+/// a version does not have is null.
+/// </summary>
 public sealed class SwarmRibbonEffect
 {
     /// <summary>Flags.</summary>
@@ -778,10 +794,10 @@ public sealed class SwarmRibbonEffect
     /// <summary>Map repulse strength.</summary>
     public float MapRepulseStrength { get; init; }
 
-    /// <summary>A big-endian float (version 3; 0, 1, 1.2 or 2 in game data).</summary>
-    public float Unknown1 { get; init; }
+    /// <summary>A big-endian float (version 3; 0, 1, 1.2 or 2 in game data); null in version 2.</summary>
+    public float? Unknown1 { get; init; }
 
-    internal static SwarmRibbonEffect Read(ref SwarmReader r) => new()
+    internal static SwarmRibbonEffect Read(ref SwarmReader r, ushort version) => new()
     {
         Flags = r.U32(),
         RibbonLifetime = r.Vector2(),
@@ -811,7 +827,7 @@ public sealed class SwarmRibbonEffect
         EmitColorMapId = r.U64(),
         ForceMapId = r.U64(),
         MapRepulseStrength = r.FloatBE(),
-        Unknown1 = r.FloatBE(),
+        Unknown1 = version >= 3 ? r.FloatBE() : null,
     };
 }
 
@@ -875,7 +891,7 @@ public sealed class SwarmSpriteEffect
     /// <summary>A curve.</summary>
     public IReadOnlyList<float> Unknown15 { get; init; } = [];
 
-    internal static SwarmSpriteEffect Read(ref SwarmReader r) => new()
+    internal static SwarmSpriteEffect Read(ref SwarmReader r, ushort version) => new()
     {
         Flags = r.U32(),
         Unknown1 = r.U32(),

@@ -33,6 +33,12 @@ namespace TS4Tools.Wrappers;
 /// model, screen, fast particle and both auxiliary sections), because their layout cannot be verified. Each id and
 /// name table entry names an index below N, each index occurs once in each table, and both tables have N entries.
 /// Every block of a visual effect must reference an item inside its section (or another visual effect).</para>
+/// <para>One older resource, the <see cref="EffectsLibraryResource"/> copy in <c>ClientFullBuild0.package</c>, uses
+/// the older versions of <see cref="OlderSectionVersions"/> and visual effect version 3 (<see cref="SwarmLayout.Older"/>).
+/// Its layout comes from a survey of that file: every byte is read, it re-serializes byte for byte, all 14,056 block
+/// references are in range and all 3,704 ids are FNV-1 64 of their names. Only <see cref="EffectsLibraryResource"/>
+/// accepts it, and only when every section and the visual effects use the older versions. The fields that the older
+/// versions lack are null.</para>
 /// <para>Limits: lists hold at most 4,096 items, strings at most 512 bytes, sections at most 65,536 items (the game's
 /// largest are 316, 79 and 36,901). A count must also fit in the bytes that remain.</para>
 /// <para>The whole resource is walked and validated when it is created, but the items are kept as offsets into the
@@ -73,6 +79,32 @@ public abstract class SwarmContainerResource : TypedResource
             [SwarmComponentType.Sprite] = 5,
         }.ToFrozenDictionary();
 
+    /// <summary>
+    /// The section versions of the older layout, which only the <see cref="EffectsLibraryResource"/> copy in
+    /// <c>ClientFullBuild0.package</c> has. That file has no sprite section, so a sprite section is not accepted in
+    /// this layout.
+    /// </summary>
+    public static IReadOnlyDictionary<SwarmComponentType, ushort> OlderSectionVersions { get; } =
+        new Dictionary<SwarmComponentType, ushort>
+        {
+            [SwarmComponentType.Particle] = 7,
+            [SwarmComponentType.Metaparticle] = 1,
+            [SwarmComponentType.Decal] = 2,
+            [SwarmComponentType.Sequence] = 1,
+            [SwarmComponentType.Sound] = 2,
+            [SwarmComponentType.Shake] = 1,
+            [SwarmComponentType.Camera] = 1,
+            [SwarmComponentType.Model] = 1,
+            [SwarmComponentType.Screen] = 1,
+            [SwarmComponentType.Game] = 1,
+            [SwarmComponentType.FastParticle] = 1,
+            [SwarmComponentType.Distribute] = 1,
+            [SwarmComponentType.Ribbon] = 2,
+        }.ToFrozenDictionary();
+
+    /// <summary>The visual effect version of the older layout.</summary>
+    public const ushort OlderVisualEffectVersion = 3;
+
     private const ushort EndOfSections = 0xFFFF;
     private const uint EndOfTable = 0xFFFF_FFFF;
 
@@ -94,8 +126,17 @@ public abstract class SwarmContainerResource : TypedResource
     /// <summary>The Swarm version (2); 0 when empty.</summary>
     public ushort Version { get; private set; }
 
-    /// <summary>The visual effect version (16); 0 when empty.</summary>
+    /// <summary>The visual effect version (16, or 3 in the older layout); 0 when empty.</summary>
     public ushort VisualEffectVersion { get; private set; }
+
+    /// <summary>Which set of section versions the resource uses; <see cref="SwarmLayout.Current"/> when empty.</summary>
+    public SwarmLayout Layout { get; private set; }
+
+    /// <summary>
+    /// True when the type accepts <see cref="SwarmLayout.Older"/>. Only <see cref="EffectsLibraryResource"/> does,
+    /// because only one resource of that type has it.
+    /// </summary>
+    private protected virtual bool AcceptsOlderLayout => false;
 
     /// <summary>
     /// The visual effects by index, each with its id and name. The id is FNV-1 64 of the name in all game data (see
@@ -243,6 +284,11 @@ public abstract class SwarmContainerResource : TypedResource
 
         var sections = new List<SwarmSection>(16);
         var offsets = new Dictionary<SwarmComponentType, int[]>();
+        var versions = new Dictionary<SwarmComponentType, ushort>();
+        // A file must use one layout for all its sections: each flag stays true while every version read so far
+        // belongs to that layout.
+        bool current = true;
+        bool older = AcceptsOlderLayout;
         int last = 0;
         while (true)
         {
@@ -254,16 +300,21 @@ public abstract class SwarmContainerResource : TypedResource
                 throw r.Error($"component section type {type} at offset {at} is unknown or out of order (after {last})");
             last = type;
             ushort sectionVersion = r.U16();
-            if (sectionVersion != expected)
+            current &= sectionVersion == expected;
+            older &= OlderSectionVersions.TryGetValue(kind, out ushort olderVersion) && sectionVersion == olderVersion;
+            if (!current && !older)
             {
                 throw new UnsupportedResourceVersionException($"{Name} {kind} section", sectionVersion, expected,
-                    $"{Name}: {kind} section version {sectionVersion} has no verified layout (game data has only version {expected})");
+                    $"{Name}: {kind} section version {sectionVersion} has no verified layout together with the sections " +
+                    $"before it (game data has version {expected})");
             }
-            int count = r.Count(MinItemSize(kind), $"{kind} section", MaxSectionCount);
-            if (count != 0 && MinItemSize(kind) == 0)
+            int minSize = MinItemSize(kind, sectionVersion);
+            int count = r.Count(minSize, $"{kind} section", MaxSectionCount);
+            if (count != 0 && minSize == 0)
                 throw r.Error($"{kind} section has {count} items, but this section is empty in all game data and its layout is unknown");
             sections.Add(new SwarmSection(type, sectionVersion, count, r.Position, false));
-            offsets[kind] = WalkItems(ref r, count, kind);
+            versions[kind] = sectionVersion;
+            offsets[kind] = WalkItems(ref r, count, kind, sectionVersion);
         }
 
         int lastAux = -1;
@@ -288,17 +339,22 @@ public abstract class SwarmContainerResource : TypedResource
         }
 
         ushort veVersion = r.U16();
-        if (veVersion != SupportedVisualEffectVersion)
+        current &= veVersion == SupportedVisualEffectVersion;
+        older &= veVersion == OlderVisualEffectVersion;
+        if (!current && !older)
         {
             throw new UnsupportedResourceVersionException($"{Name} visual effect", veVersion, SupportedVisualEffectVersion,
-                $"{Name}: visual effect version {veVersion} has no verified layout (game data has only version {SupportedVisualEffectVersion})");
+                $"{Name}: visual effect version {veVersion} has no verified layout together with the sections before it " +
+                $"(game data has version {SupportedVisualEffectVersion})");
         }
-        int effectCount = r.Count(SwarmVisualEffect.MinSize, "visual effects", MaxSectionCount);
+        int effectCount = r.Count(
+            veVersion >= SupportedVisualEffectVersion ? SwarmVisualEffect.MinSize : SwarmVisualEffect.MinSizeVersion3,
+            "visual effects", MaxSectionCount);
         var effectOffsets = new int[effectCount];
         for (int i = 0; i < effectCount; i++)
         {
             effectOffsets[i] = r.Position;
-            var effect = SwarmVisualEffect.Read(ref r);
+            var effect = SwarmVisualEffect.Read(ref r, veVersion);
             // A block of type VisualEffect may reference its own effect, and such references may form a cycle; only
             // the range is checked here. Code that follows these references needs a visited set.
             for (int b = 0; b < effect.Blocks.Count; b++)
@@ -360,30 +416,33 @@ public abstract class SwarmContainerResource : TypedResource
         _raw = raw;
         Version = version;
         VisualEffectVersion = veVersion;
+        Layout = current ? SwarmLayout.Current : SwarmLayout.Older;
         Effects = effects;
         Sections = sections;
-        VisualEffects = new SwarmItemList<SwarmVisualEffect>(raw, effectOffsets, SwarmVisualEffect.Read, Name);
-        Particles = MakeList<SwarmParticleEffect>(raw, offsets, SwarmComponentType.Particle, SwarmParticleEffect.Read);
-        Metaparticles = MakeList<SwarmMetaparticleEffect>(raw, offsets, SwarmComponentType.Metaparticle, SwarmMetaparticleEffect.Read);
-        Decals = MakeList<SwarmDecalEffect>(raw, offsets, SwarmComponentType.Decal, SwarmDecalEffect.Read);
-        Sequences = MakeList<SwarmSequenceEffect>(raw, offsets, SwarmComponentType.Sequence, SwarmSequenceEffect.Read);
-        Sounds = MakeList<SwarmSoundEffect>(raw, offsets, SwarmComponentType.Sound, SwarmSoundEffect.Read);
-        Shakes = MakeList<SwarmShakeEffect>(raw, offsets, SwarmComponentType.Shake, SwarmShakeEffect.Read);
-        Games = MakeList<SwarmGameEffect>(raw, offsets, SwarmComponentType.Game, SwarmGameEffect.Read);
-        Distributes = MakeList<SwarmDistributeEffect>(raw, offsets, SwarmComponentType.Distribute, SwarmDistributeEffect.Read);
-        Ribbons = MakeList<SwarmRibbonEffect>(raw, offsets, SwarmComponentType.Ribbon, SwarmRibbonEffect.Read);
-        Sprites = MakeList<SwarmSpriteEffect>(raw, offsets, SwarmComponentType.Sprite, SwarmSpriteEffect.Read);
+        VisualEffects = new SwarmItemList<SwarmVisualEffect>(raw, effectOffsets, SwarmVisualEffect.Read, Name, veVersion);
+        Particles = MakeList<SwarmParticleEffect>(raw, offsets, versions, SwarmComponentType.Particle, SwarmParticleEffect.Read);
+        Metaparticles = MakeList<SwarmMetaparticleEffect>(raw, offsets, versions, SwarmComponentType.Metaparticle, SwarmMetaparticleEffect.Read);
+        Decals = MakeList<SwarmDecalEffect>(raw, offsets, versions, SwarmComponentType.Decal, SwarmDecalEffect.Read);
+        Sequences = MakeList<SwarmSequenceEffect>(raw, offsets, versions, SwarmComponentType.Sequence, SwarmSequenceEffect.Read);
+        Sounds = MakeList<SwarmSoundEffect>(raw, offsets, versions, SwarmComponentType.Sound, SwarmSoundEffect.Read);
+        Shakes = MakeList<SwarmShakeEffect>(raw, offsets, versions, SwarmComponentType.Shake, SwarmShakeEffect.Read);
+        Games = MakeList<SwarmGameEffect>(raw, offsets, versions, SwarmComponentType.Game, SwarmGameEffect.Read);
+        Distributes = MakeList<SwarmDistributeEffect>(raw, offsets, versions, SwarmComponentType.Distribute, SwarmDistributeEffect.Read);
+        Ribbons = MakeList<SwarmRibbonEffect>(raw, offsets, versions, SwarmComponentType.Ribbon, SwarmRibbonEffect.Read);
+        Sprites = MakeList<SwarmSpriteEffect>(raw, offsets, versions, SwarmComponentType.Sprite, SwarmSpriteEffect.Read);
         IdTable = idTable;
         NameTable = nameTable;
         _indexByIid = null;
     }
 
-    private SwarmItemList<T> MakeList<T>(byte[] raw, Dictionary<SwarmComponentType, int[]> offsets, SwarmComponentType type,
-        SwarmItemList<T>.ItemReader read) =>
-        offsets.TryGetValue(type, out var o) && o.Length > 0 ? new SwarmItemList<T>(raw, o, read, Name) : SwarmItemList<T>.Empty;
+    private SwarmItemList<T> MakeList<T>(byte[] raw, Dictionary<SwarmComponentType, int[]> offsets,
+        Dictionary<SwarmComponentType, ushort> versions, SwarmComponentType type, SwarmItemList<T>.ItemReader read) =>
+        offsets.TryGetValue(type, out var o) && o.Length > 0
+            ? new SwarmItemList<T>(raw, o, read, Name, versions[type])
+            : SwarmItemList<T>.Empty;
 
     // Walks and validates every item of a section; the parsed items are dropped, only their offsets are kept.
-    private static int[] WalkItems(ref SwarmReader r, int count, SwarmComponentType kind)
+    private static int[] WalkItems(ref SwarmReader r, int count, SwarmComponentType kind, ushort version)
     {
         var offsets = count == 0 ? [] : new int[count];
         for (int i = 0; i < count; i++)
@@ -391,16 +450,16 @@ public abstract class SwarmContainerResource : TypedResource
             offsets[i] = r.Position;
             switch (kind)
             {
-                case SwarmComponentType.Particle: SwarmParticleEffect.Read(ref r); break;
-                case SwarmComponentType.Metaparticle: SwarmMetaparticleEffect.Read(ref r); break;
-                case SwarmComponentType.Decal: SwarmDecalEffect.Read(ref r); break;
-                case SwarmComponentType.Sequence: SwarmSequenceEffect.Read(ref r); break;
-                case SwarmComponentType.Sound: SwarmSoundEffect.Read(ref r); break;
-                case SwarmComponentType.Shake: SwarmShakeEffect.Read(ref r); break;
-                case SwarmComponentType.Game: SwarmGameEffect.Read(ref r); break;
-                case SwarmComponentType.Distribute: SwarmDistributeEffect.Read(ref r); break;
-                case SwarmComponentType.Ribbon: SwarmRibbonEffect.Read(ref r); break;
-                case SwarmComponentType.Sprite: SwarmSpriteEffect.Read(ref r); break;
+                case SwarmComponentType.Particle: SwarmParticleEffect.Read(ref r, version); break;
+                case SwarmComponentType.Metaparticle: SwarmMetaparticleEffect.Read(ref r, version); break;
+                case SwarmComponentType.Decal: SwarmDecalEffect.Read(ref r, version); break;
+                case SwarmComponentType.Sequence: SwarmSequenceEffect.Read(ref r, version); break;
+                case SwarmComponentType.Sound: SwarmSoundEffect.Read(ref r, version); break;
+                case SwarmComponentType.Shake: SwarmShakeEffect.Read(ref r, version); break;
+                case SwarmComponentType.Game: SwarmGameEffect.Read(ref r, version); break;
+                case SwarmComponentType.Distribute: SwarmDistributeEffect.Read(ref r, version); break;
+                case SwarmComponentType.Ribbon: SwarmRibbonEffect.Read(ref r, version); break;
+                case SwarmComponentType.Sprite: SwarmSpriteEffect.Read(ref r, version); break;
                 default: throw r.Error($"{kind} items cannot be read");
             }
         }
@@ -409,8 +468,9 @@ public abstract class SwarmContainerResource : TypedResource
 
     // A lower bound of the item size of each family (all lists and strings empty), used to check section counts
     // before anything is read. 0 marks a family that is empty in all game data.
-    private static int MinItemSize(SwarmComponentType kind) => kind switch
+    private static int MinItemSize(SwarmComponentType kind, ushort version) => kind switch
     {
+        SwarmComponentType.Sound when version < 10 => 25,
         SwarmComponentType.Particle => 300,
         SwarmComponentType.Metaparticle => 250,
         SwarmComponentType.Decal => 75,

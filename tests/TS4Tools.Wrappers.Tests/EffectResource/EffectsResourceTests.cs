@@ -338,6 +338,8 @@ public class EffectsResourceTests
         r.FormatVersion.Should().Be(2);
         r.Version.Should().Be(2);
         r.VisualEffectVersion.Should().Be(16);
+        r.Layout.Should().Be(SwarmLayout.Current);
+        r.Particles.Version.Should().Be(0, "an empty section has no item list");
         r.Sections.Should().HaveCount(16);
         r.Sections.Where(s => !s.IsAuxiliary).Select(s => ((int)s.Type, (int)s.Version)).Should().Equal(
             (1, 27), (2, 4), (3, 2), (4, 1), (5, 10), (6, 1), (7, 1), (8, 1), (9, 1), (11, 1), (12, 1), (13, 1), (14, 3), (15, 5));
@@ -788,6 +790,7 @@ public class EffectsResourceTests
     public void ItemList_IsLazyAndRangeChecked()
     {
         var r = Parse(ParticleHex);
+        r.Particles.Version.Should().Be(27);
         r.Particles.GetOffset(0).Should().Be(11);
         var offsetAfter = () => r.Particles.GetOffset(1);
         offsetAfter.Should().Throw<ArgumentOutOfRangeException>();
@@ -824,17 +827,17 @@ public class EffectsResourceTests
     }
 
     [Fact]
-    public void OlderLibraryOfClientFullBuild0_IsRefusedAsUnsupportedVersion()
+    public void OlderLayout_IsRefusedInASplitFile()
     {
-        // The first 48 bytes of EA5118B0:0051185B:6F6664543F71A573 in Data/Client/ClientFullBuild0.package (5,812,112
-        // bytes): an older library, replaced in the game by the ClientDeltaBuild0 copy, whose particle section has
-        // version 7 (4,696 items). That layout was not verified, so the wrapper refuses it before reading an item.
-        var data = Bytes("00020001000700001258000000000000803f3433b33f00000000000080bf000080bf000080bf000080bfcaaf25bfcdcc");
-        var act = () => new EffectsLibraryResource(LibraryKey, data);
+        // The first 48 bytes of EA5118B0:0051185B:6F6664543F71A573 in Data/Client/ClientFullBuild0.package, the older
+        // library (particle section version 7), behind the format byte of a split file. Only the library type accepts
+        // the older layout, because no split file uses it.
+        byte[] data = [0x02, .. Bytes("00020001000700001258000000000000803f3433b33f00000000000080bf000080bf000080bf000080bfcaaf25bfcdcc")];
+        var act = () => new EffectsResource(Key, data);
         var ex = act.Should().Throw<UnsupportedResourceVersionException>().Which;
         ex.Version.Should().Be(7);
         ex.MaxSupportedVersion.Should().Be(27);
-        ex.ResourceName.Should().Be("Visual effects library Particle section");
+        ex.ResourceName.Should().Be("Visual effects Particle section");
     }
 
     [Fact]

@@ -56,6 +56,19 @@ public enum SwarmComponentType : byte
     Sprite = 15,
 }
 
+/// <summary>The set of section versions that a Swarm file uses.</summary>
+public enum SwarmLayout
+{
+    /// <summary>The versions of the current game data (particle 27, metaparticle 4, sound 10, ribbon 3, visual effect 16).</summary>
+    Current = 0,
+
+    /// <summary>
+    /// The older versions of the library copy in <c>ClientFullBuild0.package</c> (particle 7, metaparticle 1, sound 2,
+    /// ribbon 2, visual effect 3, no sprite section).
+    /// </summary>
+    Older = 1,
+}
+
 /// <summary>Two little-endian floats.</summary>
 /// <param name="X">First value.</param>
 /// <param name="Y">Second value.</param>
@@ -306,19 +319,20 @@ public readonly record struct SwarmNameEntry(int Index, string Name)
 /// <typeparam name="T">The item type.</typeparam>
 public sealed class SwarmItemList<T> : IReadOnlyList<T>
 {
-    internal delegate T ItemReader(ref SwarmReader reader);
+    internal delegate T ItemReader(ref SwarmReader reader, ushort version);
 
     private readonly byte[] _raw;
     private readonly int[] _offsets;
     private readonly ItemReader? _read;
     private readonly string _name;
 
-    internal SwarmItemList(byte[] raw, int[] offsets, ItemReader read, string name)
+    internal SwarmItemList(byte[] raw, int[] offsets, ItemReader read, string name, ushort version)
     {
         _raw = raw;
         _offsets = offsets;
         _read = read;
         _name = name;
+        Version = version;
     }
 
     private SwarmItemList()
@@ -331,6 +345,9 @@ public sealed class SwarmItemList<T> : IReadOnlyList<T>
     /// <summary>An empty list.</summary>
     internal static SwarmItemList<T> Empty { get; } = new();
 
+    /// <summary>The section version of the items (0 for an empty list without a section).</summary>
+    public ushort Version { get; }
+
     /// <summary>Number of items.</summary>
     public int Count => _offsets.Length;
 
@@ -342,7 +359,7 @@ public sealed class SwarmItemList<T> : IReadOnlyList<T>
             ArgumentOutOfRangeException.ThrowIfNegative(index);
             ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, _offsets.Length);
             var reader = new SwarmReader(_raw, _name, _offsets[index]);
-            return _read!(ref reader);
+            return _read!(ref reader, Version);
         }
     }
 
