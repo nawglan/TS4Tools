@@ -314,6 +314,7 @@ public class CombinedTuningResourceTests
     [Theory]
     [InlineData("1abc")]    // not an XML name
     [InlineData("a b")]
+    [InlineData("")]        // XmlConvert.VerifyName throws ArgumentNullException for this one
     public void ToXml_InvalidElementName_IsRefused(string name)
     {
         var resource = new CombinedTuningResource(Key, PackedXml.Build(new PackedXml.Element(name, [], [])).Data);
@@ -321,6 +322,60 @@ public class CombinedTuningResourceTests
         var act = () => resource.ToXml();
 
         act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Fact]
+    public void ToXml_EmptyAttributeName_IsRefused()
+    {
+        var resource = new CombinedTuningResource(Key,
+            PackedXml.Build(new PackedXml.Element("combined", [("", "v")], [])).Data);
+
+        var act = () => resource.ToXml();
+
+        act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Fact]
+    public void WriteXml_SharedSubtreesThatExpandPastTheLimit_AreRefused()
+    {
+        // 31 nested elements that each hold the next one twice: a few kilobytes describe 2^31 elements.
+        var element = new PackedXml.Element(new string('a', 64), [], []);
+        for (int i = 0; i < 30; i++)
+            element = new PackedXml.Element(element.Name, [], [element, element]);
+        var resource = new CombinedTuningResource(Key, PackedXml.Build(element).Data);
+
+        var act = () => resource.WriteXml(TextWriter.Null);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*longer than*characters*");
+    }
+
+    [Fact]
+    public void Parse_SchemaNameLongerThanTheLimit_IsRefused()
+    {
+        // Point the first schema's name at a 300-byte string: names are limited so that a hostile resource cannot
+        // make every name read scan a large part of the data.
+        var data = PackedXml.Build(new PackedXml.Element("combined", [], [new string('x', 300)])).Data;
+        int longString = data.AsSpan().IndexOf(Encoding.ASCII.GetBytes(new string('x', 300)));
+        int schema = 16 + (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(16));
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(schema), (uint)(longString - schema));
+
+        var act = () => new CombinedTuningResource(Key, data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*schema name*longer than*");
+    }
+
+    [Fact]
+    public void Parse_MoreColumnsInAllThanTheLimit_IsRefused()
+    {
+        // Each schema may declare 4096 columns and several schemas may share one column table, so the sum has its
+        // own limit. Here the third schema raises the sum to 4 + 3 + 4096.
+        var data = Sample().Data;
+        int schema = 16 + (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(16));
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(schema + 2 * 24 + 20), 4096);
+
+        var act = () => new CombinedTuningResource(Key, data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*columns in all*");
     }
 
     [Fact]

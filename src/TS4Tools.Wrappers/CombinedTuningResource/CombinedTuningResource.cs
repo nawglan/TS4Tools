@@ -52,8 +52,12 @@ public sealed class CombinedTuningResource : TypedResource
     /// <summary>The only <c>DATA</c> version in game data.</summary>
     public const uint SupportedVersion = 0x101;
 
-    /// <summary>Most characters <see cref="WriteXml"/> writes before refusing the data (real output: about 42 million).</summary>
-    public const long MaxXmlChars = 512L * 1024 * 1024;
+    /// <summary>
+    /// Most characters <see cref="WriteXml"/> writes before refusing the data: about 3 times the largest real output
+    /// (about 42 million). Shared subtrees let a very small resource describe an output of any size, so this limit is
+    /// what bounds the memory of <see cref="ToXml"/>.
+    /// </summary>
+    public const long MaxXmlChars = 128L * 1024 * 1024;
 
     /// <summary>Deepest element nesting <see cref="WriteXml"/> accepts (game data: at most 33).</summary>
     public const int MaxDepth = 512;
@@ -65,6 +69,7 @@ public sealed class CombinedTuningResource : TypedResource
     private const int SchemaEntrySize = 24;
     private const int ColumnEntrySize = 20;
     private const int MaxDirectoryCount = 4096;
+    private const int MaxNameBytes = 256; // schema, column and table names; the longest in game data has 18 bytes
     private const int DocumentRowSize = 20;
     private const int NodeRowSize = 12;
     private const int AttributeRowSize = 8;
@@ -162,12 +167,18 @@ public sealed class CombinedTuningResource : TypedResource
 
         // Schemas. Source: DataResource.cs lines 211-223 (Structure.Parse) and 416-427 (Field.Parse).
         bool docSchema = false, nodeSchema = false, attrSchema = false;
+        int totalColumns = 0;
         for (int i = 0; i < schemaCount; i++)
         {
             int p = schemas + i * SchemaEntrySize;
             string name = OptionalString(data, p, "schema name");
             uint size = BinaryPrimitives.ReadUInt32LittleEndian(data[(p + 12)..]);
             int columnCount = Count(data, p + 20, "column");
+            // Schemas may share one column table, so the sum is limited too: it bounds the work of this loop.
+            totalColumns += columnCount;
+            if (totalColumns > MaxDirectoryCount)
+                throw new ResourceFormatException(
+                    $"Combined tuning schemas declare more than {MaxDirectoryCount} columns in all");
             int columns = columnCount == 0 ? 0 : Offset(data, p + 16, "column table");
             RequireRange(data, columns, (long)columnCount * ColumnEntrySize, "column table");
             var cols = new Dictionary<string, uint>(columnCount, StringComparer.Ordinal);
@@ -357,17 +368,26 @@ public sealed class CombinedTuningResource : TypedResource
             throw new ResourceFormatException($"Combined tuning {what} at 0x{start:X} ({length} bytes) is outside the data");
     }
 
-    /// <summary>A name offset may be null (empty name); otherwise it must point to a NUL-terminated string.</summary>
+    /// <summary>
+    /// A name offset may be null (empty name); otherwise it must point to a NUL-terminated string of at most
+    /// <see cref="MaxNameBytes"/> bytes.
+    /// </summary>
     private static string OptionalString(ReadOnlySpan<byte> data, int position, string what)
     {
         if (BinaryPrimitives.ReadUInt32LittleEndian(data[position..]) == NullOffset)
             return string.Empty;
-        return ReadString(data, Offset(data, position, what), what);
+        return ReadString(data, Offset(data, position, what), what, MaxNameBytes);
     }
 
-    private static string ReadString(ReadOnlySpan<byte> data, int offset, string what)
+    private static string ReadString(ReadOnlySpan<byte> data, int offset, string what, int maxLength = int.MaxValue)
     {
-        int length = data[offset..].IndexOf((byte)0);
+        var rest = data[offset..];
+        bool limited = rest.Length > maxLength;
+        if (limited)
+            rest = rest[..(maxLength + 1)];
+        int length = rest.IndexOf((byte)0);
+        if (length < 0 && limited)
+            throw new ResourceFormatException($"Combined tuning {what} at 0x{offset:X} is longer than {maxLength} bytes");
         if (length < 0)
             throw new ResourceFormatException($"Combined tuning {what} at 0x{offset:X} is not NUL-terminated");
         try
@@ -503,6 +523,8 @@ public sealed class CombinedTuningResource : TypedResource
             if (index < (uint)_nameCache.Length && _nameCache[index] is { } cached)
                 return cached;
             string s = RawString(index);
+            if (s.Length == 0) // VerifyName throws ArgumentNullException for an empty name, not XmlException
+                throw new ResourceFormatException("Combined tuning has an empty tag or attribute name");
             try
             {
                 System.Xml.XmlConvert.VerifyName(s);

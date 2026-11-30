@@ -98,7 +98,7 @@ public sealed class LdnbResource : TypedResource
     /// <summary>The largest payload area the 24-bit offset table can address.</summary>
     public const int MaxDataSize = 0xFFFFFF;
 
-    private const int HeaderSize = 0x28;
+    private const int HeaderSize = LdnbLayout.HeaderSize;
     private const int InstanceSize = 8;
     private const int GroupRowSize = 12;
     private const int OffsetSize = 3;
@@ -136,103 +136,29 @@ public sealed class LdnbResource : TypedResource
 
         Unknown1 = BinaryPrimitives.ReadUInt32LittleEndian(data[8..]);
         Unknown2 = BinaryPrimitives.ReadUInt32LittleEndian(data[12..]);
-        uint storedEntryCount = BinaryPrimitives.ReadUInt32LittleEndian(data[16..]);
-        long instanceTableOffset = BinaryPrimitives.ReadUInt32LittleEndian(data[20..]);
-        long offsetTableOffset = BinaryPrimitives.ReadUInt32LittleEndian(data[24..]);
-        long dataOffset = BinaryPrimitives.ReadUInt32LittleEndian(data[28..]);
-        uint storedGroupCount = BinaryPrimitives.ReadUInt32LittleEndian(data[32..]);
-        long groupTableOffset = BinaryPrimitives.ReadUInt32LittleEndian(data[36..]);
 
-        // Counts come from the file: check them against the bytes that remain before using them.
-        int entryCount = CountGuard.Check(storedEntryCount, data.Length - HeaderSize, InstanceSize + OffsetSize,
-            "LDNB entry");
-        int groupCount = CountGuard.Check(storedGroupCount, data.Length - HeaderSize, GroupRowSize, "LDNB group");
+        // The tables are read and checked by the reader shared with the blueprint's architecture bundle.
+        var tables = LdnbLayout.Read(data, "LDNB");
 
-        // Every table position is implied by the counts and the last payload offset; refuse anything else, since it
-        // could not be written back.
-        if (dataOffset != HeaderSize)
-            throw new ResourceFormatException($"LDNB data offset 0x{dataOffset:X} is not 0x{HeaderSize:X}");
-        if (groupTableOffset != instanceTableOffset + (long)InstanceSize * entryCount)
-            throw new ResourceFormatException(
-                $"LDNB group table offset 0x{groupTableOffset:X} does not follow the instance table");
-        if (offsetTableOffset != groupTableOffset + (long)GroupRowSize * (groupCount + 1))
-            throw new ResourceFormatException(
-                $"LDNB offset table offset 0x{offsetTableOffset:X} does not follow the group table");
-        if (offsetTableOffset + (long)OffsetSize * (entryCount + 1) != data.Length)
-            throw new ResourceFormatException(
-                $"LDNB is {data.Length} bytes but its offset table ends at " +
-                $"0x{offsetTableOffset + (long)OffsetSize * (entryCount + 1):X}");
-        if (instanceTableOffset < HeaderSize)
-            throw new ResourceFormatException(
-                $"LDNB instance table offset 0x{instanceTableOffset:X} is inside the header");
-
-        int instanceTable = (int)instanceTableOffset;
-        int groupTable = (int)groupTableOffset;
-        int offsetTable = (int)offsetTableOffset;
-        int dataEnd = instanceTable - HeaderSize;   // payload area including padding
-
-        // Payload offsets: offsets[0] is 0, they ascend, and the area after the last one is the zero padding.
-        var offsets = new int[entryCount + 1];
-        for (int i = 0; i <= entryCount; i++)
-        {
-            int at = offsetTable + OffsetSize * i;
-            offsets[i] = (data[at] << 16) | (data[at + 1] << 8) | data[at + 2];
-            if (i == 0 ? offsets[i] != 0 : offsets[i] < offsets[i - 1])
-                throw new ResourceFormatException($"LDNB payload offset {i} (0x{offsets[i]:X}) is out of order");
-        }
-
-        int payloadEnd = offsets[entryCount];
-        if (instanceTable != AlignedDataEnd(payloadEnd))
-            throw new ResourceFormatException(
-                $"LDNB instance table at 0x{instanceTable:X} does not follow the payloads ending at 0x{payloadEnd:X}");
-        if (data.Slice(HeaderSize + payloadEnd, dataEnd - payloadEnd).ContainsAnyExcept((byte)0))
-            throw new ResourceFormatException("LDNB padding after the payloads is not zero");
-
-        // Group rows: firstEntry starts at 0 and ascends; the terminating row is (0, 0, entryCount).
         Groups.Clear();
-        Groups.Capacity = groupCount;
-        var firstEntries = new int[groupCount + 1];
-        for (int g = 0; g <= groupCount; g++)
+        Groups.Capacity = tables.Groups.Length;
+        foreach (var row in tables.Groups)
         {
-            int at = groupTable + GroupRowSize * g;
-            uint type = BinaryPrimitives.ReadUInt32LittleEndian(data[at..]);
-            uint unknown = BinaryPrimitives.ReadUInt32LittleEndian(data[(at + 4)..]);
-            uint first = BinaryPrimitives.ReadUInt32LittleEndian(data[(at + 8)..]);
-            bool ordered = g == 0 ? first == 0 : first >= (uint)firstEntries[g - 1];
-            if (!ordered || first > (uint)entryCount)
-                throw new ResourceFormatException($"LDNB group {g} first entry {first} is out of order");
-            firstEntries[g] = (int)first;
-
-            if (g == groupCount)
+            var group = new LdnbGroup { ResourceType = row.ResourceType, Unknown = row.Unknown };
+            group.Entries.Capacity = row.EntryCount;
+            for (int i = row.FirstEntry; i < row.FirstEntry + row.EntryCount; i++)
             {
-                if (type != 0 || unknown != 0 || first != (uint)entryCount)
-                    throw new ResourceFormatException(
-                        $"LDNB group table terminator is (0x{type:X}, 0x{unknown:X}, {first}), " +
-                        $"not (0, 0, {entryCount})");
-            }
-            else
-            {
-                Groups.Add(new LdnbGroup { ResourceType = type, Unknown = unknown });
-            }
-        }
-
-        for (int g = 0; g < groupCount; g++)
-        {
-            var entries = Groups[g].Entries;
-            entries.Capacity = firstEntries[g + 1] - firstEntries[g];
-            for (int i = firstEntries[g]; i < firstEntries[g + 1]; i++)
-            {
-                entries.Add(new LdnbEntry
+                group.Entries.Add(new LdnbEntry
                 {
-                    Instance = BinaryPrimitives.ReadUInt64LittleEndian(data[(instanceTable + InstanceSize * i)..]),
-                    Data = data[(HeaderSize + offsets[i])..(HeaderSize + offsets[i + 1])].ToArray(),
+                    Instance = tables.Instance(data, i),
+                    Data = data.Slice(tables.PayloadStart(i), tables.PayloadLength(i)).ToArray(),
                 });
             }
+            Groups.Add(group);
         }
     }
 
-    // The instance table starts at the first 8-byte boundary after the payloads (verified in all game data).
-    private static long AlignedDataEnd(long payloadEnd) => (HeaderSize + payloadEnd + 7) & ~7L;
+    private static long AlignedDataEnd(long payloadEnd) => LdnbLayout.AlignedDataEnd(payloadEnd);
 
     /// <inheritdoc/>
     /// <exception cref="InvalidOperationException">

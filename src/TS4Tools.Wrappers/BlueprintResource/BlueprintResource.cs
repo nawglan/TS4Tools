@@ -1,5 +1,6 @@
 using TS4Tools.Resources;
 using TS4Tools.Wrappers.ProtobufResource;
+using TS4Tools.Wrappers.WorldResource;
 
 namespace TS4Tools.Wrappers.Blueprint;
 
@@ -41,19 +42,24 @@ public readonly record struct BlueprintRecord(ResourceKey Key, int Offset, int L
 ///   byte[objectsLength] Objects: protobuf, field 1 varint lot_id, field 2 (repeated) lot_objects,
 ///   uint32 U2 (1), uint32 fallbackCount, { uint64 From, uint64 To } x fallbackCount,
 ///   uint32 0 (meaning unknown; 0 in all 88),
-///   ArchitectureBundle (offsets below are from its first byte):
+///   ArchitectureBundle (offsets below are from its first byte). It has the layout of
+///   <see cref="LdnbResource"/> and the same reader validates it:
 ///     char[4] "LDNB", uint32 Version (3), uint32 U1 (0), uint32 U2 (0), uint32 recordCount,
-///     uint32 instanceTableOffset, uint32 offsetTableOffset, uint32 dataOffset (0x28), uint32 recordCount (again),
-///     uint32 keyTableOffset,
+///     uint32 instanceTableOffset, uint32 offsetTableOffset, uint32 dataOffset (0x28), uint32 groupCount,
+///     uint32 groupTableOffset,
 ///     record data (from dataOffset; record i is offsets[i]..offsets[i+1]),
 ///     zero padding to a multiple of 8,
 ///     instance table at instanceTableOffset: uint64 instance x recordCount (1 in all game data),
-///     key table at keyTableOffset (= instanceTableOffset + 8 * recordCount):
-///       { uint32 type, uint32 group, uint32 index (= i) } x recordCount, sorted by type,
-///     uint32 0, uint32 0 (meaning unknown; 0 in all 88), uint32 recordCount (again),
+///     group table at groupTableOffset (= instanceTableOffset + 8 * recordCount):
+///       { uint32 type, uint32 group, uint32 firstRecord } x groupCount, sorted by type,
+///     terminating row: uint32 0, uint32 0, uint32 recordCount,
 ///     offset table at offsetTableOffset: (recordCount + 1) x uint24 BIG-endian, from 0 to the data length,
 ///   end of data.
 /// </code>
+/// <para>A group holds the records of one type: records firstRecord up to the next row's firstRecord. In all game
+/// data every group holds exactly one record, so groupCount equals recordCount. The second value of a group row is
+/// 0 in all game data (<see cref="LdnbGroup.Unknown"/>); Sims4Studio shows it as the group of the record's key, and
+/// <see cref="BlueprintRecord.Key"/> does the same.</para>
 /// <para>Game data holds 23 to 33 records per blueprint (32 record types in all). The S4S <c>Images</c> list is
 /// empty in the export and no game blueprint holds images, so their layout is unknown; the zero uint32 before the
 /// bundle may be their count, so a non-zero value is refused rather than guessed at.</para>
@@ -75,8 +81,6 @@ public sealed class BlueprintResource : TypedResource
     public const uint BundleSignature = 0x424E444C;
 
     private const int OuterHeaderSize = 8;
-    private const int BundleHeaderSize = 0x28;
-    private const int OffsetEntrySize = 3;
 
     private byte[] _raw = [];
     private byte[] _decompressed = [];
@@ -234,7 +238,7 @@ public sealed class BlueprintResource : TypedResource
         out uint u2)
     {
         var bundleData = b[bundle..];
-        if (bundleData.Length < BundleHeaderSize)
+        if (bundleData.Length < LdnbLayout.HeaderSize)
             throw new ResourceFormatException("Blueprint architecture bundle header is truncated");
         if (BinaryPrimitives.ReadUInt32LittleEndian(bundleData) != BundleSignature)
             throw new ResourceFormatException("Blueprint architecture bundle does not start with 'LDNB'");
@@ -244,70 +248,21 @@ public sealed class BlueprintResource : TypedResource
             throw new ResourceFormatException($"Blueprint architecture bundle version {version} is not supported");
         u1 = BinaryPrimitives.ReadUInt32LittleEndian(bundleData[8..]);
         u2 = BinaryPrimitives.ReadUInt32LittleEndian(bundleData[12..]);
-        uint count = BinaryPrimitives.ReadUInt32LittleEndian(bundleData[16..]);
-        uint instanceTable = BinaryPrimitives.ReadUInt32LittleEndian(bundleData[20..]);
-        uint offsetTable = BinaryPrimitives.ReadUInt32LittleEndian(bundleData[24..]);
-        uint dataOffset = BinaryPrimitives.ReadUInt32LittleEndian(bundleData[28..]);
-        uint count2 = BinaryPrimitives.ReadUInt32LittleEndian(bundleData[32..]);
-        uint keyTable = BinaryPrimitives.ReadUInt32LittleEndian(bundleData[36..]);
 
-        if (dataOffset != BundleHeaderSize)
-            throw new ResourceFormatException($"Blueprint bundle data offset {dataOffset} is not 0x28");
-        if (count2 != count)
-            throw new ResourceFormatException($"Blueprint bundle record counts {count} and {count2} differ");
-        // Every record needs at least 8 + 12 + 3 table bytes, which bounds the count by the data length.
-        if (count > (uint)(bundleData.Length / 23))
-            throw new ResourceFormatException($"Blueprint bundle record count {count} runs past the data");
+        // The tables have the LDNB layout, so the reader shared with LdnbResource validates them.
+        var tables = LdnbLayout.Read(bundleData, "Blueprint architecture bundle");
 
-        int n = (int)count;
-        long offsetTableEnd = (long)offsetTable + (long)(n + 1) * OffsetEntrySize;
-        if (offsetTableEnd != bundleData.Length)
-            throw new ResourceFormatException("Blueprint bundle offset table does not end at the end of the data");
-        if ((long)keyTable != (long)instanceTable + 8L * n)
-            throw new ResourceFormatException("Blueprint bundle key table does not follow the instance table");
-        if ((long)offsetTable != (long)keyTable + 12L * n + 12)
-            throw new ResourceFormatException("Blueprint bundle offset table does not follow the key table");
-
-        // Offset table: (n + 1) big-endian uint24, from 0, non-decreasing.
-        var offsets = new int[n + 1];
-        int previous = 0;
-        for (int i = 0; i <= n; i++)
+        // One record per entry. The key is the group's type, the group row's second value and the entry's instance.
+        var records = new BlueprintRecord[tables.EntryCount];
+        foreach (var group in tables.Groups)
         {
-            int at = (int)offsetTable + i * OffsetEntrySize;
-            int value = (bundleData[at] << 16) | (bundleData[at + 1] << 8) | bundleData[at + 2];
-            if ((i == 0 && value != 0) || value < previous)
-                throw new ResourceFormatException("Blueprint bundle record offsets are not in order from 0");
-            offsets[i] = previous = value;
+            for (int i = group.FirstEntry; i < group.FirstEntry + group.EntryCount; i++)
+            {
+                records[i] = new BlueprintRecord(
+                    new ResourceKey(group.ResourceType, group.Unknown, tables.Instance(bundleData, i)),
+                    bundle + tables.PayloadStart(i), tables.PayloadLength(i));
+            }
         }
-
-        // Record data, then zero padding to a multiple of 8, then the instance table.
-        long dataEnd = BundleHeaderSize + (long)offsets[n];
-        if ((long)instanceTable != ((dataEnd + 7) & ~7L))
-            throw new ResourceFormatException("Blueprint bundle instance table does not follow the record data");
-        if (bundleData[(int)dataEnd..(int)instanceTable].ContainsAnyExcept((byte)0))
-            throw new ResourceFormatException("Blueprint bundle padding is not zero");
-
-        // Key table entries (type, group, index), then uint32 0, uint32 0, uint32 count.
-        var records = new BlueprintRecord[n];
-        for (int i = 0; i < n; i++)
-        {
-            var entry = bundleData[((int)keyTable + 12 * i)..];
-            uint type = BinaryPrimitives.ReadUInt32LittleEndian(entry);
-            uint group = BinaryPrimitives.ReadUInt32LittleEndian(entry[4..]);
-            uint index = BinaryPrimitives.ReadUInt32LittleEndian(entry[8..]);
-            if (index != i)
-                throw new ResourceFormatException($"Blueprint bundle key {i} has index {index}");
-            ulong instance = BinaryPrimitives.ReadUInt64LittleEndian(bundleData[((int)instanceTable + 8 * i)..]);
-            records[i] = new BlueprintRecord(new ResourceKey(type, group, instance),
-                bundle + BundleHeaderSize + offsets[i], offsets[i + 1] - offsets[i]);
-        }
-
-        var tail = bundleData[((int)keyTable + 12 * n)..];
-        if (BinaryPrimitives.ReadUInt32LittleEndian(tail) != 0
-            || BinaryPrimitives.ReadUInt32LittleEndian(tail[4..]) != 0)
-            throw new ResourceFormatException("Blueprint bundle values after the key table are not 0");
-        if (BinaryPrimitives.ReadUInt32LittleEndian(tail[8..]) != count)
-            throw new ResourceFormatException("Blueprint bundle record count after the key table differs");
 
         return records;
     }

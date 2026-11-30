@@ -16,8 +16,9 @@ namespace TS4Tools.Wrappers.Tests.Blueprint;
 /// - Layout worked out from game data (88 resources, every byte accounted for) and named after a Sims4Studio export:
 ///   uint32 Version 1, uint32 compressed length, then a raw Snappy block. Decompressed: 0xFEA1BAAD, U1 2, a
 ///   length-prefixed protobuf (field 1 lot_id, field 2 lot_objects), U2 1, object fallbacks (From/To uint64 pairs),
-///   uint32 0, then the 'LDNB' architecture bundle: header, record data, padding to 8, instance table (uint64),
-///   key table (type, group, index), uint32 0, 0, count, and (count + 1) big-endian uint24 record offsets.
+///   uint32 0, then the 'LDNB' architecture bundle (the layout of LdnbResource): header, record data, padding to 8,
+///   instance table (uint64), group table (type, group, first record), the terminating row 0, 0, count, and
+///   (count + 1) big-endian uint24 record offsets.
 /// - The values below come from real game resources: lot_id 0x7284C0 and the fallback 0x9488 -> 0x9484 from
 ///   3924DE26:00000000:03BC13C0CB9E01CB, the LotSize record (0x44E749F6, version 13, 40 x 30 x 7) and the
 ///   0xC9106475 record (version 3) from the same blueprint.
@@ -254,12 +255,12 @@ public class BlueprintResourceTests
     [InlineData(BundleAt + 20, 0x40u)]                    // instance table offset
     [InlineData(BundleAt + 24, 0x6Du)]                    // offset table offset
     [InlineData(BundleAt + 28, 0x2Cu)]                    // data offset
-    [InlineData(BundleAt + 32, 1u)]                       // second record count
-    [InlineData(BundleAt + 36, 0x50u)]                    // key table offset
-    [InlineData(BundleAt + 0x50, 5u)]                     // key index
-    [InlineData(BundleAt + 0x60, 1u)]                     // first value after the key table
-    [InlineData(BundleAt + 0x64, 1u)]                     // second value after the key table
-    [InlineData(BundleAt + 0x68, 3u)]                     // record count after the key table
+    [InlineData(BundleAt + 32, 1u)]                       // group count
+    [InlineData(BundleAt + 36, 0x50u)]                    // group table offset
+    [InlineData(BundleAt + 0x50, 5u)]                     // first record of the first group is not 0
+    [InlineData(BundleAt + 0x60, 1u)]                     // first value of the terminating row
+    [InlineData(BundleAt + 0x64, 1u)]                     // second value of the terminating row
+    [InlineData(BundleAt + 0x68, 3u)]                     // record count in the terminating row
     public void Parse_CorruptBody_IsRefused(int at, uint value)
     {
         var data = WithBody(b => BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(at), value));
@@ -267,6 +268,20 @@ public class BlueprintResourceTests
         var act = () => new BlueprintResource(Key, data);
 
         act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Fact]
+    public void Parse_GroupWithTwoRecords_IsAccepted()
+    {
+        // The bundle has the LDNB layout (see LdnbResource): a group row names a type and its first record. Here the
+        // second row starts at record 2, so the first group (0x44E749F6) holds both records and the second is empty.
+        var data = WithBody(b => BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(BundleAt + 0x5C), 2));
+
+        var bpt = new BlueprintResource(Key, data);
+
+        bpt.Records.Should().Equal(
+            new BlueprintRecord(new ResourceKey(0x44E749F6, 0, 1), BundleAt + 0x28, 7),
+            new BlueprintRecord(new ResourceKey(0x44E749F6, 0, 1), BundleAt + 0x28 + 7, 8));
     }
 
     [Fact]
