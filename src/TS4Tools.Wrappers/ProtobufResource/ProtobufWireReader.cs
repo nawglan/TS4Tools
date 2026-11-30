@@ -49,13 +49,21 @@ public readonly record struct ProtobufField(int Number, ProtobufWireType WireTyp
 /// first.</para>
 /// <para>The reader refuses, with <see cref="ResourceFormatException"/>: field number 0 or above 536870911, the group
 /// wire types 3 and 4, the reserved wire types 6 and 7, a varint longer than 10 bytes or one that overflows 64 bits, and
-/// any field whose value runs past the end of the message. Embedded messages are not read; pass a length-delimited
+/// any field whose value runs past the end of the message, and a message with more than <see cref="MaxFieldCount"/>
+/// top-level fields. Embedded messages are not read; pass a length-delimited
 /// field's <see cref="ProtobufField.Slice"/> to <see cref="ReadFields"/> to read one.</para>
 /// </remarks>
 public static class ProtobufWireReader
 {
     /// <summary>Largest field number the specification allows (2^29 - 1).</summary>
     public const int MaxFieldNumber = (1 << 29) - 1;
+
+    /// <summary>
+    /// Largest number of top-level fields <see cref="ReadFields"/> returns. A field takes at least 2 bytes but 24 bytes
+    /// in the list, so without a bound a large message of tiny fields costs 12 times its size in memory. The largest
+    /// count in game data is far below this (a blueprint's lot objects: thousands).
+    /// </summary>
+    public const int MaxFieldCount = 1 << 20;
 
     private const int MaxVarintBytes = 10;
 
@@ -69,6 +77,9 @@ public static class ProtobufWireReader
         int pos = 0;
         while (pos < message.Length)
         {
+            if (fields.Count >= MaxFieldCount)
+                throw new ResourceFormatException($"Protobuf message has more than {MaxFieldCount} top-level fields");
+
             int tagOffset = pos;
             ulong tag = ReadVarint(message, ref pos);
             if (tag > uint.MaxValue)

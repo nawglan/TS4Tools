@@ -17,8 +17,11 @@ namespace TS4Tools.Wrappers.Blueprint;
 /// </remarks>
 internal static class BlueprintSnappy
 {
-    /// <summary>Upper bound on the decompressed size; the largest game blueprint decompresses to 1.9 MB.</summary>
-    internal const int MaxDecompressedLength = 256 * 1024 * 1024;
+    /// <summary>
+    /// Upper bound on the decompressed size; the largest game blueprint decompresses to 1.9 MB. The bound limits how
+    /// much memory a small hostile resource can make the decoder allocate.
+    /// </summary>
+    internal const int MaxDecompressedLength = 64 * 1024 * 1024;
 
     /// <summary>
     /// A copy element emits at most 64 bytes for 3 input bytes, so no valid stream expands more than this factor.

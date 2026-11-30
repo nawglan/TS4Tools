@@ -157,6 +157,22 @@ public class ProtobufWireReaderTests
     }
 
     [Fact]
+    public void ReadFields_FieldCountAtTheLimit_IsAccepted_AndOneMore_IsRefused()
+    {
+        // Each field is the 2 bytes 08 00 (field 1, varint 0). The limit keeps a large message of tiny fields from
+        // costing 12 times its size in memory.
+        var data = new byte[(ProtobufWireReader.MaxFieldCount + 1) * 2];
+        for (int i = 0; i < data.Length; i += 2)
+            data[i] = 0x08;
+
+        ProtobufWireReader.ReadFields(data.AsSpan(0, ProtobufWireReader.MaxFieldCount * 2))
+            .Should().HaveCount(ProtobufWireReader.MaxFieldCount);
+
+        var act = () => ProtobufWireReader.ReadFields(data);
+        act.Should().Throw<ResourceFormatException>().WithMessage("*top-level fields*");
+    }
+
+    [Fact]
     public void FindLast_ReturnsLastOccurrenceOrNull()
     {
         byte[] data = [0x08, 0x01, 0x10, 0x05, 0x08, 0x02];
