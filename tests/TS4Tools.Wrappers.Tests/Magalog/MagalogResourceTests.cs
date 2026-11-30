@@ -36,6 +36,49 @@ public class MagalogResourceTests
         "140d0000000015000000001d00000000250000803f2800309581c484fbc9c0ab0338f7daf5b108480050015882e69782e089ddb3286d0000" +
         "803f750000803f78e6af0680010000000000010000000000000000000000");
 
+    // B91E18DB:00000000:029DD3B547731892 (Data/Client/magalog.package, version 8, 2,104 bytes): the resource of the
+    // Sims4Studio export that the tests below compare with.
+    private static readonly byte[] RealV8 = Convert.FromHexString(
+        "08000000fa010000126008c7be80809080201a270a0f0d00c002401500ae4c3f1d0000204012140d0000000015feff7f3f1d0000000025" +
+        "00000000280030d587838090802038bbc1dbaa074800500158a0808080c0d996b4016d0000803f750000803f78e7c301800100125708c8" +
+        "be80809080201a270a0f0d0000c03f150000a4ba1d0080e63f12140d0000000015000000001d00000000250000803f280030d587838090" +
+        "802038efe8c0614800500158006d0000803f750000803f78fda202800100124e08ccbe80809080201a270a0f0d0000c03f15806b36401d" +
+        "0000c03f12140d0000000015ef04353f1d0000000025f504353f2800300038004800500058006d0000803f750000803f78e58302800100" +
+        "124e08d0be80809080201a270a0f0d0000983d150000a4ba1d0000204012140d0000000015ef04353f1d0000000025f504353f28003000" +
+        "38004800500058006d0000803f750000803f78cab703800100124e08d58783809080201a270a0f0d0000c03f150000a4ba1d0000204012" +
+        "140d0000000015feff7f3f1d0000000025000000002800300038004800500058006d0000803f750000803f78d2b703800100124d088f9a" +
+        "ae809080201a270a0f0d00000000150000a4ba1d0000c03f12140d0000000015ef04353f1d0000000025f504353f280030003800480050" +
+        "0058006d0000803f750000803f78c75c8001000e0000000a0c08a1f2c3af0d100018aeb302010000001d0002000000010100a4b63e0100" +
+        "04000003030303000000000600000004000000000000000000000002000000000000000300000000000000000000000000000000060000" +
+        "00040000000000000000000000020000000000000003000000000000000000000000000000000600000004000000000000000000000002" +
+        "00000000000000030000000000000000000000000000000006000000040000000000000000000000020000000000000003000000000000" +
+        "00000000000000000000000000000000000000000000000000040000002bc000000000000021f9f0d5000000000400000001000000ec1d" +
+        "0000000000001932c284000000000300000001000000aa6b0000000000003e98ae2f000000000200000001000000ae9900000000000021" +
+        "f9f0d5000000000600000001000000090000000000000000000000000000000000000021f9f0d500000000ae990000000000001d4f9e31" +
+        "00000000e5810000000000001d4f9e3100000000472e0000000000001d4f9e3100000000cadb0000000000001d4f9e3100000000d2db00" +
+        "00000000001d4f9e3100000000e7610000000000001d4f9e31000000007d91000000000000c962f7b400000000676f0000000000002400" +
+        "00000100040001000000000200080001000000000200040001000000000002010001000000000102010001000000000202010001000000" +
+        "00000101000100000000010101000100000000020101000100000000000001000100000000010001000100000000020001000100000000" +
+        "00020200010000000001020200010000000002020200010000000000010200010000000001010200010000000002010200010000000000" +
+        "00020001000000000100020001000000000200020001000000000002080001000000000002040001000000000102080001000000000102" +
+        "04000100000000020208000100000000000108000100000000020204000100000000000104000100000000010108000100000000010104" +
+        "00010000000002010800010000000000000800010000000002010400010000000000000400010000000001000800010000000000000000" +
+        "00000000c962f7b40000000001000000676f000000000000c962f7b4000000000100000001000000240000000002080101000000000002" +
+        "04010100000000010208010100000000010204010100000000020208010100000000000108010100000000020204010100000000000104" +
+        "01010000000001010801010000000001010401010000000002010801010000000000000801010000000002010401010000000001000801" +
+        "01000000000000040101000000000200080101000000000100040101000000000200040101000000000002010101000000000102010101" +
+        "00000000020201010100000000000101010100000000010101010100000000020101010100000000000001010100000000010001010100" +
+        "00000002000101010000000000020201010000000001020201010000000002020201010000000000010201010000000001010201010000" +
+        "00000201020101000000000000020101000000000100020101000000000200020101000000000000000000000000c962f7b40000000001" +
+        "000000c3bf000000000000c962f7b400000000010000000100000024000000000208010100000000000204010100000000010208010100" +
+        "00000001020401010000000002020801010000000000010801010000000002020401010000000000010401010000000001010801010000" +
+        "00000101040101000000000201080101000000000000080101000000000201040101000000000100080101000000000000040101000000" +
+        "00020008010100000000010004010100000000020004010100000000000201010100000000010201010100000000020201010100000000" +
+        "00010101010000000001010101010000000002010101010000000000000101010000000001000101010000000002000101010000000000" +
+        "02020101000000000102020101000000000202020101000000000001020101000000000101020101000000000201020101000000000000" +
+        "020101000000000100020101000000000200020101000000000000000000000000c962f7b4000000000100000000000000000000000000" +
+        "0000000000000100000001000000");
+
     // ------------------------------------------------------------------
     // Builders
     // ------------------------------------------------------------------
@@ -150,6 +193,70 @@ public class MagalogResourceTests
     // ------------------------------------------------------------------
 
     [Fact]
+    public void Parse_RealVersion8_MatchesTheSims4StudioExport()
+    {
+        var magalog = new MagalogResource(Key, RealV8);
+
+        magalog.Version.Should().Be(8u);
+        magalog.K.Should().BeNull();
+        magalog.F.Should().BeNull();
+        // KeyList.resource_keys: one key, D5F0F921:00000000:99AE ("Desert Skies", a wall).
+        magalog.ResourceKeys.Should().Equal(new ResourceKey(0xD5F0F921, 0, 0x99AE));
+        // LotObjects.lot_id and the six lot_objects.
+        // The message has no field 1 here; the export shows the default 0.
+        magalog.LotId.Should().BeNull();
+        magalog.LotObjects.Select(o => o.Id).Should().Equal(
+            0x800100001F47ul, 0x800100001F48ul, 0x800100001F4Cul, 0x800100001F50ul, 0x80010000C3D5ul, 0x8001000B8D0Ful);
+        magalog.LotObjects.Select(o => o.ObjectDefGuid64).Should().Equal(
+            0x61E7ul, 0x917Dul, 0x81E5ul, 0xDBCAul, 0xDBD2ul, 0x2E47ul);
+
+        var first = magalog.LotObjects[0];
+        first.QuatPos.Translation.Should().Be(new MagalogVector3(2.04296875f, 0.799530029f, 2.5f));
+        first.QuatPos.Orientation.Should().Be(new MagalogQuaternion(0f, 0.999999881f, 0f, 0f));
+        first.ParentId.Should().Be(0x80010000C3D5ul);
+        first.SlotHash.Should().Be(0x7556E0BBu);
+        first.ParentType.Should().Be(1u);
+        first.ParentLocation.Should().Be(0x01685ACC00000020ul);
+        first.Scale.Should().Be(1f);
+        first.LightDimmerValue.Should().Be(1f);
+        first.LightColor.Should().BeNull();
+        first.ObjectDefGuid.Should().Be(0u);
+        first.Level.Should().Be(0u);
+        first.SlotIndex.Should().Be(0u);
+        first.ObjectStateIdx.Should().Be(0u);
+        first.GeoStateId.Should().Be(0u);
+        first.BuildbuyUseFlags.Should().BeNull();
+
+        var second = magalog.LotObjects[1];
+        second.QuatPos.Translation.Should().Be(new MagalogVector3(1.5f, -0.0012512207f, 1.80078125f));
+        second.QuatPos.Orientation.Should().Be(new MagalogQuaternion(0f, 0f, 0f, 1f));
+        second.ParentId.Should().Be(0x80010000C3D5ul);
+        second.SlotHash.Should().Be(0x0C30346Fu);
+        second.ParentLocation.Should().Be(0ul);
+
+        magalog.LotObjects[2].QuatPos.Translation.Y.Should().BeApproximately(2.850311f, 1e-5f);
+        magalog.LotObjects[2].ParentId.Should().Be(0ul);
+        magalog.LotObjects[5].QuatPos.Translation.Should().Be(new MagalogVector3(0f, -0.0012512207f, 1.5f));
+
+        // RoomData is in the blob: 1 wall of version 29 (the export), which is not decoded.
+        magalog.TailIds.Should().BeEmpty();
+        magalog.HasCompactTail.Should().BeFalse();
+        magalog.TailBlob.Length.Should().Be(1572);
+        magalog.RoomWallCount.Should().Be(1u);
+        magalog.FirstWallVersion.Should().Be((ushort)29);
+        magalog.Data.ToArray().Should().Equal(RealV8);
+    }
+
+    [Fact]
+    public void Parse_CompactTail_HasNoRoomWallCount()
+    {
+        var magalog = new MagalogResource(Key, RealV14);
+
+        magalog.RoomWallCount.Should().BeNull();
+        magalog.FirstWallVersion.Should().BeNull();
+    }
+
+    [Fact]
     public void Parse_RealVersion14Minimal_ReadsHeaderAndEmptyLists()
     {
         var magalog = new MagalogResource(Key, RealV14);
@@ -157,9 +264,9 @@ public class MagalogResourceTests
         magalog.Version.Should().Be(14u);
         magalog.K.Should().Be(2u);
         magalog.F.Should().Be(3f);
-        magalog.Links.Should().BeEmpty();
-        magalog.ObjectsUnknown1.Should().Be(0ul);
-        magalog.Objects.Should().BeEmpty();
+        magalog.ResourceKeys.Should().BeEmpty();
+        magalog.LotId.Should().Be(0ul);
+        magalog.LotObjects.Should().BeEmpty();
         magalog.TailIds.Should().BeEmpty();
         magalog.HasCompactTail.Should().BeTrue();
         magalog.TailPairs.Should().BeEmpty();
@@ -175,17 +282,17 @@ public class MagalogResourceTests
         magalog.Version.Should().Be(13u);
         magalog.K.Should().Be(2u);
         magalog.F.Should().BeNull();
-        magalog.Links.Should().HaveCount(2);
-        magalog.Links[0].ResourceType.Should().Be(0x319E4F1Du);
-        magalog.Links[0].ResourceGroup.Should().Be(0u);
-        magalog.Links[0].Instance.Should().Be(151493ul);
-        magalog.Objects.Should().HaveCount(2);
-        magalog.Objects[0].Position.Should().Be(new MagalogVector3(2f, 1f, 2f));
-        magalog.Objects[0].Rotation.Should().Be(new MagalogQuaternion(0f, BitConverter.UInt32BitsToSingle(0x3F7FFFFE), 0f, 0f));
-        magalog.Objects[0].DefinitionInstance.Should().Be(151928ul);
-        magalog.Objects[0].Unknown13.Should().Be(1f);
-        magalog.Objects[0].Unknown14.Should().Be(1f);
-        magalog.Objects[1].DefinitionInstance.Should().Be(151493ul);
+        magalog.ResourceKeys.Should().HaveCount(2);
+        magalog.ResourceKeys[0].ResourceType.Should().Be(0x319E4F1Du);
+        magalog.ResourceKeys[0].ResourceGroup.Should().Be(0u);
+        magalog.ResourceKeys[0].Instance.Should().Be(151493ul);
+        magalog.LotObjects.Should().HaveCount(2);
+        magalog.LotObjects[0].QuatPos.Translation.Should().Be(new MagalogVector3(2f, 1f, 2f));
+        magalog.LotObjects[0].QuatPos.Orientation.Should().Be(new MagalogQuaternion(0f, BitConverter.UInt32BitsToSingle(0x3F7FFFFE), 0f, 0f));
+        magalog.LotObjects[0].ObjectDefGuid64.Should().Be(151928ul);
+        magalog.LotObjects[0].Scale.Should().Be(1f);
+        magalog.LotObjects[0].LightDimmerValue.Should().Be(1f);
+        magalog.LotObjects[1].ObjectDefGuid64.Should().Be(151493ul);
         magalog.TailIds.Should().BeEmpty();
         magalog.HasCompactTail.Should().BeTrue();
         magalog.TailPairs.Should().BeEmpty();
@@ -200,11 +307,11 @@ public class MagalogResourceTests
         magalog.Version.Should().Be(11u);
         magalog.K.Should().Be(2u);
         magalog.F.Should().BeNull();
-        magalog.Links.Should().BeEmpty();
-        magalog.Objects.Should().HaveCount(3);
-        magalog.Objects[0].ParentObjectId.Should().Be(0ul);
-        magalog.Objects[1].ParentObjectId.Should().Be(magalog.Objects[0].ObjectId);
-        magalog.Objects[2].ParentObjectId.Should().Be(magalog.Objects[0].ObjectId);
+        magalog.ResourceKeys.Should().BeEmpty();
+        magalog.LotObjects.Should().HaveCount(3);
+        magalog.LotObjects[0].ParentId.Should().Be(0ul);
+        magalog.LotObjects[1].ParentId.Should().Be(magalog.LotObjects[0].Id);
+        magalog.LotObjects[2].ParentId.Should().Be(magalog.LotObjects[0].Id);
         magalog.TailIds.Should().BeEmpty();
         magalog.HasCompactTail.Should().BeTrue();
         magalog.TailPairs.Should().BeEmpty();
@@ -226,8 +333,8 @@ public class MagalogResourceTests
         magalog.Version.Should().Be(version);
         magalog.K.Should().BeNull();
         magalog.F.Should().BeNull();
-        magalog.Links.Should().Equal(new ResourceKey(0x319E4F1D, 0, 25063), new ResourceKey(0xB4F762C9, 0, 5));
-        magalog.Objects.Should().HaveCount(2);
+        magalog.ResourceKeys.Should().Equal(new ResourceKey(0x319E4F1D, 0, 25063), new ResourceKey(0xB4F762C9, 0, 5));
+        magalog.LotObjects.Should().HaveCount(2);
         magalog.TailIds.Should().BeEmpty();
         magalog.HasCompactTail.Should().BeFalse();
         magalog.TailPairs.Should().BeEmpty();
@@ -240,8 +347,8 @@ public class MagalogResourceTests
         var magalog = new MagalogResource(Key, Build(11, 0));
 
         magalog.K.Should().Be(0u);
-        magalog.Links.Should().HaveCount(2);
-        magalog.Objects.Should().HaveCount(2);
+        magalog.ResourceKeys.Should().HaveCount(2);
+        magalog.LotObjects.Should().HaveCount(2);
         magalog.HasCompactTail.Should().BeFalse();
         magalog.TailBlob.ToArray().Should().Equal(Blob);
     }
@@ -264,8 +371,8 @@ public class MagalogResourceTests
         var magalog = new MagalogResource(Key, Build(13, 0));
 
         magalog.F.Should().BeNull();
-        magalog.Links.Should().HaveCount(2);
-        magalog.Objects.Should().HaveCount(2);
+        magalog.ResourceKeys.Should().HaveCount(2);
+        magalog.LotObjects.Should().HaveCount(2);
         magalog.TailIds.Should().Equal(0x414B9ul, 0x4FDFul);
         magalog.HasCompactTail.Should().BeFalse();
         magalog.TailBlob.ToArray().Should().Equal(Blob);
@@ -295,8 +402,8 @@ public class MagalogResourceTests
         magalog.Version.Should().Be(version);
         magalog.K.Should().Be(k);
         magalog.F.Should().Be(f);
-        magalog.Links.Should().HaveCount(2);
-        magalog.Objects.Should().HaveCount(2);
+        magalog.ResourceKeys.Should().HaveCount(2);
+        magalog.LotObjects.Should().HaveCount(2);
         magalog.TailIds.Should().Equal(0x414B9ul, 0x4FDFul);
         magalog.HasCompactTail.Should().Be(k == 2);
         magalog.TailPairs.Count.Should().Be(k == 2 ? 2 : 0);
@@ -307,31 +414,31 @@ public class MagalogResourceTests
     public void Parse_ObjectFields_AreMapped()
     {
         var magalog = new MagalogResource(Key, Build(15, 2));
-        var first = magalog.Objects[0];
-        var second = magalog.Objects[1];
+        var first = magalog.LotObjects[0];
+        var second = magalog.LotObjects[1];
 
-        first.ObjectId.Should().Be(100ul);
-        first.Position.Should().Be(new MagalogVector3(2.043f, 0.8f, 2.5f));
-        first.Rotation.Should().Be(new MagalogQuaternion(0f, 1f, 0f, 0f));
-        first.Unknown5.Should().Be(0u);
-        first.ParentObjectId.Should().Be(0ul);
-        first.Unknown7.Should().Be(0u);
-        first.Unknown9.Should().Be(5u);
-        first.Unknown10.Should().Be(1u);
-        first.Unknown11.Should().Be(77ul);
-        first.Unknown12.Should().BeNull();
-        first.Unknown13.Should().Be(1.5f);
-        first.Unknown14.Should().Be(1f);
-        first.DefinitionInstance.Should().Be(25063ul);
-        first.Unknown16.Should().Be(9u);
-        first.Unknown19.Should().BeNull();
+        first.Id.Should().Be(100ul);
+        first.QuatPos.Translation.Should().Be(new MagalogVector3(2.043f, 0.8f, 2.5f));
+        first.QuatPos.Orientation.Should().Be(new MagalogQuaternion(0f, 1f, 0f, 0f));
+        first.Level.Should().Be(0u);
+        first.ParentId.Should().Be(0ul);
+        first.SlotHash.Should().Be(0u);
+        first.ObjectStateIdx.Should().Be(5u);
+        first.ParentType.Should().Be(1u);
+        first.ParentLocation.Should().Be(77ul);
+        first.LightColor.Should().BeNull();
+        first.Scale.Should().Be(1.5f);
+        first.LightDimmerValue.Should().Be(1f);
+        first.ObjectDefGuid64.Should().Be(25063ul);
+        first.GeoStateId.Should().Be(9u);
+        first.BuildbuyUseFlags.Should().BeNull();
 
-        second.ObjectId.Should().Be(101ul);
-        second.ParentObjectId.Should().Be(100ul);
-        second.Unknown7.Should().Be(1968627899u);
-        second.Unknown12.Should().Be(new MagalogVector3(0.88f, 0.88f, 0.88f));
-        second.Unknown19.Should().Be(4u);
-        second.DefinitionInstance.Should().Be(26000ul);
+        second.Id.Should().Be(101ul);
+        second.ParentId.Should().Be(100ul);
+        second.SlotHash.Should().Be(1968627899u);
+        second.LightColor.Should().Be(new MagalogVector3(0.88f, 0.88f, 0.88f));
+        second.BuildbuyUseFlags.Should().Be(4u);
+        second.ObjectDefGuid64.Should().Be(26000ul);
     }
 
     [Fact]
@@ -341,8 +448,8 @@ public class MagalogResourceTests
         var b = MessageB(Object(1149265946644119587, 0, 0, 1), MessageField(2, []));
         var magalog = new MagalogResource(Key, Build(15, 0, b: b));
 
-        magalog.Objects[0].ObjectId.Should().Be(1149265946644119587ul);
-        magalog.Objects[1].Should().Be(new MagalogObject(0, default, default, 0, 0, 0, 0, 0, 0, null, 0f, 0f, 0, 0, null));
+        magalog.LotObjects[0].Id.Should().Be(1149265946644119587ul);
+        magalog.LotObjects[1].Should().Be(new MagalogLotObject(0, default, 0, 0, 0, 0, 0, 0, 0, 0, null, 0f, 0f, 0, 0, 0, null));
     }
 
     [Fact]
@@ -351,7 +458,7 @@ public class MagalogResourceTests
         var a = MessageA((0x319E4F1D, 1)).Concat(VarintField(9, 3)).ToArray();
         var magalog = new MagalogResource(Key, Build(15, 0, a: a));
 
-        magalog.Links.Should().HaveCount(1);
+        magalog.ResourceKeys.Should().HaveCount(1);
         magalog.Data.ToArray().Should().Equal(Build(15, 0, a: a));
     }
 
@@ -360,8 +467,8 @@ public class MagalogResourceTests
     {
         var magalog = new MagalogResource(Key, Build(14, 2, a: []));
 
-        magalog.Links.Should().BeEmpty();
-        magalog.Objects.Should().HaveCount(2);
+        magalog.ResourceKeys.Should().BeEmpty();
+        magalog.LotObjects.Should().HaveCount(2);
     }
 
     [Fact]
@@ -369,8 +476,8 @@ public class MagalogResourceTests
     {
         var magalog = new MagalogResource(Key, Build(14, 2, b: Object(1, 0, 0, 2)));
 
-        magalog.ObjectsUnknown1.Should().BeNull();
-        magalog.Objects.Should().HaveCount(1);
+        magalog.LotId.Should().BeNull();
+        magalog.LotObjects.Should().HaveCount(1);
     }
 
     // ------------------------------------------------------------------
@@ -399,6 +506,7 @@ public class MagalogResourceTests
     [Fact]
     public void RoundTrip_RealResources_AreByteIdentical()
     {
+        new MagalogResource(Key, RealV8).Data.ToArray().Should().Equal(RealV8);
         new MagalogResource(Key, RealV14).Data.ToArray().Should().Equal(RealV14);
         new MagalogResource(Key, RealV13).Data.ToArray().Should().Equal(RealV13);
         new MagalogResource(Key, RealV11).Data.ToArray().Should().Equal(RealV11);
@@ -412,8 +520,8 @@ public class MagalogResourceTests
         magalog.IsEmpty.Should().BeTrue();
         magalog.Version.Should().Be(0u);
         magalog.K.Should().BeNull();
-        magalog.Links.Should().BeEmpty();
-        magalog.Objects.Should().BeEmpty();
+        magalog.ResourceKeys.Should().BeEmpty();
+        magalog.LotObjects.Should().BeEmpty();
         magalog.TailBlob.Length.Should().Be(0);
         magalog.Data.Length.Should().Be(0);
     }
@@ -680,7 +788,7 @@ public class MagalogResourceTests
 
         var magalog = new MagalogResource(Key, Build(14, 0, b: b));
 
-        magalog.Objects.Should().HaveCount(MagalogResource.MaxCount);
+        magalog.LotObjects.Should().HaveCount(MagalogResource.MaxCount);
     }
 
     // ------------------------------------------------------------------
