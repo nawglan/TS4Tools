@@ -65,7 +65,7 @@ public sealed record ResourceViewerSelection(object EditorViewModel, IResource? 
 /// <para>Routing: STBL, NameMap, Text, SimData, RCOL (incl. GEOM), DeformerMap and every catalog family use their
 /// dedicated editors; images (PNG/JPEG, DDS/DST when DDS preview is on), RLE/RLES and LRLE (DDS preview on) and
 /// JFIF thumbnails use the image viewer (an LRLE whose mip 0 does not decode gets its Value text); combined tuning
-/// shows its Value text with its XML below it (decoded for the DATA form); any other wrapper shows its Value text; the default wrapper falls back to a DDS preview for DDS data (legacy DDSControl also lists 0x8FFB80F6), then fallback hex, then fallback text when the
+/// shows its properties (a short summary for the text form) with its XML below them (decoded for the DATA form); any other wrapper shows its Value text; the default wrapper falls back to a DDS preview for DDS data (legacy DDSControl also lists 0x8FFB80F6), then fallback hex, then fallback text when the
 /// data looks textual, and otherwise hex (legacy shows nothing, TS4Tools always offers hex).</para>
 /// </remarks>
 public static class ResourceViewerFactory
@@ -279,9 +279,10 @@ public static class ResourceViewerFactory
     }
 
     /// <summary>
-    /// Most characters of combined tuning XML shown below the Value text: the longest text <see cref="XmlLayout"/>
-    /// formats. The largest game resource decodes to about 42 million characters, which a text box cannot show; a
-    /// longer result is not shown at all.
+    /// Most characters of decoded combined tuning XML (the DATA form) shown below the Value text: the longest text
+    /// <see cref="XmlLayout"/> formats. The largest game resource decodes to about 42 million characters, which a
+    /// text box cannot show; a longer result is not decoded further and not shown. The text form needs no decoding,
+    /// so its limit is the one of every Value text, <see cref="ValueBuilder.MaxLength"/>.
     /// </summary>
     internal const int MaxCombinedTuningPreviewChars = XmlLayout.MaxInputLength;
 
@@ -292,8 +293,27 @@ public static class ResourceViewerFactory
     /// </summary>
     internal const int MaxCombinedTuningLineChars = 300_000;
 
+    /// <summary>
+    /// The read-only Value view model for <paramref name="wrapper"/>: what the Value view shows for a wrapper
+    /// without a dedicated editor, and what the floating Value window shows for any wrapper. Both go through this
+    /// method, so a wrapper with its own presentation (combined tuning) looks the same in both.
+    /// </summary>
+    /// <remarks>Source: MainForm.cs lines 2867-2890 (ValueClick) and 2947-2955 (GetPreviewControl: Value text).</remarks>
+    public static ValueViewerViewModel CreateValueViewer(object wrapper, ResourceViewerOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(wrapper);
+        ArgumentNullException.ThrowIfNull(options);
+        if (wrapper is CombinedTuningResource { IsEmpty: false } combined)
+            return (ValueViewerViewModel)CombinedTuningView(combined, options).EditorViewModel;
+
+        var vm = new ValueViewerViewModel();
+        vm.LoadWrapper(wrapper);
+        return vm;
+    }
+
     private static ResourceViewerSelection CombinedTuningView(CombinedTuningResource combined, ResourceViewerOptions options) =>
-        CombinedTuningView(combined, options.PrettyPrintXml, MaxCombinedTuningPreviewChars, MaxCombinedTuningLineChars);
+        CombinedTuningView(combined, options.PrettyPrintXml,
+            combined.IsXml ? ValueBuilder.MaxLength : MaxCombinedTuningPreviewChars, MaxCombinedTuningLineChars);
 
     /// <summary>
     /// The Value view of a combined tuning resource with its XML below the properties. For the binary DATA form the
@@ -350,8 +370,9 @@ public static class ResourceViewerFactory
     {
         if (combined.IsXml)
         {
-            // UTF-8 uses at most 3 bytes per UTF-16 character, so more bytes than this cannot fit: do not decode.
-            if (combined.Length > 3L * maxChars)
+            // UTF-8 uses at most 3 bytes per UTF-16 character, so more bytes than this (plus a 3-byte BOM, which
+            // Text leaves out) cannot fit: do not decode.
+            if (combined.Length > 3L * maxChars + 3)
                 throw new PreviewLimitException();
             string text = combined.Text;
             return text.Length <= maxChars ? text : throw new PreviewLimitException();

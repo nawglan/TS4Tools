@@ -156,8 +156,8 @@ public partial class MainWindowViewModel
     private void ShowValue()
     {
         if (_currentResourceWrapper == null || SelectedResource == null) return;
-        var vm = new ValueViewerViewModel();
-        vm.LoadWrapper(_currentResourceWrapper);
+        var vm = ResourceViewerFactory.CreateValueViewer(_currentResourceWrapper,
+            ResourceViewerOptions.From(ShellSettings, forceHex: false));
         var window = new Views.Dialogs.FloatingPreviewWindow();
         window.SetContent(new ValueViewerView { DataContext = vm }, SelectedResource.InstanceName ?? SelectedResource.DisplayKey);
         ShowOwned(window);

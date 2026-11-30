@@ -75,6 +75,7 @@ public sealed class CombinedTuningResource : TypedResource
     private const int ColumnEntrySize = 20;
     private const int MaxDirectoryCount = 4096;
     private const int MaxNameBytes = 256; // schema, column and table names; the longest in game data has 18 bytes
+    private const int MaxQuotedNameChars = 256; // most characters of a tag or attribute name quoted in a message
     private const int DocumentRowSize = 20;
     private const int NodeRowSize = 12;
     private const int AttributeRowSize = 8;
@@ -540,7 +541,13 @@ public sealed class CombinedTuningResource : TypedResource
             catch (XmlException)
             {
                 // The name comes from the data and has no length limit, so the message quotes only its start.
-                string start = s.Length <= MaxNameBytes ? s : s[..MaxNameBytes] + "...";
+                string start = s;
+                if (s.Length > MaxQuotedNameChars)
+                {
+                    // Do not cut between the two halves of a surrogate pair.
+                    int cut = char.IsHighSurrogate(s[MaxQuotedNameChars - 1]) ? MaxQuotedNameChars - 1 : MaxQuotedNameChars;
+                    start = s[..cut] + "...";
+                }
                 throw new ResourceFormatException($"Combined tuning name '{start}' is not an XML name");
             }
             return _nameCache[index] = s;

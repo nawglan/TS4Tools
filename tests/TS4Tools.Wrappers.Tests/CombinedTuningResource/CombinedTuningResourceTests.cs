@@ -415,6 +415,20 @@ public class CombinedTuningResourceTests
     }
 
     [Fact]
+    public void ToXml_LongInvalidNameWithASurrogatePairAtTheCut_IsQuotedWithoutHalfAPair()
+    {
+        // The 256th and 257th UTF-16 units of the name are one character outside the BMP (U+1F600).
+        var resource = new CombinedTuningResource(Key,
+            PackedXml.Build(new PackedXml.Element("1" + new string('a', 254) + "\U0001F600" + "tail", [], [])).Data);
+
+        var act = () => resource.ToXml();
+
+        string message = act.Should().Throw<ResourceFormatException>().Which.Message;
+        message.Should().Contain(new string('a', 254) + "...");
+        message.Any(char.IsSurrogate).Should().BeFalse();
+    }
+
+    [Fact]
     public void ToXml_ControlCharacter_IsRefused()
     {
         var resource = new CombinedTuningResource(Key,

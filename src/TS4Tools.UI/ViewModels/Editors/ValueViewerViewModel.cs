@@ -67,7 +67,9 @@ public partial class ValueViewerViewModel : ViewModelBase
     /// </param>
     /// <param name="valueOf">
     /// The object whose Value text is shown when that is not the wrapper itself, e.g. a summary of a wrapper whose
-    /// own Value text would repeat the appendix; null for the wrapper (no legacy equivalent).
+    /// own Value text would repeat the appendix; null for the wrapper (no legacy equivalent). <see cref="Refresh"/>
+    /// reads this object again, so pass it only when it stays true for the wrapper (a read-only wrapper, or an
+    /// object that reads the wrapper). A bridged legacy wrapper always shows its own Value text and ignores it.
     /// </param>
     public void LoadWrapper(object wrapper, string? note = null, string? appendix = null, object? valueOf = null)
     {
@@ -117,13 +119,13 @@ public partial class ValueViewerViewModel : ViewModelBase
     [RelayCommand]
     public void Refresh()
     {
-        if (_wrapper == null) return;
+        if (_wrapper == null || _valueSource == null) return;
         try
         {
             // A bridged legacy wrapper shows its own Value text, as s4pe does (MainForm.cs lines 2951-2953).
             Text = Decorate(_wrapper is LegacyResourceAdapter legacy
                 ? legacy.GetValueText()
-                : ValueBuilder.Build(_valueSource ?? _wrapper));
+                : ValueBuilder.Build(_valueSource));
         }
         catch (Exception ex) when (ex is TargetInvocationException or InvalidOperationException or NotSupportedException or ArgumentException)
         {
