@@ -12,6 +12,22 @@ namespace TS4Tools.Wrappers;
 /// <param name="Payload">The bytes after the header; the length is fixed for each kind.</param>
 public readonly record struct ClipCompanionRecord(uint Kind, uint Unknown1, uint Unknown2, ReadOnlyMemory<byte> Payload)
 {
+    /// <summary>True when the kind, both header values and the payload bytes (compared by content) are equal.</summary>
+    public bool Equals(ClipCompanionRecord other) =>
+        Kind == other.Kind && Unknown1 == other.Unknown1 && Unknown2 == other.Unknown2
+        && Payload.Span.SequenceEqual(other.Payload.Span);
+
+    /// <summary>A hash of the kind, both header values and the payload bytes.</summary>
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Kind);
+        hash.Add(Unknown1);
+        hash.Add(Unknown2);
+        hash.AddBytes(Payload.Span);
+        return hash.ToHashCode();
+    }
+
     /// <summary>The kind in hex, the two header values and the payload in hex.</summary>
     public override string ToString() =>
         $"0x{Kind:X8}: {Unknown1}, {Unknown2}, payload {Convert.ToHexString(Payload.Span)}";
@@ -21,12 +37,12 @@ public readonly record struct ClipCompanionRecord(uint Kind, uint Unknown1, uint
 /// One entry of <see cref="ClipCompanionResource.SyncPointSets"/>: the instance id of a sync point schema and the
 /// points of the clip for that schema.
 /// </summary>
-/// <param name="SchemaId">Instance id of a sync point schema (<see cref="SyncPointSchemaResource"/>, 0x2D277213), or 0.</param>
-/// <param name="Points">The points, in file order; empty when <paramref name="SchemaId"/> is 0.</param>
-public sealed record ClipSyncPointSet(ulong SchemaId, IReadOnlyList<SyncPoint> Points)
+/// <param name="SchemaInstance">Instance id of a sync point schema (<see cref="SyncPointSchemaResource"/>, 0x2D277213), or 0.</param>
+/// <param name="Points">The points, in file order; empty when <paramref name="SchemaInstance"/> is 0.</param>
+public sealed record ClipSyncPointSet(ulong SchemaInstance, IReadOnlyList<SyncPoint> Points)
 {
     /// <summary>The schema id in hex and the number of points.</summary>
-    public override string ToString() => $"0x{SchemaId:X16}: {Points.Count} points";
+    public override string ToString() => $"0x{SchemaInstance:X16}: {Points.Count} points";
 }
 
 /// <summary>
@@ -43,7 +59,7 @@ public sealed record ClipSyncPointSet(ulong SchemaId, IReadOnlyList<SyncPoint> P
 /// uint32 version (4, 5 or 6), uint32 recordCount,
 /// recordCount times: uint32 kind, uint32 unknown1, uint32 unknown2, payload (length depends on kind and version),
 /// uint32 setCount (0 or 1 in game data),
-/// setCount times: uint64 schemaId, then only when schemaId is not 0: uint32 pointCount,
+/// setCount times: uint64 schemaInstance, then only when schemaInstance is not 0: uint32 pointCount,
 ///                 pointCount times: uint32 target, float value, float timecode
 /// </code>
 /// <para>Payload length in bytes per kind: 1 and 2: 20; 3: 4; 4: 12; 0x986E1E25: 4 in version 4, 12 in versions 5 and
@@ -114,7 +130,7 @@ public sealed class ClipCompanionResource : TypedResource
         [0xBA1EC054] = 0,
         [0xCA72D6FB] = 0,
         [0xCCA299FB] = 0,
-    };
+    }.ToFrozenDictionary();
 
     private byte[] _raw = [];
 
@@ -173,16 +189,16 @@ public sealed class ClipCompanionResource : TypedResource
         var sets = new ClipSyncPointSet[setCount];
         for (int i = 0; i < setCount; i++)
         {
-            ulong schemaId = reader.ReadUInt64();
+            ulong schemaInstance = reader.ReadUInt64();
             SyncPoint[] points = [];
-            if (schemaId != 0)
+            if (schemaInstance != 0)
             {
                 int pointCount = reader.CheckCount(reader.ReadUInt32(), PointSize, "sync points");
                 points = new SyncPoint[pointCount];
                 for (int j = 0; j < pointCount; j++)
                     points[j] = new SyncPoint(reader.ReadUInt32(), reader.ReadSingle(), reader.ReadSingle());
             }
-            sets[i] = new ClipSyncPointSet(schemaId, points);
+            sets[i] = new ClipSyncPointSet(schemaInstance, points);
         }
         reader.ExpectEnd();
 

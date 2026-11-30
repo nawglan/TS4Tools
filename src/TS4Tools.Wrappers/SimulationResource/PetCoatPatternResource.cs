@@ -39,8 +39,14 @@ public sealed class PetCoatPatternResource : TypedResource
     /// <summary>Type ID for pet coat patterns.</summary>
     public const uint TypeId = 0xC4DFAE6D;
 
-    /// <summary>The only version found in game data.</summary>
-    public const uint SupportedVersion = 6;
+    /// <summary>The highest (and only) version found in game data.</summary>
+    public const uint MaxSupportedVersion = 6;
+
+    /// <summary>
+    /// The versions the wrapper reads, in ascending order. A version that is not in this list has no verified layout
+    /// and is refused.
+    /// </summary>
+    public static IReadOnlyList<uint> SupportedVersions { get; } = [MaxSupportedVersion];
 
     private byte[] _raw = [];
 
@@ -89,8 +95,8 @@ public sealed class PetCoatPatternResource : TypedResource
         // Layout verified against game data (see class remarks); no legacy parser exists.
         var reader = new BoundedSpanReader(data, "Pet coat pattern");
         uint version = reader.ReadUInt32();
-        if (version != SupportedVersion)
-            throw new UnsupportedResourceVersionException("Pet coat pattern", version, SupportedVersion);
+        if (!SupportedVersions.Contains(version))
+            throw new UnsupportedResourceVersionException("Pet coat pattern", version, MaxSupportedVersion);
 
         var ageGender = (AgeGenderFlags)reader.ReadUInt32();
         uint speciesFlags = reader.ReadUInt32();
@@ -105,7 +111,7 @@ public sealed class PetCoatPatternResource : TypedResource
         for (int i = 0; i < layerCount; i++)
             layers[i] = new PeltLayer(reader.ReadUInt64(), reader.ReadUInt32());
 
-        var tags = CasPresetReading.ReadTags(ref reader, use32BitValue: true);
+        var tags = CaspFlagList.ReadTags(ref reader, use32BitValue: true);
         reader.ExpectEnd();
 
         _raw = data.ToArray();

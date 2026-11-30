@@ -6,13 +6,13 @@ namespace TS4Tools.Wrappers;
 /// One point of a <see cref="TransformPathResource"/>: three floats that read as a position, four floats that read as
 /// a rotation quaternion (x, y, z, w) and, from version 2, a uint32.
 /// </summary>
-/// <param name="PositionX">First float (inferred: position x).</param>
-/// <param name="PositionY">Second float (inferred: position y).</param>
-/// <param name="PositionZ">Third float (inferred: position z).</param>
-/// <param name="RotationX">Fourth float (inferred: rotation x).</param>
-/// <param name="RotationY">Fifth float (inferred: rotation y).</param>
-/// <param name="RotationZ">Sixth float (inferred: rotation z).</param>
-/// <param name="RotationW">Seventh float (inferred: rotation w).</param>
+/// <param name="PositionX">First float. Inferred from the values, not confirmed: position x.</param>
+/// <param name="PositionY">Second float. Inferred from the values, not confirmed: position y.</param>
+/// <param name="PositionZ">Third float. Inferred from the values, not confirmed: position z.</param>
+/// <param name="RotationX">Fourth float. Inferred from the values, not confirmed: rotation x.</param>
+/// <param name="RotationY">Fifth float. Inferred from the values, not confirmed: rotation y.</param>
+/// <param name="RotationZ">Sixth float. Inferred from the values, not confirmed: rotation z.</param>
+/// <param name="RotationW">Seventh float. Inferred from the values, not confirmed: rotation w.</param>
 /// <param name="Unknown1">
 /// The uint32 that version 2 adds (0, or one of 100-102, 110-112, 200-202, 210-212, 600 and 601 in game data; meaning
 /// not established); null in version 1.

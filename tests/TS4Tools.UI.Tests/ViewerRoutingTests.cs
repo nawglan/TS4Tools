@@ -392,7 +392,7 @@ public sealed class ViewerRoutingTests
     public void CasAndAnimationSideWrappers_RouteToValueView()
     {
         // The CAS preset, hotspot control, pelt layer, pet coat pattern, sim preset, clip companion data, transform
-        // path and color timeline have no dedicated editor: they show their properties as text
+        // path, color timeline and audio property (PRPX) have no dedicated editor: they show their properties as text
         // (ResourceViewerFactory.CreateForWrapper). Pinned so a change of view is deliberate.
         Route<CasPresetResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<HotspotControlResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
@@ -402,6 +402,7 @@ public sealed class ViewerRoutingTests
         Route<ClipCompanionResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<TransformPathResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<ColorTimelineResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<AudioPropertyResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
     }
 
     /// <summary>

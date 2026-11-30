@@ -8,6 +8,7 @@
   <ItemGroup>
     <Using Include="System.Buffers.Binary" />
     <Using Include="System.Collections" />
+    <Using Include="System.Collections.Frozen" />
     <Using Include="System.Diagnostics.CodeAnalysis" />
     <Using Include="System.Runtime.InteropServices" />
     <Using Include="System.Text" />

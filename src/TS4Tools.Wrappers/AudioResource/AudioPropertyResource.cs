@@ -59,11 +59,14 @@ public sealed class AudioPropertyResource : TypedResource
     /// <summary>Type ID for audio property resources.</summary>
     public const uint TypeId = 0xFD04E3BE;
 
-    /// <summary>The lowest version found in game data.</summary>
-    public const ushort MinSupportedVersion = 1;
-
     /// <summary>The highest version found in game data.</summary>
-    public const ushort MaxSupportedVersion = 7;
+    public const uint MaxSupportedVersion = 7;
+
+    /// <summary>
+    /// The versions the wrapper reads, in ascending order (1 to 7, all of them in game data). The file stores the
+    /// version as a uint16.
+    /// </summary>
+    public static IReadOnlyList<uint> SupportedVersions { get; } = [1, 2, 3, 4, 5, 6, 7];
 
     private const string Name = "Audio property";
 
@@ -159,7 +162,7 @@ public sealed class AudioPropertyResource : TypedResource
         // Layout verified against game data (see class remarks); no legacy parser exists.
         var reader = new BoundedSpanReader(data, Name);
         ushort version = reader.ReadUInt16();
-        if (version is < MinSupportedVersion or > MaxSupportedVersion)
+        if (!SupportedVersions.Contains(version))
             throw new UnsupportedResourceVersionException(Name, version, MaxSupportedVersion);
 
         ulong parent = reader.ReadUInt64();

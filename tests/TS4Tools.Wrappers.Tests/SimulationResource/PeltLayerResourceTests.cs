@@ -43,12 +43,12 @@ public class PeltLayerResourceTests
         layer.SpeciesFlags.Should().Be(0x14u);
         layer.Unknown1.Should().Be(5f);
         layer.Unknown2.Should().Be(2);
-        layer.LinkedLayerKey.Should().BeNull();
+        layer.LinkedLayerInstance.Should().BeNull();
         layer.NameKey.Should().Be(0xC4FA1C4Cu);
         layer.GameplayLockedDescriptionKey.Should().BeNull();
         layer.Unknown3.Should().BeNull();
-        layer.RleImageKey.Should().Be(0x8BDE22F69D4D2893ul);
-        layer.DstImageKey.Should().Be(0x53165E0EAC2492C1ul);
+        layer.RleImageInstance.Should().Be(0x8BDE22F69D4D2893ul);
+        layer.DstImageInstance.Should().Be(0x53165E0EAC2492C1ul);
         layer.Tags.Should().Equal(new CaspFlag(0x75, 0x6B0));
     }
 
@@ -60,11 +60,11 @@ public class PeltLayerResourceTests
         layer.Version.Should().Be(6u);
         layer.SpeciesFlags.Should().Be(0x02u);
         layer.Unknown2.Should().Be(1);
-        layer.LinkedLayerKey.Should().Be(0x4ACF9ul);
+        layer.LinkedLayerInstance.Should().Be(0x4ACF9ul);
         layer.NameKey.Should().Be(0u);
         layer.GameplayLockedDescriptionKey.Should().BeNull();
-        layer.RleImageKey.Should().Be(0xCA2467E0A4D2B860ul);
-        layer.DstImageKey.Should().Be(0ul);
+        layer.RleImageInstance.Should().Be(0xCA2467E0A4D2B860ul);
+        layer.DstImageInstance.Should().Be(0ul);
         layer.Tags.Should().Equal(new CaspFlag(0x6D, 0xADB));
     }
 
@@ -75,12 +75,12 @@ public class PeltLayerResourceTests
 
         layer.Version.Should().Be(8u);
         layer.Unknown2.Should().Be(6);
-        layer.LinkedLayerKey.Should().Be(0ul);
+        layer.LinkedLayerInstance.Should().Be(0ul);
         layer.NameKey.Should().Be(0u);
         layer.GameplayLockedDescriptionKey.Should().Be(0x159BEC65u);
         layer.Unknown3.Should().Be((byte)2);
-        layer.RleImageKey.Should().Be(0xB5B23004EA77D96Cul);
-        layer.DstImageKey.Should().Be(0x04A750E892EEB0B3ul);
+        layer.RleImageInstance.Should().Be(0xB5B23004EA77D96Cul);
+        layer.DstImageInstance.Should().Be(0x04A750E892EEB0B3ul);
         layer.Tags.Should().BeEmpty();
     }
 

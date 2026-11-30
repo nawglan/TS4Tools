@@ -195,11 +195,7 @@ public sealed class CasPresetResource : TypedResource
 
         float unknown8 = reader.ReadSingle();
 
-        int tagSize = CaspFlag.GetSerializedSize(use32BitValue: v12);
-        int tagCount = reader.CheckCount(reader.ReadUInt32(), tagSize, "tags");
-        var tags = new CaspFlag[tagCount];
-        for (int i = 0; i < tagCount; i++)
-            tags[i] = CaspFlag.Parse(reader.ReadSpan(tagSize), use32BitValue: v12);
+        var tags = CaspFlagList.ReadTags(ref reader, use32BitValue: v12);
         reader.ExpectEnd();
 
         _raw = data.ToArray();

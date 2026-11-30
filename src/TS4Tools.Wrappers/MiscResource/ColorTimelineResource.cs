@@ -36,8 +36,14 @@ public sealed class ColorTimelineResource : TypedResource
     /// <summary>Type ID for color timelines.</summary>
     public const uint TypeId = 0xFD57A8D7;
 
-    /// <summary>The only version found in game data.</summary>
-    public const uint SupportedVersion = 16;
+    /// <summary>The highest (and only) version found in game data.</summary>
+    public const uint MaxSupportedVersion = 16;
+
+    /// <summary>
+    /// The versions the wrapper reads, in ascending order. A version that is not in this list has no verified layout
+    /// and is refused.
+    /// </summary>
+    public static IReadOnlyList<uint> SupportedVersions { get; } = [MaxSupportedVersion];
 
     private byte[] _raw = [];
 
@@ -153,8 +159,8 @@ public sealed class ColorTimelineResource : TypedResource
         // data (see class remarks).
         var reader = new BoundedSpanReader(data, "Color timeline");
         uint version = reader.ReadUInt32();
-        if (version != SupportedVersion)
-            throw new UnsupportedResourceVersionException("Color timeline", version, SupportedVersion);
+        if (!SupportedVersions.Contains(version))
+            throw new UnsupportedResourceVersionException("Color timeline", version, MaxSupportedVersion);
 
         var ambient = ReadCurve(ref reader);
         var directional = ReadCurve(ref reader);

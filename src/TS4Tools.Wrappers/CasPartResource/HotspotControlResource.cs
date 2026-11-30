@@ -3,6 +3,10 @@ using TS4Tools.Resources;
 namespace TS4Tools.Wrappers.CasPartResource;
 
 /// <summary>One entry of <see cref="HotspotControlResource.Sliders"/>: four sim modifiers and their settings.</summary>
+/// <remarks>
+/// The name "slider" is inferred: the entry is a group of four sim modifier ids with two floats, which fits the
+/// controls that dragging a hotspot moves. It is not confirmed by a tool or an export.
+/// </remarks>
 /// <param name="Unknown1">
 /// First byte (1 to 63 in game data; meaning not established). The common values 7, 24, 32 and 63 suggest bit flags,
 /// perhaps of camera views.
@@ -121,6 +125,10 @@ public sealed class HotspotControlResource : TypedResource
     public uint Unknown8 { get; private set; }
 
     /// <summary>The sliders, in file order (0 to 4 in game data).</summary>
+    /// <remarks>
+    /// The name "slider" is inferred (a group of four sim modifiers with two floats). The type name "hotspot control"
+    /// comes from community tools, not from the game.
+    /// </remarks>
     public IReadOnlyList<HotspotSlider> Sliders { get; private set; } = [];
 
     /// <inheritdoc/>

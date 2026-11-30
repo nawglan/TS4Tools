@@ -386,9 +386,10 @@ public class GameFormatTypeRegistrationTests
     }
 
     // ------------------------------------------------------------------
-    // CAS and animation side types found by the full-game scan: CAS preset, hotspot control, pelt layer, pet coat
-    // pattern, sim preset, clip companion data, transform path and color timeline. No legacy wrapper; Extensions.txt
-    // names only 0xEAA32ADD, 0x8B18FF6E and 0x105205BA (as UNKN .bnry). The color timeline reuses the legacy
+    // CAS, animation and audio side types found by the full-game scan: CAS preset, hotspot control, pelt layer, pet
+    // coat pattern, sim preset, clip companion data, transform path, color timeline and audio property (PRPX). No
+    // legacy wrapper; Extensions.txt names only 0xEAA32ADD, 0x8B18FF6E and 0x105205BA (as UNKN .bnry) and
+    // 0xFD04E3BE (as PRPX .propx). The color timeline reuses the legacy
     // ColorTimeLine layout (WorldColorTimelineResource.cs lines 203-239). Each class has its own layout tests; the
     // game ships 0-byte resources of some of these types in its delta packages, so every one must wrap empty.
     // ------------------------------------------------------------------
@@ -402,6 +403,7 @@ public class GameFormatTypeRegistrationTests
     [InlineData(0x06AC244Fu, typeof(ClipCompanionResource))]
     [InlineData(0x3A1E944Eu, typeof(TransformPathResource))]
     [InlineData(0xFD57A8D7u, typeof(ColorTimelineResource))]
+    [InlineData(0xFD04E3BEu, typeof(AudioPropertyResource))]
     public void CasAndAnimationSideTypes_ResolveToWrapper_AndWrapEmptyAsEmpty(uint type, Type expected)
     {
         Registry.GetFactory(type).Should().NotBeNull();

@@ -17,15 +17,15 @@ namespace TS4Tools.Wrappers;
 /// data). Three versions exist:</para>
 /// <code>
 /// uint32 version (5, 6 or 8), uint32 speciesFlags, float unknown1, uint8 unknown2,
-/// [version 6+] uint64 linkedLayerKey,
+/// [version 6+] uint64 linkedLayerInstance,
 /// uint32 nameKey,
 /// [version 8] uint32 gameplayLockedDescriptionKey, uint8 unknown3,
-/// uint64 rleImageKey, uint64 dstImageKey,
+/// uint64 rleImageInstance, uint64 dstImageInstance,
 /// uint32 tagCount, then tagCount times: uint16 category, uint32 value
 /// </code>
-/// <para>What the evidence shows: <see cref="RleImageKey"/> is the instance of an RLE image (0x3453CF95) in all 514
-/// distinct values; <see cref="DstImageKey"/>, when not 0, is the instance of a DST image (0x00B2D882) in all 62
-/// distinct values; <see cref="LinkedLayerKey"/>, when not 0, is the instance of another pelt layer, and pet coat
+/// <para>What the evidence shows: <see cref="RleImageInstance"/> is the instance of an RLE image (0x3453CF95) in all 514
+/// distinct values; <see cref="DstImageInstance"/>, when not 0, is the instance of a DST image (0x00B2D882) in all 62
+/// distinct values; <see cref="LinkedLayerInstance"/>, when not 0, is the instance of another pelt layer, and pet coat
 /// patterns (0xC4DFAE6D) and sim outfits (0x025ED6F4) list pelt layers by instance. <see cref="NameKey"/> and
 /// <see cref="GameplayLockedDescriptionKey"/> are string table keys in all game data ("Calico 1", "Stripes 2", ...;
 /// "Requires Tattooing Skill Level 5"). <see cref="SpeciesFlags"/> holds only 0x02, 0x04, 0x08, 0x10, 0x20, 0x40 and
@@ -47,7 +47,7 @@ public sealed class PeltLayerResource : TypedResource
     /// <summary>The oldest version found in game data.</summary>
     public const uint Version5 = 5;
 
-    /// <summary>The version that adds <see cref="LinkedLayerKey"/>.</summary>
+    /// <summary>The version that adds <see cref="LinkedLayerInstance"/>.</summary>
     public const uint Version6 = 6;
 
     /// <summary>The version that adds <see cref="GameplayLockedDescriptionKey"/> and <see cref="Unknown3"/>.</summary>
@@ -83,7 +83,7 @@ public sealed class PeltLayerResource : TypedResource
     public byte Unknown2 { get; private set; }
 
     /// <summary>Instance of another pelt layer (0 for none); null before version 6.</summary>
-    public ulong? LinkedLayerKey { get; private set; }
+    public ulong? LinkedLayerInstance { get; private set; }
 
     /// <summary>String table key of the layer name; 0 for none.</summary>
     public uint NameKey { get; private set; }
@@ -97,10 +97,10 @@ public sealed class PeltLayerResource : TypedResource
     public byte? Unknown3 { get; private set; }
 
     /// <summary>Instance of an RLE image (0x3453CF95), the layer mask.</summary>
-    public ulong RleImageKey { get; private set; }
+    public ulong RleImageInstance { get; private set; }
 
     /// <summary>Instance of a DST image (0x00B2D882); 0 for none. Its role (possibly the thumbnail) is not established.</summary>
-    public ulong DstImageKey { get; private set; }
+    public ulong DstImageInstance { get; private set; }
 
     /// <summary>
     /// The tags, in file order, in the 6-byte form that CAS parts use from version 37 (<see cref="CaspFlag.Category"/>,
@@ -123,7 +123,7 @@ public sealed class PeltLayerResource : TypedResource
         uint speciesFlags = reader.ReadUInt32();
         float unknown1 = reader.ReadSingle();
         byte unknown2 = reader.ReadByte();
-        ulong? linkedLayerKey = version >= Version6 ? reader.ReadUInt64() : null;
+        ulong? linkedLayerInstance = version >= Version6 ? reader.ReadUInt64() : null;
         uint nameKey = reader.ReadUInt32();
         uint? lockedKey = null;
         byte? unknown3 = null;
@@ -133,9 +133,9 @@ public sealed class PeltLayerResource : TypedResource
             unknown3 = reader.ReadByte();
         }
 
-        ulong rleImageKey = reader.ReadUInt64();
-        ulong dstImageKey = reader.ReadUInt64();
-        var tags = CasPresetReading.ReadTags(ref reader, use32BitValue: true);
+        ulong rleImageInstance = reader.ReadUInt64();
+        ulong dstImageInstance = reader.ReadUInt64();
+        var tags = CaspFlagList.ReadTags(ref reader, use32BitValue: true);
         reader.ExpectEnd();
 
         _raw = data.ToArray();
@@ -143,12 +143,12 @@ public sealed class PeltLayerResource : TypedResource
         SpeciesFlags = speciesFlags;
         Unknown1 = unknown1;
         Unknown2 = unknown2;
-        LinkedLayerKey = linkedLayerKey;
+        LinkedLayerInstance = linkedLayerInstance;
         NameKey = nameKey;
         GameplayLockedDescriptionKey = lockedKey;
         Unknown3 = unknown3;
-        RleImageKey = rleImageKey;
-        DstImageKey = dstImageKey;
+        RleImageInstance = rleImageInstance;
+        DstImageInstance = dstImageInstance;
         Tags = tags;
     }
 

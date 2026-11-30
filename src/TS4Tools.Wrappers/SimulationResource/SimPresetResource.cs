@@ -16,19 +16,19 @@ namespace TS4Tools.Wrappers;
 /// <para>The layout was verified against every resource of this type in the game install (2,938 resources with data,
 /// 44 more are empty). Three versions exist:</para>
 /// <code>
-/// version 1: uint32 version, uint32 ageGender, uint32 species, float unknown1, uint64 outfitKey
+/// version 1: uint32 version, uint32 ageGender, uint32 species, float unknown2, uint64 outfitInstance
 /// version 2: the same, then uint32 tagCount, tagCount times: uint16 category, uint16 value
-/// version 5: uint32 version, uint32 ageGender, uint32 species, uint32 unknown2, float unknown1, uint16 unknown3,
-///            uint64 unknown4, uint8 colorCount, colorCount times uint32 color (0xAARRGGBB), uint64 dstImageKey,
-///            uint64 outfitKey, uint32 tagCount, tagCount times: uint16 category, uint32 value
+/// version 5: uint32 version, uint32 ageGender, uint32 species, uint32 unknown1, float unknown2, uint16 unknown3,
+///            uint64 unknown4, uint8 colorCount, colorCount times uint32 color (0xAARRGGBB), uint64 dstImageInstance,
+///            uint64 outfitInstance, uint32 tagCount, tagCount times: uint16 category, uint32 value
 /// </code>
-/// <para>What the evidence shows: <see cref="OutfitKey"/> is the instance of a sim outfit (0x025ED6F4) for 839 of the 840
-/// distinct values; <see cref="DstImageKey"/>, when not 0, is the instance of a DST image (0x00B2D882) in all 194
+/// <para>What the evidence shows: <see cref="OutfitInstance"/> is the instance of a sim outfit (0x025ED6F4) for 839 of the 840
+/// distinct values; <see cref="DstImageInstance"/>, when not 0, is the instance of a DST image (0x00B2D882) in all 194
 /// distinct values. <see cref="AgeGender"/> holds valid CAS age and gender flags (one age and one gender in version 1).
 /// <see cref="Species"/> holds 1 to 6 (0 in 30 version 1 resources), the values the species field of deformer maps
 /// uses (1 human, 2 dog, 3 cat, 4 little dog, 5 fox, 6 horse). The colors have an alpha of 0xFF. All 72 version 2
 /// resources have exactly one tag, so the 16-bit split of their 4-byte tag is inferred from the CAS part layout.</para>
-/// <para>Not established: <see cref="Unknown1"/> (0 to 595), <see cref="Unknown2"/> (0 or 1), <see cref="Unknown3"/>
+/// <para>Not established: <see cref="Unknown1"/> (0 or 1), <see cref="Unknown2"/> (0 to 595), <see cref="Unknown3"/>
 /// (0, 1, 2, 5, 10 or 15), <see cref="Unknown4"/> (small ids; in 520 version 5 resources the
 /// instance of the preset plus or minus 1), and whether
 /// the DST image is the thumbnail.</para>
@@ -73,10 +73,10 @@ public sealed class SimPresetResource : TypedResource
     public uint Species { get; private set; }
 
     /// <summary>uint32 that version 5 adds after <see cref="Species"/> (0 or 1; meaning not established); null before version 5.</summary>
-    public uint? Unknown2 { get; private set; }
+    public uint? Unknown1 { get; private set; }
 
-    /// <summary>Float before the keys (0 to 595 in game data; meaning not established).</summary>
-    public float Unknown1 { get; private set; }
+    /// <summary>Float before the instances (0 to 595 in game data; meaning not established).</summary>
+    public float Unknown2 { get; private set; }
 
     /// <summary>uint16 that version 5 adds (meaning not established); null before version 5.</summary>
     public ushort? Unknown3 { get; private set; }
@@ -88,10 +88,10 @@ public sealed class SimPresetResource : TypedResource
     public IReadOnlyList<uint> Colors { get; private set; } = [];
 
     /// <summary>Instance of a DST image (0x00B2D882), 0 for none; null before version 5.</summary>
-    public ulong? DstImageKey { get; private set; }
+    public ulong? DstImageInstance { get; private set; }
 
     /// <summary>Instance of the sim outfit (0x025ED6F4) that holds the look.</summary>
-    public ulong OutfitKey { get; private set; }
+    public ulong OutfitInstance { get; private set; }
 
     /// <summary>
     /// The tags, in file order; empty in version 1. Version 2 stores 16-bit values, version 5 32-bit values.
@@ -112,12 +112,12 @@ public sealed class SimPresetResource : TypedResource
 
         var ageGender = (AgeGenderFlags)reader.ReadUInt32();
         uint species = reader.ReadUInt32();
-        uint? unknown2 = version >= Version5 ? reader.ReadUInt32() : null;
-        float unknown1 = reader.ReadSingle();
+        uint? unknown1 = version >= Version5 ? reader.ReadUInt32() : null;
+        float unknown2 = reader.ReadSingle();
 
         ushort? unknown3 = null;
         ulong? unknown4 = null;
-        ulong? dstImageKey = null;
+        ulong? dstImageInstance = null;
         uint[] colors = [];
         if (version >= Version5)
         {
@@ -128,12 +128,12 @@ public sealed class SimPresetResource : TypedResource
             colors = new uint[colorCount];
             for (int i = 0; i < colorCount; i++)
                 colors[i] = reader.ReadUInt32();
-            dstImageKey = reader.ReadUInt64();
+            dstImageInstance = reader.ReadUInt64();
         }
 
-        ulong outfitKey = reader.ReadUInt64();
+        ulong outfitInstance = reader.ReadUInt64();
         CaspFlag[] tags = version >= Version2
-            ? CasPresetReading.ReadTags(ref reader, use32BitValue: version >= Version5)
+            ? CaspFlagList.ReadTags(ref reader, use32BitValue: version >= Version5)
             : [];
         reader.ExpectEnd();
 
@@ -141,13 +141,13 @@ public sealed class SimPresetResource : TypedResource
         Version = version;
         AgeGender = ageGender;
         Species = species;
-        Unknown2 = unknown2;
         Unknown1 = unknown1;
+        Unknown2 = unknown2;
         Unknown3 = unknown3;
         Unknown4 = unknown4;
         Colors = colors;
-        DstImageKey = dstImageKey;
-        OutfitKey = outfitKey;
+        DstImageInstance = dstImageInstance;
+        OutfitInstance = outfitInstance;
         Tags = tags;
     }
 

@@ -124,7 +124,7 @@ public sealed class AudioProperty
 
     /// <summary>Known property names by key (FNV-1 32 hash of the name).</summary>
     public static IReadOnlyDictionary<uint, string> KnownNames { get; } =
-        NameList.ToDictionary(FnvHash.Fnv32, n => n);
+        NameList.ToFrozenDictionary(FnvHash.Fnv32, n => n);
 
     // The text of 0x247071C8, the most common property (126,561 of 198,961 resources): a line feed and 10 spaces.
     // One shared instance saves an allocation per resource.

@@ -46,13 +46,13 @@ public class SimPresetResourceTests
         preset.Version.Should().Be(1u);
         preset.AgeGender.Should().Be(AgeGenderFlags.Male | AgeGenderFlags.YoungAdult);
         preset.Species.Should().Be(1u);
-        preset.Unknown1.Should().Be(2f);
-        preset.Unknown2.Should().BeNull();
+        preset.Unknown2.Should().Be(2f);
+        preset.Unknown1.Should().BeNull();
         preset.Unknown3.Should().BeNull();
         preset.Unknown4.Should().BeNull();
         preset.Colors.Should().BeEmpty();
-        preset.DstImageKey.Should().BeNull();
-        preset.OutfitKey.Should().Be(0x9B38E5B5CF94FB4Cul);
+        preset.DstImageInstance.Should().BeNull();
+        preset.OutfitInstance.Should().Be(0x9B38E5B5CF94FB4Cul);
         preset.Tags.Should().BeEmpty();
     }
 
@@ -63,8 +63,8 @@ public class SimPresetResourceTests
 
         preset.Version.Should().Be(2u);
         preset.AgeGender.Should().Be((AgeGenderFlags)0x1078);
-        preset.Unknown1.Should().Be(50f);
-        preset.OutfitKey.Should().Be(0x363B2AB5601B4289ul);
+        preset.Unknown2.Should().Be(50f);
+        preset.OutfitInstance.Should().Be(0x363B2AB5601B4289ul);
         preset.Tags.Should().Equal(new CaspFlag(0x6D, 0x301F));
     }
 
@@ -79,13 +79,13 @@ public class SimPresetResourceTests
         preset.Version.Should().Be(5u);
         preset.AgeGender.Should().Be((AgeGenderFlags)0x3078);
         preset.Species.Should().Be(4u);
-        preset.Unknown2.Should().Be(0u);
-        preset.Unknown1.Should().Be(50f);
+        preset.Unknown1.Should().Be(0u);
+        preset.Unknown2.Should().Be(50f);
         preset.Unknown3.Should().Be((ushort)0);
         preset.Unknown4.Should().Be(0x2C62Dul);
         preset.Colors.Should().Equal(0xFF99481Fu, 0xFF202020u, 0xFFC2C2C2u);
-        preset.DstImageKey.Should().Be(0x25DA27F3CE209BBAul);
-        preset.OutfitKey.Should().Be(0xC1597368989FA623ul);
+        preset.DstImageInstance.Should().Be(0x25DA27F3CE209BBAul);
+        preset.OutfitInstance.Should().Be(0xC1597368989FA623ul);
         preset.Tags.Should().HaveCount(8);
         preset.Tags[0].Should().Be(new CaspFlag(0x75, 0x6AE));
         preset.Tags[^1].Should().Be(new CaspFlag(0x6D, 0x51E));

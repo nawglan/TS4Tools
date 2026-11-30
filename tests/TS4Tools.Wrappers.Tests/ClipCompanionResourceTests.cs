@@ -11,7 +11,7 @@ namespace TS4Tools.Wrappers.Tests;
 /// - Legacy s4pi has no wrapper and does not name the type (it is not in Extensions.txt).
 /// - Layout verified against all 4,205 game resources (versions 4, 5 and 6): uint32 version, uint32 recordCount,
 ///   recordCount * (uint32 kind, uint32 unknown1, uint32 unknown2, payload of a fixed length per kind), uint32 setCount,
-///   setCount * (uint64 schemaId, and when it is not 0: uint32 pointCount, pointCount * (uint32, float, float)).
+///   setCount * (uint64 schemaInstance, and when it is not 0: uint32 pointCount, pointCount * (uint32, float, float)).
 /// - The literals below are real resources (named in each comment). The sync point set of 2C68A2109419B0DF refers to
 ///   the sync point schema 2D277213:00000000:2640942F73C87153, whose single target is 0xF0010B13 with timecode 0.5.
 /// - The wrapper keeps the original bytes, so a round trip is byte-identical.
@@ -42,7 +42,7 @@ public class ClipCompanionResourceTests
         Convert.FromHexString("0600000000000000010000005371C8732F94402601000000130B01F08988883E0000003F");
 
     /// <summary>06AC244F:00000000:19F086F375D890A3 (EP19), version 6, 68 bytes: a set whose schema id is 0.</summary>
-    private static byte[] ZeroSchemaId() => Convert.FromHexString(
+    private static byte[] ZeroSchemaInstance() => Convert.FromHexString(
         "0600000002000000040000000000000000000000420000005CCB00CE0000A04104000000000000000000000042000000A831BA9200000000" +
         "010000000000000000000000");
 
@@ -90,26 +90,60 @@ public class ClipCompanionResourceTests
     }
 
     [Fact]
-    public void Parse_SyncPointSet_ReadsSchemaIdAndPoints()
+    public void Record_Equality_ComparesThePayloadByContent()
+    {
+        var a = new ClipCompanionRecord(3, 1, 2, new byte[] { 1, 2, 3, 4 });
+        var sameBytes = new ClipCompanionRecord(3, 1, 2, new byte[] { 1, 2, 3, 4 });
+        var otherBytes = new ClipCompanionRecord(3, 1, 2, new byte[] { 1, 2, 3, 5 });
+        var otherKind = new ClipCompanionRecord(4, 1, 2, new byte[] { 1, 2, 3, 4 });
+
+        a.Should().Be(sameBytes);
+        (a == sameBytes).Should().BeTrue();
+        a.GetHashCode().Should().Be(sameBytes.GetHashCode());
+        a.Should().NotBe(otherBytes);
+        a.Should().NotBe(otherKind);
+    }
+
+    [Fact]
+    public void Records_OfTwoParsesOfTheSameData_AreEqual()
+    {
+        var first = new ClipCompanionResource(Key, FiveRecords());
+        var second = new ClipCompanionResource(Key, FiveRecords());
+
+        first.Records.Should().Equal(second.Records);
+    }
+
+    [Fact]
+    public void PayloadSizes_AreNotMutable()
+    {
+        var sizes = (IDictionary<uint, int>)ClipCompanionResource.PayloadSizes;
+
+        sizes.Invoking(d => d[1] = 99).Should().Throw<NotSupportedException>();
+        sizes.Invoking(d => d.Add(0xDEADBEEF, 1)).Should().Throw<NotSupportedException>();
+        ClipCompanionResource.PayloadSizes[1].Should().Be(20);
+    }
+
+    [Fact]
+    public void Parse_SyncPointSet_ReadsSchemaInstanceAndPoints()
     {
         var resource = new ClipCompanionResource(Key, OneSyncPointSet());
 
         resource.Records.Should().BeEmpty();
         resource.SyncPointSets.Should().HaveCount(1);
-        resource.SyncPointSets[0].SchemaId.Should().Be(0x2640942F73C87153UL);
+        resource.SyncPointSets[0].SchemaInstance.Should().Be(0x2640942F73C87153UL);
         resource.SyncPointSets[0].Points.Should().Equal(
             new SyncPoint(0xF0010B13, BitConverter.UInt32BitsToSingle(0x3E888889), 0.5f));
     }
 
     [Fact]
-    public void Parse_ZeroSchemaId_HasNoPointList()
+    public void Parse_ZeroSchemaInstance_HasNoPointList()
     {
-        var resource = new ClipCompanionResource(Key, ZeroSchemaId());
+        var resource = new ClipCompanionResource(Key, ZeroSchemaInstance());
 
         resource.Records.Should().HaveCount(2);
         resource.Records[0].Payload.ToArray().Should().Equal(Convert.FromHexString("420000005CCB00CE0000A041"));
         resource.SyncPointSets.Should().ContainSingle();
-        resource.SyncPointSets[0].SchemaId.Should().Be(0UL);
+        resource.SyncPointSets[0].SchemaInstance.Should().Be(0UL);
         resource.SyncPointSets[0].Points.Should().BeEmpty();
     }
 
@@ -151,7 +185,7 @@ public class ClipCompanionResourceTests
     [Fact]
     public void RoundTrip_IsByteIdentical()
     {
-        foreach (var data in new[] { FiveRecords(), NineRecords(), OneSyncPointSet(), ZeroSchemaId(), Version4Record() })
+        foreach (var data in new[] { FiveRecords(), NineRecords(), OneSyncPointSet(), ZeroSchemaInstance(), Version4Record() })
             new ClipCompanionResource(Key, data).Data.ToArray().Should().Equal(data);
     }
 
