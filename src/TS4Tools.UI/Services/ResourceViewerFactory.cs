@@ -278,15 +278,25 @@ public static class ResourceViewerFactory
     }
 
     /// <summary>
-    /// Most characters of decoded combined tuning XML shown below the Value text. The largest game resource decodes
-    /// to about 42 million characters, which a text box cannot show; a longer result is not shown at all.
+    /// Most characters of decoded combined tuning XML that are laid out and shown below the Value text: the longest
+    /// text <see cref="XmlLayout"/> formats. The largest game resource decodes to about 42 million characters, which
+    /// a text box cannot show; a longer result is not shown at all.
     /// </summary>
-    internal const int MaxCombinedTuningPreviewChars = 2_000_000;
+    internal const int MaxCombinedTuningPreviewChars = XmlLayout.MaxInputLength;
+
+    /// <summary>
+    /// Longest decoded XML shown on one line, when <see cref="XmlLayout"/> cannot lay it out. The decoded XML has no
+    /// line breaks, and a text box is slow with a very long line; the longest single-line XML in game and mod data,
+    /// which the text editor shows, has about 260,000 characters (see <see cref="XmlLayout.MaxInputLength"/>).
+    /// </summary>
+    internal const int MaxCombinedTuningSingleLineChars = 300_000;
 
     /// <summary>
     /// The Value view of a combined tuning resource in the binary DATA form, with the decoded XML below the
     /// properties. The XML comes from a method (<see cref="CombinedTuningResource.WriteXml"/>), so the Value text,
-    /// which lists properties, does not hold it.
+    /// which lists properties, does not hold it. The decoded XML is one line, so it is shown in the laid-out form of
+    /// <see cref="XmlLayout.TryPrettyPrint(string, out string)"/> (one element per line), as the text editor shows
+    /// single-line tuning XML.
     /// </summary>
     /// <remarks>No legacy equivalent: legacy s4pi has no wrapper for type 0x62E94D38.</remarks>
     private static ResourceViewerSelection CombinedTuningView(CombinedTuningResource combined)
@@ -306,7 +316,14 @@ public static class ResourceViewerFactory
             return ValueView(combined, $"XML preview not available: {ex.Message}");
         }
 
-        return ValueView(combined, appendix: writer.ToString());
+        string xml = writer.ToString();
+        if (!XmlLayout.TryPrettyPrint(xml, out string shown) && xml.Length > MaxCombinedTuningSingleLineChars)
+        {
+            return ValueView(combined,
+                $"XML preview not shown: the decoded XML is one line of {xml.Length:N0} characters and cannot be laid out");
+        }
+
+        return ValueView(combined, appendix: shown);
     }
 
     /// <summary>Thrown by <see cref="LimitedStringWriter"/> to stop a writer that produced too much text.</summary>

@@ -403,10 +403,12 @@ public sealed class ViewerRoutingTests
         selection.Wrapper.Should().BeOfType<CombinedTuningResource>().Which.IsXml.Should().BeFalse();
         var vm = selection.EditorViewModel.Should().BeOfType<ValueViewerViewModel>().Which;
         vm.Text.Should().Contain("ElementCount");
-        vm.Text.Should().EndWith("<?xml version=\"1.0\" encoding=\"utf-8\"?><combined><I n=\"x\">15116</I></combined>");
+        // The decoded XML is one line; the view lays it out with XmlLayout, one element per line.
+        vm.Text.Should().EndWith(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<combined>\n  <I n=\"x\">15116</I>\n</combined>");
 
         vm.Refresh();
-        vm.Text.Should().EndWith("<combined><I n=\"x\">15116</I></combined>", "the XML stays after a refresh");
+        vm.Text.Should().EndWith("<combined>\n  <I n=\"x\">15116</I>\n</combined>", "the XML stays after a refresh");
     }
 
     [Fact]
