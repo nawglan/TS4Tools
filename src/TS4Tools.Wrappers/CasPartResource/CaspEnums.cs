@@ -77,7 +77,9 @@ public enum AgeGenderFlags : uint
 
 /// <summary>
 /// Body type for CAS parts.
-/// Source: CASPFlags.cs lines 56-117
+/// Source: CASPFlags.cs lines 56-117 (members 0 to 58); members 59 to 118 are the game's own
+/// <c>BodyType</c> in sims/outfits/outfit_enums.pyc in Data/Simulation/Gameplay/simulation.zip. Where a legacy name
+/// differs from the game's, the member keeps the legacy name and its note gives the game name.
 /// </summary>
 public enum BodyType : uint
 {
@@ -89,7 +91,7 @@ public enum BodyType : uint
     Hair = 2,
     /// <summary>Head body type.</summary>
     Head = 3,
-    /// <summary>Face body type.</summary>
+    /// <summary>Face body type. The game names this body type <c>TEETH</c> (<c>BodyType.TEETH</c>).</summary>
     Face = 4,
     /// <summary>Body (full body) body type.</summary>
     Body = 5,
@@ -99,7 +101,7 @@ public enum BodyType : uint
     Bottom = 7,
     /// <summary>Shoes body type.</summary>
     Shoes = 8,
-    /// <summary>Accessories body type.</summary>
+    /// <summary>Accessories body type. The game names this body type <c>CUMMERBUND</c>.</summary>
     Accessories = 9,
     /// <summary>Earrings body type.</summary>
     Earrings = 0x0A,
@@ -139,7 +141,7 @@ public enum BodyType : uint
     RingMidRight = 0x1B,
     /// <summary>Facial hair body type.</summary>
     FacialHair = 0x1C,
-    /// <summary>Lipstick body type.</summary>
+    /// <summary>Lipstick body type. The game names this body type <c>LIPS_TICK</c>.</summary>
     Lipstick = 0x1D,
     /// <summary>Eyeshadow body type.</summary>
     Eyeshadow = 0x1E,
@@ -155,7 +157,7 @@ public enum BodyType : uint
     Eyecolor = 0x23,
     /// <summary>Socks body type.</summary>
     Socks = 0x24,
-    /// <summary>Mascara body type.</summary>
+    /// <summary>Mascara body type. The game names this body type <c>EYELASHES</c>.</summary>
     Mascara = 0x25,
     /// <summary>Forehead crease body type.</summary>
     ForeheadCrease = 0x26,
@@ -198,12 +200,133 @@ public enum BodyType : uint
     /// <summary>Mouth crease body type.</summary>
     MouthCrease = 0x39,
     /// <summary>Skin overlay body type.</summary>
-    SkinOverlay = 0x3A
+    SkinOverlay = 0x3A,
+    /// <summary>Game <c>BodyType.FUR_BODY</c> (fur body).</summary>
+    FurBody = 59,
+    /// <summary>Game <c>BodyType.EARS</c> (ears).</summary>
+    Ears = 60,
+    /// <summary>Game <c>BodyType.TAIL</c> (tail).</summary>
+    Tail = 61,
+    /// <summary>Game <c>BodyType.SKINDETAIL_NOSE_COLOR</c> (skindetail nose color).</summary>
+    SkindetailNoseColor = 62,
+    /// <summary>Game <c>BodyType.EYECOLOR_SECONDARY</c> (eyecolor secondary).</summary>
+    EyecolorSecondary = 63,
+    /// <summary>Game <c>BodyType.OCCULT_BROW</c> (occult brow).</summary>
+    OccultBrow = 64,
+    /// <summary>Game <c>BodyType.OCCULT_EYE_SOCKET</c> (occult eye socket).</summary>
+    OccultEyeSocket = 65,
+    /// <summary>Game <c>BodyType.OCCULT_EYE_LID</c> (occult eye lid).</summary>
+    OccultEyeLid = 66,
+    /// <summary>Game <c>BodyType.OCCULT_MOUTH</c> (occult mouth).</summary>
+    OccultMouth = 67,
+    /// <summary>Game <c>BodyType.OCCULT_LEFT_CHEEK</c> (occult left cheek).</summary>
+    OccultLeftCheek = 68,
+    /// <summary>Game <c>BodyType.OCCULT_RIGHT_CHEEK</c> (occult right cheek).</summary>
+    OccultRightCheek = 69,
+    /// <summary>Game <c>BodyType.OCCULT_NECK_SCAR</c> (occult neck scar).</summary>
+    OccultNeckScar = 70,
+    /// <summary>Game <c>BodyType.FOREARM_SCAR</c> (forearm scar).</summary>
+    ForearmScar = 71,
+    /// <summary>Game <c>BodyType.ACNE</c> (acne).</summary>
+    Acne = 72,
+    /// <summary>Game <c>BodyType.FINGERNAIL</c> (fingernail).</summary>
+    Fingernail = 73,
+    /// <summary>Game <c>BodyType.TOENAIL</c> (toenail).</summary>
+    Toenail = 74,
+    /// <summary>Game <c>BodyType.HAIRCOLOR_OVERRIDE</c> (haircolor override).</summary>
+    HaircolorOverride = 75,
+    /// <summary>Game <c>BodyType.BITE</c> (bite).</summary>
+    Bite = 76,
+    /// <summary>Game <c>BodyType.BODYFRECKLES</c> (bodyfreckles).</summary>
+    Bodyfreckles = 77,
+    /// <summary>Game <c>BodyType.BODYHAIR_ARM</c> (bodyhair arm).</summary>
+    BodyhairArm = 78,
+    /// <summary>Game <c>BodyType.BODYHAIR_LEG</c> (bodyhair leg).</summary>
+    BodyhairLeg = 79,
+    /// <summary>Game <c>BodyType.BODYHAIR_TORSOFRONT</c> (bodyhair torsofront).</summary>
+    BodyhairTorsofront = 80,
+    /// <summary>Game <c>BodyType.BODYHAIR_TORSOBACK</c> (bodyhair torsoback).</summary>
+    BodyhairTorsoback = 81,
+    /// <summary>Game <c>BodyType.BODYSCAR_ARMLEFT</c> (bodyscar armleft).</summary>
+    BodyscarArmleft = 82,
+    /// <summary>Game <c>BodyType.BODYSCAR_ARMRIGHT</c> (bodyscar armright).</summary>
+    BodyscarArmright = 83,
+    /// <summary>Game <c>BodyType.BODYSCAR_TORSOFRONT</c> (bodyscar torsofront).</summary>
+    BodyscarTorsofront = 84,
+    /// <summary>Game <c>BodyType.BODYSCAR_TORSOBACK</c> (bodyscar torsoback).</summary>
+    BodyscarTorsoback = 85,
+    /// <summary>Game <c>BodyType.BODYSCAR_LEGLEFT</c> (bodyscar legleft).</summary>
+    BodyscarLegleft = 86,
+    /// <summary>Game <c>BodyType.BODYSCAR_LEGRIGHT</c> (bodyscar legright).</summary>
+    BodyscarLegright = 87,
+    /// <summary>Game <c>BodyType.ATTACHMENT_BACK</c> (attachment back).</summary>
+    AttachmentBack = 88,
+    /// <summary>Game <c>BodyType.SKINDETAIL_ACNE_PUBERTY</c> (skindetail acne puberty).</summary>
+    SkindetailAcnePuberty = 89,
+    /// <summary>Game <c>BodyType.SCARFACE</c> (scarface).</summary>
+    Scarface = 90,
+    /// <summary>Game <c>BodyType.BIRTHMARKFACE</c> (birthmarkface).</summary>
+    Birthmarkface = 91,
+    /// <summary>Game <c>BodyType.BIRTHMARKTORSOBACK</c> (birthmarktorsoback).</summary>
+    Birthmarktorsoback = 92,
+    /// <summary>Game <c>BodyType.BIRTHMARKTORSOFRONT</c> (birthmarktorsofront).</summary>
+    Birthmarktorsofront = 93,
+    /// <summary>Game <c>BodyType.BIRTHMARKARMS</c> (birthmarkarms).</summary>
+    Birthmarkarms = 94,
+    /// <summary>Game <c>BodyType.MOLEFACE</c> (moleface).</summary>
+    Moleface = 95,
+    /// <summary>Game <c>BodyType.MOLECHESTUPPER</c> (molechestupper).</summary>
+    Molechestupper = 96,
+    /// <summary>Game <c>BodyType.MOLEBACKUPPER</c> (molebackupper).</summary>
+    Molebackupper = 97,
+    /// <summary>Game <c>BodyType.BIRTHMARKLEGS</c> (birthmarklegs).</summary>
+    Birthmarklegs = 98,
+    /// <summary>Game <c>BodyType.STRETCHMARKS_FRONT</c> (stretchmarks front).</summary>
+    StretchmarksFront = 99,
+    /// <summary>Game <c>BodyType.STRETCHMARKS_BACK</c> (stretchmarks back).</summary>
+    StretchmarksBack = 100,
+    /// <summary>Game <c>BodyType.SADDLE</c> (saddle).</summary>
+    Saddle = 101,
+    /// <summary>Game <c>BodyType.BRIDLE</c> (bridle).</summary>
+    Bridle = 102,
+    /// <summary>Game <c>BodyType.REINS</c> (reins).</summary>
+    Reins = 103,
+    /// <summary>Game <c>BodyType.BLANKET</c> (blanket).</summary>
+    Blanket = 104,
+    /// <summary>Game <c>BodyType.SKINDETAIL_HOOF_COLOR</c> (skindetail hoof color).</summary>
+    SkindetailHoofColor = 105,
+    /// <summary>Game <c>BodyType.HAIR_MANE</c> (hair mane).</summary>
+    HairMane = 106,
+    /// <summary>Game <c>BodyType.HAIR_TAIL</c> (hair tail).</summary>
+    HairTail = 107,
+    /// <summary>Game <c>BodyType.HAIR_FORELOCK</c> (hair forelock).</summary>
+    HairForelock = 108,
+    /// <summary>Game <c>BodyType.HAIR_FEATHERS</c> (hair feathers).</summary>
+    HairFeathers = 109,
+    /// <summary>Game <c>BodyType.HORN</c> (horn).</summary>
+    Horn = 110,
+    /// <summary>Game <c>BodyType.TAIL_BASE</c> (tail base).</summary>
+    TailBase = 111,
+    /// <summary>Game <c>BodyType.BIRTHMARKOCCULT</c> (birthmarkoccult).</summary>
+    Birthmarkoccult = 112,
+    /// <summary>Game <c>BodyType.TATTOO_HEAD</c> (tattoo head).</summary>
+    TattooHead = 113,
+    /// <summary>Game <c>BodyType.WINGS</c> (wings).</summary>
+    Wings = 114,
+    /// <summary>Game <c>BodyType.HEADDECO</c> (headdeco).</summary>
+    Headdeco = 115,
+    /// <summary>Game <c>BodyType.SKINSPECULARITY</c> (skinspecularity).</summary>
+    Skinspecularity = 116,
+    /// <summary>Game <c>BodyType.BASE_LAYER</c> (base layer).</summary>
+    BaseLayer = 117,
+    /// <summary>Game <c>BodyType.UNUSED</c> (unused).</summary>
+    Unused = 118
 }
 
 /// <summary>
 /// Occult types that can be disabled for a CAS part.
-/// Source: CASPFlags.cs lines 119-124
+/// Source: CASPFlags.cs lines 119-124; members Vampire to Fairy are the game's <c>OccultType</c> in
+/// sims/occult/occult_enums.pyc in Data/Simulation/Gameplay/simulation.zip.
 /// </summary>
 [Flags]
 public enum OccultTypesDisabled : uint
@@ -213,13 +336,24 @@ public enum OccultTypesDisabled : uint
     /// <summary>Human occult type.</summary>
     Human = 1,
     /// <summary>Alien occult type.</summary>
-    Alien = 1 << 1
+    Alien = 1 << 1,
+    /// <summary>Vampire occult type (game <c>OccultType.VAMPIRE</c>).</summary>
+    Vampire = 1 << 2,
+    /// <summary>Mermaid occult type (game <c>OccultType.MERMAID</c>).</summary>
+    Mermaid = 1 << 3,
+    /// <summary>Witch occult type (game <c>OccultType.WITCH</c>).</summary>
+    Witch = 1 << 4,
+    /// <summary>Werewolf occult type (game <c>OccultType.WEREWOLF</c>).</summary>
+    Werewolf = 1 << 5,
+    /// <summary>Fairy occult type (game <c>OccultType.FAIRY</c>).</summary>
+    Fairy = 1 << 6
 }
 
 /// <summary>
 /// Body part exclusion flags (64-bit).
 /// Used to specify which body types this part excludes.
-/// Source: CASPFlags.cs lines 126-188
+/// Source: CASPFlags.cs lines 126-188 (bits 1 to 58); bits 59 to 63 follow the game's <c>make_body_type_flag</c>
+/// in sims/outfits/outfit_enums.pyc in Data/Simulation/Gameplay/simulation.zip: bit n is <see cref="BodyType"/> n.
 /// </summary>
 [Flags]
 [SuppressMessage("Naming", "CA1711:Identifiers should not have incorrect suffix", Justification = "Legacy name compatibility")]
@@ -342,7 +476,17 @@ public enum ExcludePartFlag : ulong
     /// <summary>Exclude mouth crease parts.</summary>
     CreaseMouth = 1ul << 57,
     /// <summary>Exclude skin overlay parts.</summary>
-    SkinOverlay = 1ul << 58
+    SkinOverlay = 1ul << 58,
+    /// <summary>Exclude fur body parts (bit 59).</summary>
+    FurBody = 1ul << 59,
+    /// <summary>Exclude ears parts (bit 60).</summary>
+    Ears = 1ul << 60,
+    /// <summary>Exclude tail parts (bit 61).</summary>
+    Tail = 1ul << 61,
+    /// <summary>Exclude skindetail nose color parts (bit 62).</summary>
+    SkindetailNoseColor = 1ul << 62,
+    /// <summary>Exclude eyecolor secondary parts (bit 63).</summary>
+    EyecolorSecondary = 1ul << 63
 }
 
 /// <summary>
