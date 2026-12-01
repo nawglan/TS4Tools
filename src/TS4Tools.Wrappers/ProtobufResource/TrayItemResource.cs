@@ -48,12 +48,17 @@ public enum ExchangeItemType
 /// </code>
 /// <para>The message is <c>TrayMetadata</c> in the game's own schema, Exchange.proto (the game's
 /// protocolbuffers/Exchange_pb2 module). The wire format is checked by <see cref="ProtobufWireReader"/> and every
-/// top-level field is exposed as <see cref="Fields"/>. The scalar fields of the schema have properties: <c>id</c> (1, it
+/// top-level field is exposed as <see cref="Fields"/>. These scalar fields of the schema have properties: <c>id</c> (1, it
 /// equals the instance in all 100 game resources), <c>type</c> (2), <c>name</c> (4), <c>description</c> (5),
 /// <c>creator_id</c> (6), <c>creator_name</c> (7), <c>favorites</c> (8), <c>downloads</c> (9), <c>item_timestamp</c>
 /// (11), <c>modifier_id</c> (14), <c>modifier_name</c> (15), <c>verify_code</c> (17, int32), <c>custom_image_count</c>
-/// (20) and <c>mannequin_count</c> (21). The nested messages (<c>metadata</c>, a <c>SpecificData</c>) and the other
-/// fields are not decoded; read them from <see cref="Fields"/>. A property is null when its field is absent. The name
+/// (20) and <c>mannequin_count</c> (21). The other scalar fields have no property: <c>remote_id</c> (3),
+/// <c>creator_uuid</c> (13), <c>indexed_counter</c> (25), <c>creator_platform</c> (26), <c>modifier_platform</c> (27),
+/// <c>creator_platform_id</c> (28), <c>creator_platform_name</c> (29), <c>modifier_platform_id</c> (30),
+/// <c>modifier_platform_name</c> (31), <c>image_uri_type</c> (32), <c>shared_timestamp</c> (33) and <c>liked</c> (34), and
+/// the repeated <c>mtx_ids</c> (12) and <c>meta_info</c> (16).
+/// The nested messages (<c>metadata</c>, a <c>SpecificData</c>) are not decoded either. Read all of these from
+/// <see cref="Fields"/>. A property is null when its field is absent. The name
 /// <c>U1</c> and the 8-byte header come from a Sims4Studio JSON export of <c>2A8A5E22:00000001:0275FA44B0F3D320</c>,
 /// which also shows id 0x0275FA44B0F3D320 and name "L'Amour".</para>
 /// <para>A non-zero <c>U1</c> is refused because no game resource has one. The original bytes are kept and written

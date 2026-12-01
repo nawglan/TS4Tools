@@ -815,7 +815,9 @@ public readonly record struct SliderReference(byte Index, float Value)
 /// A pelt layer (game <c>PeltLayerData</c> in the protocolbuffers/Outfits_pb2 module: <c>layer_id</c>, <c>color</c>; S4S
 /// "PeltLayers"), version 0x18+. No legacy code; the 12-byte layout (uint64 then uint32) was
 /// verified against the installed game (versions 0x18-0x26). The first field is the instance ID of a pelt layer
-/// resource (the game's <c>layer_id</c>), the second ARGB colours with an 0xFF alpha byte.
+/// resource (the game's <c>layer_id</c>), the second ARGB colours with an 0xFF alpha byte. This <see cref="LayerId"/> is
+/// not <see cref="OutfitUnknownReference2.LayerId"/>: that one is the <c>layer_id</c> of a <c>PartData</c> (a uint32
+/// that the outfit stores in one byte), not the instance of a pelt layer resource.
 /// Source: legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/SimOutfitResource.cs lines 66-123 (baseline layout)
 /// </summary>
 public readonly record struct PeltLayer(ulong LayerId, uint Color)
@@ -840,7 +842,9 @@ public readonly record struct GeneticPartReference(byte TgiIndex, BodyType BodyT
 /// <summary>
 /// Unknown reference with index and value: an outfit part (game <c>PartData</c> in the protocolbuffers/Outfits_pb2
 /// module; S4S "PartDataList": TGI index of the part key and <c>body_type</c>, here <see cref="BodyType"/>). From version 0x1C a part also has <see cref="ColorShift"/>, from 0x21 <see cref="ObjectId"/> and from 0x25
-/// <see cref="LayerId"/>; these are not serialized for older versions.
+/// <see cref="LayerId"/>; these are not serialized for older versions. <see cref="LayerId"/> is the game's
+/// <c>PartData.layer_id</c> (field 5, a uint32, default 0), stored here in one byte. It is not
+/// <see cref="PeltLayer.LayerId"/>, which is the instance of a pelt layer resource.
 /// Source: SimOutfitResource.cs lines 283-320 (newer fields derived from S4S field names and verified against the
 /// installed game, see <see cref="SimOutfitResource"/>)
 /// </summary>

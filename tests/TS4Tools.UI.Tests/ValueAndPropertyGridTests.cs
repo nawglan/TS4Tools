@@ -193,6 +193,24 @@ public sealed class ValueAndPropertyGridTests
             .Should().Be("-1 (0xFFFFFFFF)");
     }
 
+    public static TheoryData<Enum, ulong> EnumBitsCases => new()
+    {
+        { (SByteBacked)(-1), 0xFFul },
+        { (Int16Backed)(-1), 0xFFFFul },
+        { (SeekOrigin)(-1), 0xFFFF_FFFFul },
+        { (Int64Backed)(-1), ulong.MaxValue },
+        { (ByteBacked)0xFF, 0xFFul },
+        { (UInt16Backed)0xFFFF, 0xFFFFul },
+        { (FileAccess)3, 3ul },
+        { (UInt64Backed)ulong.MaxValue, ulong.MaxValue },
+        { (SeekOrigin)2, 2ul },
+    };
+
+    [Theory]
+    [MemberData(nameof(EnumBitsCases))]
+    public void EnumBits_GivesTheBitsOfTheEnumsOwnSize(Enum value, ulong expected) =>
+        ValueBuilder.EnumBits(value).Should().Be(expected);
+
     [Fact]
     public void Grid_SignedFlagsWithSignBit_EditsTheHighFlag()
     {
@@ -228,6 +246,18 @@ public sealed class ValueAndPropertyGridTests
 
         public SignedFlags Signed { get; set; } = SignedFlags.Low;
     }
+
+    public enum SByteBacked : sbyte { None }
+
+    public enum Int16Backed : short { None }
+
+    public enum Int64Backed : long { None }
+
+    public enum ByteBacked : byte { None }
+
+    public enum UInt16Backed : ushort { None }
+
+    public enum UInt64Backed : ulong { None }
 
     [Flags]
     private enum SignedFlags

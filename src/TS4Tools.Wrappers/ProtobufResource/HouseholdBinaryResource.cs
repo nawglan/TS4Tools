@@ -31,10 +31,14 @@ namespace TS4Tools.Wrappers;
 /// module): <c>family_account</c> (1, an <c>AccountFamilyData</c>), <c>lastplayed_idx</c> (2), <c>lastplayed_simid</c>
 /// (3), <c>lastplayed_simtime</c> (4, a float) and <c>homezone_id</c> (5). The wire format is checked by
 /// <see cref="ProtobufWireReader"/> and every top-level field is exposed as <see cref="Fields"/>. The properties cover
-/// the scalar fields of <c>FamilyData</c> and of <c>AccountFamilyData</c>: <c>accountid</c> (1), <c>familyid</c> (2, equal
+/// the scalar fields of <c>FamilyData</c> and these scalar fields of <c>AccountFamilyData</c>: <c>accountid</c> (1), <c>familyid</c> (2, equal
 /// to the instance in all 372 game resources), <c>familyname</c> (3), <c>money</c> (4), <c>dirty</c> (5),
-/// <c>responsecode</c> (7) and <c>familyzoneid</c> (8). The nested messages (the sims, the inventory and the rest of
-/// <c>AccountFamilyData</c>) are not decoded. A property is null when its field is absent. Two Sims4Studio JSON exports of
+/// <c>responsecode</c> (7) and <c>familyzoneid</c> (8). The other scalar fields of <c>AccountFamilyData</c> have no
+/// property: <c>is_npc</c> (9), <c>is_new</c> (10), <c>description</c> (11), <c>last_modified_time</c> (13),
+/// <c>original_creator_id</c> (14), <c>original_creator_string</c> (15), <c>original_creator_uuid</c> (16), <c>modifier_id</c> (17),
+/// <c>modifier_string</c> (18), <c>hashtag_description</c> (19), <c>hidden</c> (20), <c>starter_ref_id</c> (22),
+/// <c>is_player_protected</c> (24), <c>pet_removed</c> (25), <c>premade_household_template_id</c> (26) and the platform
+/// fields 27 to 32. The nested messages (the sims, the inventory) are not decoded either. A property is null when its field is absent. Two Sims4Studio JSON exports of
 /// <c>B3C438F0:00000000:0275FA44B0F3D320</c> and <c>B3C438F0:00000000:01D9A0186BAD30CD</c> agree with these names.</para>
 /// <para>The original bytes are kept and written back unchanged. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
