@@ -192,7 +192,7 @@ public class MtxCatalogResourceTests
         product.IsBundle.Should().BeFalse();
         product.ContainmentType.Should().Be(MtxContainmentType.Tight);
         product.ChildProductIds.Should().BeEmpty();
-        product.BundlePriority.Should().Be(0ul);
+        product.BundlePriority.Should().Be(0);
         product.KeyNameHash.Should().Be(0xB6CF5131u);
         product.KeyDescriptionHash.Should().Be(0xE216580Eu);
         product.KeyUpsellDescriptionHash.Should().Be(0u);
@@ -229,7 +229,7 @@ public class MtxCatalogResourceTests
         bundle.IsBundle.Should().BeTrue();
         bundle.ContainmentType.Should().Be(MtxContainmentType.Loose);
         bundle.ChildProductIds.Should().Equal(0x97D1ul, 0x97D9ul, 0xA658ul);
-        bundle.BundlePriority.Should().Be(1ul);
+        bundle.BundlePriority.Should().Be(1);
         bundle.KeyNameHash.Should().Be(0xCCFD73D8u);
         bundle.KeyDescriptionHash.Should().Be(0x4CEA298Du);
         bundle.HiddenInCatalog.Should().BeFalse();
@@ -291,7 +291,7 @@ public class MtxCatalogResourceTests
         var forest = products[3];
         forest.Countries.Should().BeEmpty();
         forest.IsBundle.Should().BeTrue();
-        forest.BundlePriority.Should().Be(1ul);
+        forest.BundlePriority.Should().Be(1);
         forest.ChildProductIds.Should().BeEmpty();
         forest.HiddenInCatalog.Should().BeFalse();
 
@@ -300,7 +300,7 @@ public class MtxCatalogResourceTests
         bundle.ThumbnailResourceInstanceIdHash.Should().Be(0x6136E40D35E3EC33ul);
         bundle.KeyImage.Should().Be(0x6136E40D35E3EC33ul);
         bundle.IsBundle.Should().BeTrue();
-        bundle.BundlePriority.Should().Be(1ul);
+        bundle.BundlePriority.Should().Be(1);
         bundle.ContainmentType.Should().Be(MtxContainmentType.Tight);
         bundle.ChildProductIds.Should().HaveCount(21);
         bundle.ChildProductIds[0].Should().Be(0x12272ul);
@@ -412,12 +412,12 @@ public class MtxCatalogResourceTests
     [Fact]
     public void Parse_UnnamedProductTypeAndNonzeroIsAvailable_AreKept()
     {
-        // No product in game data has productType 2, so it has no name; it is kept as the plain enum value.
-        byte[] data = Product(1, VarintField(21, 2), VarintField(23, 7));
+        // A number that MTXCatalog.proto does not name is kept as the plain enum value.
+        byte[] data = Product(1, VarintField(21, 7), VarintField(23, 7));
 
         var product = new MtxCatalogResource(Key, data).Products[0];
 
-        product.ProductType.Should().Be((MtxProductType)2);
+        product.ProductType.Should().Be((MtxProductType)7);
         Enum.IsDefined(product.ProductType!.Value).Should().BeFalse();
         product.IsAvailable.Should().BeTrue();
     }
@@ -542,6 +542,91 @@ public class MtxCatalogResourceTests
         product.ContainmentType.Should().Be((MtxContainmentType)(-1));
         product.ProductType.Should().Be((MtxProductType)int.MinValue);
     }
+
+    [Fact]
+    public void Parse_ProductType2_IsGameplay()
+    {
+        var product = new MtxCatalogResource(Key, Product(1, VarintField(21, 2))).Products[0];
+
+        product.ProductType.Should().Be(MtxProductType.Gameplay);
+        ((int)MtxProductType.Gameplay).Should().Be(2);
+    }
+
+    [Fact]
+    public void Parse_ProtoFields3And22To25_AreRead()
+    {
+        byte[] packed = [.. Varint(0x8333), .. Varint(0x7BB6)];
+        var data = Product(1, BytesField(3, packed), TextField(22, "https://example.invalid/x"), VarintField(24, 0), VarintField(25, 12));
+
+        var resource = new MtxCatalogResource(Key, data);
+        var product = resource.Products[0];
+
+        product.Children.Should().Equal(0x8333ul, 0x7BB6ul);
+        product.ProductInfoUrl.Should().Be("https://example.invalid/x");
+        product.ShowInPackDetail.Should().BeFalse();
+        product.PackId.Should().Be(12);
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Parse_ProtoFields3And22To25_AreNullOrEmptyWhenAbsent()
+    {
+        var product = new MtxCatalogResource(Key, Product(1)).Products[0];
+
+        product.Children.Should().BeEmpty();
+        product.ProductInfoUrl.Should().BeNull();
+        product.ShowInPackDetail.Should().BeNull();
+        product.PackId.Should().BeNull();
+    }
+
+    [Fact]
+    public void Parse_UnpackedChildren_AreReadWithThePackedOnes()
+    {
+        byte[] packed = [.. Varint(0x8333), .. Varint(0x7BB6)];
+        var data = Product(1, VarintField(3, 5), BytesField(3, packed), VarintField(3, 6));
+
+        new MtxCatalogResource(Key, data).Products[0].Children.Should().Equal(5ul, 0x8333ul, 0x7BB6ul, 6ul);
+    }
+
+    [Fact]
+    public void Parse_ChildrenAsFixed32_Throws() =>
+        ShouldRefuse(Product(1, Fixed32Field(3, 7)), "*children (field 3)*expected Varint or LengthDelimited*");
+
+    [Fact]
+    public void Parse_TooManyChildren_Throws() =>
+        ShouldRefuse(Product(1, BytesField(3, new byte[ProtobufWireReader.MaxFieldCount + 1])),
+            "*more than 1048576 children*");
+
+    [Fact]
+    public void Parse_NegativeInt32Fields_AreReadFromTheirSignExtendedVarint()
+    {
+        var product = new MtxCatalogResource(Key, Product(1, VarintField(10, ulong.MaxValue), VarintField(25, ulong.MaxValue))).Products[0];
+
+        product.BundlePriority.Should().Be(-1);
+        product.PackId.Should().Be(-1);
+    }
+
+    [Theory]
+    [InlineData(0xFFFF_FFFEul, -2)]
+    [InlineData(0x1_0000_0003ul, 3)]
+    public void Parse_Int32FieldsOutsideInt32_AreTruncatedTo32Bits(ulong value, int expected)
+    {
+        var product = new MtxCatalogResource(Key, Product(1, VarintField(10, value), VarintField(25, value))).Products[0];
+
+        product.BundlePriority.Should().Be(expected);
+        product.PackId.Should().Be(expected);
+    }
+
+    [Fact]
+    public void Parse_ProductInfoUrlThatIsNotUtf8_Throws() =>
+        ShouldRefuse(Product(1, BytesField(22, [0xFF])), "*productInfoURL*not valid UTF-8*");
+
+    [Theory]
+    [InlineData(22)]
+    [InlineData(24)]
+    [InlineData(25)]
+    public void Parse_NewProductFieldWithWrongWireType_Throws(int number) =>
+        ShouldRefuse(Product(1, Fixed32Field(number, 1)), $"*(field {number})*expected*");
 
     [Fact]
     public void Parse_UnpackedChildProductIds_AreReadWithThePackedOnes()

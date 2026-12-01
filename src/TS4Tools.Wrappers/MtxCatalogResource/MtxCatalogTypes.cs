@@ -1,8 +1,8 @@
 // Source: legacy s4pi has no wrapper for type 0x6DFF1A66. It only names it in
 // legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt line 141 ("0x6DFF1A66  UNKN   .xml"). These types
-// hold the parsed parts of the catalog layout of the type (see MtxCatalogResource.cs). The names are those of two
-// Sims4Studio exports of 6DFF1A66:00000000:256C7FC9171B2C76 (Data/Client and FP01); the field numbers were matched to
-// them by value where the values allow it, else by the order of the export (see the class remarks).
+// hold the parsed parts of the catalog layout of the type (see MtxCatalogResource.cs). The names and field numbers are
+// those of the game's own MTXCatalog.proto (the game's protocolbuffers/MTXCatalog_pb2 module), which also match the
+// Sims4Studio exports of 6DFF1A66:00000000:256C7FC9171B2C76 (Data/Client and FP01).
 
 namespace TS4Tools.Wrappers;
 
@@ -41,10 +41,10 @@ public enum MtxContainmentType
 }
 
 /// <summary>
-/// The <c>productType</c> of a <see cref="MtxCatalogProduct"/> (product field 21). Sims4Studio shows the names; the
-/// numbers are proven by value in the FP01 catalog, where every product holds field 21: all 126 products with 0 show
-/// "CAS", all 125 with 1 show "BB", all 24 with 3 show "GENERIC_MTX" and all 3 with 4 show "INVALID_MTX". No product
-/// has 2, so its name is not known. A number without a name here is kept as the plain enum value.
+/// The <c>productType</c> of a <see cref="MtxCatalogProduct"/> (product field 21). The names and numbers are those of
+/// <c>Product.ProductType</c> in the game's MTXCatalog.proto (CAS = 0, BB = 1, GAMEPLAY = 2, GENERIC_MTX = 3,
+/// INVALID_MTX = 4). In the FP01 catalog, where every product holds field 21, 126 products have 0, 125 have 1, 24 have 3
+/// and 3 have 4; none has 2. A number without a name here is kept as the plain enum value.
 /// </summary>
 public enum MtxProductType
 {
@@ -59,6 +59,9 @@ public enum MtxProductType
     /// floor or magazine collection instances.
     /// </summary>
     Bb = 1,
+
+    /// <summary>"GAMEPLAY" in MTXCatalog.proto (value 2); no product of the game install has it.</summary>
+    Gameplay = 2,
 
     /// <summary>"GENERIC_MTX" in Sims4Studio (value 3). In the FP01 catalog these products hold no instances.</summary>
     GenericMtx = 3,
@@ -115,10 +118,10 @@ public sealed class MtxCatalogCountry
 }
 
 /// <summary>
-/// One product of a <see cref="MtxCatalogResource"/> (catalog field 2, <c>products</c>). The property names are the
-/// Sims4Studio names. A scalar property is null when the bytes do not hold its field, and a list property is then
-/// empty; the wrapper never puts in the default that Sims4Studio shows. Fields without a property are in
-/// <see cref="Fields"/>.
+/// One product of a <see cref="MtxCatalogResource"/> (catalog field 2, <c>products</c>), the game's <c>Product</c> message in MTXCatalog.proto. The property names are the proto's
+/// field names, which Sims4Studio also shows. A scalar property is null when the bytes do not hold its field, and a
+/// list property is then empty; the wrapper never puts in the proto default (given per property). Fields without a
+/// property are in <see cref="Fields"/>.
 /// </summary>
 public sealed class MtxCatalogProduct
 {
@@ -149,6 +152,13 @@ public sealed class MtxCatalogProduct
     /// <summary>Field 7 (<c>isBundle</c>).</summary>
     public bool? IsBundle { get; internal init; }
 
+    /// <summary>
+    /// Field 3 (<c>children</c>, <c>repeated uint64</c>, packed): child product ids. Packed and unpacked forms are both
+    /// read. No product of the game install holds the field (Sims4Studio shows null for it in every product); an empty
+    /// list when absent.
+    /// </summary>
+    public IReadOnlyList<ulong> Children { get; internal init; } = [];
+
     /// <summary>Field 8 (<c>containmentType</c>).</summary>
     public MtxContainmentType? ContainmentType { get; internal init; }
 
@@ -159,8 +169,12 @@ public sealed class MtxCatalogProduct
     /// </summary>
     public IReadOnlyList<ulong> ChildProductIds { get; internal init; } = [];
 
-    /// <summary>Field 10 (<c>bundlePriority</c>): the varint as the bytes hold it (0 or 1 in game data).</summary>
-    public ulong? BundlePriority { get; internal init; }
+    /// <summary>
+    /// Field 10 (<c>bundlePriority</c>, <c>int32</c>; 0 or 1 in game data). As the protobuf specification says for an
+    /// int32, the varint is truncated to its low 32 bits, so a negative value (a sign-extended 10-byte varint) reads as
+    /// negative.
+    /// </summary>
+    public int? BundlePriority { get; internal init; }
 
     /// <summary>Field 11 (<c>keyNameHash</c>, uint32): a string table key.</summary>
     public uint? KeyNameHash { get; internal init; }
@@ -180,10 +194,13 @@ public sealed class MtxCatalogProduct
     /// <summary>Field 15 (<c>hiddenInCatalog</c>).</summary>
     public bool? HiddenInCatalog { get; internal init; }
 
-    /// <summary>Field 16 (<c>isPurchasable</c>).</summary>
+    /// <summary>Field 16 (<c>isPurchasable</c>); the proto default when absent is true, but this is null then.</summary>
     public bool? IsPurchasable { get; internal init; }
 
-    /// <summary>Field 17 (<c>celebrationPriority</c>, uint32): 200, 300 or 400 in game data.</summary>
+    /// <summary>
+    /// Field 17 (<c>celebrationPriority</c>, uint32): 200, 300 or 400 in game data. The proto default when absent is 400,
+    /// but this is null then.
+    /// </summary>
     public uint? CelebrationPriority { get; internal init; }
 
     /// <summary>Field 18 (<c>localizedImages</c>): false in all game data.</summary>
@@ -203,9 +220,26 @@ public sealed class MtxCatalogProduct
     public MtxProductType? ProductType { get; internal init; }
 
     /// <summary>
-    /// Field 23 (<c>isAvailable</c>), placed by the order of the export only: field 23 is 1 in every product of the
-    /// FP01 catalog, and Sims4Studio shows <c>isAvailable</c> true also for every product of the Data/Client catalog,
-    /// which has no field 23. Null when the bytes do not hold the field.
+    /// Field 22 (<c>productInfoURL</c>, string). No product of the game install holds it (Sims4Studio shows ""); null
+    /// when absent.
+    /// </summary>
+    public string? ProductInfoUrl { get; internal init; }
+
+    /// <summary>
+    /// Field 23 (<c>isAvailable</c>): 1 in every product of the FP01 catalog. The proto default when absent is true, as
+    /// Sims4Studio shows for every product of the Data/Client catalog, which has no field 23; this is null then.
     /// </summary>
     public bool? IsAvailable { get; internal init; }
+
+    /// <summary>
+    /// Field 24 (<c>showInPackDetail</c>). No product of the game install holds it. The proto default when absent is
+    /// true (what Sims4Studio shows); this is null then.
+    /// </summary>
+    public bool? ShowInPackDetail { get; internal init; }
+
+    /// <summary>
+    /// Field 25 (<c>packId</c>, <c>int32</c>). No product of the game install holds it. The proto default when absent is
+    /// -1 (what Sims4Studio shows); this is null then. As for any int32, the varint is truncated to its low 32 bits.
+    /// </summary>
+    public int? PackId { get; internal init; }
 }
