@@ -191,13 +191,13 @@ internal static class Decompressor
             {
                 // Either the deflate data is corrupt or only the Adler-32 trailer is wrong; ZLibStream reports both
                 // the same way, and not always where the output stops. Decode again to tell them apart.
-                // If the second decode succeeds, the deflate data is good, so the failure here was the trailer.
-                return InflateLenient(compressedData, expectedSize, checksumIgnored: true, out repair);
+                return InflateLenient(compressedData, expectedSize, out repair);
             }
             if (bytesRead == 0)
             {
-                // ZLibStream reached the end of the stream without an error, so the trailer matched.
-                return InflateLenient(compressedData, expectedSize, checksumIgnored: false, out repair);
+                // The output ended early. This says nothing about the trailer: ZLibStream also returns 0 without
+                // an error when the trailer is missing or cut short. InflateLenient checks the trailer itself.
+                return InflateLenient(compressedData, expectedSize, out repair);
             }
             totalRead += bytesRead;
         }
@@ -242,6 +242,12 @@ internal static class Decompressor
     /// that cannot be decoded still throw, as in legacy.
     /// </para>
     /// <para>
+    /// The same holds when the trailer is missing or cut short and the output is shorter than memsize: legacy waits
+    /// for the four trailer bytes and throws "Unexpected EOF" (InflaterInputStream.Fill, lines 503-513), and this
+    /// method returns the data. It is the same decision as for a wrong trailer: the deflate data decoded to its
+    /// end, and only the checksum cannot be confirmed. The repair value reports it as an ignored checksum.
+    /// </para>
+    /// <para>
     /// .NET's <see cref="DeflateStream"/> does not check a trailer, but it also does not report input that ends
     /// before the last block: Read just returns 0. <see cref="EndTrackingStream"/> tells the two apart. After the
     /// last block DeflateStream asks its source for nothing more; with input missing, it asks once more and gets 0.
@@ -249,10 +255,8 @@ internal static class Decompressor
     /// </remarks>
     /// <param name="compressedData">The stored ZLIB stream.</param>
     /// <param name="expectedSize">The index MemorySize.</param>
-    /// <param name="checksumIgnored">Whether the caller saw <see cref="ZLibStream"/> reject the stream.</param>
     /// <param name="repair">What this method did to return data.</param>
-    private static byte[] InflateLenient(
-        byte[] compressedData, int expectedSize, bool checksumIgnored, out ResourceReadRepair repair)
+    private static byte[] InflateLenient(byte[] compressedData, int expectedSize, out ResourceReadRepair repair)
     {
         repair = default;
         // Same header checks as legacy Inflater.DecodeHeader (Inflater.cs lines 251-258, and DECODE_DICT, which
@@ -291,8 +295,13 @@ internal static class Decompressor
                 $"Unexpected end of compressed data. Expected {expectedSize} bytes, got {totalRead}.");
 
         // The rest of result is still zero: legacy's zero padding. The caller gets no other sign of either
-        // repair, so report both.
-        repair = new ResourceReadRepair(checksumIgnored, expectedSize - totalRead);
+        // repair, so report both. The trailer is checked here against the decoded bytes, and not inferred from
+        // how DecompressZlib failed: a missing trailer makes no error there. The trailer is taken to be the last
+        // four stored bytes (RFC 1950), so a trailer that is missing, cut short or followed by other bytes
+        // counts as not confirmed.
+        bool checksumConfirmed = compressedData.Length >= 6
+            && Adler32(result.AsSpan(0, totalRead)) == BinaryPrimitives.ReadUInt32BigEndian(compressedData.AsSpan(compressedData.Length - 4));
+        repair = new ResourceReadRepair(!checksumConfirmed, expectedSize - totalRead);
         return result;
     }
 

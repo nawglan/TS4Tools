@@ -186,6 +186,34 @@ public sealed class LenientZlibEntryTests
     }
 
     [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(4)]
+    public async Task Repair_TrailerCutShort_OutputShort_ReportsChecksumAndPadding(int missing)
+    {
+        // Legacy waits for the four trailer bytes and throws "Unexpected EOF" (InflaterInputStream.cs lines
+        // 503-513). .NET's ZLibStream returns 0 without an error, so the trailer must be checked from the data:
+        // a checksum that was never checked must not be reported as good.
+        var stream = Zlib(Plain);
+        byte[] stored = stream[..^missing];
+
+        var data = await ReadAsync(stored, Plain.Length + 10);
+        var repair = await ReadRepairAsync(stored, Plain.Length + 10);
+
+        data.AsSpan(0, Plain.Length).ToArray().Should().Equal(Plain);
+        repair.Should().Be(new ResourceReadRepair(ChecksumIgnored: true, PaddedBytes: 10));
+    }
+
+    [Fact]
+    public async Task Repair_TrailerMissing_FullSize_IsNoneLikeLegacy()
+    {
+        // The buffer fills before the trailer, so neither legacy nor ZLibStream reads it (Inflater.cs lines 771-773).
+        var stream = Zlib(Plain);
+
+        (await ReadRepairAsync(stream[..^4], Plain.Length)).IsRepaired.Should().BeFalse();
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Repair_OutputLongerThanMemorySize_ReportsOnlyABadChecksum(bool badAdler)

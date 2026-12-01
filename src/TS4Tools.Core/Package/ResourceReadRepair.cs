@@ -8,7 +8,10 @@ namespace TS4Tools.Package;
 /// the legacy analysis). The data looks like any other data, so this value is the only trace of the repair. A
 /// caller that saves the data again stores it with a correct checksum and the padded size.
 /// </remarks>
-/// <param name="ChecksumIgnored">The Adler-32 trailer of the stream did not match the decoded data.</param>
+/// <param name="ChecksumIgnored">
+/// The Adler-32 trailer of the stream could not be confirmed: it did not match the decoded data, or it was
+/// missing or cut short.
+/// </param>
 /// <param name="PaddedBytes">
 /// The number of zero bytes added because the stream held fewer bytes than the index MemorySize.
 /// </param>
