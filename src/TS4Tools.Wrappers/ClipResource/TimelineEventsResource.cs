@@ -88,11 +88,84 @@ public sealed record TimelineReferenceMotionFrameRangeEvent(uint Unknown3, IRead
 }
 
 /// <summary>
+/// The game's names for clip event types. Source: <c>ClipEventType</c> in <c>core/native/animation/arb.pyc</c> in
+/// <c>Data/Simulation/Gameplay/core.zip</c>. Values 0 to 24 are small numbers and the last four are hashes. The game
+/// does not name the other event types that appear in game data (for example 0x07807B9D); see
+/// <see cref="TimelineEvent.TypeName"/> for those.
+/// </summary>
+/// <remarks>
+/// This is not <see cref="ClipEventType"/>: that enum is ported from the legacy s4pi wrapper and numbers the values
+/// from 7 on differently (it has no FootPlant and no GeometryState, so its 17 is the game's 18, and so on). The
+/// wrappers keep the legacy enum because the legacy code reads clip events with it.
+/// </remarks>
+public enum GameClipEventType : uint
+{
+    /// <summary>The game's <c>Invalid</c> (0).</summary>
+    Invalid = 0,
+    /// <summary>The game's <c>Parent</c> (1).</summary>
+    Parent = 1,
+    /// <summary>The game's <c>Unparent</c> (2).</summary>
+    Unparent = 2,
+    /// <summary>The game's <c>Sound</c> (3).</summary>
+    Sound = 3,
+    /// <summary>The game's <c>Script</c> (4).</summary>
+    Script = 4,
+    /// <summary>The game's <c>Effect</c> (5).</summary>
+    Effect = 5,
+    /// <summary>The game's <c>Visibility</c> (6).</summary>
+    Visibility = 6,
+    /// <summary>The game's <c>FootPlant</c> (7).</summary>
+    FootPlant = 7,
+    /// <summary>The game's <c>CreateProp</c> (8).</summary>
+    CreateProp = 8,
+    /// <summary>The game's <c>DestroyProp</c> (9).</summary>
+    DestroyProp = 9,
+    /// <summary>The game's <c>StopEffect</c> (10).</summary>
+    StopEffect = 10,
+    /// <summary>The game's <c>BlockTransition</c> (11).</summary>
+    BlockTransition = 11,
+    /// <summary>The game's <c>Snap</c> (12).</summary>
+    Snap = 12,
+    /// <summary>The game's <c>Reaction</c> (13).</summary>
+    Reaction = 13,
+    /// <summary>The game's <c>DoubleModifierSound</c> (14).</summary>
+    DoubleModifierSound = 14,
+    /// <summary>The game's <c>DspInterval</c> (15).</summary>
+    DspInterval = 15,
+    /// <summary>The game's <c>MaterialState</c> (16).</summary>
+    MaterialState = 16,
+    /// <summary>The game's <c>GeometryState</c> (17).</summary>
+    GeometryState = 17,
+    /// <summary>The game's <c>FocusCompatability</c> (18).</summary>
+    FocusCompatability = 18,
+    /// <summary>The game's <c>SuppressLipSync</c> (19).</summary>
+    SuppressLipSync = 19,
+    /// <summary>The game's <c>Censor</c> (20).</summary>
+    Censor = 20,
+    /// <summary>The game's <c>ServerSoundStart</c> (21).</summary>
+    ServerSoundStart = 21,
+    /// <summary>The game's <c>ServerSoundStop</c> (22).</summary>
+    ServerSoundStop = 22,
+    /// <summary>The game's <c>EnableFacialOverlay</c> (23).</summary>
+    EnableFacialOverlay = 23,
+    /// <summary>The game's <c>FadeObject</c> (24).</summary>
+    FadeObject = 24,
+    /// <summary>The game's <c>AdvanceFlipBook</c> (3433208315).</summary>
+    AdvanceFlipBook = 0xCCA299FB,
+    /// <summary>The game's <c>TimelineScript</c> (3466999690).</summary>
+    TimelineScript = 0xCEA6378A,
+    /// <summary>The game's <c>ClientLocationCapture</c> (4151022839).</summary>
+    ClientLocationCapture = 0xF76B94F7,
+    /// <summary>The game's <c>ClientLocationRestore</c> (271806351).</summary>
+    ClientLocationRestore = 0x10336F8F,
+}
+
+/// <summary>
 /// One entry of <see cref="TimelineEventsResource.EventData"/> (Sims4Studio <c>EventData</c>): an event type, two header
 /// values and a payload whose length depends on the type.
 /// </summary>
 /// <remarks>
-/// Sims4Studio names all 18 event types in game data (<see cref="TypeName"/>) and shows the payload as the fields
+/// The game names 8 of the 18 event types in game data (<see cref="GameClipEventType"/>); Sims4Studio names all 18 (<see cref="TypeName"/>) and shows the payload as the fields
 /// <c>U3</c> to <c>U7</c> or <c>Floats</c>. The wrapper gives the fields through one typed property for each event type
 /// that has a payload, for example <see cref="Parent"/> or <see cref="Script"/>. Each one is null for an event of
 /// another type. Four types have no payload and so no property: "AdvanceFlipBook", "EnableDropShadowEvent",
@@ -106,16 +179,16 @@ public sealed record TimelineReferenceMotionFrameRangeEvent(uint Unknown3, IRead
 /// <param name="Payload">The bytes after the header; the length is fixed for each type.</param>
 public readonly record struct TimelineEvent(uint Type, uint Unknown1, uint Unknown2, ReadOnlyMemory<byte> Payload)
 {
-    /// <summary>The event type that Sims4Studio shows as "Parent" (20-byte payload: five uint32).</summary>
+    /// <summary>The game's <see cref="GameClipEventType.Parent"/> event type (20-byte payload: five uint32).</summary>
     public const uint ParentType = 1;
 
-    /// <summary>The event type that Sims4Studio shows as "Unparent" (20-byte payload: five uint32).</summary>
+    /// <summary>The game's <see cref="GameClipEventType.Unparent"/> event type (20-byte payload: five uint32).</summary>
     public const uint UnparentType = 2;
 
-    /// <summary>The event type that Sims4Studio shows as "Sound" (4-byte payload: one uint32).</summary>
+    /// <summary>The game's <see cref="GameClipEventType.Sound"/> event type (4-byte payload: one uint32).</summary>
     public const uint SoundType = 3;
 
-    /// <summary>The event type that Sims4Studio shows as "Script" (12-byte payload: two uint32 and a float).</summary>
+    /// <summary>The game's <see cref="GameClipEventType.Script"/> event type (12-byte payload: two uint32 and a float).</summary>
     public const uint ScriptType = 4;
 
     /// <summary>The event type that Sims4Studio shows as "UnmuteLocomotionSoundEvent" (4-byte payload: one uint32).</summary>
@@ -140,13 +213,13 @@ public readonly record struct TimelineEvent(uint Type, uint Unknown1, uint Unkno
     /// </summary>
     public const uint DisableTerrainAlignmentFrameRangeType = 0x986E1E25;
 
-    /// <summary>The event type that Sims4Studio shows as "ClientLocationCapture" (4-byte payload: one uint32).</summary>
+    /// <summary>The game's <see cref="GameClipEventType.ClientLocationCapture"/> event type (4-byte payload: one uint32).</summary>
     public const uint ClientLocationCaptureType = 0xF76B94F7;
 
-    /// <summary>The event type that Sims4Studio shows as "ClientLocationRestore" (4-byte payload: one uint32).</summary>
+    /// <summary>The game's <see cref="GameClipEventType.ClientLocationRestore"/> event type (4-byte payload: one uint32).</summary>
     public const uint ClientLocationRestoreType = 0x10336F8F;
 
-    /// <summary>The event type that Sims4Studio shows as "TimelineScript" (4-byte payload: one uint32).</summary>
+    /// <summary>The game's <see cref="GameClipEventType.TimelineScript"/> event type (4-byte payload: one uint32).</summary>
     public const uint TimelineScriptType = 0xCEA6378A;
 
     /// <summary>The event type that Sims4Studio shows as "OverrideIKFrameRange" (8-byte payload: two uint32).</summary>
@@ -158,7 +231,7 @@ public readonly record struct TimelineEvent(uint Type, uint Unknown1, uint Unkno
     /// </summary>
     public const uint OverrideReferenceMotionFrameRangeType = 0x5B2DEF72;
 
-    /// <summary>The event type that Sims4Studio shows as "AdvanceFlipBook" (no payload).</summary>
+    /// <summary>The game's <see cref="GameClipEventType.AdvanceFlipBook"/> event type (no payload).</summary>
     public const uint AdvanceFlipBookType = 0xCCA299FB;
 
     /// <summary>The event type that Sims4Studio shows as "EnableDropShadowEvent" (no payload).</summary>
@@ -170,7 +243,7 @@ public readonly record struct TimelineEvent(uint Type, uint Unknown1, uint Unkno
     /// <summary>The event type that Sims4Studio shows as "PreFootstepEvent" (no payload).</summary>
     public const uint PreFootstepEventType = 0x0AF0DDAA;
 
-    /// <summary>The name that Sims4Studio shows for <see cref="Type"/>; null for a type that is not in game data.</summary>
+    /// <summary>The name of <see cref="Type"/>: the game's name where it has one (<see cref="GameClipEventType"/>), else the Sims4Studio name; null for a type that is not in game data.</summary>
     public string? TypeName => Type switch
     {
         ParentType => "Parent",
@@ -358,7 +431,7 @@ public sealed record SyncPointSchemaOverride(ulong BaseSyncPointSchema, IReadOnl
 /// verified length and is refused. Of the 593 pairs of the same resource in an older pack (version 4 or 5) and in its
 /// delta package (version 6), 560 have the same bytes after the version. The 9 version 4 resources that differ hold
 /// type 0x986E1E25 and are 8 bytes longer in version 6; the version 5 ones that differ have other content.</para>
-/// <para>The type and property names come from the Sims4Studio exports of 12 resources (version 6, for example
+/// <para>The game confirms the names of 8 types (1 to 4, 0xCCA299FB, 0xCEA6378A, 0xF76B94F7 and 0x10336F8F) in its <c>ClipEventType</c> (<c>core/native/animation/arb.pyc</c> in <c>Data/Simulation/Gameplay/core.zip</c>; see <see cref="GameClipEventType"/>). The other type names and the property names come from the Sims4Studio exports of 12 resources (version 6, for example
 /// <c>06AC244F:00000000:0048178E2BE00F76</c>, <c>06AC244F:00000000:0599623C4B13EC9D</c> and
 /// <c>06AC244F:00000000:445847D3CF728281</c>). Together they show all 18 event types. They show the header values as
 /// <c>U1</c> and <c>U2</c> and split each payload into the fields <c>U3</c> to <c>U7</c> or <c>Floats</c>, which match

@@ -72,7 +72,8 @@ public sealed class ObjectDefinitionResource : TypedResource
     public List<TgiReference>? Footprint { get; set; }
 
     /// <summary>
-    /// Component IDs list.
+    /// Component IDs list. The values are the game's native component keys, see <see cref="ObjectComponentId"/>
+    /// (a value that is not in that enum is a key the game's scripts do not name).
     /// Source: ObjectDefinitionResource.cs line 48, PropertyID.Components = 0xE6E421FB
     /// </summary>
     public List<uint>? Components { get; set; }
