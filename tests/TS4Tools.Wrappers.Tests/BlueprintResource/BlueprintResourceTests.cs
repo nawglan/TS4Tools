@@ -120,7 +120,7 @@ public class BlueprintResourceTests
         bpt.U1.Should().Be(2u);
         bpt.ObjectsOffset.Should().Be(12);
         bpt.ObjectsLength.Should().Be(9);
-        bpt.LotId.Should().Be(0x7284C0ul);
+        bpt.LotId.Should().Be(0x7284C0u);
         // Field offsets are relative to the objects message, which starts at ObjectsOffset (12).
         bpt.ObjectsFields.Should().Equal(
             new ProtobufField(1, ProtobufWireType.Varint, 0x7284C0, 1, 4),
@@ -129,10 +129,10 @@ public class BlueprintResourceTests
         bpt.ObjectsFields[1].Slice(message).ToArray().Should().Equal(0x08, 0x01);
         bpt.U2.Should().Be(1u);
         bpt.ObjectFallbacks.Should().Equal(new BlueprintObjectFallback(0x9488, 0x9484));
-        bpt.ArchitectureBundleOffset.Should().Be(BundleAt);
-        bpt.ArchitectureBundleVersion.Should().Be(3u);
-        bpt.ArchitectureBundleU1.Should().Be(0u);
-        bpt.ArchitectureBundleU2.Should().Be(0u);
+        bpt.ArchitectureOffset.Should().Be(BundleAt);
+        bpt.ArchitectureVersion.Should().Be(3u);
+        bpt.ArchitectureU1.Should().Be(0u);
+        bpt.ArchitectureU2.Should().Be(0u);
         bpt.Records.Should().Equal(
             new BlueprintRecord(new ResourceKey(0x44E749F6, 0, 1), BundleAt + 0x28, 7),
             new BlueprintRecord(new ResourceKey(0xC9106475, 0, 1), BundleAt + 0x28 + 7, 8));
@@ -320,7 +320,29 @@ public class BlueprintResourceTests
         // last value of a repeated scalar field.
         var data = WithBody(b => new byte[] { 0x08, 0x05, 0x08, 0x07 }.CopyTo(b, 17));
 
-        new BlueprintResource(Key, data).LotId.Should().Be(7ul);
+        new BlueprintResource(Key, data).LotId.Should().Be(7u);
+    }
+
+    [Fact]
+    public void Parse_LotIdAbove32Bits_IsRefused()
+    {
+        // lot_id is a uint32 in LotTemplate.proto. Replace the 9-byte objects message with field 1 = 2^32 (a 5-byte
+        // varint) and an empty field 3 (1A 01 00) so that the length stays 9.
+        byte[] message = [0x08, 0x80, 0x80, 0x80, 0x80, 0x10, 0x1A, 0x01, 0x00];
+        var data = WithBody(b => message.CopyTo(b, 12));
+
+        var act = () => new BlueprintResource(Key, data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*lot_id*32 bits*");
+    }
+
+    [Fact]
+    public void Parse_LotIdOf32Bits_IsAccepted()
+    {
+        byte[] message = [0x08, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x1A, 0x01, 0x00];
+        var data = WithBody(b => message.CopyTo(b, 12));
+
+        new BlueprintResource(Key, data).LotId.Should().Be(uint.MaxValue);
     }
 
     [Fact]

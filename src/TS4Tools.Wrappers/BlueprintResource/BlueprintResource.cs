@@ -5,12 +5,18 @@ namespace TS4Tools.Wrappers;
 
 /// <summary>One entry of <see cref="BlueprintResource.ObjectFallbacks"/>: an object definition and its replacement.
 /// </summary>
-/// <param name="From">The object definition (uint64) that is replaced (S4S name <c>From</c>).</param>
-/// <param name="To">The object definition (uint64) used instead (S4S name <c>To</c>).</param>
+/// <param name="Guid">
+/// <c>ObjectFallbackData.guid</c> (S4S name <c>From</c>): the object definition (uint64) that is replaced. The names
+/// come from the game's <c>FileSerialization.proto</c> (<c>message ObjectFallbackData { optional uint64 guid = 1;
+/// optional uint64 fallback_guid = 2; }</c>; the game's protocolbuffers/FileSerialization_pb2 module); the file stores
+/// the two values as plain uint64 words.
+/// </param>
+/// <param name="FallbackGuid"><c>ObjectFallbackData.fallback_guid</c> (S4S name <c>To</c>): the object definition (uint64) used instead.</param>
 /// <remarks>Source: no legacy equivalent; see the remarks of <see cref="BlueprintResource"/>.</remarks>
-public readonly record struct BlueprintObjectFallback(ulong From, ulong To);
+[SuppressMessage("Naming", "CA1720:Identifiers should not contain type names", Justification = "The name of the protobuf field ObjectFallbackData.guid")]
+public readonly record struct BlueprintObjectFallback(ulong Guid, ulong FallbackGuid);
 
-/// <summary>One embedded resource (record) of the architecture bundle.</summary>
+/// <summary>One embedded resource (record) of <c>LotTemplate.architecture</c>.</summary>
 /// <param name="Key">The record's resource key (for example <c>44E749F6:00000000:0000000000000001</c>).</param>
 /// <param name="Offset">Offset of the record's data in <see cref="BlueprintResource.DecompressedData"/>.</param>
 /// <param name="Length">Length of the record's data in bytes (may be 0).</param>
@@ -28,6 +34,12 @@ public readonly record struct BlueprintRecord(ResourceKey Key, int Offset, int L
 /// legacy_references/Sims4Tools/s4pi Extras/Extensions/FileNameConverter.cs line 39 ("blueprint" -> 0x3924de26).
 /// The lot-objects message is read with the shared <see cref="ProtobufWireReader"/>, which follows the public
 /// protobuf wire format.</para>
+/// <para>The blob is the game's <c>LotTemplate</c> (<c>LotTemplate.proto</c>; the game's protocolbuffers/LotTemplate_pb2
+/// module): <c>message LotTemplate { optional LotObjectList lot_object_list = 1; optional bytes architecture = 2; }</c>.
+/// The objects message below is the <c>LotObjectList</c> (<c>optional uint32 lot_id = 1; repeated LotObject lot_objects
+/// = 2</c>) and the embedded LDNB is <c>LotTemplate.architecture</c>. The file wraps them in a binary frame, not in
+/// the protobuf fields 1 and 2. The members of the LDNB are named <c>Architecture*</c> after that field; Sims4Studio
+/// calls it <c>ArchitectureBundle</c>.</para>
 /// <para>The layout was worked out from game data (88 resources, 82 keys, in the base game, packs and deltas) and a
 /// walker accounted for every byte of all 88 with this one layout. Part names (<c>Version</c>, <c>U1</c>,
 /// <c>Objects</c>, <c>lot_id</c>, <c>lot_objects</c>, <c>U2</c>, <c>ObjectFallbacks</c> <c>From</c>/<c>To</c>,
@@ -39,9 +51,9 @@ public readonly record struct BlueprintRecord(ResourceKey Key, int Offset, int L
 /// raw Snappy block (varint decompressed length, elements) that decompresses to:
 ///   uint32 signature 0xFEA1BAAD, uint32 U1 (2), uint32 objectsLength,
 ///   byte[objectsLength] Objects: protobuf, field 1 varint lot_id, field 2 (repeated) lot_objects,
-///   uint32 U2 (1), uint32 fallbackCount, { uint64 From, uint64 To } x fallbackCount,
+///   uint32 U2 (1), uint32 fallbackCount, { uint64 Guid, uint64 FallbackGuid } x fallbackCount,
 ///   uint32 0 (meaning unknown; 0 in all 88),
-///   ArchitectureBundle (offsets below are from its first byte). It has the layout of
+///   architecture, an LDNB (S4S ArchitectureBundle; offsets below are from its first byte). It has the layout of
 ///   <see cref="LdnbResource"/> and the same reader validates it:
 ///     char[4] "LDNB", uint32 Version (3), uint32 U1 (0), uint32 U2 (0), uint32 recordCount,
 ///     uint32 instanceTableOffset, uint32 offsetTableOffset, uint32 dataOffset (0x28), uint32 groupCount,
@@ -112,12 +124,13 @@ public sealed class BlueprintResource : TypedResource
     public int ObjectsLength { get; private set; }
 
     /// <summary>
-    /// The lot id (S4S <c>lot_id</c>): varint field 1 of the message; null if there is none. When the field repeats,
+    /// The lot id (<c>LotObjectList.lot_id</c>, a <c>uint32</c> in LotTemplate.proto): varint field 1 of the message;
+    /// null if there is none. A value above 32 bits is refused with <see cref="ResourceFormatException"/>. When the field repeats,
     /// the last value counts, as it does for a protobuf parser. Unlike a protobuf parser, the wrapper refuses the
     /// resource when the last field 1 has another wire type, as the TRAY and HHBN wrappers do for their fields: no
     /// game blueprint has one, and such a value cannot be a lot id.
     /// </summary>
-    public ulong? LotId { get; private set; }
+    public uint? LotId { get; private set; }
 
     /// <summary>
     /// The top-level fields of the lot-objects message, in file order (not decoded further). Each field's
@@ -132,19 +145,19 @@ public sealed class BlueprintResource : TypedResource
     /// <summary>Object definition replacements (S4S <c>ObjectFallbacks</c>).</summary>
     public IReadOnlyList<BlueprintObjectFallback> ObjectFallbacks { get; private set; } = [];
 
-    /// <summary>Offset of the architecture bundle (its <c>LDNB</c>) in <see cref="DecompressedData"/>.</summary>
-    public int ArchitectureBundleOffset { get; private set; }
+    /// <summary>Offset of <c>LotTemplate.architecture</c> (its <c>LDNB</c>) in <see cref="DecompressedData"/>.</summary>
+    public int ArchitectureOffset { get; private set; }
 
-    /// <summary>Architecture bundle version (S4S <c>ArchitectureBundle.Version</c>); 3 in all game data.</summary>
-    public uint ArchitectureBundleVersion { get; private set; }
+    /// <summary>Version of the architecture LDNB (S4S <c>ArchitectureBundle.Version</c>); 3 in all game data.</summary>
+    public uint ArchitectureVersion { get; private set; }
 
     /// <summary>S4S <c>ArchitectureBundle.U1</c>; 0 in all game data.</summary>
-    public uint ArchitectureBundleU1 { get; private set; }
+    public uint ArchitectureU1 { get; private set; }
 
     /// <summary>S4S <c>ArchitectureBundle.U2</c>; 0 in all game data.</summary>
-    public uint ArchitectureBundleU2 { get; private set; }
+    public uint ArchitectureU2 { get; private set; }
 
-    /// <summary>The embedded resources of the architecture bundle (S4S <c>ArchitectureBundle.Records</c>).</summary>
+    /// <summary>The embedded resources of <c>LotTemplate.architecture</c> (S4S <c>ArchitectureBundle.Records</c>).</summary>
     public IReadOnlyList<BlueprintRecord> Records { get; private set; } = [];
 
     /// <inheritdoc/>
@@ -180,7 +193,10 @@ public sealed class BlueprintResource : TypedResource
             throw new ResourceFormatException($"Blueprint lot-objects length {objectsLength} runs past the data");
         const int objectsOffset = 12;
         var fields = ProtobufWireReader.ReadFields(b.Slice(objectsOffset, (int)objectsLength));
-        ulong? lotId = ProtobufWireReader.GetVarint(fields, 1, "Blueprint lot_id");
+        ulong? lotId64 = ProtobufWireReader.GetVarint(fields, 1, "Blueprint lot_id");
+        if (lotId64 > uint.MaxValue)
+            throw new ResourceFormatException($"Blueprint lot_id is {lotId64}, which does not fit in 32 bits");
+        uint? lotId = (uint?)lotId64;
         int pos = objectsOffset + (int)objectsLength;
 
         // U2 and object fallbacks.
@@ -222,10 +238,10 @@ public sealed class BlueprintResource : TypedResource
         ObjectsFields = fields;
         U2 = u2;
         ObjectFallbacks = Array.AsReadOnly(fallbacks);
-        ArchitectureBundleOffset = bundle;
-        ArchitectureBundleVersion = bundleVersion;
-        ArchitectureBundleU1 = bundleU1;
-        ArchitectureBundleU2 = bundleU2;
+        ArchitectureOffset = bundle;
+        ArchitectureVersion = bundleVersion;
+        ArchitectureU1 = bundleU1;
+        ArchitectureU2 = bundleU2;
         Records = Array.AsReadOnly(records);
     }
 
