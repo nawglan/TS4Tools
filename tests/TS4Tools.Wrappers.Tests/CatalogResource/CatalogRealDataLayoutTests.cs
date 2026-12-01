@@ -371,7 +371,9 @@ public class CatalogRealDataLayoutTests
         cobj.AuralPropertiesU1.Should().Equal(0x2183F1C5u);
         cobj.AuralPropertiesU2.Should().Be(1);
         cobj.Unused1.Should().Be(0x40u);
+        cobj.BuyCategory.Should().Be(BuyCategory.Plumbing);
         cobj.PlacementFlagsLow.Should().Be(0x400u);
+        cobj.Placement.Should().Be(PlacementFlags.RequiresSlot);
         cobj.CatalogGroup.Should().Be(0x7496AUL);
         cobj.FallbackObjectKey.Should().Be(new TgiReference(0x9484, 0x319E4F1D, 0));
         cobj.ProxyObjectKey.Should().Be(new TgiReference(0xABCDEF, 0x319E4F1D, 0x80000000));

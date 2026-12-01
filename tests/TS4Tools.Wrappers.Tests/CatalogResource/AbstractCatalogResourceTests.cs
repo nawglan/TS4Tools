@@ -202,6 +202,97 @@ public class AbstractCatalogResourceTests
         parsed.StateUsage.Should().Be(0x34);
     }
 
+    [Fact]
+    public void Placement_ReadsPlacementFlagsLow()
+    {
+        var resource = new CobjResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        resource.PlacementFlagsLow = 0x08001005;
+
+        resource.Placement.Should().Be(
+            PlacementFlags.CenterOnWall | PlacementFlags.AdjustHeightOnWall | PlacementFlags.RepeatPlacement |
+            PlacementFlags.AllowedInPool);
+    }
+
+    [Fact]
+    public void Placement_WritesOnlyPlacementFlagsLow()
+    {
+        var resource = new CobjResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        resource.PlacementFlagsHigh = 0x00001800;
+
+        resource.Placement = PlacementFlags.EdgeAgainstWall | PlacementFlags.WallOptional;
+
+        resource.PlacementFlagsLow.Should().Be(0x80000002u);
+        resource.PlacementFlagsHigh.Should().Be(0x00001800u);
+    }
+
+    [Fact]
+    public void RoundTrip_Placement_PreservesValueAndBytes()
+    {
+        var original = new CobjResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        original.PlacementFlagsHigh = 0x0000D800;
+        original.Placement = PlacementFlags.Ceiling | PlacementFlags.IsHuman | (PlacementFlags)0x00000200;
+
+        var data = original.Data.ToArray();
+        var parsed = new CobjResource(TestKey, data);
+
+        parsed.Placement.Should().Be(PlacementFlags.Ceiling | PlacementFlags.IsHuman | PlacementFlags.SlottedToFence);
+        parsed.PlacementFlagsLow.Should().Be(0x02000208u);
+        parsed.PlacementFlagsHigh.Should().Be(0x0000D800u);
+        parsed.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void BuyCategory_ReadsUnused1()
+    {
+        var resource = new CobjResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        resource.Unused1 = 0x80000002;
+
+        resource.BuyCategory.Should().Be(BuyCategory.Default | BuyCategory.Appliances);
+    }
+
+    [Fact]
+    public void BuyCategory_WritesUnused1()
+    {
+        var resource = new CobjResource(TestKey, ReadOnlyMemory<byte>.Empty);
+
+        resource.BuyCategory = BuyCategory.Comfort | BuyCategory.Surface;
+
+        resource.Unused1.Should().Be(0x1800u);
+    }
+
+    [Fact]
+    public void RoundTrip_BuyCategory_KeepsUnnamedBits()
+    {
+        // 0x4000 is on every rug in the game but the game's Python BuyCategory does not name it.
+        var original = new CobjResource(TestKey, ReadOnlyMemory<byte>.Empty)
+        {
+            BuyCategory = BuyCategory.Decor | (BuyCategory)0x4000
+        };
+
+        var data = original.Data.ToArray();
+        var parsed = new CobjResource(TestKey, data);
+
+        parsed.BuyCategory.Should().Be(BuyCategory.Decor | (BuyCategory)0x4000);
+        parsed.Unused1.Should().Be(0x4080u);
+        parsed.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void RoundTrip_CcolBuyCategoryAndPlacement_PreservesValues()
+    {
+        var key = new ResourceKey(CcolResource.TypeId, 0, 0);
+        var original = new CcolResource(key, ReadOnlyMemory<byte>.Empty)
+        {
+            BuyCategory = BuyCategory.Lighting,
+            Placement = PlacementFlags.Roof
+        };
+
+        var parsed = new CcolResource(key, original.Data.ToArray());
+
+        parsed.BuyCategory.Should().Be(BuyCategory.Lighting);
+        parsed.Placement.Should().Be(PlacementFlags.Roof);
+    }
+
     #endregion
 
     #region Object Behavior Fields Tests
