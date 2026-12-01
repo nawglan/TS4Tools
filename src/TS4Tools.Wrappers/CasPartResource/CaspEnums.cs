@@ -208,9 +208,9 @@ public enum BodyType : uint
     /// <summary>Game <c>BodyType.TAIL</c> (tail).</summary>
     Tail = 61,
     /// <summary>Game <c>BodyType.SKINDETAIL_NOSE_COLOR</c> (skindetail nose color).</summary>
-    SkindetailNoseColor = 62,
+    SkinDetailNoseColor = 62,
     /// <summary>Game <c>BodyType.EYECOLOR_SECONDARY</c> (eyecolor secondary).</summary>
-    EyecolorSecondary = 63,
+    EyeColorSecondary = 63,
     /// <summary>Game <c>BodyType.OCCULT_BROW</c> (occult brow).</summary>
     OccultBrow = 64,
     /// <summary>Game <c>BodyType.OCCULT_EYE_SOCKET</c> (occult eye socket).</summary>
@@ -234,57 +234,57 @@ public enum BodyType : uint
     /// <summary>Game <c>BodyType.TOENAIL</c> (toenail).</summary>
     Toenail = 74,
     /// <summary>Game <c>BodyType.HAIRCOLOR_OVERRIDE</c> (haircolor override).</summary>
-    HaircolorOverride = 75,
+    HairColorOverride = 75,
     /// <summary>Game <c>BodyType.BITE</c> (bite).</summary>
     Bite = 76,
     /// <summary>Game <c>BodyType.BODYFRECKLES</c> (bodyfreckles).</summary>
-    Bodyfreckles = 77,
+    BodyFreckles = 77,
     /// <summary>Game <c>BodyType.BODYHAIR_ARM</c> (bodyhair arm).</summary>
-    BodyhairArm = 78,
+    BodyHairArm = 78,
     /// <summary>Game <c>BodyType.BODYHAIR_LEG</c> (bodyhair leg).</summary>
-    BodyhairLeg = 79,
+    BodyHairLeg = 79,
     /// <summary>Game <c>BodyType.BODYHAIR_TORSOFRONT</c> (bodyhair torsofront).</summary>
-    BodyhairTorsofront = 80,
+    BodyHairTorsoFront = 80,
     /// <summary>Game <c>BodyType.BODYHAIR_TORSOBACK</c> (bodyhair torsoback).</summary>
-    BodyhairTorsoback = 81,
+    BodyHairTorsoBack = 81,
     /// <summary>Game <c>BodyType.BODYSCAR_ARMLEFT</c> (bodyscar armleft).</summary>
-    BodyscarArmleft = 82,
+    BodyScarArmLeft = 82,
     /// <summary>Game <c>BodyType.BODYSCAR_ARMRIGHT</c> (bodyscar armright).</summary>
-    BodyscarArmright = 83,
+    BodyScarArmRight = 83,
     /// <summary>Game <c>BodyType.BODYSCAR_TORSOFRONT</c> (bodyscar torsofront).</summary>
-    BodyscarTorsofront = 84,
+    BodyScarTorsoFront = 84,
     /// <summary>Game <c>BodyType.BODYSCAR_TORSOBACK</c> (bodyscar torsoback).</summary>
-    BodyscarTorsoback = 85,
+    BodyScarTorsoBack = 85,
     /// <summary>Game <c>BodyType.BODYSCAR_LEGLEFT</c> (bodyscar legleft).</summary>
-    BodyscarLegleft = 86,
+    BodyScarLegLeft = 86,
     /// <summary>Game <c>BodyType.BODYSCAR_LEGRIGHT</c> (bodyscar legright).</summary>
-    BodyscarLegright = 87,
+    BodyScarLegRight = 87,
     /// <summary>Game <c>BodyType.ATTACHMENT_BACK</c> (attachment back).</summary>
     AttachmentBack = 88,
     /// <summary>Game <c>BodyType.SKINDETAIL_ACNE_PUBERTY</c> (skindetail acne puberty).</summary>
-    SkindetailAcnePuberty = 89,
+    SkinDetailAcnePuberty = 89,
     /// <summary>Game <c>BodyType.SCARFACE</c> (scarface).</summary>
-    Scarface = 90,
+    ScarFace = 90,
     /// <summary>Game <c>BodyType.BIRTHMARKFACE</c> (birthmarkface).</summary>
-    Birthmarkface = 91,
+    BirthmarkFace = 91,
     /// <summary>Game <c>BodyType.BIRTHMARKTORSOBACK</c> (birthmarktorsoback).</summary>
-    Birthmarktorsoback = 92,
+    BirthmarkTorsoBack = 92,
     /// <summary>Game <c>BodyType.BIRTHMARKTORSOFRONT</c> (birthmarktorsofront).</summary>
-    Birthmarktorsofront = 93,
+    BirthmarkTorsoFront = 93,
     /// <summary>Game <c>BodyType.BIRTHMARKARMS</c> (birthmarkarms).</summary>
-    Birthmarkarms = 94,
+    BirthmarkArms = 94,
     /// <summary>Game <c>BodyType.MOLEFACE</c> (moleface).</summary>
-    Moleface = 95,
+    MoleFace = 95,
     /// <summary>Game <c>BodyType.MOLECHESTUPPER</c> (molechestupper).</summary>
-    Molechestupper = 96,
+    MoleChestUpper = 96,
     /// <summary>Game <c>BodyType.MOLEBACKUPPER</c> (molebackupper).</summary>
-    Molebackupper = 97,
+    MoleBackUpper = 97,
     /// <summary>Game <c>BodyType.BIRTHMARKLEGS</c> (birthmarklegs).</summary>
-    Birthmarklegs = 98,
+    BirthmarkLegs = 98,
     /// <summary>Game <c>BodyType.STRETCHMARKS_FRONT</c> (stretchmarks front).</summary>
-    StretchmarksFront = 99,
+    StretchMarksFront = 99,
     /// <summary>Game <c>BodyType.STRETCHMARKS_BACK</c> (stretchmarks back).</summary>
-    StretchmarksBack = 100,
+    StretchMarksBack = 100,
     /// <summary>Game <c>BodyType.SADDLE</c> (saddle).</summary>
     Saddle = 101,
     /// <summary>Game <c>BodyType.BRIDLE</c> (bridle).</summary>
@@ -294,7 +294,7 @@ public enum BodyType : uint
     /// <summary>Game <c>BodyType.BLANKET</c> (blanket).</summary>
     Blanket = 104,
     /// <summary>Game <c>BodyType.SKINDETAIL_HOOF_COLOR</c> (skindetail hoof color).</summary>
-    SkindetailHoofColor = 105,
+    SkinDetailHoofColor = 105,
     /// <summary>Game <c>BodyType.HAIR_MANE</c> (hair mane).</summary>
     HairMane = 106,
     /// <summary>Game <c>BodyType.HAIR_TAIL</c> (hair tail).</summary>
@@ -308,15 +308,15 @@ public enum BodyType : uint
     /// <summary>Game <c>BodyType.TAIL_BASE</c> (tail base).</summary>
     TailBase = 111,
     /// <summary>Game <c>BodyType.BIRTHMARKOCCULT</c> (birthmarkoccult).</summary>
-    Birthmarkoccult = 112,
+    BirthmarkOccult = 112,
     /// <summary>Game <c>BodyType.TATTOO_HEAD</c> (tattoo head).</summary>
     TattooHead = 113,
     /// <summary>Game <c>BodyType.WINGS</c> (wings).</summary>
     Wings = 114,
     /// <summary>Game <c>BodyType.HEADDECO</c> (headdeco).</summary>
-    Headdeco = 115,
+    HeadDeco = 115,
     /// <summary>Game <c>BodyType.SKINSPECULARITY</c> (skinspecularity).</summary>
-    Skinspecularity = 116,
+    SkinSpecularity = 116,
     /// <summary>Game <c>BodyType.BASE_LAYER</c> (base layer).</summary>
     BaseLayer = 117,
     /// <summary>Game <c>BodyType.UNUSED</c> (unused).</summary>
@@ -484,9 +484,9 @@ public enum ExcludePartFlag : ulong
     /// <summary>Exclude tail parts (bit 61).</summary>
     Tail = 1ul << 61,
     /// <summary>Exclude skindetail nose color parts (bit 62).</summary>
-    SkindetailNoseColor = 1ul << 62,
+    SkinDetailNoseColor = 1ul << 62,
     /// <summary>Exclude eyecolor secondary parts (bit 63).</summary>
-    EyecolorSecondary = 1ul << 63
+    EyeColorSecondary = 1ul << 63
 }
 
 /// <summary>
