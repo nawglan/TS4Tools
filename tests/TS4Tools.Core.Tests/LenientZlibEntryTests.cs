@@ -162,7 +162,7 @@ public sealed class LenientZlibEntryTests
     {
         var repair = await ReadRepairAsync(WithBadAdler(Zlib(Plain)), Plain.Length);
 
-        repair.Should().Be(new ResourceReadRepair(ChecksumIgnored: true, PaddedBytes: 0));
+        repair.Should().Be(ResourceReadRepair.Create(checksumIgnored: true, paddedBytes: 0));
         repair.IsRepaired.Should().BeTrue();
         repair.Describe().Should().Be("zlib checksum ignored");
     }
@@ -172,7 +172,7 @@ public sealed class LenientZlibEntryTests
     {
         var repair = await ReadRepairAsync(WithBadAdler(Zlib(Plain)), Plain.Length + 39);
 
-        repair.Should().Be(new ResourceReadRepair(ChecksumIgnored: true, PaddedBytes: 39));
+        repair.Should().Be(ResourceReadRepair.Create(checksumIgnored: true, paddedBytes: 39));
         repair.Describe().Should().Be("zlib checksum ignored, 39 zero byte(s) added to reach the index size");
     }
 
@@ -181,7 +181,7 @@ public sealed class LenientZlibEntryTests
     {
         var repair = await ReadRepairAsync(Zlib(Plain), Plain.Length + 100);
 
-        repair.Should().Be(new ResourceReadRepair(ChecksumIgnored: false, PaddedBytes: 100));
+        repair.Should().Be(ResourceReadRepair.Create(checksumIgnored: false, paddedBytes: 100));
         repair.Describe().Should().Be("100 zero byte(s) added to reach the index size");
     }
 
@@ -201,7 +201,58 @@ public sealed class LenientZlibEntryTests
         var repair = await ReadRepairAsync(stored, Plain.Length + 10);
 
         data.AsSpan(0, Plain.Length).ToArray().Should().Equal(Plain);
-        repair.Should().Be(new ResourceReadRepair(ChecksumIgnored: true, PaddedBytes: 10));
+        repair.Should().Be(ResourceReadRepair.Create(checksumIgnored: true, paddedBytes: 10));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(16)]
+    public async Task Repair_GoodTrailerFollowedByOtherBytes_OutputShort_ReportsPaddingOnly(int extra)
+    {
+        // The stream is complete and its checksum is good; other bytes follow it (padding). Legacy reads the
+        // trailer right after the last block (Inflater.cs lines 420-438), finds it good and zero-pads. The last
+        // four stored bytes are not the trailer here, so the answer must come from ZLibStream's own check.
+        byte[] stored = [.. Zlib(Plain), .. new byte[extra]];
+
+        var repair = await ReadRepairAsync(stored, Plain.Length + 10);
+
+        repair.Should().Be(ResourceReadRepair.Create(checksumIgnored: false, paddedBytes: 10));
+        repair.Kinds.Should().Be(ResourceRepairKinds.ZeroPadded);
+    }
+
+    /// <summary>300 KB that do not compress: the stored stream spans many source buffers of the decoder.</summary>
+    private static byte[] LargePlain()
+    {
+        var data = new byte[300_000];
+        new Random(149).NextBytes(data);
+        return data;
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(4, true)]
+    public async Task Repair_LargeStream_OutputShort_TrailerStateIsRight(int missing, bool checksumIgnored)
+    {
+        // The end-of-input tracking must also hold when the decoder reads its source in several buffers.
+        var plain = LargePlain();
+        var stream = Zlib(plain);
+        byte[] stored = stream[..^missing];
+
+        var repair = await ReadRepairAsync(stored, plain.Length + 7);
+
+        repair.Should().Be(ResourceReadRepair.Create(checksumIgnored, paddedBytes: 7));
+    }
+
+    [Fact]
+    public void Repair_Kinds_FollowTheValues()
+    {
+        default(ResourceReadRepair).Kinds.Should().Be(ResourceRepairKinds.None);
+        ResourceReadRepair.Create(checksumIgnored: true, paddedBytes: 0).Kinds.Should().Be(ResourceRepairKinds.ChecksumIgnored);
+        ResourceReadRepair.Create(checksumIgnored: true, paddedBytes: 3).Kinds
+            .Should().Be(ResourceRepairKinds.ChecksumIgnored | ResourceRepairKinds.ZeroPadded);
+        ResourceReadRepair.Create(checksumIgnored: false, paddedBytes: 0).Should().Be(default(ResourceReadRepair));
     }
 
     [Fact]
@@ -216,7 +267,7 @@ public sealed class LenientZlibEntryTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Repair_OutputLongerThanMemorySize_ReportsOnlyABadChecksum(bool badAdler)
+    public async Task Repair_OutputLongerThanMemorySize_IsNone(bool badAdler)
     {
         // The buffer fills before the trailer, so ZLibStream never checks it and nothing was repaired.
         var stream = Zlib(Plain);

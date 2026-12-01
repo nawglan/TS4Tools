@@ -579,8 +579,15 @@ public sealed class DbpfPackage : IMutablePackage
     /// <returns>The resource data.</returns>
     public async ValueTask<ReadOnlyMemory<byte>> GetResourceDataAsync(
         IResourceIndexEntry entry,
-        CancellationToken cancellationToken = default) =>
-        (await GetResourceDataWithRepairAsync(entry, cancellationToken).ConfigureAwait(false)).Data;
+        CancellationToken cancellationToken = default)
+    {
+        var rie = OwnEntry(entry);
+        if (rie.ResourceData.HasValue)
+            return rie.ResourceData.Value;
+
+        // Awaits the reader directly, and not GetResourceDataWithRepairAsync: one async layer fewer per read.
+        return (await ReadResourceAsync(rie, cancellationToken).ConfigureAwait(false)).Data;
+    }
 
     /// <summary>
     /// Gets the raw data for a resource, and what the reader did to get it from a damaged ZLIB stream.
@@ -596,18 +603,25 @@ public sealed class DbpfPackage : IMutablePackage
         IResourceIndexEntry entry,
         CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        ArgumentNullException.ThrowIfNull(entry);
-
-        if (entry is not ResourceIndexEntry rie)
-            throw new ArgumentException("Entry is not from this package.", nameof(entry));
-
-        // Replaced/added data is held in memory; clean data is read on demand and never cached
-        // (legacy only keeps ResourceStream for replaced data, ResourceIndexEntry.cs lines 252-256).
+        var rie = OwnEntry(entry);
         if (rie.ResourceData.HasValue)
             return new ResourceReadResult(rie.ResourceData.Value, default);
 
         return await ReadResourceAsync(rie, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The checks every data read makes first. Replaced or added data is held in memory
+    /// (<see cref="ResourceIndexEntry.ResourceData"/>); clean data is read on demand and never cached (legacy only
+    /// keeps ResourceStream for replaced data, ResourceIndexEntry.cs lines 252-256).
+    /// </summary>
+    private ResourceIndexEntry OwnEntry(IResourceIndexEntry entry)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(entry);
+
+        return entry as ResourceIndexEntry
+            ?? throw new ArgumentException("Entry is not from this package.", nameof(entry));
     }
 
     /// <summary>Reads the stored data for an entry; see <see cref="ReadResourceAsync"/>.</summary>

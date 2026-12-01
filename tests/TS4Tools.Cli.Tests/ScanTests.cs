@@ -195,7 +195,59 @@ public class ScanTests
         totals.GetProperty("roundtrip-mismatch").GetInt64().Should().Be(0);
         var type = doc.RootElement.GetProperty("types").EnumerateArray().Single();
         var sample = type.GetProperty("samples").GetProperty("legacy-normalized").EnumerateArray().Single();
-        sample.GetProperty("detail").GetString().Should().Contain("first difference at 0x11").And.Contain("only a field the legacy writer recomputes differs");
+        sample.GetProperty("detail").GetString().Should().Contain("first difference at 0x11")
+            .And.EndWith("only a field the legacy writer recomputes differs (STBL string data length)");
+
+        // The report says itself what counts as a problem: a reader must not work it out from the class names.
+        doc.RootElement.GetProperty("hasProblems").GetBoolean().Should().BeFalse();
+        doc.RootElement.GetProperty("problems").GetInt64().Should().Be(0);
+        type.GetProperty("problems").GetInt64().Should().Be(0);
+    }
+
+    public static TheoryData<string, uint, byte[], string> LegacyNormalizedByFamily
+    {
+        get
+        {
+            // One chunk whose index stores a short length (legacy writes the rest of the stream).
+            var oneChunk = LegacyNormalizationFixtures.Rcol(0, LegacyNormalizationFixtures.Filled(52, 7));
+            BinaryPrimitives.WriteInt32LittleEndian(oneChunk.AsSpan(0x28), 48);
+            return new()
+            {
+                { "RCOL, one chunk (Slot Adjusts)", 0x0355E0A6, oneChunk, "RCOL chunk index" },
+                {
+                    "RCOL, unaligned chunks (MLOD)", 0x01D10F34,
+                    LegacyNormalizationFixtures.Rcol(0, LegacyNormalizationFixtures.Filled(6, 1),
+                        LegacyNormalizationFixtures.Filled(8, 2), LegacyNormalizationFixtures.Filled(3, 3)),
+                    "RCOL chunk index"
+                },
+                { "RMAP, wrong object length", 0xAC16FBEC, LegacyNormalizationFixtures.GeomList(239, blocks: 2), "RMAP object position and length" },
+            };
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(LegacyNormalizedByFamily))]
+    public async Task Scan_LegacyNormalized_CoversEveryFamilyThroughTheRegistry(string name, uint type, byte[] data, string field)
+    {
+        // The predictor matches exact factory types. This fails when the registry starts to hand out another
+        // factory for one of these types (a subclass, a decorator): the resources would silently go back to
+        // roundtrip-mismatch.
+        using var scratch = new Scratch();
+        string path = await TestPackages.CreateAsync(scratch.PathOf("legacy.package"), [new(new ResourceKey(type, 0, 1), data)]);
+
+        var report = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), ScanEngine.CreateRegistry(), null, CancellationToken.None);
+
+        var stats = report.Types[type];
+        stats.Counts[(int)ScanClass.LegacyNormalized].Should().Be(1, name);
+        stats.Samples[(int)ScanClass.LegacyNormalized].Single().Detail.Should().EndWith($"({field})");
+        report.HasProblems.Should().BeFalse();
+    }
+
+    [Fact]
+    public void ClassName_ExistsForEveryClass()
+    {
+        foreach (ScanClass c in Enum.GetValues<ScanClass>())
+            ScanOutput.ClassName(c).Should().NotBeNullOrEmpty();
     }
 
     [Fact]

@@ -36,4 +36,11 @@
     <ProjectReference Include="..\..\src\TS4Tools.Cli\TS4Tools.Cli.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Fixtures shared by several test projects (one copy of the bytes). -->
+    <Compile Include="..\Shared\EqualSizeZlibFixture.cs" Link="Shared\EqualSizeZlibFixture.cs" />
+    <Compile Include="..\Shared\LegacyNormalizationFixtures.cs" Link="Shared\LegacyNormalizationFixtures.cs" />
+    <Using Include="TS4Tools.TestShared" />
+  </ItemGroup>
+
 </Project>

@@ -11,15 +11,14 @@ namespace TS4Tools.Cli.Tests;
 /// LEGACY ANALYSIS:
 /// - Source: legacy_references/Sims4Tools/s4pi/Package/Package.cs lines 659-666: legacy returns the stored bytes for
 ///   every equal-size entry. The game reads these resources, so the port inflates them (see DbpfPackage
-///   ReadResourceDataAsync). extract, unpack and compare must all see the inflated data.
+///   ReadResourceAsync). extract, unpack and compare must all see the inflated data.
 /// </summary>
 public class EqualSizeZlibEntryCliTests
 {
     private static readonly ResourceKey Key = new(0x220557DA, 0, 0x149);
 
-    // 18 bytes and their 18-byte zlib stream; see TS4Tools.Core.Tests EqualSizeZlibEntryTests for how they were made.
-    private static readonly byte[] Plain = Convert.FromHexString("243280C147451C0B41414141414141414141");
-    private static readonly byte[] SameLengthZlib = Convert.FromHexString("78DA53316A38E8EE2AC3ED080700305E04D5");
+    private static readonly byte[] Plain = EqualSizeZlibFixture.Plain;
+    private static readonly byte[] SameLengthZlib = EqualSizeZlibFixture.SameLengthZlib;
 
     /// <summary>
     /// Writes a package whose single entry stores <see cref="SameLengthZlib"/> with equal sizes and label 0x5A42.
@@ -30,14 +29,7 @@ public class EqualSizeZlibEntryCliTests
         string path = scratch.PathOf("equal-size.package");
         await TestPackages.CreateAsync(path, [new TestResource(Key, SameLengthZlib, Compression: 0x0000)]);
 
-        byte[] bytes = await File.ReadAllBytesAsync(path);
-        // Index entry tail: FileSize | 0x80000000, MemSize, label 0x0000, Unknown2 1.
-        byte[] tail = [0x12, 0, 0, 0x80, 0x12, 0, 0, 0, 0, 0, 1, 0];
-        int at = bytes.AsSpan().IndexOf(tail);
-        at.Should().BeGreaterThan(0);
-        bytes.AsSpan().LastIndexOf(tail).Should().Be(at);
-        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(at + 8), 0x5A42);
-        await File.WriteAllBytesAsync(path, bytes);
+        await File.WriteAllBytesAsync(path, EqualSizeZlibFixture.WithZlibLabel(await File.ReadAllBytesAsync(path)));
 
         await using var check = await DbpfPackage.OpenAsync(path);
         var entry = check.Find(Key)!;

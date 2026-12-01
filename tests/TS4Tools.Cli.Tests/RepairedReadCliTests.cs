@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using TS4Tools.Cli.Commands;
 using TS4Tools.Cli.Scan;
 using TS4Tools.Package;
 using TS4Tools.Wrappers;
@@ -85,6 +86,7 @@ public class RepairedReadCliTests
         string markdown = await File.ReadAllTextAsync(md);
         markdown.Should().Contain("**repaired-read**").And.Contain("| repaired-read | 1 |").And.Contain("## Repaired reads");
         markdown.Should().Contain("`220557DA:00000000:0000000000000149`").And.Contain("read: zlib checksum ignored");
+        doc.RootElement.GetProperty("hasProblems").GetBoolean().Should().BeFalse();
     }
 
     [Fact]
@@ -111,6 +113,90 @@ public class RepairedReadCliTests
         stats.Counts[(int)ScanClass.RepairedRead].Should().Be(0);
         report.HasProblems.Should().BeTrue();
         stats.Samples[(int)ScanClass.ParseError].Single().Detail.Should().EndWith("; read: zlib checksum ignored");
+    }
+
+    [Fact]
+    public async Task ScanCommand_ProblemAndRepairedReadInOneType_MarkdownTableShowsBoth()
+    {
+        // One parse error and one repaired read of the same type: the row must account for both resources.
+        using var scratch = new Scratch();
+        string dir = scratch.PathOf("corpus");
+        Directory.CreateDirectory(dir);
+        File.Move(await CreateAsync(scratch), Path.Combine(dir, "bad-adler.package"));
+        await TestPackages.CreateAsync(Path.Combine(dir, "broken.package"),
+            [new TestResource(new ResourceKey(StblType, 0, 2), Encoding.ASCII.GetBytes("XXXXnot a string table at all"))]);
+        string json = scratch.PathOf("out", "report.json");
+        string md = scratch.PathOf("out", "report.md");
+
+        var run = await CliRunner.RunAsync("scan", dir, "--quiet", "--json", json, "--markdown", md);
+
+        run.ExitCode.Should().Be(1, run.Out);
+        string markdown = await File.ReadAllTextAsync(md);
+        markdown.Should().Contain("| roundtrip-mismatch | empty | legacy-normalized | repaired-read |");
+        markdown.Should().Contain("| `0x220557DA` | STBL | ").And.Contain("| 2 | 0 | 0 | 1 | 0 | 0 | 0 | 1 |");
+        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(json));
+        doc.RootElement.GetProperty("hasProblems").GetBoolean().Should().BeTrue();
+        doc.RootElement.GetProperty("problems").GetInt64().Should().Be(1);
+        doc.RootElement.GetProperty("types").EnumerateArray().Single().GetProperty("problems").GetInt64().Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Compare_DamagedStreamAgainstItsRepack_IsIdenticalButNamesTheDamagedPackage()
+    {
+        // unpack then pack stores the repaired data with a correct checksum. The data is equal, so compare finds
+        // no difference; the note is then the only sign that the stored stream changed.
+        using var scratch = new Scratch();
+        string package = await CreateAsync(scratch);
+        string dir = scratch.PathOf("unpacked");
+        string rebuilt = scratch.PathOf("rebuilt.package");
+        (await CliRunner.RunAsync("unpack", package, dir)).ExitCode.Should().Be(0);
+        (await CliRunner.RunAsync("pack", dir, rebuilt)).ExitCode.Should().Be(0);
+
+        var run = await CliRunner.RunAsync("compare", package, rebuilt);
+
+        run.ExitCode.Should().Be(0, run.Out);
+        run.Out.Should().Contain("IDENTICAL");
+        run.Out.Should().Contain("note: #0 220557DA:00000000:0000000000000149: damaged zlib stream in package a, zlib checksum ignored");
+        run.Out.Should().NotContain("in package b");
+    }
+
+    [Fact]
+    public async Task Compare_CleanPackages_PrintNoNote()
+    {
+        using var scratch = new Scratch();
+        string path = scratch.PathOf("clean.package");
+        await TestPackages.CreateAsync(path, [new TestResource(Key, TestPackages.Compressible(400))]);
+
+        var run = await CliRunner.RunAsync("compare", path, path);
+
+        run.ExitCode.Should().Be(0, run.Out);
+        run.Out.Should().NotContain("note:");
+    }
+
+    [Fact]
+    public async Task Unpack_ManyDamagedStreams_NamesTheFirstOnesAndCountsTheRest()
+    {
+        using var scratch = new Scratch();
+        string path = scratch.PathOf("many.package");
+        int total = UnpackCommand.MaxRepairWarnings + 3;
+        var stbl = new StblResource(Key, ReadOnlyMemory<byte>.Empty);
+        stbl.Add(1, new string('A', 400));
+        byte[] data = stbl.Data.ToArray();
+        await TestPackages.CreateAsync(path,
+            Enumerable.Range(1, total).Select(i => new TestResource(new ResourceKey(StblType, 0, (ulong)i), data)));
+        var ends = new List<uint>();
+        await using (var package = await DbpfPackage.OpenAsync(path))
+            ends.AddRange(package.Resources.Select(e => e.ChunkOffset + e.FileSize));
+        byte[] bytes = await File.ReadAllBytesAsync(path);
+        foreach (uint end in ends) bytes[end - 1] ^= 0x5A;
+        await File.WriteAllBytesAsync(path, bytes);
+
+        var run = await CliRunner.RunAsync("unpack", path, scratch.PathOf("unpacked"));
+
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Err.Split('\n').Count(l => l.Contains("damaged zlib stream, zlib checksum ignored", StringComparison.Ordinal))
+            .Should().Be(UnpackCommand.MaxRepairWarnings);
+        run.Err.Should().Contain("warning: 3 more resource(s) with a damaged zlib stream");
     }
 
     [Fact]

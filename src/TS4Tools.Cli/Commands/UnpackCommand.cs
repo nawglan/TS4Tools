@@ -75,21 +75,31 @@ internal static class UnpackCommand
         var hashes = new string[entries.Count];
         var repairs = new ResourceReadRepair[entries.Count];
         long totalBytes = 0;
-        await Parallel.ForEachAsync(Enumerable.Range(0, entries.Count),
-            new ParallelOptions { MaxDegreeOfParallelism = parallel, CancellationToken = ct },
-            async (i, token) =>
-            {
-                var read = await package.GetResourceDataWithRepairAsync(entries[i], token).ConfigureAwait(false);
-                var data = read.Data;
-                repairs[i] = read.Repair;
-                await using (var fs = new FileStream(Path.Combine(resourcesDir, names[i]), FileMode.CreateNew,
-                                 FileAccess.Write, FileShare.None, 65536, useAsync: true))
+        try
+        {
+            await Parallel.ForEachAsync(Enumerable.Range(0, entries.Count),
+                new ParallelOptions { MaxDegreeOfParallelism = parallel, CancellationToken = ct },
+                async (i, token) =>
                 {
-                    await fs.WriteAsync(data, token).ConfigureAwait(false);
-                }
-                hashes[i] = Convert.ToHexStringLower(SHA256.HashData(data.Span));
-                Interlocked.Add(ref totalBytes, data.Length);
-            }).ConfigureAwait(false);
+                    var read = await package.GetResourceDataWithRepairAsync(entries[i], token).ConfigureAwait(false);
+                    var data = read.Data;
+                    await using (var fs = new FileStream(Path.Combine(resourcesDir, names[i]), FileMode.CreateNew,
+                                     FileAccess.Write, FileShare.None, 65536, useAsync: true))
+                    {
+                        await fs.WriteAsync(data, token).ConfigureAwait(false);
+                    }
+                    // Recorded only once the file exists, so a warning always names a file that was written.
+                    repairs[i] = read.Repair;
+                    hashes[i] = Convert.ToHexStringLower(SHA256.HashData(data.Span));
+                    Interlocked.Add(ref totalBytes, data.Length);
+                }).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Also when the unpack stops part way (disk full, cancel): the files already written look like clean
+            // data, and 'pack' stores them with a correct checksum.
+            WarnRepaired(context, names, repairs);
+        }
 
         var manifest = new PackageManifest
         {
@@ -113,16 +123,25 @@ internal static class UnpackCommand
         }
         await manifest.WriteAsync(manifestPath, ct).ConfigureAwait(false);
 
-        // The unpacked file looks like clean data, and 'pack' stores it with a correct checksum.
-        for (int i = 0; i < entries.Count; i++)
-        {
-            if (repairs[i].IsRepaired)
-                context.Warn($"{PackageManifest.ResourcesDirectory}/{names[i]}: damaged zlib stream, {repairs[i].Describe()}");
-        }
-
         context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"Unpacked {entries.Count} resources ({totalBytes:N0} bytes) to {outDir} in {sw.Elapsed.TotalSeconds:F1}s"));
         return ExitCodes.Success;
+    }
+
+    /// <summary>The most repair warnings one unpack prints by name; the rest are counted in one line.</summary>
+    internal const int MaxRepairWarnings = 20;
+
+    private static void WarnRepaired(CliContext context, string[] names, ResourceReadRepair[] repairs)
+    {
+        int repaired = 0;
+        for (int i = 0; i < repairs.Length; i++)
+        {
+            if (!repairs[i].IsRepaired) continue;
+            if (++repaired <= MaxRepairWarnings)
+                context.Warn($"{PackageManifest.ResourcesDirectory}/{names[i]}: damaged zlib stream, {repairs[i].Describe()}");
+        }
+        if (repaired > MaxRepairWarnings)
+            context.Warn($"{repaired - MaxRepairWarnings} more resource(s) with a damaged zlib stream; 'ts4tools scan' lists them per type");
     }
 
     /// <exception cref="UsageException">Not a positive integer.</exception>

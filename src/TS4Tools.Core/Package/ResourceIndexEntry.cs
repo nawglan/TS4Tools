@@ -100,7 +100,7 @@ internal sealed class ResourceIndexEntry : IMutableResourceIndexEntry
 
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pi/Package/Package.cs lines 659-662 (sizes decide). Kept size-based
-    /// because it needs no data read; DbpfPackage.ReadResourceDataAsync also inflates an equal-size entry labelled
+    /// because it needs no data read; DbpfPackage.ReadResourceAsync also inflates an equal-size entry labelled
     /// ZLIB when its bytes are a complete zlib stream (GitHub issue 149).
     /// </remarks>
     public bool IsCompressed => FileSize != MemorySize;

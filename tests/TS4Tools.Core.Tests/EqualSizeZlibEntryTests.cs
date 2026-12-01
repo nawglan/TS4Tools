@@ -20,14 +20,8 @@ public sealed class EqualSizeZlibEntryTests
     private const uint StblType = 0x220557DA;
     private static readonly ResourceKey Key = new(StblType, 0, 0x149);
 
-    /// <summary>
-    /// 18 bytes of data whose zlib stream is also 18 bytes. Made with Python:
-    /// <c>p = bytes(random.Random(149).randrange(256) for _ in range(8)) + b"A" * 10</c>, then
-    /// <c>zlib.compress(p, 9)</c> (header 78 DA). The search tried small payloads until the lengths matched.
-    /// </summary>
-    private static readonly byte[] Plain = Convert.FromHexString("243280C147451C0B41414141414141414141");
-
-    private static readonly byte[] SameLengthZlib = Convert.FromHexString("78DA53316A38E8EE2AC3ED080700305E04D5");
+    private static readonly byte[] Plain = EqualSizeZlibFixture.Plain;
+    private static readonly byte[] SameLengthZlib = EqualSizeZlibFixture.SameLengthZlib;
 
     private static async Task<DbpfPackage> OpenAsync(byte[] stored, ushort compression)
     {

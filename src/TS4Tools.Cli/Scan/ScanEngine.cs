@@ -374,9 +374,9 @@ internal static partial class ScanEngine
 
             // Only fields the legacy writer always recomputes differ, and every other byte is unchanged:
             // a stored value the port deliberately does not keep, not a wrapper bug.
-            if (LegacyNormalization.TryPredict(factory.GetType(), data.Span, out var legacy)
+            if (LegacyNormalization.TryPredict(factory.GetType(), data.Span, out var legacy, out var field)
                 && written.Span.SequenceEqual(legacy))
-                return (ScanClass.LegacyNormalized, difference + "; only a field the legacy writer recomputes differs");
+                return (ScanClass.LegacyNormalized, $"{difference}; only a field the legacy writer recomputes differs ({field})");
 
             return (ScanClass.RoundtripMismatch, difference);
         }

@@ -21,17 +21,22 @@ internal enum LegacyNormalizationFamily
 }
 
 /// <summary>
-/// Predicts what the legacy s4pi writer produces for bytes that store a value the writer always recomputes.
+/// Predicts what the TS4Tools writer produces for bytes that store a value the legacy s4pi writer always
+/// recomputes.
 /// </summary>
 /// <remarks>
 /// Some mod files store a wrong value in a field that legacy never copies (it rewrites the field on every
 /// save), and the port follows legacy on purpose. Round-tripping such a resource changes exactly that field.
-/// This class applies only the documented rewrite to the original bytes, so a caller can tell "legacy would
-/// write the same" from a real difference. It reads raw bytes only and never calls a wrapper's own
+/// This class applies only the documented rewrite to the original bytes, so a caller can tell "only a field
+/// that legacy recomputes differs" from a real difference. The predicted value is the port's: it is legacy's
+/// value except where the port differs on purpose (the STBL length counts UTF-8 bytes where legacy counts
+/// chars, which is the same for ASCII text; a stored RCOL chunk type of 0 is kept). It reads raw bytes only and never calls a wrapper's own
 /// Parse or Serialize: otherwise the prediction would prove nothing. Every count and offset is validated;
 /// on anything out of range the original is returned unchanged and nothing throws.
+/// Only <see cref="TryPredict(Type, ReadOnlySpan{byte}, out byte[], out string)"/> is public (the
+/// <c>ts4tools scan</c> command uses it). The rules themselves stay internal.
 /// </remarks>
-internal static class LegacyNormalization
+public static class LegacyNormalization
 {
     private const int RcolHeaderSize = 0x14;
     private const int RcolTgiSize = 16;
@@ -47,7 +52,7 @@ internal static class LegacyNormalization
     /// Compares the exact factory types. ModularResource is not listed: the real-data report groups it with the
     /// RCOL family, but its layout is not RCOL, so the RCOL rule must not read it.
     /// </remarks>
-    public static LegacyNormalizationFamily FamilyOf(Type factoryType)
+    internal static LegacyNormalizationFamily FamilyOf(Type factoryType)
     {
         if (factoryType == typeof(RcolResourceFactory) || factoryType == typeof(GeomResourceFactory))
             return LegacyNormalizationFamily.Rcol;
@@ -62,17 +67,44 @@ internal static class LegacyNormalization
     /// Returns the bytes legacy would write for <paramref name="original"/>, or <paramref name="original"/>
     /// itself (same reference) when no rule applies or nothing would change.
     /// </summary>
-    public static byte[] Predict(LegacyNormalizationFamily family, byte[] original) =>
+    internal static byte[] Predict(LegacyNormalizationFamily family, byte[] original) =>
         Normalize(family, original) ?? original;
 
     /// <summary>
     /// Whether legacy would change <paramref name="original"/>; if so, <paramref name="normalized"/> holds what it writes.
     /// </summary>
-    public static bool TryPredict(Type factoryType, ReadOnlySpan<byte> original, [NotNullWhen(true)] out byte[]? normalized)
+    internal static bool TryPredict(Type factoryType, ReadOnlySpan<byte> original, [NotNullWhen(true)] out byte[]? normalized) =>
+        TryPredict(factoryType, original, out normalized, out _);
+
+    /// <summary>
+    /// Whether the writer would change <paramref name="original"/> in a field that legacy always recomputes.
+    /// </summary>
+    /// <param name="factoryType">The exact type of the resource factory that handles the resource.</param>
+    /// <param name="original">The resource bytes as stored.</param>
+    /// <param name="normalized">The bytes after the rewrite, when the method returns true.</param>
+    /// <param name="field">A short name of the rewritten field for reports, when the method returns true.</param>
+    /// <returns>False when no rule applies to the factory, or the rewrite would change nothing.</returns>
+    public static bool TryPredict(
+        Type factoryType,
+        ReadOnlySpan<byte> original,
+        [NotNullWhen(true)] out byte[]? normalized,
+        [NotNullWhen(true)] out string? field)
     {
-        normalized = Normalize(FamilyOf(factoryType), original);
+        ArgumentNullException.ThrowIfNull(factoryType);
+        var family = FamilyOf(factoryType);
+        normalized = Normalize(family, original);
+        field = normalized is null ? null : FieldName(family);
         return normalized is not null;
     }
+
+    /// <summary>The field each family's rule rewrites, as shown in scan reports.</summary>
+    private static string FieldName(LegacyNormalizationFamily family) => family switch
+    {
+        LegacyNormalizationFamily.Rcol => "RCOL chunk index",
+        LegacyNormalizationFamily.Stbl => "STBL string data length",
+        LegacyNormalizationFamily.GeomList => "RMAP object position and length",
+        _ => throw new ArgumentOutOfRangeException(nameof(family), family, "No rule for this family."),
+    };
 
     private static byte[]? Normalize(LegacyNormalizationFamily family, ReadOnlySpan<byte> original)
     {
@@ -87,9 +119,10 @@ internal static class LegacyNormalization
             };
             return result is not null && !result.AsSpan().SequenceEqual(original) ? result : null;
         }
-        catch (Exception ex) when (ex is ArgumentException or OverflowException or OutOfMemoryException)
+        catch (Exception ex) when (ex is ArgumentException or OverflowException)
         {
-            // Defensive: the checks below keep every read in range, but a prediction must never throw.
+            // Defensive: the checks below keep every read in range, but a prediction must never throw for bad
+            // data. Out of memory is not bad data and is not caught: every allocation is bounded by the input.
             return null;
         }
     }

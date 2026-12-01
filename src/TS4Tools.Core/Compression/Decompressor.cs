@@ -54,7 +54,7 @@ internal static class Decompressor
         byte byte0 = compressedData[0];
         byte byte1 = compressedData[1];
 
-        if (byte0 == 0x78)
+        if (byte0 == ZlibCmf)
         {
             // ZLIB/DEFLATE compression (most common in Sims 4)
             return DecompressZlib(compressedData, expectedSize, out repair);
@@ -79,8 +79,8 @@ internal static class Decompressor
     /// <param name="expectedSize">The index MemorySize.</param>
     /// <param name="inflated">The inflated bytes when the method returns true.</param>
     /// <returns>
-    /// True only when all of these hold: the first two bytes are a valid ZLIB header (CM = 8, CINFO &lt;= 7,
-    /// no preset dictionary, (CMF * 256 + FLG) % 31 == 0); the stream inflates to exactly
+    /// True only when all of these hold: the first two bytes are a ZLIB header that
+    /// <see cref="IsZlibHeader"/> accepts (CMF = 0x78, no preset dictionary, (CMF * 256 + FLG) % 31 == 0); the stream inflates to exactly
     /// <paramref name="expectedSize"/> bytes and then ends; and the last four stored bytes are the Adler-32 of
     /// the output, so the stream also ends at the last stored byte.
     /// </returns>
@@ -94,16 +94,13 @@ internal static class Decompressor
     public static bool TryInflateExact(byte[] stored, int expectedSize, [NotNullWhen(true)] out byte[]? inflated)
     {
         inflated = null;
-        // 2-byte header + at least 1 byte of deflate data + 4-byte Adler-32 trailer.
-        if (stored.Length < 7 || expectedSize < 0 || expectedSize > PackageLimits.MaxResourceSize)
+        // Header + at least 1 byte of deflate data + Adler-32 trailer.
+        if (stored.Length < ZlibHeaderSize + 1 + AdlerTrailerSize || expectedSize < 0 || expectedSize > PackageLimits.MaxResourceSize)
             return false;
 
-        byte cmf = stored[0];
-        byte flg = stored[1];
-        if ((cmf & 0x0F) != 8 || (cmf >> 4) > 7 || (flg & 0x20) != 0 || ((cmf << 8) | flg) % 31 != 0)
+        if (!IsZlibHeader(stored[0], stored[1]) || !TryReadAdlerTrailer(stored, out uint storedAdler))
             return false;
 
-        uint storedAdler = BinaryPrimitives.ReadUInt32BigEndian(stored.AsSpan(stored.Length - 4));
         var result = new byte[expectedSize];
         try
         {
@@ -134,6 +131,42 @@ internal static class Decompressor
             return false;
 
         inflated = result;
+        return true;
+    }
+
+    /// <summary>The CMF byte of every ZLIB stream this class reads: deflate (CM = 8) with a 32K window (CINFO = 7).</summary>
+    private const byte ZlibCmf = 0x78;
+
+    /// <summary>Size of the ZLIB header: CMF and FLG (RFC 1950).</summary>
+    private const int ZlibHeaderSize = 2;
+
+    /// <summary>Size of the Adler-32 trailer of a ZLIB stream (RFC 1950).</summary>
+    private const int AdlerTrailerSize = 4;
+
+    /// <summary>
+    /// The one test for "these two bytes start a ZLIB stream", used by every read path.
+    /// </summary>
+    /// <remarks>
+    /// CMF must be 0x78, as in legacy's format detection (legacy_references/Sims4Tools/s4pi/Package/Compression.cs
+    /// lines 49-60), so an entry reads the same way whether its index sizes are equal or not. FLG must pass the
+    /// checks of legacy Inflater.DecodeHeader (Inflater.cs lines 251-258): (CMF * 256 + FLG) % 31 == 0, and no
+    /// preset dictionary (DECODE_DICT, which InflaterInputStream.Read rejects at lines 670-673).
+    /// </remarks>
+    private static bool IsZlibHeader(byte cmf, byte flg) =>
+        cmf == ZlibCmf && (flg & 0x20) == 0 && ((cmf << 8) | flg) % 31 == 0;
+
+    /// <summary>
+    /// Reads the last four stored bytes as the big-endian Adler-32 trailer. False when the data is too short to
+    /// hold a header and a trailer.
+    /// </summary>
+    private static bool TryReadAdlerTrailer(ReadOnlySpan<byte> stored, out uint adler)
+    {
+        if (stored.Length < ZlibHeaderSize + AdlerTrailerSize)
+        {
+            adler = 0;
+            return false;
+        }
+        adler = BinaryPrimitives.ReadUInt32BigEndian(stored[^AdlerTrailerSize..]);
         return true;
     }
 
@@ -172,7 +205,7 @@ internal static class Decompressor
     {
         repair = default;
         // ZLIB format has 2-byte header, then DEFLATE data
-        using var compressedStream = new MemoryStream(compressedData);
+        using var compressedStream = new EndTrackingStream(new MemoryStream(compressedData, writable: false));
 
         // Skip ZLIB header (2 bytes) - ZLibStream handles this automatically
         using var zlibStream = new ZLibStream(compressedStream, CompressionMode.Decompress);
@@ -191,13 +224,14 @@ internal static class Decompressor
             {
                 // Either the deflate data is corrupt or only the Adler-32 trailer is wrong; ZLibStream reports both
                 // the same way, and not always where the output stops. Decode again to tell them apart.
-                return InflateLenient(compressedData, expectedSize, out repair);
+                return InflateLenient(compressedData, expectedSize, trailerVerified: false, out repair);
             }
             if (bytesRead == 0)
             {
-                // The output ended early. This says nothing about the trailer: ZLibStream also returns 0 without
-                // an error when the trailer is missing or cut short. InflateLenient checks the trailer itself.
-                return InflateLenient(compressedData, expectedSize, out repair);
+                // The output ended early. ZLibStream returns 0 without an error both after a good trailer and
+                // when the trailer is missing or cut short. In the first case it has all it needs and asks its
+                // source for nothing more; in the second it asks for the missing bytes and gets none.
+                return InflateLenient(compressedData, expectedSize, trailerVerified: !compressedStream.ReachedEnd, out repair);
             }
             totalRead += bytesRead;
         }
@@ -255,20 +289,24 @@ internal static class Decompressor
     /// </remarks>
     /// <param name="compressedData">The stored ZLIB stream.</param>
     /// <param name="expectedSize">The index MemorySize.</param>
+    /// <param name="trailerVerified">
+    /// True when <see cref="ZLibStream"/> reached the end of the stream and checked the trailer. False means
+    /// "not known", and this method then checks the trailer itself.
+    /// </param>
     /// <param name="repair">What this method did to return data.</param>
-    private static byte[] InflateLenient(byte[] compressedData, int expectedSize, out ResourceReadRepair repair)
+    private static byte[] InflateLenient(
+        byte[] compressedData, int expectedSize, bool trailerVerified, out ResourceReadRepair repair)
     {
         repair = default;
-        // Same header checks as legacy Inflater.DecodeHeader (Inflater.cs lines 251-258, and DECODE_DICT, which
-        // InflaterInputStream.Read rejects at lines 670-673). Byte 0 is 0x78 here, so CM is 8.
-        byte flg = compressedData[1];
-        if (((compressedData[0] << 8) | flg) % 31 != 0 || (flg & 0x20) != 0)
+        // ZLibStream gives a bad header the same error as bad data, so the header is checked here.
+        if (!IsZlibHeader(compressedData[0], compressedData[1]))
             throw new PackageFormatException(
-                $"Corrupt ZLIB data: invalid header 0x{compressedData[0]:X2} 0x{flg:X2}.");
+                $"Corrupt ZLIB data: invalid header 0x{compressedData[0]:X2} 0x{compressedData[1]:X2}.");
 
         var result = new byte[expectedSize];
         int totalRead = 0;
-        var source = new EndTrackingStream(new MemoryStream(compressedData, 2, compressedData.Length - 2, writable: false));
+        var source = new EndTrackingStream(
+            new MemoryStream(compressedData, ZlibHeaderSize, compressedData.Length - ZlibHeaderSize, writable: false));
         using (var deflateStream = new DeflateStream(source, CompressionMode.Decompress))
         {
             while (totalRead < expectedSize)
@@ -289,19 +327,19 @@ internal static class Decompressor
             }
         }
 
-        // A full buffer: the deflate data decoded at least expectedSize bytes, so only the trailer was wrong.
+        // The output ended early and the decoder asked for input that is not there: the deflate data is cut off.
         if (totalRead < expectedSize && source.ReachedEnd)
             throw new PackageFormatException(
                 $"Unexpected end of compressed data. Expected {expectedSize} bytes, got {totalRead}.");
 
-        // The rest of result is still zero: legacy's zero padding. The caller gets no other sign of either
-        // repair, so report both. The trailer is checked here against the decoded bytes, and not inferred from
-        // how DecompressZlib failed: a missing trailer makes no error there. The trailer is taken to be the last
-        // four stored bytes (RFC 1950), so a trailer that is missing, cut short or followed by other bytes
-        // counts as not confirmed.
-        bool checksumConfirmed = compressedData.Length >= 6
-            && Adler32(result.AsSpan(0, totalRead)) == BinaryPrimitives.ReadUInt32BigEndian(compressedData.AsSpan(compressedData.Length - 4));
-        repair = new ResourceReadRepair(!checksumConfirmed, expectedSize - totalRead);
+        // From here the deflate data decoded to its end, or it filled the buffer (then only the trailer was
+        // wrong). The rest of result is still zero: legacy's zero padding. The caller gets no other sign of
+        // either repair, so report both.
+        // The checksum is confirmed when ZLibStream checked it, or when the Adler-32 of the decoded bytes is in
+        // the last four stored bytes. A trailer that is wrong, missing or cut short is not confirmed.
+        bool checksumConfirmed = trailerVerified
+            || (TryReadAdlerTrailer(compressedData, out uint storedAdler) && Adler32(result.AsSpan(0, totalRead)) == storedAdler);
+        repair = ResourceReadRepair.Create(checksumIgnored: !checksumConfirmed, paddedBytes: expectedSize - totalRead);
         return result;
     }
 

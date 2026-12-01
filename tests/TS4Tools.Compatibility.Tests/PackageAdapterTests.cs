@@ -111,19 +111,12 @@ public sealed class PackageAdapterTests : IDisposable
     {
         // Deliberate difference from legacy (Package.cs lines 659-666 return the stored bytes when Filesize ==
         // Memsize): an equal-size entry labelled 0x5A42 whose bytes are a complete zlib stream of exactly Memsize
-        // bytes is inflated, because the game reads such mod resources (GitHub issue 149). 18 bytes and their 18-byte
-        // zlib stream; see TS4Tools.Core.Tests EqualSizeZlibEntryTests for how they were made.
-        byte[] plain = Convert.FromHexString("243280C147451C0B41414141414141414141");
-        byte[] zlib = Convert.FromHexString("78DA53316A38E8EE2AC3ED080700305E04D5");
-        var path = CreatePackage("equal-size.package", (Key(RawType, 0x149), zlib));
+        // bytes is inflated, because the game reads such mod resources (GitHub issue 149).
+        byte[] plain = EqualSizeZlibFixture.Plain;
+        var path = CreatePackage("equal-size.package", (Key(RawType, 0x149), EqualSizeZlibFixture.SameLengthZlib));
 
-        // The writer never produces such an entry: patch the stored entry's label to 0x5A42 in the index.
-        byte[] bytes = File.ReadAllBytes(path);
-        byte[] tail = [0x12, 0, 0, 0x80, 0x12, 0, 0, 0, 0, 0, 1, 0]; // FileSize|0x80000000, MemSize, label 0, Unknown2 1
-        int at = bytes.AsSpan().IndexOf(tail);
-        at.Should().BeGreaterThan(0);
-        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(at + 8), 0x5A42);
-        File.WriteAllBytes(path, bytes);
+        // The writer never produces such an entry: the fixture patches the stored entry's label to 0x5A42.
+        File.WriteAllBytes(path, EqualSizeZlibFixture.WithZlibLabel(File.ReadAllBytes(path)));
 
         using var pkg = Package.OpenPackage(0, path);
         var rie = pkg.Find(e => e.Instance == 0x149)!;

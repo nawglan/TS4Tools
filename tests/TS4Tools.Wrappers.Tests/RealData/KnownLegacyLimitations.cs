@@ -37,7 +37,7 @@ internal static class KnownLegacyLimitations
         Entries.TryGetValue(resourceType, out var l) && l.AcceptParseFailure;
 
     /// <summary>Description of <see cref="LegacyRewrite"/> for the report.</summary>
-    public const string RcolRewriteReason =
+    public const string LegacyRewriteReason =
         "Fields legacy always recomputes (`LegacyNormalization`; some mod files store another value): " +
         "RCOL chunk index entries - one chunk gets Position = 0x2C + externalCount * 16 and Length = rest of the " +
         "stream (`GenericRCOLResource.cs` lines 84-89), several chunks are each padded to 4 bytes and re-indexed " +

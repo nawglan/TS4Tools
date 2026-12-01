@@ -39,4 +39,10 @@
     <ProjectReference Include="..\..\src\TS4Tools.Wrappers\TS4Tools.Wrappers.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Fixtures shared by several test projects (one copy of the bytes). -->
+    <Compile Include="..\Shared\LegacyNormalizationFixtures.cs" Link="Shared\LegacyNormalizationFixtures.cs" />
+    <Using Include="TS4Tools.TestShared" />
+  </ItemGroup>
+
 </Project>

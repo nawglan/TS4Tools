@@ -7,9 +7,21 @@ namespace TS4Tools.Cli.Scan;
 
 internal static class ScanOutput
 {
-    private static readonly string[] ClassNames = ["ok", "unwrapped", "unsupported-version", "parse-error", "roundtrip-mismatch", "empty", "legacy-normalized", "repaired-read"];
+    /// <summary>The name of a class in every report. A new class without a name fails here, in every test run.</summary>
+    public static string ClassName(ScanClass cls) => cls switch
+    {
+        ScanClass.Ok => "ok",
+        ScanClass.Unwrapped => "unwrapped",
+        ScanClass.UnsupportedVersion => "unsupported-version",
+        ScanClass.ParseError => "parse-error",
+        ScanClass.RoundtripMismatch => "roundtrip-mismatch",
+        ScanClass.Empty => "empty",
+        ScanClass.LegacyNormalized => "legacy-normalized",
+        ScanClass.RepairedRead => "repaired-read",
+        _ => throw new ArgumentOutOfRangeException(nameof(cls), cls, "Scan class without a report name."),
+    };
 
-    public static string ClassName(ScanClass cls) => ClassNames[(int)cls];
+    private static long Count(TypeStats t, ScanClass cls) => t.Counts[(int)cls];
 
     private static string Tag(uint type) => ExtList.GetTag(type);
 
@@ -45,7 +57,7 @@ internal static class ScanOutput
             {
                 string wrapper = t.Wrapper.Length > 28 ? t.Wrapper[..27] + "~" : t.Wrapper;
                 o.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                    $"{KeyFormat.Hex32(t.ResourceType),-10} {Tag(t.ResourceType),-5} {wrapper,-28} {t.Total,9} {t.Counts[0],9} {t.Counts[1],9} {t.Counts[2],8} {t.Counts[3],8} {t.Counts[4],8} {t.Counts[5],8} {t.Counts[6],8} {RepairedCount(t),8}"));
+                    $"{KeyFormat.Hex32(t.ResourceType),-10} {Tag(t.ResourceType),-5} {wrapper,-28} {t.Total,9} {Count(t, ScanClass.Ok),9} {Count(t, ScanClass.Unwrapped),9} {Count(t, ScanClass.UnsupportedVersion),8} {Count(t, ScanClass.ParseError),8} {Count(t, ScanClass.RoundtripMismatch),8} {Count(t, ScanClass.Empty),8} {LegacyCount(t),8} {RepairedCount(t),8}"));
                 foreach (var ((resource, version, max), count) in t.Versions.OrderBy(v => v.Key.Version))
                     o.WriteLine(string.Create(CultureInfo.InvariantCulture,
                         $"{"",17}{resource} version 0x{version:X} ({(version > max ? "" : "no verified layout; ")}max 0x{max:X}): {count}"));
@@ -93,6 +105,10 @@ internal static class ScanOutput
         w.WriteStartObject("totals");
         foreach (ScanClass c in Enum.GetValues<ScanClass>()) w.WriteNumber(ClassName(c), report.Count(c));
         w.WriteEndObject();
+        // Which classes count as problems changes when a class is added, so the report says it itself:
+        // a reader must not work it out from the class names.
+        w.WriteBoolean("hasProblems", report.HasProblems);
+        w.WriteNumber("problems", report.Types.Values.Sum(t => t.Problems));
 
         w.WriteStartArray("failedPackages");
         foreach (var f in report.FailedPackages)
@@ -112,6 +128,7 @@ internal static class ScanOutput
             w.WriteString("tag", Tag(t.ResourceType));
             w.WriteString("wrapper", t.Wrapper);
             w.WriteNumber("total", t.Total);
+            w.WriteNumber("problems", t.Problems);
             w.WriteStartObject("counts");
             foreach (ScanClass c in Enum.GetValues<ScanClass>()) w.WriteNumber(ClassName(c), t.Counts[(int)c]);
             w.WriteEndObject();
@@ -175,7 +192,7 @@ internal static class ScanOutput
                       "), **unwrapped** (no TS4Tools wrapper for the type; handled as raw bytes), **unsupported-version** " +
                       "(the wrapper refused a newer format version), **parse-error** (the wrapper threw), " +
                       "**roundtrip-mismatch** (parsed, but the re-serialised bytes differ" + (report.Roundtrip ? "" : "; not checked in this run") + "), **empty** (zero-length resource such as a 0xFFE0 deletion record in a Delta package; nothing to parse, not a problem)" +
-                      (report.Roundtrip ? ", **legacy-normalized** (the re-serialised bytes differ from the file only in a field the legacy s4pi writer always recomputes, and in nothing else; the file stores another value; not a problem, not counted as ok)" : "") +
+                      ", **legacy-normalized** (the re-serialised bytes differ from the file only in a field the legacy s4pi writer always recomputes, and in nothing else; the file stores another value; not a problem, not counted as ok" + (report.Roundtrip ? "" : "; not checked in this run") + ")" +
                       ", **repaired-read** (the stored zlib stream had a wrong checksum or was shorter than the index size and was filled with zeros; the wrapper handled the repaired data; not a problem, not counted as ok).");
         sb.AppendLine();
         sb.AppendLine("## Summary");
@@ -199,11 +216,11 @@ internal static class ScanOutput
         }
         else
         {
-            sb.AppendLine("| Type | Tag | Wrapper | Total | ok | unsupported-version | parse-error | roundtrip-mismatch | empty | legacy-normalized |");
-            sb.AppendLine("|---|---|---|---:|---:|---:|---:|---:|---:|---:|");
+            sb.AppendLine("| Type | Tag | Wrapper | Total | ok | unsupported-version | parse-error | roundtrip-mismatch | empty | legacy-normalized | repaired-read |");
+            sb.AppendLine("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|");
             foreach (var t in problems)
                 sb.AppendLine(CultureInfo.InvariantCulture,
-                    $"| `{KeyFormat.Hex32(t.ResourceType)}` | {Md(Tag(t.ResourceType))} | {Md(t.Wrapper)} | {N(t.Total)} | {N(t.Counts[0])} | {N(t.Counts[2])} | {N(t.Counts[3])} | {N(t.Counts[4])} | {N(t.Counts[5])} | {N(LegacyCount(t))} |");
+                    $"| `{KeyFormat.Hex32(t.ResourceType)}` | {Md(Tag(t.ResourceType))} | {Md(t.Wrapper)} | {N(t.Total)} | {N(Count(t, ScanClass.Ok))} | {N(Count(t, ScanClass.UnsupportedVersion))} | {N(Count(t, ScanClass.ParseError))} | {N(Count(t, ScanClass.RoundtripMismatch))} | {N(Count(t, ScanClass.Empty))} | {N(LegacyCount(t))} | {N(RepairedCount(t))} |");
         }
         sb.AppendLine();
 
