@@ -29,6 +29,7 @@ public class CaspEnumsTests
     [InlineData(AgeGenderFlags.YoungAdult, 0x00000010)]
     [InlineData(AgeGenderFlags.Adult, 0x00000020)]
     [InlineData(AgeGenderFlags.Elder, 0x00000040)]
+    [InlineData(AgeGenderFlags.Infant, 0x00000080)]
     [InlineData(AgeGenderFlags.Male, 0x00001000)]
     [InlineData(AgeGenderFlags.Female, 0x00002000)]
     public void AgeGenderFlags_HasCorrectValues(AgeGenderFlags flag, uint expected)
@@ -155,9 +156,9 @@ public class CaspEnumsTests
     {
         var allAges = AgeGenderFlags.Baby | AgeGenderFlags.Toddler | AgeGenderFlags.Child |
                       AgeGenderFlags.Teen | AgeGenderFlags.YoungAdult | AgeGenderFlags.Adult |
-                      AgeGenderFlags.Elder;
+                      AgeGenderFlags.Elder | AgeGenderFlags.Infant;
 
-        ((uint)allAges).Should().Be(0x0000007F);
+        ((uint)allAges).Should().Be(0x000000FF);
     }
 
     [Fact]
@@ -238,7 +239,7 @@ public class CaspEnumsTests
     [Fact]
     public void AgeGenderFlags_AgeBitsAndGenderBits_DoNotOverlap()
     {
-        const uint ageMask = 0x7F;
+        const uint ageMask = 0xFF; // Baby to Elder (0x01-0x40) and Infant (0x80)
         const uint genderMask = 0x3000;
 
         (ageMask & genderMask).Should().Be(0u);
@@ -263,7 +264,8 @@ public class CaspEnumsTests
     {
         (AgeGenderFlags.Adult | AgeGenderFlags.Female).ToString().Should().Be("Adult, Female");
         AgeGenderFlags.None.ToString().Should().Be("None");
-        ((AgeGenderFlags)0x80).ToString().Should().Be("128", "an undefined bit prints numerically");
+        ((AgeGenderFlags)0x100).ToString().Should().Be("256", "an undefined bit prints numerically");
+        ((AgeGenderFlags)0x80).ToString().Should().Be("Infant");
     }
 
     [Fact]

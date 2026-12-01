@@ -13,8 +13,8 @@ Classes: **ok** (a TS4Tools wrapper parsed it and re-serialised it byte-identica
 | Packages that failed to open | 0 |
 | Resources | 4,716,145 |
 | Resource types | 156 |
-| ok | 4,619,823 |
-| unwrapped | 935 |
+| ok | 4,620,758 |
+| unwrapped | 0 |
 | unsupported-version | 0 |
 | parse-error | 0 |
 | roundtrip-mismatch | 0 |
@@ -26,17 +26,14 @@ None.
 
 ## Unwrapped types (no TS4Tools wrapper)
 
-| Type | Tag | Count | Sample |
-|---|---|---:|---|
-| `0xD33C281E` | _BPI | 449 | `D33C281E:00000002:03BC13C0CB9E01CB` in `Data/Client/ClientDeltaBuild0.package` |
-| `0x6DFF1A66` | UNKN | 442 | `6DFF1A66:00000000:2F6C476B5FD9E9E7` in `Data/Client/ClientDeltaBuild0.package` |
-| `0x010FAF71` | UNKN | 44 | `010FAF71:00000000:0B957AC448989E80` in `Data/Client/ClientDeltaBuild0.package` |
+None.
 
 ## Fully supported types
 
 | Type | Tag | Wrapper | Count |
 |---|---|---|---:|
 | `0x00B2D882` | _IMG | ImageResource | 234,527 |
+| `0x010FAF71` | UNKN | AgeGenderMapResource | 46 |
 | `0x0119B36D` | UNKN | QueryableWorldMaskResource | 922 |
 | `0x015A1849` | GEOM | GeomResource | 185,627 |
 | `0x0166038C` | _KEY | NameMapResource | 4 |
@@ -112,6 +109,7 @@ None.
 | `0x656322B7` | UNKN | CameraManifestResource | 90 |
 | `0x669499DC` | UNKN | TextResource | 210 |
 | `0x6B20C4F3` | CLIP | ClipResource | 87,118 |
+| `0x6DFF1A66` | UNKN | MtxCatalogResource | 883 |
 | `0x6F40796A` | WRPR | WorldRoadPolysResource | 9,474 |
 | `0x71BDB8A2` | STLK | StyleLookResource | 13,608 |
 | `0x729F6C4F` | UNKN | HouseholdDescriptionResource | 2,561 |
@@ -171,6 +169,7 @@ None.
 | `0xCD9DE247` | THUM | ThumbnailResource | 3,734 |
 | `0xD2DC5BAD` | _XML | TextResource | 103 |
 | `0xD3044521` | RSLT | RcolResource | 19,839 |
+| `0xD33C281E` | _BPI | BlueprintImageResource | 454 |
 | `0xD382BF57` | FTPT | RcolResource | 53,276 |
 | `0xD5F0F921` | CWAL | CwalResource | 22,946 |
 | `0xD65DAFF9` | UNKN | RegionDescriptionResource | 209 |
