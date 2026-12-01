@@ -264,6 +264,6 @@ public class LegacyNormalizationTests
     {
         var data = Filled(100, 9);
         LegacyNormalization.Predict(LegacyNormalizationFamily.None, data).Should().BeSameAs(data);
-        LegacyNormalization.TryPredict(typeof(TextResourceFactory), data, out _).Should().BeFalse();
+        LegacyNormalization.TryPredict(typeof(TextResourceFactory), data, out _, out _).Should().BeFalse();
     }
 }

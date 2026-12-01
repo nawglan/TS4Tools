@@ -245,6 +245,34 @@ public sealed class LenientZlibEntryTests
         repair.Should().Be(ResourceReadRepair.Create(checksumIgnored, paddedBytes: 7));
     }
 
+    /// <summary>Calls the method through the <see cref="IPackage"/> contract, as code that knows only the interface does.</summary>
+    private static ValueTask<ResourceReadResult> ReadThroughContractAsync<TPackage>(TPackage package, IResourceIndexEntry entry)
+        where TPackage : IPackage =>
+        package.GetResourceDataWithRepairAsync(entry);
+
+    [Fact]
+    public async Task IPackage_ReadWithRepair_ReachesThePackageImplementation()
+    {
+        // The method is part of the package contract with a default body (no repair). A caller that holds the
+        // interface must get DbpfPackage's own answer, not that default.
+        var bytes = PackageSaveFidelityTests.BuildRawPackage(
+            [(Key, WithBadAdler(Zlib(Plain)), (uint)Plain.Length, Compressor.ZlibCompressionType)]);
+        await using var package = await DbpfPackage.OpenAsync(new MemoryStream(bytes), leaveOpen: false);
+
+        var read = await ReadThroughContractAsync(package, package.Find(Key)!);
+
+        read.Data.ToArray().Should().Equal(Plain);
+        read.Repair.ChecksumIgnored.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Repair_Create_RejectsANegativePadding()
+    {
+        var act = () => ResourceReadRepair.Create(checksumIgnored: false, paddedBytes: -1);
+
+        act.Should().Throw<ArgumentOutOfRangeException>();
+    }
+
     [Fact]
     public void Repair_Kinds_FollowTheValues()
     {

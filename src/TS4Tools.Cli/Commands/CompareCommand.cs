@@ -36,10 +36,14 @@ internal static class CompareCommand
         public bool Identical => DifferenceCount == 0;
 
         /// <summary>
-        /// Resources that a package holds as a damaged zlib stream (see <c>ResourceReadRepair</c>), sorted. They
-        /// are not differences: the data compared is the repaired data.
+        /// One note for each resource that a package holds as a damaged zlib stream (see
+        /// <c>ResourceReadRepair</c>), in index order, package a before package b; at most
+        /// <see cref="MaxListed"/>. They are not differences: the data compared is the repaired data.
         /// </summary>
         public IReadOnlyList<string> RepairNotes { get; init; } = [];
+
+        /// <summary>The number of notes before the limit. A resource damaged in both packages has two.</summary>
+        public int RepairNoteCount { get; init; }
     }
 
     public static async Task<int> RunAsync(ParsedArgs args, CliContext context)
@@ -54,10 +58,10 @@ internal static class CompareCommand
             context.Out.WriteLine($"... {result.DifferenceCount - result.Differences.Count} more difference(s)");
         foreach (var (change, count) in result.CompressionChanges)
             context.Out.WriteLine($"compression {change}: {count} resource(s)");
-        foreach (var note in result.RepairNotes.Take(MaxListed))
+        foreach (var note in result.RepairNotes)
             context.Out.WriteLine("note: " + note);
-        if (result.RepairNotes.Count > MaxListed)
-            context.Out.WriteLine($"note: ... {result.RepairNotes.Count - MaxListed} more resource(s) with a damaged zlib stream");
+        if (result.RepairNoteCount > result.RepairNotes.Count)
+            context.Out.WriteLine($"note: ... {result.RepairNoteCount - result.RepairNotes.Count} more note(s) about a damaged zlib stream");
         context.Out.WriteLine(result.Identical
             ? $"IDENTICAL: {result.Resources} resources, header fields equal ({sw.Elapsed.TotalSeconds:F1}s)"
             : $"DIFFERENT: {result.DifferenceCount} difference(s) over {result.Resources} resources ({sw.Elapsed.TotalSeconds:F1}s)");
@@ -72,7 +76,8 @@ internal static class CompareCommand
         await using var b = await PackageFiles.OpenReadAsync(pathB, ct).ConfigureAwait(false);
 
         var differences = new ConcurrentQueue<string>();
-        var repairNotes = new ConcurrentQueue<string>();
+        // Small values, and no text until the listed ones are known: a package can hold many damaged streams.
+        var repairs = new ConcurrentQueue<(int Index, bool InB, ResourceKey Key, ResourceReadRepair Repair)>();
         int count = 0;
         void Diff(string message)
         {
@@ -131,10 +136,8 @@ internal static class CompareCommand
                 if (!dx.Span.SequenceEqual(dy.Span))
                     Diff($"{where}: data differs ({dx.Length} vs {dy.Length} bytes)");
                 // Equal data can hide a stream that one package holds damaged and the other holds repaired.
-                if (rx.Repair.IsRepaired)
-                    repairNotes.Enqueue($"{where}: damaged zlib stream in package a, {rx.Repair.Describe()}");
-                if (ry.Repair.IsRepaired)
-                    repairNotes.Enqueue($"{where}: damaged zlib stream in package b, {ry.Repair.Describe()}");
+                if (rx.Repair.IsRepaired) repairs.Enqueue((i, false, x.Key, rx.Repair));
+                if (ry.Repair.IsRepaired) repairs.Enqueue((i, true, y.Key, ry.Repair));
             }).ConfigureAwait(false);
 
         var listed = differences.ToList();
@@ -142,7 +145,12 @@ internal static class CompareCommand
         return new CompareResult(Math.Max(ea.Count, eb.Count), listed, count,
             compressionChanges.OrderBy(kv => kv.Key, StringComparer.Ordinal).ToDictionary(kv => kv.Key, kv => kv.Value))
         {
-            RepairNotes = [.. repairNotes.Order(StringComparer.Ordinal)],
+            RepairNotes =
+            [
+                .. repairs.OrderBy(r => r.Index).ThenBy(r => r.InB).Take(MaxListed).Select(r =>
+                    $"#{r.Index} {KeyFormat.Compact(r.Key)}: damaged zlib stream in package {(r.InB ? "b" : "a")}, {r.Repair.Describe()}"),
+            ],
+            RepairNoteCount = repairs.Count,
         };
     }
 }

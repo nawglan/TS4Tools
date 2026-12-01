@@ -200,8 +200,8 @@ public class ScanTests
 
         // The report says itself what counts as a problem: a reader must not work it out from the class names.
         doc.RootElement.GetProperty("hasProblems").GetBoolean().Should().BeFalse();
-        doc.RootElement.GetProperty("problems").GetInt64().Should().Be(0);
-        type.GetProperty("problems").GetInt64().Should().Be(0);
+        doc.RootElement.GetProperty("problemResources").GetInt64().Should().Be(0);
+        type.GetProperty("problemResources").GetInt64().Should().Be(0);
     }
 
     public static TheoryData<string, uint, byte[], string> LegacyNormalizedByFamily
@@ -241,6 +241,27 @@ public class ScanTests
         stats.Counts[(int)ScanClass.LegacyNormalized].Should().Be(1, name);
         stats.Samples[(int)ScanClass.LegacyNormalized].Single().Detail.Should().EndWith($"({field})");
         report.HasProblems.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ScanCommand_OnlyAFailedPackage_JsonSaysProblemsButNoProblemResources()
+    {
+        // hasProblems is the exit code and also covers packages that failed to open; problemResources counts
+        // resources only. A reader that gates on the count alone must not miss a failed package.
+        using var scratch = new Scratch();
+        string dir = scratch.PathOf("corpus");
+        Directory.CreateDirectory(dir);
+        await TestPackages.CreateAsync(Path.Combine(dir, "ok.package"), [new(new ResourceKey(StblType, 0, 1), ValidStbl())]);
+        await File.WriteAllTextAsync(Path.Combine(dir, "broken.package"), "not a package");
+        string json = scratch.PathOf("out", "report.json");
+
+        var run = await CliRunner.RunAsync("scan", dir, "--quiet", "--json", json);
+
+        run.ExitCode.Should().Be(1, run.Out);
+        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(json));
+        doc.RootElement.GetProperty("hasProblems").GetBoolean().Should().BeTrue();
+        doc.RootElement.GetProperty("problemResources").GetInt64().Should().Be(0);
+        doc.RootElement.GetProperty("failedPackages").GetArrayLength().Should().Be(1);
     }
 
     [Fact]

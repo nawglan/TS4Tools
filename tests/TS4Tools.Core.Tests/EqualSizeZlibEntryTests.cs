@@ -77,6 +77,26 @@ public sealed class EqualSizeZlibEntryTests
     }
 
     [Fact]
+    public async Task EqualSizes_ZlibLabel_HeaderOtherThan78_ReadsStoredBytes()
+    {
+        // The same stream with CMF 0x68 (a 4K window; FLG 0xDE keeps (CMF * 256 + FLG) % 31 == 0). It is a valid
+        // zlib stream of exactly MemorySize bytes, but the reader takes only CMF 0x78 as zlib on every path, as
+        // legacy's format detection does (legacy_references/Sims4Tools/s4pi/Package/Compression.cs lines 49-60).
+        // An entry must read the same way whether its sizes are equal or not, so this one is returned stored.
+        byte[] stored = [0x68, 0xDE, .. SameLengthZlib.AsSpan(2)];
+        using (var z = new ZLibStream(new MemoryStream(stored), CompressionMode.Decompress))
+        {
+            using var inflated = new MemoryStream();
+            z.CopyTo(inflated);
+            inflated.ToArray().Should().Equal(Plain, "the fixture must be a valid zlib stream");
+        }
+
+        Decompressor.TryInflateExact(stored, Plain.Length, out _).Should().BeFalse();
+        await using var package = await OpenAsync(stored, Compressor.ZlibCompressionType);
+        (await package.GetResourceDataAsync(package.Find(Key)!)).ToArray().Should().Equal(stored);
+    }
+
+    [Fact]
     public async Task EqualSizes_NoCompressionLabel_ZlibStream_ReadsStoredBytes()
     {
         await using var package = await OpenAsync(SameLengthZlib, Compressor.NoCompression);

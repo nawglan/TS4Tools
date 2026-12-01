@@ -1,4 +1,4 @@
-namespace TS4Tools.Package;
+namespace TS4Tools;
 
 /// <summary>The kinds of repair the reader can make to return data from a damaged ZLIB stream.</summary>
 [Flags]
@@ -24,12 +24,14 @@ public enum ResourceRepairKinds
 /// <para>
 /// The reader returns such data because the game uses it (GitHub issue 149; see Decompressor.InflateLenient for
 /// the legacy analysis). The data looks like any other data, so this value is the only trace of the repair.
-/// Replacing the resource, or <c>unpack</c> then <c>pack</c>, stores the repaired data with a correct checksum and
-/// the padded size. A save that does not touch the entry copies the damaged stream unchanged.
+/// Replacing the resource, changing its compression label (<c>SetCompression</c>), or <c>unpack</c> then
+/// <c>pack</c>, stores the repaired data with a correct checksum and the padded size. A save that does not touch
+/// the entry copies the damaged stream unchanged.
 /// </para>
 /// <para>
-/// The value is made only by the reader. A new kind of repair is a new <see cref="ResourceRepairKinds"/> flag, and
-/// its details a new property, so existing callers keep working.
+/// The type is in TS4Tools.Interfaces, next to <see cref="IPackage"/>, so every package implementation can
+/// return it. A new kind of repair is a new <see cref="ResourceRepairKinds"/> flag, and its details a new
+/// property and a new <see cref="Create"/> overload, so existing callers keep working.
 /// </para>
 /// </remarks>
 public readonly record struct ResourceReadRepair
@@ -55,8 +57,15 @@ public readonly record struct ResourceReadRepair
     /// <summary>True when the data is not exactly what a valid stream of the index size holds.</summary>
     public bool IsRepaired => Kinds != ResourceRepairKinds.None;
 
-    /// <summary>Makes the value for a read. The padding flag follows from <paramref name="paddedBytes"/>.</summary>
-    internal static ResourceReadRepair Create(bool checksumIgnored, int paddedBytes)
+    /// <summary>
+    /// Makes the value for a read. The padding flag follows from <paramref name="paddedBytes"/>, so the two
+    /// cannot disagree. Public so that code outside the reader (another package implementation, a test of how a
+    /// repair is shown) can make a value without a damaged package.
+    /// </summary>
+    /// <param name="checksumIgnored">Whether the checksum could not be confirmed.</param>
+    /// <param name="paddedBytes">The number of zero bytes added; zero for none.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="paddedBytes"/> is negative.</exception>
+    public static ResourceReadRepair Create(bool checksumIgnored, int paddedBytes)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(paddedBytes);
         var kinds = ResourceRepairKinds.None;

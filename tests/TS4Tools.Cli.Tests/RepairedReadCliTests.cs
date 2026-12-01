@@ -136,8 +136,9 @@ public class RepairedReadCliTests
         markdown.Should().Contain("| `0x220557DA` | STBL | ").And.Contain("| 2 | 0 | 0 | 1 | 0 | 0 | 0 | 1 |");
         using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(json));
         doc.RootElement.GetProperty("hasProblems").GetBoolean().Should().BeTrue();
-        doc.RootElement.GetProperty("problems").GetInt64().Should().Be(1);
-        doc.RootElement.GetProperty("types").EnumerateArray().Single().GetProperty("problems").GetInt64().Should().Be(1);
+        doc.RootElement.GetProperty("problemResources").GetInt64().Should().Be(1);
+        doc.RootElement.GetProperty("types").EnumerateArray().Single().GetProperty("problemResources").GetInt64().Should().Be(1);
+        markdown.Should().Contain("a save that does not touch the resource keeps the damaged stream");
     }
 
     [Fact]
@@ -196,7 +197,84 @@ public class RepairedReadCliTests
         run.ExitCode.Should().Be(0, run.Err);
         run.Err.Split('\n').Count(l => l.Contains("damaged zlib stream, zlib checksum ignored", StringComparison.Ordinal))
             .Should().Be(UnpackCommand.MaxRepairWarnings);
-        run.Err.Should().Contain("warning: 3 more resource(s) with a damaged zlib stream");
+        // The names past the cap are in a file: no other command can list them (scan skips unwrapped types).
+        string listPath = scratch.PathOf("unpacked", UnpackCommand.RepairedReadsFileName);
+        run.Err.Should().Contain($"warning: 3 more resource(s) with a damaged zlib stream; {listPath} lists all {total}");
+        var listed = await File.ReadAllLinesAsync(listPath);
+        listed.Should().HaveCount(total).And.OnlyContain(l => l.StartsWith("resources/", StringComparison.Ordinal));
+
+        // 'pack' ignores the list file, and a clean unpack over the directory removes it.
+        var pack = await CliRunner.RunAsync("pack", scratch.PathOf("unpacked"), scratch.PathOf("rebuilt.package"));
+        pack.ExitCode.Should().Be(0, pack.Err);
+        string clean = scratch.PathOf("clean.package");
+        await TestPackages.CreateAsync(clean, [new TestResource(Key, TestPackages.Compressible(400))]);
+        (await CliRunner.RunAsync("unpack", clean, scratch.PathOf("unpacked"), "--force")).ExitCode.Should().Be(0);
+        File.Exists(listPath).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Unpack_StopsOnALaterBrokenEntry_StillWarnsAboutTheRepairedFileItWrote()
+    {
+        // Entry 1 has a wrong checksum (repaired and written). Entry 2 has deflate data that cannot be decoded,
+        // so the unpack fails there. The file of entry 1 looks clean, so its warning must not be lost.
+        using var scratch = new Scratch();
+        string path = scratch.PathOf("partial.package");
+        var stbl = new StblResource(Key, ReadOnlyMemory<byte>.Empty);
+        stbl.Add(1, new string('A', 400));
+        byte[] data = stbl.Data.ToArray();
+        await TestPackages.CreateAsync(path,
+        [
+            new TestResource(new ResourceKey(StblType, 0, 1), data),
+            new TestResource(new ResourceKey(StblType, 0, 2), data),
+        ]);
+        (uint Offset, uint Size)[] chunks;
+        await using (var package = await DbpfPackage.OpenAsync(path))
+            chunks = [.. package.Resources.Select(e => (e.ChunkOffset, e.FileSize))];
+        byte[] bytes = await File.ReadAllBytesAsync(path);
+        bytes[chunks[0].Offset + chunks[0].Size - 1] ^= 0x5A;                  // entry 1: Adler-32 trailer
+        bytes.AsSpan((int)chunks[1].Offset + 2, (int)chunks[1].Size - 6).Fill(0xFF);   // entry 2: deflate data
+        await File.WriteAllBytesAsync(path, bytes);
+        string dir = scratch.PathOf("unpacked");
+
+        var run = await CliRunner.RunAsync("unpack", path, dir, "--parallel", "1");
+
+        run.ExitCode.Should().NotBe(0, "entry 2 cannot be read");
+        run.Err.Should().Contain("warning: resources/220557DA_00000000_0000000000000001")
+            .And.Contain("damaged zlib stream, zlib checksum ignored");
+        File.Exists(Path.Combine(dir, UnpackCommand.RepairedReadsFileName)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Compare_ManyDamagedStreams_NotesAreInIndexOrderAndCounted()
+    {
+        using var scratch = new Scratch();
+        string path = scratch.PathOf("many.package");
+        const int Total = 60;
+        var stbl = new StblResource(Key, ReadOnlyMemory<byte>.Empty);
+        stbl.Add(1, new string('A', 400));
+        byte[] data = stbl.Data.ToArray();
+        await TestPackages.CreateAsync(path,
+            Enumerable.Range(1, Total).Select(i => new TestResource(new ResourceKey(StblType, 0, (ulong)i), data)));
+        var ends = new List<uint>();
+        await using (var package = await DbpfPackage.OpenAsync(path))
+            ends.AddRange(package.Resources.Select(e => e.ChunkOffset + e.FileSize));
+        byte[] bytes = await File.ReadAllBytesAsync(path);
+        foreach (uint end in ends) bytes[end - 1] ^= 0x5A;
+        await File.WriteAllBytesAsync(path, bytes);
+
+        // The same package on both sides: every resource has a note for package a and one for package b.
+        var result = await CompareCommand.CompareAsync(path, path, 4, CancellationToken.None);
+
+        result.Identical.Should().BeTrue();
+        result.RepairNoteCount.Should().Be(2 * Total);
+        result.RepairNotes.Should().HaveCount(50);
+        result.RepairNotes.Select(n => int.Parse(n[1..n.IndexOf(' ', StringComparison.Ordinal)], System.Globalization.CultureInfo.InvariantCulture))
+            .Should().BeInAscendingOrder().And.StartWith([0, 0, 1, 1, 2, 2]);
+        result.RepairNotes[0].Should().Contain("in package a");
+        result.RepairNotes[1].Should().Contain("in package b");
+
+        var run = await CliRunner.RunAsync("compare", path, path);
+        run.Out.Should().Contain($"note: ... {(2 * Total) - 50} more note(s) about a damaged zlib stream");
     }
 
     [Fact]

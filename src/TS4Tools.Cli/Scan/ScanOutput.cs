@@ -106,9 +106,10 @@ internal static class ScanOutput
         foreach (ScanClass c in Enum.GetValues<ScanClass>()) w.WriteNumber(ClassName(c), report.Count(c));
         w.WriteEndObject();
         // Which classes count as problems changes when a class is added, so the report says it itself:
-        // a reader must not work it out from the class names.
+        // a reader must not work it out from the class names. hasProblems is the exit code: true when
+        // problemResources is above zero or failedPackages is not empty.
         w.WriteBoolean("hasProblems", report.HasProblems);
-        w.WriteNumber("problems", report.Types.Values.Sum(t => t.Problems));
+        w.WriteNumber("problemResources", report.Types.Values.Sum(t => t.Problems));
 
         w.WriteStartArray("failedPackages");
         foreach (var f in report.FailedPackages)
@@ -128,7 +129,7 @@ internal static class ScanOutput
             w.WriteString("tag", Tag(t.ResourceType));
             w.WriteString("wrapper", t.Wrapper);
             w.WriteNumber("total", t.Total);
-            w.WriteNumber("problems", t.Problems);
+            w.WriteNumber("problemResources", t.Problems);
             w.WriteStartObject("counts");
             foreach (ScanClass c in Enum.GetValues<ScanClass>()) w.WriteNumber(ClassName(c), t.Counts[(int)c]);
             w.WriteEndObject();
@@ -248,7 +249,7 @@ internal static class ScanOutput
         {
             sb.AppendLine("## Repaired reads");
             sb.AppendLine();
-            sb.AppendLine("The stored zlib stream of these resources is damaged: its checksum is wrong, or it holds fewer bytes than the index size. TS4Tools ignores the checksum and fills the missing bytes with zeros, because the game was seen to use such data. Saving the resource again stores the repaired data with a correct checksum. Types without a wrapper are not read, so they are not checked.");
+            sb.AppendLine("The stored zlib stream of these resources is damaged: its checksum is wrong, or it holds fewer bytes than the index size. TS4Tools ignores the checksum and fills the missing bytes with zeros, because the game was seen to use such data. Replacing the resource, changing its compression label, or `unpack` then `pack`, stores the repaired data with a correct checksum; a save that does not touch the resource keeps the damaged stream. Types without a wrapper are not read, so they are not checked.");
             sb.AppendLine();
             sb.AppendLine("| Type | Tag | Wrapper | Count | Sample |");
             sb.AppendLine("|---|---|---|---:|---|");

@@ -185,7 +185,7 @@ the test suite compiles and runs.
 
 Notes:
 - Unchanged unpack -> pack is resource-for-resource identical, except RefPack-compressed (0xFFFF) resources, which are re-encoded as ZLIB (0x5A42); `pack` warns and `compare` reports the label change. A ZLIB entry whose zlib stream is as long as its data (some mods) can come back labelled 0x0000 with the same data.
-- A resource whose stored zlib stream is damaged (wrong or missing checksum, or shorter than its index size) is read as repaired data, and `pack` stores that data with a correct checksum. `unpack` and `extract` warn, `compare` prints a `note:` line and `scan` counts it as `repaired-read`.
+- A resource whose stored zlib stream is damaged (wrong or missing checksum, or shorter than its index size) is read as repaired data. `pack`, a replace and a changed compression label (`SetCompression`) store that data with a correct checksum; a save that does not touch the entry keeps the damaged stream. `unpack` and `extract` warn (`unpack` lists every such file in `<dir>/repaired-reads.txt`), `compare` prints a `note:` line and `scan` counts it as `repaired-read`.
 - `pack` holds all resource data in memory (~3.5 GB peak for the 750 MB ClientFullBuild0).
 - Never point `pack`, `replace` or `--output` at files in the game install or a user's Mods folder; write to a scratch copy.
 - `scripts/scan-unsupported.sh [gameDir]` (pass `gameDir`: the default is one machine's Steam path) scans a game install read-only and regenerates `docs/unsupported-resources.md` (+ `artifacts/unsupported-resources.json`, gitignored).

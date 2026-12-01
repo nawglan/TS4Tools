@@ -1,5 +1,3 @@
-using TS4Tools.Package;
-
 
 namespace TS4Tools.Compression;
 
@@ -224,14 +222,21 @@ internal static class Decompressor
             {
                 // Either the deflate data is corrupt or only the Adler-32 trailer is wrong; ZLibStream reports both
                 // the same way, and not always where the output stops. Decode again to tell them apart.
-                return InflateLenient(compressedData, expectedSize, trailerVerified: false, out repair);
+                return InflateLenient(compressedData, expectedSize, out repair);
             }
             if (bytesRead == 0)
             {
                 // The output ended early. ZLibStream returns 0 without an error both after a good trailer and
                 // when the trailer is missing or cut short. In the first case it has all it needs and asks its
                 // source for nothing more; in the second it asks for the missing bytes and gets none.
-                return InflateLenient(compressedData, expectedSize, trailerVerified: !compressedStream.ReachedEnd, out repair);
+                if (compressedStream.ReachedEnd)
+                    return InflateLenient(compressedData, expectedSize, out repair);
+
+                // A complete stream with a good checksum that is shorter than expectedSize. The output is
+                // already in result and the rest of result is still zero (legacy's zero padding, see
+                // InflateLenient), so no second decode is needed. Only the padding is reported.
+                repair = ResourceReadRepair.Create(checksumIgnored: false, paddedBytes: expectedSize - totalRead);
+                return result;
             }
             totalRead += bytesRead;
         }
@@ -241,7 +246,8 @@ internal static class Decompressor
 
     /// <summary>
     /// Decodes the deflate data of a ZLIB stream without checking its Adler-32 trailer. Used only after
-    /// <see cref="DecompressZlib"/> could not fill its buffer with <see cref="ZLibStream"/>.
+    /// <see cref="ZLibStream"/> rejected the stream in <see cref="DecompressZlib"/>, or ended early and asked for
+    /// input that is not there.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -289,13 +295,8 @@ internal static class Decompressor
     /// </remarks>
     /// <param name="compressedData">The stored ZLIB stream.</param>
     /// <param name="expectedSize">The index MemorySize.</param>
-    /// <param name="trailerVerified">
-    /// True when <see cref="ZLibStream"/> reached the end of the stream and checked the trailer. False means
-    /// "not known", and this method then checks the trailer itself.
-    /// </param>
     /// <param name="repair">What this method did to return data.</param>
-    private static byte[] InflateLenient(
-        byte[] compressedData, int expectedSize, bool trailerVerified, out ResourceReadRepair repair)
+    private static byte[] InflateLenient(byte[] compressedData, int expectedSize, out ResourceReadRepair repair)
     {
         repair = default;
         // ZLibStream gives a bad header the same error as bad data, so the header is checked here.
@@ -335,10 +336,11 @@ internal static class Decompressor
         // From here the deflate data decoded to its end, or it filled the buffer (then only the trailer was
         // wrong). The rest of result is still zero: legacy's zero padding. The caller gets no other sign of
         // either repair, so report both.
-        // The checksum is confirmed when ZLibStream checked it, or when the Adler-32 of the decoded bytes is in
-        // the last four stored bytes. A trailer that is wrong, missing or cut short is not confirmed.
-        bool checksumConfirmed = trailerVerified
-            || (TryReadAdlerTrailer(compressedData, out uint storedAdler) && Adler32(result.AsSpan(0, totalRead)) == storedAdler);
+        // ZLibStream did not confirm the checksum (DecompressZlib returns such a read itself), so it is checked
+        // here: confirmed when the Adler-32 of the decoded bytes is in the last four stored bytes. A trailer that
+        // is wrong, missing or cut short is not confirmed.
+        bool checksumConfirmed = TryReadAdlerTrailer(compressedData, out uint storedAdler)
+            && Adler32(result.AsSpan(0, totalRead)) == storedAdler;
         repair = ResourceReadRepair.Create(checksumIgnored: !checksumConfirmed, paddedBytes: expectedSize - totalRead);
         return result;
     }

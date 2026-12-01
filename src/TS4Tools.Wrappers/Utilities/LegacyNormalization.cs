@@ -68,14 +68,11 @@ public static class LegacyNormalization
     /// itself (same reference) when no rule applies or nothing would change.
     /// </summary>
     internal static byte[] Predict(LegacyNormalizationFamily family, byte[] original) =>
-        Normalize(family, original) ?? original;
+        Normalize(family, original).Bytes ?? original;
 
     /// <summary>
     /// Whether legacy would change <paramref name="original"/>; if so, <paramref name="normalized"/> holds what it writes.
     /// </summary>
-    internal static bool TryPredict(Type factoryType, ReadOnlySpan<byte> original, [NotNullWhen(true)] out byte[]? normalized) =>
-        TryPredict(factoryType, original, out normalized, out _);
-
     /// <summary>
     /// Whether the writer would change <paramref name="original"/> in a field that legacy always recomputes.
     /// </summary>
@@ -84,6 +81,11 @@ public static class LegacyNormalization
     /// <param name="normalized">The bytes after the rewrite, when the method returns true.</param>
     /// <param name="field">A short name of the rewritten field for reports, when the method returns true.</param>
     /// <returns>False when no rule applies to the factory, or the rewrite would change nothing.</returns>
+    /// <remarks>
+    /// This method serves <c>ts4tools scan</c> and is not a stable library contract: which factory types have a
+    /// rule can change, and <paramref name="field"/> is a report label whose wording can change.
+    /// </remarks>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     public static bool TryPredict(
         Type factoryType,
         ReadOnlySpan<byte> original,
@@ -91,39 +93,33 @@ public static class LegacyNormalization
         [NotNullWhen(true)] out string? field)
     {
         ArgumentNullException.ThrowIfNull(factoryType);
-        var family = FamilyOf(factoryType);
-        normalized = Normalize(family, original);
-        field = normalized is null ? null : FieldName(family);
+        (normalized, string name) = Normalize(FamilyOf(factoryType), original);
+        field = normalized is null ? null : name;
         return normalized is not null;
     }
 
-    /// <summary>The field each family's rule rewrites, as shown in scan reports.</summary>
-    private static string FieldName(LegacyNormalizationFamily family) => family switch
-    {
-        LegacyNormalizationFamily.Rcol => "RCOL chunk index",
-        LegacyNormalizationFamily.Stbl => "STBL string data length",
-        LegacyNormalizationFamily.GeomList => "RMAP object position and length",
-        _ => throw new ArgumentOutOfRangeException(nameof(family), family, "No rule for this family."),
-    };
-
-    private static byte[]? Normalize(LegacyNormalizationFamily family, ReadOnlySpan<byte> original)
+    /// <summary>
+    /// Applies the rule of <paramref name="family"/>. Each rule and the name of the field it rewrites (shown in
+    /// scan reports) are in one switch arm, so a new family cannot have a rule without a name.
+    /// </summary>
+    private static (byte[]? Bytes, string Field) Normalize(LegacyNormalizationFamily family, ReadOnlySpan<byte> original)
     {
         try
         {
-            var result = family switch
+            (byte[]? result, string field) = family switch
             {
-                LegacyNormalizationFamily.Rcol => NormalizeRcol(original),
-                LegacyNormalizationFamily.Stbl => NormalizeStbl(original),
-                LegacyNormalizationFamily.GeomList => NormalizeGeomList(original),
-                _ => null,
+                LegacyNormalizationFamily.Rcol => (NormalizeRcol(original), "RCOL chunk index"),
+                LegacyNormalizationFamily.Stbl => (NormalizeStbl(original), "STBL string data length"),
+                LegacyNormalizationFamily.GeomList => (NormalizeGeomList(original), "RMAP object position and length"),
+                _ => (null, string.Empty),
             };
-            return result is not null && !result.AsSpan().SequenceEqual(original) ? result : null;
+            return (result is not null && !result.AsSpan().SequenceEqual(original) ? result : null, field);
         }
         catch (Exception ex) when (ex is ArgumentException or OverflowException)
         {
             // Defensive: the checks below keep every read in range, but a prediction must never throw for bad
             // data. Out of memory is not bad data and is not caught: every allocation is bounded by the input.
-            return null;
+            return (null, string.Empty);
         }
     }
 
