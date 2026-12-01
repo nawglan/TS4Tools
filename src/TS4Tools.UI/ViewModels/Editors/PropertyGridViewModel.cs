@@ -78,8 +78,8 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
                 PropertyChangedEventHandler handler = (_, e) =>
                 {
                     // PropertyItem raises Value only after a successful set on the target. A refresh of the other
-                    // rows also raises Value, but it is not an edit. The edit is reported first, so that a row that
-                    // fails to refresh cannot hide it.
+                    // rows also raises Value, but it is not an edit. The edit is reported first, so that nothing the
+                    // refresh does can hide it.
                     if (e.PropertyName == nameof(PropertyItem.Value) && !_refreshingRows)
                     {
                         PropertyValueChanged?.Invoke(this, EventArgs.Empty);
@@ -112,15 +112,9 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
         {
             foreach (var row in Properties)
             {
-                if (ReferenceEquals(row, edited)) continue;
-                try
-                {
+                // RefreshValue handles a row that cannot be read: the row shows its error and the others go on.
+                if (!ReferenceEquals(row, edited))
                     row.RefreshValue();
-                }
-                catch (Exception ex) when (PropertyItem.IsReadFailure(ex))
-                {
-                    // One row that cannot be read again does not stop the others; it shows its error when it is read.
-                }
             }
         }
         finally

@@ -290,7 +290,6 @@ public sealed class ValueAndPropertyGridTests
         using var grid = new PropertyGridViewModel();
         grid.LoadResource(cobj);
         var placement = Row(grid, nameof(CobjResource.Placement));
-        _ = placement.Value; // the view shows the row
         var flagRow = Child(placement, nameof(PlacementFlags.Ceiling));
         var raised = new List<string?>();
         PropertyChangedEventHandler onPlacement = (_, e) => raised.Add(e.PropertyName);
@@ -306,7 +305,63 @@ public sealed class ValueAndPropertyGridTests
     }
 
     [Fact]
-    public void Grid_RowThatThrows_DoesNotHideTheEdit()
+    public void Grid_Edit_IsReportedBeforeTheOtherRowsRefresh()
+    {
+        // The main window marks the resource as edited from PropertyValueChanged. It must not depend on the refresh of
+        // the other rows, which can fail.
+        var cobj = CreateCobj();
+        using var grid = new PropertyGridViewModel();
+        int edits = 0;
+        int editsWhenLowRefreshed = -1;
+        EventHandler onEdit = (_, _) => edits++;
+        grid.PropertyValueChanged += onEdit;
+        grid.LoadResource(cobj);
+        var low = Row(grid, nameof(CobjResource.PlacementFlagsLow));
+        PropertyChangedEventHandler onLow = (_, e) =>
+        {
+            if (e.PropertyName == nameof(PropertyItem.Value)) editsWhenLowRefreshed = edits;
+        };
+        low.PropertyChanged += onLow;
+
+        Child(Row(grid, nameof(CobjResource.Placement)), nameof(PlacementFlags.Roof)).BoolValue = true;
+
+        editsWhenLowRefreshed.Should().Be(1, "the edit is reported before the other rows refresh");
+        low.PropertyChanged -= onLow;
+        grid.PropertyValueChanged -= onEdit;
+    }
+
+    [Fact]
+    public void Grid_EnumAliasEditedInItsComboBox_RefreshesWhenTheWordReturns()
+    {
+        // The combo box shows EnumName and never reads Value, so the row must record its own edits: otherwise a later
+        // edit of the word back to the old value looks unchanged and the combo box keeps the stale name.
+        var holder = new AliasHolder { Raw = 1 };
+        using var grid = new PropertyGridViewModel();
+        grid.LoadResource(holder);
+        var raw = Row(grid, nameof(AliasHolder.Raw));
+        var mode = Row(grid, nameof(AliasHolder.Mode));
+        var raised = new List<string?>();
+        PropertyChangedEventHandler onMode = (_, e) => raised.Add(e.PropertyName);
+        mode.PropertyChanged += onMode;
+
+        raw.Value = "0x00000000";
+        raised.Should().Contain(nameof(PropertyItem.EnumName));
+        raised.Clear();
+        raw.Value = "0x00000001";
+        raised.Should().Contain(nameof(PropertyItem.EnumName), "the row records each value it shows");
+
+        mode.EnumName = nameof(SeekOrigin.End);
+        raised.Clear();
+        raw.Value = "0x00000001";
+
+        holder.Mode.Should().Be(SeekOrigin.Current);
+        raised.Should().Contain(nameof(PropertyItem.EnumName), "the combo box shows the word's value again");
+        mode.EnumName.Should().Be(nameof(SeekOrigin.Current));
+        mode.PropertyChanged -= onMode;
+    }
+
+    [Fact]
+    public void Grid_RowThatCannotBeRead_ShowsItsErrorAndTheOthersStillRefresh()
     {
         var holder = new FragileHolder();
         using var grid = new PropertyGridViewModel();
@@ -314,12 +369,26 @@ public sealed class ValueAndPropertyGridTests
         EventHandler onEdit = (_, _) => edits++;
         grid.PropertyValueChanged += onEdit;
         grid.LoadResource(holder);
+        var fragile = Row(grid, nameof(FragileHolder.Fragile));
+        var twin = Row(grid, nameof(FragileHolder.Twin));
+        var fragileRaised = new List<string?>();
+        var twinRaised = new List<string?>();
+        PropertyChangedEventHandler onFragile = (_, e) => fragileRaised.Add(e.PropertyName);
+        PropertyChangedEventHandler onTwin = (_, e) => twinRaised.Add(e.PropertyName);
+        fragile.PropertyChanged += onFragile;
+        twin.PropertyChanged += onTwin;
         holder.Broken = true;
 
         Row(grid, nameof(FragileHolder.Number)).Value = "0x00000005";
 
-        holder.Number.Should().Be(5);
-        edits.Should().Be(1, "the edit is reported even though another row cannot be read");
+        edits.Should().Be(1);
+        fragileRaised.Should().Contain(nameof(PropertyItem.Value), "the row that cannot be read shows its error");
+        fragile.Value.Should().StartWith("(error:");
+        twinRaised.Should().Contain(nameof(PropertyItem.Value), "a row after the failing one still refreshes");
+        twin.Value.Should().Be("0x00000005");
+
+        twin.PropertyChanged -= onTwin;
+        fragile.PropertyChanged -= onFragile;
         grid.PropertyValueChanged -= onEdit;
     }
 
@@ -342,6 +411,20 @@ public sealed class ValueAndPropertyGridTests
         public int Number { get; set; }
 
         public int Fragile => Broken ? throw new InvalidOperationException("broken") : 1;
+
+        // Sorted after Fragile, so it is refreshed after the row that fails.
+        public int Twin => Number;
+    }
+
+    private sealed class AliasHolder
+    {
+        public uint Raw { get; set; }
+
+        public SeekOrigin Mode
+        {
+            get => (SeekOrigin)Raw;
+            set => Raw = (uint)value;
+        }
     }
 
     private sealed class GridHolder

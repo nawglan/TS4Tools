@@ -63,8 +63,8 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     private readonly List<(PropertyItem Child, PropertyChangedEventHandler Handler)> _childSubscriptions = [];
     private ObservableCollection<PropertyItem>? _children;
     private object? _childOwner;
-    private object? _shownValue;
-    private bool _hasShownValue;
+    private object? _reportedValue;
+    private bool _hasReportedValue;
     private bool _isExpanded;
     private bool _disposed;
 
@@ -99,6 +99,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         InsertItemCommand = new RelayCommand(InsertBefore, () => CanInsertBefore);
         DuplicateItemCommand = new RelayCommand(DuplicateItem, () => CanDuplicate);
         RemoveItemCommand = new RelayCommand(RemoveItem, () => CanRemove);
+        RememberReportedValue();
     }
 
     /// <inheritdoc/>
@@ -324,44 +325,60 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// <c>Placement</c> and the raw word it reads and writes (<c>PlacementFlagsLow</c>).
     /// </summary>
     /// <remarks>
-    /// The row does nothing when its value is the one it last showed: value types and strings compare by value, other
-    /// objects by identity. So an unchanged row keeps its child rows and their expanded state, and a large value is
-    /// not formatted again. When the value changed, the child rows are rebuilt, because struct rows edit a copy of the
-    /// old value, list and object rows read the old object, and flag rows must read the new bits. Only this row is
-    /// refreshed, not the rows of other properties of a nested object.
+    /// <para>
+    /// The row does nothing when its value is the one it last reported: the value when the row was built, or when it
+    /// last raised a change (its own edit, a child's edit or a refresh). Value types and strings compare by value,
+    /// other objects by identity. So an unchanged row keeps its child rows and their expanded state, and a large value
+    /// is not formatted again. A list or object changed in place by another row keeps its identity, so its row is not
+    /// refreshed; no wrapper has such a pair.
+    /// </para>
+    /// <para>
+    /// When the value changed, the child rows are rebuilt, because struct rows edit a copy of the old value, list and
+    /// object rows read the old object, and flag rows must read the new bits. If the value cannot be read or the child
+    /// rows cannot be built, the row still raises a change, so it shows its error. Only this row is refreshed, not the
+    /// rows of other properties of a nested object.
+    /// </para>
     /// </remarks>
     public void RefreshValue()
     {
-        object? current;
         try
         {
-            current = _accessor.GetValue();
+            var current = _accessor.GetValue();
+            if (_hasReportedValue && IsSameValue(current, _reportedValue)) return;
+            if (_children != null)
+                BuildChildren();
         }
         catch (Exception ex) when (IsReadFailure(ex))
         {
-            return;
+            // Fall through: the raise below shows the error text and forgets the reported value.
         }
-
-        if (_hasShownValue && IsSameValue(current, _shownValue)) return;
-        RememberShownValue(current);
-        if (_children != null)
-            BuildChildren();
         RaiseValueChanged();
     }
 
-    private void RememberShownValue(object? value)
+    /// <summary>Records the current value as the one this row reported, or forgets it if it cannot be read.</summary>
+    private void RememberReportedValue()
     {
-        _shownValue = value;
-        _hasShownValue = true;
+        try
+        {
+            _reportedValue = _accessor.GetValue();
+            _hasReportedValue = true;
+        }
+        catch (Exception ex) when (IsReadFailure(ex))
+        {
+            _reportedValue = null;
+            _hasReportedValue = false;
+        }
     }
 
     /// <summary>
-    /// Gets whether <paramref name="ex"/> is a failure to read a property: a getter that throws, or a row that cannot be
-    /// read without arguments (an indexer of a legacy wrapper).
+    /// Gets whether <paramref name="ex"/> is a failure to read a property or to build rows from its value: a getter that
+    /// throws, a row that cannot be read without arguments (an indexer of a legacy wrapper), or a value that cannot be
+    /// converted. It includes every exception that the other read and display catches of this class handle.
     /// </summary>
     internal static bool IsReadFailure(Exception ex) =>
         ex is TargetInvocationException or TargetParameterCountException or InvalidOperationException
-            or NotSupportedException or ArgumentException or IndexOutOfRangeException;
+            or NotSupportedException or ArgumentException or IndexOutOfRangeException or FormatException
+            or InvalidCastException or OverflowException;
 
     private static bool IsSameValue(object? a, object? b) =>
         a is null or System.ValueType or string ? Equals(a, b) : ReferenceEquals(a, b);
@@ -630,6 +647,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
 
     private void RaiseValueChanged()
     {
+        RememberReportedValue();
         Raise(nameof(BoolValue));
         Raise(nameof(EnumName));
         Raise(nameof(Value));
@@ -642,7 +660,6 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         try
         {
             var value = _accessor.GetValue();
-            RememberShownValue(value);
             if (value == null) return "(null)";
 
             var type = ValueType;
@@ -788,6 +805,8 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         if (_disposed) return;
         _disposed = true;
         ClearChildren();
+        _reportedValue = null;
+        _hasReportedValue = false;
         GC.SuppressFinalize(this);
     }
 
