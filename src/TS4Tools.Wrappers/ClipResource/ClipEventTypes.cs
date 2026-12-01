@@ -244,10 +244,17 @@ public sealed class ClipEventDoubleModifierSound : ClipEvent
 }
 
 /// <summary>
-/// Censor event - controls censorship overlay.
+/// The legacy "censor" event: event type 19 with one float. In the game's numbering 19 is
+/// <see cref="GameClipEventType.SuppressLipSync"/>, not a censor event.
 /// </summary>
 /// <remarks>
-/// Source: ClipEvents.cs lines 398-454
+/// <para>Source: ClipEvents.cs lines 398-454</para>
+/// <para>
+/// Legacy names this class after its <see cref="ClipEventType.Censor"/> (19). The game's numbering (issue #147, see
+/// <see cref="GameClipEventType"/>) puts SuppressLipSync at 19 and Censor at 20. In game data 19 holds one float in
+/// eating, drinking and chat clips, and the real censor event (20) holds one byte. The class keeps its legacy name and
+/// still reads and writes type 19 with a 4-byte payload, so the bytes do not change.
+/// </para>
 /// </remarks>
 public sealed class ClipEventCensor : ClipEvent
 {
@@ -260,8 +267,8 @@ public sealed class ClipEventCensor : ClipEvent
     /// <summary>Payload size of the legacy layout (ClipEvents.cs ClipEventCensor).</summary>
     internal const int LegacyTypeDataSize = 4;
 
-    /// <summary>Creates a new censor event.</summary>
-    public ClipEventCensor() : base(ClipEventType.Censor) { }
+    /// <summary>Creates a new event of type 19 (the game's <see cref="GameClipEventType.SuppressLipSync"/>).</summary>
+    public ClipEventCensor() : base((ClipEventType)GameClipEventType.SuppressLipSync) { }
 
     /// <inheritdoc/>
     protected override void ReadTypeData(ReadOnlySpan<byte> data, int offset)

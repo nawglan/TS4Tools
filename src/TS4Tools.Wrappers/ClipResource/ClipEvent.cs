@@ -18,8 +18,19 @@ internal static class ClipEventConstants
 /// </remarks>
 public abstract class ClipEvent
 {
-    /// <summary>Event type identifier.</summary>
+    /// <summary>Event type identifier, in the legacy s4pi numbering.</summary>
+    /// <remarks>
+    /// The value is the type as stored in the clip. The legacy enum names some values wrongly from 7 on; use
+    /// <see cref="GameTypeId"/> for the game's name of the same value.
+    /// </remarks>
     public ClipEventType TypeId { get; }
+
+    /// <summary>
+    /// The event type in the game's numbering (<c>ClipEventType</c> in <c>core.zip</c>
+    /// <c>native/animation/arb.pyc</c>), which is the numbering the clip bytes use (issue #147). It is the same stored
+    /// value as <see cref="TypeId"/>.
+    /// </summary>
+    public GameClipEventType GameTypeId => (GameClipEventType)(uint)TypeId;
 
     /// <summary>Unknown value 1.</summary>
     public uint Unknown1 { get; set; }
@@ -109,7 +120,8 @@ public abstract class ClipEvent
             ClipEventType.Effect when payload == ClipEventEffect.LegacyTypeDataSize => new ClipEventEffect(),
             ClipEventType.Snap => new ClipEventSnap(payload),
             ClipEventType.DoubleModifierSound when payload == ClipEventDoubleModifierSound.LegacyTypeDataSize => new ClipEventDoubleModifierSound(),
-            ClipEventType.Censor when payload == ClipEventCensor.LegacyTypeDataSize => new ClipEventCensor(),
+            // Legacy's Censor (19) is the game's SuppressLipSync (issue #147); the legacy reader stays on 19.
+            (ClipEventType)GameClipEventType.SuppressLipSync when payload == ClipEventCensor.LegacyTypeDataSize => new ClipEventCensor(),
             _ => new ClipEventUnknown(typeId, payload)
         };
 

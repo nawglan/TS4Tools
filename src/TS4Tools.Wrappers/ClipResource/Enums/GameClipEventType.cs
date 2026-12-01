@@ -11,13 +11,35 @@ namespace TS4Tools.Wrappers;
 /// <see cref="TimelineEvent.TypeName"/> for those.
 /// </summary>
 /// <remarks>
-/// This is not <see cref="ClipEventType"/>: that enum is ported from the legacy s4pi wrapper and numbers the values
-/// from 7 on differently (it has no FootPlant and no GeometryState, so its 17 is the game's 18, and so on). The
-/// wrappers keep the legacy enum because the legacy code reads clip events with it. This enum stays internal until a
-/// check of the clip bytes shows which numbering they use (issue #147): two public enums with the same member names and
-/// different numbers would let a caller mix them up without a compiler error.
+/// <para>
+/// This is the numbering that the event type field of a CLIP resource uses (see <see cref="ClipEvent.GameTypeId"/>).
+/// The legacy <see cref="ClipEventType"/> numbers the values from 7 on differently: it has no FootPlant and no
+/// GeometryState, so its name for 17 is the game's name for 18, and so on. The legacy members that disagree are
+/// obsolete.
+/// </para>
+/// <para>
+/// Evidence (issue #147): a survey of the 0x6B20C4F3 CLIP resources in all 253 Client packages of the game install
+/// (347,570 events in 85,245 clips; 1,873 clips that the wrapper does not parse are not counted). Each payload fits the game's name for its value and not the legacy name.
+/// </para>
+/// <list type="bullet">
+/// <item>17 (1,725 events): a name hash and a state name such as "FoodFlat", "blobShape_1" or "babyOn" (geometry
+/// states; legacy says FocusCompatibility).</item>
+/// <item>19 (7,532 events): one float, in eating, drinking and chat clips (lip sync; legacy says Censor).</item>
+/// <item>20 (74 events): one byte with the values 0, 1, 2, 3, 7 and 8, in breastfeeding, toilet and diaper clips.
+/// These are the game's censor states (<c>CENSOREVENT_STATE_OFF</c> 0 to <c>CENSOREVENT_STATE_FACE</c> 8 in
+/// <c>arb.pyc</c>; legacy says SimulationSoundStart).</item>
+/// <item>21 (276 events) and 22 (434 events): the same sound loop names, for example "treadmill_run_loop", in clips
+/// that start and stop a machine (legacy says SimulationSoundStop and EnableFacialOverlay).</item>
+/// <item>24 (1,044 events): a name hash, 0 or 1, and a short time (fade an object out or in; legacy says
+/// DisableObjectHighlight).</item>
+/// <item>7 does not occur, so the game's FootPlant cannot be checked from the bytes.</item>
+/// <item>25, 28, 29, 30, 33 and 38 also occur. The game's <c>ClipEventType</c> does not name them.</item>
+/// </list>
+/// <para>
+/// The legacy names from 17 on are one value too low, so they cannot be right for these bytes.
+/// </para>
 /// </remarks>
-internal enum GameClipEventType : uint
+public enum GameClipEventType : uint
 {
     /// <summary>The game's <c>Invalid</c> (0).</summary>
     Invalid = 0,

@@ -151,7 +151,7 @@ public class ClipResourceTests
         writer.Write(2);
 
         // Event 1: Censor event
-        writer.Write((uint)ClipEventType.Censor); // Type
+        writer.Write((uint)GameClipEventType.SuppressLipSync); // Type (legacy Censor)
         writer.Write(16u); // Size (12 base + 4 type-specific)
         writer.Write(0u); // Unknown1
         writer.Write(0u); // Unknown2
@@ -322,7 +322,7 @@ public class ClipResourceTests
 
         // Censor event
         clip.ClipEvents[0].Should().BeOfType<ClipEventCensor>();
-        clip.ClipEvents[0].TypeId.Should().Be(ClipEventType.Censor);
+        clip.ClipEvents[0].GameTypeId.Should().Be(GameClipEventType.SuppressLipSync);
         clip.ClipEvents[0].Timecode.Should().BeApproximately(1.5f, 0.001f);
         ((ClipEventCensor)clip.ClipEvents[0]).Unknown3.Should().BeApproximately(0.75f, 0.001f);
 
@@ -390,7 +390,7 @@ public class ClipResourceTests
         // Test the factory method creates correct derived types
         ClipEvent.Create(ClipEventType.Sound, 140, new byte[152], 0).Should().BeOfType<ClipEventSound>();
         ClipEvent.Create(ClipEventType.Effect, 292, new byte[304], 0).Should().BeOfType<ClipEventEffect>();
-        ClipEvent.Create(ClipEventType.Censor, 16, new byte[28], 0).Should().BeOfType<ClipEventCensor>();
+        ClipEvent.Create((ClipEventType)GameClipEventType.SuppressLipSync, 16, new byte[28], 0).Should().BeOfType<ClipEventCensor>();
         ClipEvent.Create(ClipEventType.Script, 24, new byte[36], 0).Should().BeOfType<ClipEventScript>();
         ClipEvent.Create(ClipEventType.Snap, 20, new byte[32], 0).Should().BeOfType<ClipEventSnap>();
         ClipEvent.Create(ClipEventType.DoubleModifierSound, 148, new byte[160], 0).Should().BeOfType<ClipEventDoubleModifierSound>();
