@@ -204,7 +204,7 @@ public sealed class PackageSaveFidelityTests : IDisposable
     /// <summary>
     /// Builds a raw DBPF 2.1 package with full (type 0) index entries.
     /// </summary>
-    private static byte[] BuildRawPackage(IReadOnlyList<(ResourceKey Key, byte[] Stored, uint MemSize, ushort Compression)> entries)
+    internal static byte[] BuildRawPackage(IReadOnlyList<(ResourceKey Key, byte[] Stored, uint MemSize, ushort Compression)> entries)
     {
         using var ms = new MemoryStream();
         var header = new byte[PackageLimits.HeaderSize];

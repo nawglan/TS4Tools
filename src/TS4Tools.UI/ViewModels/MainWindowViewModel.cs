@@ -458,7 +458,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         var entry = ResolveEntry(item);
         if (entry != null)
         {
-            var data = await _package.GetResourceDataAsync(entry);
+            // With the repair value: data from a damaged zlib stream looks like clean data, and a commit
+            // would store it with a correct checksum, so the info pane must say so.
+            var read = await _package.GetResourceDataWithRepairAsync(entry);
+            var data = read.Data;
 
             // Selection changed again while reading - the newer change will load its own resource.
             if (!ReferenceEquals(SelectedResource, item)) return;
@@ -468,6 +471,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             info += $"Instance: 0x{key.Instance:X16}\n";
             info += $"\nData Size: {data.Length:N0} bytes\n";
             info += $"Compressed: {entry.IsCompressed}";
+            if (read.Repair.IsRepaired)
+                info += $"\nDamaged zlib stream: {read.Repair.Describe()}";
 
             SelectedResourceInfo = info;
 

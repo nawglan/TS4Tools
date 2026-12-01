@@ -38,6 +38,18 @@ internal sealed class TypeStats(uint resourceType, string wrapper, string family
     public HashSet<string> Packages { get; } = new(StringComparer.Ordinal);
     public string? FirstFailure { get; private set; }
 
+    /// <summary>
+    /// Sampled resources whose damaged zlib stream the reader repaired (<see cref="ResourceReadRepair"/>). They
+    /// are also counted under their outcome: the wrapper is checked against the repaired data.
+    /// </summary>
+    public int RepairedReads { get; private set; }
+
+    public void RecordRepairedRead()
+    {
+        lock (_gate)
+            RepairedReads++;
+    }
+
     /// <summary>Documented legacy limitation, if any (mismatches are then accepted when re-parse stable).</summary>
     public string? KnownLimitation => KnownLegacyLimitations.Reason(ResourceType);
 
@@ -193,8 +205,9 @@ internal static class RealDataHarness
             foreach (var entry in Sample(entries, cap))
             {
                 ct.ThrowIfCancellationRequested();
-                var (outcome, failure) = await CheckAsync(package, entry, factory, display, ct).ConfigureAwait(false);
+                var (outcome, failure, repaired) = await CheckAsync(package, entry, factory, display, ct).ConfigureAwait(false);
                 ts.Record(outcome, failure);
+                if (repaired) ts.RecordRepairedRead();
             }
         }
 
@@ -210,30 +223,34 @@ internal static class RealDataHarness
         return Enumerable.Range(0, cap).Select(i => entries[(int)(i * step)]);
     }
 
-    private static async Task<(Outcome, string?)> CheckAsync(
+    private static async Task<(Outcome Outcome, string? Failure, bool RepairedRead)> CheckAsync(
         DbpfPackage package, IResourceIndexEntry entry, IResourceFactory factory, string display, CancellationToken ct)
     {
         var where = $"{display} {entry.Key}";
         byte[] original;
+        bool repaired;
         try
         {
-            original = (await package.GetResourceDataAsync(entry, ct).ConfigureAwait(false)).ToArray();
+            // With the repair value: the repaired data looks clean, and the outcome below would hide the damage.
+            var read = await package.GetResourceDataWithRepairAsync(entry, ct).ConfigureAwait(false);
+            original = read.Data.ToArray();
+            repaired = read.Repair.IsRepaired;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
         {
-            return (Outcome.ReadFailure, $"{where}: read: {Describe(ex)}");
+            return (Outcome.ReadFailure, $"{where}: read: {Describe(ex)}", false);
         }
 
         // A zero-length resource is the "create new" input of every wrapper (TypedResource calls
         // InitializeDefaults; legacy AResource does the same when handed no stream), so its output is
         // the default layout and cannot equal the empty input. Count it separately.
         if (original.Length == 0)
-            return (Outcome.Empty, null);
+            return (Outcome.Empty, null, repaired);
 
         var result = Check(entry.Key, original, factory, where);
         if (result.Outcome is not (Outcome.Identical or Outcome.IdenticalToLegacy))
             RealDataCorpus.Dump(entry.Key, original);
-        return result;
+        return (result.Outcome, result.Failure, repaired);
     }
 
     /// <summary>Parses <paramref name="original"/>, serializes it, and classifies the result.</summary>
@@ -270,7 +287,7 @@ internal static class RealDataHarness
                 return (Outcome.Identical, null);
 
             // Where legacy is known to normalize specific fields, compare against its predicted output.
-            var legacyExpected = KnownLegacyLimitations.LegacyRewrite(FamilyOf(factory.GetType()), original);
+            var legacyExpected = KnownLegacyLimitations.LegacyRewrite(factory.GetType(), original);
             if (!ReferenceEquals(legacyExpected, original) && written.AsSpan().SequenceEqual(legacyExpected))
                 return (Outcome.IdenticalToLegacy, null);
 
@@ -369,6 +386,9 @@ internal static class RealDataHarness
         sb.AppendLine();
         sb.AppendLine(ci, $"Resources without a registered wrapper (not checked): {result.UnwrappedResources}.");
         sb.AppendLine();
+        var repairedTypes = result.Types.Where(t => t.RepairedReads > 0).ToList();
+        sb.AppendLine(ci, $"Sampled resources read from a damaged zlib stream (wrong checksum, or shorter than the index size and filled with zeros; the results below are for the repaired data): {repairedTypes.Sum(t => t.RepairedReads)}{(repairedTypes.Count == 0 ? "" : " (" + string.Join(", ", repairedTypes.Select(t => string.Create(ci, $"`0x{t.ResourceType:X8}`: {t.RepairedReads}"))) + ")")}.");
+        sb.AppendLine();
         sb.AppendLine("## Results per type");
         sb.AppendLine();
         sb.AppendLine("| Type | Wrapper | Family | Pkgs | Present | Sampled | Read | Parse | Write | Empty | Unsupp. | Legacy (rewrite/accepted) | Mismatch (stable) | Fail | First failure |");
@@ -386,7 +406,7 @@ internal static class RealDataHarness
         sb.AppendLine("Inherited legacy behaviour (column *legacy*: resources equal to legacy's predicted rewrite / accepted");
         sb.AppendLine("legacy failures). Accepted mismatches must still be re-parse stable:");
         sb.AppendLine();
-        sb.AppendLine(ci, $"- {KnownLegacyLimitations.RcolRewriteReason}");
+        sb.AppendLine(ci, $"- {KnownLegacyLimitations.LegacyRewriteReason}");
         foreach (var (type, limitation) in KnownLegacyLimitations.All.OrderBy(kv => kv.Key))
             sb.AppendLine(ci, $"- `0x{type:X8}`: {limitation.Reason}");
 

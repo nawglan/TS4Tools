@@ -37,36 +37,22 @@ internal static class KnownLegacyLimitations
         Entries.TryGetValue(resourceType, out var l) && l.AcceptParseFailure;
 
     /// <summary>Description of <see cref="LegacyRewrite"/> for the report.</summary>
-    public const string RcolRewriteReason =
-        "RCOL family, single-chunk resources: legacy always recomputes the one index entry as Position = 0x2C + " +
-        "externalCount * 16, Length = rest of the stream (`GenericRCOLResource.cs` lines 84-89), then writes those " +
-        "values (UnParse, lines 136-137). The harness applies exactly this change to the original before comparing " +
-        "(some mod BONDs store a short length). Legacy also replaces a chunk TGI type of 0 with the type for the " +
-        "chunk's tag (lines 90-94) and writes it; TS4Tools infers the type in memory but writes the stored 0 back, " +
-        "so every standalone GEOM (all store 0) is byte-identical.";
+    public const string LegacyRewriteReason =
+        "Fields legacy always recomputes (`LegacyNormalization`; some mod files store another value): " +
+        "RCOL chunk index entries - one chunk gets Position = 0x2C + externalCount * 16 and Length = rest of the " +
+        "stream (`GenericRCOLResource.cs` lines 84-89), several chunks are each padded to 4 bytes and re-indexed " +
+        "(UnParse, lines 125-137); STBL header string data length = sum of (string length + 1) " +
+        "(`StblResource.cs` lines 144-152, 168-171); RMAP object position and length (`GEOMListResource.cs` lines " +
+        "112-117). The harness applies exactly this change to the original before comparing. Legacy also replaces " +
+        "a chunk TGI type of 0 with the type for the chunk's tag (lines 90-94) and writes it; TS4Tools infers the " +
+        "type in memory but writes the stored 0 back, so every standalone GEOM (all store 0) is byte-identical.";
 
     /// <summary>
     /// Predicts the output for a resource whose original bytes legacy is known to normalize and the port
-    /// follows it, or returns <paramref name="original"/> unchanged. This is legacy's normalisation minus the
-    /// one deliberate difference: legacy also rewrites a stored chunk type of 0, which TS4Tools does not.
+    /// follows it, or returns <paramref name="original"/> unchanged (same reference). This is legacy's
+    /// normalisation minus the one deliberate difference: legacy also rewrites a stored chunk type of 0, which
+    /// TS4Tools does not. The single implementation is <c>TS4Tools.Wrappers.LegacyNormalization</c>.
     /// </summary>
-    public static byte[] LegacyRewrite(string family, byte[] original)
-    {
-        // Source: GenericRCOLResource.cs lines 72-89
-        if (family != "Rcol" || original.Length < 0x2C)
-            return original;
-
-        int countResources = BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(0x0C));
-        int countChunks = BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(0x10));
-        if (countChunks != 1 || countResources < 0 || countResources > (original.Length - 0x2C) / 16)
-            return original;
-
-        var expected = (byte[])original.Clone();
-        int indexAt = 0x24 + (countResources * 16);
-        uint position = 0x2C + ((uint)countResources * 16);
-        BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(indexAt), position);
-        BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(indexAt + 4), (int)(original.Length - position));
-
-        return expected;
-    }
+    public static byte[] LegacyRewrite(Type factoryType, byte[] original) =>
+        LegacyNormalization.Predict(LegacyNormalization.FamilyOf(factoryType), original);
 }

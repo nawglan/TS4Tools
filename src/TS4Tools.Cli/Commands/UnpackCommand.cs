@@ -26,6 +26,10 @@ internal static class UnpackCommand
         Options:
           --force        Allow a non-empty <outdir>; its manifest.json and resources/ are replaced.
           --parallel N   Resources decompressed/written concurrently (default: CPU count, max 16).
+
+        A warning names each resource whose stored zlib stream had a wrong checksum or was shorter
+        than its index size (at most 20 by name). Its file holds the repaired data (missing bytes
+        are zeros). <outdir>/repaired-reads.txt lists every such file; 'pack' does not read it.
         """,
         2, 2, ["--force"], ["--parallel"]);
 
@@ -38,6 +42,7 @@ internal static class UnpackCommand
 
         string manifestPath = Path.Combine(outDir, PackageManifest.FileName);
         string resourcesDir = Path.Combine(outDir, PackageManifest.ResourcesDirectory);
+        string repairedPath = Path.Combine(outDir, RepairedReadsFileName);
         bool clearOutput = false;
         if (Directory.Exists(outDir) && Directory.EnumerateFileSystemEntries(outDir).Any())
         {
@@ -54,6 +59,7 @@ internal static class UnpackCommand
             // Only remove what unpack itself writes, never anything else in the directory.
             if (Directory.Exists(resourcesDir)) Directory.Delete(resourcesDir, recursive: true);
             if (File.Exists(manifestPath)) File.Delete(manifestPath);
+            if (File.Exists(repairedPath)) File.Delete(repairedPath);
         }
         Directory.CreateDirectory(resourcesDir);
 
@@ -70,20 +76,33 @@ internal static class UnpackCommand
         }
 
         var hashes = new string[entries.Count];
+        var repairs = new ResourceReadRepair[entries.Count];
         long totalBytes = 0;
-        await Parallel.ForEachAsync(Enumerable.Range(0, entries.Count),
-            new ParallelOptions { MaxDegreeOfParallelism = parallel, CancellationToken = ct },
-            async (i, token) =>
-            {
-                var data = await package.GetResourceDataAsync(entries[i], token).ConfigureAwait(false);
-                await using (var fs = new FileStream(Path.Combine(resourcesDir, names[i]), FileMode.CreateNew,
-                                 FileAccess.Write, FileShare.None, 65536, useAsync: true))
+        try
+        {
+            await Parallel.ForEachAsync(Enumerable.Range(0, entries.Count),
+                new ParallelOptions { MaxDegreeOfParallelism = parallel, CancellationToken = ct },
+                async (i, token) =>
                 {
-                    await fs.WriteAsync(data, token).ConfigureAwait(false);
-                }
-                hashes[i] = Convert.ToHexStringLower(SHA256.HashData(data.Span));
-                Interlocked.Add(ref totalBytes, data.Length);
-            }).ConfigureAwait(false);
+                    var read = await package.GetResourceDataWithRepairAsync(entries[i], token).ConfigureAwait(false);
+                    var data = read.Data;
+                    await using (var fs = new FileStream(Path.Combine(resourcesDir, names[i]), FileMode.CreateNew,
+                                     FileAccess.Write, FileShare.None, 65536, useAsync: true))
+                    {
+                        await fs.WriteAsync(data, token).ConfigureAwait(false);
+                    }
+                    // Recorded only once the file exists, so a warning always names a file that was written.
+                    repairs[i] = read.Repair;
+                    hashes[i] = Convert.ToHexStringLower(SHA256.HashData(data.Span));
+                    Interlocked.Add(ref totalBytes, data.Length);
+                }).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Also when the unpack stops part way (disk full, cancel): the files already written look like clean
+            // data, and 'pack' stores them with a correct checksum.
+            WarnRepaired(context, names, repairs, repairedPath);
+        }
 
         var manifest = new PackageManifest
         {
@@ -110,6 +129,49 @@ internal static class UnpackCommand
         context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"Unpacked {entries.Count} resources ({totalBytes:N0} bytes) to {outDir} in {sw.Elapsed.TotalSeconds:F1}s"));
         return ExitCodes.Success;
+    }
+
+    /// <summary>The most repair warnings one unpack prints by name; the rest are counted in one line.</summary>
+    internal const int MaxRepairWarnings = 20;
+
+    /// <summary>The file in the unpack directory that lists every repaired resource file.</summary>
+    internal const string RepairedReadsFileName = "repaired-reads.txt";
+
+    /// <summary>
+    /// Warns about the repaired files and writes the complete list to <paramref name="listPath"/>. The list is a
+    /// file because the warnings are capped and no other command can find these resources again: 'scan' does not
+    /// read types without a wrapper. Runs in a finally block, so it must not throw.
+    /// </summary>
+    private static void WarnRepaired(CliContext context, string[] names, ResourceReadRepair[] repairs, string listPath)
+    {
+        var lines = new List<string>();
+        for (int i = 0; i < repairs.Length; i++)
+        {
+            if (repairs[i].IsRepaired)
+                lines.Add($"{PackageManifest.ResourcesDirectory}/{names[i]}: damaged zlib stream, {repairs[i].Describe()}");
+        }
+        if (lines.Count == 0) return;
+
+        foreach (string line in lines.Take(MaxRepairWarnings))
+            context.Warn(line);
+
+        bool listed;
+        try
+        {
+            File.WriteAllLines(listPath, lines);
+            listed = true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The unpack may be stopping because the disk is full; the original error must stay the one reported.
+            listed = false;
+        }
+
+        if (lines.Count > MaxRepairWarnings)
+            context.Warn($"{lines.Count - MaxRepairWarnings} more resource(s) with a damaged zlib stream" +
+                         (listed ? $"; {listPath} lists all {lines.Count}" : "; the list could not be written"));
+        else if (listed)
+            context.Warn($"{listPath} lists the {lines.Count} resource(s) with a damaged zlib stream");
     }
 
     /// <exception cref="UsageException">Not a positive integer.</exception>

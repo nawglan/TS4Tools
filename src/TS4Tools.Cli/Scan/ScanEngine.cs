@@ -19,6 +19,19 @@ internal enum ScanClass
 
     /// <summary>Zero-length resource (e.g. a 0xFFE0 deletion record in a Delta package): nothing to parse, not a problem.</summary>
     Empty = 5,
+
+    /// <summary>
+    /// The re-serialised bytes differ from the original only in fields the legacy s4pi writer always recomputes
+    /// (see <c>LegacyNormalization</c>), and in nothing else. Not a problem, and not ok either.
+    /// </summary>
+    LegacyNormalized = 6,
+
+    /// <summary>
+    /// The wrapper handled the resource, but the reader had to repair its ZLIB stream first: the checksum did not
+    /// match, or the stream was shorter than the index size and was filled with zeros
+    /// (see <c>ResourceReadRepair</c>). Not a problem for the exit code, and not ok either.
+    /// </summary>
+    RepairedRead = 7,
 }
 
 /// <summary>Scan settings.</summary>
@@ -45,13 +58,14 @@ internal sealed record ScanPackageFailure(string Package, string Message);
 internal sealed class TypeStats(uint resourceType)
 {
     public const int MaxSamples = 3;
+    internal static readonly int ClassCount = Enum.GetValues<ScanClass>().Length;
     private const int MaxDistinctMessages = 12;
     internal const string OtherMessages = "(other messages)";
 
     public uint ResourceType { get; } = resourceType;
     public string Wrapper { get; set; } = string.Empty;
     public long Total { get; private set; }
-    public long[] Counts { get; } = new long[6];
+    public long[] Counts { get; } = new long[ClassCount];
 
     /// <summary>Unsupported versions: (wrapper resource name, version, max supported) -> count.</summary>
     public Dictionary<(string Resource, uint Version, uint MaxSupported), long> Versions { get; } = [];
@@ -60,9 +74,11 @@ internal sealed class TypeStats(uint resourceType)
     public Dictionary<string, long> Messages { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Up to <see cref="MaxSamples"/> samples per problem class (the lowest by package, then key).</summary>
-    public List<ScanSample>[] Samples { get; } = [[], [], [], [], [], []];
+    public List<ScanSample>[] Samples { get; } = Enumerable.Range(0, ClassCount).Select(_ => new List<ScanSample>()).ToArray();
 
-    public long Problems => Total - Counts[(int)ScanClass.Ok] - Counts[(int)ScanClass.Empty];
+    /// <summary>Resources that need attention: everything but ok, empty, legacy-normalized and repaired-read.</summary>
+    public long Problems => Total - Counts[(int)ScanClass.Ok] - Counts[(int)ScanClass.Empty]
+        - Counts[(int)ScanClass.LegacyNormalized] - Counts[(int)ScanClass.RepairedRead];
 
     public void Add(ScanClass cls, string package, ResourceKey key, string? detail)
     {
@@ -293,16 +309,34 @@ internal static partial class ScanEngine
         TypeStats stats,
         CancellationToken cancellationToken)
     {
-        ReadOnlyMemory<byte> data;
+        ResourceReadResult read;
         try
         {
-            data = await package.GetResourceDataAsync(entry, cancellationToken).ConfigureAwait(false);
+            read = await package.GetResourceDataWithRepairAsync(entry, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return ParseError(stats, "read: " + Describe(ex));
         }
 
+        var (cls, detail) = Classify(entry, factory, roundtrip, stats, read.Data);
+        if (!read.Repair.IsRepaired) return (cls, detail);
+
+        // The reader repaired the stream, so the wrapper saw data that the file does not hold as such. A result
+        // without a problem becomes repaired-read; a problem keeps its class and gets the note.
+        string note = "read: " + read.Repair.Describe();
+        return cls is ScanClass.Ok or ScanClass.LegacyNormalized
+            ? (ScanClass.RepairedRead, detail is null ? note : note + "; " + detail)
+            : (cls, detail is null ? note : detail + "; " + note);
+    }
+
+    private static (ScanClass, string?) Classify(
+        IResourceIndexEntry entry,
+        IResourceFactory factory,
+        bool roundtrip,
+        TypeStats stats,
+        ReadOnlyMemory<byte> data)
+    {
         IResource resource;
         try
         {
@@ -336,8 +370,15 @@ internal static partial class ScanEngine
             }
             if (written.Span.SequenceEqual(data.Span)) return (ScanClass.Ok, null);
             int at = written.Span.CommonPrefixLength(data.Span);
-            return (ScanClass.RoundtripMismatch,
-                $"{data.Length} bytes in, {written.Length} out, first difference at 0x{at:X}");
+            string difference = $"{data.Length} bytes in, {written.Length} out, first difference at 0x{at:X}";
+
+            // Only fields the legacy writer always recomputes differ, and every other byte is unchanged:
+            // a stored value the port deliberately does not keep, not a wrapper bug.
+            if (LegacyNormalization.TryPredict(factory.GetType(), data.Span, out var legacy, out var field)
+                && written.Span.SequenceEqual(legacy))
+                return (ScanClass.LegacyNormalized, $"{difference}; only a field the legacy writer recomputes differs ({field})");
+
+            return (ScanClass.RoundtripMismatch, difference);
         }
     }
 

@@ -26,8 +26,13 @@ public interface IResourceIndexEntry
     uint MemorySize { get; }
 
     /// <summary>
-    /// Gets whether the resource is compressed.
+    /// Gets whether the resource is compressed, judged from the index sizes only (FileSize != MemorySize), as in s4pi.
     /// </summary>
+    /// <remarks>
+    /// An entry with equal sizes and <see cref="CompressionType"/> 0x5A42 can still hold a zlib stream that is exactly
+    /// as long as its data (seen in some mods). This property is false for it, but reading the resource returns the
+    /// inflated data.
+    /// </remarks>
     bool IsCompressed { get; }
 
     /// <summary>

@@ -581,35 +581,68 @@ public sealed class DbpfPackage : IMutablePackage
         IResourceIndexEntry entry,
         CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        ArgumentNullException.ThrowIfNull(entry);
-
-        if (entry is not ResourceIndexEntry rie)
-            throw new ArgumentException("Entry is not from this package.", nameof(entry));
-
-        // Replaced/added data is held in memory; clean data is read on demand and never cached
-        // (legacy only keeps ResourceStream for replaced data, ResourceIndexEntry.cs lines 252-256).
+        var rie = OwnEntry(entry);
         if (rie.ResourceData.HasValue)
             return rie.ResourceData.Value;
 
-        return await ReadResourceDataAsync(rie, cancellationToken).ConfigureAwait(false);
+        // Awaits the reader directly, and not GetResourceDataWithRepairAsync: one async layer fewer per read.
+        return (await ReadResourceAsync(rie, cancellationToken).ConfigureAwait(false)).Data;
     }
+
+    /// <summary>
+    /// Gets the raw data for a resource, and what the reader did to get it from a damaged ZLIB stream.
+    /// </summary>
+    /// <param name="entry">The resource entry.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>
+    /// The same data as <see cref="GetResourceDataAsync"/>. <see cref="ResourceReadResult.Repair"/> tells when
+    /// the stored stream had a wrong checksum or held fewer bytes than the index size (GitHub issue 149).
+    /// Data that was replaced or added in memory is never repaired.
+    /// </returns>
+    public async ValueTask<ResourceReadResult> GetResourceDataWithRepairAsync(
+        IResourceIndexEntry entry,
+        CancellationToken cancellationToken = default)
+    {
+        var rie = OwnEntry(entry);
+        if (rie.ResourceData.HasValue)
+            return new ResourceReadResult(rie.ResourceData.Value, default);
+
+        return await ReadResourceAsync(rie, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The checks every data read makes first. Replaced or added data is held in memory
+    /// (<see cref="ResourceIndexEntry.ResourceData"/>); clean data is read on demand and never cached (legacy only
+    /// keeps ResourceStream for replaced data, ResourceIndexEntry.cs lines 252-256).
+    /// </summary>
+    private ResourceIndexEntry OwnEntry(IResourceIndexEntry entry)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(entry);
+
+        return entry as ResourceIndexEntry
+            ?? throw new ArgumentException("Entry is not from this package.", nameof(entry));
+    }
+
+    /// <summary>Reads the stored data for an entry; see <see cref="ReadResourceAsync"/>.</summary>
+    internal async ValueTask<ReadOnlyMemory<byte>> ReadResourceDataAsync(ResourceIndexEntry rie, CancellationToken cancellationToken) =>
+        (await ReadResourceAsync(rie, cancellationToken).ConfigureAwait(false)).Data;
 
     /// <summary>
     /// Reads (and decompresses) the stored data for an entry from the backing stream.
     /// </summary>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pi/Package/Package.cs lines 649-673</remarks>
-    internal async ValueTask<ReadOnlyMemory<byte>> ReadResourceDataAsync(ResourceIndexEntry rie, CancellationToken cancellationToken)
+    private async ValueTask<ResourceReadResult> ReadResourceAsync(ResourceIndexEntry rie, CancellationToken cancellationToken)
     {
         ThrowIfBackingDamaged();
 
         // Check for invalid offset (new resource not yet written)
         if (rie.ChunkOffset == 0xFFFFFFFF)
-            return ReadOnlyMemory<byte>.Empty;
+            return new ResourceReadResult(ReadOnlyMemory<byte>.Empty, default);
 
         // Special case: deleted marker
         if (rie.FileSize == 1 && rie.MemorySize == 0xFFFFFFFF)
-            return ReadOnlyMemory<byte>.Empty;
+            return new ResourceReadResult(ReadOnlyMemory<byte>.Empty, default);
 
         if (_stream == null)
             throw new InvalidOperationException("Package has no backing stream.");
@@ -642,9 +675,24 @@ public sealed class DbpfPackage : IMutablePackage
         }
 
         if (!rie.IsCompressed)
-            return stored;
+        {
+            // Deliberate difference from legacy. Legacy returns the stored bytes whenever FileSize == MemorySize
+            // (legacy_references/Sims4Tools/s4pi/Package/Package.cs lines 659-662). Some mods hold a ZLIB stream
+            // that is exactly as long as the data it holds, labelled 0x5A42; legacy then hands the raw zlib
+            // bytes to the wrapper (for example "Invalid STBL magic ... 0x0E0B9C78"). The game was observed to
+            // read these resources correctly (GitHub issue 149), so it does not decide by size alone. Here an
+            // equal-size entry labelled ZLIB is inflated when the bytes are one complete zlib stream of exactly
+            // MemorySize bytes; anything else is returned stored, as in legacy. No game entry has equal sizes and
+            // a non-zero label, so game data reads as before. MemorySize equals FileSize here, so the
+            // MaxResourceSize check above already bounds the inflated size.
+            // The label the chunk was stored with, not a label set since (SetCompression on a clean entry).
+            if (rie.StoredCompressionType == Compressor.ZlibCompressionType &&
+                Decompressor.TryInflateExact(stored, (int)rie.MemorySize, out var inflated))
+                return new ResourceReadResult(inflated, default);
+            return new ResourceReadResult(stored, default);
+        }
 
-        var data = Decompressor.Decompress(stored, (int)rie.MemorySize);
+        var data = Decompressor.Decompress(stored, (int)rie.MemorySize, out var repair);
 
         // Source: legacy_references/Sims4Tools/s4pi/Package/Compression.cs lines 83-86
         if (LibrarySettings.Checking && data.Length != rie.MemorySize)
@@ -652,7 +700,7 @@ public sealed class DbpfPackage : IMutablePackage
                 $"Resource data indicates size does not match index at 0x{rie.ChunkOffset:X8}. " +
                 $"Read 0x{data.Length:X8}. Expected 0x{rie.MemorySize:X8}.");
 
-        return data;
+        return new ResourceReadResult(data, repair);
     }
 
     /// <summary>Gets a resource wrapper, resolved through <see cref="ResourceHandlers"/>.</summary>

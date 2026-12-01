@@ -107,6 +107,29 @@ public sealed class PackageAdapterTests : IDisposable
     }
 
     [Fact]
+    public void GetResource_EqualSizeZlibEntry_ReturnsInflatedData()
+    {
+        // Deliberate difference from legacy (Package.cs lines 659-666 return the stored bytes when Filesize ==
+        // Memsize): an equal-size entry labelled 0x5A42 whose bytes are a complete zlib stream of exactly Memsize
+        // bytes is inflated, because the game reads such mod resources (GitHub issue 149).
+        byte[] plain = EqualSizeZlibFixture.Plain;
+        var path = CreatePackage("equal-size.package", (Key(RawType, 0x149), EqualSizeZlibFixture.SameLengthZlib));
+
+        // The writer never produces such an entry: the fixture patches the stored entry's label to 0x5A42.
+        File.WriteAllBytes(path, EqualSizeZlibFixture.WithZlibLabel(File.ReadAllBytes(path)));
+
+        using var pkg = Package.OpenPackage(0, path);
+        var rie = pkg.Find(e => e.Instance == 0x149)!;
+        rie.Compressed.Should().Be(0x5A42);
+        rie.Filesize.Should().Be(rie.Memsize);
+
+        var read = new MemoryStream();
+        ((Package)pkg).GetResource(rie)!.CopyTo(read);
+        read.ToArray().Should().Equal(plain);
+        WrapperDealer.GetResource(0, pkg, rie).AsBytes.Should().Equal(plain);
+    }
+
+    [Fact]
     public void AddResource_RejectDups_ReturnsNull()
     {
         using var pkg = Package.NewPackage(0);

@@ -70,6 +70,66 @@ public class MainWindowViewModelTests
     }
 
     [Fact]
+    public async Task SelectedResource_DamagedZlibStream_InfoPaneSaysSo()
+    {
+        // The reader returns data from a zlib stream with a wrong checksum (GitHub issue 149; legacy returns it
+        // too, legacy_references/Sims4Tools/s4pi/Package/Compression/Inflater.cs lines 771-773). The data looks
+        // clean, so the info pane is where the user learns that the stored stream is damaged.
+        var key = new ResourceKey(0x220557DA, 0, 1);
+        var stbl = new StblResource(key, ReadOnlyMemory<byte>.Empty);
+        stbl.Add(1, new string('A', 400));
+        string path = Path.Combine(Path.GetTempPath(), $"ts4tools-ui-{Guid.NewGuid():N}.package");
+        try
+        {
+            uint end;
+            using (var source = DbpfPackage.CreateNew())
+            {
+                source.SetCompression(source.AddResource(key, stbl.Data)!, 0x5A42);
+                await source.SaveAsAsync(path);
+            }
+            await using (var check = await DbpfPackage.OpenAsync(path))
+            {
+                var entry = check.Find(key)!;
+                entry.FileSize.Should().BeLessThan(entry.MemorySize, "the fixture must be stored compressed");
+                end = entry.ChunkOffset + entry.FileSize;
+            }
+            byte[] bytes = await File.ReadAllBytesAsync(path);
+            bytes[end - 1] ^= 0x5A;   // the last byte of the Adler-32 trailer
+
+            var package = await DbpfPackage.OpenAsync(new MemoryStream(bytes), leaveOpen: false);
+            await using var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(), _ => null);
+            await vm.AttachPackageAsync(package, "");
+
+            vm.SelectedResource = vm.Resources.Single();
+            await vm.PendingSelectionTask;
+
+            vm.SelectedResourceInfo.Should().Contain("Damaged zlib stream: zlib checksum ignored");
+            vm.CurrentEditorViewModel.Should().NotBeNull("the repaired data is still shown");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task SelectedResource_CleanStream_InfoPaneHasNoDamageLine()
+    {
+        var package = DbpfPackage.CreateNew();
+        var key = new ResourceKey(0x220557DA, 0, 1);
+        var stbl = new StblResource(key, ReadOnlyMemory<byte>.Empty);
+        stbl.Add(1, "value");
+        package.AddResource(key, stbl.Data);
+        await using var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(), _ => null);
+        await vm.AttachPackageAsync(package, "");
+
+        vm.SelectedResource = vm.Resources.Single();
+        await vm.PendingSelectionTask;
+
+        vm.SelectedResourceInfo.Should().NotContain("Damaged zlib stream");
+    }
+
+    [Fact]
     public async Task DisposeAsync_CleansUpResources()
     {
         // Arrange - a VM with an open package and a loaded resource

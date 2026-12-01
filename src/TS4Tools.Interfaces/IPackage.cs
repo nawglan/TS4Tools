@@ -110,6 +110,19 @@ public interface IPackage : IAsyncDisposable, IDisposable
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Gets the resource data for the specified index entry, and what the reader did to get it from a damaged
+    /// stream (see <see cref="ResourceReadRepair"/>).
+    /// </summary>
+    /// <remarks>
+    /// The default implementation returns the data of <see cref="GetResourceDataAsync"/> with no repair, for a
+    /// package that never repairs a read.
+    /// </remarks>
+    async ValueTask<ResourceReadResult> GetResourceDataWithRepairAsync(
+        IResourceIndexEntry entry,
+        CancellationToken cancellationToken = default) =>
+        new(await GetResourceDataAsync(entry, cancellationToken).ConfigureAwait(false), default);
+
+    /// <summary>
     /// Gets a resource wrapper for the specified index entry.
     /// </summary>
     ValueTask<IResource> GetResourceAsync(

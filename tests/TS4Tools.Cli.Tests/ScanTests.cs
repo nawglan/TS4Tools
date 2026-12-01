@@ -158,6 +158,150 @@ public class ScanTests
         run.Out.Should().Contain("0x220557DA");
     }
 
+    /// <summary>A one-entry STBL whose header stores 172 as the string data length (legacy writes the real sum).</summary>
+    private static byte[] StblWithWrongLength(bool trailingByte = false)
+    {
+        var data = ValidStbl();
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(data.AsSpan(0, 0x11));
+        w.Write(172u);
+        w.Write((uint)1);          // key hash
+        w.Write((byte)0);          // flags
+        w.Write((ushort)5);
+        w.Write("Hello"u8);
+        if (trailingByte) w.Write((byte)0xAA);
+        var bytes = ms.ToArray();
+        BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(7), 1);  // entry count
+        return bytes;
+    }
+
+    [Fact]
+    public async Task ScanCommand_LegacyNormalized_IsReportedSeparatelyAndExitsZero()
+    {
+        using var scratch = new Scratch();
+        string path = await TestPackages.CreateAsync(scratch.PathOf("legacy.package"),
+            [new(new ResourceKey(StblType, 0, 1), StblWithWrongLength())]);
+        string json = scratch.PathOf("out", "legacy.json");
+
+        var run = await CliRunner.RunAsync("scan", path, "--quiet", "--roundtrip", "--json", json);
+
+        run.ExitCode.Should().Be(0, run.Out);
+        run.Out.Should().Contain("legacy-normalized 1").And.Contain("ok 0");
+        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(json));
+        var totals = doc.RootElement.GetProperty("totals");
+        totals.GetProperty("legacy-normalized").GetInt64().Should().Be(1);
+        totals.GetProperty("ok").GetInt64().Should().Be(0);
+        totals.GetProperty("roundtrip-mismatch").GetInt64().Should().Be(0);
+        var type = doc.RootElement.GetProperty("types").EnumerateArray().Single();
+        var sample = type.GetProperty("samples").GetProperty("legacy-normalized").EnumerateArray().Single();
+        sample.GetProperty("detail").GetString().Should().Contain("first difference at 0x11")
+            .And.EndWith("only a field the legacy writer recomputes differs (STBL string data length)");
+
+        // The report says itself what counts as a problem: a reader must not work it out from the class names.
+        doc.RootElement.GetProperty("hasProblems").GetBoolean().Should().BeFalse();
+        doc.RootElement.GetProperty("problemResources").GetInt64().Should().Be(0);
+        type.GetProperty("problemResources").GetInt64().Should().Be(0);
+    }
+
+    public static TheoryData<string, uint, byte[], string> LegacyNormalizedByFamily
+    {
+        get
+        {
+            // One chunk whose index stores a short length (legacy writes the rest of the stream).
+            var oneChunk = LegacyNormalizationFixtures.Rcol(0, LegacyNormalizationFixtures.Filled(52, 7));
+            BinaryPrimitives.WriteInt32LittleEndian(oneChunk.AsSpan(0x28), 48);
+            return new()
+            {
+                { "RCOL, one chunk (Slot Adjusts)", 0x0355E0A6, oneChunk, "RCOL chunk index" },
+                {
+                    "RCOL, unaligned chunks (MLOD)", 0x01D10F34,
+                    LegacyNormalizationFixtures.Rcol(0, LegacyNormalizationFixtures.Filled(6, 1),
+                        LegacyNormalizationFixtures.Filled(8, 2), LegacyNormalizationFixtures.Filled(3, 3)),
+                    "RCOL chunk index"
+                },
+                { "RMAP, wrong object length", 0xAC16FBEC, LegacyNormalizationFixtures.GeomList(239, blocks: 2), "RMAP object position and length" },
+            };
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(LegacyNormalizedByFamily))]
+    public async Task Scan_LegacyNormalized_CoversEveryFamilyThroughTheRegistry(string name, uint type, byte[] data, string field)
+    {
+        // The predictor matches exact factory types. This fails when the registry starts to hand out another
+        // factory for one of these types (a subclass, a decorator): the resources would silently go back to
+        // roundtrip-mismatch.
+        using var scratch = new Scratch();
+        string path = await TestPackages.CreateAsync(scratch.PathOf("legacy.package"), [new(new ResourceKey(type, 0, 1), data)]);
+
+        var report = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), ScanEngine.CreateRegistry(), null, CancellationToken.None);
+
+        var stats = report.Types[type];
+        stats.Counts[(int)ScanClass.LegacyNormalized].Should().Be(1, name);
+        stats.Samples[(int)ScanClass.LegacyNormalized].Single().Detail.Should().EndWith($"({field})");
+        report.HasProblems.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ScanCommand_OnlyAFailedPackage_JsonSaysProblemsButNoProblemResources()
+    {
+        // hasProblems is the exit code and also covers packages that failed to open; problemResources counts
+        // resources only. A reader that gates on the count alone must not miss a failed package.
+        using var scratch = new Scratch();
+        string dir = scratch.PathOf("corpus");
+        Directory.CreateDirectory(dir);
+        await TestPackages.CreateAsync(Path.Combine(dir, "ok.package"), [new(new ResourceKey(StblType, 0, 1), ValidStbl())]);
+        await File.WriteAllTextAsync(Path.Combine(dir, "broken.package"), "not a package");
+        string json = scratch.PathOf("out", "report.json");
+
+        var run = await CliRunner.RunAsync("scan", dir, "--quiet", "--json", json);
+
+        run.ExitCode.Should().Be(1, run.Out);
+        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(json));
+        doc.RootElement.GetProperty("hasProblems").GetBoolean().Should().BeTrue();
+        doc.RootElement.GetProperty("problemResources").GetInt64().Should().Be(0);
+        doc.RootElement.GetProperty("failedPackages").GetArrayLength().Should().Be(1);
+    }
+
+    [Fact]
+    public void ClassName_ExistsForEveryClass()
+    {
+        foreach (ScanClass c in Enum.GetValues<ScanClass>())
+            ScanOutput.ClassName(c).Should().NotBeNullOrEmpty();
+    }
+
+    [Fact]
+    public async Task Scan_LegacyNormalized_DoesNotCountAsProblem()
+    {
+        using var scratch = new Scratch();
+        string path = await TestPackages.CreateAsync(scratch.PathOf("legacy.package"),
+            [new(new ResourceKey(StblType, 0, 1), StblWithWrongLength())]);
+
+        var report = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), ScanEngine.CreateRegistry(), null, CancellationToken.None);
+
+        var stats = report.Types[StblType];
+        stats.Counts[(int)ScanClass.LegacyNormalized].Should().Be(1);
+        stats.Problems.Should().Be(0);
+        report.HasProblems.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Scan_RealMismatchInTheSameType_IsStillReported()
+    {
+        // The same wrong length plus a trailing byte the wrapper drops: not only the documented field differs.
+        using var scratch = new Scratch();
+        string path = await TestPackages.CreateAsync(scratch.PathOf("real.package"),
+            [new(new ResourceKey(StblType, 0, 1), StblWithWrongLength(trailingByte: true))]);
+
+        var report = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), ScanEngine.CreateRegistry(), null, CancellationToken.None);
+
+        var stats = report.Types[StblType];
+        stats.Counts[(int)ScanClass.RoundtripMismatch].Should().Be(1);
+        stats.Counts[(int)ScanClass.LegacyNormalized].Should().Be(0);
+        report.HasProblems.Should().BeTrue();
+    }
+
     [Fact]
     public async Task ScanCommand_MissingPath_ExitsOne()
     {

@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <Using Include="System.Buffers.Binary" />
+    <Using Include="System.IO.Compression" />
     <Using Include="System.Reflection" />
     <Using Include="System.Security.Cryptography" />
     <Using Include="System.Xml.Linq" />
@@ -35,6 +36,12 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\TS4Tools.Core\TS4Tools.Core.csproj" />
     <ProjectReference Include="..\..\src\TS4Tools.Wrappers\TS4Tools.Wrappers.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Fixtures shared by several test projects (one copy of the bytes). -->
+    <Compile Include="..\Shared\EqualSizeZlibFixture.cs" Link="Shared\EqualSizeZlibFixture.cs" />
+    <Using Include="TS4Tools.TestShared" />
   </ItemGroup>
 
 </Project>
