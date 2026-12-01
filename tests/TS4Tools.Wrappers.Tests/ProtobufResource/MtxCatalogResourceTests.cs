@@ -484,7 +484,6 @@ public class MtxCatalogResourceTests
     [InlineData(4, "instance 0")]
     [InlineData(5, "name")]
     [InlineData(6, "country 0")]
-    [InlineData(9, "childProductIds")]
     public void Parse_ProductLengthDelimitedFieldWithOtherWireType_Throws(int number, string name)
     {
         byte[] data = number == 2
@@ -525,9 +524,42 @@ public class MtxCatalogResourceTests
 
     [Theory]
     [InlineData(0x8000_0000ul)]
-    [InlineData(ulong.MaxValue)]
-    public void Parse_ProductTypeAboveEnumRange_Throws(ulong value) =>
+    [InlineData(0xFFFF_FFFF_7FFF_FFFFul)]
+    public void Parse_ProductTypeOutsideEnumRange_Throws(ulong value) =>
         ShouldRefuse(Product(1, VarintField(21, value)), "*productType (field 21)*enum range*");
+
+    [Fact]
+    public void Parse_NegativeEnums_AreReadFromTheirSignExtendedVarint()
+    {
+        // The protobuf specification writes a negative int32 enum as a 10-byte sign-extended varint.
+        var product = new MtxCatalogResource(Key, Product(1, VarintField(8, ulong.MaxValue),
+            VarintField(21, unchecked((ulong)(long)int.MinValue)))).Products[0];
+
+        product.ContainmentType.Should().Be((MtxContainmentType)(-1));
+        product.ProductType.Should().Be((MtxProductType)int.MinValue);
+    }
+
+    [Fact]
+    public void Parse_UnpackedChildProductIds_AreReadWithThePackedOnes()
+    {
+        // The protobuf specification requires a parser to accept a repeated varint in both forms, mixed in any order.
+        byte[] packed = [.. Varint(0x8333), .. Varint(0x7BB6)];
+        var data = Product(1, VarintField(9, 5), BytesField(9, packed), VarintField(9, 6));
+
+        var resource = new MtxCatalogResource(Key, data);
+
+        resource.Products[0].ChildProductIds.Should().Equal(5ul, 0x8333ul, 0x7BB6ul, 6ul);
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Parse_ChildProductIdsAsFixed32_Throws() =>
+        ShouldRefuse(Product(1, Fixed32Field(9, 7)), "*childProductIds (field 9)*expected LengthDelimited*");
+
+    [Fact]
+    public void Parse_TooManyChildProductIds_Throws() =>
+        ShouldRefuse(Product(1, BytesField(9, new byte[ProtobufWireReader.MaxFieldCount + 1])),
+            "*more than 1048576 childProductIds*");
 
     [Fact]
     public void Parse_ProductTypeAtTheTopOfTheEnumRange_IsKept() =>

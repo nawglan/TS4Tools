@@ -332,13 +332,14 @@ public class AgeGenderMapResourceTests
     [Fact]
     public void InfantSet_KeepsBit0x80()
     {
-        // Sims4Studio names 0x80 Infant; the legacy enum has no member for it, so the value is kept as a number.
+        // Sims4Studio names 0x80 Infant; the legacy enum has no member for it, so TS4Tools adds AgeGenderFlags.Infant.
         var data = Table(3, 1, ([0x3080, 1, 1], [0x1ul]));
 
         var r = Parse(data);
 
         r.Sets[0].AgeGenderFlags.Should().Be((AgeGenderFlags)0x3080);
-        ((uint)r.Sets[0].AgeGenderFlags & 0x80).Should().Be(0x80u);
+        r.Sets[0].AgeGenderFlags.Should().HaveFlag(AgeGenderFlags.Infant);
+        r.Sets[0].AgeGenderFlags.ToString().Should().Be("Infant, Male, Female");
         r.Data.ToArray().Should().Equal(data);
     }
 
@@ -426,6 +427,21 @@ public class AgeGenderMapResourceTests
         var act = () => Parse([.. Header(1, 0, 1), .. new byte[12]]);
 
         act.Should().Throw<ResourceFormatException>().WithMessage("*the header gives 12 bytes*");
+    }
+
+    [Theory]
+    [InlineData(5u)]
+    [InlineData(uint.MaxValue)]
+    public void RowsDeclaredWithoutSets_AreAcceptedWhenTheSizeMatches(uint rows)
+    {
+        // The size rule gives 12 bytes for 0 sets whatever the row count, so the table is valid and round-trips.
+        byte[] data = Header(3, 0, rows);
+
+        var r = Parse(data);
+
+        r.Sets.Should().BeEmpty();
+        r.SetLength.Should().Be(rows);
+        r.Data.ToArray().Should().Equal(data);
     }
 
     // ---------------------------------------------------------------- empty data

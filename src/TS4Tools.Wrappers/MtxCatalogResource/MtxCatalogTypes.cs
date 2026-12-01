@@ -153,7 +153,7 @@ public sealed class MtxCatalogProduct
     public MtxContainmentType? ContainmentType { get; internal init; }
 
     /// <summary>
-    /// Field 9 (<c>childProductIds</c>, packed varints): the products of a bundle. In game data each one is the
+    /// Field 9 (<c>childProductIds</c>, repeated varints, packed in game data): the products of a bundle. In game data each one is the
     /// <see cref="Id"/> of a product in the same catalog. Sims4Studio shows null when the field is absent; the wrapper
     /// gives an empty list.
     /// </summary>

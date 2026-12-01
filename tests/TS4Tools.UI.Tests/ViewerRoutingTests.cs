@@ -336,6 +336,51 @@ public sealed class ViewerRoutingTests
     }
 
     [Fact]
+    public void BlueprintImage_WithAlfaSegment_ShowsTheAlphaComposite()
+    {
+        // Every blueprint picture in game data carries an ALFA alpha PNG right after its JFIF APP0 segment, which is
+        // where legacy ThumbnailResource.cs lines 119-123 looks for it: the segment starts at offset 20, so "ALFA" is
+        // at offset 24.
+        using var colour = new SKBitmap(6, 4);
+        colour.Erase(SKColors.Green);
+        using var colourImage = SKImage.FromBitmap(colour);
+        using var encodedJpeg = colourImage.Encode(SKEncodedImageFormat.Jpeg, 90);
+        var plainJpeg = encodedJpeg.ToArray();
+        plainJpeg.AsSpan(0, 11).ToArray().Should().Equal(
+            [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, (byte)'J', (byte)'F', (byte)'I', (byte)'F', 0x00],
+            "the ALFA segment goes after a 16-byte JFIF APP0 segment");
+
+        using var alpha = new SKBitmap(6, 4);
+        alpha.Erase(SKColors.Red);
+        using var alphaImage = SKImage.FromBitmap(alpha);
+        using var encodedPng = alphaImage.Encode(SKEncodedImageFormat.Png, 100);
+        var png = encodedPng.ToArray();
+
+        var alfa = new byte[12 + png.Length];
+        alfa[0] = 0xFF;
+        alfa[1] = 0xE0;
+        BinaryPrimitives.WriteUInt16BigEndian(alfa.AsSpan(2), (ushort)(10 + png.Length));
+        "ALFA"u8.CopyTo(alfa.AsSpan(4));
+        BinaryPrimitives.WriteUInt32BigEndian(alfa.AsSpan(8), (uint)png.Length);
+        png.CopyTo(alfa.AsSpan(12));
+        byte[] jpeg = [.. plainJpeg.AsSpan(0, 20), .. alfa, .. plainJpeg.AsSpan(20)];
+
+        var data = new byte[BlueprintImageResource.HeaderSize + jpeg.Length];
+        BinaryPrimitives.WriteUInt32LittleEndian(data, (uint)jpeg.Length);
+        BlueprintImageResource.TransformPayload(jpeg).CopyTo(data, BlueprintImageResource.HeaderSize);
+        var key = new ResourceKey(BlueprintImageResource.TypeId, 2, 1);
+
+        var selection = ResourceViewerFactory.Create(key, data, CreateRegistry(), Defaults);
+
+        selection.Kind.Should().Be(ResourceViewKind.Image);
+        ((BlueprintImageResource)selection.Wrapper!).HasEmbeddedAlpha.Should().BeTrue();
+        var vm = selection.EditorViewModel.Should().BeOfType<ImageViewerViewModel>().Subject;
+        vm.FormatName.Should().Be("JFIF (with ALFA alpha)");
+        vm.Width.Should().Be(6);
+        vm.Height.Should().Be(4);
+    }
+
+    [Fact]
     public void AllCatalogFamilies_RouteToCatalogViewer()
     {
         Route<CobjResourceFactory>().EditorViewModel.Should().BeOfType<CatalogViewerViewModel>();
@@ -418,13 +463,14 @@ public sealed class ViewerRoutingTests
     public void CasAndAnimationSideWrappers_RouteToValueView()
     {
         // The CAS preset, sim hotspot control, pelt layer, pelt preset, sim preset, timeline events, path, color
-        // timeline data, audio configuration (PRPX), magalog, visual effects (Swarm) and MTX catalog types have no dedicated editor: they show their properties as text
+        // timeline data, audio configuration (PRPX), magalog, visual effects (Swarm), MTX catalog and age/gender map types have no dedicated editor: they show their properties as text
         // (ResourceViewerFactory.CreateForWrapper). Pinned so a change of view is deliberate.
         Route<CasPresetResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<SimHotspotControlResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<PeltLayerResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<PeltPresetResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<MtxCatalogResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
+        Route<AgeGenderMapResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<SimPresetResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<TimelineEventsResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);
         Route<PathResourceFactory>().Kind.Should().Be(ResourceViewKind.Value);

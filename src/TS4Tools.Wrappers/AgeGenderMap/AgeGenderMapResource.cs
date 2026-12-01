@@ -16,8 +16,8 @@ namespace TS4Tools.Wrappers;
 /// instance id per row.
 /// </summary>
 /// <param name="AgeGenderFlags">
-/// The ages and genders of the set (Sims4Studio <c>AgeGenderFlags</c>). 0x80 is infant, which the legacy enum does not
-/// name. 0 together with species 0 and occult flags 0 is a set that Sims4Studio shows as age/gender 0, species None.
+/// The ages and genders of the set (Sims4Studio <c>AgeGenderFlags</c>). 0x80 is infant
+/// (<see cref="AgeGenderFlags.Infant"/>, which the legacy enum predates). 0 together with species 0 and occult flags 0 is a set that Sims4Studio shows as age/gender 0, species None.
 /// </param>
 /// <param name="Species">
 /// The species number of the set (Sims4Studio <c>Species</c>, shown as text: 0 is "None", 1 "Human", 2 "LargeDog",
@@ -91,8 +91,8 @@ public sealed record AgeGenderMapSet(
 /// set (and in some resources one more set).</para>
 /// <para>Proven: the cells are resource instance ids. Most cells are instances of sculpt (0x9D1AB874) or sim
 /// modifier (0xC5F6763E) resources in the same packs; 0xFFFFFFFFFFFFFFFF marks a row with no entry for the set.</para>
-/// <para>Proven: the first word is an age and gender flag set (<see cref="AgeGenderFlags"/>, plus 0x80 for infants,
-/// which the legacy enum predates). Every referenced sim modifier carries its own age and gender value (its
+/// <para>Proven: the first word is an age and gender flag set (<see cref="AgeGenderFlags"/>, with 0x80
+/// <see cref="AgeGenderFlags.Infant"/>, which the legacy enum predates). Every referenced sim modifier carries its own age and gender value (its
 /// <c>Gender</c> field), and it always shares bits with the set value; for the 0x3002, 0x3080, 0x3004, 0x3078 and
 /// 0x307C sets it is equal in every case.</para>
 /// <para>The species words in the game install are 0 to 6 and the occult words are 0, 0x1 and 0x20 (0x20 only in GP12
@@ -157,7 +157,8 @@ public sealed class AgeGenderMapResource : TypedResource
 
         int headerSize = SetHeaderSize(version);
         long available = data.Length - HeaderSize;
-        if (rowCount > available / 8)
+        // Without sets the row count takes no bytes, so it is not bounded by the data (the size rule still holds).
+        if (setCount > 0 && rowCount > available / 8)
             throw new ResourceFormatException(
                 $"{Name}: {rowCount} rows are declared, but only {available} bytes follow the header");
         long setSize = headerSize + 8L * rowCount;
@@ -199,7 +200,8 @@ public sealed class AgeGenderMapResource : TypedResource
             return ReadOnlyMemory<byte>.Empty;
 
         int headerSize = SetHeaderSize(Version);
-        var buffer = new byte[checked(HeaderSize + Sets.Count * (headerSize + 8 * (int)SetLength))];
+        // In long arithmetic: a table without sets may declare any row count, which then takes no bytes.
+        var buffer = new byte[checked((int)(HeaderSize + Sets.Count * (headerSize + 8L * SetLength)))];
         var span = buffer.AsSpan();
         BinaryPrimitives.WriteUInt32LittleEndian(span, Version);
         BinaryPrimitives.WriteUInt32LittleEndian(span[4..], (uint)Sets.Count);

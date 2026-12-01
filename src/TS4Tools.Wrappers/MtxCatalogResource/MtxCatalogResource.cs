@@ -28,7 +28,7 @@ namespace TS4Tools.Wrappers;
 /// Opaque:  uint8 0x01, then payload (length a nonzero multiple of 256)
 /// Catalog: protobuf { 1: varint timestamp; 2: repeated product }
 ///   product:  { 1: varint id; 2: string offerid; 4: repeated instance; 5: string name; 6: repeated country;
-///               7: bool isBundle; 8: enum containmentType; 9: packed varint childProductIds; 10: bundlePriority;
+///               7: bool isBundle; 8: enum containmentType; 9: repeated varint childProductIds (packed in game data); 10: bundlePriority;
 ///               11: keyNameHash; 12: keyDescriptionHash; 13: keyUpsellDescriptionHash;
 ///               14: thumbnailResourceInstanceIdHash; 15: bool hiddenInCatalog; 16: bool isPurchasable;
 ///               17: celebrationPriority; 18: bool localizedImages; 19: bool show_variants; 20: keyImage;
@@ -97,9 +97,9 @@ namespace TS4Tools.Wrappers;
 /// <para>The wrapper refuses: an opaque payload that is empty or not a multiple of 256 bytes; protobuf that is not
 /// well formed; a catalog, product, instance, country or price field that has a property here but another wire type; a
 /// product without <c>id</c> or <c>offerid</c>; a uint32 field (<c>type</c>, <c>group</c>, the three key hashes,
-/// <c>celebrationPriority</c>) above 0xFFFFFFFF; a <c>containmentType</c> or <c>productType</c> above 2147483647; and a
-/// string that is not
-/// UTF-8. Other fields are kept and not checked. The original bytes are kept and written back unchanged. A resource of
+/// <c>celebrationPriority</c>) above 0xFFFFFFFF; a <c>containmentType</c> or <c>productType</c> outside the int32 range (a negative
+/// value is read from its sign-extended varint); more than <see cref="ProtobufWireReader.MaxFieldCount"/>
+/// <c>childProductIds</c>; and a string that is not UTF-8. Other fields are kept and not checked. The original bytes are kept and written back unchanged. A resource of
 /// length 0 is valid and stays empty.</para>
 /// </remarks>
 public sealed class MtxCatalogResource : TypedResource
@@ -213,22 +213,26 @@ public sealed class MtxCatalogResource : TypedResource
                     break;
                 case 9:
                 {
+                    // A repeated varint may be packed or not; the protobuf specification requires a parser to accept
+                    // both. Game data holds only the packed form.
+                    if (field.WireType == ProtobufWireType.Varint)
+                    {
+                        AddChildProductId(childProductIds, field.Value, what);
+                        break;
+                    }
+
                     RequireWire(field, ProtobufWireType.LengthDelimited, $"{what} childProductIds");
                     var packed = field.Slice(span);
                     int pos = 0;
                     while (pos < packed.Length)
-                        childProductIds.Add(ProtobufWireReader.ReadVarint(packed, ref pos));
+                        AddChildProductId(childProductIds, ProtobufWireReader.ReadVarint(packed, ref pos), what);
                     break;
                 }
             }
         }
 
-        ulong? containment = ProtobufWireReader.GetVarint(fields, 8, $"{what} containmentType");
-        if (containment > int.MaxValue)
-            throw new ResourceFormatException($"{what} containmentType (field 8) is {containment}, above the enum range");
-        ulong? productType = ProtobufWireReader.GetVarint(fields, 21, $"{what} productType");
-        if (productType > int.MaxValue)
-            throw new ResourceFormatException($"{what} productType (field 21) is {productType}, above the enum range");
+        int? containment = Int32Enum(fields, 8, $"{what} containmentType");
+        int? productType = Int32Enum(fields, 21, $"{what} productType");
 
         return new MtxCatalogProduct
         {
@@ -240,7 +244,7 @@ public sealed class MtxCatalogResource : TypedResource
             Name = Text(fields, span, 5, $"{what} name"),
             Countries = countries.AsReadOnly(),
             IsBundle = Bool(fields, 7, $"{what} isBundle"),
-            ContainmentType = containment is { } c ? (MtxContainmentType)(int)c : null,
+            ContainmentType = containment is { } c ? (MtxContainmentType)c : null,
             ChildProductIds = childProductIds.AsReadOnly(),
             BundlePriority = ProtobufWireReader.GetVarint(fields, 10, $"{what} bundlePriority"),
             KeyNameHash = UInt32(fields, 11, $"{what} keyNameHash"),
@@ -253,7 +257,7 @@ public sealed class MtxCatalogResource : TypedResource
             LocalizedImages = Bool(fields, 18, $"{what} localizedImages"),
             ShowVariants = Bool(fields, 19, $"{what} show_variants"),
             KeyImage = ProtobufWireReader.GetVarint(fields, 20, $"{what} keyImage"),
-            ProductType = productType is { } t ? (MtxProductType)(int)t : null,
+            ProductType = productType is { } t ? (MtxProductType)t : null,
             IsAvailable = Bool(fields, 23, $"{what} isAvailable"),
         };
     }
@@ -300,6 +304,29 @@ public sealed class MtxCatalogResource : TypedResource
             Text(fields, message, 4, $"{what} priceType"),
             ProtobufWireReader.GetVarint(fields, 5, $"{what} startDate"),
             ProtobufWireReader.GetVarint(fields, 6, $"{what} endDate"));
+    }
+
+    private static void AddChildProductId(List<ulong> ids, ulong id, string what)
+    {
+        if (ids.Count >= ProtobufWireReader.MaxFieldCount)
+            throw new ResourceFormatException(
+                $"{what} has more than {ProtobufWireReader.MaxFieldCount} childProductIds (field 9)");
+        ids.Add(id);
+    }
+
+    /// <summary>
+    /// Reads a protobuf enum, which is an int32: a negative value is a sign-extended 64-bit varint. Values outside the
+    /// int32 range are refused.
+    /// </summary>
+    private static int? Int32Enum(IReadOnlyList<ProtobufField> fields, int number, string what)
+    {
+        if (ProtobufWireReader.GetVarint(fields, number, what) is not { } value)
+            return null;
+        long signed = unchecked((long)value);
+        if (signed is < int.MinValue or > int.MaxValue)
+            throw new ResourceFormatException(
+                $"{what} (field {number}) is 0x{value:X}, outside the int32 enum range");
+        return (int)signed;
     }
 
     private static bool? Bool(IReadOnlyList<ProtobufField> fields, int number, string what) =>
