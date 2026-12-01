@@ -518,15 +518,19 @@ public class MtxCatalogResourceTests
     public void Parse_UInt32FieldAbove32Bits_Throws(int number, string name) =>
         ShouldRefuse(Product(1, VarintField(number, 0x1_0000_0000)), $"*{name} (field {number})*32 bits*");
 
-    [Fact]
-    public void Parse_ContainmentTypeAboveEnumRange_Throws() =>
-        ShouldRefuse(Product(1, VarintField(8, 0x8000_0000)), "*containmentType*enum range*");
-
     [Theory]
-    [InlineData(0x8000_0000ul)]
-    [InlineData(0xFFFF_FFFF_7FFF_FFFFul)]
-    public void Parse_ProductTypeOutsideEnumRange_Throws(ulong value) =>
-        ShouldRefuse(Product(1, VarintField(21, value)), "*productType (field 21)*enum range*");
+    [InlineData(0x8000_0000ul, int.MinValue)]
+    [InlineData(0xFFFF_FFFFul, -1)]
+    [InlineData(0xFFFF_FFFF_7FFF_FFFFul, int.MaxValue)]
+    [InlineData(0x1_0000_0005ul, 5)]
+    public void Parse_EnumVarintOutsideInt32_IsTruncatedTo32Bits(ulong value, int expected)
+    {
+        // The protobuf specification reads an int32 field from a wider varint by keeping its low 32 bits.
+        var product = new MtxCatalogResource(Key, Product(1, VarintField(8, value), VarintField(21, value))).Products[0];
+
+        product.ContainmentType.Should().Be((MtxContainmentType)expected);
+        product.ProductType.Should().Be((MtxProductType)expected);
+    }
 
     [Fact]
     public void Parse_NegativeEnums_AreReadFromTheirSignExtendedVarint()
@@ -554,7 +558,7 @@ public class MtxCatalogResourceTests
 
     [Fact]
     public void Parse_ChildProductIdsAsFixed32_Throws() =>
-        ShouldRefuse(Product(1, Fixed32Field(9, 7)), "*childProductIds (field 9)*expected LengthDelimited*");
+        ShouldRefuse(Product(1, Fixed32Field(9, 7)), "*childProductIds (field 9)*expected Varint or LengthDelimited*");
 
     [Fact]
     public void Parse_TooManyChildProductIds_Throws() =>

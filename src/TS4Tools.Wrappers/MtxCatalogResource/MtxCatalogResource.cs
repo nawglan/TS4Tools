@@ -82,7 +82,8 @@ namespace TS4Tools.Wrappers;
 /// nor 23; the wrapper gives null there.</item>
 /// </list>
 /// <para>A scalar property is null when the bytes do not hold its field, and a list property is empty; the wrapper
-/// never puts in a default. A bool is true for any nonzero varint, as the protobuf specification says. Enum-like
+/// never puts in a default. A bool is true for any nonzero varint, as the protobuf specification says. An enum (<c>containmentType</c>,
+/// <c>productType</c>) is an int32, so its varint is truncated to the low 32 bits, also as the specification says. Enum-like
 /// strings (<c>currencyType</c>, <c>priceType</c>) are kept as the strings the bytes hold. All varints are in their
 /// shortest form.</para>
 /// <para>Opaque layout (439 resources, 6,401 to 2,322,433 bytes, instances such as 0x328B73765CC51DC1 in the
@@ -97,10 +98,9 @@ namespace TS4Tools.Wrappers;
 /// <para>The wrapper refuses: an opaque payload that is empty or not a multiple of 256 bytes; protobuf that is not
 /// well formed; a catalog, product, instance, country or price field that has a property here but another wire type; a
 /// product without <c>id</c> or <c>offerid</c>; a uint32 field (<c>type</c>, <c>group</c>, the three key hashes,
-/// <c>celebrationPriority</c>) above 0xFFFFFFFF; a <c>containmentType</c> or <c>productType</c> outside the int32 range (a negative
-/// value is read from its sign-extended varint); more than <see cref="ProtobufWireReader.MaxFieldCount"/>
-/// <c>childProductIds</c>; and a string that is not UTF-8. Other fields are kept and not checked. The original bytes are kept and written back unchanged. A resource of
-/// length 0 is valid and stays empty.</para>
+/// <c>celebrationPriority</c>) above 0xFFFFFFFF; more than <see cref="ProtobufWireReader.MaxFieldCount"/>
+/// <c>childProductIds</c>; and a string that is not UTF-8. Other fields are kept and not checked. The original bytes
+/// are kept and written back unchanged. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
 public sealed class MtxCatalogResource : TypedResource
 {
@@ -221,7 +221,10 @@ public sealed class MtxCatalogResource : TypedResource
                         break;
                     }
 
-                    RequireWire(field, ProtobufWireType.LengthDelimited, $"{what} childProductIds");
+                    if (field.WireType != ProtobufWireType.LengthDelimited)
+                        throw new ResourceFormatException(
+                            $"{what} childProductIds (field 9) has wire type {field.WireType}, expected Varint or " +
+                            "LengthDelimited");
                     var packed = field.Slice(span);
                     int pos = 0;
                     while (pos < packed.Length)
@@ -315,19 +318,12 @@ public sealed class MtxCatalogResource : TypedResource
     }
 
     /// <summary>
-    /// Reads a protobuf enum, which is an int32: a negative value is a sign-extended 64-bit varint. Values outside the
-    /// int32 range are refused.
+    /// Reads a protobuf enum, which is an int32. As the protobuf specification says for an int32 field, the varint is
+    /// truncated to its low 32 bits: a negative value is a sign-extended 10-byte varint, and a 5-byte 0xFFFFFFFF also
+    /// reads as -1.
     /// </summary>
-    private static int? Int32Enum(IReadOnlyList<ProtobufField> fields, int number, string what)
-    {
-        if (ProtobufWireReader.GetVarint(fields, number, what) is not { } value)
-            return null;
-        long signed = unchecked((long)value);
-        if (signed is < int.MinValue or > int.MaxValue)
-            throw new ResourceFormatException(
-                $"{what} (field {number}) is 0x{value:X}, outside the int32 enum range");
-        return (int)signed;
-    }
+    private static int? Int32Enum(IReadOnlyList<ProtobufField> fields, int number, string what) =>
+        ProtobufWireReader.GetVarint(fields, number, what) is { } value ? unchecked((int)value) : null;
 
     private static bool? Bool(IReadOnlyList<ProtobufField> fields, int number, string what) =>
         ProtobufWireReader.GetVarint(fields, number, what) is { } v ? v != 0 : null;

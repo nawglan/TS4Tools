@@ -156,9 +156,9 @@ public class CaspEnumsTests
     {
         var allAges = AgeGenderFlags.Baby | AgeGenderFlags.Toddler | AgeGenderFlags.Child |
                       AgeGenderFlags.Teen | AgeGenderFlags.YoungAdult | AgeGenderFlags.Adult |
-                      AgeGenderFlags.Elder;
+                      AgeGenderFlags.Elder | AgeGenderFlags.Infant;
 
-        ((uint)allAges).Should().Be(0x0000007F);
+        ((uint)allAges).Should().Be(0x000000FF);
     }
 
     [Fact]
@@ -239,7 +239,7 @@ public class CaspEnumsTests
     [Fact]
     public void AgeGenderFlags_AgeBitsAndGenderBits_DoNotOverlap()
     {
-        const uint ageMask = 0x7F;
+        const uint ageMask = 0xFF; // Baby to Elder (0x01-0x40) and Infant (0x80)
         const uint genderMask = 0x3000;
 
         (ageMask & genderMask).Should().Be(0u);
