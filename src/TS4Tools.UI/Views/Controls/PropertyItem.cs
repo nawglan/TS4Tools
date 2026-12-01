@@ -317,6 +317,21 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         }
     }
 
+    /// <summary>
+    /// Shows the target's current value again after another row changed it, for example a typed view such as
+    /// <c>Placement</c> and the raw word it reads and writes (<c>PlacementFlagsLow</c>).
+    /// </summary>
+    /// <remarks>
+    /// Flag rows and the rows of a value type hold the value they were built from, so they are rebuilt. The rows of a
+    /// reference type read through the same object and stay as they are, so expanded lists keep their state.
+    /// </remarks>
+    public void RefreshValue()
+    {
+        if (_children != null && (IsFlags || ValueType.IsValueType))
+            BuildChildren();
+        RaiseValueChanged();
+    }
+
     /// <summary>Rebuilds the child rows from the current value.</summary>
     public void RefreshChildren()
     {

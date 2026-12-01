@@ -225,6 +225,40 @@ public sealed class ValueAndPropertyGridTests
     }
 
     [Fact]
+    public void Grid_EditOfTypedView_RefreshesTheRowOfTheRawWord()
+    {
+        // Placement reads and writes PlacementFlagsLow, and BuyCategory reads and writes Unused1. Each pair is two
+        // rows; an edit in one row must show in the other, or an edit from the stale row silently undoes it.
+        var cobj = CreateCobj();
+        using var grid = new PropertyGridViewModel();
+        int edits = 0;
+        EventHandler onEdit = (_, _) => edits++;
+        grid.PropertyValueChanged += onEdit;
+        grid.LoadResource(cobj);
+
+        var placement = grid.Properties.Single(p => p.Name == nameof(CobjResource.Placement));
+        var low = grid.Properties.Single(p => p.Name == nameof(CobjResource.PlacementFlagsLow));
+        var lowRaised = new List<string?>();
+        PropertyChangedEventHandler onLow = (_, e) => lowRaised.Add(e.PropertyName);
+        low.PropertyChanged += onLow;
+
+        Child(placement, nameof(PlacementFlags.Ceiling)).BoolValue = true;
+
+        cobj.PlacementFlagsLow.Should().Be((uint)PlacementFlags.Ceiling);
+        lowRaised.Should().Contain(nameof(PropertyItem.Value), "the raw word's row shows the new bits");
+        edits.Should().Be(1, "refreshing the other rows is not another edit");
+
+        low.Value = "0x00000001";
+        cobj.Placement.Should().Be(PlacementFlags.CenterOnWall);
+        Child(placement, nameof(PlacementFlags.CenterOnWall)).BoolValue.Should().BeTrue();
+        Child(placement, nameof(PlacementFlags.Ceiling)).BoolValue.Should().BeFalse("the flag rows show the new word");
+        edits.Should().Be(2);
+
+        low.PropertyChanged -= onLow;
+        grid.PropertyValueChanged -= onEdit;
+    }
+
+    [Fact]
     public void Grid_ReadOnlyListDeclaration_IsNotResizable()
     {
         var holder = new GridHolder();
