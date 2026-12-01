@@ -10,7 +10,9 @@ namespace TS4Tools.Wrappers.Tests.RealData;
 /// <para>All paths are opened read-only. Nothing from the corpus is copied into the repository.</para>
 /// <para>Environment variables:</para>
 /// <list type="bullet">
-/// <item><c>TS4TOOLS_GAME_DIR</c> - Sims 4 install root (default <see cref="DefaultGameDir"/>).</item>
+/// <item><c>TS4TOOLS_GAME_DIR</c> - the folder that holds <c>Data/</c> and <c>Delta/</c> (default
+/// <see cref="DefaultGameDir"/>; on macOS <c>/Applications/EA Games/The Sims 4.app/Contents</c>; see
+/// "Game folders" in <c>docs/agent-guide.md</c>).</item>
 /// <item><c>TS4TOOLS_MODS_DIR</c> - mods folder (default <see cref="DefaultModsDir"/>).</item>
 /// <item><c>TS4TOOLS_REALDATA_CAP</c> - max resources sampled per type per package (default 200; 0 = all).</item>
 /// <item><c>TS4TOOLS_REALDATA_PACKAGES</c> - explicit package list (separated by <see cref="Path.PathSeparator"/>),

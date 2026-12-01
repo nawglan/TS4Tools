@@ -5,6 +5,11 @@
 #
 # Usage: scripts/scan-unsupported.sh [game-folder] [extra scan options...]
 #   game-folder defaults to "/mnt/ai/SteamLibrary/steamapps/common/The Sims 4"
+#   game-folder is the folder that holds Data/ and Delta/:
+#     Linux, Steam:  <SteamLibrary>/steamapps/common/The Sims 4 (the packs are subfolders)
+#     macOS, EA app: "/Applications/EA Games/The Sims 4.app/Contents"; the packs are in
+#                    "/Applications/EA Games/The Sims 4 Packs", so pass that folder as an extra option
+#                    together with --roundtrip (extra options replace the default)
 #   extra options are passed to `ts4tools scan` (default: --roundtrip)
 #
 # The game folder is only read. Package paths in the report are relative to it.
