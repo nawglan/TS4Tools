@@ -137,6 +137,78 @@ public sealed class LenientZlibEntryTests
         (await ReadAsync(Zlib(Plain), Plain.Length)).Should().Equal(Plain);
     }
 
+    private static async Task<ResourceReadRepair> ReadRepairAsync(byte[] stored, int memSize)
+    {
+        var bytes = PackageSaveFidelityTests.BuildRawPackage(
+            [(Key, stored, (uint)memSize, Compressor.ZlibCompressionType)]);
+        await using var package = await DbpfPackage.OpenAsync(new MemoryStream(bytes), leaveOpen: false);
+        return (await package.GetResourceDataWithRepairAsync(package.Find(Key)!)).Repair;
+    }
+
+    // The repaired data looks like clean data, so the read must say what it did (scan and unpack report it).
+
+    [Fact]
+    public async Task Repair_NormalEntry_IsNone()
+    {
+        var repair = await ReadRepairAsync(Zlib(Plain), Plain.Length);
+
+        repair.Should().Be(default(ResourceReadRepair));
+        repair.IsRepaired.Should().BeFalse();
+        repair.Describe().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Repair_BadAdlerFullSize_ReportsChecksumOnly()
+    {
+        var repair = await ReadRepairAsync(WithBadAdler(Zlib(Plain)), Plain.Length);
+
+        repair.Should().Be(new ResourceReadRepair(ChecksumIgnored: true, PaddedBytes: 0));
+        repair.IsRepaired.Should().BeTrue();
+        repair.Describe().Should().Be("zlib checksum ignored");
+    }
+
+    [Fact]
+    public async Task Repair_BadAdlerShort_ReportsChecksumAndPadding()
+    {
+        var repair = await ReadRepairAsync(WithBadAdler(Zlib(Plain)), Plain.Length + 39);
+
+        repair.Should().Be(new ResourceReadRepair(ChecksumIgnored: true, PaddedBytes: 39));
+        repair.Describe().Should().Be("zlib checksum ignored, 39 zero byte(s) added to reach the index size");
+    }
+
+    [Fact]
+    public async Task Repair_GoodStreamShort_ReportsPaddingOnly()
+    {
+        var repair = await ReadRepairAsync(Zlib(Plain), Plain.Length + 100);
+
+        repair.Should().Be(new ResourceReadRepair(ChecksumIgnored: false, PaddedBytes: 100));
+        repair.Describe().Should().Be("100 zero byte(s) added to reach the index size");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Repair_OutputLongerThanMemorySize_ReportsOnlyABadChecksum(bool badAdler)
+    {
+        // The buffer fills before the trailer, so ZLibStream never checks it and nothing was repaired.
+        var stream = Zlib(Plain);
+        if (badAdler) stream = WithBadAdler(stream);
+
+        (await ReadRepairAsync(stream, 4000)).IsRepaired.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Repair_DataReplacedInMemory_IsNone()
+    {
+        var bytes = PackageSaveFidelityTests.BuildRawPackage(
+            [(Key, WithBadAdler(Zlib(Plain)), (uint)Plain.Length, Compressor.ZlibCompressionType)]);
+        await using var package = await DbpfPackage.OpenAsync(new MemoryStream(bytes), leaveOpen: false);
+        var entry = package.Find(Key)!;
+        package.ReplaceResource(entry, new byte[] { 1, 2, 3 });
+
+        (await package.GetResourceDataWithRepairAsync(entry)).Repair.IsRepaired.Should().BeFalse();
+    }
+
     [Fact]
     public void Decompress_BadHeaderCheck_Throws()
     {

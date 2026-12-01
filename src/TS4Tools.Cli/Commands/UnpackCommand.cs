@@ -26,6 +26,9 @@ internal static class UnpackCommand
         Options:
           --force        Allow a non-empty <outdir>; its manifest.json and resources/ are replaced.
           --parallel N   Resources decompressed/written concurrently (default: CPU count, max 16).
+
+        A warning names each resource whose stored zlib stream had a wrong checksum or was shorter
+        than its index size. Its file holds the repaired data (missing bytes are zeros).
         """,
         2, 2, ["--force"], ["--parallel"]);
 
@@ -70,12 +73,15 @@ internal static class UnpackCommand
         }
 
         var hashes = new string[entries.Count];
+        var repairs = new ResourceReadRepair[entries.Count];
         long totalBytes = 0;
         await Parallel.ForEachAsync(Enumerable.Range(0, entries.Count),
             new ParallelOptions { MaxDegreeOfParallelism = parallel, CancellationToken = ct },
             async (i, token) =>
             {
-                var data = await package.GetResourceDataAsync(entries[i], token).ConfigureAwait(false);
+                var read = await package.GetResourceDataWithRepairAsync(entries[i], token).ConfigureAwait(false);
+                var data = read.Data;
+                repairs[i] = read.Repair;
                 await using (var fs = new FileStream(Path.Combine(resourcesDir, names[i]), FileMode.CreateNew,
                                  FileAccess.Write, FileShare.None, 65536, useAsync: true))
                 {
@@ -106,6 +112,13 @@ internal static class UnpackCommand
             });
         }
         await manifest.WriteAsync(manifestPath, ct).ConfigureAwait(false);
+
+        // The unpacked file looks like clean data, and 'pack' stores it with a correct checksum.
+        for (int i = 0; i < entries.Count; i++)
+        {
+            if (repairs[i].IsRepaired)
+                context.Warn($"{PackageManifest.ResourcesDirectory}/{names[i]}: damaged zlib stream, {repairs[i].Describe()}");
+        }
 
         context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"Unpacked {entries.Count} resources ({totalBytes:N0} bytes) to {outDir} in {sw.Elapsed.TotalSeconds:F1}s"));

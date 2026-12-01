@@ -1,3 +1,5 @@
+using TS4Tools.Package;
+
 
 namespace TS4Tools.Compression;
 
@@ -32,8 +34,19 @@ internal static class Decompressor
     /// <param name="compressedData">The compressed data.</param>
     /// <param name="expectedSize">The expected uncompressed size.</param>
     /// <returns>The decompressed data.</returns>
-    public static byte[] Decompress(byte[] compressedData, int expectedSize)
+    public static byte[] Decompress(byte[] compressedData, int expectedSize) =>
+        Decompress(compressedData, expectedSize, out _);
+
+    /// <summary>
+    /// Decompresses resource data and reports whether the data came from a damaged ZLIB stream.
+    /// </summary>
+    /// <param name="compressedData">The compressed data.</param>
+    /// <param name="expectedSize">The expected uncompressed size.</param>
+    /// <param name="repair">What <see cref="InflateLenient"/> did, or the default value for a clean read.</param>
+    /// <returns>The decompressed data.</returns>
+    public static byte[] Decompress(byte[] compressedData, int expectedSize, out ResourceReadRepair repair)
     {
+        repair = default;
         if (compressedData.Length < 2)
             throw new PackageFormatException("Compressed data too short.");
 
@@ -44,7 +57,7 @@ internal static class Decompressor
         if (byte0 == 0x78)
         {
             // ZLIB/DEFLATE compression (most common in Sims 4)
-            return DecompressZlib(compressedData, expectedSize);
+            return DecompressZlib(compressedData, expectedSize, out repair);
         }
         else if (byte1 == 0xFB)
         {
@@ -155,8 +168,9 @@ internal static class Decompressor
     /// Output past <paramref name="expectedSize"/> is never read: the buffer stays fixed size and the extra output is
     /// dropped, as in legacy.
     /// </remarks>
-    private static byte[] DecompressZlib(byte[] compressedData, int expectedSize)
+    private static byte[] DecompressZlib(byte[] compressedData, int expectedSize, out ResourceReadRepair repair)
     {
+        repair = default;
         // ZLIB format has 2-byte header, then DEFLATE data
         using var compressedStream = new MemoryStream(compressedData);
 
@@ -177,10 +191,14 @@ internal static class Decompressor
             {
                 // Either the deflate data is corrupt or only the Adler-32 trailer is wrong; ZLibStream reports both
                 // the same way, and not always where the output stops. Decode again to tell them apart.
-                return InflateLenient(compressedData, expectedSize);
+                // If the second decode succeeds, the deflate data is good, so the failure here was the trailer.
+                return InflateLenient(compressedData, expectedSize, checksumIgnored: true, out repair);
             }
             if (bytesRead == 0)
-                return InflateLenient(compressedData, expectedSize);
+            {
+                // ZLibStream reached the end of the stream without an error, so the trailer matched.
+                return InflateLenient(compressedData, expectedSize, checksumIgnored: false, out repair);
+            }
             totalRead += bytesRead;
         }
 
@@ -229,8 +247,14 @@ internal static class Decompressor
     /// last block DeflateStream asks its source for nothing more; with input missing, it asks once more and gets 0.
     /// </para>
     /// </remarks>
-    private static byte[] InflateLenient(byte[] compressedData, int expectedSize)
+    /// <param name="compressedData">The stored ZLIB stream.</param>
+    /// <param name="expectedSize">The index MemorySize.</param>
+    /// <param name="checksumIgnored">Whether the caller saw <see cref="ZLibStream"/> reject the stream.</param>
+    /// <param name="repair">What this method did to return data.</param>
+    private static byte[] InflateLenient(
+        byte[] compressedData, int expectedSize, bool checksumIgnored, out ResourceReadRepair repair)
     {
+        repair = default;
         // Same header checks as legacy Inflater.DecodeHeader (Inflater.cs lines 251-258, and DECODE_DICT, which
         // InflaterInputStream.Read rejects at lines 670-673). Byte 0 is 0x78 here, so CM is 8.
         byte flg = compressedData[1];
@@ -266,7 +290,9 @@ internal static class Decompressor
             throw new PackageFormatException(
                 $"Unexpected end of compressed data. Expected {expectedSize} bytes, got {totalRead}.");
 
-        // The rest of result is still zero: legacy's zero padding.
+        // The rest of result is still zero: legacy's zero padding. The caller gets no other sign of either
+        // repair, so report both.
+        repair = new ResourceReadRepair(checksumIgnored, expectedSize - totalRead);
         return result;
     }
 

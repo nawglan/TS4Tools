@@ -41,11 +41,14 @@ internal static class ResourceCommands
         await using var package = await PackageFiles.OpenReadAsync(args.Positionals[0], context.CancellationToken)
             .ConfigureAwait(false);
         var entry = package.Find(key) ?? throw new CliException($"resource {KeyFormat.Compact(key)} not found");
-        var data = await package.GetResourceDataAsync(entry, context.CancellationToken).ConfigureAwait(false);
+        var read = await package.GetResourceDataWithRepairAsync(entry, context.CancellationToken).ConfigureAwait(false);
+        var data = read.Data;
         await using (var fs = new FileStream(file, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
         {
             await fs.WriteAsync(data, context.CancellationToken).ConfigureAwait(false);
         }
+        if (read.Repair.IsRepaired)
+            context.Warn($"{KeyFormat.Compact(key)}: damaged zlib stream, {read.Repair.Describe()}");
         context.Out.WriteLine($"Extracted {KeyFormat.Compact(key)} ({data.Length:N0} bytes) to {file}");
         return ExitCodes.Success;
     }

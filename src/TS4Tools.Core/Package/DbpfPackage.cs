@@ -579,6 +579,21 @@ public sealed class DbpfPackage : IMutablePackage
     /// <returns>The resource data.</returns>
     public async ValueTask<ReadOnlyMemory<byte>> GetResourceDataAsync(
         IResourceIndexEntry entry,
+        CancellationToken cancellationToken = default) =>
+        (await GetResourceDataWithRepairAsync(entry, cancellationToken).ConfigureAwait(false)).Data;
+
+    /// <summary>
+    /// Gets the raw data for a resource, and what the reader did to get it from a damaged ZLIB stream.
+    /// </summary>
+    /// <param name="entry">The resource entry.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>
+    /// The same data as <see cref="GetResourceDataAsync"/>. <see cref="ResourceReadResult.Repair"/> tells when
+    /// the stored stream had a wrong checksum or held fewer bytes than the index size (GitHub issue 149).
+    /// Data that was replaced or added in memory is never repaired.
+    /// </returns>
+    public async ValueTask<ResourceReadResult> GetResourceDataWithRepairAsync(
+        IResourceIndexEntry entry,
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -590,26 +605,30 @@ public sealed class DbpfPackage : IMutablePackage
         // Replaced/added data is held in memory; clean data is read on demand and never cached
         // (legacy only keeps ResourceStream for replaced data, ResourceIndexEntry.cs lines 252-256).
         if (rie.ResourceData.HasValue)
-            return rie.ResourceData.Value;
+            return new ResourceReadResult(rie.ResourceData.Value, default);
 
-        return await ReadResourceDataAsync(rie, cancellationToken).ConfigureAwait(false);
+        return await ReadResourceAsync(rie, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>Reads the stored data for an entry; see <see cref="ReadResourceAsync"/>.</summary>
+    internal async ValueTask<ReadOnlyMemory<byte>> ReadResourceDataAsync(ResourceIndexEntry rie, CancellationToken cancellationToken) =>
+        (await ReadResourceAsync(rie, cancellationToken).ConfigureAwait(false)).Data;
 
     /// <summary>
     /// Reads (and decompresses) the stored data for an entry from the backing stream.
     /// </summary>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pi/Package/Package.cs lines 649-673</remarks>
-    internal async ValueTask<ReadOnlyMemory<byte>> ReadResourceDataAsync(ResourceIndexEntry rie, CancellationToken cancellationToken)
+    private async ValueTask<ResourceReadResult> ReadResourceAsync(ResourceIndexEntry rie, CancellationToken cancellationToken)
     {
         ThrowIfBackingDamaged();
 
         // Check for invalid offset (new resource not yet written)
         if (rie.ChunkOffset == 0xFFFFFFFF)
-            return ReadOnlyMemory<byte>.Empty;
+            return new ResourceReadResult(ReadOnlyMemory<byte>.Empty, default);
 
         // Special case: deleted marker
         if (rie.FileSize == 1 && rie.MemorySize == 0xFFFFFFFF)
-            return ReadOnlyMemory<byte>.Empty;
+            return new ResourceReadResult(ReadOnlyMemory<byte>.Empty, default);
 
         if (_stream == null)
             throw new InvalidOperationException("Package has no backing stream.");
@@ -655,11 +674,11 @@ public sealed class DbpfPackage : IMutablePackage
             // The label the chunk was stored with, not a label set since (SetCompression on a clean entry).
             if (rie.StoredCompressionType == Compressor.ZlibCompressionType &&
                 Decompressor.TryInflateExact(stored, (int)rie.MemorySize, out var inflated))
-                return inflated;
-            return stored;
+                return new ResourceReadResult(inflated, default);
+            return new ResourceReadResult(stored, default);
         }
 
-        var data = Decompressor.Decompress(stored, (int)rie.MemorySize);
+        var data = Decompressor.Decompress(stored, (int)rie.MemorySize, out var repair);
 
         // Source: legacy_references/Sims4Tools/s4pi/Package/Compression.cs lines 83-86
         if (LibrarySettings.Checking && data.Length != rie.MemorySize)
@@ -667,7 +686,7 @@ public sealed class DbpfPackage : IMutablePackage
                 $"Resource data indicates size does not match index at 0x{rie.ChunkOffset:X8}. " +
                 $"Read 0x{data.Length:X8}. Expected 0x{rie.MemorySize:X8}.");
 
-        return data;
+        return new ResourceReadResult(data, repair);
     }
 
     /// <summary>Gets a resource wrapper, resolved through <see cref="ResourceHandlers"/>.</summary>

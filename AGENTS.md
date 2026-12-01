@@ -139,7 +139,7 @@ $T scan out.package --roundtrip       # 5. every wrapped resource still parses a
 
 There is no single-resource `add` or `delete` command: use `unpack`/`pack`, or the library. `pack` ignores (with a
 warning) files in `resources/` whose names are not keys. `scan` exits 1 when a package holds any type without a wrapper,
-which is normal for game data: read its per-class counts (`parse-error` and `roundtrip-mismatch` must be 0; `legacy-normalized` is fine: the file stores a field that the legacy writer always recomputes, and nothing else differs) or compare
+which is normal for game data: read its per-class counts (`parse-error` and `roundtrip-mismatch` must be 0; `legacy-normalized` is fine: the file stores a field that the legacy writer always recomputes, and nothing else differs; `repaired-read` means the file has a damaged zlib stream that the reader repaired, so look at the sample before you save that resource) or compare
 them with a scan of the original.
 
 ### Typed edits (library script)

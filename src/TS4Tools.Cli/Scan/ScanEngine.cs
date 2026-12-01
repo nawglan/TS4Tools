@@ -25,6 +25,13 @@ internal enum ScanClass
     /// (see <c>LegacyNormalization</c>), and in nothing else. Not a problem, and not ok either.
     /// </summary>
     LegacyNormalized = 6,
+
+    /// <summary>
+    /// The wrapper handled the resource, but the reader had to repair its ZLIB stream first: the checksum did not
+    /// match, or the stream was shorter than the index size and was filled with zeros
+    /// (see <c>ResourceReadRepair</c>). Not a problem for the exit code, and not ok either.
+    /// </summary>
+    RepairedRead = 7,
 }
 
 /// <summary>Scan settings.</summary>
@@ -69,8 +76,9 @@ internal sealed class TypeStats(uint resourceType)
     /// <summary>Up to <see cref="MaxSamples"/> samples per problem class (the lowest by package, then key).</summary>
     public List<ScanSample>[] Samples { get; } = Enumerable.Range(0, ClassCount).Select(_ => new List<ScanSample>()).ToArray();
 
-    /// <summary>Resources that need attention: everything but ok, empty and legacy-normalized.</summary>
-    public long Problems => Total - Counts[(int)ScanClass.Ok] - Counts[(int)ScanClass.Empty] - Counts[(int)ScanClass.LegacyNormalized];
+    /// <summary>Resources that need attention: everything but ok, empty, legacy-normalized and repaired-read.</summary>
+    public long Problems => Total - Counts[(int)ScanClass.Ok] - Counts[(int)ScanClass.Empty]
+        - Counts[(int)ScanClass.LegacyNormalized] - Counts[(int)ScanClass.RepairedRead];
 
     public void Add(ScanClass cls, string package, ResourceKey key, string? detail)
     {
@@ -301,16 +309,34 @@ internal static partial class ScanEngine
         TypeStats stats,
         CancellationToken cancellationToken)
     {
-        ReadOnlyMemory<byte> data;
+        ResourceReadResult read;
         try
         {
-            data = await package.GetResourceDataAsync(entry, cancellationToken).ConfigureAwait(false);
+            read = await package.GetResourceDataWithRepairAsync(entry, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return ParseError(stats, "read: " + Describe(ex));
         }
 
+        var (cls, detail) = Classify(entry, factory, roundtrip, stats, read.Data);
+        if (!read.Repair.IsRepaired) return (cls, detail);
+
+        // The reader repaired the stream, so the wrapper saw data that the file does not hold as such. A result
+        // without a problem becomes repaired-read; a problem keeps its class and gets the note.
+        string note = "read: " + read.Repair.Describe();
+        return cls is ScanClass.Ok or ScanClass.LegacyNormalized
+            ? (ScanClass.RepairedRead, detail is null ? note : note + "; " + detail)
+            : (cls, detail is null ? note : detail + "; " + note);
+    }
+
+    private static (ScanClass, string?) Classify(
+        IResourceIndexEntry entry,
+        IResourceFactory factory,
+        bool roundtrip,
+        TypeStats stats,
+        ReadOnlyMemory<byte> data)
+    {
         IResource resource;
         try
         {

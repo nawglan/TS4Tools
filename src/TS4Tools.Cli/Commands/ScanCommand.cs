@@ -26,11 +26,15 @@ internal static class ScanCommand
           legacy-normalized   with --roundtrip: the bytes differ only in a field the legacy s4pi writer
                               always recomputes (RCOL chunk index, STBL string data length, RMAP object
                               length) and nothing else; not a problem, not counted as ok
+          repaired-read       the stored zlib stream had a wrong checksum or was shorter than the index
+                              size (filled with zeros), and the wrapper handled the repaired data; not
+                              a problem, not counted as ok. Types without a wrapper are not read, so
+                              they are not checked
         The summary lists, per type: tag, wrapper, counts per class, the unsupported-version
         histogram and up to 3 sample keys+packages per problem class. Packages that fail to open
         are listed. Exit code 1 if any resource is unwrapped,
         unsupported-version, parse-error or roundtrip-mismatch, or a package failed to open
-        (empty and legacy-normalized resources do not count).
+        (empty, legacy-normalized and repaired-read resources do not count).
 
         Options:
           --json <file>       Write the full report as JSON.

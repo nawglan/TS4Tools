@@ -7,7 +7,7 @@ namespace TS4Tools.Cli.Scan;
 
 internal static class ScanOutput
 {
-    private static readonly string[] ClassNames = ["ok", "unwrapped", "unsupported-version", "parse-error", "roundtrip-mismatch", "empty", "legacy-normalized"];
+    private static readonly string[] ClassNames = ["ok", "unwrapped", "unsupported-version", "parse-error", "roundtrip-mismatch", "empty", "legacy-normalized", "repaired-read"];
 
     public static string ClassName(ScanClass cls) => ClassNames[(int)cls];
 
@@ -15,10 +15,15 @@ internal static class ScanOutput
 
     private static long LegacyCount(TypeStats t) => t.Counts[(int)ScanClass.LegacyNormalized];
 
-    /// <summary>Types the console table lists by default: problems, and types with legacy-normalized resources.</summary>
+    private static long RepairedCount(TypeStats t) => t.Counts[(int)ScanClass.RepairedRead];
+
+    /// <summary>Resources that are not problems but are not ok either: legacy-normalized and repaired-read.</summary>
+    private static long NotedCount(TypeStats t) => LegacyCount(t) + RepairedCount(t);
+
+    /// <summary>Types the console table lists by default: problems, and types with noted resources.</summary>
     private static IEnumerable<TypeStats> NoteworthyTypes(ScanReport report) =>
-        report.Types.Values.Where(t => t.Problems > 0 || LegacyCount(t) > 0)
-            .OrderByDescending(t => t.Problems).ThenByDescending(LegacyCount).ThenBy(t => t.ResourceType);
+        report.Types.Values.Where(t => t.Problems > 0 || NotedCount(t) > 0)
+            .OrderByDescending(t => t.Problems).ThenByDescending(NotedCount).ThenBy(t => t.ResourceType);
 
     private static IEnumerable<TypeStats> ProblemTypes(ScanReport report) =>
         report.Types.Values.Where(t => t.Problems > 0)
@@ -29,28 +34,30 @@ internal static class ScanOutput
         o.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"Scanned {report.PackagesScanned} package(s), {report.Resources:N0} resource(s), {report.Types.Count} type(s) in {report.Elapsed.TotalSeconds:F1}s{(report.Roundtrip ? " (round-trip checked)" : "")}"));
         o.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"  ok {report.Count(ScanClass.Ok):N0}, unwrapped {report.Count(ScanClass.Unwrapped):N0}, unsupported-version {report.Count(ScanClass.UnsupportedVersion):N0}, parse-error {report.Count(ScanClass.ParseError):N0}, roundtrip-mismatch {report.Count(ScanClass.RoundtripMismatch):N0}, empty {report.Count(ScanClass.Empty):N0}, legacy-normalized {report.Count(ScanClass.LegacyNormalized):N0}"));
+            $"  ok {report.Count(ScanClass.Ok):N0}, unwrapped {report.Count(ScanClass.Unwrapped):N0}, unsupported-version {report.Count(ScanClass.UnsupportedVersion):N0}, parse-error {report.Count(ScanClass.ParseError):N0}, roundtrip-mismatch {report.Count(ScanClass.RoundtripMismatch):N0}, empty {report.Count(ScanClass.Empty):N0}, legacy-normalized {report.Count(ScanClass.LegacyNormalized):N0}, repaired-read {report.Count(ScanClass.RepairedRead):N0}"));
         o.WriteLine();
 
         var rows = (all ? report.Types.Values.OrderBy(t => t.ResourceType) : NoteworthyTypes(report)).ToList();
         if (rows.Count > 0)
         {
-            o.WriteLine($"{"TYPE",-10} {"TAG",-5} {"WRAPPER",-28} {"TOTAL",9} {"OK",9} {"UNWRAP",9} {"UNSUPV",8} {"PARSE",8} {"RTRIP",8} {"EMPTY",8} {"LEGACY",8}");
+            o.WriteLine($"{"TYPE",-10} {"TAG",-5} {"WRAPPER",-28} {"TOTAL",9} {"OK",9} {"UNWRAP",9} {"UNSUPV",8} {"PARSE",8} {"RTRIP",8} {"EMPTY",8} {"LEGACY",8} {"REPAIR",8}");
             foreach (var t in rows)
             {
                 string wrapper = t.Wrapper.Length > 28 ? t.Wrapper[..27] + "~" : t.Wrapper;
                 o.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                    $"{KeyFormat.Hex32(t.ResourceType),-10} {Tag(t.ResourceType),-5} {wrapper,-28} {t.Total,9} {t.Counts[0],9} {t.Counts[1],9} {t.Counts[2],8} {t.Counts[3],8} {t.Counts[4],8} {t.Counts[5],8} {t.Counts[6],8}"));
+                    $"{KeyFormat.Hex32(t.ResourceType),-10} {Tag(t.ResourceType),-5} {wrapper,-28} {t.Total,9} {t.Counts[0],9} {t.Counts[1],9} {t.Counts[2],8} {t.Counts[3],8} {t.Counts[4],8} {t.Counts[5],8} {t.Counts[6],8} {RepairedCount(t),8}"));
                 foreach (var ((resource, version, max), count) in t.Versions.OrderBy(v => v.Key.Version))
                     o.WriteLine(string.Create(CultureInfo.InvariantCulture,
                         $"{"",17}{resource} version 0x{version:X} ({(version > max ? "" : "no verified layout; ")}max 0x{max:X}): {count}"));
             }
         }
-        int okTypes = report.Types.Values.Count(t => t.Problems == 0 && LegacyCount(t) == 0);
+        int okTypes = report.Types.Values.Count(t => t.Problems == 0 && NotedCount(t) == 0);
         if (!all && okTypes > 0)
             o.WriteLine($"({okTypes} type(s) fully ok not shown; use --all)");
         if (report.Count(ScanClass.LegacyNormalized) > 0)
             o.WriteLine("legacy-normalized: the output differs from the file only in fields the legacy s4pi writer always recomputes; not counted as a problem (see --json or --markdown for samples).");
+        if (report.Count(ScanClass.RepairedRead) > 0)
+            o.WriteLine("repaired-read: the stored zlib stream had a wrong checksum or was shorter than the index size (filled with zeros); the wrapper handled the repaired data. Not counted as a problem, but the file is damaged (see --json or --markdown for samples).");
 
         if (report.FailedPackages.Count > 0)
         {
@@ -168,7 +175,8 @@ internal static class ScanOutput
                       "), **unwrapped** (no TS4Tools wrapper for the type; handled as raw bytes), **unsupported-version** " +
                       "(the wrapper refused a newer format version), **parse-error** (the wrapper threw), " +
                       "**roundtrip-mismatch** (parsed, but the re-serialised bytes differ" + (report.Roundtrip ? "" : "; not checked in this run") + "), **empty** (zero-length resource such as a 0xFFE0 deletion record in a Delta package; nothing to parse, not a problem)" +
-                      (report.Roundtrip ? ", **legacy-normalized** (the re-serialised bytes differ from the file only in a field the legacy s4pi writer always recomputes, and in nothing else; the file stores another value; not a problem, not counted as ok)." : "."));
+                      (report.Roundtrip ? ", **legacy-normalized** (the re-serialised bytes differ from the file only in a field the legacy s4pi writer always recomputes, and in nothing else; the file stores another value; not a problem, not counted as ok)" : "") +
+                      ", **repaired-read** (the stored zlib stream had a wrong checksum or was shorter than the index size and was filled with zeros; the wrapper handled the repaired data; not a problem, not counted as ok).");
         sb.AppendLine();
         sb.AppendLine("## Summary");
         sb.AppendLine();
@@ -214,6 +222,25 @@ internal static class ScanOutput
                 string sample = s is null ? "" : $"`{KeyFormat.Compact(s.Key)}` in `{Md(s.Package)}`";
                 sb.AppendLine(CultureInfo.InvariantCulture,
                     $"| `{KeyFormat.Hex32(t.ResourceType)}` | {Md(Tag(t.ResourceType))} | {Md(t.Wrapper)} | {N(LegacyCount(t))} | {sample} |");
+            }
+            sb.AppendLine();
+        }
+
+        var repairedTypes = report.Types.Values.Where(t => RepairedCount(t) > 0).OrderByDescending(RepairedCount).ThenBy(t => t.ResourceType).ToList();
+        if (repairedTypes.Count > 0)
+        {
+            sb.AppendLine("## Repaired reads");
+            sb.AppendLine();
+            sb.AppendLine("The stored zlib stream of these resources is damaged: its checksum is wrong, or it holds fewer bytes than the index size. TS4Tools ignores the checksum and fills the missing bytes with zeros, because the game was seen to use such data. Saving the resource again stores the repaired data with a correct checksum. Types without a wrapper are not read, so they are not checked.");
+            sb.AppendLine();
+            sb.AppendLine("| Type | Tag | Wrapper | Count | Sample |");
+            sb.AppendLine("|---|---|---|---:|---|");
+            foreach (var t in repairedTypes)
+            {
+                var s = t.Samples[(int)ScanClass.RepairedRead].FirstOrDefault();
+                string sample = s is null ? "" : $"`{KeyFormat.Compact(s.Key)}` in `{Md(s.Package)}`{(s.Detail.Length > 0 ? " — " + Md(s.Detail) : "")}";
+                sb.AppendLine(CultureInfo.InvariantCulture,
+                    $"| `{KeyFormat.Hex32(t.ResourceType)}` | {Md(Tag(t.ResourceType))} | {Md(t.Wrapper)} | {N(RepairedCount(t))} | {sample} |");
             }
             sb.AppendLine();
         }
@@ -281,7 +308,7 @@ internal static class ScanOutput
         }
         sb.AppendLine();
 
-        var okTypes = report.Types.Values.Where(t => t.Problems == 0 && LegacyCount(t) == 0).ToList();
+        var okTypes = report.Types.Values.Where(t => t.Problems == 0 && NotedCount(t) == 0).ToList();
         sb.AppendLine("## Fully supported types");
         sb.AppendLine();
         if (okTypes.Count == 0)
