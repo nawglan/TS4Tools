@@ -41,8 +41,108 @@ public class GameClipEventTypeTests
     [InlineData((uint)GameClipEventType.ClientLocationRestore, 271806351u)]
     public void Value_EqualsGameValue(uint type, uint value)
     {
-        // The enum is internal, so the cases pass its values as uint.
         type.Should().Be(value);
+    }
+
+    // Each legacy member whose value means something else in the game, and the game member for that value. The clip
+    // bytes use the game's numbering: see the remarks of GameClipEventType for the survey of the game install.
+    [Theory]
+    [InlineData("Deprecated6", GameClipEventType.FootPlant)]
+    [InlineData("FocusCompatibility", GameClipEventType.GeometryState)]
+    [InlineData("SuppressLipSync", GameClipEventType.FocusCompatability)]
+    [InlineData("Censor", GameClipEventType.SuppressLipSync)]
+    [InlineData("SimulationSoundStart", GameClipEventType.Censor)]
+    [InlineData("SimulationSoundStop", GameClipEventType.ServerSoundStart)]
+    [InlineData("EnableFacialOverlay", GameClipEventType.ServerSoundStop)]
+    [InlineData("FadeObject", GameClipEventType.EnableFacialOverlay)]
+    [InlineData("DisableObjectHighlight", GameClipEventType.FadeObject)]
+    public void LegacyMember_ThatDisagreesWithTheGame_IsObsoleteAndNamesTheGameMember(string legacyName, GameClipEventType gameMember)
+    {
+        var field = typeof(ClipEventType).GetField(legacyName)!;
+        var obsolete = field.GetCustomAttributes<ObsoleteAttribute>(false).Single();
+
+        // The legacy value is unchanged: it is the same stored value as the game member.
+        ((uint)field.GetValue(null)!).Should().Be((uint)gameMember);
+        obsolete.Message.Should().Contain($"GameClipEventType.{gameMember}");
+    }
+
+    [Fact]
+    public void LegacyThighTargetOffset_IsObsolete_BecauseTheGameDoesNotName25()
+    {
+        var field = typeof(ClipEventType).GetField("ThighTargetOffset")!;
+
+        ((uint)field.GetValue(null)!).Should().Be(25u);
+        field.IsDefined(typeof(ObsoleteAttribute), false).Should().BeTrue();
+        Enum.IsDefined((GameClipEventType)25u).Should().BeFalse();
+    }
+
+    [Fact]
+    public void LegacyMembers_ThatAgreeWithTheGame_AreNotObsolete()
+    {
+        var obsolete = typeof(ClipEventType).GetFields(BindingFlags.Public | BindingFlags.Static)
+            .Where(f => f.IsDefined(typeof(ObsoleteAttribute), false))
+            .Select(f => (uint)f.GetValue(null)!)
+            .ToList();
+
+        obsolete.Should().BeEquivalentTo([7u, 17u, 18u, 19u, 20u, 21u, 22u, 23u, 24u, 25u]);
+        foreach (uint value in Enum.GetValues<ClipEventType>().Select(v => (uint)v).Except(obsolete))
+            Enum.IsDefined((GameClipEventType)value).Should().BeTrue($"the game names {value}");
+    }
+
+    [Theory]
+    [InlineData(7u, GameClipEventType.FootPlant)]
+    [InlineData(17u, GameClipEventType.GeometryState)]
+    [InlineData(19u, GameClipEventType.SuppressLipSync)]
+    [InlineData(20u, GameClipEventType.Censor)]
+    public void GameTypeId_IsTheStoredTypeInTheGameNumbering(uint stored, GameClipEventType expected)
+    {
+        var evt = new ClipEventUnknown((ClipEventType)stored, 1);
+
+        evt.GameTypeId.Should().Be(expected);
+        ((uint)evt.TypeId).Should().Be(stored);
+    }
+
+    [Fact]
+    public void GameNumberingOverloads_AreTheSameStoredValue()
+    {
+        byte[] data = new byte[13];
+
+        var created = ClipEvent.Create(GameClipEventType.Censor, 13, data, 0);
+        var legacy = ClipEvent.Create((ClipEventType)GameClipEventType.Censor, 13, data, 0);
+        var unknown = new ClipEventUnknown(GameClipEventType.GeometryState, 2);
+
+        created.TypeId.Should().Be(legacy.TypeId);
+        created.GameTypeId.Should().Be(GameClipEventType.Censor);
+        ((uint)unknown.TypeId).Should().Be(17u);
+        unknown.Data.Should().HaveCount(2);
+
+        var lipSync = ClipEvent.Create(GameClipEventType.SuppressLipSync, 16, new byte[28], 0);
+        lipSync.Should().BeOfType<ClipEventCensor>("the legacy reader of type 19 is chosen by value");
+    }
+
+    [Fact]
+    public void ClipEventCensor_KeepsTheLegacyType19_WhichIsTheGamesSuppressLipSync()
+    {
+        var evt = new ClipEventCensor();
+
+        ((uint)evt.TypeId).Should().Be(19u);
+        evt.GameTypeId.Should().Be(GameClipEventType.SuppressLipSync);
+    }
+
+    [Fact]
+    public void GameCensorEvent_WithItsOneByteState_IsKeptAsRawBytes()
+    {
+        // Type 20 (the game's Censor) with a 1-byte state, as in the game's breastfeeding clips. The legacy censor
+        // reader (one float on type 19) must not take it, so the byte is kept exactly.
+        byte[] data = new byte[13];
+        BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(8), 3.5f);
+        data[12] = 1; // CENSOREVENT_STATE_TORSO
+
+        var evt = ClipEvent.Create((ClipEventType)GameClipEventType.Censor, 13, data, 0);
+
+        evt.Should().BeOfType<ClipEventUnknown>();
+        evt.GameTypeId.Should().Be(GameClipEventType.Censor);
+        ((ClipEventUnknown)evt).Data.Should().Equal([(byte)1]);
     }
 
     [Fact]

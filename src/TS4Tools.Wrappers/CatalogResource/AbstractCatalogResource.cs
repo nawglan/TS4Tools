@@ -120,9 +120,25 @@ public abstract class AbstractCatalogResource : TypedResource
     public uint Unused0 { get; set; }
 
     /// <summary>
-    /// Unused field 1.
+    /// Unused field 1. Holds the game's buy mode categories; <see cref="BuyCategory"/> gives typed access.
     /// </summary>
+    /// <remarks>
+    /// Legacy calls this word <c>unused1</c> (AbstractCatalogResource.cs line 517). Its bits are the game's
+    /// <c>BuyCategory</c> (<c>simulation/build_buy.pyc</c> in <c>Data/Simulation/Gameplay/simulation.zip</c>), verified
+    /// against the installed game; see <see cref="CatalogResource.BuyCategory"/>.
+    /// </remarks>
     public uint Unused1 { get; set; }
+
+    /// <summary>
+    /// Typed view of <see cref="Unused1"/>: the buy mode function categories of the object (game <c>BuyCategory</c> in
+    /// <c>simulation/build_buy.pyc</c>). Reading and writing it reads and writes <see cref="Unused1"/>; bits that the
+    /// enum does not name (for example 0x4000 on rugs) are kept.
+    /// </summary>
+    public BuyCategory BuyCategory
+    {
+        get => (BuyCategory)Unused1;
+        set => Unused1 = (uint)value;
+    }
 
     /// <summary>
     /// Unused field 2.
@@ -132,12 +148,33 @@ public abstract class AbstractCatalogResource : TypedResource
     /// <summary>
     /// Placement flags (high bits).
     /// </summary>
+    /// <remarks>
+    /// The game's Python <c>PlacementFlags</c> (<c>simulation/build_buy.pyc</c>) defines 32 bits only, and they match
+    /// <see cref="PlacementFlagsLow"/>. The bits of this word (0x1800 on windows, 0x10 on ocean ladders, 0x1 on fountain
+    /// emitters, and others) have no game name, so this word stays a plain number.
+    /// </remarks>
     public uint PlacementFlagsHigh { get; set; }
 
     /// <summary>
-    /// Placement flags (low bits).
+    /// Placement flags (low bits). <see cref="Placement"/> gives typed access.
     /// </summary>
+    /// <remarks>
+    /// The bits are the game's <c>PlacementFlags</c> (<c>simulation/build_buy.pyc</c> in
+    /// <c>Data/Simulation/Gameplay/simulation.zip</c>), verified against the installed game; see
+    /// <see cref="PlacementFlags"/>.
+    /// </remarks>
     public uint PlacementFlagsLow { get; set; }
+
+    /// <summary>
+    /// Typed view of <see cref="PlacementFlagsLow"/>: how the object is placed in build/buy mode (game
+    /// <c>PlacementFlags</c> in <c>simulation/build_buy.pyc</c>). Reading and writing it reads and writes
+    /// <see cref="PlacementFlagsLow"/>. <see cref="PlacementFlagsHigh"/> is not part of it.
+    /// </summary>
+    public PlacementFlags Placement
+    {
+        get => (PlacementFlags)PlacementFlagsLow;
+        set => PlacementFlagsLow = (uint)value;
+    }
 
     /// <summary>
     /// Slot type set.

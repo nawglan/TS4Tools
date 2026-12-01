@@ -21,6 +21,7 @@ namespace TS4Tools.UI.ViewModels.Editors;
 public partial class PropertyGridViewModel : ViewModelBase, IDisposable
 {
     private bool _disposed;
+    private bool _refreshingRows;
     private object? _target;
     private readonly List<(PropertyItem Item, PropertyChangedEventHandler Handler)> _subscriptions = [];
 
@@ -65,7 +66,8 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
         // Get all public instance properties
         var type = _target.GetType();
         var properties = type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            .Where(p => p.CanRead && !IsFilteredProperty(p))
+            // An indexer has no value without arguments, as in PropertyItem.GetDisplayProperties.
+            .Where(p => p.CanRead && p.GetIndexParameters().Length == 0 && !IsFilteredProperty(p))
             .OrderBy(p => GetPropertyPriority(p))
             .ThenBy(p => p.Name);
 
@@ -76,10 +78,13 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
                 var item = new PropertyItem(_target, prop);
                 PropertyChangedEventHandler handler = (_, e) =>
                 {
-                    // PropertyItem raises Value only after a successful set on the target.
-                    if (e.PropertyName == nameof(PropertyItem.Value))
+                    // PropertyItem raises Value only after a successful set on the target. A refresh of the other
+                    // rows also raises Value, but it is not an edit. The edit is reported first, so that nothing the
+                    // refresh does can hide it.
+                    if (e.PropertyName == nameof(PropertyItem.Value) && !_refreshingRows)
                     {
                         PropertyValueChanged?.Invoke(this, EventArgs.Empty);
+                        RefreshOtherRows(item);
                     }
                 };
                 item.PropertyChanged += handler;
@@ -93,6 +98,30 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
         }
 
         StatusMessage = $"{Properties.Count} properties";
+    }
+
+    /// <summary>
+    /// Shows the current values in every top-level row except the edited one. Two properties can read and write the
+    /// same word (for example <c>Placement</c> and <c>PlacementFlagsLow</c> of a catalog resource); without the refresh
+    /// the other row keeps the old value, and an edit from that stale row silently undoes the first edit. A row whose
+    /// value did not change does nothing (<see cref="PropertyItem.RefreshValue"/>).
+    /// </summary>
+    private void RefreshOtherRows(PropertyItem edited)
+    {
+        _refreshingRows = true;
+        try
+        {
+            foreach (var row in Properties)
+            {
+                // RefreshValue handles a row that cannot be read: the row shows its error and the others go on.
+                if (!ReferenceEquals(row, edited))
+                    row.RefreshValue();
+            }
+        }
+        finally
+        {
+            _refreshingRows = false;
+        }
     }
 
     private void ClearSubscriptions()

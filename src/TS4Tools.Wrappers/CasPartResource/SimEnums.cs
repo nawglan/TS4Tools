@@ -1,5 +1,5 @@
 // Source: SimRegion in simulation/cas/cas_enums.pyc, Species and SpeciesExtended in simulation/sims/sim_info_types.pyc and
-// OccultType in simulation/sims/occult/occult_enums.pyc, all in Data/Simulation/Gameplay/simulation.zip of the game install
+// OccultType in simulation/sims/occult/occult_enums.pyc and CASSkinToneType in simulation/cas/cas_enums.pyc, all in Data/Simulation/Gameplay/simulation.zip of the game install
 // (no legacy s4pi equivalent: legacy keeps these values as plain numbers).
 
 namespace TS4Tools.Wrappers.CasPartResource;
@@ -126,4 +126,22 @@ public enum OccultType : uint
     Werewolf = 1 << 5,
     /// <summary>Fairy.</summary>
     Fairy = 1 << 6
+}
+
+/// <summary>
+/// The skin tone filter of the CAS skin tone panel (game <c>CASSkinToneType</c>). It is the
+/// <see cref="SkinToneResource.UIGroup"/> of a skin tone.
+/// </summary>
+public enum SkinToneType : ushort
+{
+    /// <summary>All skin tones (the filter that shows everything).</summary>
+    All = 0,
+    /// <summary>Warm tones.</summary>
+    Warm = 1,
+    /// <summary>Neutral tones.</summary>
+    Neutral = 2,
+    /// <summary>Cool tones.</summary>
+    Cool = 3,
+    /// <summary>Miscellaneous tones, such as the occult tones.</summary>
+    Misc = 4
 }

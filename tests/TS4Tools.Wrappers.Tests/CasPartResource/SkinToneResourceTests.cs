@@ -195,7 +195,7 @@ public class SkinToneResourceTests
         resource.OccultSkintoneTuningInstance.Should().Be(0x260A5);
         if (version >= 0x0C)
         {
-            resource.UIGroup.Should().Be(4);
+            resource.UIGroup.Should().Be(SkinToneType.Misc);
             resource.SliderColorMinimumValue.Should().Be(-0.05f);
             resource.SliderColorMaximumValue.Should().Be(0.05f);
             resource.SliderColorStepValue.Should().Be(0.005f);
@@ -205,7 +205,7 @@ public class SkinToneResourceTests
         }
         else
         {
-            resource.UIGroup.Should().Be(0);
+            resource.UIGroup.Should().Be(SkinToneType.All);
             resource.F2.Should().Be(0f);
         }
 
@@ -217,13 +217,13 @@ public class SkinToneResourceTests
     {
         var resource = new SkinToneResource(TestKey, CreateTanLayoutData(0x0C));
         resource.Sunburned = resource.Sunburned with { BurnOverlayTexture = 0xABCDEF };
-        resource.UIGroup = 2;
+        resource.UIGroup = SkinToneType.Neutral;
         resource.FlagList.Add(new CaspFlag(0x6D, 0x8E7));
 
         var reparsed = new SkinToneResource(TestKey, resource.Data);
 
         reparsed.Sunburned.BurnOverlayTexture.Should().Be(0xABCDEF);
-        reparsed.UIGroup.Should().Be(2);
+        reparsed.UIGroup.Should().Be(SkinToneType.Neutral);
         reparsed.FlagList.Should().HaveCount(3);
         reparsed.F3.Should().Be(1.5f);
         reparsed.Data.ToArray().Should().Equal(resource.Data.ToArray());

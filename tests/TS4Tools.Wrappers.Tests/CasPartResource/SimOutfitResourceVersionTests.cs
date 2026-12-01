@@ -117,7 +117,7 @@ public class SimOutfitResourceVersionTests
         r.Age.Should().Be((AgeGenderFlags)0x10);
         r.Gender.Should().Be((AgeGenderFlags)0x2000);
         r.Species.Should().Be(Species.Cat);
-        r.U2.Should().Be(version >= 0x16 ? 0x20u : 0u);
+        r.U2.Should().Be(version >= 0x16 ? OccultType.Werewolf : OccultType.None);
         r.Pronouns.Should().Equal(version >= 0x20 ? ["she", ""] : Array.Empty<string>());
         r.SkinToneReference.Should().Be(0x2F5Aul);
         r.SkinToneValShift.Should().Be(version >= 0x1C ? -0.05f : 0f);
@@ -168,6 +168,26 @@ public class SimOutfitResourceVersionTests
         r.DataReferenceList.Should().Equal(0x2386ul, 0x6D0Dul);
         r.TgiList.Should().HaveCount(2);
         r.TgiList[1].Instance.Should().Be(0x5F68ul);
+    }
+
+    [Theory]
+    [InlineData(OccultType.Human, 1u)]
+    [InlineData(OccultType.Alien, 2u)]
+    [InlineData(OccultType.Vampire, 4u)]
+    [InlineData(OccultType.Mermaid, 8u)]
+    [InlineData(OccultType.Witch, 16u)]
+    [InlineData(OccultType.Werewolf, 32u)]
+    [InlineData(OccultType.Fairy, 64u)]
+    public void OccultType_WritesTheGameBitAndReadsItBack(OccultType occult, uint bits)
+    {
+        var r = new SimOutfitResource(TestKey, BuildFixture(0x16));
+        r.U2 = occult;
+
+        var reparsed = new SimOutfitResource(TestKey, r.Data);
+
+        reparsed.U2.Should().Be(occult);
+        ((uint)reparsed.U2).Should().Be(bits);
+        reparsed.Data.ToArray().Should().Equal(r.Data.ToArray());
     }
 
     [Fact]

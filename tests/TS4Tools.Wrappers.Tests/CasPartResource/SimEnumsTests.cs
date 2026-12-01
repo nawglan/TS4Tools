@@ -116,6 +116,17 @@ public class SimEnumsTests
     }
 
     [Fact]
+    public void SkinToneType_MatchesTheGame()
+    {
+        // CASSkinToneType in cas/cas_enums.pyc (simulation.zip).
+        ((ushort)SkinToneType.All).Should().Be(0);
+        ((ushort)SkinToneType.Warm).Should().Be(1);
+        ((ushort)SkinToneType.Neutral).Should().Be(2);
+        ((ushort)SkinToneType.Cool).Should().Be(3);
+        ((ushort)SkinToneType.Misc).Should().Be(4);
+    }
+
+    [Fact]
     public void OccultType_MatchesTheGame()
     {
         ((uint)OccultType.Human).Should().Be(1u);

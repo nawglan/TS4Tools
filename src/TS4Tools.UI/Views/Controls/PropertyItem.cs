@@ -63,6 +63,8 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     private readonly List<(PropertyItem Child, PropertyChangedEventHandler Handler)> _childSubscriptions = [];
     private ObservableCollection<PropertyItem>? _children;
     private object? _childOwner;
+    private object? _reportedValue;
+    private bool _hasReportedValue;
     private bool _isExpanded;
     private bool _disposed;
 
@@ -97,6 +99,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         InsertItemCommand = new RelayCommand(InsertBefore, () => CanInsertBefore);
         DuplicateItemCommand = new RelayCommand(DuplicateItem, () => CanDuplicate);
         RemoveItemCommand = new RelayCommand(RemoveItem, () => CanRemove);
+        RememberReportedValue();
     }
 
     /// <inheritdoc/>
@@ -317,6 +320,76 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         }
     }
 
+    /// <summary>
+    /// Shows the target's current value again after another row changed it, for example a typed view such as
+    /// <c>Placement</c> and the raw word it reads and writes (<c>PlacementFlagsLow</c>).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The row does nothing when its value is the one it last reported: the value when the row was built, or when it
+    /// last raised a change (its own edit, a child's edit or a refresh). Value types and strings compare by value,
+    /// other objects by identity. So an unchanged row keeps its child rows and their expanded state, and a large value
+    /// is not formatted again. A list or object changed in place by another row keeps its identity, so its row is not
+    /// refreshed; no wrapper has such a pair.
+    /// </para>
+    /// <para>
+    /// When the value changed, the child rows are rebuilt, because struct rows edit a copy of the old value, list and
+    /// object rows read the old object, and flag rows must read the new bits. If the value cannot be read, the row
+    /// raises a change so that it shows its error. If the value cannot be read or the child rows cannot be built, the
+    /// row removes its child rows and forgets the reported value, so the next refresh tries again. Only this row is
+    /// refreshed, not the rows of other properties of a nested object.
+    /// </para>
+    /// </remarks>
+    public void RefreshValue()
+    {
+        bool failed = false;
+        try
+        {
+            var current = _accessor.GetValue();
+            if (_hasReportedValue && IsSameValue(current, _reportedValue)) return;
+            if (_children != null)
+                BuildChildren();
+        }
+        catch (Exception ex) when (IsReadFailure(ex))
+        {
+            // No child rows that read an old or a partly built value stay behind.
+            failed = true;
+            if (_children != null)
+                ClearChildren();
+        }
+        RaiseValueChanged();
+        if (failed)
+            _hasReportedValue = false;
+    }
+
+    /// <summary>Records the current value as the one this row reported, or forgets it if it cannot be read.</summary>
+    private void RememberReportedValue()
+    {
+        try
+        {
+            _reportedValue = _accessor.GetValue();
+            _hasReportedValue = true;
+        }
+        catch (Exception ex) when (IsReadFailure(ex))
+        {
+            _reportedValue = null;
+            _hasReportedValue = false;
+        }
+    }
+
+    /// <summary>
+    /// Gets whether <paramref name="ex"/> is a failure to read a property or to build rows from its value: a getter that
+    /// throws, a row that cannot be read without arguments (an indexer of a legacy wrapper), or a value that cannot be
+    /// converted. Every read and display catch of this class uses it, so they cannot drift apart.
+    /// </summary>
+    internal static bool IsReadFailure(Exception ex) =>
+        ex is TargetInvocationException or TargetParameterCountException or InvalidOperationException
+            or NotSupportedException or ArgumentException or IndexOutOfRangeException or FormatException
+            or InvalidCastException or OverflowException;
+
+    private static bool IsSameValue(object? a, object? b) =>
+        a is null or System.ValueType or string ? Equals(a, b) : ReferenceEquals(a, b);
+
     /// <summary>Rebuilds the child rows from the current value.</summary>
     public void RefreshChildren()
     {
@@ -334,7 +407,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         {
             value = _accessor.GetValue();
         }
-        catch (Exception ex) when (ex is TargetInvocationException or InvalidOperationException or NotSupportedException or ArgumentException or IndexOutOfRangeException)
+        catch (Exception ex) when (IsReadFailure(ex))
         {
             return;
         }
@@ -469,7 +542,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         {
             return PropertyListAdapter.TryCreate(_accessor.GetValue(), _accessor.ValueType, _accessor.CanWrite ? SetRawValue : null);
         }
-        catch (Exception ex) when (ex is TargetInvocationException or InvalidOperationException)
+        catch (Exception ex) when (IsReadFailure(ex))
         {
             return null;
         }
@@ -549,7 +622,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
             {
                 return _accessor.GetValue();
             }
-            catch (Exception ex) when (ex is TargetInvocationException or InvalidOperationException or NotSupportedException or ArgumentException or IndexOutOfRangeException)
+            catch (Exception ex) when (IsReadFailure(ex))
             {
                 return null;
             }
@@ -581,6 +654,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
 
     private void RaiseValueChanged()
     {
+        RememberReportedValue();
         Raise(nameof(BoolValue));
         Raise(nameof(EnumName));
         Raise(nameof(Value));
@@ -629,7 +703,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
             if (text == value.GetType().FullName) text = $"({GetSimpleTypeName(value.GetType())})";
             return text.Length > 200 ? text[..200] + "..." : text;
         }
-        catch (Exception ex) when (ex is TargetInvocationException or InvalidOperationException or NotSupportedException or ArgumentException or IndexOutOfRangeException or FormatException or InvalidCastException or OverflowException)
+        catch (Exception ex) when (IsReadFailure(ex))
         {
             return $"(error: {(ex.InnerException ?? ex).Message})";
         }
@@ -738,6 +812,8 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         if (_disposed) return;
         _disposed = true;
         ClearChildren();
+        _reportedValue = null;
+        _hasReportedValue = false;
         GC.SuppressFinalize(this);
     }
 
