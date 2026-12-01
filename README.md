@@ -73,6 +73,9 @@ derives from) and `THIRD-PARTY-NOTICES.txt` (licences of the bundled .NET runtim
 
 Releases v0.1.3 and earlier contain only the GUI; for those, build `ts4tools` from source.
 
+Before you upgrade code or scripts to a new release, read [`CHANGELOG.md`](CHANGELOG.md). It lists the breaking changes
+of each release.
+
 ## Building
 
 ```bash

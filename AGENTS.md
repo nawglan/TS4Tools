@@ -369,3 +369,4 @@ Types: feat, fix, docs, style, refactor, perf, test, build, ci, chore
 - [docs/real-data-validation.md](docs/real-data-validation.md): validation against real game and mod packages
 - [docs/unsupported-resources.md](docs/unsupported-resources.md): generated report of resource types and versions the wrappers do not handle (regenerate with `scripts/scan-unsupported.sh`)
 - [docs/licensing.md](docs/licensing.md): licence audit of every dependency and of the code this project derives from
+- [CHANGELOG.md](CHANGELOG.md): breaking changes of each release (API, behavior, CLI). Add an entry in the same pull request as a breaking change
