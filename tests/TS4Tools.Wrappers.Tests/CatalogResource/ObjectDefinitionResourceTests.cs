@@ -392,6 +392,24 @@ public class ObjectDefinitionResourceTests
 
         var act = () => new ObjectDefinitionResource(TestKey, data);
 
-        act.Should().Throw<Exception>();
+        act.Should().Throw<ResourceFormatException>().WithMessage("*OBJD string*");
+    }
+
+    /// <summary>
+    /// A byte that is not valid UTF-8 is not an error: it reads as U+FFFD, as in the other resources that
+    /// use LegacyChars (legacy BinaryReader.ReadChars with UTF-8).
+    /// </summary>
+    [Fact]
+    public void Parse_NameWithInvalidUtf8Byte_ReadsReplacementCharacter()
+    {
+        var resource = new ObjectDefinitionResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        resource.AddProperty(ObjectDefinitionPropertyId.Name);
+        resource.Name = "abc";
+        byte[] data = resource.Data.ToArray();
+        data[11] = 0xE9;
+
+        var parsed = new ObjectDefinitionResource(TestKey, data);
+
+        parsed.Name.Should().Be("a�c");
     }
 }

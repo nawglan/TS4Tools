@@ -366,7 +366,8 @@ public sealed class ObjectDefinitionResource : TypedResource
     /// The two agree for ASCII text. The game does not: base game object 0x815E8 has a name with a
     /// no-break space (bytes C2 A0), a count of 42 and 43 bytes of data, and its next property starts
     /// after byte 43. Legacy cuts that name one byte short and turns the space into "??".
-    /// A byte that is not valid UTF-8 is read as one Latin-1 character.
+    /// This is the layout that legacy BinaryReader.ReadChars reads in other resources (see LegacyChars),
+    /// so the count is in UTF-16 chars and a byte that is not valid UTF-8 is read as U+FFFD.
     /// </remarks>
     private static string ReadString(ReadOnlySpan<byte> data, ref int offset)
     {
@@ -375,25 +376,7 @@ public sealed class ObjectDefinitionResource : TypedResource
         if (length < 0 || length > MaxStringLength)
             throw new InvalidDataException($"Invalid string length: {length}");
 
-        var result = new StringBuilder(length);
-        while (result.Length < length)
-        {
-            if (offset >= data.Length)
-                throw new InvalidDataException($"String of {length} characters runs past the end of the data");
-
-            if (Rune.DecodeFromUtf8(data[offset..], out Rune rune, out int consumed) == System.Buffers.OperationStatus.Done)
-            {
-                result.Append(rune);
-                offset += consumed;
-            }
-            else
-            {
-                result.Append((char)data[offset]);
-                offset++;
-            }
-        }
-
-        return result.ToString();
+        return LegacyChars.ReadUtf8Chars(data, ref offset, length, "OBJD string");
     }
 
     /// <summary>
