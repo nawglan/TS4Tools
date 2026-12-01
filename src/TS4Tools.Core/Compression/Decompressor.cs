@@ -13,7 +13,7 @@ namespace TS4Tools.Compression;
 ///
 /// ZLIB decompression (lines 62-75):
 /// - Uses InflaterInputStream from SharpZipLib
-/// - New implementation uses .NET ZLibStream
+/// - New implementation uses .NET ZLibStream, and DeflateStream for streams it rejects (see InflateLenient)
 ///
 /// RefPack decompression - OldDecompress() (lines 92-168):
 /// - Size encoding: compressionType != 0x80 → 3-byte size, else 4-byte size (lines 96-104)
@@ -148,6 +148,13 @@ internal static class Decompressor
     /// <summary>
     /// Decompresses ZLIB/DEFLATE data.
     /// </summary>
+    /// <remarks>
+    /// The fast path reads the stream with <see cref="ZLibStream"/> into a buffer of exactly
+    /// <paramref name="expectedSize"/> bytes. When that path fails (corrupt data or a bad Adler-32), or the stream
+    /// ends before the buffer is full, <see cref="InflateLenient"/> decodes the deflate data again and decides.
+    /// Output past <paramref name="expectedSize"/> is never read: the buffer stays fixed size and the extra output is
+    /// dropped, as in legacy.
+    /// </remarks>
     private static byte[] DecompressZlib(byte[] compressedData, int expectedSize)
     {
         // ZLIB format has 2-byte header, then DEFLATE data
@@ -166,19 +173,143 @@ internal static class Decompressor
             {
                 bytesRead = zlibStream.Read(result, totalRead, expectedSize - totalRead);
             }
-            catch (InvalidDataException ex)
+            catch (InvalidDataException)
             {
-                // Corrupt deflate data; report it as a package format error like every other decompression failure.
-                throw new PackageFormatException(
-                    $"Corrupt ZLIB data after {totalRead} of {expectedSize} bytes: {ex.Message}", ex);
+                // Either the deflate data is corrupt or only the Adler-32 trailer is wrong; ZLibStream reports both
+                // the same way, and not always where the output stops. Decode again to tell them apart.
+                return InflateLenient(compressedData, expectedSize);
             }
             if (bytesRead == 0)
-                throw new PackageFormatException(
-                    $"Unexpected end of compressed data. Expected {expectedSize} bytes, got {totalRead}.");
+                return InflateLenient(compressedData, expectedSize);
             totalRead += bytesRead;
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Decodes the deflate data of a ZLIB stream without checking its Adler-32 trailer. Used only after
+    /// <see cref="DecompressZlib"/> could not fill its buffer with <see cref="ZLibStream"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Legacy (legacy_references/Sims4Tools/s4pi/Package/Compression.cs lines 62-75) allocates
+    /// <c>new byte[memsize]</c> and makes one <c>Read</c> of <c>memsize</c> bytes through SharpZipLib's
+    /// InflaterInputStream. That Read (s4pi/Package/Compression/Streams/InflaterInputStream.cs lines 668-693) loops
+    /// until the buffer is full or the inflater has finished. The return value is ignored, so the result is always
+    /// <c>memsize</c> long and the size check in Compression.cs lines 83-86 never fires.
+    /// </para>
+    /// <para>
+    /// The Inflater (s4pi/Package/Compression/Inflater.cs) checks the Adler-32 only after the last block: Decode
+    /// (lines 461-470) moves to DECODE_CHKSUM, Inflate (lines 755-776) gives out no more output in that mode, and
+    /// DecodeChksum (lines 420-438) throws "Adler chksum doesn't match" on a mismatch. Inflate returns as soon as the
+    /// caller's buffer is full (lines 771-773), so the trailer is read only when the output is shorter than memsize.
+    /// What legacy does, then:
+    /// </para>
+    /// <list type="bullet">
+    /// <item>Output of exactly memsize (or more), bad Adler-32: the buffer fills first, the trailer is never read,
+    /// and legacy returns the data. The fast path in <see cref="DecompressZlib"/> does the same for good streams;
+    /// .NET checks the trailer when its output ends with the buffer, so a bad one comes here.</item>
+    /// <item>Output shorter than memsize, good Adler-32: the inflater finishes, Read returns early, and legacy
+    /// returns the output followed by zeros up to memsize.</item>
+    /// <item>Output shorter than memsize, bad Adler-32: legacy throws "Adler chksum doesn't match".</item>
+    /// <item>Input ends before the last block ends: InflaterInputStream.Fill (lines 503-513) throws
+    /// "Unexpected EOF". Corrupt deflate data throws in Decode/DecodeHuffman.</item>
+    /// </list>
+    /// <para>
+    /// Deliberate difference: a stream whose deflate data decodes to its end is returned whatever its Adler-32,
+    /// also when the output is shorter than memsize (zero-padded as above). A mod CLIP had such a stream (output 39
+    /// bytes short of MemorySize, bad Adler-32), and the game was observed to play the animation from it (GitHub
+    /// issue 149): the game does not reject the checksum. Input that ends inside the deflate data and deflate data
+    /// that cannot be decoded still throw, as in legacy.
+    /// </para>
+    /// <para>
+    /// .NET's <see cref="DeflateStream"/> does not check a trailer, but it also does not report input that ends
+    /// before the last block: Read just returns 0. <see cref="EndTrackingStream"/> tells the two apart. After the
+    /// last block DeflateStream asks its source for nothing more; with input missing, it asks once more and gets 0.
+    /// </para>
+    /// </remarks>
+    private static byte[] InflateLenient(byte[] compressedData, int expectedSize)
+    {
+        // Same header checks as legacy Inflater.DecodeHeader (Inflater.cs lines 251-258, and DECODE_DICT, which
+        // InflaterInputStream.Read rejects at lines 670-673). Byte 0 is 0x78 here, so CM is 8.
+        byte flg = compressedData[1];
+        if (((compressedData[0] << 8) | flg) % 31 != 0 || (flg & 0x20) != 0)
+            throw new PackageFormatException(
+                $"Corrupt ZLIB data: invalid header 0x{compressedData[0]:X2} 0x{flg:X2}.");
+
+        var result = new byte[expectedSize];
+        int totalRead = 0;
+        var source = new EndTrackingStream(new MemoryStream(compressedData, 2, compressedData.Length - 2, writable: false));
+        using (var deflateStream = new DeflateStream(source, CompressionMode.Decompress))
+        {
+            while (totalRead < expectedSize)
+            {
+                int bytesRead;
+                try
+                {
+                    bytesRead = deflateStream.Read(result, totalRead, expectedSize - totalRead);
+                }
+                catch (InvalidDataException ex)
+                {
+                    throw new PackageFormatException(
+                        $"Corrupt ZLIB data after {totalRead} of {expectedSize} bytes: {ex.Message}", ex);
+                }
+                if (bytesRead == 0)
+                    break;
+                totalRead += bytesRead;
+            }
+        }
+
+        // A full buffer: the deflate data decoded at least expectedSize bytes, so only the trailer was wrong.
+        if (totalRead < expectedSize && source.ReachedEnd)
+            throw new PackageFormatException(
+                $"Unexpected end of compressed data. Expected {expectedSize} bytes, got {totalRead}.");
+
+        // The rest of result is still zero: legacy's zero padding.
+        return result;
+    }
+
+    /// <summary>
+    /// A read-only stream that records whether a reader asked it for bytes after its end.
+    /// </summary>
+    private sealed class EndTrackingStream(Stream inner) : Stream
+    {
+        /// <summary>True once a read of at least one byte returned 0.</summary>
+        public bool ReachedEnd { get; private set; }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer)
+        {
+            int read = inner.Read(buffer);
+            if (read == 0 && !buffer.IsEmpty)
+                ReachedEnd = true;
+            return read;
+        }
+
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+                inner.Dispose();
+            base.Dispose(disposing);
+        }
     }
 
     /// <summary>
