@@ -59,6 +59,93 @@ internal static class Decompressor
     }
 
     /// <summary>
+    /// Tries to inflate <paramref name="stored"/> as one complete ZLIB stream that holds exactly
+    /// <paramref name="expectedSize"/> bytes. Never throws for bad data.
+    /// </summary>
+    /// <param name="stored">The stored chunk bytes.</param>
+    /// <param name="expectedSize">The index MemorySize.</param>
+    /// <param name="inflated">The inflated bytes when the method returns true.</param>
+    /// <returns>
+    /// True only when all of these hold: the first two bytes are a valid ZLIB header (CM = 8, CINFO &lt;= 7,
+    /// no preset dictionary, (CMF * 256 + FLG) % 31 == 0); the stream inflates to exactly
+    /// <paramref name="expectedSize"/> bytes and then ends; and the last four stored bytes are the Adler-32 of
+    /// the output, so the stream also ends at the last stored byte.
+    /// </returns>
+    /// <remarks>
+    /// Used for index entries whose FileSize equals MemorySize but whose compression type is ZLIB (0x5A42).
+    /// Legacy treats every equal-size entry as stored (legacy_references/Sims4Tools/s4pi/Package/Package.cs
+    /// lines 659-666) and has no such check. Some mods hold zlib streams exactly as long as their data, and the
+    /// game reads them (GitHub issue 149), so the reader uses this check to tell them apart from raw data.
+    /// The ZLIB layout is RFC 1950 (2-byte header, deflate data, big-endian Adler-32 trailer).
+    /// </remarks>
+    public static bool TryInflateExact(byte[] stored, int expectedSize, [NotNullWhen(true)] out byte[]? inflated)
+    {
+        inflated = null;
+        // 2-byte header + at least 1 byte of deflate data + 4-byte Adler-32 trailer.
+        if (stored.Length < 7 || expectedSize < 0 || expectedSize > PackageLimits.MaxResourceSize)
+            return false;
+
+        byte cmf = stored[0];
+        byte flg = stored[1];
+        if ((cmf & 0x0F) != 8 || (cmf >> 4) > 7 || (flg & 0x20) != 0 || ((cmf << 8) | flg) % 31 != 0)
+            return false;
+
+        uint storedAdler = BinaryPrimitives.ReadUInt32BigEndian(stored.AsSpan(stored.Length - 4));
+        var result = new byte[expectedSize];
+        try
+        {
+            using var compressedStream = new MemoryStream(stored, writable: false);
+            using var zlibStream = new ZLibStream(compressedStream, CompressionMode.Decompress);
+            int total = 0;
+            while (total < expectedSize)
+            {
+                int read = zlibStream.Read(result, total, expectedSize - total);
+                if (read == 0) return false; // stream ended early
+                total += read;
+            }
+
+            // The stream must end here: one more read returns nothing.
+            Span<byte> probe = stackalloc byte[1];
+            if (zlibStream.Read(probe) != 0) return false;
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+
+        if (Adler32(result) != storedAdler)
+            return false;
+
+        inflated = result;
+        return true;
+    }
+
+    /// <summary>Adler-32 checksum (RFC 1950 section 9).</summary>
+    private static uint Adler32(ReadOnlySpan<byte> data)
+    {
+        const uint Mod = 65521;
+        uint a = 1, b = 0;
+        while (!data.IsEmpty)
+        {
+            // 5552 is the largest block for which b cannot overflow a uint before the modulo.
+            int n = Math.Min(data.Length, 5552);
+            foreach (byte x in data[..n])
+            {
+                a += x;
+                b += a;
+            }
+            a %= Mod;
+            b %= Mod;
+            data = data[n..];
+        }
+        return (b << 16) | a;
+    }
+
+    /// <summary>
     /// Decompresses ZLIB/DEFLATE data.
     /// </summary>
     private static byte[] DecompressZlib(byte[] compressedData, int expectedSize)

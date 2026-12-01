@@ -642,7 +642,22 @@ public sealed class DbpfPackage : IMutablePackage
         }
 
         if (!rie.IsCompressed)
+        {
+            // Deliberate difference from legacy. Legacy returns the stored bytes whenever FileSize == MemorySize
+            // (legacy_references/Sims4Tools/s4pi/Package/Package.cs lines 659-662). Some mods hold a ZLIB stream
+            // that is exactly as long as the data it holds, labelled 0x5A42; legacy then hands the raw zlib
+            // bytes to the wrapper (for example "Invalid STBL magic ... 0x0E0B9C78"). The game was observed to
+            // read these resources correctly (GitHub issue 149), so it does not decide by size alone. Here an
+            // equal-size entry labelled ZLIB is inflated when the bytes are one complete zlib stream of exactly
+            // MemorySize bytes; anything else is returned stored, as in legacy. No game entry has equal sizes and
+            // a non-zero label, so game data reads as before. MemorySize equals FileSize here, so the
+            // MaxResourceSize check above already bounds the inflated size.
+            // The label the chunk was stored with, not a label set since (SetCompression on a clean entry).
+            if (rie.StoredCompressionType == Compressor.ZlibCompressionType &&
+                Decompressor.TryInflateExact(stored, (int)rie.MemorySize, out var inflated))
+                return inflated;
             return stored;
+        }
 
         var data = Decompressor.Decompress(stored, (int)rie.MemorySize);
 

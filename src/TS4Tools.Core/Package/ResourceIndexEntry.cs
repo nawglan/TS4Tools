@@ -76,13 +76,33 @@ internal sealed class ResourceIndexEntry : IMutableResourceIndexEntry
     }
 
     /// <summary>Initialises the compression flag without marking the entry dirty (object initialisers).</summary>
-    internal ushort CompressionTypeInit { init => _compressionType = value; }
+    /// <remarks>Also records it as <see cref="StoredCompressionType"/>: this is the label read from the index.</remarks>
+    internal ushort CompressionTypeInit
+    {
+        init
+        {
+            _compressionType = value;
+            StoredCompressionType = value;
+        }
+    }
+
+    /// <summary>
+    /// The compression label the index gave the chunk at <see cref="ChunkOffset"/> when it was read. Unlike
+    /// <see cref="CompressionType"/>, a later <c>SetCompression</c> does not change it, so reading the stored chunk
+    /// (also when the writer re-reads a dirty entry) still knows how that chunk was labelled (GitHub issue 149).
+    /// </summary>
+    internal ushort StoredCompressionType { get; private init; }
 
     /// <summary>Sets the compression flag without marking the entry dirty (used by index readers/writers).</summary>
     internal void SetCompressionTypeRaw(ushort value) => _compressionType = value;
 
     public ushort Unknown2 { get; internal set; } = 1;
 
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pi/Package/Package.cs lines 659-662 (sizes decide). Kept size-based
+    /// because it needs no data read; DbpfPackage.ReadResourceDataAsync also inflates an equal-size entry labelled
+    /// ZLIB when its bytes are a complete zlib stream (GitHub issue 149).
+    /// </remarks>
     public bool IsCompressed => FileSize != MemorySize;
 
     public bool IsDeleted
@@ -129,6 +149,7 @@ internal sealed class ResourceIndexEntry : IMutableResourceIndexEntry
             FileSize = FileSize,
             MemorySize = MemorySize,
             _compressionType = _compressionType,
+            StoredCompressionType = StoredCompressionType,
             Unknown2 = Unknown2,
             _isDeleted = _isDeleted,
             ResourceData = ResourceData,
