@@ -250,21 +250,22 @@ public sealed class ObjectDefinitionResource : TypedResource
                 continue;
             }
 
+            // A property must end inside its own extent: a wrong count must not take bytes of the next property.
             int propOffset = dataOffset;
-            ParseProperty(data, id, ref propOffset, end);
+            ParseProperty(data[..end], id, ref propOffset);
         }
     }
 
-    // A string must end inside its own extent (end): a wrong count must not take bytes of the next property.
-    private void ParseProperty(ReadOnlySpan<byte> data, ObjectDefinitionPropertyId id, ref int offset, int end)
+    // data ends where the property ends; offset stays an offset into the whole resource.
+    private void ParseProperty(ReadOnlySpan<byte> data, ObjectDefinitionPropertyId id, ref int offset)
     {
         switch (id)
         {
             case ObjectDefinitionPropertyId.Name:
-                Name = ReadString(data[..end], ref offset);
+                Name = ReadString(data, ref offset, "OBJD Name string");
                 break;
             case ObjectDefinitionPropertyId.Tuning:
-                Tuning = ReadString(data[..end], ref offset);
+                Tuning = ReadString(data, ref offset, "OBJD Tuning string");
                 break;
             case ObjectDefinitionPropertyId.TuningId:
                 TuningId = BinaryPrimitives.ReadUInt64LittleEndian(data[offset..]);
@@ -297,7 +298,7 @@ public sealed class ObjectDefinitionResource : TypedResource
                 }
                 break;
             case ObjectDefinitionPropertyId.MaterialVariant:
-                MaterialVariant = ReadString(data[..end], ref offset);
+                MaterialVariant = ReadString(data, ref offset, "OBJD MaterialVariant string");
                 break;
             case ObjectDefinitionPropertyId.Unknown1:
                 Unknown1 = data[offset++];
@@ -371,18 +372,19 @@ public sealed class ObjectDefinitionResource : TypedResource
     /// so the count is in UTF-16 chars. A byte inside the string that is not valid UTF-8 is read as U+FFFD.
     /// An incomplete UTF-8 sequence at the end of the string is an error.
     /// <paramref name="data"/> must end where the string's property ends.
+    /// <paramref name="what"/> names the string in error messages.
     /// </remarks>
-    private static string ReadString(ReadOnlySpan<byte> data, ref int offset)
+    private static string ReadString(ReadOnlySpan<byte> data, ref int offset, string what)
     {
         if (data.Length - offset < 4)
-            throw new ResourceFormatException("Unexpected end of data in OBJD string length");
+            throw new ResourceFormatException($"Unexpected end of data in {what} length");
 
         int length = BinaryPrimitives.ReadInt32LittleEndian(data[offset..]);
         offset += 4;
         if (length < 0 || length > MaxStringLength)
             throw new InvalidDataException($"Invalid string length: {length}");
 
-        return LegacyChars.ReadUtf8Chars(data, ref offset, length, "OBJD string");
+        return LegacyChars.ReadUtf8Chars(data, ref offset, length, what);
     }
 
     /// <summary>

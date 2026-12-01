@@ -392,7 +392,7 @@ public class ObjectDefinitionResourceTests
 
         var act = () => new ObjectDefinitionResource(TestKey, data);
 
-        act.Should().Throw<ResourceFormatException>().WithMessage("*OBJD string*");
+        act.Should().Throw<ResourceFormatException>().WithMessage("*OBJD Name string*");
     }
 
     /// <summary>
@@ -414,21 +414,25 @@ public class ObjectDefinitionResourceTests
     }
 
     /// <summary>
-    /// An incomplete UTF-8 sequence in the last position of the string is an error (LegacyChars does not
-    /// take the missing bytes from the next property).
+    /// An incomplete UTF-8 sequence in the last position of the string is an error: the reader does not take
+    /// the missing byte from the next property. Here C3 ends the name and Unknown1 is A9. Together they are
+    /// a valid "\u00E9", so a reader without the property bound gives "ab\u00E9" and no error.
     /// </summary>
     [Fact]
     public void Parse_NameEndsWithIncompleteUtf8Sequence_Throws()
     {
         var resource = new ObjectDefinitionResource(TestKey, ReadOnlyMemory<byte>.Empty);
         resource.AddProperty(ObjectDefinitionPropertyId.Name);
+        resource.AddProperty(ObjectDefinitionPropertyId.Unknown1);
         resource.Name = "abc";
+        resource.Unknown1 = 0xA9;
         byte[] data = resource.Data.ToArray();
-        data[12] = 0xE9;
+        data[13].Should().Be(0xA9);
+        data[12] = 0xC3;
 
         var act = () => new ObjectDefinitionResource(TestKey, data);
 
-        act.Should().Throw<ResourceFormatException>().WithMessage("*OBJD string*");
+        act.Should().Throw<ResourceFormatException>().WithMessage("*OBJD Name string*");
     }
 
     /// <summary>
@@ -448,7 +452,29 @@ public class ObjectDefinitionResourceTests
 
         var act = () => new ObjectDefinitionResource(TestKey, data);
 
-        act.Should().Throw<ResourceFormatException>().WithMessage("*OBJD string*");
+        act.Should().Throw<ResourceFormatException>().WithMessage("*OBJD Name string*");
+    }
+
+    /// <summary>
+    /// Every property must end inside its own extent, not only the strings. Here the count of Components is
+    /// 1 too high, so the read would take the bytes of TuningId as a second component. The legacy reader
+    /// (lines 86-184) has no such check.
+    /// </summary>
+    [Fact]
+    public void Parse_ComponentCountRunsIntoNextProperty_Throws()
+    {
+        var resource = new ObjectDefinitionResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        resource.AddProperty(ObjectDefinitionPropertyId.Components);
+        resource.AddProperty(ObjectDefinitionPropertyId.TuningId);
+        resource.Components = [0x11111111];
+        resource.TuningId = 0x2222222222222222;
+        byte[] data = resource.Data.ToArray();
+        BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(6)).Should().Be(1);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(6), 2);
+
+        var act = () => new ObjectDefinitionResource(TestKey, data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*OBJD component*");
     }
 
     /// <summary>
@@ -484,7 +510,8 @@ public class ObjectDefinitionResourceTests
         {
             case ObjectDefinitionPropertyId.Name: resource.Name = value; break;
             case ObjectDefinitionPropertyId.Tuning: resource.Tuning = value; break;
-            default: resource.MaterialVariant = value; break;
+            case ObjectDefinitionPropertyId.MaterialVariant: resource.MaterialVariant = value; break;
+            default: throw new ArgumentOutOfRangeException(nameof(id), id, "Not a string property");
         }
     }
 
@@ -492,6 +519,7 @@ public class ObjectDefinitionResourceTests
     {
         ObjectDefinitionPropertyId.Name => resource.Name,
         ObjectDefinitionPropertyId.Tuning => resource.Tuning,
-        _ => resource.MaterialVariant,
+        ObjectDefinitionPropertyId.MaterialVariant => resource.MaterialVariant,
+        _ => throw new ArgumentOutOfRangeException(nameof(id), id, "Not a string property"),
     };
 }
