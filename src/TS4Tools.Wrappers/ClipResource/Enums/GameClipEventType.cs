@@ -19,7 +19,8 @@ namespace TS4Tools.Wrappers;
 /// </para>
 /// <para>
 /// Evidence (issue #147): a survey of the 0x6B20C4F3 CLIP resources in all 253 Client packages of the game install
-/// (347,570 events in 85,245 clips; 1,873 clips that the wrapper does not parse are not counted). Each payload fits the game's name for its value and not the legacy name.
+/// (347,570 events in all 85,245 clips that have data; the other 1,873 entries are zero-length deletion records).
+/// Each payload fits the game's name for its value and not the legacy name.
 /// </para>
 /// <list type="bullet">
 /// <item>17 (1,725 events): a name hash and a state name such as "FoodFlat", "blobShape_1" or "babyOn" (geometry
