@@ -17,16 +17,18 @@ namespace TS4Tools.Wrappers;
 /// </summary>
 /// <param name="AgeGenderFlags">
 /// The ages and genders of the set (Sims4Studio <c>AgeGenderFlags</c>). 0x80 is infant
-/// (<see cref="AgeGenderFlags.Infant"/>, which the legacy enum predates). 0 together with species 0 and occult flags 0 is a set that Sims4Studio shows as age/gender 0, species None.
+/// (<see cref="AgeGenderFlags.Infant"/>, which the legacy enum predates). 0 together with species 0 and occult flags 0
+/// is a set that Sims4Studio shows as age/gender 0, species None.
 /// </param>
 /// <param name="Species">
 /// The species number of the set (Sims4Studio <c>Species</c>, shown as text: 0 is "None", 1 "Human", 2 "LargeDog",
-/// 3 "Cat", 4 "SmallDog", 5 "Fox" and 6 "Horse"). Null when the version does not store it (version 1); Sims4Studio
+/// 3 "Cat", 4 "SmallDog", 5 "Fox" and 6 "Horse"; the game's <c>SpeciesExtended</c>). Null when the version does not store it (version 1); Sims4Studio
 /// then shows "Human".
 /// </param>
 /// <param name="OccultFlags">
-/// The occult flags of the set (Sims4Studio <c>OccultFlags</c>; 0x1 is Human and 0x20 Werewolf). Null when the version
-/// does not store it (versions 1 and 2); Sims4Studio then shows 0.
+/// The occult flags of the set (Sims4Studio <c>OccultFlags</c>, the bits of the game's <c>OccultType</c>: 0x1 Human,
+/// 0x2 Alien, 0x4 Vampire, 0x8 Mermaid, 0x10 Witch (Sims4Studio "Spellcaster"), 0x20 Werewolf and 0x40 Fairy). Null
+/// when the version does not store it (versions 1 and 2); Sims4Studio then shows 0.
 /// </param>
 /// <param name="Instances">
 /// One instance id per row (Sims4Studio <c>Instances</c>). It is the instance of a sculpt (0x9D1AB874) or sim modifier
@@ -78,10 +80,12 @@ public sealed record AgeGenderMapSet(
 /// 6 "Horse"</description></item>
 /// <item><term>OccultFlags</term><description>0x1 Human, 0x20 Werewolf</description></item>
 /// </list>
-/// <para>Sims4Studio lists the occult flags in the order Human, Alien, Vampire, Mermaid, Spellcaster, Werewolf, Fairy.
-/// If they were consecutive bits from 0x1, that order would give Werewolf 0x20, which matches; it would also give Alien
-/// 0x2, Vampire 0x4, Mermaid 0x8, Spellcaster 0x10 and Fairy 0x40, but that is the order only: no export shows one of
-/// these flags set, and no table in the game install holds those bits.</para>
+/// <para>The game's own Python enums give every value, also those that no table holds. They are in
+/// Data/Simulation/Gameplay/simulation.zip of the game install: <c>OccultType</c> in sims/occult/occult_enums.pyc
+/// (an IntFlags: HUMAN 1, ALIEN 2, VAMPIRE 4, MERMAID 8, WITCH 16, WEREWOLF 32, FAIRY 64), and <c>Age</c>,
+/// <c>Gender</c> and <c>SpeciesExtended</c> in sims/sim_info_types.pyc (INFANT 128, MALE 4096, FEMALE 8192; INVALID 0,
+/// HUMAN 1, DOG 2, CAT 3, SMALLDOG 4, FOX 5, HORSE 6). These agree with every value of the exports. Sims4Studio lists
+/// the occult flags in the same order, with Spellcaster for WITCH.</para>
 /// <para>Sims4Studio fills a default for a word that the version does not store (it shows "Human" and occult flags 0
 /// for every set of the version 1 export). The wrapper does not: <see cref="AgeGenderMapSet.Species"/> is null before
 /// version 2 and <see cref="AgeGenderMapSet.OccultFlags"/> is null before version 3.</para>
@@ -92,13 +96,13 @@ public sealed record AgeGenderMapSet(
 /// <para>Proven: the cells are resource instance ids. Most cells are instances of sculpt (0x9D1AB874) or sim
 /// modifier (0xC5F6763E) resources in the same packs; 0xFFFFFFFFFFFFFFFF marks a row with no entry for the set.</para>
 /// <para>Proven: the first word is an age and gender flag set (<see cref="AgeGenderFlags"/>, with 0x80
-/// <see cref="AgeGenderFlags.Infant"/>, which the legacy enum predates). Every referenced sim modifier carries its own age and gender value (its
-/// <c>Gender</c> field), and it always shares bits with the set value; for the 0x3002, 0x3080, 0x3004, 0x3078 and
+/// <see cref="AgeGenderFlags.Infant"/>, which the legacy enum predates). Every referenced sim modifier carries its own
+/// age and gender value (its <c>Gender</c> field), and it always shares bits with the set value; for the 0x3002, 0x3080, 0x3004, 0x3078 and
 /// 0x307C sets it is equal in every case.</para>
 /// <para>The species words in the game install are 0 to 6 and the occult words are 0, 0x1 and 0x20 (0x20 only in GP12
 /// Werewolves; 0x1 for humans and horses, 0 for species 2 to 5 and the all-zero set), so every value in game data is
-/// confirmed by an export. The species numbering is the one that SimPresetResource documents. The wrapper keeps both
-/// words as raw numbers.</para>
+/// confirmed by an export and by the game's enums. The species numbering is also the one that SimPresetResource
+/// documents. The wrapper keeps both words as raw numbers.</para>
 /// <para>A version 3 table has a set whose three words are all 0: age/gender 0, species None, occult flags 0.
 /// Sims4Studio shows it as such, and the wrapper keeps it as a normal set. Its cells are not instances of resources in
 /// the game packages; in one table they are 0xFFFFFFFFFFFFFFFF in the same rows as another set.</para>

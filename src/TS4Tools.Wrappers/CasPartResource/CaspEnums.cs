@@ -65,8 +65,9 @@ public enum AgeGenderFlags : uint
     Adult = 0x00000020,
     /// <summary>Elder age.</summary>
     Elder = 0x00000040,
-    /// <summary>Infant age. Not in legacy CASPFlags.cs, which predates infants: the name and bit are the
-    /// Sims4Studio ones, confirmed by its exports of AgeGenderMapResource sets with the value 0x3080.</summary>
+    /// <summary>Infant age. Not in legacy CASPFlags.cs, which predates infants. The bit is the game's own
+    /// (<c>Age.INFANT = 128</c> in sims/sim_info_types.pyc of Data/Simulation/Gameplay/simulation.zip), and
+    /// Sims4Studio names it Infant in its exports of AgeGenderMapResource sets with the value 0x3080.</summary>
     Infant = 0x00000080,
     /// <summary>Male gender.</summary>
     Male = 0x00001000,
