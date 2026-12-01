@@ -128,9 +128,18 @@ public sealed class SimOutfitResource : TypedResource
     public Species Species { get; set; }
 
     /// <summary>
-    /// Unknown uint32 (S4S "U2"; game data holds single bits 1-64). Serialized from version 0x16.
+    /// The occult type of the outfit's sim (S4S "U2"; game <c>OccultType</c> flags). Serialized from version 0x16.
     /// </summary>
-    public uint U2 { get; set; }
+    /// <remarks>
+    /// The type follows <c>OccultType</c> in <c>sims/occult/occult_enums.pyc</c> (<c>Data/Simulation/Gameplay/simulation.zip</c>).
+    /// A survey of the game install (17,916 outfits of version 0x16 or later, 3,171 packages) found only single bits:
+    /// 1 (Human) in 17,566, 2 (Alien) in 72, 4 (Vampire) in 100, 8 (Mermaid) in 16, 16 (Witch) in 26,
+    /// 32 (Werewolf) in 76 and 64 (Fairy) in 60. Every pet outfit holds 1. Each occult bit appears only in the pack
+    /// that adds that occult: Alien in EP01, Vampire in GP04, Mermaid in EP07, Witch in GP08 and EP17, Werewolf in GP12
+    /// and Fairy in EP19. All 72 Alien outfits use the alien skin tone, and 80 of the 100 Vampire outfits use the
+    /// vampire skin tone. Resources older than 0x16 have no such field and read as <see cref="OccultType.None"/>.
+    /// </remarks>
+    public OccultType U2 { get; set; }
 
     /// <summary>
     /// Pronoun strings (S4S "Pronouns"; uint32 count, then per entry a uint32 byte length and the bytes, ASCII in
@@ -331,7 +340,7 @@ public sealed class SimOutfitResource : TypedResource
         }
         if (version >= VersionU2)
         {
-            U2 = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]); offset += 4;
+            U2 = (OccultType)BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]); offset += 4;
         }
         if (version >= VersionPronouns)
             Pronouns = ParsePronouns(data, ref offset);
@@ -574,7 +583,7 @@ public sealed class SimOutfitResource : TypedResource
         }
         if (version >= VersionU2)
         {
-            BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), U2); offset += 4;
+            BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), (uint)U2); offset += 4;
         }
         if (version >= VersionPronouns)
         {

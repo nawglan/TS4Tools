@@ -67,11 +67,19 @@ public sealed class SkinToneResource : TypedResource
     public ulong OccultSkintoneTuningInstance { get; set; }
 
     /// <summary>
-    /// UI group (version 0x0C+, S4S "UIGroup"; values 1-4 in the game). Stored as uint16; the high byte is 0
-    /// in every game resource. S4S also reports a "HasColor" value whose position could not be
+    /// UI group (version 0x0C+, S4S "UIGroup"): the skin tone filter of the CAS skin tone panel. Stored as uint16;
+    /// the high byte is 0 in every game resource. S4S also reports a "HasColor" value whose position could not be
     /// identified, so whether this is one uint16 or two bytes is unverified (round-trip is exact either way).
     /// </summary>
-    public ushort UIGroup { get; set; }
+    /// <remarks>
+    /// The values are those of <c>CASSkinToneType</c> in <c>cas/cas_enums.pyc</c> (<c>Data/Simulation/Gameplay/simulation.zip</c>),
+    /// which <c>CASTuning.CAS_SKINTONE_TYPE_FILTERS</c> uses for the filter buttons. In the 181 version 0x0C+ skin
+    /// tones of the game install the values are 1 (Warm) in 45, 2 (Neutral) in 45, 3 (Cool) in 45 and 4 (Misc) in 46;
+    /// 0 (All) does not occur because it is the filter that shows everything. All 135 ordinary human tones fill
+    /// Warm, Neutral and Cool in equal numbers. Every alien, vampire, mermaid and fairy tone is Misc, as are
+    /// the human tones with the special occult tuning.
+    /// </remarks>
+    public SkinToneType UIGroup { get; set; }
 
     /// <summary>Slider colour minimum (version 0x0C+, S4S "SliderColorMinimumValue").</summary>
     public float SliderColorMinimumValue { get; set; }
@@ -224,7 +232,7 @@ public sealed class SkinToneResource : TypedResource
                 if (offset + 26 > data.Length)
                     throw new InvalidDataException("Unexpected end of data while parsing slider values");
 
-                UIGroup = BinaryPrimitives.ReadUInt16LittleEndian(data[offset..]);
+                UIGroup = (SkinToneType)BinaryPrimitives.ReadUInt16LittleEndian(data[offset..]);
                 offset += 2;
                 SliderColorMinimumValue = BinaryPrimitives.ReadSingleLittleEndian(data[offset..]);
                 offset += 4;
@@ -356,7 +364,7 @@ public sealed class SkinToneResource : TypedResource
 
             if (Version >= Version0C)
             {
-                BinaryPrimitives.WriteUInt16LittleEndian(span[offset..], UIGroup);
+                BinaryPrimitives.WriteUInt16LittleEndian(span[offset..], (ushort)UIGroup);
                 offset += 2;
                 BinaryPrimitives.WriteSingleLittleEndian(span[offset..], SliderColorMinimumValue);
                 offset += 4;
