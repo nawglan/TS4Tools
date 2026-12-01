@@ -47,7 +47,7 @@ public class SimPresetResourceTests
         preset.IsEmpty.Should().BeFalse();
         preset.Version.Should().Be(1u);
         preset.AgeGenderFlags.Should().Be(AgeGenderFlags.Male | AgeGenderFlags.YoungAdult);
-        preset.Species.Should().Be(1u);
+        preset.Species.Should().Be(Species.Human);
         preset.SortOrder.Should().Be(2f);
         preset.Unknown1.Should().BeNull();
         preset.Unknown2.Should().BeNull();
@@ -80,7 +80,7 @@ public class SimPresetResourceTests
 
         preset.Version.Should().Be(5u);
         preset.AgeGenderFlags.Should().Be((AgeGenderFlags)0x3078);
-        preset.Species.Should().Be(4u);
+        preset.Species.Should().Be(Species.SmallDog);
         preset.Unknown1.Should().Be(0u);
         preset.SortOrder.Should().Be(50f);
         preset.Unknown2.Should().Be((ushort)0);
@@ -112,7 +112,7 @@ public class SimPresetResourceTests
 
         preset.Version.Should().Be(5u);
         preset.AgeGenderFlags.Should().Be((AgeGenderFlags)0x1010);
-        preset.Species.Should().Be(1u);
+        preset.Species.Should().Be(Species.Human);
         preset.Unknown1.Should().Be(1u);
         preset.SortOrder.Should().Be(2f);
         preset.Unknown2.Should().Be((ushort)0);
@@ -145,7 +145,7 @@ public class SimPresetResourceTests
         var preset = new SimPresetResource(Key, Export2525F());
 
         preset.AgeGenderFlags.Should().Be((AgeGenderFlags)0x3078);
-        preset.Species.Should().Be(4u);
+        preset.Species.Should().Be(Species.SmallDog);
         preset.Unknown1.Should().Be(0u);
         preset.SortOrder.Should().Be(50f);
         preset.Unknown2.Should().Be((ushort)0);

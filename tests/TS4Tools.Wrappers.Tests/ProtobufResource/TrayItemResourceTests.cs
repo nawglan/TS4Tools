@@ -44,7 +44,130 @@ public class TrayItemResourceTests
         tray.Fields.Select(f => f.Number).Should().Equal(1, 2, 4);
         tray.Id.Should().Be(0x0275FA44B0F3D320);
         tray.Name.Should().Be("L'Amour");
+        tray.Type.Should().Be(ExchangeItemType.Household);
         tray.Length.Should().Be(29);
+    }
+
+    private static byte[] Wrap(params byte[][] fields)
+    {
+        byte[] message = [.. fields.SelectMany(f => f)];
+        return [0, 0, 0, 0, (byte)message.Length, 0, 0, 0, .. message];
+    }
+
+    private static byte[] Varint(ulong value)
+    {
+        var bytes = new List<byte>();
+        while (value >= 0x80)
+        {
+            bytes.Add((byte)(value | 0x80));
+            value >>= 7;
+        }
+
+        bytes.Add((byte)value);
+        return [.. bytes];
+    }
+
+    private static byte[] VarintField(int number, ulong value) => [.. Varint((ulong)number << 3), .. Varint(value)];
+
+    private static byte[] TextField(int number, string text)
+    {
+        var bytes = Encoding.UTF8.GetBytes(text);
+        return [.. Varint(((ulong)number << 3) | 2), .. Varint((ulong)bytes.Length), .. bytes];
+    }
+
+    [Fact]
+    public void Parse_ScalarFieldsOfTheSchema_AreRead()
+    {
+        var data = Wrap(
+            VarintField(2, 2), TextField(5, "A lot"), VarintField(6, 0x1122334455), TextField(7, "creator"),
+            VarintField(8, 3), VarintField(9, 400), VarintField(11, 1700000000), VarintField(14, 77),
+            TextField(15, "modifier"), VarintField(17, 12345), VarintField(20, 2), VarintField(21, 4));
+
+        var tray = new TrayItemResource(Key, data);
+
+        tray.Type.Should().Be(ExchangeItemType.Blueprint);
+        tray.Description.Should().Be("A lot");
+        tray.CreatorId.Should().Be(0x1122334455ul);
+        tray.CreatorName.Should().Be("creator");
+        tray.Favorites.Should().Be(3ul);
+        tray.Downloads.Should().Be(400ul);
+        tray.ItemTimestamp.Should().Be(1700000000ul);
+        tray.ModifierId.Should().Be(77ul);
+        tray.ModifierName.Should().Be("modifier");
+        tray.VerifyCode.Should().Be(12345);
+        tray.CustomImageCount.Should().Be(2u);
+        tray.MannequinCount.Should().Be(4u);
+        tray.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Parse_ScalarFieldsOfTheSchema_AreNullWhenAbsent()
+    {
+        var tray = new TrayItemResource(Key, Wrap());
+
+        tray.Type.Should().BeNull();
+        tray.Description.Should().BeNull();
+        tray.CreatorId.Should().BeNull();
+        tray.CreatorName.Should().BeNull();
+        tray.Favorites.Should().BeNull();
+        tray.Downloads.Should().BeNull();
+        tray.ItemTimestamp.Should().BeNull();
+        tray.ModifierId.Should().BeNull();
+        tray.ModifierName.Should().BeNull();
+        tray.VerifyCode.Should().BeNull();
+        tray.CustomImageCount.Should().BeNull();
+        tray.MannequinCount.Should().BeNull();
+    }
+
+    [Fact]
+    public void Parse_NegativeVerifyCodeAndUnnamedType_AreRead()
+    {
+        // verify_code is an int32 (a sign-extended 10-byte varint when negative); a type the enum does not name is kept.
+        var tray = new TrayItemResource(Key, Wrap(VarintField(17, ulong.MaxValue), VarintField(2, 99)));
+
+        tray.VerifyCode.Should().Be(-1);
+        tray.Type.Should().Be((ExchangeItemType)99);
+    }
+
+    [Theory]
+    [InlineData(20)]
+    [InlineData(21)]
+    public void Parse_CountAbove32Bits_KeepsTheLow32Bits(int number)
+    {
+        // The protobuf specification reads a uint32 field from a wider varint by keeping its low 32 bits.
+        var tray = new TrayItemResource(Key, Wrap(VarintField(number, 0x1_0000_0005)));
+
+        (number == 20 ? tray.CustomImageCount : tray.MannequinCount).Should().Be(5u);
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(6)]
+    [InlineData(8)]
+    [InlineData(9)]
+    [InlineData(11)]
+    [InlineData(14)]
+    [InlineData(17)]
+    [InlineData(20)]
+    [InlineData(21)]
+    public void Parse_VarintFieldWithWrongWireType_IsRefused(int number)
+    {
+        byte[] field = [.. Varint(((ulong)number << 3) | 2), 0];
+
+        var act = () => new TrayItemResource(Key, Wrap(field));
+
+        act.Should().Throw<ResourceFormatException>().WithMessage($"*(field {number})*expected Varint*");
+    }
+
+    [Theory]
+    [InlineData(5)]
+    [InlineData(7)]
+    [InlineData(15)]
+    public void Parse_TextFieldWithWrongWireType_IsRefused(int number)
+    {
+        var act = () => new TrayItemResource(Key, Wrap(VarintField(number, 1)));
+
+        act.Should().Throw<ResourceFormatException>().WithMessage($"*(field {number})*expected LengthDelimited*");
     }
 
     [Fact]

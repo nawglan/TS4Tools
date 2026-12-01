@@ -112,12 +112,12 @@ public class AgeGenderMapResourceTests
         r.SetLength.Should().Be(4u);
         r.Sets.Should().HaveCount(2);
         r.Sets[0].AgeGenderFlags.Should().Be(AgeGenderFlags.Male | AgeGenderFlags.Female | AgeGenderFlags.Adult);
-        r.Sets[0].Species.Should().Be(3u);
+        r.Sets[0].Species.Should().Be(Species.Cat);
         r.Sets[0].OccultFlags.Should().BeNull();
         r.Sets[0].Instances.Should().Equal(
             0xF150CD43400FDDCBul, 0xA6651FA652AC3B30ul, 0xE10EB7F3DFE57AA9ul, 0x2164D06901046D4Eul);
         r.Sets[1].AgeGenderFlags.Should().Be(AgeGenderFlags.Male | AgeGenderFlags.Female | AgeGenderFlags.Child);
-        r.Sets[1].Species.Should().Be(3u);
+        r.Sets[1].Species.Should().Be(Species.Cat);
         r.Sets[1].Instances.Should().Equal(
             0x2177035C21D71DCEul, 0x2177035C21D71DCEul, 0x2177035C21D71DCEul, 0x9447B4061D4FD1D3ul);
         r.Data.ToArray().Should().Equal(data);
@@ -160,7 +160,7 @@ public class AgeGenderMapResourceTests
         r.SetLength.Should().Be(16u);
         r.Sets.Should().ContainSingle();
         r.Sets[0].AgeGenderFlags.Should().Be((AgeGenderFlags)0x3020);
-        r.Sets[0].Species.Should().Be(5u);
+        r.Sets[0].Species.Should().Be(Species.Fox);
         r.Sets[0].Instances.Should().HaveCount(16);
         r.Sets[0].Instances[0].Should().Be(0x81833263C3981CF8ul);
         r.Sets[0].Instances[^1].Should().Be(0x972420C4271B718Bul);
@@ -212,16 +212,16 @@ public class AgeGenderMapResourceTests
         r.SetLength.Should().Be(2u);
         r.Sets.Should().HaveCount(3);
         r.Sets[0].AgeGenderFlags.Should().Be((AgeGenderFlags)0x2078);
-        r.Sets[0].Species.Should().Be(1u);
-        r.Sets[0].OccultFlags.Should().Be(0x20u);
+        r.Sets[0].Species.Should().Be(Species.Human);
+        r.Sets[0].OccultFlags.Should().Be(OccultType.Werewolf);
         r.Sets[0].Instances.Should().Equal(0xA37A3FF879914023ul, 0xA37A3FF879914020ul);
         r.Sets[1].AgeGenderFlags.Should().Be(AgeGenderFlags.None);
         r.Sets[1].Species.Should().Be(0u);
         r.Sets[1].OccultFlags.Should().Be(0u);
         r.Sets[1].Instances.Should().Equal(0xC79E292FD26C6F4Aul, 0xC79E292FD26C6F49ul);
         r.Sets[2].AgeGenderFlags.Should().Be((AgeGenderFlags)0x1078);
-        r.Sets[2].Species.Should().Be(1u);
-        r.Sets[2].OccultFlags.Should().Be(0x20u);
+        r.Sets[2].Species.Should().Be(Species.Human);
+        r.Sets[2].OccultFlags.Should().Be(OccultType.Werewolf);
         r.Sets[2].Instances.Should().Equal(0x4C84E056F6BAA7A8ul, 0x4C84E056F6BAA7ABul);
         r.Data.ToArray().Should().Equal(data);
     }
@@ -236,7 +236,7 @@ public class AgeGenderMapResourceTests
 
         r.Version.Should().Be(3u);
         r.SetLength.Should().Be(2u);
-        r.Sets.Select(s => s.Species).Should().Equal(2u, 0u, 4u, 2u);
+        r.Sets.Select(s => s.Species).Should().Equal(Species.Dog, Species.Invalid, Species.SmallDog, Species.Dog);
         r.Sets.Select(s => (uint)s.AgeGenderFlags).Should().Equal(0x3020u, 0u, 0x3020u, 0x3004u);
         r.Sets.Should().OnlyContain(s => s.OccultFlags == 0u);
         r.Sets[0].Instances.Should().Equal(0xEF6B1803DECBAE54ul, 0x00DCDE2F80957140ul);
@@ -257,7 +257,7 @@ public class AgeGenderMapResourceTests
         r.Version.Should().Be(3u);
         r.SetLength.Should().Be(2u);
         r.Sets.Select(s => (uint)s.AgeGenderFlags).Should().Equal(0x3004u, 0x3078u);
-        r.Sets.Should().OnlyContain(s => s.Species == 6u && s.OccultFlags == 1u);
+        r.Sets.Should().OnlyContain(s => s.Species == Species.Horse && s.OccultFlags == OccultType.Human);
         r.Sets[0].Instances.Should().Equal(0x637D23FB7589DEFFul, 0x23B3DE4B50040434ul);
         r.Sets[1].Instances.Should().Equal(0x75C2256A473808EDul, 0x52B9E9F21D571DC6ul);
         r.Data.ToArray().Should().Equal(data);
@@ -282,8 +282,8 @@ public class AgeGenderMapResourceTests
         r.Version.Should().Be(version);
         r.Sets.Should().HaveCount(2);
         r.Sets[0].AgeGenderFlags.Should().Be((AgeGenderFlags)0x3080);
-        r.Sets[0].Species.Should().Be(version >= 2 ? 1u : null);
-        r.Sets[0].OccultFlags.Should().Be(version >= 3 ? 32u : null);
+        r.Sets[0].Species.Should().Be(version >= 2 ? Species.Human : null);
+        r.Sets[0].OccultFlags.Should().Be(version >= 3 ? OccultType.Werewolf : null);
         r.Sets[0].Instances.Should().Equal(0x11ul, ulong.MaxValue);
         r.Sets[1].Instances.Should().Equal(0x22ul, 0x33ul);
         r.Data.ToArray().Should().Equal(data);
@@ -324,7 +324,7 @@ public class AgeGenderMapResourceTests
 
         var r = Parse(data);
 
-        r.Sets[0].Species.Should().Be(1u);
+        r.Sets[0].Species.Should().Be(Species.Human);
         r.Sets[0].OccultFlags.Should().BeNull();
         r.Data.ToArray().Should().Equal(data);
     }

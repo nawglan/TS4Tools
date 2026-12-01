@@ -5,6 +5,7 @@ namespace TS4Tools.Wrappers.CatalogResource;
 /// <summary>
 /// Ladder catalog resource.
 /// Resource Type: 0xCC09004D
+/// The game calls this type BUILD_LADDER (<c>sims4/resources.pyc</c> <c>Types</c> in <c>Data/Simulation/Gameplay/core.zip</c>).
 ///
 /// Source: legacy s4pi has no wrapper (and no Extensions.txt tag) for this type. The class is modelled on the
 /// legacy simple catalog pattern (version + CatalogCommon + fields),

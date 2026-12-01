@@ -9,7 +9,7 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// preset's region in nearly all game data. Sims4Studio shows a <c>Region</c> for each sculpt of a version 12 preset
 /// too, where the data has none.
 /// </param>
-public readonly record struct CasPresetSculpt(ulong Instance, uint? Region);
+public readonly record struct CasPresetSculpt(ulong Instance, SimRegion? Region);
 
 /// <summary>One entry of <see cref="CasPresetResource.Modifiers"/> (Sims4Studio <c>Modifiers</c>).</summary>
 /// <param name="Instance">Sims4Studio <c>Instance</c>: instance id of a sim modifier (0xC5F6763E) resource.</param>
@@ -19,7 +19,7 @@ public readonly record struct CasPresetSculpt(ulong Instance, uint? Region);
 /// lists modifiers of regions 0 to 10, a body preset modifiers of regions 14 to 27). Sims4Studio shows a <c>Region</c>
 /// for each modifier of a version 12 preset too, where the data has none.
 /// </param>
-public readonly record struct CasPresetModifier(ulong Instance, float Weight, uint? Region);
+public readonly record struct CasPresetModifier(ulong Instance, float Weight, SimRegion? Region);
 
 /// <summary>
 /// CAS preset (Sims4Studio <c>CASPreset</c>): a face or body preset of Create a Sim, made of sculpts and weighted sim
@@ -49,7 +49,7 @@ public readonly record struct CasPresetModifier(ulong Instance, float Weight, ui
 /// <para>The names come from the Sims4Studio exports of 4 version 12 resources (<c>EAA32ADD:00000000:</c>
 /// <c>0000000000001FFC</c>, <c>0000000000001FFD</c>, <c>00000000000063B4</c> and <c>0000000000027B28</c>), whose values
 /// match the data: <c>AgeGenderFlags</c>, <c>BodyFrameGender</c> (0x2000, 0x3000), <c>Species</c> ("Human" 1,
-/// "LargeDog" 2), <c>Region</c> ("EYES" 0, "BODY" 28, "FUR" 32), <c>BodySubType</c> 0, <c>Archetype</c> ("NONE" 0,
+/// "LargeDog" 2, the game's <c>DOG</c>), <c>Region</c> ("EYES" 0, "BODY" 28, "FUR" 32), <c>BodySubType</c> 0, <c>Archetype</c> ("NONE" 0,
 /// "CAUCASIAN" 1, "ASIAN" 4), <c>DisplayIndex</c> (0, 10, 30), <c>PresetNameKey</c> and <c>PresetDescKey</c>
 /// 0x811C9DC5 (the FNV-32 hash of an empty string, in all game data), the sculpts, the modifiers with their weights,
 /// <c>IsPhisyiqueSet</c> (Sims4Studio's spelling; the property is <see cref="IsPhysiqueSet"/>), <c>IsPartSet</c>,
@@ -101,22 +101,24 @@ public sealed class CasPresetResource : TypedResource
     public AgeGenderFlags AgeGenderFlags { get; private set; }
 
     /// <summary>
-    /// Sims4Studio <c>BodyFrameGender</c>, version 12 only: gender bits 0x1000, 0x2000 or 0x3000 in game data; null in
-    /// version 7.
+    /// Sims4Studio <c>BodyFrameGender</c>, version 12 only: the gender bits of <see cref="AgeGenderFlags"/>
+    /// (<see cref="AgeGenderFlags.Male"/> 0x1000, <see cref="AgeGenderFlags.Female"/> 0x2000, both 0x3000, or 0 in
+    /// three game resources); null in version 7.
     /// </summary>
-    public uint? BodyFrameGender { get; private set; }
+    public AgeGenderFlags? BodyFrameGender { get; private set; }
 
     /// <summary>
-    /// Sims4Studio <c>Species</c>, version 12 only, which Sims4Studio shows as text: 1 is "Human" and 2 "LargeDog" (1 to
-    /// 6 in game data); null in version 7.
+    /// Sims4Studio <c>Species</c>, version 12 only: 1 is <see cref="Species.Human"/> and 2 <see cref="Species.Dog"/>
+    /// (Sims4Studio shows "LargeDog"; 1 to 6 in game data); null in version 7.
     /// </summary>
-    public uint? Species { get; private set; }
+    public Species? Species { get; private set; }
 
     /// <summary>
-    /// Sims4Studio <c>Region</c>, the face or body region, which Sims4Studio shows as text: 0 is "EYES", 28 "BODY" and 32
-    /// "FUR" (0 to 12, 28 and 32 in game data; for example 12 for a full-face preset).
+    /// Sims4Studio <c>Region</c>, the face or body region (game <c>SimRegion</c>): 0 is <see cref="SimRegion.Eyes"/>, 28
+    /// <see cref="SimRegion.Body"/> and 32 <see cref="SimRegion.Fur"/> (0 to 12, 28 and 32 in game data; for example 12
+    /// for a full-face preset).
     /// </summary>
-    public uint Region { get; private set; }
+    public SimRegion Region { get; private set; }
 
     /// <summary>Sims4Studio <c>BodySubType</c>, version 12 only: 0, 1 or 2 in game data; null in version 7.</summary>
     public uint? BodySubType { get; private set; }
@@ -174,10 +176,10 @@ public sealed class CasPresetResource : TypedResource
 
     /// <summary>
     /// Sims4Studio <c>PartBodyType</c>: the uint32 after <see cref="CasPartInstance"/>, a body type that Sims4Studio
-    /// shows as text: 59 (the only value in game data) is "FurBody", and "None" is shown when there is no part; null
+    /// shows as text: 59 (the only value in game data) is "FurBody" (<see cref="BodyType.FurBody"/>), and "None" is shown when there is no part; null
     /// when <see cref="IsPartSet"/> is not true.
     /// </summary>
-    public uint? PartBodyType { get; private set; }
+    public BodyType? PartBodyType { get; private set; }
 
     /// <summary>Sims4Studio <c>ChanceForRandom</c> (1 in most game data, otherwise 0 to 0.8).</summary>
     public float ChanceForRandom { get; private set; }
@@ -203,8 +205,8 @@ public sealed class CasPresetResource : TypedResource
 
         var ageGenderFlags = (AgeGenderFlags)reader.ReadUInt32();
         uint? bodyFrameGender = v12 ? reader.ReadUInt32() : null;
-        uint? species = v12 ? reader.ReadUInt32() : null;
-        uint region = reader.ReadUInt32();
+        Species? species = v12 ? (Species)reader.ReadUInt32() : null;
+        var region = (SimRegion)reader.ReadUInt32();
         uint? bodySubType = v12 ? reader.ReadUInt32() : null;
         uint archetype = reader.ReadUInt32();
         float displayIndex = reader.ReadSingle();
@@ -216,7 +218,7 @@ public sealed class CasPresetResource : TypedResource
         for (int i = 0; i < sculptCount; i++)
         {
             ulong instance = reader.ReadUInt64();
-            sculpts[i] = new CasPresetSculpt(instance, v12 ? null : reader.ReadUInt32());
+            sculpts[i] = new CasPresetSculpt(instance, v12 ? null : (SimRegion)reader.ReadUInt32());
         }
 
         int modifierCount = reader.CheckCount(reader.ReadUInt32(), v12 ? 12 : 16, "modifiers");
@@ -225,7 +227,7 @@ public sealed class CasPresetResource : TypedResource
         {
             ulong instance = reader.ReadUInt64();
             float weight = reader.ReadSingle();
-            modifiers[i] = new CasPresetModifier(instance, weight, v12 ? null : reader.ReadUInt32());
+            modifiers[i] = new CasPresetModifier(instance, weight, v12 ? null : (SimRegion)reader.ReadUInt32());
         }
 
         bool isPhysiqueSet = ReadFlag(ref reader, "physique");
@@ -240,11 +242,11 @@ public sealed class CasPresetResource : TypedResource
 
         bool? isPartSet = v12 ? ReadFlag(ref reader, "CAS part") : null;
         ulong? casPartInstance = null;
-        uint? partBodyType = null;
+        BodyType? partBodyType = null;
         if (isPartSet == true)
         {
             casPartInstance = reader.ReadUInt64();
-            partBodyType = reader.ReadUInt32();
+            partBodyType = (BodyType)reader.ReadUInt32();
         }
 
         float chanceForRandom = reader.ReadSingle();
@@ -255,7 +257,7 @@ public sealed class CasPresetResource : TypedResource
         _raw = data.ToArray();
         Version = version;
         AgeGenderFlags = ageGenderFlags;
-        BodyFrameGender = bodyFrameGender;
+        BodyFrameGender = (AgeGenderFlags?)bodyFrameGender;
         Species = species;
         Region = region;
         BodySubType = bodySubType;

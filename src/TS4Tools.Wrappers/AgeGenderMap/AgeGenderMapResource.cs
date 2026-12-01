@@ -21,12 +21,13 @@ namespace TS4Tools.Wrappers;
 /// is a set that Sims4Studio shows as age/gender 0, species None.
 /// </param>
 /// <param name="Species">
-/// The species number of the set (Sims4Studio <c>Species</c>, shown as text: 0 is "None", 1 "Human", 2 "LargeDog",
-/// 3 "Cat", 4 "SmallDog", 5 "Fox" and 6 "Horse"; the game's <c>SpeciesExtended</c>). Null when the version does not store it (version 1); Sims4Studio
-/// then shows "Human".
+/// The species of the set (Sims4Studio <c>Species</c>, shown as text: 0 is "None", 1 "Human", 2 "LargeDog",
+/// 3 "Cat", 4 "SmallDog", 5 "Fox" and 6 "Horse"; the game's <c>SpeciesExtended</c>, where 2 is <c>DOG</c>). Null when the
+/// version does not store it (version 1); Sims4Studio then shows "Human".
 /// </param>
 /// <param name="OccultFlags">
-/// The occult flags of the set (Sims4Studio <c>OccultFlags</c>, the bits of the game's <c>OccultType</c>: 0x1 Human,
+/// The occult flags of the set (Sims4Studio <c>OccultFlags</c>, the bits of the game's <c>OccultType</c>, here
+/// <see cref="OccultType"/>: 0x1 Human,
 /// 0x2 Alien, 0x4 Vampire, 0x8 Mermaid, 0x10 Witch (Sims4Studio "Spellcaster"), 0x20 Werewolf and 0x40 Fairy). Null
 /// when the version does not store it (versions 1 and 2); Sims4Studio then shows 0.
 /// </param>
@@ -36,8 +37,8 @@ namespace TS4Tools.Wrappers;
 /// </param>
 public sealed record AgeGenderMapSet(
     AgeGenderFlags AgeGenderFlags,
-    uint? Species,
-    uint? OccultFlags,
+    Species? Species,
+    OccultType? OccultFlags,
     IReadOnlyList<ulong> Instances);
 
 /// <summary>
@@ -76,8 +77,8 @@ public sealed record AgeGenderMapSet(
 /// <para>Values confirmed by these exports (the word in the bytes and the text Sims4Studio shows for it):</para>
 /// <list type="table">
 /// <listheader><term>Word</term><description>Confirmed values</description></listheader>
-/// <item><term>Species</term><description>0 "None", 1 "Human", 2 "LargeDog", 3 "Cat", 4 "SmallDog", 5 "Fox",
-/// 6 "Horse"</description></item>
+/// <item><term>Species</term><description>0 "None" (<see cref="Species.Invalid"/>), 1 "Human", 2 "LargeDog"
+/// (<see cref="Species.Dog"/>), 3 "Cat", 4 "SmallDog", 5 "Fox", 6 "Horse"</description></item>
 /// <item><term>OccultFlags</term><description>0x1 Human, 0x20 Werewolf</description></item>
 /// </list>
 /// <para>The game's own Python enums give every value, also those that no table holds. They are in
@@ -182,8 +183,8 @@ public sealed class AgeGenderMapResource : TypedResource
         for (int s = 0; s < sets.Length; s++)
         {
             var ageGender = (AgeGenderFlags)BinaryPrimitives.ReadUInt32LittleEndian(data[pos..]);
-            uint? species = version >= 2 ? BinaryPrimitives.ReadUInt32LittleEndian(data[(pos + 4)..]) : null;
-            uint? occultFlags = version >= 3 ? BinaryPrimitives.ReadUInt32LittleEndian(data[(pos + 8)..]) : null;
+            Species? species = version >= 2 ? (Species)BinaryPrimitives.ReadUInt32LittleEndian(data[(pos + 4)..]) : null;
+            OccultType? occultFlags = version >= 3 ? (OccultType)BinaryPrimitives.ReadUInt32LittleEndian(data[(pos + 8)..]) : null;
             pos += headerSize;
             var instances = new ulong[rows];
             for (int r = 0; r < rows; r++, pos += 8)
@@ -215,9 +216,9 @@ public sealed class AgeGenderMapResource : TypedResource
         {
             BinaryPrimitives.WriteUInt32LittleEndian(span[pos..], (uint)set.AgeGenderFlags);
             if (Version >= 2)
-                BinaryPrimitives.WriteUInt32LittleEndian(span[(pos + 4)..], set.Species ?? 0);
+                BinaryPrimitives.WriteUInt32LittleEndian(span[(pos + 4)..], (uint)(set.Species ?? 0));
             if (Version >= 3)
-                BinaryPrimitives.WriteUInt32LittleEndian(span[(pos + 8)..], set.OccultFlags ?? 0);
+                BinaryPrimitives.WriteUInt32LittleEndian(span[(pos + 8)..], (uint)(set.OccultFlags ?? 0));
             pos += headerSize;
             foreach (ulong instance in set.Instances)
             {

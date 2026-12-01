@@ -227,6 +227,21 @@ public static class ValueBuilder
     }
 
     /// <summary>
+    /// The bits of an enum value as an unsigned number of the enum's own size: a negative value of a signed enum gives
+    /// its two's complement (for example 0xFFFFFFFF for -1 of an int enum), where <see cref="Convert.ToUInt64(object)"/>
+    /// throws <see cref="OverflowException"/>. Wrappers fill int32 protobuf enums from file data, so negative values occur.
+    /// </summary>
+    internal static ulong EnumBits(object value) =>
+        Type.GetTypeCode(Enum.GetUnderlyingType(value.GetType())) switch
+        {
+            TypeCode.SByte => unchecked((byte)Convert.ToSByte(value, CultureInfo.InvariantCulture)),
+            TypeCode.Int16 => unchecked((ushort)Convert.ToInt16(value, CultureInfo.InvariantCulture)),
+            TypeCode.Int32 => unchecked((uint)Convert.ToInt32(value, CultureInfo.InvariantCulture)),
+            TypeCode.Int64 => unchecked((ulong)Convert.ToInt64(value, CultureInfo.InvariantCulture)),
+            _ => Convert.ToUInt64(value, CultureInfo.InvariantCulture),
+        };
+
+    /// <summary>
     /// Formats primitives, enums, strings, TGI values, byte data and value types with their own ToString.
     /// </summary>
     internal static bool TryFormatSimple(object value, bool isTag, [NotNullWhen(true)] out string? text)
@@ -262,7 +277,7 @@ public static class ValueBuilder
                 return true;
             case Enum e:
                 // Source: TypedValue with "X" format shows enums as Name (0xHEX)
-                text = $"{e} (0x{Convert.ToUInt64(e, CultureInfo.InvariantCulture):X})";
+                text = $"{e} (0x{EnumBits(e):X})";
                 return true;
         }
 

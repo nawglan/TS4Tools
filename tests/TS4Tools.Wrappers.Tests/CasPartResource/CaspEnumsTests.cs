@@ -284,11 +284,13 @@ public class CaspEnumsTests
     }
 
     [Fact]
-    public void BodyType_ValuesBeyondSkinOverlay_AreNotDefined()
+    public void BodyType_ValuesBeyondUnused_AreNotDefined()
     {
-        Enum.IsDefined((BodyType)0x3B).Should().BeFalse();
+        // The game's BodyType ends with UNUSED = 118.
+        Enum.IsDefined((BodyType)119).Should().BeFalse();
         Enum.IsDefined((BodyType)uint.MaxValue).Should().BeFalse();
         Enum.IsDefined(BodyType.SkinOverlay).Should().BeTrue();
+        Enum.IsDefined(BodyType.Unused).Should().BeTrue();
     }
 
     [Fact]

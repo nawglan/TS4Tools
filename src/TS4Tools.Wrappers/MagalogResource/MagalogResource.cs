@@ -39,47 +39,53 @@ public enum MagalogItemType : uint
 /// in PascalCase. The remarks say which names the Sims4Studio export confirms by value and which come from its order.
 /// </summary>
 /// <remarks>
-/// <para>The names come from a Sims4Studio JSON export of <c>B91E18DB:00000000:029DD3B547731892</c> (6 objects). The
-/// export lists the members in the order of the protobuf field numbers, so a name whose value in the export is not
-/// distinctive gets its field number from that order. By value: <see cref="Id"/> (1), <see cref="QuatPos"/> (3,
-/// position and rotation match), <see cref="ParentId"/> (6), <see cref="SlotHash"/> (7), <see cref="ParentType"/> (10,
-/// value 1 for the two children), <see cref="ParentLocation"/> (11, <c>0x01685ACC00000020</c> in the first object),
-/// <see cref="Scale"/> (13) and <see cref="LightDimmerValue"/> (14) (both 1.0) and <see cref="ObjectDefGuid64"/> (15,
-/// 0x61E7 for the first object). By order only, because the value is 0 or the field is absent in the export: the numbers
-/// 4, 5, 8, 9, 12, 16, 18 and 19. Between <c>quat_pos</c> (3) and <c>parent_id</c> (6) the export lists
-/// <c>object_def_guid</c> and <c>level</c>, so they can only be fields 4 and 5; likewise <c>slot_index</c> and
-/// <c>object_state_idx</c> can only be 8 and 9. The three names after <c>geo_state_id</c> (16) that the game uses are
-/// 18 (<c>material_state_id</c>) and 19 (<c>buildbuy_use_flags</c>, small flag values 1, 2, 4 and 6 in game data) by the
-/// same order argument. Sims4Studio members with no field number found (<c>model_override_key</c>,
-/// <c>texture_id</c>, <c>attributes</c>, <c>material_variant</c>, <c>texture_effect</c>, <c>multicolor</c>, <c>obj</c>)
-/// do not occur in game data and are not read. A field that is absent in the message has the value 0 (null for the
-/// optional ones).</para>
+/// <para>The field numbers and types come from the game's own schema, <c>LotTemplate.proto</c> (message
+/// <c>LotObject</c>; the game's protocolbuffers/LotTemplate_pb2 module). The names are the schema's, which are also the
+/// ones Sims4Studio shows. All 23 fields of the schema are read: <see cref="Id"/> (1), <see cref="QuatPos"/> (3),
+/// <see cref="ObjectDefGuid"/> (4), <see cref="Level"/> (5, an <c>int32</c>), <see cref="ParentId"/> (6),
+/// <see cref="SlotHash"/> (7), <see cref="SlotIndex"/> (8), <see cref="ObjectStateIdx"/> (9), <see cref="ParentType"/>
+/// (10), <see cref="ParentLocation"/> (11), <see cref="LightColor"/> (12), <see cref="Scale"/> (13),
+/// <see cref="LightDimmerValue"/> (14), <see cref="ObjectDefGuid64"/> (15), <see cref="GeoStateId"/> (16),
+/// <see cref="ModelOverrideKey"/> (17), <see cref="MaterialStateId"/> (18), <see cref="BuildbuyUseFlags"/> (19),
+/// <see cref="TextureId"/> (20, <c>fixed64</c>), <see cref="Attributes"/> (21), <see cref="MaterialVariant"/> (22),
+/// <see cref="TextureEffect"/> (23) and <see cref="Multicolor"/> (24, repeated). Fields 17 and 20 to 24 do not occur in
+/// game data. A field that is absent in the message has the value 0 (null or empty for the optional ones).</para>
 /// </remarks>
 /// <param name="Id">Field 1, <c>id</c>.</param>
 /// <param name="QuatPos">Field 3, <c>quat_pos</c>.</param>
-/// <param name="ObjectDefGuid">Field 4, <c>object_def_guid</c> (by order; absent in game data).</param>
-/// <param name="Level">Field 5, <c>level</c> (by order; 0 in game data).</param>
+/// <param name="ObjectDefGuid">Field 4, <c>object_def_guid</c> (absent in game data).</param>
+/// <param name="Level">
+/// Field 5, <c>level</c>: an <c>int32</c> in the schema, so it can be negative (a basement level). A negative value is a
+/// sign-extended 10-byte varint; as the protobuf specification says for an int32 field, the varint is truncated to its
+/// low 32 bits. 0 in game data.
+/// </param>
 /// <param name="ParentId">Field 6, <c>parent_id</c>: the <see cref="Id"/> of another object of the same magalog, or 0.</param>
 /// <param name="SlotHash">Field 7, <c>slot_hash</c>: non-zero exactly when <see cref="ParentId"/> is.</param>
-/// <param name="SlotIndex">Field 8, <c>slot_index</c> (by order; absent in game data).</param>
-/// <param name="ObjectStateIdx">Field 9, <c>object_state_idx</c> (by order; 0 to 9 in game data).</param>
+/// <param name="SlotIndex">Field 8, <c>slot_index</c> (absent in game data).</param>
+/// <param name="ObjectStateIdx">Field 9, <c>object_state_idx</c> (0 to 9 in game data).</param>
 /// <param name="ParentType">Field 10, <c>parent_type</c> (0, 1 or 6 in game data).</param>
 /// <param name="ParentLocation">Field 11, <c>parent_location</c>: a 64-bit value, 0 in most objects.</param>
-/// <param name="LightColor">Field 12, <c>light_color</c> (by order): an optional vector, present in 356 of 51,661 objects.</param>
+/// <param name="LightColor">Field 12, <c>light_color</c>: an optional vector, present in 356 of 51,661 objects.</param>
 /// <param name="Scale">Field 13, <c>scale</c>: 0.5 to 3.0, 1.0 in nearly all objects.</param>
 /// <param name="LightDimmerValue">Field 14, <c>light_dimmer_value</c>: 0.0 to 1.0, 1.0 in nearly all objects.</param>
 /// <param name="ObjectDefGuid64">
 /// Field 15, <c>object_def_guid64</c>: the instance of the object to place (a game resource of type 0xC0DB5AE7,
 /// 0x319E4F1D or 0x3C2A8647). It equals the instance of an entry of <see cref="MagalogResource.ResourceKeys"/> in most cases.
 /// </param>
-/// <param name="GeoStateId">Field 16, <c>geo_state_id</c> (by order; 0 in most objects).</param>
-/// <param name="MaterialStateId">Field 18, <c>material_state_id</c> (by order; absent in game data).</param>
-/// <param name="BuildbuyUseFlags">Field 19, <c>buildbuy_use_flags</c> (by order); optional, 1, 2, 4 or 6 in game data.</param>
+/// <param name="GeoStateId">Field 16, <c>geo_state_id</c> (0 in most objects).</param>
+/// <param name="MaterialStateId">Field 18, <c>material_state_id</c> (absent in game data).</param>
+/// <param name="BuildbuyUseFlags">Field 19, <c>buildbuy_use_flags</c>; optional, 1, 2, 4 or 6 in game data.</param>
+/// <param name="ModelOverrideKey">Field 17, <c>model_override_key</c> (a <c>ResourceKey</c> message: type, group, instance); null when absent.</param>
+/// <param name="TextureId">Field 20, <c>texture_id</c> (<c>fixed64</c>); null when absent.</param>
+/// <param name="Attributes">Field 21, <c>attributes</c> (bytes); null when absent.</param>
+/// <param name="MaterialVariant">Field 22, <c>material_variant</c>; null when absent.</param>
+/// <param name="TextureEffect">Field 23, <c>texture_effect</c>; null when absent.</param>
+/// <param name="Multicolor">Field 24, <c>multicolor</c> (repeated <c>Vector3</c>); empty when absent.</param>
 public sealed record MagalogLotObject(
     ulong Id,
     MagalogQuatPos QuatPos,
     uint ObjectDefGuid,
-    uint Level,
+    int Level,
     ulong ParentId,
     uint SlotHash,
     uint SlotIndex,
@@ -92,7 +98,80 @@ public sealed record MagalogLotObject(
     ulong ObjectDefGuid64,
     uint GeoStateId,
     uint MaterialStateId,
-    uint? BuildbuyUseFlags);
+    uint? BuildbuyUseFlags,
+    ResourceKey? ModelOverrideKey,
+    ulong? TextureId,
+    ReadOnlyMemory<byte>? Attributes,
+    uint? MaterialVariant,
+    uint? TextureEffect,
+    IReadOnlyList<MagalogVector3> Multicolor)
+{
+    /// <summary>
+    /// Compares every field by value. <see cref="Attributes"/> and <see cref="Multicolor"/> compare by their contents, so
+    /// two parses of the same bytes give equal lot objects.
+    /// </summary>
+    public bool Equals(MagalogLotObject? other) =>
+        other is not null &&
+        (ReferenceEquals(this, other) ||
+            Id == other.Id &&
+            QuatPos == other.QuatPos &&
+            ObjectDefGuid == other.ObjectDefGuid &&
+            Level == other.Level &&
+            ParentId == other.ParentId &&
+            SlotHash == other.SlotHash &&
+            SlotIndex == other.SlotIndex &&
+            ObjectStateIdx == other.ObjectStateIdx &&
+            ParentType == other.ParentType &&
+            ParentLocation == other.ParentLocation &&
+            LightColor == other.LightColor &&
+            Scale.Equals(other.Scale) &&
+            LightDimmerValue.Equals(other.LightDimmerValue) &&
+            ObjectDefGuid64 == other.ObjectDefGuid64 &&
+            GeoStateId == other.GeoStateId &&
+            MaterialStateId == other.MaterialStateId &&
+            BuildbuyUseFlags == other.BuildbuyUseFlags &&
+            ModelOverrideKey == other.ModelOverrideKey &&
+            TextureId == other.TextureId &&
+            MaterialVariant == other.MaterialVariant &&
+            TextureEffect == other.TextureEffect &&
+            AttributesEqual(Attributes, other.Attributes) &&
+            Multicolor.SequenceEqual(other.Multicolor));
+
+    /// <inheritdoc/>
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Id);
+        hash.Add(QuatPos);
+        hash.Add(ObjectDefGuid);
+        hash.Add(Level);
+        hash.Add(ParentId);
+        hash.Add(SlotHash);
+        hash.Add(SlotIndex);
+        hash.Add(ObjectStateIdx);
+        hash.Add(ParentType);
+        hash.Add(ParentLocation);
+        hash.Add(LightColor);
+        hash.Add(Scale);
+        hash.Add(LightDimmerValue);
+        hash.Add(ObjectDefGuid64);
+        hash.Add(GeoStateId);
+        hash.Add(MaterialStateId);
+        hash.Add(BuildbuyUseFlags);
+        hash.Add(ModelOverrideKey);
+        hash.Add(TextureId);
+        hash.Add(MaterialVariant);
+        hash.Add(TextureEffect);
+        if (Attributes is { } attributes)
+            hash.AddBytes(attributes.Span);
+        foreach (var color in Multicolor)
+            hash.Add(color);
+        return hash.ToHashCode();
+    }
+
+    private static bool AttributesEqual(ReadOnlyMemory<byte>? a, ReadOnlyMemory<byte>? b) =>
+        a is { } x ? b is { } y && x.Span.SequenceEqual(y.Span) : b is null;
+}
 
 /// <summary>
 /// Magalog (<c>0xB91E18DB</c>, <c>.bnry</c> in Extensions.txt): a pre-built group of placed objects (a room or styled
@@ -137,8 +216,8 @@ public sealed record MagalogLotObject(
 /// fallbacks and the final 0. Sims4Studio shows its <c>RoomData</c> with no walls and no keys; the wrapper gives
 /// null.</para>
 /// <para>Message A: <c>repeated A1 (field 1)</c> with <c>A1 { uint32 type = 1; uint32 group = 2; uint64 instance = 3; }</c>,
-/// exposed as <see cref="ResourceKeys"/>. Message B: <c>optional uint64 field 1</c> (<c>lot_id</c>, 0 in game data) and
-/// <c>repeated B2 (field 2)</c>, exposed as <see cref="LotObjects"/>. Every message in game data has minimal varints,
+/// exposed as <see cref="ResourceKeys"/>. Message B is the game's <c>LotObjectList</c> (LotTemplate.proto): <c>optional uint32 lot_id = 1</c> (0 in game data) and
+/// <c>repeated LotObject lot_objects = 2</c>, exposed as <see cref="LotObjects"/>. Every message in game data has minimal varints,
 /// ascending field numbers and no unknown fields, but the wrapper does not check that: like the other protobuf wrappers
 /// it ignores a field it does not know and refuses a known field with the wrong wire type.</para>
 /// <para>Only versions 8, 9, 10, 11, 13, 14 and 15 are read, and only wall versions 29, 31, 32, 33, 35 and 36; any other
@@ -209,8 +288,11 @@ public sealed class MagalogResource : TypedResource
     /// </summary>
     public IReadOnlyList<ResourceKey> ResourceKeys { get; private set; } = [];
 
-    /// <summary>Sims4Studio <c>LotObjects.lot_id</c> (field 1 of message B; 0 in game data), or null when absent.</summary>
-    public ulong? LotId { get; private set; }
+    /// <summary>
+    /// <c>LotObjectList.lot_id</c> (<c>uint32</c>, field 1 of message B; 0 in game data), or null when absent. A wider
+    /// varint keeps its low 32 bits, as the protobuf specification says.
+    /// </summary>
+    public uint? LotId { get; private set; }
 
     /// <summary>Sims4Studio <c>LotObjects.lot_objects</c> (field 2 of message B): the placed objects, in file order.</summary>
     public IReadOnlyList<MagalogLotObject> LotObjects { get; private set; } = [];
@@ -231,7 +313,7 @@ public sealed class MagalogResource : TypedResource
     /// Sims4Studio <c>ObjectFallbacks</c>: objects and their replacements (0 to 29 in game data), versions 9 to 15 only;
     /// empty in version 8.
     /// </summary>
-    public IReadOnlyList<MagalogObjectFallback> ObjectFallbacks { get; private set; } = [];
+    public IReadOnlyList<ObjectFallback> ObjectFallbacks { get; private set; } = [];
 
     /// <summary>Length of the data in bytes.</summary>
     public int Length => _raw.Length;
@@ -280,7 +362,7 @@ public sealed class MagalogResource : TypedResource
         }
 
         var links = ReadLinks(a);
-        ulong? lotId = ReadObjects(b, out var objects);
+        uint? lotId = ReadObjects(b, out var objects);
 
         ulong[] rugs = [];
         if (version >= 13)
@@ -294,14 +376,14 @@ public sealed class MagalogResource : TypedResource
 
         MagalogRoomData? room = itemType == MagalogItemType.ObjectSet ? null : ReadRoomData(ref reader, version);
 
-        MagalogObjectFallback[] fallbacks = [];
+        ObjectFallback[] fallbacks = [];
         if (version >= 9)
         {
             ExpectWord(ref reader, 1, "object fallback list");
             int m = ReadCount(ref reader, 16, "object fallbacks");
-            fallbacks = new MagalogObjectFallback[m];
+            fallbacks = new ObjectFallback[m];
             for (int i = 0; i < m; i++)
-                fallbacks[i] = new MagalogObjectFallback(reader.ReadUInt64(), reader.ReadUInt64());
+                fallbacks[i] = new ObjectFallback(reader.ReadUInt64(), reader.ReadUInt64());
         }
 
         if (version >= 10)
@@ -487,8 +569,8 @@ public sealed class MagalogResource : TypedResource
             RequireMessage(field, "link");
             CheckCap(links.Count + 1, "links");
             var entry = ProtobufWireReader.ReadFields(field.Slice(message));
-            uint type = ToUInt32(ProtobufWireReader.GetVarint(entry, 1, "Magalog link type"), "link type");
-            uint group = ToUInt32(ProtobufWireReader.GetVarint(entry, 2, "Magalog link group"), "link group");
+            uint type = Low32(ProtobufWireReader.GetVarint(entry, 1, "Magalog link type"));
+            uint group = Low32(ProtobufWireReader.GetVarint(entry, 2, "Magalog link group"));
             ulong instance = ProtobufWireReader.GetVarint(entry, 3, "Magalog link instance") ?? 0;
             links.Add(new ResourceKey(type, group, instance));
         }
@@ -496,7 +578,7 @@ public sealed class MagalogResource : TypedResource
         return [.. links];
     }
 
-    private static ulong? ReadObjects(ReadOnlySpan<byte> message, out MagalogLotObject[] objects)
+    private static uint? ReadObjects(ReadOnlySpan<byte> message, out MagalogLotObject[] objects)
     {
         var fields = ProtobufWireReader.ReadFields(message);
         var list = new List<MagalogLotObject>();
@@ -510,7 +592,8 @@ public sealed class MagalogResource : TypedResource
         }
 
         objects = [.. list];
-        return ProtobufWireReader.GetVarint(fields, 1, "Magalog objects field 1");
+        ulong? lotId = ProtobufWireReader.GetVarint(fields, 1, "Magalog objects field 1");
+        return lotId is null ? null : Low32(lotId);
     }
 
     private static MagalogLotObject ReadObject(ReadOnlySpan<byte> message)
@@ -543,24 +626,67 @@ public sealed class MagalogResource : TypedResource
         }
 
         ulong? flags = ProtobufWireReader.GetVarint(f, 19, "Magalog object field 19");
+
+        ResourceKey? modelOverrideKey = null;
+        if (ProtobufWireReader.GetLengthDelimited(f, 17, "Magalog model_override_key") is { } f17)
+        {
+            var k = ProtobufWireReader.ReadFields(f17.Slice(message));
+            uint type = Low32(ProtobufWireReader.GetVarint(k, 1, "Magalog model_override_key type"));
+            uint group = Low32(ProtobufWireReader.GetVarint(k, 2, "Magalog model_override_key group"));
+            ulong instance = ProtobufWireReader.GetVarint(k, 3, "Magalog model_override_key instance") ?? 0;
+            modelOverrideKey = new ResourceKey(type, group, instance);
+        }
+
+        ulong? textureId = null;
+        if (ProtobufWireReader.FindLast(f, 20) is { } f20)
+        {
+            if (f20.WireType != ProtobufWireType.Fixed64)
+                throw new ResourceFormatException(
+                    $"Magalog texture_id (field 20) has wire type {f20.WireType}, expected Fixed64");
+            textureId = f20.Value;
+        }
+
+        ReadOnlyMemory<byte>? attributes = null;
+        if (ProtobufWireReader.GetLengthDelimited(f, 21, "Magalog attributes") is { } f21)
+            attributes = f21.Slice(message).ToArray();
+
+        ulong? materialVariant = ProtobufWireReader.GetVarint(f, 22, "Magalog object field 22");
+        ulong? textureEffect = ProtobufWireReader.GetVarint(f, 23, "Magalog object field 23");
+
+        var multicolor = new List<MagalogVector3>();
+        foreach (var field in f)
+        {
+            if (field.Number != 24)
+                continue;
+            RequireMessage(field, "multicolor");
+            CheckCap(multicolor.Count + 1, "multicolor entries");
+            var v = ProtobufWireReader.ReadFields(field.Slice(message));
+            multicolor.Add(new MagalogVector3(Float(v, 1), Float(v, 2), Float(v, 3)));
+        }
         return new MagalogLotObject(
             Varint(f, 1),
             new MagalogQuatPos(translation, orientation),
-            ToUInt32(Varint(f, 4), "object_def_guid"),
-            ToUInt32(Varint(f, 5), "level"),
+            Low32(Varint(f, 4)),
+            unchecked((int)Varint(f, 5)),
             Varint(f, 6),
-            ToUInt32(Varint(f, 7), "slot_hash"),
-            ToUInt32(Varint(f, 8), "slot_index"),
-            ToUInt32(Varint(f, 9), "object_state_idx"),
-            ToUInt32(Varint(f, 10), "parent_type"),
+            Low32(Varint(f, 7)),
+            Low32(Varint(f, 8)),
+            Low32(Varint(f, 9)),
+            Low32(Varint(f, 10)),
             Varint(f, 11),
             lightColor,
             Float(f, 13),
             Float(f, 14),
             Varint(f, 15),
-            ToUInt32(Varint(f, 16), "geo_state_id"),
-            ToUInt32(Varint(f, 18), "material_state_id"),
-            flags is null ? null : ToUInt32(flags, "buildbuy_use_flags"));
+            Low32(Varint(f, 16)),
+            Low32(Varint(f, 18)),
+            flags is null ? null : Low32(flags),
+            modelOverrideKey,
+            textureId,
+            attributes,
+            materialVariant is null ? null : Low32(materialVariant),
+            textureEffect is null ? null : Low32(textureEffect),
+            multicolor);
     }
 
     private static ulong Varint(IReadOnlyList<ProtobufField> fields, int number) =>
@@ -584,14 +710,11 @@ public sealed class MagalogResource : TypedResource
                 $"Magalog {what} (field {field.Number}) has wire type {field.WireType}, expected LengthDelimited");
     }
 
-    private static uint ToUInt32(ulong? value, string what)
-    {
-        if (value is null)
-            return 0;
-        if (value > uint.MaxValue)
-            throw new ResourceFormatException($"Magalog {what} is {value}, which does not fit in 32 bits");
-        return (uint)value.Value;
-    }
+    /// <summary>
+    /// A uint32 field (0 when absent): a wider varint keeps its low 32 bits, the rule of
+    /// <see cref="ProtobufWireReader.GetUInt32"/>.
+    /// </summary>
+    private static uint Low32(ulong? value) => unchecked((uint)(value ?? 0));
 
     /// <inheritdoc/>
     protected override ReadOnlyMemory<byte> Serialize() => _raw;

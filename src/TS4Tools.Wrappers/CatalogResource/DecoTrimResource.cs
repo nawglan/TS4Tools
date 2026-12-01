@@ -5,6 +5,7 @@ namespace TS4Tools.Wrappers.CatalogResource;
 /// <summary>
 /// Decorative trim catalog resource (S4S "DecoTrimResource").
 /// Resource Type: 0x13CF0ED2
+/// The game calls this type DECOTRIM (<c>sims4/resources.pyc</c> <c>Types</c> in <c>Data/Simulation/Gameplay/core.zip</c>).
 ///
 /// Source: legacy s4pi has no wrapper for this type id. The wrapper is modelled on
 /// legacy_references/Sims4Tools/s4pi Wrappers/CatalogResource/CFLTResource.cs lines 115-145 (version, CatalogCommon,

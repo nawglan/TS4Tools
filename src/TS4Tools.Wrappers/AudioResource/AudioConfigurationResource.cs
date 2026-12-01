@@ -8,6 +8,10 @@ namespace TS4Tools.Wrappers;
 /// Type ID: 0xFD04E3BE
 /// </summary>
 /// <remarks>
+/// <para>Do not confuse the legacy tag PRPX with the game's PROPX: the game's <c>Types.PROPX</c> is 0x39B2AA4A, a
+/// different type (<c>sims4/resources.pyc</c> in <c>Data/Simulation/Gameplay/core.zip</c>), which the game's scripts
+/// use for audio property references (for example <c>objects/components/video.pyc</c>). The game's <c>Types</c> has no
+/// name for 0xFD04E3BE.</para>
 /// <para>Source: legacy s4pi has no wrapper for this type. It only names it in
 /// legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt line 271 ("0xFD04E3BE  PRPX   .propx").</para>
 /// <para>The layout was verified against every resource of this type in the game install: 198,961 resources with data

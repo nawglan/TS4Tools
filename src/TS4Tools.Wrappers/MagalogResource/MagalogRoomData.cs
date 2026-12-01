@@ -7,14 +7,6 @@ using TS4Tools.Resources;
 namespace TS4Tools.Wrappers;
 
 /// <summary>
-/// Sims4Studio <c>ObjectFallbacks</c> entry: an object instance and the instance that replaces it (both are object
-/// definition instances, for example <c>0x188E4</c> to <c>0xA627</c>).
-/// </summary>
-/// <param name="From">Sims4Studio <c>From</c>.</param>
-/// <param name="To">Sims4Studio <c>To</c>.</param>
-public readonly record struct MagalogObjectFallback(ulong From, ulong To);
-
-/// <summary>
 /// An entry of Sims4Studio <c>BuildItemDefinitions</c> (per wall) or <c>FloorItemDefinitions</c> (per floor): 24 bytes,
 /// a uint64 instance, a uint32 type and a uint32 group, then two uint32 values.
 /// </summary>

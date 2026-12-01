@@ -116,7 +116,7 @@ public class SimOutfitResourceVersionTests
         r.Unknown8.Should().Be(1.0f);
         r.Age.Should().Be((AgeGenderFlags)0x10);
         r.Gender.Should().Be((AgeGenderFlags)0x2000);
-        r.Species.Should().Be(3u);
+        r.Species.Should().Be(Species.Cat);
         r.U2.Should().Be(version >= 0x16 ? 0x20u : 0u);
         r.Pronouns.Should().Equal(version >= 0x20 ? ["she", ""] : Array.Empty<string>());
         r.SkinToneReference.Should().Be(0x2F5Aul);
@@ -136,17 +136,17 @@ public class SimOutfitResourceVersionTests
         outfit.MatchHairStyle.Should().Be(1);
         if (version >= 0x26)
         {
-            outfit.OutfitFlagsList.Should().Equal(0x433EFFFFDE2ul, 0x1E000000600ul, 0ul);
+            outfit.OutfitFlagsArray.Should().Equal(0x433EFFFFDE2ul, 0x1E000000600ul, 0ul);
         }
         else
         {
             outfit.OutfitFlags.Should().Be(0x433EFFFFDE2ul);
-            outfit.OutfitFlags2.Should().Be(version >= 0x17 ? 0x1E000000600ul : 0ul);
+            outfit.OutfitFlagsHigh.Should().Be(version >= 0x17 ? 0x1E000000600ul : 0ul);
         }
         outfit.UnknownReference2List.Should().HaveCount(2);
         var part = outfit.UnknownReference2List[1];
         part.TgiIndex.Should().Be(1);
-        part.ReferenceValue.Should().Be(3u);
+        part.BodyType.Should().Be(BodyType.Head);
         part.ColorShift.Should().Be(version >= 0x1C ? 0x4000000000000001ul : 0ul);
         part.ObjectId.Should().Be(version >= 0x21 ? 0x9Aul : 0ul);
         part.LayerId.Should().Be(version >= 0x25 ? (byte)2 : (byte)0);
@@ -154,14 +154,14 @@ public class SimOutfitResourceVersionTests
         if (version >= 0x25)
         {
             r.SliderReferences5.Should().BeEmpty();
-            r.GeneticParts.Should().Equal(new GeneticPartReference(0, 2, 0x4000000000000000, 1));
+            r.GeneticParts.Should().Equal(new GeneticPartReference(0, BodyType.Hair, 0x4000000000000000, 1));
         }
         else
         {
             r.GeneticParts.Should().BeEmpty();
             r.SliderReferences5.Should().ContainSingle().Which.Index.Should().Be(0);
         }
-        r.GrowthParts.Should().Equal(version >= 0x20 ? [new OutfitUnknownReference2(1, 28)] : Array.Empty<OutfitUnknownReference2>());
+        r.GrowthParts.Should().Equal(version >= 0x20 ? [new OutfitUnknownReference2(1, BodyType.FacialHair)] : Array.Empty<OutfitUnknownReference2>());
         r.Unknown13.Should().HaveCount(version >= 0x20 ? 12 : 9);
         r.Unknown13[8].Should().Be(version >= 0x20 ? (byte)63 : (byte)3);
         r.CaspReference.Should().Be(0x62BDul);
@@ -191,13 +191,13 @@ public class SimOutfitResourceVersionTests
         var r = new SimOutfitResource(TestKey, BuildFixture(0x26));
         r.Pronouns[1] = "her";
         r.PeltLayers.Add(new PeltLayer(0x26F88, 0xFF785445));
-        r.Unknown11[0].UnknownReferenceList[0].OutfitFlagsList.Add(0x55ul);
+        r.Unknown11[0].UnknownReferenceList[0].OutfitFlagsArray.Add(0x55ul);
 
         var reparsed = new SimOutfitResource(TestKey, r.Data);
 
         reparsed.Pronouns.Should().Equal("she", "her");
         reparsed.PeltLayers.Should().HaveCount(2);
-        reparsed.Unknown11[0].UnknownReferenceList[0].OutfitFlagsList.Should().HaveCount(4);
+        reparsed.Unknown11[0].UnknownReferenceList[0].OutfitFlagsArray.Should().HaveCount(4);
         reparsed.TgiList.Should().HaveCount(2);
     }
 

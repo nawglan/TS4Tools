@@ -57,7 +57,7 @@ public sealed class DeformerMapResource : TypedResource
     public AgeGenderFlags AgeGender { get; set; }
 
     /// <summary>Species (S4S "Species"; game data holds 1-6). Serialized from version 7.</summary>
-    public uint Species { get; set; }
+    public Species Species { get; set; }
 
     /// <summary>Physique type this deformer applies to.</summary>
     public Physiques Physique { get; set; }
@@ -154,7 +154,7 @@ public sealed class DeformerMapResource : TypedResource
         offset += 4;
         if (Version >= VersionSpecies)
         {
-            Species = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
+            Species = (Species)BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
             offset += 4;
         }
 
@@ -269,7 +269,7 @@ public sealed class DeformerMapResource : TypedResource
         offset += 4;
         if (Version >= VersionSpecies)
         {
-            BinaryPrimitives.WriteUInt32LittleEndian(span[offset..], Species);
+            BinaryPrimitives.WriteUInt32LittleEndian(span[offset..], (uint)Species);
             offset += 4;
         }
 

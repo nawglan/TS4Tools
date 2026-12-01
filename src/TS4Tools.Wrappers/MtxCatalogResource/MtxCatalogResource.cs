@@ -4,7 +4,8 @@
 // them non-empty, 0 exceptions). The class and field names come from two Sims4Studio exports of the catalog
 // 6DFF1A66:00000000:256C7FC9171B2C76 (TypeName MTXCatalogResource), one of the Data/Client copy and one of the FP01
 // copy. The catalog is protobuf; it is read with
-// ProtobufWireReader.cs, which follows the public Protocol Buffers encoding specification.
+// ProtobufWireReader.cs, which follows the public Protocol Buffers encoding specification. The field numbers, types and
+// names come from the game's own schema, MTXCatalog.proto (the game's protocolbuffers/MTXCatalog_pb2 module).
 
 using TS4Tools.Resources;
 
@@ -27,65 +28,47 @@ namespace TS4Tools.Wrappers;
 /// <code>
 /// Opaque:  uint8 0x01, then payload (length a nonzero multiple of 256)
 /// Catalog: protobuf { 1: varint timestamp; 2: repeated product }
-///   product:  { 1: varint id; 2: string offerid; 4: repeated instance; 5: string name; 6: repeated country;
-///               7: bool isBundle; 8: enum containmentType; 9: repeated varint childProductIds (packed in game data); 10: bundlePriority;
+///   product:  { 1: varint id; 2: string offerid; 3: repeated varint children (packed); 4: repeated instance;
+///               5: string name; 6: repeated country;
+///               7: bool isBundle; 8: enum containmentType; 9: repeated varint childProductIds (packed in game data);
+///               10: int32 bundlePriority;
 ///               11: keyNameHash; 12: keyDescriptionHash; 13: keyUpsellDescriptionHash;
 ///               14: thumbnailResourceInstanceIdHash; 15: bool hiddenInCatalog; 16: bool isPurchasable;
 ///               17: celebrationPriority; 18: bool localizedImages; 19: bool show_variants; 20: keyImage;
-///               21: enum productType; 23: bool isAvailable }
+///               21: enum productType; 22: string productInfoURL; 23: bool isAvailable; 24: bool showInPackDetail;
+///               25: int32 packId }
 ///   instance: { 1: varint type; 2: varint group; 3: varint instance }
 ///   country:  { 1: string countryCode; 2: repeated price }
 ///   price:    { 1: fixed32 float price; 2: string currency; 3: string currencyType; 4: string priceType;
 ///               5: varint startDate; 6: varint endDate }
 /// </code>
-/// <para>Catalog (instance 0x256C7FC9171B2C76: 63 products in Data/Client/ClientFullBuild0.package, 278 in the FP01
-/// and GP01 ClientFullBuild0.package, which hold the same bytes; their SHA-256 hashes are equal). The names are those
-/// of two Sims4Studio exports, which list the products in file order and the product fields in field number order
-/// (<c>id</c>, <c>offerid</c>, <c>children</c>, <c>instances</c>, ... <c>keyImage</c>, <c>productType</c>,
-/// <c>productInfoURL</c>, <c>isAvailable</c>, <c>showInPackDetail</c>, <c>packId</c>):</para>
+/// <para>The names, field numbers and types are those of <c>Catalog</c>, <c>Product</c>, <c>Country</c> and <c>Price</c>
+/// in the game's MTXCatalog.proto. Two Sims4Studio exports agree with them. The catalog is instance
+/// 0x256C7FC9171B2C76: 63 products in Data/Client/ClientFullBuild0.package, 278 in the FP01 and GP01
+/// ClientFullBuild0.package, which hold the same bytes (their SHA-256 hashes are equal). The exports list the products
+/// in file order and the product fields in field number order. An export of the Data/Client catalog (63 products) was
+/// checked when it existed: 3,699 values equal the wrapper's values, 0 mismatches. An export of the FP01 catalog (278
+/// products) was checked the same way: 66,933 values equal, 0 mismatches. Facts from the data:</para>
 /// <list type="bullet">
-/// <item>An export of the Data/Client catalog (63 products) was checked when it existed: 3,699 values equal the
-/// wrapper's values, 0 mismatches. It was later replaced on disk by the FP01 export, so it can no longer be read
-/// again.</item>
-/// <item>An export of the FP01 catalog (278 products) was checked the same way, including <c>productType</c> and
-/// <c>isAvailable</c>: 66,933 values equal, 0 mismatches.</item>
-/// </list>
-/// <para>Each field number was matched to a name by comparing the values of all products of both exports. The strength
-/// of each match:</para>
-/// <list type="bullet">
-/// <item>Proven by value (the only field whose values equal the export in every product): product <c>id</c> (1, 278
-/// different values in FP01), <c>offerid</c> (2), <c>instances</c> (4: 1,418 entries in FP01, each with <c>type</c>
-/// 1, <c>group</c> 2 and <c>instance</c> 3; the 26 FP01 products without field 4 show an empty list), <c>name</c>
-/// (5), <c>countries</c> (6: 6,896 entries in FP01 with <c>countryCode</c> 1 and <c>prices</c> 2; each price with
-/// <c>price</c> 1, <c>currency</c> 2, <c>currencyType</c> 3, <c>priceType</c> 4), <c>containmentType</c> (8: 0 is
-/// "LOOSE", 1 is "TIGHT"), <c>childProductIds</c> (9: the 8 FP01 products with the field; the export shows null for
-/// the other 270), <c>keyNameHash</c> (11) and <c>keyDescriptionHash</c> (12, 65 different values each in FP01),
-/// <c>thumbnailResourceInstanceIdHash</c> (14: 0 in 277 FP01 products and 0x6136E40D35E3EC33 in product 254, the same
-/// in the export; no other field matches), <c>hiddenInCatalog</c> (15), <c>isPurchasable</c> (16),
-/// <c>celebrationPriority</c> (17), <c>show_variants</c> (19), <c>keyImage</c> (20, 16 different values in FP01) and
-/// <c>productType</c> (21: every FP01 product holds the field; 0 is "CAS" in 126 products, 1 "BB" in 125, 3
-/// "GENERIC_MTX" in 24 and 4 "INVALID_MTX" in 3, see <see cref="MtxProductType"/>).</item>
-/// <item>Placed by the order of the export only: <c>isBundle</c> (7) and <c>bundlePriority</c> (10) have the same
-/// value in every product of all three catalogs (in FP01 both are 1 in the same 9 products and 0 in the other 269), so
-/// either could be either. <c>keyUpsellDescriptionHash</c> (13) and <c>localizedImages</c> (18) are 0 in every
-/// product of both exports. <c>isAvailable</c> (23) is 1 in every FP01 product, but the export shows
-/// <c>isAvailable</c> and <c>showInPackDetail</c> both true for every product of both exports, also for the
-/// Data/Client products that have no field 23, so the value cannot tell them apart. Field 23 is <c>isAvailable</c>
-/// only if the field numbers keep following the export order after <c>productType</c> (21), as they do for fields
-/// 1 to 21. The catalog's <c>timestamp</c> (1) is 0, the only catalog field besides the products. <c>startDate</c>
-/// (price 5) and <c>endDate</c> (price 6) are 0 everywhere.</item>
-/// <item>Not in the bytes: the export also shows <c>children</c> (null; by order field 3), <c>productInfoURL</c> (""; by
-/// order field 22), <c>showInPackDetail</c> (true; by order field 24) and <c>packId</c> (-1; by order field 25) for
-/// every product, and no catalog holds fields 3, 22, 24 or 25. These are values that Sims4Studio shows for an absent
-/// field, so nothing proves their field numbers, and the wrapper has no property for them. Sims4Studio also shows
-/// <c>productType</c> "CAS" and <c>isAvailable</c> true for every Data/Client product, which holds neither field 21
-/// nor 23; the wrapper gives null there.</item>
+/// <item>In FP01 every product holds <c>productType</c> (21): 0 "CAS" in 126 products, 1 "BB" in 125, 3 "GENERIC_MTX" in
+/// 24 and 4 "INVALID_MTX" in 3 (see <see cref="MtxProductType"/>). <c>isBundle</c> (7) and <c>bundlePriority</c> (10)
+/// have the same value in every product of all three catalogs (both 1 in the same 9 FP01 products and 0 in the other
+/// 269). <c>keyUpsellDescriptionHash</c> (13) and <c>localizedImages</c> (18) are 0 in every product. The catalog's
+/// <c>timestamp</c> (1) is 0, and <c>startDate</c> (price 5) and <c>endDate</c> (price 6) are 0 everywhere.</item>
+/// <item>No catalog holds the fields <c>children</c> (3), <c>productInfoURL</c> (22), <c>showInPackDetail</c> (24) or
+/// <c>packId</c> (25); Sims4Studio shows null, "", true and -1 for them, which are the proto defaults of an absent
+/// field. Sims4Studio also shows <c>productType</c> "CAS" and <c>isAvailable</c> true for every Data/Client product,
+/// which holds neither field 21 nor 23; the wrapper gives null there.</item>
 /// </list>
 /// <para>A scalar property is null when the bytes do not hold its field, and a list property is empty; the wrapper
-/// never puts in a default. A bool is true for any nonzero varint, as the protobuf specification says. An enum (<c>containmentType</c>,
-/// <c>productType</c>) is an int32, so its varint is truncated to the low 32 bits, also as the specification says. Enum-like
-/// strings (<c>currencyType</c>, <c>priceType</c>) are kept as the strings the bytes hold. All varints are in their
-/// shortest form.</para>
+/// never puts in a default. The proto defaults, for a reader that wants them, are: <c>isPurchasable</c> true,
+/// <c>celebrationPriority</c> 400, <c>localizedImages</c> false, <c>show_variants</c> false, <c>keyImage</c> 0,
+/// <c>isAvailable</c> true, <c>showInPackDetail</c> true and <c>packId</c> -1. A bool is true for any nonzero varint, as the
+/// protobuf specification says. An enum (<c>containmentType</c>, <c>productType</c>) and an int32 (<c>bundlePriority</c>,
+/// <c>packId</c>) have their varint truncated to the low 32 bits, also as the specification says, and so does a uint32
+/// (<c>type</c>, <c>group</c>, the three key hashes, <c>celebrationPriority</c>). Enum-like strings
+/// (<c>currencyType</c>, <c>priceType</c>) are kept as the strings the bytes hold. All varints are in their shortest
+/// form.</para>
 /// <para>Opaque layout (439 resources, 6,401 to 2,322,433 bytes, instances such as 0x328B73765CC51DC1 in the
 /// ClientFullBuild0 packages and 0x2F6C476B5FD9E9E7 in Data/Client/ClientDeltaBuild0.package). Proven by the survey:
 /// the first byte is 0x01 and the rest is a whole number of 256-byte blocks in all 439. The following points suggest
@@ -97,9 +80,8 @@ namespace TS4Tools.Wrappers;
 /// file, so the payload is kept as bytes. Sims4Studio does not open these resources either.</para>
 /// <para>The wrapper refuses: an opaque payload that is empty or not a multiple of 256 bytes; protobuf that is not
 /// well formed; a catalog, product, instance, country or price field that has a property here but another wire type; a
-/// product without <c>id</c> or <c>offerid</c>; a uint32 field (<c>type</c>, <c>group</c>, the three key hashes,
-/// <c>celebrationPriority</c>) above 0xFFFFFFFF; more than <see cref="ProtobufWireReader.MaxFieldCount"/>
-/// <c>childProductIds</c>; and a string that is not UTF-8. Other fields are kept and not checked. The original bytes
+/// product without <c>id</c> or <c>offerid</c>; more than <see cref="ProtobufWireReader.MaxFieldCount"/>
+/// <c>childProductIds</c> or <c>children</c>; and a string that is not UTF-8. Other fields are kept and not checked. The original bytes
 /// are kept and written back unchanged. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
 public sealed class MtxCatalogResource : TypedResource
@@ -199,10 +181,14 @@ public sealed class MtxCatalogResource : TypedResource
         var instances = new List<MtxCatalogInstance>();
         var countries = new List<MtxCatalogCountry>();
         var childProductIds = new List<ulong>();
+        var children = new List<ulong>();
         foreach (var field in fields)
         {
             switch (field.Number)
             {
+                case 3:
+                    AddRepeatedVarints(children, field, span, what, "children");
+                    break;
                 case 4:
                     RequireWire(field, ProtobufWireType.LengthDelimited, $"{what} instance {instances.Count}");
                     instances.Add(ReadInstance(field.Slice(span), $"{what} instance {instances.Count}"));
@@ -212,25 +198,8 @@ public sealed class MtxCatalogResource : TypedResource
                     countries.Add(ReadCountry(field.Slice(span), $"{what} country {countries.Count}"));
                     break;
                 case 9:
-                {
-                    // A repeated varint may be packed or not; the protobuf specification requires a parser to accept
-                    // both. Game data holds only the packed form.
-                    if (field.WireType == ProtobufWireType.Varint)
-                    {
-                        AddChildProductId(childProductIds, field.Value, what);
-                        break;
-                    }
-
-                    if (field.WireType != ProtobufWireType.LengthDelimited)
-                        throw new ResourceFormatException(
-                            $"{what} childProductIds (field 9) has wire type {field.WireType}, expected Varint or " +
-                            "LengthDelimited");
-                    var packed = field.Slice(span);
-                    int pos = 0;
-                    while (pos < packed.Length)
-                        AddChildProductId(childProductIds, ProtobufWireReader.ReadVarint(packed, ref pos), what);
+                    AddRepeatedVarints(childProductIds, field, span, what, "childProductIds");
                     break;
-                }
             }
         }
 
@@ -248,8 +217,9 @@ public sealed class MtxCatalogResource : TypedResource
             Countries = countries.AsReadOnly(),
             IsBundle = Bool(fields, 7, $"{what} isBundle"),
             ContainmentType = containment is { } c ? (MtxContainmentType)c : null,
+            Children = children.AsReadOnly(),
             ChildProductIds = childProductIds.AsReadOnly(),
-            BundlePriority = ProtobufWireReader.GetVarint(fields, 10, $"{what} bundlePriority"),
+            BundlePriority = Int32(fields, 10, $"{what} bundlePriority"),
             KeyNameHash = UInt32(fields, 11, $"{what} keyNameHash"),
             KeyDescriptionHash = UInt32(fields, 12, $"{what} keyDescriptionHash"),
             KeyUpsellDescriptionHash = UInt32(fields, 13, $"{what} keyUpsellDescriptionHash"),
@@ -261,7 +231,10 @@ public sealed class MtxCatalogResource : TypedResource
             ShowVariants = Bool(fields, 19, $"{what} show_variants"),
             KeyImage = ProtobufWireReader.GetVarint(fields, 20, $"{what} keyImage"),
             ProductType = productType is { } t ? (MtxProductType)t : null,
+            ProductInfoUrl = Text(fields, span, 22, $"{what} productInfoURL"),
             IsAvailable = Bool(fields, 23, $"{what} isAvailable"),
+            ShowInPackDetail = Bool(fields, 24, $"{what} showInPackDetail"),
+            PackId = Int32(fields, 25, $"{what} packId"),
         };
     }
 
@@ -309,11 +282,32 @@ public sealed class MtxCatalogResource : TypedResource
             ProtobufWireReader.GetVarint(fields, 6, $"{what} endDate"));
     }
 
-    private static void AddChildProductId(List<ulong> ids, ulong id, string what)
+    /// <summary>
+    /// Adds the values of a repeated varint field. A repeated varint may be packed or not; the protobuf specification
+    /// requires a parser to accept both. Game data holds only the packed form.
+    /// </summary>
+    private static void AddRepeatedVarints(List<ulong> ids, ProtobufField field, ReadOnlySpan<byte> message, string what, string name)
+    {
+        if (field.WireType == ProtobufWireType.Varint)
+        {
+            AddRepeatedValue(ids, field.Value, what, name, field.Number);
+            return;
+        }
+
+        if (field.WireType != ProtobufWireType.LengthDelimited)
+            throw new ResourceFormatException(
+                $"{what} {name} (field {field.Number}) has wire type {field.WireType}, expected Varint or LengthDelimited");
+        var packed = field.Slice(message);
+        int pos = 0;
+        while (pos < packed.Length)
+            AddRepeatedValue(ids, ProtobufWireReader.ReadVarint(packed, ref pos), what, name, field.Number);
+    }
+
+    private static void AddRepeatedValue(List<ulong> ids, ulong id, string what, string name, int number)
     {
         if (ids.Count >= ProtobufWireReader.MaxFieldCount)
             throw new ResourceFormatException(
-                $"{what} has more than {ProtobufWireReader.MaxFieldCount} childProductIds (field 9)");
+                $"{what} has more than {ProtobufWireReader.MaxFieldCount} {name} (field {number})");
         ids.Add(id);
     }
 
@@ -323,18 +317,17 @@ public sealed class MtxCatalogResource : TypedResource
     /// reads as -1.
     /// </summary>
     private static int? Int32Enum(IReadOnlyList<ProtobufField> fields, int number, string what) =>
+        Int32(fields, number, what);
+
+    /// <summary>Reads an int32 field: the varint is truncated to its low 32 bits.</summary>
+    private static int? Int32(IReadOnlyList<ProtobufField> fields, int number, string what) =>
         ProtobufWireReader.GetVarint(fields, number, what) is { } value ? unchecked((int)value) : null;
 
     private static bool? Bool(IReadOnlyList<ProtobufField> fields, int number, string what) =>
         ProtobufWireReader.GetVarint(fields, number, what) is { } v ? v != 0 : null;
 
-    private static uint? UInt32(IReadOnlyList<ProtobufField> fields, int number, string what)
-    {
-        ulong? value = ProtobufWireReader.GetVarint(fields, number, what);
-        if (value > uint.MaxValue)
-            throw new ResourceFormatException($"{what} (field {number}) is 0x{value.Value:X}, which does not fit in 32 bits");
-        return (uint?)value;
-    }
+    private static uint? UInt32(IReadOnlyList<ProtobufField> fields, int number, string what) =>
+        ProtobufWireReader.GetUInt32(fields, number, what);
 
     private static string? Text(IReadOnlyList<ProtobufField> fields, ReadOnlySpan<byte> message, int number, string what) =>
         ProtobufWireReader.GetLengthDelimited(fields, number, what) is { } f ? DecodeText(f.Slice(message), what) : null;

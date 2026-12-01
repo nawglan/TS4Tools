@@ -3,9 +3,14 @@ using TS4Tools.Resources;
 namespace TS4Tools.Wrappers.CatalogResource;
 
 /// <summary>
-/// Styled Room (STRM) resource.
-/// Used for styled room presets.
+/// Magazine collection (legacy tag STRM, which the legacy wrapper calls "Styled Room"): the room a magazine collection
+/// unlocks in build/buy.
 /// Resource Type: 0x74050B1F
+/// The game calls this type MAGAZINECOLLECTION (<c>sims4/resources.pyc</c> <c>Types</c> in
+/// <c>Data/Simulation/Gameplay/core.zip</c>). Its tuning field is <c>magazinecollection</c>
+/// (<c>TunableMagazineCollection</c> in <c>sims4/tuning/tunable.pyc</c>), used by the build/buy magazine collection
+/// unlock reward (<c>rewards/reward_tuning.pyc</c> in <c>Data/Simulation/Gameplay/simulation.zip</c>). The name "Styled
+/// Room" is the legacy label; the class name and the STRM tag stay as ported.
 /// Source: STRMResource.cs lines 27-199
 /// </summary>
 public sealed class StrmResource : SimpleCatalogResource

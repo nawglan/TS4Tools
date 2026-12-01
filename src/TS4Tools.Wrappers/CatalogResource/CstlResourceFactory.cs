@@ -3,7 +3,7 @@ using TS4Tools.Resources;
 namespace TS4Tools.Wrappers.CatalogResource;
 
 /// <summary>
-/// Factory for creating CSTL (Catalog Stair Landing) resources.
+/// Factory for creating CSTL resources (the game's STYLE type; the legacy wrapper calls it "Catalog Stair Landing").
 /// Source: CSTLResource.cs lines 251-257
 /// </summary>
 [ResourceHandler(0x9F5CFF10)]

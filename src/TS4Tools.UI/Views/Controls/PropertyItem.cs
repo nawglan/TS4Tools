@@ -7,6 +7,7 @@
 // Source: legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/NewGridForm.cs lines 86-255 (list add/insert/copy/delete)
 
 using CommunityToolkit.Mvvm.Input;
+using TS4Tools.UI.Services;
 using TS4Tools.Wrappers.Attributes;
 using TS4Tools.Wrappers.CatalogResource;
 
@@ -345,7 +346,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
             // Source: S4PIPropertyGrid.cs lines 729-891 (EnumFlagsCTD: one bool per flag value)
             foreach (var name in Enum.GetNames(ValueType))
             {
-                var flag = Convert.ToUInt64(Enum.Parse(ValueType, name), CultureInfo.InvariantCulture);
+                var flag = ValueBuilder.EnumBits(Enum.Parse(ValueType, name));
                 if (flag == 0 || (flag & (flag - 1)) != 0) continue; // single bits only
                 AddChild(new PropertyItem(new FlagAccessor(this, name, flag), this, -1, null));
             }
@@ -607,7 +608,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
             }
 
             if (type.IsEnum)
-                return $"{value} (0x{Convert.ToUInt64(value, CultureInfo.InvariantCulture):X})";
+                return $"{value} (0x{ValueBuilder.EnumBits(value):X})";
 
             if (type == typeof(float) || type == typeof(double))
                 return ((IFormattable)value).ToString("R", CultureInfo.InvariantCulture);
@@ -851,11 +852,11 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         public override bool CanWrite => parent._accessor.CanWrite;
 
         public override object? GetValue() =>
-            parent.RawValue is { } v && (Convert.ToUInt64(v, CultureInfo.InvariantCulture) & flag) != 0;
+            parent.RawValue is { } v && (ValueBuilder.EnumBits(v) & flag) != 0;
 
         public override void SetValue(object? value)
         {
-            var current = parent.RawValue is { } v ? Convert.ToUInt64(v, CultureInfo.InvariantCulture) : 0UL;
+            var current = parent.RawValue is { } v ? ValueBuilder.EnumBits(v) : 0UL;
             var updated = value is true ? current | flag : current & ~flag;
             parent._accessor.SetValue(Enum.ToObject(parent.ValueType, updated));
         }

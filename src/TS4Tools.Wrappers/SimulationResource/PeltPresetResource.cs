@@ -89,7 +89,7 @@ public sealed class PeltPresetResource : TypedResource
     public bool AllowForRandom { get; private set; }
 
     /// <summary>
-    /// Sims4Studio <c>PeltLayers</c>, in file order: <see cref="PeltLayer.Instance"/> is Sims4Studio <c>LayerID</c>,
+    /// Sims4Studio <c>PeltLayers</c>, in file order: <see cref="PeltLayer.LayerId"/> is Sims4Studio <c>LayerID</c>,
     /// the instance of a pelt layer (0x26AF8338), and <see cref="PeltLayer.Color"/> its color (0xAARRGGBB).
     /// </summary>
     public IReadOnlyList<PeltLayer> PeltLayers { get; private set; } = [];

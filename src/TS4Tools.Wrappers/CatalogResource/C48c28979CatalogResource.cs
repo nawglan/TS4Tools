@@ -3,7 +3,7 @@ using TS4Tools.Resources;
 namespace TS4Tools.Wrappers.CatalogResource;
 
 /// <summary>
-/// Resource type 0x48C28979 catalog resource.
+/// Resource type 0x48C28979 catalog resource. The game calls this type LOCATOR (<c>sims4/resources.pyc</c> <c>Types</c> in <c>Data/Simulation/Gameplay/core.zip</c>).
 /// Extends ObjectCatalogResource with unknown fields and data blobs.
 /// Has version-dependent fields (DataBlob2 only present in version >= 0x19).
 ///

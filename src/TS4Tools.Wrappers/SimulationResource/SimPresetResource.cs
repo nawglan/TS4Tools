@@ -80,11 +80,11 @@ public sealed class SimPresetResource : TypedResource
     public AgeGenderFlags AgeGenderFlags { get; private set; }
 
     /// <summary>
-    /// Sims4Studio <c>Species</c>, which Sims4Studio shows as text: 1 is "Human" and 4 "SmallDog". Game data holds 1 to
-    /// 6 (2 dog, 3 cat, 4 little dog, 5 fox, 6 horse in the species field of deformer maps) and 0 in some version 1
-    /// resources.
+    /// Sims4Studio <c>Species</c>: 1 is <see cref="Species.Human"/> and 4 <see cref="Species.SmallDog"/>. Game data holds
+    /// 1 to 6 (2 <see cref="Species.Dog"/>, which Sims4Studio shows as "LargeDog", 3 cat, 4 small dog, 5 fox, 6 horse) and
+    /// 0 in some version 1 resources.
     /// </summary>
-    public uint Species { get; private set; }
+    public Species Species { get; private set; }
 
     /// <summary>
     /// Sims4Studio <c>U1</c>: uint32 that version 5 adds after <see cref="Species"/> (0 or 1; meaning not established);
@@ -132,7 +132,7 @@ public sealed class SimPresetResource : TypedResource
             throw new UnsupportedResourceVersionException("Sim preset", version, MaxSupportedVersion);
 
         var ageGenderFlags = (AgeGenderFlags)reader.ReadUInt32();
-        uint species = reader.ReadUInt32();
+        var species = (Species)reader.ReadUInt32();
         uint? unknown1 = version >= Version5 ? reader.ReadUInt32() : null;
         float sortOrder = reader.ReadSingle();
 

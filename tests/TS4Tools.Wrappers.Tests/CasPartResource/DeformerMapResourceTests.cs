@@ -366,7 +366,7 @@ public class DeformerMapResourceTests
         var resource = new DeformerMapResource(TestKey, data);
 
         resource.Version.Should().Be(7);
-        resource.Species.Should().Be(6);
+        resource.Species.Should().Be(Species.Horse);
         resource.AgeGender.Should().Be((AgeGenderFlags)0x3078);
         resource.IsShapeOrNormals.Should().Be(ShapeOrNormals.Normals);
         resource.MinRow.Should().Be(4);
@@ -399,7 +399,7 @@ public class DeformerMapResourceTests
         var resource = new DeformerMapResource(TestKey, data);
 
         resource.Version.Should().Be(9);
-        resource.Species.Should().Be(6);
+        resource.Species.Should().Be(Species.Horse);
         resource.B1.Should().Be(bytesPerLayer);
         resource.B2.Should().Be(0);
         resource.B3.Should().Be(2);
@@ -419,7 +419,7 @@ public class DeformerMapResourceTests
         var original = new DeformerMapResource(TestKey, ReadOnlyMemory<byte>.Empty)
         {
             Version = 7,
-            Species = 2,
+            Species = Species.Dog,
             HasRobeChannel = RobeChannel.Present,
             SkintightMinVal = -1f,
             SkintightDelta = 2f,
@@ -432,7 +432,7 @@ public class DeformerMapResourceTests
         data.Should().HaveCount(39 + 4 + 8 + 8);
         BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(data.Length - 4)).Should().Be(0);
         var parsed = new DeformerMapResource(TestKey, data);
-        parsed.Species.Should().Be(2);
+        parsed.Species.Should().Be(Species.Dog);
         parsed.RobeDelta.Should().Be(4f);
         parsed.ScanLines.Should().BeEmpty();
         parsed.Data.ToArray().Should().Equal(data);

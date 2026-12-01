@@ -6,6 +6,7 @@ namespace TS4Tools.Wrappers;
 /// World description (Sims4Studio <c>WorldDescriptionResource</c>): the name, region and ambience of one world (a
 /// neighborhood inside a region).
 /// Type ID: 0xA680EA4B
+/// The game calls this type WORLD_DESCRIPTION (<c>sims4/resources.pyc</c> <c>Types</c> in <c>Data/Simulation/Gameplay/core.zip</c>).
 /// </summary>
 /// <remarks>
 /// <para>Source: legacy s4pi has no wrapper for this type, and the type id does not appear anywhere in

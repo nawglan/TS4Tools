@@ -106,7 +106,7 @@ public class CasPresetResourceTests
                                           AgeGenderFlags.Elder | AgeGenderFlags.Male | AgeGenderFlags.Female);
         preset.BodyFrameGender.Should().BeNull();
         preset.Species.Should().BeNull();
-        preset.Region.Should().Be(12u);
+        preset.Region.Should().Be(SimRegion.FullFace);
         preset.BodySubType.Should().BeNull();
         preset.Archetype.Should().Be(0x1Fu);
         preset.DisplayIndex.Should().Be(30f);
@@ -114,10 +114,10 @@ public class CasPresetResourceTests
         preset.PresetDescKey.Should().Be(EmptyFnv);
         preset.Sculpts.Should().Equal(
             new CasPresetSculpt(0xEC4311CEAB0EC5BD, 0),
-            new CasPresetSculpt(0xEC4311CEAB0EC5BE, 1));
+            new CasPresetSculpt(0xEC4311CEAB0EC5BE, SimRegion.Nose));
         preset.Modifiers.Should().Equal(
-            new CasPresetModifier(0x90815B86380C265D, 0.25f, 14),
-            new CasPresetModifier(0x90815B86380C265E, 0.5f, 15));
+            new CasPresetModifier(0x90815B86380C265D, 0.25f, SimRegion.Chest),
+            new CasPresetModifier(0x90815B86380C265E, 0.5f, SimRegion.UpperChest));
         preset.IsPhysiqueSet.Should().BeTrue();
         preset.HeavyValue.Should().Be(0.41f);
         preset.FitValue.Should().Be(0f);
@@ -136,9 +136,9 @@ public class CasPresetResourceTests
         var preset = new CasPresetResource(Key, Preset(12, partReference: true));
 
         preset.Version.Should().Be(12u);
-        preset.BodyFrameGender.Should().Be(0x2000u);
-        preset.Species.Should().Be(1u);
-        preset.Region.Should().Be(12u);
+        preset.BodyFrameGender.Should().Be(AgeGenderFlags.Female);
+        preset.Species.Should().Be(Species.Human);
+        preset.Region.Should().Be(SimRegion.FullFace);
         preset.BodySubType.Should().Be(2u);
         preset.Archetype.Should().Be(0x1Fu);
         preset.DisplayIndex.Should().Be(30f);
@@ -151,7 +151,7 @@ public class CasPresetResourceTests
         preset.BonyValue.Should().BeNull();
         preset.IsPartSet.Should().BeTrue();
         preset.CasPartInstance.Should().Be(0x26475ul);
-        preset.PartBodyType.Should().Be(59u);
+        preset.PartBodyType.Should().Be(BodyType.FurBody);
         preset.ChanceForRandom.Should().Be(1f);
         preset.Tags.Should().Equal(new CaspFlag(0x6D, 0xBBD), new CaspFlag(0x6D, 0xBBE));
     }
@@ -166,7 +166,7 @@ public class CasPresetResourceTests
             .Should().Equal(0.41f, 0f, 0f, 0.26f);
         preset.IsPartSet.Should().BeTrue();
         preset.CasPartInstance.Should().Be(0x26475ul);
-        preset.PartBodyType.Should().Be(59u);
+        preset.PartBodyType.Should().Be(BodyType.FurBody);
     }
 
     /// <summary>EAA32ADD:00000000:0000000000001FFC from Data/Client/ClientDeltaBuild0.package (version 12, 252 bytes).</summary>
@@ -190,8 +190,8 @@ public class CasPresetResourceTests
 
         preset.Version.Should().Be(12u);
         preset.AgeGenderFlags.Should().Be((AgeGenderFlags)0x3078);
-        preset.BodyFrameGender.Should().Be(0x2000u);
-        preset.Species.Should().Be(1u);              // "Human"
+        preset.BodyFrameGender.Should().Be(AgeGenderFlags.Female);
+        preset.Species.Should().Be(Species.Human);              // "Human"
         preset.Region.Should().Be(0u);               // "EYES"
         preset.BodySubType.Should().Be(0u);
         preset.Archetype.Should().Be(1u);            // "CAUCASIAN" (the 1FFD export, "ASIAN", has 4)
@@ -235,10 +235,10 @@ public class CasPresetResourceTests
         // IsPhisyiqueSet 1, HeavyValue 0.41, FitValue 0, LeanValue 0, BonyValue 0.26, IsPartSet 0, 6 tags.
         var preset = new CasPresetResource(Key, Export63B4());
 
-        preset.Region.Should().Be(28u);
+        preset.Region.Should().Be(SimRegion.Body);
         preset.Archetype.Should().Be(0u);
         preset.DisplayIndex.Should().Be(0f);
-        preset.Species.Should().Be(1u);
+        preset.Species.Should().Be(Species.Human);
         preset.Sculpts.Should().BeEmpty();
         preset.Modifiers.Should().HaveCount(12);
         preset.Modifiers[0].Should().Be(new CasPresetModifier(0x8D010D847D674F6A, 0.74000001f, null));
@@ -260,9 +260,9 @@ public class CasPresetResourceTests
         var preset = new CasPresetResource(Key, Export27B28());
 
         preset.AgeGenderFlags.Should().Be((AgeGenderFlags)0x3078);
-        preset.BodyFrameGender.Should().Be(0x3000u);
-        preset.Species.Should().Be(2u);
-        preset.Region.Should().Be(32u);
+        preset.BodyFrameGender.Should().Be(AgeGenderFlags.Male | AgeGenderFlags.Female);
+        preset.Species.Should().Be(Species.Dog);
+        preset.Region.Should().Be(SimRegion.Fur);
         preset.BodySubType.Should().Be(0u);
         preset.Archetype.Should().Be(0u);
         preset.Sculpts.Should().Equal(new CasPresetSculpt(0xC9DF2B5B119DD651, null));
@@ -270,7 +270,7 @@ public class CasPresetResourceTests
         preset.IsPhysiqueSet.Should().BeFalse();
         preset.IsPartSet.Should().BeTrue();
         preset.CasPartInstance.Should().Be(0x26475ul);
-        preset.PartBodyType.Should().Be(59u);
+        preset.PartBodyType.Should().Be(BodyType.FurBody);
         preset.ChanceForRandom.Should().Be(1f);
         preset.Tags.Should().Equal(new CaspFlag(0x75, 0x6DF), new CaspFlag(0x6D, 0x51E));
     }

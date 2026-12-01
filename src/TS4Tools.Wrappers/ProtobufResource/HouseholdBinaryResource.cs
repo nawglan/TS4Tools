@@ -27,13 +27,19 @@ namespace TS4Tools.Wrappers;
 /// <c>ExtendedFormat</c> (0); they may be these zero bytes (for example an empty optional block and a flag), but that
 /// is not confirmed, so the wrapper refuses non-zero values instead of guessing a layout for them, and does not expose
 /// them.</para>
-/// <para>There is no schema to cite: the message is checked for well-formed wire format by
-/// <see cref="ProtobufWireReader"/> and exposed as <see cref="Fields"/>. The names come from Sims4Studio JSON exports of
-/// <c>B3C438F0:00000000:0275FA44B0F3D320</c> and <c>B3C438F0:00000000:01D9A0186BAD30CD</c>, and a field gets a
-/// property only when its value matches both exports: field 1 is the embedded <c>family_account</c> message (with
-/// <c>familyid</c> = field 2, equal to the instance in all 372 game resources, <c>familyname</c> = field 3 and
-/// <c>money</c> = field 4), field 3 is <c>lastplayed_simid</c> and field 5 is <c>homezone_id</c>. Other fields have no
-/// names here.</para>
+/// <para>The message is <c>FamilyData</c> in the game's own schema, Sims.proto (the game's protocolbuffers/Sims_pb2
+/// module): <c>family_account</c> (1, an <c>AccountFamilyData</c>), <c>lastplayed_idx</c> (2), <c>lastplayed_simid</c>
+/// (3), <c>lastplayed_simtime</c> (4, a float) and <c>homezone_id</c> (5). The wire format is checked by
+/// <see cref="ProtobufWireReader"/> and every top-level field is exposed as <see cref="Fields"/>. The properties cover
+/// the scalar fields of <c>FamilyData</c> and these scalar fields of <c>AccountFamilyData</c>: <c>accountid</c> (1), <c>familyid</c> (2, equal
+/// to the instance in all 372 game resources), <c>familyname</c> (3), <c>money</c> (4), <c>dirty</c> (5),
+/// <c>responsecode</c> (7) and <c>familyzoneid</c> (8). The other scalar fields of <c>AccountFamilyData</c> have no
+/// property: <c>is_npc</c> (9), <c>is_new</c> (10), <c>description</c> (11), <c>last_modified_time</c> (13),
+/// <c>original_creator_id</c> (14), <c>original_creator_string</c> (15), <c>original_creator_uuid</c> (16), <c>modifier_id</c> (17),
+/// <c>modifier_string</c> (18), <c>hashtag_description</c> (19), <c>hidden</c> (20), <c>starter_ref_id</c> (22),
+/// <c>is_player_protected</c> (24), <c>pet_removed</c> (25), <c>premade_household_template_id</c> (26) and the platform
+/// fields 27 to 32. The nested messages (the sims, the inventory) are not decoded either. A property is null when its field is absent. Two Sims4Studio JSON exports of
+/// <c>B3C438F0:00000000:0275FA44B0F3D320</c> and <c>B3C438F0:00000000:01D9A0186BAD30CD</c> agree with these names.</para>
 /// <para>The original bytes are kept and written back unchanged. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
 public sealed class HouseholdBinaryResource : TypedResource
@@ -71,8 +77,26 @@ public sealed class HouseholdBinaryResource : TypedResource
     /// <summary><c>family_account.money</c>: the household funds; null when absent.</summary>
     public ulong? Money { get; private set; }
 
+    /// <summary><c>family_account.accountid</c> (<c>AccountFamilyData</c> field 1, required in the schema); null when absent.</summary>
+    public ulong? AccountId { get; private set; }
+
+    /// <summary><c>family_account.dirty</c> (<c>AccountFamilyData</c> field 5); null when absent.</summary>
+    public bool? Dirty { get; private set; }
+
+    /// <summary><c>family_account.responsecode</c> (<c>AccountFamilyData</c> field 7, uint32); null when absent. A wider varint keeps its low 32 bits.</summary>
+    public uint? ResponseCode { get; private set; }
+
+    /// <summary><c>family_account.familyzoneid</c> (<c>AccountFamilyData</c> field 8); null when absent.</summary>
+    public ulong? FamilyZoneId { get; private set; }
+
+    /// <summary>Field 2 (<c>lastplayed_idx</c>): the index of the sim that was played last; null when absent.</summary>
+    public ulong? LastPlayedIdx { get; private set; }
+
     /// <summary>Field 3 (<c>lastplayed_simid</c>): the sim that was played last; null when absent.</summary>
     public ulong? LastPlayedSimId { get; private set; }
+
+    /// <summary>Field 4 (<c>lastplayed_simtime</c>, a float); null when absent.</summary>
+    public float? LastPlayedSimTime { get; private set; }
 
     /// <summary>Field 5 (<c>homezone_id</c>): the home zone (lot); 0 for an unplaced household, null when absent.</summary>
     public ulong? HomeZoneId { get; private set; }
@@ -132,18 +156,35 @@ public sealed class HouseholdBinaryResource : TypedResource
         ulong? familyId = null;
         string? familyName = null;
         ulong? money = null;
+        ulong? accountId = null;
+        bool? dirty = null;
+        uint? responseCode = null;
+        ulong? familyZoneId = null;
         if (ProtobufWireReader.GetLengthDelimited(fields, 1, "Household family_account") is { } accountField)
         {
             var account = accountField.Slice(message);
             var accountFields = ProtobufWireReader.ReadFields(account);
             familyId = ProtobufWireReader.GetVarint(accountFields, 2, "Household familyid");
             money = ProtobufWireReader.GetVarint(accountFields, 4, "Household money");
+            accountId = ProtobufWireReader.GetVarint(accountFields, 1, "Household accountid");
+            dirty = ProtobufWireReader.GetVarint(accountFields, 5, "Household dirty") is { } d ? d != 0 : null;
+            responseCode = ProtobufWireReader.GetUInt32(accountFields, 7, "Household responsecode");
+            familyZoneId = ProtobufWireReader.GetVarint(accountFields, 8, "Household familyzoneid");
             if (ProtobufWireReader.GetLengthDelimited(accountFields, 3, "Household familyname") is { } nameField)
                 familyName = Encoding.UTF8.GetString(nameField.Slice(account));
         }
 
         ulong? lastPlayedSimId = ProtobufWireReader.GetVarint(fields, 3, "Household lastplayed_simid");
         ulong? homeZoneId = ProtobufWireReader.GetVarint(fields, 5, "Household homezone_id");
+        ulong? lastPlayedIdx = ProtobufWireReader.GetVarint(fields, 2, "Household lastplayed_idx");
+        float? lastPlayedSimTime = null;
+        if (ProtobufWireReader.FindLast(fields, 4) is { } timeField)
+        {
+            if (timeField.WireType != ProtobufWireType.Fixed32)
+                throw new ResourceFormatException(
+                    $"Household lastplayed_simtime (field 4) has wire type {timeField.WireType}, expected Fixed32");
+            lastPlayedSimTime = BitConverter.UInt32BitsToSingle((uint)timeField.Value);
+        }
 
         _raw = data.ToArray();
         _messageOffset = headerSize;
@@ -155,6 +196,12 @@ public sealed class HouseholdBinaryResource : TypedResource
         Money = money;
         LastPlayedSimId = lastPlayedSimId;
         HomeZoneId = homeZoneId;
+        AccountId = accountId;
+        Dirty = dirty;
+        ResponseCode = responseCode;
+        FamilyZoneId = familyZoneId;
+        LastPlayedIdx = lastPlayedIdx;
+        LastPlayedSimTime = lastPlayedSimTime;
     }
 
     /// <inheritdoc/>

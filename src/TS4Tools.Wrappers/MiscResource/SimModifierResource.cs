@@ -1,4 +1,5 @@
 using TS4Tools.Resources;
+using TS4Tools.Wrappers.CasPartResource;
 
 namespace TS4Tools.Wrappers;
 
@@ -12,7 +13,7 @@ namespace TS4Tools.Wrappers;
 /// - ContexData header (version, key lists)
 /// - Version: uint32
 /// - Gender: uint32
-/// - Region: uint32
+/// - Region: uint32 (SimRegion)
 /// - LinkTag: uint32
 /// - BonePoseKey: TGIBlock (ITG order, 16 bytes)
 /// - DeformerMapShapeKey: TGIBlock (ITG order, 16 bytes)
@@ -51,8 +52,8 @@ public sealed class SimModifierResource : TypedResource
     #region Fields
 
     private uint _version;
-    private uint _gender;
-    private uint _region;
+    private AgeGenderFlags _gender;
+    private SimRegion _region;
     private uint _subRegion;
     private uint _linkTag;
     private ResourceKey _bonePoseKey;
@@ -86,9 +87,11 @@ public sealed class SimModifierResource : TypedResource
     }
 
     /// <summary>
-    /// The gender flag.
+    /// The ages and genders the modifier is for (legacy name <c>Gender</c>). The value holds age bits as well as gender
+    /// bits, for example 0x307C (teen to elder, male and female) in game data, so it is typed as
+    /// <see cref="AgeGenderFlags"/>; the bytes are the same uint32.
     /// </summary>
-    public uint Gender
+    public AgeGenderFlags Gender
     {
         get => _gender;
         set
@@ -102,9 +105,9 @@ public sealed class SimModifierResource : TypedResource
     }
 
     /// <summary>
-    /// The body region.
+    /// The body region (game <c>SimRegion</c>).
     /// </summary>
-    public uint Region
+    public SimRegion Region
     {
         get => _region;
         set
@@ -287,10 +290,10 @@ public sealed class SimModifierResource : TypedResource
             throw new ResourceFormatException(
                 $"SMOD data too short for its version {_version} fields: {data.Length - offset} bytes, {fixedSize} needed");
 
-        _gender = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
+        _gender = (AgeGenderFlags)BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
         offset += 4;
 
-        _region = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
+        _region = (SimRegion)BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
         offset += 4;
 
         if (_version >= SubRegionVersion)
@@ -369,9 +372,9 @@ public sealed class SimModifierResource : TypedResource
         // Source: SimModifierResource.UnParse lines 72-75
         BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), Version);
         offset += 4;
-        BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), Gender);
+        BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), (uint)Gender);
         offset += 4;
-        BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), Region);
+        BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), (uint)Region);
         offset += 4;
         if (Version >= SubRegionVersion)
         {

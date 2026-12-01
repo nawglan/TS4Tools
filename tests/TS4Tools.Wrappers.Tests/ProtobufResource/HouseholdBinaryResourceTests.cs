@@ -49,6 +49,69 @@ public class HouseholdBinaryResourceTests
         return [.. header, .. Message, .. trailer];
     }
 
+    private static byte[] Wrap(params byte[][] fields)
+    {
+        byte[] message = [.. fields.SelectMany(f => f)];
+        return [0, 0, 0, 0, (byte)message.Length, 0, 0, 0, .. message];
+    }
+
+    [Fact]
+    public void Parse_RealMessage_ReadsTheSchemaScalars()
+    {
+        var hh = new HouseholdBinaryResource(Key, Build(0));
+
+        hh.AccountId.Should().Be(0x2dd921d98ul);
+        hh.LastPlayedIdx.Should().Be(0ul);
+        hh.LastPlayedSimTime.Should().Be(0f);
+        hh.Dirty.Should().BeNull();
+        hh.ResponseCode.Should().BeNull();
+        hh.FamilyZoneId.Should().BeNull();
+    }
+
+    [Fact]
+    public void Parse_SchemaScalars_AreRead()
+    {
+        var data = Wrap(
+            [0x0A, 0x08, 0x08, 0x2A, 0x28, 0x01, 0x38, 0x07, 0x40, 0x09],   // 1 family_account: accountid 42, dirty, responsecode 7, familyzoneid 9
+            [0x10, 0x03],                                                     // 2 lastplayed_idx 3
+            [0x25, 0x00, 0x00, 0xC0, 0x3F]);                                  // 4 lastplayed_simtime 1.5
+
+        var hh = new HouseholdBinaryResource(Key, data);
+
+        hh.AccountId.Should().Be(42ul);
+        hh.Dirty.Should().BeTrue();
+        hh.ResponseCode.Should().Be(7u);
+        hh.FamilyZoneId.Should().Be(9ul);
+        hh.LastPlayedIdx.Should().Be(3ul);
+        hh.LastPlayedSimTime.Should().Be(1.5f);
+        hh.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Parse_ResponseCodeAbove32Bits_KeepsTheLow32Bits()
+    {
+        // family_account { responsecode = 2^32 + 5 }: a uint32 keeps the low 32 bits, as the protobuf specification says.
+        byte[] account = [0x0A, 0x06, 0x38, 0x85, 0x80, 0x80, 0x80, 0x10];
+
+        new HouseholdBinaryResource(Key, Wrap(account)).ResponseCode.Should().Be(5u);
+    }
+
+    [Fact]
+    public void Parse_SimTimeWithWrongWireType_IsRefused()
+    {
+        var act = () => new HouseholdBinaryResource(Key, Wrap([0x20, 0x01]));
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*lastplayed_simtime*Fixed32*");
+    }
+
+    [Fact]
+    public void Parse_LastPlayedIdxWithWrongWireType_IsRefused()
+    {
+        var act = () => new HouseholdBinaryResource(Key, Wrap([0x15, 0, 0, 0, 0]));
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*(field 2)*expected Varint*");
+    }
+
     [Theory]
     [InlineData(0u, 58)]
     [InlineData(1u, 59)]
