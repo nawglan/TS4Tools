@@ -88,14 +88,12 @@ public class HouseholdBinaryResourceTests
     }
 
     [Fact]
-    public void Parse_ResponseCodeAbove32Bits_IsRefused()
+    public void Parse_ResponseCodeAbove32Bits_KeepsTheLow32Bits()
     {
-        // family_account { responsecode = 2^32 }
-        byte[] account = [0x0A, 0x06, 0x38, 0x80, 0x80, 0x80, 0x80, 0x10];
+        // family_account { responsecode = 2^32 + 5 }: a uint32 keeps the low 32 bits, as the protobuf specification says.
+        byte[] account = [0x0A, 0x06, 0x38, 0x85, 0x80, 0x80, 0x80, 0x10];
 
-        var act = () => new HouseholdBinaryResource(Key, Wrap(account));
-
-        act.Should().Throw<ResourceFormatException>().WithMessage("*responsecode*32 bits*");
+        new HouseholdBinaryResource(Key, Wrap(account)).ResponseCode.Should().Be(5u);
     }
 
     [Fact]

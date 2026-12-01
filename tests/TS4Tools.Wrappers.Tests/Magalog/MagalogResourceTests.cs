@@ -1173,13 +1173,11 @@ public class MagalogResourceTests
     }
 
     [Fact]
-    public void Parse_LinkTypeTooLargeFor32Bits_IsRefused()
+    public void Parse_LinkTypeTooLargeFor32Bits_KeepsTheLow32Bits()
     {
-        var link = MessageField(1, VarintField(1, 0x1_0000_0000));
+        var link = MessageField(1, VarintField(1, 0x1_0000_0005));
 
-        var act = () => new MagalogResource(Key, Build(14, 2, a: link));
-
-        act.Should().Throw<ResourceFormatException>().WithMessage("*32 bits*");
+        new MagalogResource(Key, Build(14, 2, a: link)).ResourceKeys[0].ResourceType.Should().Be(5u);
     }
 
     private static byte[] Fixed64Field(int number, ulong value) =>
@@ -1210,13 +1208,15 @@ public class MagalogResourceTests
     }
 
     [Fact]
-    public void Parse_LotIdAbove32Bits_IsRefused()
+    public void Parse_LotIdAbove32Bits_KeepsTheLow32Bits()
     {
-        var b = VarintField(1, 0x1_0000_0000);
+        // lot_id is a uint32: a protobuf parser keeps the low 32 bits of a wider varint.
+        var data = Build(14, 2, b: VarintField(1, 0x1_0000_0005));
 
-        var act = () => new MagalogResource(Key, Build(14, 2, b: b));
+        var magalog = new MagalogResource(Key, data);
 
-        act.Should().Throw<ResourceFormatException>().WithMessage("*lot_id*32 bits*");
+        magalog.LotId.Should().Be(5u);
+        magalog.Data.ToArray().Should().Equal(data);
     }
 
     [Fact]
@@ -1284,21 +1284,19 @@ public class MagalogResourceTests
     }
 
     [Fact]
-    public void Parse_MaterialVariantAbove32Bits_IsRefused()
+    public void Parse_MaterialVariantAbove32Bits_KeepsTheLow32Bits()
     {
-        var act = () => new MagalogResource(Key, Build(14, 2, b: MessageB(ObjectOf(VarintField(22, 0x1_0000_0000)))));
-
-        act.Should().Throw<ResourceFormatException>().WithMessage("*material_variant*32 bits*");
+        new MagalogResource(Key, Build(14, 2, b: MessageB(ObjectOf(VarintField(22, 0x1_0000_0005)))))
+            .LotObjects[0].MaterialVariant.Should().Be(5u);
     }
 
     [Fact]
-    public void Parse_ModelOverrideKeyTypeAbove32Bits_IsRefused()
+    public void Parse_ModelOverrideKeyTypeAbove32Bits_KeepsTheLow32Bits()
     {
-        var key = MessageField(17, VarintField(1, 0x1_0000_0000));
+        var key = MessageField(17, VarintField(1, 0x1_0000_0005));
 
-        var act = () => new MagalogResource(Key, Build(14, 2, b: MessageB(ObjectOf(key))));
-
-        act.Should().Throw<ResourceFormatException>().WithMessage("*32 bits*");
+        new MagalogResource(Key, Build(14, 2, b: MessageB(ObjectOf(key))))
+            .LotObjects[0].ModelOverrideKey!.Value.ResourceType.Should().Be(5u);
     }
 
     [Fact]

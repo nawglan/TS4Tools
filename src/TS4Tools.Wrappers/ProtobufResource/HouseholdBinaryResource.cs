@@ -79,7 +79,7 @@ public sealed class HouseholdBinaryResource : TypedResource
     /// <summary><c>family_account.dirty</c> (<c>AccountFamilyData</c> field 5); null when absent.</summary>
     public bool? Dirty { get; private set; }
 
-    /// <summary><c>family_account.responsecode</c> (<c>AccountFamilyData</c> field 7, uint32); null when absent. A larger value is refused.</summary>
+    /// <summary><c>family_account.responsecode</c> (<c>AccountFamilyData</c> field 7, uint32); null when absent. A wider varint keeps its low 32 bits.</summary>
     public uint? ResponseCode { get; private set; }
 
     /// <summary><c>family_account.familyzoneid</c> (<c>AccountFamilyData</c> field 8); null when absent.</summary>
@@ -164,10 +164,7 @@ public sealed class HouseholdBinaryResource : TypedResource
             money = ProtobufWireReader.GetVarint(accountFields, 4, "Household money");
             accountId = ProtobufWireReader.GetVarint(accountFields, 1, "Household accountid");
             dirty = ProtobufWireReader.GetVarint(accountFields, 5, "Household dirty") is { } d ? d != 0 : null;
-            ulong? code = ProtobufWireReader.GetVarint(accountFields, 7, "Household responsecode");
-            if (code > uint.MaxValue)
-                throw new ResourceFormatException($"Household responsecode is {code}, which does not fit in 32 bits");
-            responseCode = (uint?)code;
+            responseCode = ProtobufWireReader.GetUInt32(accountFields, 7, "Household responsecode");
             familyZoneId = ProtobufWireReader.GetVarint(accountFields, 8, "Household familyzoneid");
             if (ProtobufWireReader.GetLengthDelimited(accountFields, 3, "Household familyname") is { } nameField)
                 familyName = Encoding.UTF8.GetString(nameField.Slice(account));

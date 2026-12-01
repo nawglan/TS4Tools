@@ -125,7 +125,7 @@ public sealed class BlueprintResource : TypedResource
 
     /// <summary>
     /// The lot id (<c>LotObjectList.lot_id</c>, a <c>uint32</c> in LotTemplate.proto): varint field 1 of the message;
-    /// null if there is none. A value above 32 bits is refused with <see cref="ResourceFormatException"/>. When the field repeats,
+    /// null if there is none. A wider varint keeps its low 32 bits, as the protobuf specification says. When the field repeats,
     /// the last value counts, as it does for a protobuf parser. Unlike a protobuf parser, the wrapper refuses the
     /// resource when the last field 1 has another wire type, as the TRAY and HHBN wrappers do for their fields: no
     /// game blueprint has one, and such a value cannot be a lot id.
@@ -193,10 +193,7 @@ public sealed class BlueprintResource : TypedResource
             throw new ResourceFormatException($"Blueprint lot-objects length {objectsLength} runs past the data");
         const int objectsOffset = 12;
         var fields = ProtobufWireReader.ReadFields(b.Slice(objectsOffset, (int)objectsLength));
-        ulong? lotId64 = ProtobufWireReader.GetVarint(fields, 1, "Blueprint lot_id");
-        if (lotId64 > uint.MaxValue)
-            throw new ResourceFormatException($"Blueprint lot_id is {lotId64}, which does not fit in 32 bits");
-        uint? lotId = (uint?)lotId64;
+        uint? lotId = ProtobufWireReader.GetUInt32(fields, 1, "Blueprint lot_id");
         int pos = objectsOffset + (int)objectsLength;
 
         // U2 and object fallbacks.

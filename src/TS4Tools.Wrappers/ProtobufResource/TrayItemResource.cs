@@ -125,10 +125,10 @@ public sealed class TrayItemResource : TypedResource
     /// </summary>
     public int? VerifyCode { get; private set; }
 
-    /// <summary>Field 20 (<c>custom_image_count</c>, uint32); null when absent. A larger value is refused.</summary>
+    /// <summary>Field 20 (<c>custom_image_count</c>, uint32); null when absent. A wider varint keeps its low 32 bits.</summary>
     public uint? CustomImageCount { get; private set; }
 
-    /// <summary>Field 21 (<c>mannequin_count</c>, uint32); null when absent. A larger value is refused.</summary>
+    /// <summary>Field 21 (<c>mannequin_count</c>, uint32); null when absent. A wider varint keeps its low 32 bits.</summary>
     public uint? MannequinCount { get; private set; }
 
     /// <summary>Length of the data in bytes.</summary>
@@ -194,13 +194,8 @@ public sealed class TrayItemResource : TypedResource
     private static string? Text(IReadOnlyList<ProtobufField> fields, ReadOnlySpan<byte> message, int number, string what) =>
         ProtobufWireReader.GetLengthDelimited(fields, number, what) is { } f ? Encoding.UTF8.GetString(f.Slice(message)) : null;
 
-    private static uint? UInt32(IReadOnlyList<ProtobufField> fields, int number, string what)
-    {
-        ulong? value = ProtobufWireReader.GetVarint(fields, number, what);
-        if (value > uint.MaxValue)
-            throw new ResourceFormatException($"{what} is {value}, which does not fit in 32 bits");
-        return (uint?)value;
-    }
+    private static uint? UInt32(IReadOnlyList<ProtobufField> fields, int number, string what) =>
+        ProtobufWireReader.GetUInt32(fields, number, what);
 
     /// <inheritdoc/>
     protected override ReadOnlyMemory<byte> Serialize() => _raw;

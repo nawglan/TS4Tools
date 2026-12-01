@@ -324,16 +324,17 @@ public class BlueprintResourceTests
     }
 
     [Fact]
-    public void Parse_LotIdAbove32Bits_IsRefused()
+    public void Parse_LotIdAbove32Bits_KeepsTheLow32Bits()
     {
-        // lot_id is a uint32 in LotTemplate.proto. Replace the 9-byte objects message with field 1 = 2^32 (a 5-byte
-        // varint) and an empty field 3 (1A 01 00) so that the length stays 9.
-        byte[] message = [0x08, 0x80, 0x80, 0x80, 0x80, 0x10, 0x1A, 0x01, 0x00];
+        // lot_id is a uint32 in LotTemplate.proto. Replace the 9-byte objects message with field 1 = 2^32 + 5 (a 5-byte
+        // varint) and an empty field 3 (1A 01 00) so that the length stays 9. A protobuf parser keeps the low 32 bits.
+        byte[] message = [0x08, 0x85, 0x80, 0x80, 0x80, 0x10, 0x1A, 0x01, 0x00];
         var data = WithBody(b => message.CopyTo(b, 12));
 
-        var act = () => new BlueprintResource(Key, data);
+        var bpt = new BlueprintResource(Key, data);
 
-        act.Should().Throw<ResourceFormatException>().WithMessage("*lot_id*32 bits*");
+        bpt.LotId.Should().Be(5u);
+        bpt.Data.ToArray().Should().Equal(data);
     }
 
     [Fact]

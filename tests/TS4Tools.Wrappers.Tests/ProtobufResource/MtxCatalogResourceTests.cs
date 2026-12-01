@@ -503,8 +503,14 @@ public class MtxCatalogResourceTests
     [Theory]
     [InlineData(1, "type")]
     [InlineData(2, "group")]
-    public void Parse_InstanceTypeOrGroupAbove32Bits_Throws(int number, string name) =>
-        ShouldRefuse(Product(1, BytesField(4, VarintField(number, 0x1_0000_0000))), $"*{name} (field {number})*32 bits*");
+    public void Parse_InstanceTypeOrGroupAbove32Bits_KeepsTheLow32Bits(int number, string name)
+    {
+        // The protobuf specification reads a uint32 field from a wider varint by keeping its low 32 bits.
+        var instance = new MtxCatalogResource(Key, Product(1, BytesField(4, VarintField(number, 0x1_0000_0005))))
+            .Products[0].Instances[0];
+
+        (name == "type" ? instance.Type : instance.Group).Should().Be(5u);
+    }
 
     [Fact]
     public void Parse_InstanceThatIsNotAMessage_Throws() =>
@@ -515,8 +521,19 @@ public class MtxCatalogResourceTests
     [InlineData(12, "keyDescriptionHash")]
     [InlineData(13, "keyUpsellDescriptionHash")]
     [InlineData(17, "celebrationPriority")]
-    public void Parse_UInt32FieldAbove32Bits_Throws(int number, string name) =>
-        ShouldRefuse(Product(1, VarintField(number, 0x1_0000_0000)), $"*{name} (field {number})*32 bits*");
+    public void Parse_UInt32FieldAbove32Bits_KeepsTheLow32Bits(int number, string name)
+    {
+        var product = new MtxCatalogResource(Key, Product(1, VarintField(number, 0x1_0000_0005))).Products[0];
+
+        uint? value = name switch
+        {
+            "keyNameHash" => product.KeyNameHash,
+            "keyDescriptionHash" => product.KeyDescriptionHash,
+            "keyUpsellDescriptionHash" => product.KeyUpsellDescriptionHash,
+            _ => product.CelebrationPriority,
+        };
+        value.Should().Be(5u);
+    }
 
     [Theory]
     [InlineData(0x8000_0000ul, int.MinValue)]

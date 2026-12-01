@@ -182,6 +182,14 @@ public static class ProtobufWireReader
     }
 
     /// <summary>
+    /// Returns the value of the last varint field <paramref name="number"/> as a uint32, or null when it is absent. A wider
+    /// varint keeps its low 32 bits: the protobuf specification parses a number that does not fit its type as a C++ cast
+    /// to that type would. The wrappers use this one rule for every uint32 field (int32 fields cast to int the same way).
+    /// </summary>
+    internal static uint? GetUInt32(IReadOnlyList<ProtobufField> fields, int number, string what) =>
+        GetVarint(fields, number, what) is { } value ? unchecked((uint)value) : null;
+
+    /// <summary>
     /// Returns the payload of the last length-delimited field <paramref name="number"/>, or null when it is absent;
     /// refuses the field when it has another wire type.
     /// </summary>

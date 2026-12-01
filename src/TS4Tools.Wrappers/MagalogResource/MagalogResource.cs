@@ -222,8 +222,8 @@ public sealed class MagalogResource : TypedResource
     public IReadOnlyList<ResourceKey> ResourceKeys { get; private set; } = [];
 
     /// <summary>
-    /// <c>LotObjectList.lot_id</c> (<c>uint32</c>, field 1 of message B; 0 in game data), or null when absent. A value
-    /// above 32 bits is refused with <see cref="ResourceFormatException"/>.
+    /// <c>LotObjectList.lot_id</c> (<c>uint32</c>, field 1 of message B; 0 in game data), or null when absent. A wider
+    /// varint keeps its low 32 bits, as the protobuf specification says.
     /// </summary>
     public uint? LotId { get; private set; }
 
@@ -502,8 +502,8 @@ public sealed class MagalogResource : TypedResource
             RequireMessage(field, "link");
             CheckCap(links.Count + 1, "links");
             var entry = ProtobufWireReader.ReadFields(field.Slice(message));
-            uint type = ToUInt32(ProtobufWireReader.GetVarint(entry, 1, "Magalog link type"), "link type");
-            uint group = ToUInt32(ProtobufWireReader.GetVarint(entry, 2, "Magalog link group"), "link group");
+            uint type = Low32(ProtobufWireReader.GetVarint(entry, 1, "Magalog link type"));
+            uint group = Low32(ProtobufWireReader.GetVarint(entry, 2, "Magalog link group"));
             ulong instance = ProtobufWireReader.GetVarint(entry, 3, "Magalog link instance") ?? 0;
             links.Add(new ResourceKey(type, group, instance));
         }
@@ -526,7 +526,7 @@ public sealed class MagalogResource : TypedResource
 
         objects = [.. list];
         ulong? lotId = ProtobufWireReader.GetVarint(fields, 1, "Magalog objects field 1");
-        return lotId is null ? null : ToUInt32(lotId, "lot_id");
+        return lotId is null ? null : Low32(lotId);
     }
 
     private static MagalogLotObject ReadObject(ReadOnlySpan<byte> message)
@@ -564,8 +564,8 @@ public sealed class MagalogResource : TypedResource
         if (ProtobufWireReader.GetLengthDelimited(f, 17, "Magalog model_override_key") is { } f17)
         {
             var k = ProtobufWireReader.ReadFields(f17.Slice(message));
-            uint type = ToUInt32(ProtobufWireReader.GetVarint(k, 1, "Magalog model_override_key type"), "model_override_key type");
-            uint group = ToUInt32(ProtobufWireReader.GetVarint(k, 2, "Magalog model_override_key group"), "model_override_key group");
+            uint type = Low32(ProtobufWireReader.GetVarint(k, 1, "Magalog model_override_key type"));
+            uint group = Low32(ProtobufWireReader.GetVarint(k, 2, "Magalog model_override_key group"));
             ulong instance = ProtobufWireReader.GetVarint(k, 3, "Magalog model_override_key instance") ?? 0;
             modelOverrideKey = new ResourceKey(type, group, instance);
         }
@@ -599,26 +599,26 @@ public sealed class MagalogResource : TypedResource
         return new MagalogLotObject(
             Varint(f, 1),
             new MagalogQuatPos(translation, orientation),
-            ToUInt32(Varint(f, 4), "object_def_guid"),
+            Low32(Varint(f, 4)),
             unchecked((int)Varint(f, 5)),
             Varint(f, 6),
-            ToUInt32(Varint(f, 7), "slot_hash"),
-            ToUInt32(Varint(f, 8), "slot_index"),
-            ToUInt32(Varint(f, 9), "object_state_idx"),
-            ToUInt32(Varint(f, 10), "parent_type"),
+            Low32(Varint(f, 7)),
+            Low32(Varint(f, 8)),
+            Low32(Varint(f, 9)),
+            Low32(Varint(f, 10)),
             Varint(f, 11),
             lightColor,
             Float(f, 13),
             Float(f, 14),
             Varint(f, 15),
-            ToUInt32(Varint(f, 16), "geo_state_id"),
-            ToUInt32(Varint(f, 18), "material_state_id"),
-            flags is null ? null : ToUInt32(flags, "buildbuy_use_flags"),
+            Low32(Varint(f, 16)),
+            Low32(Varint(f, 18)),
+            flags is null ? null : Low32(flags),
             modelOverrideKey,
             textureId,
             attributes,
-            materialVariant is null ? null : ToUInt32(materialVariant, "material_variant"),
-            textureEffect is null ? null : ToUInt32(textureEffect, "texture_effect"),
+            materialVariant is null ? null : Low32(materialVariant),
+            textureEffect is null ? null : Low32(textureEffect),
             multicolor);
     }
 
@@ -643,14 +643,11 @@ public sealed class MagalogResource : TypedResource
                 $"Magalog {what} (field {field.Number}) has wire type {field.WireType}, expected LengthDelimited");
     }
 
-    private static uint ToUInt32(ulong? value, string what)
-    {
-        if (value is null)
-            return 0;
-        if (value > uint.MaxValue)
-            throw new ResourceFormatException($"Magalog {what} is {value}, which does not fit in 32 bits");
-        return (uint)value.Value;
-    }
+    /// <summary>
+    /// A uint32 field (0 when absent): a wider varint keeps its low 32 bits, the rule of
+    /// <see cref="ProtobufWireReader.GetUInt32"/>.
+    /// </summary>
+    private static uint Low32(ulong? value) => unchecked((uint)(value ?? 0));
 
     /// <inheritdoc/>
     protected override ReadOnlyMemory<byte> Serialize() => _raw;

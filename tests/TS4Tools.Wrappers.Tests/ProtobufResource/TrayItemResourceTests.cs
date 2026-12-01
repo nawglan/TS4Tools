@@ -132,11 +132,12 @@ public class TrayItemResourceTests
     [Theory]
     [InlineData(20)]
     [InlineData(21)]
-    public void Parse_CountAbove32Bits_IsRefused(int number)
+    public void Parse_CountAbove32Bits_KeepsTheLow32Bits(int number)
     {
-        var act = () => new TrayItemResource(Key, Wrap(VarintField(number, 0x1_0000_0000)));
+        // The protobuf specification reads a uint32 field from a wider varint by keeping its low 32 bits.
+        var tray = new TrayItemResource(Key, Wrap(VarintField(number, 0x1_0000_0005)));
 
-        act.Should().Throw<ResourceFormatException>().WithMessage("*32 bits*");
+        (number == 20 ? tray.CustomImageCount : tray.MannequinCount).Should().Be(5u);
     }
 
     [Theory]

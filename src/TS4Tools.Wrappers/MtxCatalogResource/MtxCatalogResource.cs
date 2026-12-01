@@ -65,7 +65,8 @@ namespace TS4Tools.Wrappers;
 /// <c>celebrationPriority</c> 400, <c>localizedImages</c> false, <c>show_variants</c> false, <c>keyImage</c> 0,
 /// <c>isAvailable</c> true, <c>showInPackDetail</c> true and <c>packId</c> -1. A bool is true for any nonzero varint, as the
 /// protobuf specification says. An enum (<c>containmentType</c>, <c>productType</c>) and an int32 (<c>bundlePriority</c>,
-/// <c>packId</c>) have their varint truncated to the low 32 bits, also as the specification says. Enum-like strings
+/// <c>packId</c>) have their varint truncated to the low 32 bits, also as the specification says, and so does a uint32
+/// (<c>type</c>, <c>group</c>, the three key hashes, <c>celebrationPriority</c>). Enum-like strings
 /// (<c>currencyType</c>, <c>priceType</c>) are kept as the strings the bytes hold. All varints are in their shortest
 /// form.</para>
 /// <para>Opaque layout (439 resources, 6,401 to 2,322,433 bytes, instances such as 0x328B73765CC51DC1 in the
@@ -79,8 +80,7 @@ namespace TS4Tools.Wrappers;
 /// file, so the payload is kept as bytes. Sims4Studio does not open these resources either.</para>
 /// <para>The wrapper refuses: an opaque payload that is empty or not a multiple of 256 bytes; protobuf that is not
 /// well formed; a catalog, product, instance, country or price field that has a property here but another wire type; a
-/// product without <c>id</c> or <c>offerid</c>; a uint32 field (<c>type</c>, <c>group</c>, the three key hashes,
-/// <c>celebrationPriority</c>) above 0xFFFFFFFF; more than <see cref="ProtobufWireReader.MaxFieldCount"/>
+/// product without <c>id</c> or <c>offerid</c>; more than <see cref="ProtobufWireReader.MaxFieldCount"/>
 /// <c>childProductIds</c> or <c>children</c>; and a string that is not UTF-8. Other fields are kept and not checked. The original bytes
 /// are kept and written back unchanged. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
@@ -326,13 +326,8 @@ public sealed class MtxCatalogResource : TypedResource
     private static bool? Bool(IReadOnlyList<ProtobufField> fields, int number, string what) =>
         ProtobufWireReader.GetVarint(fields, number, what) is { } v ? v != 0 : null;
 
-    private static uint? UInt32(IReadOnlyList<ProtobufField> fields, int number, string what)
-    {
-        ulong? value = ProtobufWireReader.GetVarint(fields, number, what);
-        if (value > uint.MaxValue)
-            throw new ResourceFormatException($"{what} (field {number}) is 0x{value.Value:X}, which does not fit in 32 bits");
-        return (uint?)value;
-    }
+    private static uint? UInt32(IReadOnlyList<ProtobufField> fields, int number, string what) =>
+        ProtobufWireReader.GetUInt32(fields, number, what);
 
     private static string? Text(IReadOnlyList<ProtobufField> fields, ReadOnlySpan<byte> message, int number, string what) =>
         ProtobufWireReader.GetLengthDelimited(fields, number, what) is { } f ? DecodeText(f.Slice(message), what) : null;
