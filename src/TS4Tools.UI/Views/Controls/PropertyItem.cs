@@ -334,13 +334,15 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// </para>
     /// <para>
     /// When the value changed, the child rows are rebuilt, because struct rows edit a copy of the old value, list and
-    /// object rows read the old object, and flag rows must read the new bits. If the value cannot be read or the child
-    /// rows cannot be built, the row still raises a change, so it shows its error. Only this row is refreshed, not the
-    /// rows of other properties of a nested object.
+    /// object rows read the old object, and flag rows must read the new bits. If the value cannot be read, the row
+    /// raises a change so that it shows its error. If the value cannot be read or the child rows cannot be built, the
+    /// row removes its child rows and forgets the reported value, so the next refresh tries again. Only this row is
+    /// refreshed, not the rows of other properties of a nested object.
     /// </para>
     /// </remarks>
     public void RefreshValue()
     {
+        bool failed = false;
         try
         {
             var current = _accessor.GetValue();
@@ -350,9 +352,14 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         }
         catch (Exception ex) when (IsReadFailure(ex))
         {
-            // Fall through: the raise below shows the error text and forgets the reported value.
+            // No child rows that read an old or a partly built value stay behind.
+            failed = true;
+            if (_children != null)
+                ClearChildren();
         }
         RaiseValueChanged();
+        if (failed)
+            _hasReportedValue = false;
     }
 
     /// <summary>Records the current value as the one this row reported, or forgets it if it cannot be read.</summary>
@@ -373,7 +380,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// <summary>
     /// Gets whether <paramref name="ex"/> is a failure to read a property or to build rows from its value: a getter that
     /// throws, a row that cannot be read without arguments (an indexer of a legacy wrapper), or a value that cannot be
-    /// converted. It includes every exception that the other read and display catches of this class handle.
+    /// converted. Every read and display catch of this class uses it, so they cannot drift apart.
     /// </summary>
     internal static bool IsReadFailure(Exception ex) =>
         ex is TargetInvocationException or TargetParameterCountException or InvalidOperationException
@@ -400,7 +407,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         {
             value = _accessor.GetValue();
         }
-        catch (Exception ex) when (ex is TargetInvocationException or InvalidOperationException or NotSupportedException or ArgumentException or IndexOutOfRangeException)
+        catch (Exception ex) when (IsReadFailure(ex))
         {
             return;
         }
@@ -535,7 +542,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         {
             return PropertyListAdapter.TryCreate(_accessor.GetValue(), _accessor.ValueType, _accessor.CanWrite ? SetRawValue : null);
         }
-        catch (Exception ex) when (ex is TargetInvocationException or InvalidOperationException)
+        catch (Exception ex) when (IsReadFailure(ex))
         {
             return null;
         }
@@ -615,7 +622,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
             {
                 return _accessor.GetValue();
             }
-            catch (Exception ex) when (ex is TargetInvocationException or InvalidOperationException or NotSupportedException or ArgumentException or IndexOutOfRangeException)
+            catch (Exception ex) when (IsReadFailure(ex))
             {
                 return null;
             }
@@ -696,7 +703,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
             if (text == value.GetType().FullName) text = $"({GetSimpleTypeName(value.GetType())})";
             return text.Length > 200 ? text[..200] + "..." : text;
         }
-        catch (Exception ex) when (ex is TargetInvocationException or InvalidOperationException or NotSupportedException or ArgumentException or IndexOutOfRangeException or FormatException or InvalidCastException or OverflowException)
+        catch (Exception ex) when (IsReadFailure(ex))
         {
             return $"(error: {(ex.InnerException ?? ex).Message})";
         }

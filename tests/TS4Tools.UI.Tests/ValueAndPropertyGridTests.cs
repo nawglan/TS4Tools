@@ -6,6 +6,7 @@ using TS4Tools.UI.ViewModels;
 using TS4Tools.UI.ViewModels.Editors;
 using TS4Tools.UI.Views.Controls;
 using TS4Tools.Wrappers;
+using TS4Tools.Wrappers.Attributes;
 using TS4Tools.Wrappers.CatalogResource;
 using Xunit;
 
@@ -392,6 +393,47 @@ public sealed class ValueAndPropertyGridTests
         grid.PropertyValueChanged -= onEdit;
     }
 
+    [Fact]
+    public void Grid_RowWhoseChildRowsCannotBeBuilt_DropsThemAndTriesAgain()
+    {
+        var holder = new RebuildHolder();
+        using var grid = new PropertyGridViewModel();
+        grid.LoadResource(holder);
+        var inner = Row(grid, nameof(RebuildHolder.Inner));
+        inner.Children.Should().NotBeEmpty();
+
+        holder.Broken = true;
+        Row(grid, nameof(RebuildHolder.Number)).Value = "0x00000002"; // replaces Inner
+
+        inner.Children.Should().BeEmpty("no partly built child rows stay behind");
+
+        holder.Broken = false;
+        Row(grid, nameof(RebuildHolder.Other)).Value = "0x00000003"; // does not touch Inner
+
+        inner.Children.Should().NotBeEmpty("the next refresh builds the child rows again");
+    }
+
+    [Fact]
+    public void ValueBuilder_ShowsTheGameClipEventTypeBeforeTheLegacyOne()
+    {
+        var lines = ValueBuilder.Build(new ClipEventCensor()).Split('\n').Select(l => l.Trim()).ToList();
+
+        int game = lines.FindIndex(l => l.StartsWith("GameTypeId:", StringComparison.Ordinal));
+        int legacy = lines.FindIndex(l => l.StartsWith("TypeId:", StringComparison.Ordinal));
+        game.Should().BeGreaterThan(-1);
+        lines[game].Should().Contain(nameof(GameClipEventType.SuppressLipSync));
+        game.Should().BeLessThan(legacy, "the game's name of the type comes first");
+    }
+
+    [Fact]
+    public void Grid_HasNoRowForAnIndexer()
+    {
+        using var grid = new PropertyGridViewModel();
+        grid.LoadResource(new IndexerHolder());
+
+        grid.Properties.Select(p => p.Name).Should().Equal(nameof(IndexerHolder.Number));
+    }
+
     private static PropertyItem Row(PropertyGridViewModel grid, string name) => grid.Properties.Single(p => p.Name == name);
 
     [Fact]
@@ -414,6 +456,47 @@ public sealed class ValueAndPropertyGridTests
 
         // Sorted after Fragile, so it is refreshed after the row that fails.
         public int Twin => Number;
+    }
+
+    private sealed class RebuildHolder
+    {
+        private int _number;
+
+        public RebuildHolder() => Inner = new RebuildInner(this);
+
+        public bool Broken;
+
+        public RebuildInner Inner { get; private set; }
+
+        public int Other { get; set; }
+
+        public int Number
+        {
+            get => _number;
+            set
+            {
+                _number = value;
+                Inner = new RebuildInner(this);
+            }
+        }
+    }
+
+    private sealed class RebuildInner(RebuildHolder owner)
+    {
+        // Built before Index, so a failure at Index leaves a partly built list of child rows.
+        public int First { get; set; }
+
+        [TgiBlockIndex(nameof(Blocks))]
+        public int Index { get; set; }
+
+        public List<int> Blocks => owner.Broken ? throw new InvalidOperationException("broken") : [1];
+    }
+
+    private sealed class IndexerHolder
+    {
+        public int Number { get; set; }
+
+        public string this[int index] => index.ToString(CultureInfo.InvariantCulture);
     }
 
     private sealed class AliasHolder

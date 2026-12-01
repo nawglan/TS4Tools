@@ -66,7 +66,8 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
         // Get all public instance properties
         var type = _target.GetType();
         var properties = type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            .Where(p => p.CanRead && !IsFilteredProperty(p))
+            // An indexer has no value without arguments, as in PropertyItem.GetDisplayProperties.
+            .Where(p => p.CanRead && p.GetIndexParameters().Length == 0 && !IsFilteredProperty(p))
             .OrderBy(p => GetPropertyPriority(p))
             .ThenBy(p => p.Name);
 
