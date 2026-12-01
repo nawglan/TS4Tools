@@ -84,12 +84,12 @@ public class SimHotspotControlResourceTests
         hotspot.Version.Should().Be(version);
         hotspot.AgeGenderFlags.Should().Be(AgeGenderFlags.Teen | AgeGenderFlags.YoungAdult | AgeGenderFlags.Adult |
                                            AgeGenderFlags.Elder | AgeGenderFlags.Female);
-        hotspot.Species.Should().Be(version >= 14 ? 1u : null);
-        hotspot.OccultTypes.Should().Be(version >= 15 ? 32u : null);
+        hotspot.Species.Should().Be(version >= 14 ? Species.Human : null);
+        hotspot.OccultTypes.Should().Be(version >= 15 ? OccultType.Werewolf : null);
         hotspot.Unknown1.Should().Be(1);
         hotspot.Unknown2.Should().Be(100);
         hotspot.Unknown3.Should().Be(4);
-        hotspot.Region.Should().Be(9u);
+        hotspot.Region.Should().Be(SimRegion.Ears);
         hotspot.Unknown4.Should().Be(version >= 14 ? 3u : null);
         hotspot.Unknown5.Should().Be(version >= 14 ? (byte)2 : null);
         hotspot.CasHotSpotAtlasKey.Should().Be(Texture);
@@ -121,13 +121,13 @@ public class SimHotspotControlResourceTests
 
         hotspot.Version.Should().Be(15u);
         hotspot.AgeGenderFlags.Should().Be((AgeGenderFlags)0x2078);
-        hotspot.Species.Should().Be(1u);
+        hotspot.Species.Should().Be(Species.Human);
         hotspot.OccultTypes.Should().Be(0u);
         // Sims4Studio U2 0x04016400 = bytes 00 64 01 04: Unknown1, Unknown2, Unknown3 and the low byte of Region.
         hotspot.Unknown1.Should().Be(0x00);
         hotspot.Unknown2.Should().Be(0x64);
         hotspot.Unknown3.Should().Be(0x01);
-        hotspot.Region.Should().Be(4u);                 // chin
+        hotspot.Region.Should().Be(SimRegion.Chin);                 // chin
         hotspot.Unknown4.Should().Be(0u);
         hotspot.Unknown5.Should().Be((byte)0);
         hotspot.CasHotSpotAtlasKey.Should().Be(0xCA5002EA7F070803ul);
@@ -143,7 +143,7 @@ public class SimHotspotControlResourceTests
         var forehead = new SimHotspotControlResource(Key, Export2029());
         forehead.Unknown2.Should().Be(0x50);
         forehead.Unknown3.Should().Be(0x01);
-        forehead.Region.Should().Be(6u);                // forehead
+        forehead.Region.Should().Be(SimRegion.Forehead);                // forehead
         forehead.CasHotSpotAtlasKey.Should().Be(0x59CD522E0EAF9FEFul);
         forehead.Unknown6.Should().Be(11u);
         forehead.Items.Should().HaveCount(2);

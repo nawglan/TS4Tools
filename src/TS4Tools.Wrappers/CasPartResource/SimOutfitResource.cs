@@ -18,7 +18,7 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// <list type="bullet">
 /// <item>0x15: <see cref="Species"/> (uint32) after <see cref="Gender"/>.</item>
 /// <item>0x16: <see cref="U2"/> (uint32) after <see cref="Species"/>.</item>
-/// <item>0x17: <see cref="OutfitUnknownReference.OutfitFlags2"/> (uint64) after each outfit's flags.</item>
+/// <item>0x17: <see cref="OutfitUnknownReference.OutfitFlagsHigh"/> (uint64) after each outfit's flags.</item>
 /// <item>0x18 (and 0x1B, same layout): <see cref="PeltLayers"/> (byte count) after <see cref="SkinToneReference"/>.</item>
 /// <item>0x1C: <see cref="SkinToneValShift"/> (float) after <see cref="SkinToneReference"/>;
 /// <see cref="OutfitUnknownReference2.ColorShift"/> (uint64) on each outfit part.</item>
@@ -28,7 +28,7 @@ namespace TS4Tools.Wrappers.CasPartResource;
 /// <item>0x25: <see cref="AgedFaceModifiers"/>/<see cref="AgedBodyModifiers"/> after <see cref="SliderReferences2"/>;
 /// <see cref="OutfitUnknownReference2.LayerId"/> (byte) on each outfit part; genetic parts gain a color-shift mask
 /// and a byte (<see cref="GeneticParts"/> replaces <see cref="SliderReferences5"/>).</item>
-/// <item>0x26: each outfit's two flag words become a uint32-counted list (<see cref="OutfitUnknownReference.OutfitFlagsList"/>).</item>
+/// <item>0x26: each outfit's two flag words become a uint32-counted list (<see cref="OutfitUnknownReference.OutfitFlagsArray"/>).</item>
 /// </list>
 /// Versions not present in the game (0x19, 0x1A, 0x1D-0x1F, 0x22-0x24) and anything above 0x26 are refused.
 /// </summary>
@@ -51,13 +51,13 @@ public sealed class SimOutfitResource : TypedResource
     // First version that has each field (see the class summary for how they were verified).
     internal const uint VersionSpecies = 0x15;
     internal const uint VersionU2 = 0x16;
-    internal const uint VersionOutfitFlags2 = 0x17;
+    internal const uint VersionOutfitFlagsHigh = 0x17;
     internal const uint VersionPeltLayers = 0x18;
     internal const uint VersionColorShift = 0x1C;
     internal const uint VersionPronouns = 0x20;
     internal const uint VersionObjectId = 0x21;
     internal const uint VersionAgedModifiers = 0x25;
-    internal const uint VersionOutfitFlagsList = 0x26;
+    internal const uint VersionOutfitFlagsArray = 0x26;
 
     private const int MaxPronounLength = 1024;
 
@@ -125,7 +125,7 @@ public sealed class SimOutfitResource : TypedResource
     /// uint32 here and it is taken to be this field because it is the first of the two from 0x16 on; every 0x15
     /// resource in the game holds 1, so the two interpretations cannot be told apart there.
     /// </summary>
-    public uint Species { get; set; }
+    public Species Species { get; set; }
 
     /// <summary>
     /// Unknown uint32 (S4S "U2"; game data holds single bits 1-64). Serialized from version 0x16.
@@ -327,7 +327,7 @@ public sealed class SimOutfitResource : TypedResource
         // Versions 0x15+ (no legacy code; see the class summary)
         if (version >= VersionSpecies)
         {
-            Species = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]); offset += 4;
+            Species = (Species)BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]); offset += 4;
         }
         if (version >= VersionU2)
         {
@@ -460,7 +460,7 @@ public sealed class SimOutfitResource : TypedResource
         for (int i = 0; i < count; i++)
         {
             byte index = data[offset++];
-            uint bodyType = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]); offset += 4;
+            var bodyType = (BodyType)BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]); offset += 4;
             ulong colorShift = BinaryPrimitives.ReadUInt64LittleEndian(data[offset..]); offset += 8;
             byte b1 = data[offset++];
             list.Add(new GeneticPartReference(index, bodyType, colorShift, b1));
@@ -475,7 +475,7 @@ public sealed class SimOutfitResource : TypedResource
         for (int i = 0; i < count; i++)
         {
             byte index = data[offset++];
-            uint bodyType = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]); offset += 4;
+            var bodyType = (BodyType)BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]); offset += 4;
             list.Add(new OutfitUnknownReference2(index, bodyType));
         }
         return list;
@@ -570,7 +570,7 @@ public sealed class SimOutfitResource : TypedResource
 
         if (version >= VersionSpecies)
         {
-            BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), Species); offset += 4;
+            BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), (uint)Species); offset += 4;
         }
         if (version >= VersionU2)
         {
@@ -598,7 +598,7 @@ public sealed class SimOutfitResource : TypedResource
             buffer[offset++] = CountByte(PeltLayers.Count, nameof(PeltLayers));
             foreach (var layer in PeltLayers)
             {
-                BinaryPrimitives.WriteUInt64LittleEndian(buffer.AsSpan(offset), layer.Instance); offset += 8;
+                BinaryPrimitives.WriteUInt64LittleEndian(buffer.AsSpan(offset), layer.LayerId); offset += 8;
                 BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), layer.Color); offset += 4;
             }
         }
@@ -643,7 +643,7 @@ public sealed class SimOutfitResource : TypedResource
             foreach (var part in GeneticParts)
             {
                 buffer[offset++] = part.TgiIndex;
-                BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), part.BodyType); offset += 4;
+                BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), (uint)part.BodyType); offset += 4;
                 BinaryPrimitives.WriteUInt64LittleEndian(buffer.AsSpan(offset), part.ColorShiftMask); offset += 8;
                 buffer[offset++] = part.B1;
             }
@@ -659,7 +659,7 @@ public sealed class SimOutfitResource : TypedResource
             foreach (var part in GrowthParts)
             {
                 buffer[offset++] = part.TgiIndex;
-                BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), part.ReferenceValue); offset += 4;
+                BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), (uint)part.BodyType); offset += 4;
             }
         }
 
@@ -812,38 +812,39 @@ public readonly record struct SliderReference(byte Index, float Value)
 }
 
 /// <summary>
-/// A pelt layer (S4S "PeltLayers"), version 0x18+. No legacy code; the 12-byte layout (uint64 then uint32) was
-/// verified against the installed game (versions 0x18-0x26). The names follow the values seen there: the first
-/// field holds small instance IDs, the second ARGB colours with an 0xFF alpha byte.
+/// A pelt layer (game <c>PeltLayerData</c> in the protocolbuffers/Outfits_pb2 module: <c>layer_id</c>, <c>color</c>; S4S
+/// "PeltLayers"), version 0x18+. No legacy code; the 12-byte layout (uint64 then uint32) was
+/// verified against the installed game (versions 0x18-0x26). The first field is the instance ID of a pelt layer
+/// resource (the game's <c>layer_id</c>), the second ARGB colours with an 0xFF alpha byte.
 /// Source: legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/SimOutfitResource.cs lines 66-123 (baseline layout)
 /// </summary>
-public readonly record struct PeltLayer(ulong Instance, uint Color)
+public readonly record struct PeltLayer(ulong LayerId, uint Color)
 {
-    /// <summary>Serialized size: 8 (instance) + 4 (colour) = 12 bytes.</summary>
+    /// <summary>Serialized size: 8 (layer ID) + 4 (colour) = 12 bytes.</summary>
     public const int SerializedSize = 12;
 }
 
 /// <summary>
-/// A genetic part (S4S "GeneticData.Parts"), version 0x25+: TGI index, body type, colour-shift mask and an unknown
-/// byte (S4S "B1"). Before 0x25 these entries are 5 bytes and are read into
+/// A genetic part (game <c>PartData</c> in the protocolbuffers/Outfits_pb2 module; S4S "GeneticData.Parts"), version
+/// 0x25+: TGI index, body type, colour-shift mask and an unknown byte (S4S "B1"). Before 0x25 these entries are 5 bytes and are read into
 /// <see cref="SimOutfitResource.SliderReferences5"/>. No legacy code; verified against the installed game
 /// (versions 0x25 and 0x26).
 /// Source: legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/SimOutfitResource.cs lines 114-116 (baseline list)
 /// </summary>
-public readonly record struct GeneticPartReference(byte TgiIndex, uint BodyType, ulong ColorShiftMask, byte B1)
+public readonly record struct GeneticPartReference(byte TgiIndex, BodyType BodyType, ulong ColorShiftMask, byte B1)
 {
     /// <summary>Serialized size: 1 + 4 + 8 + 1 = 14 bytes.</summary>
     public const int SerializedSize = 14;
 }
 
 /// <summary>
-/// Unknown reference with index and value: an outfit part (S4S "PartDataList": TGI index of the part key and body
-/// type). From version 0x1C a part also has <see cref="ColorShift"/>, from 0x21 <see cref="ObjectId"/> and from 0x25
+/// Unknown reference with index and value: an outfit part (game <c>PartData</c> in the protocolbuffers/Outfits_pb2
+/// module; S4S "PartDataList": TGI index of the part key and <c>body_type</c>, here <see cref="BodyType"/>). From version 0x1C a part also has <see cref="ColorShift"/>, from 0x21 <see cref="ObjectId"/> and from 0x25
 /// <see cref="LayerId"/>; these are not serialized for older versions.
 /// Source: SimOutfitResource.cs lines 283-320 (newer fields derived from S4S field names and verified against the
 /// installed game, see <see cref="SimOutfitResource"/>)
 /// </summary>
-public readonly record struct OutfitUnknownReference2(byte TgiIndex, uint ReferenceValue, ulong ColorShift = 0, ulong ObjectId = 0, byte LayerId = 0)
+public readonly record struct OutfitUnknownReference2(byte TgiIndex, BodyType BodyType, ulong ColorShift = 0, ulong ObjectId = 0, byte LayerId = 0)
 {
     /// <summary>
     /// Serialized size of the legacy layout: 1 (index) + 4 (value) = 5 bytes.
@@ -861,8 +862,8 @@ public readonly record struct OutfitUnknownReference2(byte TgiIndex, uint Refere
 /// <summary>
 /// Unknown reference block containing a data blob and list of unknown reference 2: an outfit (S4S "Outfits").
 /// The legacy 17-byte blob is the outfit ID, the outfit flags and the match-hair-style byte; they are held in
-/// typed properties and <see cref="UnknownBlob"/> composes them. Version 0x17 adds <see cref="OutfitFlags2"/>
-/// after the flags; version 0x26 replaces both flag words with the counted <see cref="OutfitFlagsList"/>.
+/// typed properties and <see cref="UnknownBlob"/> composes them. Version 0x17 adds <see cref="OutfitFlagsHigh"/>
+/// after the flags; version 0x26 replaces both flag words with the counted <see cref="OutfitFlagsArray"/>.
 /// Source: SimOutfitResource.cs lines 247-281 (newer fields derived from S4S field names and verified against the
 /// installed game, see <see cref="SimOutfitResource"/>)
 /// </summary>
@@ -880,14 +881,18 @@ public sealed class OutfitUnknownReference
     /// <summary>Outfit flags (S4S "OutfitFlags"; bytes 8-15 of the legacy blob). Not serialized from version 0x26.</summary>
     public ulong OutfitFlags { get; set; }
 
-    /// <summary>Second outfit flags word (S4S "OutfitFlags2"). Serialized for versions 0x17-0x25.</summary>
-    public ulong OutfitFlags2 { get; set; }
+    /// <summary>
+    /// Second outfit flags word (game <c>OutfitData.outfit_flags_high</c> in the protocolbuffers/Outfits_pb2 module; S4S
+    /// "OutfitFlags2"). Serialized for versions 0x17-0x25.
+    /// </summary>
+    public ulong OutfitFlagsHigh { get; set; }
 
     /// <summary>
-    /// Outfit flag words (S4S "OutfitFlagsList"; uint32 count then uint64 each, three in game data). Serialized
-    /// from version 0x26 in place of <see cref="OutfitFlags"/> and <see cref="OutfitFlags2"/>.
+    /// Outfit flag words (game <c>OutfitData.outfitflags_array</c> in the protocolbuffers/Outfits_pb2 module; S4S
+    /// "OutfitFlagsList"; uint32 count then uint64 each, three in game data). Serialized
+    /// from version 0x26 in place of <see cref="OutfitFlags"/> and <see cref="OutfitFlagsHigh"/>.
     /// </summary>
-    public List<ulong> OutfitFlagsList { get; set; } = [];
+    public List<ulong> OutfitFlagsArray { get; set; } = [];
 
     /// <summary>Match-hair-style byte (S4S "MatchHairStyle"; byte 16 of the legacy blob).</summary>
     public byte MatchHairStyle { get; set; }
@@ -939,13 +944,13 @@ public sealed class OutfitUnknownReference
         // Source: SimOutfitResource.cs lines 255-260 (17-byte blob; split into its fields here)
         result.OutfitId = BinaryPrimitives.ReadUInt64LittleEndian(data[offset..]);
         offset += 8;
-        if (version >= SimOutfitResource.VersionOutfitFlagsList)
+        if (version >= SimOutfitResource.VersionOutfitFlagsArray)
         {
             int flagCount = SimOutfitResource.ReadCount(data, ref offset, 8);
-            result.OutfitFlagsList = new List<ulong>(flagCount);
+            result.OutfitFlagsArray = new List<ulong>(flagCount);
             for (int i = 0; i < flagCount; i++)
             {
-                result.OutfitFlagsList.Add(BinaryPrimitives.ReadUInt64LittleEndian(data[offset..]));
+                result.OutfitFlagsArray.Add(BinaryPrimitives.ReadUInt64LittleEndian(data[offset..]));
                 offset += 8;
             }
         }
@@ -953,9 +958,9 @@ public sealed class OutfitUnknownReference
         {
             result.OutfitFlags = BinaryPrimitives.ReadUInt64LittleEndian(data[offset..]);
             offset += 8;
-            if (version >= SimOutfitResource.VersionOutfitFlags2)
+            if (version >= SimOutfitResource.VersionOutfitFlagsHigh)
             {
-                result.OutfitFlags2 = BinaryPrimitives.ReadUInt64LittleEndian(data[offset..]);
+                result.OutfitFlagsHigh = BinaryPrimitives.ReadUInt64LittleEndian(data[offset..]);
                 offset += 8;
             }
         }
@@ -968,7 +973,7 @@ public sealed class OutfitUnknownReference
         for (int i = 0; i < count; i++)
         {
             byte index = data[offset++];
-            uint value = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
+            var bodyType = (BodyType)BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
             offset += 4;
             ulong colorShift = 0, objectId = 0;
             byte layerId = 0;
@@ -984,7 +989,7 @@ public sealed class OutfitUnknownReference
             }
             if (version >= SimOutfitResource.VersionAgedModifiers)
                 layerId = data[offset++];
-            result.UnknownReference2List.Add(new OutfitUnknownReference2(index, value, colorShift, objectId, layerId));
+            result.UnknownReference2List.Add(new OutfitUnknownReference2(index, bodyType, colorShift, objectId, layerId));
         }
 
         return result;
@@ -1002,11 +1007,11 @@ public sealed class OutfitUnknownReference
     {
         BinaryPrimitives.WriteUInt64LittleEndian(buffer[offset..], OutfitId);
         offset += 8;
-        if (version >= SimOutfitResource.VersionOutfitFlagsList)
+        if (version >= SimOutfitResource.VersionOutfitFlagsArray)
         {
-            BinaryPrimitives.WriteInt32LittleEndian(buffer[offset..], OutfitFlagsList.Count);
+            BinaryPrimitives.WriteInt32LittleEndian(buffer[offset..], OutfitFlagsArray.Count);
             offset += 4;
-            foreach (var flags in OutfitFlagsList)
+            foreach (var flags in OutfitFlagsArray)
             {
                 BinaryPrimitives.WriteUInt64LittleEndian(buffer[offset..], flags);
                 offset += 8;
@@ -1016,9 +1021,9 @@ public sealed class OutfitUnknownReference
         {
             BinaryPrimitives.WriteUInt64LittleEndian(buffer[offset..], OutfitFlags);
             offset += 8;
-            if (version >= SimOutfitResource.VersionOutfitFlags2)
+            if (version >= SimOutfitResource.VersionOutfitFlagsHigh)
             {
-                BinaryPrimitives.WriteUInt64LittleEndian(buffer[offset..], OutfitFlags2);
+                BinaryPrimitives.WriteUInt64LittleEndian(buffer[offset..], OutfitFlagsHigh);
                 offset += 8;
             }
         }
@@ -1030,7 +1035,7 @@ public sealed class OutfitUnknownReference
         foreach (var ref2 in UnknownReference2List)
         {
             buffer[offset++] = ref2.TgiIndex;
-            BinaryPrimitives.WriteUInt32LittleEndian(buffer[offset..], ref2.ReferenceValue);
+            BinaryPrimitives.WriteUInt32LittleEndian(buffer[offset..], (uint)ref2.BodyType);
             offset += 4;
             if (version >= SimOutfitResource.VersionColorShift)
             {
@@ -1057,9 +1062,9 @@ public sealed class OutfitUnknownReference
     /// </summary>
     public int GetSerializedSize(uint version)
     {
-        int header = version >= SimOutfitResource.VersionOutfitFlagsList
-            ? 8 + 4 + (OutfitFlagsList.Count * 8)
-            : version >= SimOutfitResource.VersionOutfitFlags2 ? 24 : 16;
+        int header = version >= SimOutfitResource.VersionOutfitFlagsArray
+            ? 8 + 4 + (OutfitFlagsArray.Count * 8)
+            : version >= SimOutfitResource.VersionOutfitFlagsHigh ? 24 : 16;
         return header + 1 + 4 + (UnknownReference2List.Count * OutfitUnknownReference2.SerializedSizeFor(version));
     }
 }

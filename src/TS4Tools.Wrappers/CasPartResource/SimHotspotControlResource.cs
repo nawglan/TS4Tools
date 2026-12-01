@@ -105,16 +105,16 @@ public sealed class SimHotspotControlResource : TypedResource
     public AgeGenderFlags AgeGenderFlags { get; private set; }
 
     /// <summary>
-    /// Sims4Studio <c>Species</c>, versions 14 and 15, which Sims4Studio shows as text: 1 is "Human" (1 to 6 in game
-    /// data); null in version 11.
+    /// Sims4Studio <c>Species</c>, versions 14 and 15: 1 is <see cref="Species.Human"/> (1 to 6 in game
+    /// data; Sims4Studio shows the text, "LargeDog" for the game's <see cref="Species.Dog"/>); null in version 11.
     /// </summary>
-    public uint? Species { get; private set; }
+    public Species? Species { get; private set; }
 
     /// <summary>
-    /// Sims4Studio <c>OccultTypes</c>, version 15 only: occult flags (0 or 32 in game data; Sims4Studio shows 0 as no
+    /// Sims4Studio <c>OccultTypes</c>, version 15 only: occult flags (0 or 32, <see cref="OccultType.Werewolf"/>, in game data; Sims4Studio shows 0 as no
     /// occult); null in versions 11 and 14.
     /// </summary>
-    public uint? OccultTypes { get; private set; }
+    public OccultType? OccultTypes { get; private set; }
 
     /// <summary>First byte of the Sims4Studio <c>U2</c> (0, 1 or 2 in game data; meaning not established).</summary>
     public byte Unknown1 { get; private set; }
@@ -133,7 +133,7 @@ public sealed class SimHotspotControlResource : TypedResource
     /// 4 in the chin hotspot, 6 in the forehead hotspot). The name is inferred: Sims4Studio does not show it, the
     /// uint32 starts at the last byte of its <c>U2</c> (see remarks).
     /// </summary>
-    public uint Region { get; private set; }
+    public SimRegion Region { get; private set; }
 
     /// <summary>
     /// Versions 14 and 15: 0 to 6 in game data (meaning not established; part of the Sims4Studio <c>U3</c>); null in
@@ -169,12 +169,12 @@ public sealed class SimHotspotControlResource : TypedResource
             throw new UnsupportedResourceVersionException("Sim hotspot control", version, MaxSupportedVersion);
 
         var ageGenderFlags = (AgeGenderFlags)reader.ReadUInt32();
-        uint? species = version >= Version14 ? reader.ReadUInt32() : null;
-        uint? occultTypes = version >= Version15 ? reader.ReadUInt32() : null;
+        Species? species = version >= Version14 ? (Species)reader.ReadUInt32() : null;
+        OccultType? occultTypes = version >= Version15 ? (OccultType)reader.ReadUInt32() : null;
         byte unknown1 = reader.ReadByte();
         byte unknown2 = reader.ReadByte();
         byte unknown3 = reader.ReadByte();
-        uint region = reader.ReadUInt32();
+        var region = (SimRegion)reader.ReadUInt32();
         uint? unknown4 = null;
         byte? unknown5 = null;
         if (version >= Version14)

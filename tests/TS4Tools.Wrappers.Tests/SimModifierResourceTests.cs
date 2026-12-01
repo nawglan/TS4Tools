@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using TS4Tools.Wrappers;
+using TS4Tools.Wrappers.CasPartResource;
 using Xunit;
 
 namespace TS4Tools.Wrappers.Tests;
@@ -155,7 +156,7 @@ public class SimModifierResourceTests
 
         resource.Version.Should().Be(3);
         resource.Gender.Should().Be(1);
-        resource.Region.Should().Be(5);
+        resource.Region.Should().Be((SimRegion)5);
         resource.LinkTag.Should().Be(100);
         resource.BonePoseKey.Should().Be(bonePoseKey);
 
@@ -522,7 +523,7 @@ public class SimModifierResourceTests
         var resource = new SimModifierResource(TestKey, data);
         resource.Version = 10;
         resource.Gender = 1;
-        resource.Region = 5;
+        resource.Region = (SimRegion)5;
         resource.LinkTag = 999;
         resource.BonePoseKey = new ResourceKey(0x11111111, 0x22222222, 0x3333333344444444);
         resource.AddBoneEntry(new SimModifierBoneEntry(0xAAAA, 2.5f));
@@ -534,7 +535,7 @@ public class SimModifierResourceTests
         // Assert
         reloaded.Version.Should().Be(10);
         reloaded.Gender.Should().Be(1);
-        reloaded.Region.Should().Be(5);
+        reloaded.Region.Should().Be((SimRegion)5);
         reloaded.LinkTag.Should().Be(999);
         reloaded.BonePoseKey.Should().Be(new ResourceKey(0x11111111, 0x22222222, 0x3333333344444444));
         reloaded.BoneEntries.Should().HaveCount(1);
@@ -645,7 +646,7 @@ public class SimModifierResourceTests
         reloaded.ContextData.Version.Should().Be(uint.MaxValue);
         reloaded.Version.Should().Be(SimModifierResource.SubRegionVersion - 1);
         reloaded.Gender.Should().Be(uint.MaxValue);
-        reloaded.Region.Should().Be(uint.MaxValue);
+        reloaded.Region.Should().Be((SimRegion)uint.MaxValue);
         reloaded.LinkTag.Should().Be(uint.MaxValue);
         reloaded.BonePoseKey.Should().Be(new ResourceKey(uint.MaxValue, uint.MaxValue, ulong.MaxValue));
         reloaded.BoneEntries.Should().HaveCount(3);

@@ -1,4 +1,5 @@
 using TS4Tools.Resources;
+using TS4Tools.Wrappers.CasPartResource;
 
 namespace TS4Tools.Wrappers;
 
@@ -12,7 +13,7 @@ namespace TS4Tools.Wrappers;
 /// - ContexData header (version, key lists)
 /// - Version: uint32
 /// - Gender: uint32
-/// - Region: uint32
+/// - Region: uint32 (SimRegion)
 /// - LinkTag: uint32
 /// - BonePoseKey: TGIBlock (ITG order, 16 bytes)
 /// - DeformerMapShapeKey: TGIBlock (ITG order, 16 bytes)
@@ -52,7 +53,7 @@ public sealed class SimModifierResource : TypedResource
 
     private uint _version;
     private uint _gender;
-    private uint _region;
+    private SimRegion _region;
     private uint _subRegion;
     private uint _linkTag;
     private ResourceKey _bonePoseKey;
@@ -102,9 +103,9 @@ public sealed class SimModifierResource : TypedResource
     }
 
     /// <summary>
-    /// The body region.
+    /// The body region (game <c>SimRegion</c>).
     /// </summary>
-    public uint Region
+    public SimRegion Region
     {
         get => _region;
         set
@@ -290,7 +291,7 @@ public sealed class SimModifierResource : TypedResource
         _gender = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
         offset += 4;
 
-        _region = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
+        _region = (SimRegion)BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
         offset += 4;
 
         if (_version >= SubRegionVersion)
@@ -371,7 +372,7 @@ public sealed class SimModifierResource : TypedResource
         offset += 4;
         BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), Gender);
         offset += 4;
-        BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), Region);
+        BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), (uint)Region);
         offset += 4;
         if (Version >= SubRegionVersion)
         {

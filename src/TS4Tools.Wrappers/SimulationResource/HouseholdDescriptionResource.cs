@@ -1,4 +1,5 @@
 using TS4Tools.Resources;
+using TS4Tools.Wrappers.CasPartResource;
 
 namespace TS4Tools.Wrappers;
 
@@ -111,10 +112,11 @@ public sealed class HouseholdDescriptionResource : TypedResource
     public uint? UniversityNumberOfBeds { get; private set; }
 
     /// <summary>
-    /// Sims4Studio "Gender": age and gender flags, shown by Sims4Studio as <c>Value</c> (0x3000 = male and female in all
-    /// game data); null before version 11.
+    /// Sims4Studio "Gender": age and gender flags, shown by Sims4Studio as <c>Value</c>. The bits are the game's <c>Gender</c> in
+    /// sims/sim_info_types.pyc in Data/Simulation/Gameplay/simulation.zip: <see cref="AgeGenderFlags.Male"/> (0x1000) and
+    /// <see cref="AgeGenderFlags.Female"/> (0x2000); 0x3000 (both) in all game data. Null before version 11.
     /// </summary>
-    public uint? Gender { get; private set; }
+    public AgeGenderFlags? Gender { get; private set; }
 
     /// <summary>Sims4Studio "UniversityTuningId"; null before version 11.</summary>
     public ulong? UniversityTuningId { get; private set; }
@@ -208,12 +210,13 @@ public sealed class HouseholdDescriptionResource : TypedResource
             deposit = reader.ReadUInt32();
         }
 
-        uint? universityBeds = null, gender = null;
+        uint? universityBeds = null;
+        AgeGenderFlags? gender = null;
         ulong? universityTuningId = null, organizationId = null;
         if (version >= 11)
         {
             universityBeds = reader.ReadUInt32();
-            gender = reader.ReadUInt32();
+            gender = (AgeGenderFlags)reader.ReadUInt32();
             universityTuningId = reader.ReadUInt64();
             organizationId = reader.ReadUInt64();
         }

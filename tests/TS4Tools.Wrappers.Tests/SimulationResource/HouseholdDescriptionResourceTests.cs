@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using TS4Tools.Resources;
+using TS4Tools.Wrappers.CasPartResource;
 using Xunit;
 
 namespace TS4Tools.Wrappers.Tests.SimulationResource;
@@ -83,7 +84,7 @@ public class HouseholdDescriptionResourceTests
         household.RentCost.Should().Be(2500u);
         household.Deposit.Should().Be(2000u);
         household.UniversityNumberOfBeds.Should().Be(0u);
-        household.Gender.Should().Be(0x3000u);
+        household.Gender.Should().Be(AgeGenderFlags.Male | AgeGenderFlags.Female);
         household.UniversityTuningId.Should().Be(0ul);
         household.OrganizationId.Should().Be(0ul);
         household.Unknown1.Should().Be(8u);
@@ -186,7 +187,7 @@ public class HouseholdDescriptionResourceTests
         household.HouseholdNameHash.Should().Be(old.HouseholdNameHash);
         household.HouseholdDescriptionHash.Should().Be(old.HouseholdDescriptionHash);
         household.HouseholdTemplate.Should().Be(old.HouseholdTemplate);
-        household.Gender.Should().Be(0x3000u);
+        household.Gender.Should().Be(AgeGenderFlags.Male | AgeGenderFlags.Female);
         household.Unknown3.Should().Be(1);
         household.Unknown4.Should().Be(200f);
     }
@@ -203,7 +204,7 @@ public class HouseholdDescriptionResourceTests
         household.BedroomCount.Should().Be(2);
         household.BathroomCount.Should().Be(3);
         household.UniversityNumberOfBeds.Should().Be(2u);
-        household.Gender.Should().Be(0x3000u);
+        household.Gender.Should().Be(AgeGenderFlags.Male | AgeGenderFlags.Female);
         household.LotTemplateId.Should().Be(0xEB900001ul);
         household.LotDescription.Should().Be(0x361ADul);
         household.HouseholdNameHash.Should().Be(0xA50DCFFAu);
