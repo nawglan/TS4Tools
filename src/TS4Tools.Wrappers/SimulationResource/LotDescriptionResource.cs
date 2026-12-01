@@ -5,6 +5,7 @@ namespace TS4Tools.Wrappers;
 /// <summary>
 /// Lot description (Sims4Studio <c>LotDescriptionResource</c>): the world, id, size, price and options of one lot.
 /// Type ID: 0x01942E2C
+/// The game calls this type LOT_DESCRIPTION (<c>sims4/resources.pyc</c> <c>Types</c> in <c>Data/Simulation/Gameplay/core.zip</c>).
 /// </summary>
 /// <remarks>
 /// <para>Source: legacy s4pi has no wrapper for this type, and the type id does not appear anywhere in

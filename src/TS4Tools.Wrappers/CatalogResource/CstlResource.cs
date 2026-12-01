@@ -3,9 +3,12 @@ using TS4Tools.Resources;
 namespace TS4Tools.Wrappers.CatalogResource;
 
 /// <summary>
-/// Catalog Stair Landing (CSTL) resource.
-/// Used for stair landing definitions.
+/// Style (legacy tag CSTL, which the legacy wrapper calls "Catalog Stair Landing"): a room style, a set of wall,
+/// floor and terrain paint references (the S4S field names Wall1 ... Floor9 and TerrainPaintKey).
 /// Resource Type: 0x9F5CFF10
+/// The game calls this type STYLE (<c>sims4/resources.pyc</c> <c>Types</c> in <c>Data/Simulation/Gameplay/core.zip</c>),
+/// and its tuning field is <c>style</c> (<c>TunableStyle</c> in <c>sims4/tuning/tunable.pyc</c>). The name "Stair
+/// Landing" is the legacy label and does not describe the content; the class name and the CSTL tag stay as ported.
 /// Source: CSTLResource.cs lines 28-258 (versions 0x0D and 0x0E).
 /// Versions 0x12 (30 references) and 0x14 (32 references) only lengthen <see cref="CstlRefs"/>; derived from the S4S
 /// StyleResource field names (32 keys, Wall1 ... Floor9, TerrainPaintKey, UnknownKey2, in serialisation order) plus

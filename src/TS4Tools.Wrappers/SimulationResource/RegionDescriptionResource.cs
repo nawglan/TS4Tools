@@ -6,6 +6,7 @@ namespace TS4Tools.Wrappers;
 /// Region description (Sims4Studio <c>RegionDescriptionResource</c>): the name keys, images and thumbnail camera of
 /// one region (a world of the world-selection screen), and the households that live in it.
 /// Type ID: 0xD65DAFF9
+/// The game calls this type REGION_DESCRIPTION (<c>sims4/resources.pyc</c> <c>Types</c> in <c>Data/Simulation/Gameplay/core.zip</c>).
 /// </summary>
 /// <remarks>
 /// <para>Source: legacy s4pi has no wrapper for this type. It is only named in

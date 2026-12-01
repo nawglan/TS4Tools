@@ -6,6 +6,7 @@ namespace TS4Tools.Wrappers.CatalogResource;
 /// Catalog Spindle (CSPN) resource.
 /// Used for spindle/spandrel definitions (ceiling rails).
 /// Resource Type: 0x3F0C529A
+/// The game calls this type CEILING_RAILING (<c>sims4/resources.pyc</c> <c>Types</c> in <c>Data/Simulation/Gameplay/core.zip</c>).
 /// Source: CSPNResource.cs lines 28-187 (version 0x07).
 /// Version 0x08 (adds <see cref="Seasons1"/> and <see cref="Seasons2"/> after the fourth MODL entry list) is derived
 /// from S4S field names plus byte analysis verified against the installed game (all 1,442 version 0x08 resources walk

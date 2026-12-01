@@ -6,6 +6,7 @@ namespace TS4Tools.Wrappers;
 /// Household description (Sims4Studio <c>HouseholdDescriptionResource</c>): the lot, the household and the rental
 /// values of one home in a region.
 /// Type ID: 0x729F6C4F
+/// The game calls this type HOUSEHOLD_DESCRIPTION (<c>sims4/resources.pyc</c> <c>Types</c> in <c>Data/Simulation/Gameplay/core.zip</c>).
 /// </summary>
 /// <remarks>
 /// <para>Source: legacy s4pi has no wrapper for this type. It is only named in

@@ -5,6 +5,7 @@ namespace TS4Tools.Wrappers.CatalogResource;
 /// <summary>
 /// Half wall catalog resource (CWST, ".wallstyle").
 /// Resource Type: 0x9151E6BC
+/// The game calls this type WALL (<c>sims4/resources.pyc</c> <c>Types</c> in <c>Data/Simulation/Gameplay/core.zip</c>).
 ///
 /// Source: legacy s4pi has no wrapper for this type; its only legacy mention is the CWST tag in
 /// legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt line 167. The class is modelled on the legacy

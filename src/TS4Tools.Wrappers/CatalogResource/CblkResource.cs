@@ -6,6 +6,7 @@ namespace TS4Tools.Wrappers.CatalogResource;
 /// Catalog Block (CBLK) resource.
 /// Used for block/brick building elements.
 /// Resource Type: 0x07936CE0
+/// The game calls this type BLOCK (<c>sims4/resources.pyc</c> <c>Types</c> in <c>Data/Simulation/Gameplay/core.zip</c>).
 /// Source: CBLKResource.cs lines 27-285 (version 0x05).
 /// Version 0x07 adds a third byte (<see cref="Unk03"/>) before the optional entry list; derived from S4S field names
 /// (B1, B2, B3) plus byte analysis verified against the installed game (all 180 version 0x07 resources walk to their

@@ -6,6 +6,7 @@ namespace TS4Tools.Wrappers;
 /// Pelt brush (Sims4Studio <c>PeltBrushResource</c>): two image references and the scalar values of one brush of the
 /// pet paint mode.
 /// Type ID: 0x9D7E7558
+/// The game calls this type PELT_BRUSH (<c>sims4/resources.pyc</c> <c>Types</c> in <c>Data/Simulation/Gameplay/core.zip</c>).
 /// </summary>
 /// <remarks>
 /// <para>Source: legacy s4pi has no wrapper for this type, and the type id does not appear anywhere in

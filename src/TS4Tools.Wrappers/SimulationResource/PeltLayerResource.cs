@@ -7,6 +7,7 @@ namespace TS4Tools.Wrappers;
 /// Pelt layer (Sims4Studio <c>PeltLayerResource</c>): one paint layer of the pet (and werewolf) coat editor, with its
 /// RLE mask image, an optional name and a tag list.
 /// Type ID: 0x26AF8338
+/// The game calls this type PELT_LAYER (<c>sims4/resources.pyc</c> <c>Types</c> in <c>Data/Simulation/Gameplay/core.zip</c>).
 /// </summary>
 /// <remarks>
 /// <para>Source: legacy s4pi has no wrapper for this type, and the type id does not appear anywhere in

@@ -3,7 +3,7 @@ using TS4Tools.Resources;
 namespace TS4Tools.Wrappers.CatalogResource;
 
 /// <summary>
-/// Roof style catalog resource (0x91EDBD3E).
+/// Roof style catalog resource (0x91EDBD3E). The game calls this type ROOF (<c>sims4/resources.pyc</c> <c>Types</c> in <c>Data/Simulation/Gameplay/core.zip</c>).
 /// Extends ObjectCatalogResource with roof-specific TGI references.
 ///
 /// Source: legacy_references/Sims4Tools/s4pi Wrappers/CatalogResource/RoofStyleResource.cs lines 37-109
