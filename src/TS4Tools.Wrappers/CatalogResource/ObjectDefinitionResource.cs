@@ -236,34 +236,35 @@ public sealed class ObjectDefinitionResource : TypedResource
         {
             _propertyOrder.Add(id);
 
+            // Extent = up to the next property's data (or the table); see UnknownProperties.
+            int end = (int)tablePosition;
+            foreach (var (_, other) in entries)
+            {
+                if (other > dataOffset && other < end)
+                    end = other;
+            }
+
             if (!Enum.IsDefined(id))
             {
-                // Extent = up to the next property's data (or the table); see UnknownProperties.
-                int end = (int)tablePosition;
-                foreach (var (_, other) in entries)
-                {
-                    if (other > dataOffset && other < end)
-                        end = other;
-                }
-
                 _unknownProperties[id] = data[dataOffset..end].ToArray();
                 continue;
             }
 
             int propOffset = dataOffset;
-            ParseProperty(data, id, ref propOffset);
+            ParseProperty(data, id, ref propOffset, end);
         }
     }
 
-    private void ParseProperty(ReadOnlySpan<byte> data, ObjectDefinitionPropertyId id, ref int offset)
+    // A string must end inside its own extent (end): a wrong count must not take bytes of the next property.
+    private void ParseProperty(ReadOnlySpan<byte> data, ObjectDefinitionPropertyId id, ref int offset, int end)
     {
         switch (id)
         {
             case ObjectDefinitionPropertyId.Name:
-                Name = ReadString(data, ref offset);
+                Name = ReadString(data[..end], ref offset);
                 break;
             case ObjectDefinitionPropertyId.Tuning:
-                Tuning = ReadString(data, ref offset);
+                Tuning = ReadString(data[..end], ref offset);
                 break;
             case ObjectDefinitionPropertyId.TuningId:
                 TuningId = BinaryPrimitives.ReadUInt64LittleEndian(data[offset..]);
@@ -296,7 +297,7 @@ public sealed class ObjectDefinitionResource : TypedResource
                 }
                 break;
             case ObjectDefinitionPropertyId.MaterialVariant:
-                MaterialVariant = ReadString(data, ref offset);
+                MaterialVariant = ReadString(data[..end], ref offset);
                 break;
             case ObjectDefinitionPropertyId.Unknown1:
                 Unknown1 = data[offset++];
@@ -367,10 +368,15 @@ public sealed class ObjectDefinitionResource : TypedResource
     /// no-break space (bytes C2 A0), a count of 42 and 43 bytes of data, and its next property starts
     /// after byte 43. Legacy cuts that name one byte short and turns the space into "??".
     /// This is the layout that legacy BinaryReader.ReadChars reads in other resources (see LegacyChars),
-    /// so the count is in UTF-16 chars and a byte that is not valid UTF-8 is read as U+FFFD.
+    /// so the count is in UTF-16 chars. A byte inside the string that is not valid UTF-8 is read as U+FFFD.
+    /// An incomplete UTF-8 sequence at the end of the string is an error.
+    /// <paramref name="data"/> must end where the string's property ends.
     /// </remarks>
     private static string ReadString(ReadOnlySpan<byte> data, ref int offset)
     {
+        if (data.Length - offset < 4)
+            throw new ResourceFormatException("Unexpected end of data in OBJD string length");
+
         int length = BinaryPrimitives.ReadInt32LittleEndian(data[offset..]);
         offset += 4;
         if (length < 0 || length > MaxStringLength)

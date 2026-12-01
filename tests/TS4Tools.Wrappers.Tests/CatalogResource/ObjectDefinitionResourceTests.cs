@@ -396,8 +396,8 @@ public class ObjectDefinitionResourceTests
     }
 
     /// <summary>
-    /// A byte that is not valid UTF-8 is not an error: it reads as U+FFFD, as in the other resources that
-    /// use LegacyChars (legacy BinaryReader.ReadChars with UTF-8).
+    /// A byte inside the string that is not valid UTF-8 is not an error: it reads as U+FFFD, as in the other
+    /// resources that use LegacyChars (legacy BinaryReader.ReadChars with UTF-8).
     /// </summary>
     [Fact]
     public void Parse_NameWithInvalidUtf8Byte_ReadsReplacementCharacter()
@@ -410,6 +410,88 @@ public class ObjectDefinitionResourceTests
 
         var parsed = new ObjectDefinitionResource(TestKey, data);
 
-        parsed.Name.Should().Be("a�c");
+        parsed.Name.Should().Be("a\uFFFDc");
     }
+
+    /// <summary>
+    /// An incomplete UTF-8 sequence in the last position of the string is an error (LegacyChars does not
+    /// take the missing bytes from the next property).
+    /// </summary>
+    [Fact]
+    public void Parse_NameEndsWithIncompleteUtf8Sequence_Throws()
+    {
+        var resource = new ObjectDefinitionResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        resource.AddProperty(ObjectDefinitionPropertyId.Name);
+        resource.Name = "abc";
+        byte[] data = resource.Data.ToArray();
+        data[12] = 0xE9;
+
+        var act = () => new ObjectDefinitionResource(TestKey, data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*OBJD string*");
+    }
+
+    /// <summary>
+    /// A string must end inside its own property. Here the count of Name is 1 too high, so the read would
+    /// take the first byte of Unknown1. The legacy reader (lines 328-332) has no such check.
+    /// </summary>
+    [Fact]
+    public void Parse_StringCountRunsIntoNextProperty_Throws()
+    {
+        var resource = new ObjectDefinitionResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        resource.AddProperty(ObjectDefinitionPropertyId.Name);
+        resource.AddProperty(ObjectDefinitionPropertyId.Unknown1);
+        resource.Name = "abc";
+        byte[] data = resource.Data.ToArray();
+        BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(6)).Should().Be(3);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(6), 4);
+
+        var act = () => new ObjectDefinitionResource(TestKey, data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*OBJD string*");
+    }
+
+    /// <summary>
+    /// The three string properties share one layout: a count of UTF-16 chars, then UTF-8 bytes. A character
+    /// outside the BMP is 2 chars and 4 bytes.
+    /// </summary>
+    [Theory]
+    [InlineData(ObjectDefinitionPropertyId.Name, "paper\u00A0stack", 12)]
+    [InlineData(ObjectDefinitionPropertyId.Tuning, "tuning\u00E9", 8)]
+    [InlineData(ObjectDefinitionPropertyId.MaterialVariant, "variant\u00A0A", 10)]
+    [InlineData(ObjectDefinitionPropertyId.Name, "a\U0001F600b", 6)]
+    public void Serialize_NonAsciiString_WritesCharCountAndUtf8AndRoundTrips(
+        ObjectDefinitionPropertyId id, string value, int expectedByteCount)
+    {
+        var resource = new ObjectDefinitionResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        resource.AddProperty(id);
+        SetString(resource, id, value);
+
+        byte[] data = resource.Data.ToArray();
+
+        BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(6)).Should().Be(value.Length);
+        data.AsSpan(10, expectedByteCount).ToArray().Should().Equal(Encoding.UTF8.GetBytes(value));
+        BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(2)).Should().Be((uint)(10 + expectedByteCount));
+
+        var parsed = new ObjectDefinitionResource(TestKey, data);
+        GetString(parsed, id).Should().Be(value);
+        parsed.Data.ToArray().Should().Equal(data);
+    }
+
+    private static void SetString(ObjectDefinitionResource resource, ObjectDefinitionPropertyId id, string value)
+    {
+        switch (id)
+        {
+            case ObjectDefinitionPropertyId.Name: resource.Name = value; break;
+            case ObjectDefinitionPropertyId.Tuning: resource.Tuning = value; break;
+            default: resource.MaterialVariant = value; break;
+        }
+    }
+
+    private static string? GetString(ObjectDefinitionResource resource, ObjectDefinitionPropertyId id) => id switch
+    {
+        ObjectDefinitionPropertyId.Name => resource.Name,
+        ObjectDefinitionPropertyId.Tuning => resource.Tuning,
+        _ => resource.MaterialVariant,
+    };
 }
