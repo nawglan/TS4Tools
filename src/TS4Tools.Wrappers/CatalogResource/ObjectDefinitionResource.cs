@@ -15,6 +15,8 @@ public sealed class ObjectDefinitionResource : TypedResource
     /// </summary>
     public const uint TypeId = 0xC0DB5AE7;
 
+    private const int MaxStringLength = 10000;
+
     #region Properties
 
     /// <summary>
@@ -234,34 +236,36 @@ public sealed class ObjectDefinitionResource : TypedResource
         {
             _propertyOrder.Add(id);
 
+            // Extent = up to the next property's data (or the table); see UnknownProperties.
+            int end = (int)tablePosition;
+            foreach (var (_, other) in entries)
+            {
+                if (other > dataOffset && other < end)
+                    end = other;
+            }
+
             if (!Enum.IsDefined(id))
             {
-                // Extent = up to the next property's data (or the table); see UnknownProperties.
-                int end = (int)tablePosition;
-                foreach (var (_, other) in entries)
-                {
-                    if (other > dataOffset && other < end)
-                        end = other;
-                }
-
                 _unknownProperties[id] = data[dataOffset..end].ToArray();
                 continue;
             }
 
+            // A property must end inside its own extent: a wrong count must not take bytes of the next property.
             int propOffset = dataOffset;
-            ParseProperty(data, id, ref propOffset);
+            ParseProperty(data[..end], id, ref propOffset);
         }
     }
 
+    // data ends where the property ends; offset stays an offset into the whole resource.
     private void ParseProperty(ReadOnlySpan<byte> data, ObjectDefinitionPropertyId id, ref int offset)
     {
         switch (id)
         {
             case ObjectDefinitionPropertyId.Name:
-                Name = ReadString(data, ref offset);
+                Name = ReadString(data, ref offset, "OBJD Name string");
                 break;
             case ObjectDefinitionPropertyId.Tuning:
-                Tuning = ReadString(data, ref offset);
+                Tuning = ReadString(data, ref offset, "OBJD Tuning string");
                 break;
             case ObjectDefinitionPropertyId.TuningId:
                 TuningId = BinaryPrimitives.ReadUInt64LittleEndian(data[offset..]);
@@ -294,7 +298,7 @@ public sealed class ObjectDefinitionResource : TypedResource
                 }
                 break;
             case ObjectDefinitionPropertyId.MaterialVariant:
-                MaterialVariant = ReadString(data, ref offset);
+                MaterialVariant = ReadString(data, ref offset, "OBJD MaterialVariant string");
                 break;
             case ObjectDefinitionPropertyId.Unknown1:
                 Unknown1 = data[offset++];
@@ -356,15 +360,31 @@ public sealed class ObjectDefinitionResource : TypedResource
         }
     }
 
-    private static string ReadString(ReadOnlySpan<byte> data, ref int offset)
+    /// <summary>
+    /// Reads a string: a character count, then the characters as UTF-8.
+    /// </summary>
+    /// <remarks>
+    /// Legacy reads the count as a byte count and decodes ASCII (ObjectDefinitionResource.cs lines 328-332).
+    /// The two agree for ASCII text. The game does not: base game object 0x815E8 has a name with a
+    /// no-break space (bytes C2 A0), a count of 42 and 43 bytes of data, and its next property starts
+    /// after byte 43. Legacy cuts that name one byte short and turns the space into "??".
+    /// This is the layout that legacy BinaryReader.ReadChars reads in other resources (see LegacyChars),
+    /// so the count is in UTF-16 chars. A byte inside the string that is not valid UTF-8 is read as U+FFFD.
+    /// An incomplete UTF-8 sequence at the end of the string is an error.
+    /// <paramref name="data"/> must end where the string's property ends.
+    /// <paramref name="what"/> names the string in error messages.
+    /// </remarks>
+    private static string ReadString(ReadOnlySpan<byte> data, ref int offset, string what)
     {
+        if (data.Length - offset < 4)
+            throw new ResourceFormatException($"Unexpected end of data in {what} length");
+
         int length = BinaryPrimitives.ReadInt32LittleEndian(data[offset..]);
         offset += 4;
-        if (length < 0 || length > 10000)
+        if (length < 0 || length > MaxStringLength)
             throw new InvalidDataException($"Invalid string length: {length}");
-        string result = Encoding.ASCII.GetString(data.Slice(offset, length));
-        offset += length;
-        return result;
+
+        return LegacyChars.ReadUtf8Chars(data, ref offset, length, what);
     }
 
     /// <summary>
@@ -560,13 +580,15 @@ public sealed class ObjectDefinitionResource : TypedResource
         }
     }
 
+    // Character count, then UTF-8 bytes; see ReadString.
     private static void WriteString(Span<byte> buffer, string value, ref int offset)
     {
         BinaryPrimitives.WriteInt32LittleEndian(buffer[offset..], value.Length);
         offset += 4;
-        Encoding.ASCII.GetBytes(value, buffer[offset..]);
-        offset += value.Length;
+        offset += Encoding.UTF8.GetBytes(value, buffer[offset..]);
     }
+
+    private static int StringSize(string? value) => 4 + (value is null ? 0 : Encoding.UTF8.GetByteCount(value));
 
     /// <summary>
     /// Writes a TGI block list with swapped instance bytes.
@@ -622,8 +644,8 @@ public sealed class ObjectDefinitionResource : TypedResource
     {
         return id switch
         {
-            ObjectDefinitionPropertyId.Name => 4 + (Name?.Length ?? 0),
-            ObjectDefinitionPropertyId.Tuning => 4 + (Tuning?.Length ?? 0),
+            ObjectDefinitionPropertyId.Name => StringSize(Name),
+            ObjectDefinitionPropertyId.Tuning => StringSize(Tuning),
             ObjectDefinitionPropertyId.TuningId => 8,
             ObjectDefinitionPropertyId.Icon => 4 + ((Icon?.Count ?? 0) * SwappedTgiSize),
             ObjectDefinitionPropertyId.Rig => 4 + ((Rig?.Count ?? 0) * SwappedTgiSize),
@@ -631,7 +653,7 @@ public sealed class ObjectDefinitionResource : TypedResource
             ObjectDefinitionPropertyId.Model => 4 + ((Model?.Count ?? 0) * SwappedTgiSize),
             ObjectDefinitionPropertyId.Footprint => 4 + ((Footprint?.Count ?? 0) * SwappedTgiSize),
             ObjectDefinitionPropertyId.Components => 4 + ((Components?.Count ?? 0) * 4),
-            ObjectDefinitionPropertyId.MaterialVariant => 4 + (MaterialVariant?.Length ?? 0),
+            ObjectDefinitionPropertyId.MaterialVariant => StringSize(MaterialVariant),
             ObjectDefinitionPropertyId.Unknown1 => 1,
             ObjectDefinitionPropertyId.SimoleonPrice => 4,
             ObjectDefinitionPropertyId.PositiveEnvironmentScore => 4,

@@ -347,4 +347,179 @@ public class ObjectDefinitionResourceTests
 
         act.Should().Throw<ResourceFormatException>().WithMessage("*OBJD TGI count*");
     }
+
+    /// <summary>
+    /// A string stores a character count and UTF-8 bytes, not a byte count (legacy lines 328-332 assume ASCII).
+    /// A base game object name holds a no-break space (C2 A0): count 42, 43 bytes. The layout below is the same.
+    /// </summary>
+    [Fact]
+    public void Parse_NameWithNonAsciiCharacter_ReadsAllBytesAndRoundTrips()
+    {
+        const string name = "paperStack\u00A0_set1";
+        byte[] nameBytes = Encoding.UTF8.GetBytes(name);
+        nameBytes.Length.Should().Be(name.Length + 1);
+
+        // version, table position, Name (count + bytes), Unknown1 (1 byte), table (2 entries)
+        int unknown1Offset = 6 + 4 + nameBytes.Length;
+        int tablePosition = unknown1Offset + 1;
+        byte[] data = new byte[tablePosition + 2 + (2 * 8)];
+        BinaryPrimitives.WriteUInt16LittleEndian(data, 2);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(2), (uint)tablePosition);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(6), name.Length);
+        nameBytes.CopyTo(data, 10);
+        data[unknown1Offset] = 7;
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(tablePosition), 2);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(tablePosition + 2), (uint)ObjectDefinitionPropertyId.Name);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(tablePosition + 6), 6);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(tablePosition + 10), (uint)ObjectDefinitionPropertyId.Unknown1);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(tablePosition + 14), (uint)unknown1Offset);
+
+        var resource = new ObjectDefinitionResource(TestKey, data);
+
+        resource.Name.Should().Be(name);
+        resource.Unknown1.Should().Be(7);
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Parse_StringCountPastEndOfData_Throws()
+    {
+        var resource = new ObjectDefinitionResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        resource.AddProperty(ObjectDefinitionPropertyId.Name);
+        resource.Name = "abc";
+        byte[] data = resource.Data.ToArray();
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(6), 9000);
+
+        var act = () => new ObjectDefinitionResource(TestKey, data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*OBJD Name string*");
+    }
+
+    /// <summary>
+    /// A byte inside the string that is not valid UTF-8 is not an error: it reads as U+FFFD, as in the other
+    /// resources that use LegacyChars (legacy BinaryReader.ReadChars with UTF-8).
+    /// </summary>
+    [Fact]
+    public void Parse_NameWithInvalidUtf8Byte_ReadsReplacementCharacter()
+    {
+        var resource = new ObjectDefinitionResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        resource.AddProperty(ObjectDefinitionPropertyId.Name);
+        resource.Name = "abc";
+        byte[] data = resource.Data.ToArray();
+        data[11] = 0xE9;
+
+        var parsed = new ObjectDefinitionResource(TestKey, data);
+
+        parsed.Name.Should().Be("a\uFFFDc");
+    }
+
+    /// <summary>
+    /// An incomplete UTF-8 sequence in the last position of the string is an error: the reader does not take
+    /// the missing byte from the next property. Here C3 ends the name and Unknown1 is A9. Together they are
+    /// a valid "\u00E9", so a reader without the property bound gives "ab\u00E9" and no error.
+    /// </summary>
+    [Fact]
+    public void Parse_NameEndsWithIncompleteUtf8Sequence_Throws()
+    {
+        var resource = new ObjectDefinitionResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        resource.AddProperty(ObjectDefinitionPropertyId.Name);
+        resource.AddProperty(ObjectDefinitionPropertyId.Unknown1);
+        resource.Name = "abc";
+        resource.Unknown1 = 0xA9;
+        byte[] data = resource.Data.ToArray();
+        data[13].Should().Be(0xA9);
+        data[12] = 0xC3;
+
+        var act = () => new ObjectDefinitionResource(TestKey, data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*OBJD Name string*");
+    }
+
+    /// <summary>
+    /// A string must end inside its own property. Here the count of Name is 1 too high, so the read would
+    /// take the first byte of Unknown1. The legacy reader (lines 328-332) has no such check.
+    /// </summary>
+    [Fact]
+    public void Parse_StringCountRunsIntoNextProperty_Throws()
+    {
+        var resource = new ObjectDefinitionResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        resource.AddProperty(ObjectDefinitionPropertyId.Name);
+        resource.AddProperty(ObjectDefinitionPropertyId.Unknown1);
+        resource.Name = "abc";
+        byte[] data = resource.Data.ToArray();
+        BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(6)).Should().Be(3);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(6), 4);
+
+        var act = () => new ObjectDefinitionResource(TestKey, data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*OBJD Name string*");
+    }
+
+    /// <summary>
+    /// Every property must end inside its own extent, not only the strings. Here the count of Components is
+    /// 1 too high, so the read would take the bytes of TuningId as a second component. The legacy reader
+    /// (lines 86-184) has no such check.
+    /// </summary>
+    [Fact]
+    public void Parse_ComponentCountRunsIntoNextProperty_Throws()
+    {
+        var resource = new ObjectDefinitionResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        resource.AddProperty(ObjectDefinitionPropertyId.Components);
+        resource.AddProperty(ObjectDefinitionPropertyId.TuningId);
+        resource.Components = [0x11111111];
+        resource.TuningId = 0x2222222222222222;
+        byte[] data = resource.Data.ToArray();
+        BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(6)).Should().Be(1);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(6), 2);
+
+        var act = () => new ObjectDefinitionResource(TestKey, data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*OBJD component*");
+    }
+
+    /// <summary>
+    /// The three string properties share one layout: a count of UTF-16 chars, then UTF-8 bytes. A character
+    /// outside the BMP is 2 chars and 4 bytes.
+    /// </summary>
+    [Theory]
+    [InlineData(ObjectDefinitionPropertyId.Name, "paper\u00A0stack", 12)]
+    [InlineData(ObjectDefinitionPropertyId.Tuning, "tuning\u00E9", 8)]
+    [InlineData(ObjectDefinitionPropertyId.MaterialVariant, "variant\u00A0A", 10)]
+    [InlineData(ObjectDefinitionPropertyId.Name, "a\U0001F600b", 6)]
+    public void Serialize_NonAsciiString_WritesCharCountAndUtf8AndRoundTrips(
+        ObjectDefinitionPropertyId id, string value, int expectedByteCount)
+    {
+        var resource = new ObjectDefinitionResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        resource.AddProperty(id);
+        SetString(resource, id, value);
+
+        byte[] data = resource.Data.ToArray();
+
+        BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(6)).Should().Be(value.Length);
+        data.AsSpan(10, expectedByteCount).ToArray().Should().Equal(Encoding.UTF8.GetBytes(value));
+        BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(2)).Should().Be((uint)(10 + expectedByteCount));
+
+        var parsed = new ObjectDefinitionResource(TestKey, data);
+        GetString(parsed, id).Should().Be(value);
+        parsed.Data.ToArray().Should().Equal(data);
+    }
+
+    private static void SetString(ObjectDefinitionResource resource, ObjectDefinitionPropertyId id, string value)
+    {
+        switch (id)
+        {
+            case ObjectDefinitionPropertyId.Name: resource.Name = value; break;
+            case ObjectDefinitionPropertyId.Tuning: resource.Tuning = value; break;
+            case ObjectDefinitionPropertyId.MaterialVariant: resource.MaterialVariant = value; break;
+            default: throw new ArgumentOutOfRangeException(nameof(id), id, "Not a string property");
+        }
+    }
+
+    private static string? GetString(ObjectDefinitionResource resource, ObjectDefinitionPropertyId id) => id switch
+    {
+        ObjectDefinitionPropertyId.Name => resource.Name,
+        ObjectDefinitionPropertyId.Tuning => resource.Tuning,
+        ObjectDefinitionPropertyId.MaterialVariant => resource.MaterialVariant,
+        _ => throw new ArgumentOutOfRangeException(nameof(id), id, "Not a string property"),
+    };
 }
