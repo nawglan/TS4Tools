@@ -316,7 +316,7 @@ public class MagalogResourceTests
         first.LightDimmerValue.Should().Be(1f);
         first.LightColor.Should().BeNull();
         first.ObjectDefGuid.Should().Be(0u);
-        first.Level.Should().Be(0u);
+        first.Level.Should().Be(0);
         first.SlotIndex.Should().Be(0u);
         first.ObjectStateIdx.Should().Be(0u);
         first.GeoStateId.Should().Be(0u);
@@ -573,7 +573,7 @@ public class MagalogResourceTests
         magalog.ItemType.Should().Be(MagalogItemType.ObjectSet);
         magalog.Unknown1.Should().Be(3f);
         magalog.ResourceKeys.Should().BeEmpty();
-        magalog.LotId.Should().Be(0ul);
+        magalog.LotId.Should().Be(0u);
         magalog.LotObjects.Should().BeEmpty();
         magalog.RugObjectIdList.Should().BeEmpty();
         magalog.RoomData.Should().BeNull();
@@ -734,7 +734,7 @@ public class MagalogResourceTests
         first.Id.Should().Be(100ul);
         first.QuatPos.Translation.Should().Be(new MagalogVector3(2.043f, 0.8f, 2.5f));
         first.QuatPos.Orientation.Should().Be(new MagalogQuaternion(0f, 1f, 0f, 0f));
-        first.Level.Should().Be(0u);
+        first.Level.Should().Be(0);
         first.ParentId.Should().Be(0ul);
         first.SlotHash.Should().Be(0u);
         first.ObjectStateIdx.Should().Be(5u);
@@ -763,7 +763,10 @@ public class MagalogResourceTests
         var magalog = new MagalogResource(Key, Build(15, 0, b: b));
 
         magalog.LotObjects[0].Id.Should().Be(1149265946644119587ul);
-        magalog.LotObjects[1].Should().Be(new MagalogLotObject(0, default, 0, 0, 0, 0, 0, 0, 0, 0, null, 0f, 0f, 0, 0, 0, null));
+        var empty = magalog.LotObjects[1];
+        empty.Multicolor.Should().BeEmpty();
+        empty.Should().Be(new MagalogLotObject(
+            0, default, 0, 0, 0, 0, 0, 0, 0, 0, null, 0f, 0f, 0, 0, 0, null, null, null, null, null, null, empty.Multicolor));
     }
 
     [Fact]
@@ -1177,6 +1180,133 @@ public class MagalogResourceTests
         var act = () => new MagalogResource(Key, Build(14, 2, a: link));
 
         act.Should().Throw<ResourceFormatException>().WithMessage("*32 bits*");
+    }
+
+    private static byte[] Fixed64Field(int number, ulong value) =>
+        [.. Varint((ulong)((number << 3) | 1)), .. U64(value)];
+
+    private static byte[] ObjectOf(params byte[][] fields) => MessageField(2, [.. fields.SelectMany(f => f)]);
+
+    [Fact]
+    public void Parse_NegativeLevel_ReadsTheInt32AndRoundTrips()
+    {
+        // level is int32 in LotTemplate.proto: -1 is a sign-extended 10-byte varint.
+        var obj = ObjectOf(VarintField(1, 5), VarintField(5, ulong.MaxValue));
+        var data = Build(14, 2, b: MessageB(obj));
+
+        var magalog = new MagalogResource(Key, data);
+
+        magalog.LotObjects[0].Level.Should().Be(-1);
+        magalog.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Parse_LevelAs5ByteVarint_TruncatesToInt32()
+    {
+        // 0xFFFFFFFE as a 5-byte varint is -2 once truncated to the low 32 bits, as the protobuf specification says.
+        var obj = ObjectOf(VarintField(5, 0xFFFFFFFEul));
+
+        new MagalogResource(Key, Build(14, 2, b: MessageB(obj))).LotObjects[0].Level.Should().Be(-2);
+    }
+
+    [Fact]
+    public void Parse_LotIdAbove32Bits_IsRefused()
+    {
+        var b = VarintField(1, 0x1_0000_0000);
+
+        var act = () => new MagalogResource(Key, Build(14, 2, b: b));
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*lot_id*32 bits*");
+    }
+
+    [Fact]
+    public void Parse_LotIdOf32Bits_IsAccepted()
+    {
+        var b = VarintField(1, uint.MaxValue);
+
+        new MagalogResource(Key, Build(14, 2, b: b)).LotId.Should().Be(uint.MaxValue);
+    }
+
+    [Fact]
+    public void Parse_ObjectFieldsFrom17To24_AreRead()
+    {
+        var key = MessageField(17, [.. VarintField(1, 0x319E4F1D), .. VarintField(2, 0x80), .. VarintField(3, 0x1122334455667788)]);
+        var obj = ObjectOf(
+            VarintField(1, 9),
+            key,
+            Fixed64Field(20, 0x0102030405060708),
+            MessageField(21, [1, 2, 3]),
+            VarintField(22, 7),
+            VarintField(23, 0xFFFFFFFF),
+            MessageField(24, Vec3(1f, 2f, 3f)),
+            MessageField(24, Vec3(4f, 5f, 6f)));
+        var data = Build(14, 2, b: MessageB(obj));
+
+        var o = new MagalogResource(Key, data).LotObjects[0];
+
+        o.ModelOverrideKey.Should().Be(new ResourceKey(0x319E4F1D, 0x80, 0x1122334455667788));
+        o.TextureId.Should().Be(0x0102030405060708ul);
+        o.Attributes!.Value.ToArray().Should().Equal(1, 2, 3);
+        o.MaterialVariant.Should().Be(7u);
+        o.TextureEffect.Should().Be(0xFFFFFFFFu);
+        o.Multicolor.Should().Equal(new MagalogVector3(1f, 2f, 3f), new MagalogVector3(4f, 5f, 6f));
+        new MagalogResource(Key, data).Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Parse_ObjectFieldsFrom17To24_AreNullOrEmptyWhenAbsent()
+    {
+        var o = new MagalogResource(Key, Build(14, 2, b: MessageB(ObjectOf(VarintField(1, 1))))).LotObjects[0];
+
+        o.ModelOverrideKey.Should().BeNull();
+        o.TextureId.Should().BeNull();
+        o.Attributes.Should().BeNull();
+        o.MaterialVariant.Should().BeNull();
+        o.TextureEffect.Should().BeNull();
+        o.Multicolor.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Parse_EmptyAttributes_IsEmptyNotNull()
+    {
+        var o = new MagalogResource(Key, Build(14, 2, b: MessageB(ObjectOf(MessageField(21, []))))).LotObjects[0];
+
+        o.Attributes.Should().NotBeNull();
+        o.Attributes!.Value.Length.Should().Be(0);
+    }
+
+    [Fact]
+    public void Parse_TextureIdWithWrongWireType_IsRefused()
+    {
+        var act = () => new MagalogResource(Key, Build(14, 2, b: MessageB(ObjectOf(VarintField(20, 1)))));
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*texture_id*Fixed64*");
+    }
+
+    [Fact]
+    public void Parse_MaterialVariantAbove32Bits_IsRefused()
+    {
+        var act = () => new MagalogResource(Key, Build(14, 2, b: MessageB(ObjectOf(VarintField(22, 0x1_0000_0000)))));
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*material_variant*32 bits*");
+    }
+
+    [Fact]
+    public void Parse_ModelOverrideKeyTypeAbove32Bits_IsRefused()
+    {
+        var key = MessageField(17, VarintField(1, 0x1_0000_0000));
+
+        var act = () => new MagalogResource(Key, Build(14, 2, b: MessageB(ObjectOf(key))));
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*32 bits*");
+    }
+
+    [Fact]
+    public void Parse_MulticolorWithWrongWireType_IsRefused()
+    {
+        var act = () => new MagalogResource(Key, Build(14, 2, b: MessageB(ObjectOf(VarintField(24, 1)))));
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*multicolor*LengthDelimited*");
     }
 
     [Fact]
