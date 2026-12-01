@@ -347,4 +347,51 @@ public class ObjectDefinitionResourceTests
 
         act.Should().Throw<ResourceFormatException>().WithMessage("*OBJD TGI count*");
     }
+
+    /// <summary>
+    /// A string stores a character count and UTF-8 bytes, not a byte count (legacy lines 328-332 assume ASCII).
+    /// A base game object name holds a no-break space (C2 A0): count 42, 43 bytes. The layout below is the same.
+    /// </summary>
+    [Fact]
+    public void Parse_NameWithNonAsciiCharacter_ReadsAllBytesAndRoundTrips()
+    {
+        const string name = "paperStack\u00A0_set1";
+        byte[] nameBytes = Encoding.UTF8.GetBytes(name);
+        nameBytes.Length.Should().Be(name.Length + 1);
+
+        // version, table position, Name (count + bytes), Unknown1 (1 byte), table (2 entries)
+        int unknown1Offset = 6 + 4 + nameBytes.Length;
+        int tablePosition = unknown1Offset + 1;
+        byte[] data = new byte[tablePosition + 2 + (2 * 8)];
+        BinaryPrimitives.WriteUInt16LittleEndian(data, 2);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(2), (uint)tablePosition);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(6), name.Length);
+        nameBytes.CopyTo(data, 10);
+        data[unknown1Offset] = 7;
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(tablePosition), 2);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(tablePosition + 2), (uint)ObjectDefinitionPropertyId.Name);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(tablePosition + 6), 6);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(tablePosition + 10), (uint)ObjectDefinitionPropertyId.Unknown1);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(tablePosition + 14), (uint)unknown1Offset);
+
+        var resource = new ObjectDefinitionResource(TestKey, data);
+
+        resource.Name.Should().Be(name);
+        resource.Unknown1.Should().Be(7);
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void Parse_StringCountPastEndOfData_Throws()
+    {
+        var resource = new ObjectDefinitionResource(TestKey, ReadOnlyMemory<byte>.Empty);
+        resource.AddProperty(ObjectDefinitionPropertyId.Name);
+        resource.Name = "abc";
+        byte[] data = resource.Data.ToArray();
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(6), 9000);
+
+        var act = () => new ObjectDefinitionResource(TestKey, data);
+
+        act.Should().Throw<Exception>();
+    }
 }

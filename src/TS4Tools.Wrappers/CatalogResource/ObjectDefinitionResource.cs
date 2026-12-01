@@ -15,6 +15,8 @@ public sealed class ObjectDefinitionResource : TypedResource
     /// </summary>
     public const uint TypeId = 0xC0DB5AE7;
 
+    private const int MaxStringLength = 10000;
+
     #region Properties
 
     /// <summary>
@@ -356,15 +358,42 @@ public sealed class ObjectDefinitionResource : TypedResource
         }
     }
 
+    /// <summary>
+    /// Reads a string: a character count, then the characters as UTF-8.
+    /// </summary>
+    /// <remarks>
+    /// Legacy reads the count as a byte count and decodes ASCII (ObjectDefinitionResource.cs lines 328-332).
+    /// The two agree for ASCII text. The game does not: base game object 0x815E8 has a name with a
+    /// no-break space (bytes C2 A0), a count of 42 and 43 bytes of data, and its next property starts
+    /// after byte 43. Legacy cuts that name one byte short and turns the space into "??".
+    /// A byte that is not valid UTF-8 is read as one Latin-1 character.
+    /// </remarks>
     private static string ReadString(ReadOnlySpan<byte> data, ref int offset)
     {
         int length = BinaryPrimitives.ReadInt32LittleEndian(data[offset..]);
         offset += 4;
-        if (length < 0 || length > 10000)
+        if (length < 0 || length > MaxStringLength)
             throw new InvalidDataException($"Invalid string length: {length}");
-        string result = Encoding.ASCII.GetString(data.Slice(offset, length));
-        offset += length;
-        return result;
+
+        var result = new StringBuilder(length);
+        while (result.Length < length)
+        {
+            if (offset >= data.Length)
+                throw new InvalidDataException($"String of {length} characters runs past the end of the data");
+
+            if (Rune.DecodeFromUtf8(data[offset..], out Rune rune, out int consumed) == System.Buffers.OperationStatus.Done)
+            {
+                result.Append(rune);
+                offset += consumed;
+            }
+            else
+            {
+                result.Append((char)data[offset]);
+                offset++;
+            }
+        }
+
+        return result.ToString();
     }
 
     /// <summary>
@@ -560,13 +589,15 @@ public sealed class ObjectDefinitionResource : TypedResource
         }
     }
 
+    // Character count, then UTF-8 bytes; see ReadString.
     private static void WriteString(Span<byte> buffer, string value, ref int offset)
     {
         BinaryPrimitives.WriteInt32LittleEndian(buffer[offset..], value.Length);
         offset += 4;
-        Encoding.ASCII.GetBytes(value, buffer[offset..]);
-        offset += value.Length;
+        offset += Encoding.UTF8.GetBytes(value, buffer[offset..]);
     }
+
+    private static int StringSize(string? value) => 4 + (value is null ? 0 : Encoding.UTF8.GetByteCount(value));
 
     /// <summary>
     /// Writes a TGI block list with swapped instance bytes.
@@ -622,8 +653,8 @@ public sealed class ObjectDefinitionResource : TypedResource
     {
         return id switch
         {
-            ObjectDefinitionPropertyId.Name => 4 + (Name?.Length ?? 0),
-            ObjectDefinitionPropertyId.Tuning => 4 + (Tuning?.Length ?? 0),
+            ObjectDefinitionPropertyId.Name => StringSize(Name),
+            ObjectDefinitionPropertyId.Tuning => StringSize(Tuning),
             ObjectDefinitionPropertyId.TuningId => 8,
             ObjectDefinitionPropertyId.Icon => 4 + ((Icon?.Count ?? 0) * SwappedTgiSize),
             ObjectDefinitionPropertyId.Rig => 4 + ((Rig?.Count ?? 0) * SwappedTgiSize),
@@ -631,7 +662,7 @@ public sealed class ObjectDefinitionResource : TypedResource
             ObjectDefinitionPropertyId.Model => 4 + ((Model?.Count ?? 0) * SwappedTgiSize),
             ObjectDefinitionPropertyId.Footprint => 4 + ((Footprint?.Count ?? 0) * SwappedTgiSize),
             ObjectDefinitionPropertyId.Components => 4 + ((Components?.Count ?? 0) * 4),
-            ObjectDefinitionPropertyId.MaterialVariant => 4 + (MaterialVariant?.Length ?? 0),
+            ObjectDefinitionPropertyId.MaterialVariant => StringSize(MaterialVariant),
             ObjectDefinitionPropertyId.Unknown1 => 1,
             ObjectDefinitionPropertyId.SimoleonPrice => 4,
             ObjectDefinitionPropertyId.PositiveEnvironmentScore => 4,
