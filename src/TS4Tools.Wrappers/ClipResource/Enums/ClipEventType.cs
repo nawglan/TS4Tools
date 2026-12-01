@@ -6,7 +6,7 @@ namespace TS4Tools.Wrappers;
 /// Types of events that can occur during animation playback.
 /// </summary>
 /// <remarks>
-/// This is the legacy s4pi numbering. The game's own <c>ClipEventType</c> (<see cref="GameClipEventType"/>) differs
+/// This is the legacy s4pi numbering. The game's own <c>ClipEventType</c> (in <c>core/native/animation/arb.pyc</c>) differs
 /// from 7 on: it has FootPlant (7) and GeometryState (17), so for example its Censor is 20 and not 19. Kept as ported.
 /// </remarks>
 public enum ClipEventType : uint

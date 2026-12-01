@@ -452,12 +452,12 @@ public class MagalogResourceTests
         magalog.Unknown1.Should().Be(3f);
         magalog.RugObjectIdList.Should().Equal(0x09CF0A6C08D604E6ul);
         magalog.ObjectFallbacks.Should().Equal(
-            new MagalogObjectFallback(0xA5B1, 0xA5B1),
-            new MagalogObjectFallback(0x3A458, 0x3BC0),
-            new MagalogObjectFallback(0x3A611, 0xA526),
-            new MagalogObjectFallback(0x5524, 0x5522),
-            new MagalogObjectFallback(0x3A550, 0x966B),
-            new MagalogObjectFallback(0x3A526, 0xDBFE));
+            new ObjectFallback(0xA5B1, 0xA5B1),
+            new ObjectFallback(0x3A458, 0x3BC0),
+            new ObjectFallback(0x3A611, 0xA526),
+            new ObjectFallback(0x5524, 0x5522),
+            new ObjectFallback(0x3A550, 0x966B),
+            new ObjectFallback(0x3A526, 0xDBFE));
         var room = magalog.RoomData!;
         var wall = room.Walls.Should().ContainSingle().Subject;
         wall.Version.Should().Be((ushort)33);
@@ -556,12 +556,12 @@ public class MagalogResourceTests
         magalog.RoomData.Should().BeNull();
         magalog.RugObjectIdList.Should().Equal(0x0000800100005E05ul);
         magalog.ObjectFallbacks.Should().Equal(
-            new MagalogObjectFallback(0xBBDD, 0x5011),
-            new MagalogObjectFallback(0xBA0F, 0x3BC0),
-            new MagalogObjectFallback(0xBBC8, 0x4FFF),
-            new MagalogObjectFallback(0xBBB3, 0x6C6A),
-            new MagalogObjectFallback(0xBBBF, 0x4FF7),
-            new MagalogObjectFallback(0xBFDA, 0xA5B1));
+            new ObjectFallback(0xBBDD, 0x5011),
+            new ObjectFallback(0xBA0F, 0x3BC0),
+            new ObjectFallback(0xBBC8, 0x4FFF),
+            new ObjectFallback(0xBBB3, 0x6C6A),
+            new ObjectFallback(0xBBBF, 0x4FF7),
+            new ObjectFallback(0xBFDA, 0xA5B1));
     }
 
     [Fact]
@@ -648,7 +648,7 @@ public class MagalogResourceTests
         magalog.LotObjects.Should().HaveCount(2);
         magalog.RugObjectIdList.Should().Equal(version >= 13 ? DefaultRugs : []);
         magalog.ObjectFallbacks.Should().Equal(
-            version >= 9 ? new[] { new MagalogObjectFallback(0x188E4, 0xA627), new MagalogObjectFallback(7, 8) } : []);
+            version >= 9 ? new[] { new ObjectFallback(0x188E4, 0xA627), new ObjectFallback(7, 8) } : []);
 
         var room = magalog.RoomData!;
         var wall = room.Walls.Should().ContainSingle().Subject;
@@ -712,7 +712,7 @@ public class MagalogResourceTests
         magalog.ItemType.Should().Be(MagalogItemType.ObjectSet);
         magalog.RoomData.Should().BeNull();
         magalog.RugObjectIdList.Should().Equal(version >= 13 ? DefaultRugs : []);
-        magalog.ObjectFallbacks.Should().Equal(new MagalogObjectFallback(0x188E4, 0xA627), new MagalogObjectFallback(7, 8));
+        magalog.ObjectFallbacks.Should().Equal(new ObjectFallback(0x188E4, 0xA627), new ObjectFallback(7, 8));
     }
 
     [Theory]
@@ -766,7 +766,25 @@ public class MagalogResourceTests
         var empty = magalog.LotObjects[1];
         empty.Multicolor.Should().BeEmpty();
         empty.Should().Be(new MagalogLotObject(
-            0, default, 0, 0, 0, 0, 0, 0, 0, 0, null, 0f, 0f, 0, 0, 0, null, null, null, null, null, null, empty.Multicolor));
+            0, default, 0, 0, 0, 0, 0, 0, 0, 0, null, 0f, 0f, 0, 0, 0, null, null, null, null, null, null, []));
+    }
+
+    [Fact]
+    public void LotObject_TwoParsesOfTheSameBytes_AreEqual()
+    {
+        // Attributes (bytes) and Multicolor (a list) compare by content, so record equality still means equal values.
+        var obj = ObjectOf(VarintField(1, 9), MessageField(21, [1, 2, 3]), MessageField(24, Vec3(1f, 2f, 3f)));
+        var data = Build(14, 2, b: MessageB(obj));
+
+        var a = new MagalogResource(Key, data).LotObjects[0];
+        var b = new MagalogResource(Key, data).LotObjects[0];
+
+        a.Should().Be(b);
+        a.GetHashCode().Should().Be(b.GetHashCode());
+        a.Should().NotBe(a with { Attributes = new byte[] { 1, 2, 4 } });
+        a.Should().NotBe(a with { Attributes = null });
+        a.Should().NotBe(a with { Multicolor = [] });
+        a.Should().NotBe(a with { Level = 1 });
     }
 
     [Fact]

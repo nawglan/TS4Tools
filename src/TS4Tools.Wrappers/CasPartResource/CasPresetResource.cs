@@ -101,10 +101,11 @@ public sealed class CasPresetResource : TypedResource
     public AgeGenderFlags AgeGenderFlags { get; private set; }
 
     /// <summary>
-    /// Sims4Studio <c>BodyFrameGender</c>, version 12 only: gender bits 0x1000, 0x2000 or 0x3000 in game data; null in
-    /// version 7.
+    /// Sims4Studio <c>BodyFrameGender</c>, version 12 only: the gender bits of <see cref="AgeGenderFlags"/>
+    /// (<see cref="AgeGenderFlags.Male"/> 0x1000, <see cref="AgeGenderFlags.Female"/> 0x2000, both 0x3000, or 0 in
+    /// three game resources); null in version 7.
     /// </summary>
-    public uint? BodyFrameGender { get; private set; }
+    public AgeGenderFlags? BodyFrameGender { get; private set; }
 
     /// <summary>
     /// Sims4Studio <c>Species</c>, version 12 only: 1 is <see cref="Species.Human"/> and 2 <see cref="Species.Dog"/>
@@ -256,7 +257,7 @@ public sealed class CasPresetResource : TypedResource
         _raw = data.ToArray();
         Version = version;
         AgeGenderFlags = ageGenderFlags;
-        BodyFrameGender = bodyFrameGender;
+        BodyFrameGender = (AgeGenderFlags?)bodyFrameGender;
         Species = species;
         Region = region;
         BodySubType = bodySubType;

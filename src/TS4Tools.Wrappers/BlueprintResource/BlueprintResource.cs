@@ -3,19 +3,6 @@ using TS4Tools.Wrappers.WorldResource;
 
 namespace TS4Tools.Wrappers;
 
-/// <summary>One entry of <see cref="BlueprintResource.ObjectFallbacks"/>: an object definition and its replacement.
-/// </summary>
-/// <param name="Guid">
-/// <c>ObjectFallbackData.guid</c> (S4S name <c>From</c>): the object definition (uint64) that is replaced. The names
-/// come from the game's <c>FileSerialization.proto</c> (<c>message ObjectFallbackData { optional uint64 guid = 1;
-/// optional uint64 fallback_guid = 2; }</c>; the game's protocolbuffers/FileSerialization_pb2 module); the file stores
-/// the two values as plain uint64 words.
-/// </param>
-/// <param name="FallbackGuid"><c>ObjectFallbackData.fallback_guid</c> (S4S name <c>To</c>): the object definition (uint64) used instead.</param>
-/// <remarks>Source: no legacy equivalent; see the remarks of <see cref="BlueprintResource"/>.</remarks>
-[SuppressMessage("Naming", "CA1720:Identifiers should not contain type names", Justification = "The name of the protobuf field ObjectFallbackData.guid")]
-public readonly record struct BlueprintObjectFallback(ulong Guid, ulong FallbackGuid);
-
 /// <summary>One embedded resource (record) of <c>LotTemplate.architecture</c>.</summary>
 /// <param name="Key">The record's resource key (for example <c>44E749F6:00000000:0000000000000001</c>).</param>
 /// <param name="Offset">Offset of the record's data in <see cref="BlueprintResource.DecompressedData"/>.</param>
@@ -143,7 +130,7 @@ public sealed class BlueprintResource : TypedResource
     public uint U2 { get; private set; }
 
     /// <summary>Object definition replacements (S4S <c>ObjectFallbacks</c>).</summary>
-    public IReadOnlyList<BlueprintObjectFallback> ObjectFallbacks { get; private set; } = [];
+    public IReadOnlyList<ObjectFallback> ObjectFallbacks { get; private set; } = [];
 
     /// <summary>Offset of <c>LotTemplate.architecture</c> (its <c>LDNB</c>) in <see cref="DecompressedData"/>.</summary>
     public int ArchitectureOffset { get; private set; }
@@ -206,9 +193,9 @@ public sealed class BlueprintResource : TypedResource
         pos += 8;
         if (fallbackCount > (uint)((b.Length - pos) / 16))
             throw new ResourceFormatException($"Blueprint object fallback count {fallbackCount} runs past the data");
-        var fallbacks = new BlueprintObjectFallback[fallbackCount];
+        var fallbacks = new ObjectFallback[fallbackCount];
         for (int i = 0; i < fallbacks.Length; i++, pos += 16)
-            fallbacks[i] = new BlueprintObjectFallback(
+            fallbacks[i] = new ObjectFallback(
                 BinaryPrimitives.ReadUInt64LittleEndian(b[pos..]),
                 BinaryPrimitives.ReadUInt64LittleEndian(b[(pos + 8)..]));
 

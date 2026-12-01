@@ -324,7 +324,8 @@ public enum BodyType : uint
 }
 
 /// <summary>
-/// Occult types that can be disabled for a CAS part.
+/// Occult types that can be disabled for a CAS part. The bits are the game's <see cref="OccultType"/> flags, and each
+/// member is defined from it; the enum keeps its legacy name.
 /// Source: CASPFlags.cs lines 119-124; members Vampire to Fairy are the game's <c>OccultType</c> in
 /// sims/occult/occult_enums.pyc in Data/Simulation/Gameplay/simulation.zip.
 /// </summary>
@@ -332,21 +333,21 @@ public enum BodyType : uint
 public enum OccultTypesDisabled : uint
 {
     /// <summary>No occult types disabled.</summary>
-    None = 0,
+    None = OccultType.None,
     /// <summary>Human occult type.</summary>
-    Human = 1,
+    Human = OccultType.Human,
     /// <summary>Alien occult type.</summary>
-    Alien = 1 << 1,
+    Alien = OccultType.Alien,
     /// <summary>Vampire occult type (game <c>OccultType.VAMPIRE</c>).</summary>
-    Vampire = 1 << 2,
+    Vampire = OccultType.Vampire,
     /// <summary>Mermaid occult type (game <c>OccultType.MERMAID</c>).</summary>
-    Mermaid = 1 << 3,
+    Mermaid = OccultType.Mermaid,
     /// <summary>Witch occult type (game <c>OccultType.WITCH</c>).</summary>
-    Witch = 1 << 4,
+    Witch = OccultType.Witch,
     /// <summary>Werewolf occult type (game <c>OccultType.WEREWOLF</c>).</summary>
-    Werewolf = 1 << 5,
+    Werewolf = OccultType.Werewolf,
     /// <summary>Fairy occult type (game <c>OccultType.FAIRY</c>).</summary>
-    Fairy = 1 << 6
+    Fairy = OccultType.Fairy
 }
 
 /// <summary>

@@ -136,7 +136,7 @@ public class CasPresetResourceTests
         var preset = new CasPresetResource(Key, Preset(12, partReference: true));
 
         preset.Version.Should().Be(12u);
-        preset.BodyFrameGender.Should().Be(0x2000u);
+        preset.BodyFrameGender.Should().Be(AgeGenderFlags.Female);
         preset.Species.Should().Be(Species.Human);
         preset.Region.Should().Be(SimRegion.FullFace);
         preset.BodySubType.Should().Be(2u);
@@ -190,7 +190,7 @@ public class CasPresetResourceTests
 
         preset.Version.Should().Be(12u);
         preset.AgeGenderFlags.Should().Be((AgeGenderFlags)0x3078);
-        preset.BodyFrameGender.Should().Be(0x2000u);
+        preset.BodyFrameGender.Should().Be(AgeGenderFlags.Female);
         preset.Species.Should().Be(Species.Human);              // "Human"
         preset.Region.Should().Be(0u);               // "EYES"
         preset.BodySubType.Should().Be(0u);
@@ -260,7 +260,7 @@ public class CasPresetResourceTests
         var preset = new CasPresetResource(Key, Export27B28());
 
         preset.AgeGenderFlags.Should().Be((AgeGenderFlags)0x3078);
-        preset.BodyFrameGender.Should().Be(0x3000u);
+        preset.BodyFrameGender.Should().Be(AgeGenderFlags.Male | AgeGenderFlags.Female);
         preset.Species.Should().Be(Species.Dog);
         preset.Region.Should().Be(SimRegion.Fur);
         preset.BodySubType.Should().Be(0u);

@@ -103,7 +103,10 @@ public enum Species : uint
     Horse = 6
 }
 
-/// <summary>The occult types of a sim, as flags (game <c>OccultType</c>).</summary>
+/// <summary>
+/// The occult types of a sim, as flags (game <c>OccultType</c>). <see cref="OccultTypesDisabled"/> of a CAS part uses the
+/// same bits under its legacy name.
+/// </summary>
 [Flags]
 public enum OccultType : uint
 {

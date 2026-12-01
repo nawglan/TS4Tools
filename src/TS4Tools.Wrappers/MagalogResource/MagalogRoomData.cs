@@ -7,20 +7,6 @@ using TS4Tools.Resources;
 namespace TS4Tools.Wrappers;
 
 /// <summary>
-/// Sims4Studio <c>ObjectFallbacks</c> entry: an object instance and the instance that replaces it (both are object
-/// definition instances, for example <c>0x188E4</c> to <c>0xA627</c>).
-/// </summary>
-/// <param name="Guid">
-/// <c>ObjectFallbackData.guid</c> (Sims4Studio <c>From</c>): the object that is replaced. The names come from the game's
-/// <c>FileSerialization.proto</c> (<c>message ObjectFallbackData { optional uint64 guid = 1; optional uint64
-/// fallback_guid = 2; }</c>; the game's protocolbuffers/FileSerialization_pb2 module); the file stores the two values
-/// as plain uint64 words.
-/// </param>
-/// <param name="FallbackGuid"><c>ObjectFallbackData.fallback_guid</c> (Sims4Studio <c>To</c>): the object used instead.</param>
-[SuppressMessage("Naming", "CA1720:Identifiers should not contain type names", Justification = "The name of the protobuf field ObjectFallbackData.guid")]
-public readonly record struct MagalogObjectFallback(ulong Guid, ulong FallbackGuid);
-
-/// <summary>
 /// An entry of Sims4Studio <c>BuildItemDefinitions</c> (per wall) or <c>FloorItemDefinitions</c> (per floor): 24 bytes,
 /// a uint64 instance, a uint32 type and a uint32 group, then two uint32 values.
 /// </summary>

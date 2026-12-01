@@ -155,7 +155,7 @@ public class SimModifierResourceTests
         resource.ContextData.PublicKeys[0].Should().Be(publicKeys[0]);
 
         resource.Version.Should().Be(3);
-        resource.Gender.Should().Be(1);
+        resource.Gender.Should().Be((AgeGenderFlags)1);
         resource.Region.Should().Be((SimRegion)5);
         resource.LinkTag.Should().Be(100);
         resource.BonePoseKey.Should().Be(bonePoseKey);
@@ -502,7 +502,7 @@ public class SimModifierResourceTests
 
         // Assert
         resource.Version.Should().Be(0);
-        resource.Gender.Should().Be(0);
+        resource.Gender.Should().Be((AgeGenderFlags)0);
         resource.Region.Should().Be(0);
         resource.LinkTag.Should().Be(0);
         resource.BonePoseKey.Should().Be(default(ResourceKey));
@@ -522,7 +522,7 @@ public class SimModifierResourceTests
         var data = CreateValidData();
         var resource = new SimModifierResource(TestKey, data);
         resource.Version = 10;
-        resource.Gender = 1;
+        resource.Gender = (AgeGenderFlags)1;
         resource.Region = (SimRegion)5;
         resource.LinkTag = 999;
         resource.BonePoseKey = new ResourceKey(0x11111111, 0x22222222, 0x3333333344444444);
@@ -534,7 +534,7 @@ public class SimModifierResourceTests
 
         // Assert
         reloaded.Version.Should().Be(10);
-        reloaded.Gender.Should().Be(1);
+        reloaded.Gender.Should().Be((AgeGenderFlags)1);
         reloaded.Region.Should().Be((SimRegion)5);
         reloaded.LinkTag.Should().Be(999);
         reloaded.BonePoseKey.Should().Be(new ResourceKey(0x11111111, 0x22222222, 0x3333333344444444));
@@ -600,7 +600,7 @@ public class SimModifierResourceTests
         var resource = new SimModifierResource(TestKey, data);
 
         // Assert
-        resource.Gender.Should().Be(gender);
+        resource.Gender.Should().Be((AgeGenderFlags)gender);
     }
 
     [Fact]
@@ -645,7 +645,7 @@ public class SimModifierResourceTests
         // Assert
         reloaded.ContextData.Version.Should().Be(uint.MaxValue);
         reloaded.Version.Should().Be(SimModifierResource.SubRegionVersion - 1);
-        reloaded.Gender.Should().Be(uint.MaxValue);
+        reloaded.Gender.Should().Be((AgeGenderFlags)uint.MaxValue);
         reloaded.Region.Should().Be((SimRegion)uint.MaxValue);
         reloaded.LinkTag.Should().Be(uint.MaxValue);
         reloaded.BonePoseKey.Should().Be(new ResourceKey(uint.MaxValue, uint.MaxValue, ulong.MaxValue));

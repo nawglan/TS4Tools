@@ -52,7 +52,7 @@ public sealed class SimModifierResource : TypedResource
     #region Fields
 
     private uint _version;
-    private uint _gender;
+    private AgeGenderFlags _gender;
     private SimRegion _region;
     private uint _subRegion;
     private uint _linkTag;
@@ -87,9 +87,11 @@ public sealed class SimModifierResource : TypedResource
     }
 
     /// <summary>
-    /// The gender flag.
+    /// The ages and genders the modifier is for (legacy name <c>Gender</c>). The value holds age bits as well as gender
+    /// bits, for example 0x307C (teen to elder, male and female) in game data, so it is typed as
+    /// <see cref="AgeGenderFlags"/>; the bytes are the same uint32.
     /// </summary>
-    public uint Gender
+    public AgeGenderFlags Gender
     {
         get => _gender;
         set
@@ -288,7 +290,7 @@ public sealed class SimModifierResource : TypedResource
             throw new ResourceFormatException(
                 $"SMOD data too short for its version {_version} fields: {data.Length - offset} bytes, {fixedSize} needed");
 
-        _gender = BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
+        _gender = (AgeGenderFlags)BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
         offset += 4;
 
         _region = (SimRegion)BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
@@ -370,7 +372,7 @@ public sealed class SimModifierResource : TypedResource
         // Source: SimModifierResource.UnParse lines 72-75
         BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), Version);
         offset += 4;
-        BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), Gender);
+        BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), (uint)Gender);
         offset += 4;
         BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(offset), (uint)Region);
         offset += 4;

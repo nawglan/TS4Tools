@@ -104,7 +104,74 @@ public sealed record MagalogLotObject(
     ReadOnlyMemory<byte>? Attributes,
     uint? MaterialVariant,
     uint? TextureEffect,
-    IReadOnlyList<MagalogVector3> Multicolor);
+    IReadOnlyList<MagalogVector3> Multicolor)
+{
+    /// <summary>
+    /// Compares every field by value. <see cref="Attributes"/> and <see cref="Multicolor"/> compare by their contents, so
+    /// two parses of the same bytes give equal lot objects.
+    /// </summary>
+    public bool Equals(MagalogLotObject? other) =>
+        other is not null &&
+        (ReferenceEquals(this, other) ||
+            Id == other.Id &&
+            QuatPos == other.QuatPos &&
+            ObjectDefGuid == other.ObjectDefGuid &&
+            Level == other.Level &&
+            ParentId == other.ParentId &&
+            SlotHash == other.SlotHash &&
+            SlotIndex == other.SlotIndex &&
+            ObjectStateIdx == other.ObjectStateIdx &&
+            ParentType == other.ParentType &&
+            ParentLocation == other.ParentLocation &&
+            LightColor == other.LightColor &&
+            Scale.Equals(other.Scale) &&
+            LightDimmerValue.Equals(other.LightDimmerValue) &&
+            ObjectDefGuid64 == other.ObjectDefGuid64 &&
+            GeoStateId == other.GeoStateId &&
+            MaterialStateId == other.MaterialStateId &&
+            BuildbuyUseFlags == other.BuildbuyUseFlags &&
+            ModelOverrideKey == other.ModelOverrideKey &&
+            TextureId == other.TextureId &&
+            MaterialVariant == other.MaterialVariant &&
+            TextureEffect == other.TextureEffect &&
+            AttributesEqual(Attributes, other.Attributes) &&
+            Multicolor.SequenceEqual(other.Multicolor));
+
+    /// <inheritdoc/>
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Id);
+        hash.Add(QuatPos);
+        hash.Add(ObjectDefGuid);
+        hash.Add(Level);
+        hash.Add(ParentId);
+        hash.Add(SlotHash);
+        hash.Add(SlotIndex);
+        hash.Add(ObjectStateIdx);
+        hash.Add(ParentType);
+        hash.Add(ParentLocation);
+        hash.Add(LightColor);
+        hash.Add(Scale);
+        hash.Add(LightDimmerValue);
+        hash.Add(ObjectDefGuid64);
+        hash.Add(GeoStateId);
+        hash.Add(MaterialStateId);
+        hash.Add(BuildbuyUseFlags);
+        hash.Add(ModelOverrideKey);
+        hash.Add(TextureId);
+        hash.Add(MaterialVariant);
+        hash.Add(TextureEffect);
+        if (Attributes is { } attributes)
+            hash.AddBytes(attributes.Span);
+        foreach (var color in Multicolor)
+            hash.Add(color);
+        return hash.ToHashCode();
+    }
+
+    private static bool AttributesEqual(ReadOnlyMemory<byte>? a, ReadOnlyMemory<byte>? b) =>
+        a is { } x ? b is { } y && x.Span.SequenceEqual(y.Span) : b is null;
+}
 
 /// <summary>
 /// Magalog (<c>0xB91E18DB</c>, <c>.bnry</c> in Extensions.txt): a pre-built group of placed objects (a room or styled
@@ -246,7 +313,7 @@ public sealed class MagalogResource : TypedResource
     /// Sims4Studio <c>ObjectFallbacks</c>: objects and their replacements (0 to 29 in game data), versions 9 to 15 only;
     /// empty in version 8.
     /// </summary>
-    public IReadOnlyList<MagalogObjectFallback> ObjectFallbacks { get; private set; } = [];
+    public IReadOnlyList<ObjectFallback> ObjectFallbacks { get; private set; } = [];
 
     /// <summary>Length of the data in bytes.</summary>
     public int Length => _raw.Length;
@@ -309,14 +376,14 @@ public sealed class MagalogResource : TypedResource
 
         MagalogRoomData? room = itemType == MagalogItemType.ObjectSet ? null : ReadRoomData(ref reader, version);
 
-        MagalogObjectFallback[] fallbacks = [];
+        ObjectFallback[] fallbacks = [];
         if (version >= 9)
         {
             ExpectWord(ref reader, 1, "object fallback list");
             int m = ReadCount(ref reader, 16, "object fallbacks");
-            fallbacks = new MagalogObjectFallback[m];
+            fallbacks = new ObjectFallback[m];
             for (int i = 0; i < m; i++)
-                fallbacks[i] = new MagalogObjectFallback(reader.ReadUInt64(), reader.ReadUInt64());
+                fallbacks[i] = new ObjectFallback(reader.ReadUInt64(), reader.ReadUInt64());
         }
 
         if (version >= 10)

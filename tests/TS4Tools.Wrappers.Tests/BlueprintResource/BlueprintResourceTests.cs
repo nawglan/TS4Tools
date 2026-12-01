@@ -128,7 +128,7 @@ public class BlueprintResourceTests
         var message = bpt.DecompressedData.Span.Slice(bpt.ObjectsOffset, bpt.ObjectsLength);
         bpt.ObjectsFields[1].Slice(message).ToArray().Should().Equal(0x08, 0x01);
         bpt.U2.Should().Be(1u);
-        bpt.ObjectFallbacks.Should().Equal(new BlueprintObjectFallback(0x9488, 0x9484));
+        bpt.ObjectFallbacks.Should().Equal(new ObjectFallback(0x9488, 0x9484));
         bpt.ArchitectureOffset.Should().Be(BundleAt);
         bpt.ArchitectureVersion.Should().Be(3u);
         bpt.ArchitectureU1.Should().Be(0u);
