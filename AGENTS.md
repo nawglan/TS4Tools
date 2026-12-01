@@ -139,7 +139,7 @@ $T scan out.package --roundtrip       # 5. every wrapped resource still parses a
 
 There is no single-resource `add` or `delete` command: use `unpack`/`pack`, or the library. `pack` ignores (with a
 warning) files in `resources/` whose names are not keys. `scan` exits 1 when a package holds any type without a wrapper,
-which is normal for game data: read its per-class counts (`parse-error` and `roundtrip-mismatch` must be 0) or compare
+which is normal for game data: read its per-class counts (`parse-error` and `roundtrip-mismatch` must be 0; `legacy-normalized` is fine: the file stores a field that the legacy writer always recomputes, and nothing else differs) or compare
 them with a scan of the original.
 
 ### Typed edits (library script)
@@ -184,7 +184,7 @@ documents the API (opening, finding, each wrapper type, adding, deleting, re-key
 the test suite compiles and runs.
 
 Notes:
-- Unchanged unpack -> pack is resource-for-resource identical, except RefPack-compressed (0xFFFF) resources, which are re-encoded as ZLIB (0x5A42); `pack` warns and `compare` reports the label change.
+- Unchanged unpack -> pack is resource-for-resource identical, except RefPack-compressed (0xFFFF) resources, which are re-encoded as ZLIB (0x5A42); `pack` warns and `compare` reports the label change. A ZLIB entry whose zlib stream is as long as its data (some mods) can come back labelled 0x0000 with the same data.
 - `pack` holds all resource data in memory (~3.5 GB peak for the 750 MB ClientFullBuild0).
 - Never point `pack`, `replace` or `--output` at files in the game install or a user's Mods folder; write to a scratch copy.
 - `scripts/scan-unsupported.sh [gameDir]` (pass `gameDir`: the default is one machine's Steam path) scans a game install read-only and regenerates `docs/unsupported-resources.md` (+ `artifacts/unsupported-resources.json`, gitignored).

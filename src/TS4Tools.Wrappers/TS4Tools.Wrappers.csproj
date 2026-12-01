@@ -30,6 +30,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="TS4Tools.Wrappers.Tests" />
+    <InternalsVisibleTo Include="ts4tools" />
   </ItemGroup>
 
   <ItemGroup>

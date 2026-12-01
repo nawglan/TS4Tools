@@ -23,10 +23,14 @@ internal static class ScanCommand
           parse-error         the wrapper threw (message recorded)
           roundtrip-mismatch  with --roundtrip: re-serialised bytes differ from the original
           empty               zero-length resource (e.g. 0xFFE0 deletion record); not a problem
+          legacy-normalized   with --roundtrip: the bytes differ only in a field the legacy s4pi writer
+                              always recomputes (RCOL chunk index, STBL string data length, RMAP object
+                              length) and nothing else; not a problem, not counted as ok
         The summary lists, per type: tag, wrapper, counts per class, the unsupported-version
         histogram and up to 3 sample keys+packages per problem class. Packages that fail to open
         are listed. Exit code 1 if any resource is unwrapped,
-        unsupported-version, parse-error or roundtrip-mismatch, or a package failed to open.
+        unsupported-version, parse-error or roundtrip-mismatch, or a package failed to open
+        (empty and legacy-normalized resources do not count).
 
         Options:
           --json <file>       Write the full report as JSON.

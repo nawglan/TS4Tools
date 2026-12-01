@@ -19,6 +19,12 @@ internal enum ScanClass
 
     /// <summary>Zero-length resource (e.g. a 0xFFE0 deletion record in a Delta package): nothing to parse, not a problem.</summary>
     Empty = 5,
+
+    /// <summary>
+    /// The re-serialised bytes differ from the original only in fields the legacy s4pi writer always recomputes
+    /// (see <c>LegacyNormalization</c>), and in nothing else. Not a problem, and not ok either.
+    /// </summary>
+    LegacyNormalized = 6,
 }
 
 /// <summary>Scan settings.</summary>
@@ -45,13 +51,14 @@ internal sealed record ScanPackageFailure(string Package, string Message);
 internal sealed class TypeStats(uint resourceType)
 {
     public const int MaxSamples = 3;
+    internal static readonly int ClassCount = Enum.GetValues<ScanClass>().Length;
     private const int MaxDistinctMessages = 12;
     internal const string OtherMessages = "(other messages)";
 
     public uint ResourceType { get; } = resourceType;
     public string Wrapper { get; set; } = string.Empty;
     public long Total { get; private set; }
-    public long[] Counts { get; } = new long[6];
+    public long[] Counts { get; } = new long[ClassCount];
 
     /// <summary>Unsupported versions: (wrapper resource name, version, max supported) -> count.</summary>
     public Dictionary<(string Resource, uint Version, uint MaxSupported), long> Versions { get; } = [];
@@ -60,9 +67,10 @@ internal sealed class TypeStats(uint resourceType)
     public Dictionary<string, long> Messages { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Up to <see cref="MaxSamples"/> samples per problem class (the lowest by package, then key).</summary>
-    public List<ScanSample>[] Samples { get; } = [[], [], [], [], [], []];
+    public List<ScanSample>[] Samples { get; } = Enumerable.Range(0, ClassCount).Select(_ => new List<ScanSample>()).ToArray();
 
-    public long Problems => Total - Counts[(int)ScanClass.Ok] - Counts[(int)ScanClass.Empty];
+    /// <summary>Resources that need attention: everything but ok, empty and legacy-normalized.</summary>
+    public long Problems => Total - Counts[(int)ScanClass.Ok] - Counts[(int)ScanClass.Empty] - Counts[(int)ScanClass.LegacyNormalized];
 
     public void Add(ScanClass cls, string package, ResourceKey key, string? detail)
     {
@@ -336,8 +344,15 @@ internal static partial class ScanEngine
             }
             if (written.Span.SequenceEqual(data.Span)) return (ScanClass.Ok, null);
             int at = written.Span.CommonPrefixLength(data.Span);
-            return (ScanClass.RoundtripMismatch,
-                $"{data.Length} bytes in, {written.Length} out, first difference at 0x{at:X}");
+            string difference = $"{data.Length} bytes in, {written.Length} out, first difference at 0x{at:X}";
+
+            // Only fields the legacy writer always recomputes differ, and every other byte is unchanged:
+            // a stored value the port deliberately does not keep, not a wrapper bug.
+            if (LegacyNormalization.TryPredict(factory.GetType(), data.Span, out var legacy)
+                && written.Span.SequenceEqual(legacy))
+                return (ScanClass.LegacyNormalized, difference + "; only a field the legacy writer recomputes differs");
+
+            return (ScanClass.RoundtripMismatch, difference);
         }
     }
 

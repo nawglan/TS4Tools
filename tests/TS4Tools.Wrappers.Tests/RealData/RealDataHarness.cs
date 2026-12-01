@@ -270,7 +270,7 @@ internal static class RealDataHarness
                 return (Outcome.Identical, null);
 
             // Where legacy is known to normalize specific fields, compare against its predicted output.
-            var legacyExpected = KnownLegacyLimitations.LegacyRewrite(FamilyOf(factory.GetType()), original);
+            var legacyExpected = KnownLegacyLimitations.LegacyRewrite(factory.GetType(), original);
             if (!ReferenceEquals(legacyExpected, original) && written.AsSpan().SequenceEqual(legacyExpected))
                 return (Outcome.IdenticalToLegacy, null);
 

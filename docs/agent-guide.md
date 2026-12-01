@@ -113,7 +113,7 @@ bool ok = ResourceKey.TryParse("garbage", out _);                               
 
 ## 4. Reading raw data
 
-`GetResourceDataAsync(entry)` returns the decompressed bytes (verified against the index size when `LibrarySettings.Checking` is true). Resources you replaced or added return the in-memory bytes. Clean data is read from the stream on demand and not cached, so call it once and keep the result. Entries must come from the same package (anything else throws `ArgumentException`).
+`GetResourceDataAsync(entry)` returns the decompressed bytes (verified against the index size when `LibrarySettings.Checking` is true). Some mods store a zlib stream that is exactly as long as its data, so the index shows equal sizes with label `0x5A42`. The reader inflates such an entry when its bytes are one complete zlib stream of exactly `MemorySize` bytes. Legacy s4pi returns the raw bytes there; the game reads the inflated data (issue 149). `IsCompressed` still compares only the sizes, so it is false for these entries. Resources you replaced or added return the in-memory bytes. Clean data is read from the stream on demand and not cached, so call it once and keep the result. Entries must come from the same package (anything else throws `ArgumentException`).
 
 ## 5. Typed wrappers
 
@@ -525,7 +525,7 @@ Manifest (formatVersion 1):
 - Resources are written in manifest order. Edited files are picked up. The header is restored from the manifest.
 - Files in `resources/` that are not in the manifest are added; the key comes from the file name, and they are compressed by default (`--no-compress-new` stores them raw).
 - Manifest entries whose file is missing are dropped, with a warning.
-- Packing an unchanged directory yields a package identical resource-for-resource to the original (`ts4tools compare` proves it), with one exception: RefPack (`0xFFFF`) resources are re-encoded as ZLIB (`0x5A42`) because, like legacy, TS4Tools has no RefPack compressor; `pack` warns and `compare` reports the label change.
+- Packing an unchanged directory yields a package identical resource-for-resource to the original (`ts4tools compare` proves it), with one exception: RefPack (`0xFFFF`) resources are re-encoded as ZLIB (`0x5A42`) because, like legacy, TS4Tools has no RefPack compressor; `pack` warns and `compare` reports the label change. A ZLIB entry with equal sizes (see `GetResourceDataAsync` above) can also come back labelled `0x0000`, because the writer keeps zlib data only when it is smaller; `compare` reports that label change and the data is the same.
 - An existing output package is refused unless `--force`; output goes to a temp file first. Manifest paths that escape the directory are rejected. File names may also use the legacy `S4_` export prefix.
 - `--force` (on `unpack` and `pack`) allows overwriting existing output.
 
@@ -541,8 +541,9 @@ Classifies every resource in each package (or every `*.package` under a director
 | `parse-error` | wrapper threw while parsing |
 | `roundtrip-mismatch` | with `--roundtrip`, wrapper output differs from input |
 | `empty` | zero-length resource (e.g. a `0xFFE0` deletion record); not a problem |
+| `legacy-normalized` | with `--roundtrip`, the output differs only in a field the legacy s4pi writer always recomputes (RCOL chunk index, STBL string data length, RMAP object length) and in nothing else; the file stores another value. Not a problem, not counted as `ok` |
 
-Exit code is 1 when any resource is `unwrapped`, `unsupported-version`, `parse-error` or `roundtrip-mismatch`, or a package fails to open. `--json f` and `--markdown f` write reports, `--parallel N` sets package-level parallelism, `--types 0x..` restricts types.
+Exit code is 1 when any resource is `unwrapped`, `unsupported-version`, `parse-error` or `roundtrip-mismatch`, or a package fails to open (`empty` and `legacy-normalized` do not count). `--json f` and `--markdown f` write reports, `--parallel N` sets package-level parallelism, `--types 0x..` restricts types.
 `scripts/scan-unsupported.sh [gameDir]` runs a scan over the game install (read-only) and writes `docs/unsupported-resources.md`.
 
 ### extract / replace

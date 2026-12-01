@@ -192,7 +192,7 @@ Resources without a registered wrapper (not checked): 81.
 Inherited legacy behaviour (column *legacy*: resources equal to legacy's predicted rewrite / accepted
 legacy failures). Accepted mismatches must still be re-parse stable:
 
-- RCOL family, single-chunk resources: legacy always recomputes the one index entry as Position = 0x2C + externalCount * 16, Length = rest of the stream (`GenericRCOLResource.cs` lines 84-89), then writes those values (UnParse, lines 136-137). The harness applies exactly this change to the original before comparing (some mod BONDs store a short length). Legacy also replaces a chunk TGI type of 0 with the type for the chunk's tag (lines 90-94) and writes it; TS4Tools infers the type in memory but writes the stored 0 back, so every standalone GEOM (all store 0) is byte-identical.
+- Fields legacy always recomputes (`LegacyNormalization`; some mod files store another value): RCOL chunk index entries (one chunk: Position = 0x2C + externalCount * 16, Length = rest of the stream, `GenericRCOLResource.cs` lines 84-89; several chunks: each padded to 4 bytes and re-indexed, UnParse lines 125-137), the STBL header string data length (sum of string length + 1, `StblResource.cs` lines 144-152, 168-171) and the RMAP object position and length (`GEOMListResource.cs` lines 112-117). The harness applies exactly this change to the original before comparing. Legacy also replaces a chunk TGI type of 0 with the type for the chunk's tag (lines 90-94) and writes it; TS4Tools infers the type in memory but writes the stored 0 back, so every standalone GEOM (all store 0) is byte-identical.
 
 Versions refused as having no known layout (`UnsupportedResourceVersionException`; the
 wrapper cites the legacy code in each check):
