@@ -236,27 +236,94 @@ public sealed class ValueAndPropertyGridTests
         grid.PropertyValueChanged += onEdit;
         grid.LoadResource(cobj);
 
-        var placement = grid.Properties.Single(p => p.Name == nameof(CobjResource.Placement));
-        var low = grid.Properties.Single(p => p.Name == nameof(CobjResource.PlacementFlagsLow));
+        var placement = Row(grid, nameof(CobjResource.Placement));
+        var low = Row(grid, nameof(CobjResource.PlacementFlagsLow));
         var lowRaised = new List<string?>();
+        var placementRaised = new List<string?>();
         PropertyChangedEventHandler onLow = (_, e) => lowRaised.Add(e.PropertyName);
+        PropertyChangedEventHandler onPlacement = (_, e) => placementRaised.Add(e.PropertyName);
         low.PropertyChanged += onLow;
+        placement.PropertyChanged += onPlacement;
 
+        // Typed view -> raw word.
         Child(placement, nameof(PlacementFlags.Ceiling)).BoolValue = true;
 
         cobj.PlacementFlagsLow.Should().Be((uint)PlacementFlags.Ceiling);
         lowRaised.Should().Contain(nameof(PropertyItem.Value), "the raw word's row shows the new bits");
         edits.Should().Be(1, "refreshing the other rows is not another edit");
 
+        // Raw word -> typed view: the row and its flag rows show the new word.
+        var oldFlagRow = Child(placement, nameof(PlacementFlags.CenterOnWall));
+        placementRaised.Clear();
         low.Value = "0x00000001";
+
         cobj.Placement.Should().Be(PlacementFlags.CenterOnWall);
+        placementRaised.Should().Contain(nameof(PropertyItem.Value), "the typed view's row shows the new word");
+        Child(placement, nameof(PlacementFlags.CenterOnWall)).Should().NotBeSameAs(oldFlagRow, "the flag rows are rebuilt");
         Child(placement, nameof(PlacementFlags.CenterOnWall)).BoolValue.Should().BeTrue();
-        Child(placement, nameof(PlacementFlags.Ceiling)).BoolValue.Should().BeFalse("the flag rows show the new word");
+        Child(placement, nameof(PlacementFlags.Ceiling)).BoolValue.Should().BeFalse();
         edits.Should().Be(2);
 
+        // The other pair: BuyCategory -> Unused1.
+        var unused1 = Row(grid, nameof(CobjResource.Unused1));
+        var unusedRaised = new List<string?>();
+        PropertyChangedEventHandler onUnused = (_, e) => unusedRaised.Add(e.PropertyName);
+        unused1.PropertyChanged += onUnused;
+        Child(Row(grid, nameof(CobjResource.BuyCategory)), nameof(BuyCategory.Lighting)).BoolValue = true;
+
+        cobj.Unused1.Should().Be((uint)BuyCategory.Lighting);
+        unusedRaised.Should().Contain(nameof(PropertyItem.Value));
+        edits.Should().Be(3);
+
+        unused1.PropertyChanged -= onUnused;
+        placement.PropertyChanged -= onPlacement;
         low.PropertyChanged -= onLow;
         grid.PropertyValueChanged -= onEdit;
     }
+
+    [Fact]
+    public void Grid_Edit_LeavesUnchangedRowsAlone()
+    {
+        // A row whose value did not change is not read again or rebuilt, so its expanded rows stay as they are and a
+        // large value is not formatted again on every edit.
+        var cobj = CreateCobj();
+        using var grid = new PropertyGridViewModel();
+        grid.LoadResource(cobj);
+        var placement = Row(grid, nameof(CobjResource.Placement));
+        _ = placement.Value; // the view shows the row
+        var flagRow = Child(placement, nameof(PlacementFlags.Ceiling));
+        var raised = new List<string?>();
+        PropertyChangedEventHandler onPlacement = (_, e) => raised.Add(e.PropertyName);
+        placement.PropertyChanged += onPlacement;
+
+        Row(grid, nameof(CobjResource.PlacementFlagsHigh)).Value = "0x00000010";
+
+        cobj.PlacementFlagsHigh.Should().Be(0x10u);
+        raised.Should().BeEmpty();
+        Child(placement, nameof(PlacementFlags.Ceiling)).Should().BeSameAs(flagRow);
+
+        placement.PropertyChanged -= onPlacement;
+    }
+
+    [Fact]
+    public void Grid_RowThatThrows_DoesNotHideTheEdit()
+    {
+        var holder = new FragileHolder();
+        using var grid = new PropertyGridViewModel();
+        int edits = 0;
+        EventHandler onEdit = (_, _) => edits++;
+        grid.PropertyValueChanged += onEdit;
+        grid.LoadResource(holder);
+        holder.Broken = true;
+
+        Row(grid, nameof(FragileHolder.Number)).Value = "0x00000005";
+
+        holder.Number.Should().Be(5);
+        edits.Should().Be(1, "the edit is reported even though another row cannot be read");
+        grid.PropertyValueChanged -= onEdit;
+    }
+
+    private static PropertyItem Row(PropertyGridViewModel grid, string name) => grid.Properties.Single(p => p.Name == name);
 
     [Fact]
     public void Grid_ReadOnlyListDeclaration_IsNotResizable()
@@ -266,6 +333,15 @@ public sealed class ValueAndPropertyGridTests
         item.CanAddItem.Should().BeFalse();
         item.Children.Should().HaveCount(2);
         item.Children[0].CanRemove.Should().BeFalse();
+    }
+
+    private sealed class FragileHolder
+    {
+        public bool Broken { get; set; }
+
+        public int Number { get; set; }
+
+        public int Fragile => Broken ? throw new InvalidOperationException("broken") : 1;
     }
 
     private sealed class GridHolder

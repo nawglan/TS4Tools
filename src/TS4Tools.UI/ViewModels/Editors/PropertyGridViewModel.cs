@@ -78,11 +78,12 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
                 PropertyChangedEventHandler handler = (_, e) =>
                 {
                     // PropertyItem raises Value only after a successful set on the target. A refresh of the other
-                    // rows also raises Value, but it is not an edit.
+                    // rows also raises Value, but it is not an edit. The edit is reported first, so that a row that
+                    // fails to refresh cannot hide it.
                     if (e.PropertyName == nameof(PropertyItem.Value) && !_refreshingRows)
                     {
-                        RefreshOtherRows(item);
                         PropertyValueChanged?.Invoke(this, EventArgs.Empty);
+                        RefreshOtherRows(item);
                     }
                 };
                 item.PropertyChanged += handler;
@@ -99,9 +100,10 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
-    /// Shows the current values in every row except the edited one. Two properties can read and write the same word
-    /// (for example <c>Placement</c> and <c>PlacementFlagsLow</c> of a catalog resource); without the refresh the other
-    /// row keeps the old value, and an edit from that stale row silently undoes the first edit.
+    /// Shows the current values in every top-level row except the edited one. Two properties can read and write the
+    /// same word (for example <c>Placement</c> and <c>PlacementFlagsLow</c> of a catalog resource); without the refresh
+    /// the other row keeps the old value, and an edit from that stale row silently undoes the first edit. A row whose
+    /// value did not change does nothing (<see cref="PropertyItem.RefreshValue"/>).
     /// </summary>
     private void RefreshOtherRows(PropertyItem edited)
     {
@@ -110,8 +112,15 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
         {
             foreach (var row in Properties)
             {
-                if (!ReferenceEquals(row, edited))
+                if (ReferenceEquals(row, edited)) continue;
+                try
+                {
                     row.RefreshValue();
+                }
+                catch (Exception ex) when (PropertyItem.IsReadFailure(ex))
+                {
+                    // One row that cannot be read again does not stop the others; it shows its error when it is read.
+                }
             }
         }
         finally

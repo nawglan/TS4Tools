@@ -63,6 +63,8 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     private readonly List<(PropertyItem Child, PropertyChangedEventHandler Handler)> _childSubscriptions = [];
     private ObservableCollection<PropertyItem>? _children;
     private object? _childOwner;
+    private object? _shownValue;
+    private bool _hasShownValue;
     private bool _isExpanded;
     private bool _disposed;
 
@@ -322,15 +324,47 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// <c>Placement</c> and the raw word it reads and writes (<c>PlacementFlagsLow</c>).
     /// </summary>
     /// <remarks>
-    /// Flag rows and the rows of a value type hold the value they were built from, so they are rebuilt. The rows of a
-    /// reference type read through the same object and stay as they are, so expanded lists keep their state.
+    /// The row does nothing when its value is the one it last showed: value types and strings compare by value, other
+    /// objects by identity. So an unchanged row keeps its child rows and their expanded state, and a large value is
+    /// not formatted again. When the value changed, the child rows are rebuilt, because struct rows edit a copy of the
+    /// old value, list and object rows read the old object, and flag rows must read the new bits. Only this row is
+    /// refreshed, not the rows of other properties of a nested object.
     /// </remarks>
     public void RefreshValue()
     {
-        if (_children != null && (IsFlags || ValueType.IsValueType))
+        object? current;
+        try
+        {
+            current = _accessor.GetValue();
+        }
+        catch (Exception ex) when (IsReadFailure(ex))
+        {
+            return;
+        }
+
+        if (_hasShownValue && IsSameValue(current, _shownValue)) return;
+        RememberShownValue(current);
+        if (_children != null)
             BuildChildren();
         RaiseValueChanged();
     }
+
+    private void RememberShownValue(object? value)
+    {
+        _shownValue = value;
+        _hasShownValue = true;
+    }
+
+    /// <summary>
+    /// Gets whether <paramref name="ex"/> is a failure to read a property: a getter that throws, or a row that cannot be
+    /// read without arguments (an indexer of a legacy wrapper).
+    /// </summary>
+    internal static bool IsReadFailure(Exception ex) =>
+        ex is TargetInvocationException or TargetParameterCountException or InvalidOperationException
+            or NotSupportedException or ArgumentException or IndexOutOfRangeException;
+
+    private static bool IsSameValue(object? a, object? b) =>
+        a is null or System.ValueType or string ? Equals(a, b) : ReferenceEquals(a, b);
 
     /// <summary>Rebuilds the child rows from the current value.</summary>
     public void RefreshChildren()
@@ -608,6 +642,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         try
         {
             var value = _accessor.GetValue();
+            RememberShownValue(value);
             if (value == null) return "(null)";
 
             var type = ValueType;
