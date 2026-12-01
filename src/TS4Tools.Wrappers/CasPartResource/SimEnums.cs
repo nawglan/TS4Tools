@@ -5,9 +5,11 @@
 namespace TS4Tools.Wrappers.CasPartResource;
 
 /// <summary>
-/// The face or body region of a sim (game <c>SimRegion</c>, Sims4Studio <c>Region</c>). The game defines four aliases
-/// (<c>MUZZLE</c>, <c>FRONTFEET</c>, <c>BACKFEET</c> and <c>WINGS</c>, for pets and fairies); they have the value of
-/// another member, so a value prints as one of the two names.
+/// The face or body region of a sim (game <c>SimRegion</c>, Sims4Studio <c>Region</c>). The game also defines four
+/// aliases for pets and fairies: <c>MUZZLE</c> (2), <c>FRONTFEET</c> (20), <c>BACKFEET</c> (27) and <c>WINGS</c> (33).
+/// They are not members here, because an alias member would make .NET print a human region with the pet name (for
+/// example "Wings" for 33). The docs of <see cref="Mouth"/>, <see cref="Hands"/>, <see cref="Feet"/> and
+/// <see cref="ForeLegs"/> give the alias.
 /// </summary>
 public enum SimRegion : uint
 {
@@ -15,10 +17,8 @@ public enum SimRegion : uint
     Eyes = 0,
     /// <summary>Nose.</summary>
     Nose = 1,
-    /// <summary>Mouth.</summary>
+    /// <summary>Mouth; also the game's <c>MUZZLE</c> for pets.</summary>
     Mouth = 2,
-    /// <summary>Alias of <see cref="Mouth"/> (game <c>MUZZLE</c>).</summary>
-    Muzzle = Mouth,
     /// <summary>Cheeks.</summary>
     Cheeks = 3,
     /// <summary>Chin.</summary>
@@ -47,10 +47,8 @@ public enum SimRegion : uint
     UpperArm = 18,
     /// <summary>Lower arm.</summary>
     LowerArm = 19,
-    /// <summary>Hands.</summary>
+    /// <summary>Hands; also the game's <c>FRONTFEET</c> for pets.</summary>
     Hands = 20,
-    /// <summary>Alias of <see cref="Hands"/> (game <c>FRONTFEET</c>).</summary>
-    FrontFeet = Hands,
     /// <summary>Waist.</summary>
     Waist = 21,
     /// <summary>Hips.</summary>
@@ -63,10 +61,8 @@ public enum SimRegion : uint
     Thighs = 25,
     /// <summary>Lower leg.</summary>
     LowerLeg = 26,
-    /// <summary>Feet.</summary>
+    /// <summary>Feet; also the game's <c>BACKFEET</c> for pets.</summary>
     Feet = 27,
-    /// <summary>Alias of <see cref="Feet"/> (game <c>BACKFEET</c>).</summary>
-    BackFeet = Feet,
     /// <summary>Body.</summary>
     Body = 28,
     /// <summary>Upper body.</summary>
@@ -77,10 +73,8 @@ public enum SimRegion : uint
     Tail = 31,
     /// <summary>Fur.</summary>
     Fur = 32,
-    /// <summary>Forelegs.</summary>
+    /// <summary>Forelegs; also the game's <c>WINGS</c> for fairies.</summary>
     ForeLegs = 33,
-    /// <summary>Alias of <see cref="ForeLegs"/> (game <c>WINGS</c>).</summary>
-    Wings = ForeLegs,
     /// <summary>Hind legs.</summary>
     HindLegs = 34,
     /// <summary>Invalid region.</summary>

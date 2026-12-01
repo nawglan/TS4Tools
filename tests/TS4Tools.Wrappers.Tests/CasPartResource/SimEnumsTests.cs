@@ -179,13 +179,17 @@ public class SimEnumsTests
         ((uint)region).Should().Be(value);
     }
 
-    [Fact]
-    public void SimRegion_AliasesShareTheValueOfTheirTarget()
+    [Theory]
+    [InlineData(2u, "Mouth")]
+    [InlineData(20u, "Hands")]
+    [InlineData(27u, "Feet")]
+    [InlineData(33u, "ForeLegs")]
+    public void SimRegion_GameAliasValuesPrintTheHumanName(uint value, string name)
     {
-        ((uint)SimRegion.Muzzle).Should().Be((uint)SimRegion.Mouth).And.Be(2u);
-        ((uint)SimRegion.FrontFeet).Should().Be((uint)SimRegion.Hands).And.Be(20u);
-        ((uint)SimRegion.BackFeet).Should().Be((uint)SimRegion.Feet).And.Be(27u);
-        ((uint)SimRegion.Wings).Should().Be((uint)SimRegion.ForeLegs).And.Be(33u);
+        // The game's MUZZLE, FRONTFEET, BACKFEET and WINGS share these values; alias members would print instead.
+        ((SimRegion)value).ToString().Should().Be(name);
+        Enum.GetNames<SimRegion>().Should().OnlyHaveUniqueItems();
+        Enum.GetValues<SimRegion>().Should().OnlyHaveUniqueItems();
     }
 
     [Fact]

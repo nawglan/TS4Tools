@@ -182,6 +182,31 @@ public sealed class ValueAndPropertyGridTests
     }
 
     [Fact]
+    public void NegativeSignedEnum_FormatsAsTwosComplement()
+    {
+        // Wrappers fill int32 protobuf enums (for example ExchangeItemType) from file data, so a negative value can
+        // reach the viewers; converting it to ulong used to throw OverflowException.
+        var holder = new GridHolder { Mode = (SeekOrigin)(-1) };
+
+        ValueBuilder.Build(holder).Should().Contain("-1 (0xFFFFFFFF)");
+        new PropertyItem(holder, typeof(GridHolder).GetProperty(nameof(GridHolder.Mode))!).Value
+            .Should().Be("-1 (0xFFFFFFFF)");
+    }
+
+    [Fact]
+    public void Grid_SignedFlagsWithSignBit_EditsTheHighFlag()
+    {
+        var holder = new GridHolder();
+        var flags = new PropertyItem(holder, typeof(GridHolder).GetProperty(nameof(GridHolder.Signed))!);
+
+        Child(flags, nameof(SignedFlags.High)).BoolValue = true;
+
+        holder.Signed.Should().Be(SignedFlags.Low | SignedFlags.High);
+        Child(flags, nameof(SignedFlags.High)).BoolValue.Should().BeTrue();
+        Child(flags, nameof(SignedFlags.Low)).BoolValue.Should().BeTrue();
+    }
+
+    [Fact]
     public void Grid_ReadOnlyListDeclaration_IsNotResizable()
     {
         var holder = new GridHolder();
@@ -200,6 +225,16 @@ public sealed class ValueAndPropertyGridTests
         public int[] Values { get; set; } = [1, 2];
 
         public IReadOnlyList<string> ReadOnlyItems { get; } = new List<string> { "a", "b" };
+
+        public SignedFlags Signed { get; set; } = SignedFlags.Low;
+    }
+
+    [Flags]
+    private enum SignedFlags
+    {
+        None = 0,
+        Low = 1,
+        High = int.MinValue,
     }
 
     [Fact]
