@@ -3,6 +3,34 @@ using TS4Tools.Resources;
 namespace TS4Tools.Wrappers;
 
 /// <summary>
+/// The kind of an exchange item: <c>ExchangeItemTypes</c> in the game's Consts.proto (the game's
+/// protocolbuffers/Consts_pb2 module), the type of <c>TrayMetadata.type</c>.
+/// </summary>
+public enum ExchangeItemType
+{
+    /// <summary><c>EXCHANGE_INVALIDTYPE</c> (0).</summary>
+    InvalidType = 0,
+
+    /// <summary><c>EXCHANGE_HOUSEHOLD</c> (1): a household (1 in the real resource of the tests).</summary>
+    Household = 1,
+
+    /// <summary><c>EXCHANGE_BLUEPRINT</c> (2): a lot.</summary>
+    Blueprint = 2,
+
+    /// <summary><c>EXCHANGE_ROOM</c> (3): a room.</summary>
+    Room = 3,
+
+    /// <summary><c>EXCHANGE_ALLTYPES</c> (4).</summary>
+    AllTypes = 4,
+
+    /// <summary><c>EXCHANGE_PART</c> (5).</summary>
+    Part = 5,
+
+    /// <summary><c>EXCHANGE_ITEMTYPE_MAX</c> (6).</summary>
+    ItemTypeMax = 6,
+}
+
+/// <summary>
 /// Tray item metadata (<c>TRAY</c>, <c>.trayitem</c>): an 8-byte header followed by one protobuf message that
 /// Sims4Studio calls <c>TrayMetadata</c>.
 /// Type ID: 0x2A8A5E22
@@ -18,11 +46,16 @@ namespace TS4Tools.Wrappers;
 /// <code>
 /// uint32 U1 (0), uint32 messageLength (= resource length - 8), byte[messageLength] TrayMetadata (protobuf)
 /// </code>
-/// <para>There is no schema to cite: the protobuf message is checked for well-formed wire format by
-/// <see cref="ProtobufWireReader"/> and exposed as <see cref="Fields"/>. The names <c>U1</c> and <c>TrayMetadata</c>
-/// come from a Sims4Studio JSON export of <c>2A8A5E22:00000001:0275FA44B0F3D320</c>. Only the fields whose values match
-/// that export for the same key get a property: field 1 is <c>id</c> (it equals the instance in all 100 game
-/// resources) and field 4 is <c>name</c> ("L'Amour"). Other fields have no names here.</para>
+/// <para>The message is <c>TrayMetadata</c> in the game's own schema, Exchange.proto (the game's
+/// protocolbuffers/Exchange_pb2 module). The wire format is checked by <see cref="ProtobufWireReader"/> and every
+/// top-level field is exposed as <see cref="Fields"/>. The scalar fields of the schema have properties: <c>id</c> (1, it
+/// equals the instance in all 100 game resources), <c>type</c> (2), <c>name</c> (4), <c>description</c> (5),
+/// <c>creator_id</c> (6), <c>creator_name</c> (7), <c>favorites</c> (8), <c>downloads</c> (9), <c>item_timestamp</c>
+/// (11), <c>modifier_id</c> (14), <c>modifier_name</c> (15), <c>verify_code</c> (17, int32), <c>custom_image_count</c>
+/// (20) and <c>mannequin_count</c> (21). The nested messages (<c>metadata</c>, a <c>SpecificData</c>) and the other
+/// fields are not decoded; read them from <see cref="Fields"/>. A property is null when its field is absent. The name
+/// <c>U1</c> and the 8-byte header come from a Sims4Studio JSON export of <c>2A8A5E22:00000001:0275FA44B0F3D320</c>,
+/// which also shows id 0x0275FA44B0F3D320 and name "L'Amour".</para>
 /// <para>A non-zero <c>U1</c> is refused because no game resource has one. The original bytes are kept and written
 /// back unchanged. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
@@ -53,8 +86,50 @@ public sealed class TrayItemResource : TypedResource
     /// <summary>Field 1 (<c>id</c>): the tray item id, equal to the resource instance in game data; null when absent.</summary>
     public ulong? Id { get; private set; }
 
+    /// <summary>
+    /// Field 2 (<c>type</c>, <c>ExchangeItemTypes</c>): the kind of item; null when absent. A number the schema does not
+    /// name is kept as the plain enum value; as for any int32 enum, the varint is truncated to its low 32 bits.
+    /// </summary>
+    public ExchangeItemType? Type { get; private set; }
+
     /// <summary>Field 4 (<c>name</c>): the display name of the tray item; null when absent.</summary>
     public string? Name { get; private set; }
+
+    /// <summary>Field 5 (<c>description</c>): the description text; null when absent.</summary>
+    public string? Description { get; private set; }
+
+    /// <summary>Field 6 (<c>creator_id</c>): the id of the creating account; null when absent.</summary>
+    public ulong? CreatorId { get; private set; }
+
+    /// <summary>Field 7 (<c>creator_name</c>): the name of the creator; null when absent.</summary>
+    public string? CreatorName { get; private set; }
+
+    /// <summary>Field 8 (<c>favorites</c>): the favorites count; null when absent.</summary>
+    public ulong? Favorites { get; private set; }
+
+    /// <summary>Field 9 (<c>downloads</c>): the download count; null when absent.</summary>
+    public ulong? Downloads { get; private set; }
+
+    /// <summary>Field 11 (<c>item_timestamp</c>); null when absent.</summary>
+    public ulong? ItemTimestamp { get; private set; }
+
+    /// <summary>Field 14 (<c>modifier_id</c>): the id of the account that last modified the item; null when absent.</summary>
+    public ulong? ModifierId { get; private set; }
+
+    /// <summary>Field 15 (<c>modifier_name</c>): the name of the last modifier; null when absent.</summary>
+    public string? ModifierName { get; private set; }
+
+    /// <summary>
+    /// Field 17 (<c>verify_code</c>, <c>int32</c>); null when absent. As for any int32, the varint is truncated to its
+    /// low 32 bits.
+    /// </summary>
+    public int? VerifyCode { get; private set; }
+
+    /// <summary>Field 20 (<c>custom_image_count</c>, uint32); null when absent. A larger value is refused.</summary>
+    public uint? CustomImageCount { get; private set; }
+
+    /// <summary>Field 21 (<c>mannequin_count</c>, uint32); null when absent. A larger value is refused.</summary>
+    public uint? MannequinCount { get; private set; }
 
     /// <summary>Length of the data in bytes.</summary>
     public int Length => _raw.Length;
@@ -83,6 +158,18 @@ public sealed class TrayItemResource : TypedResource
         ulong? id = ProtobufWireReader.GetVarint(fields, 1, "Tray item id");
         var nameField = ProtobufWireReader.GetLengthDelimited(fields, 4, "Tray item name");
         string? name = nameField is { } nf ? Encoding.UTF8.GetString(nf.Slice(message)) : null;
+        int? type = ProtobufWireReader.GetVarint(fields, 2, "Tray item type") is { } t ? unchecked((int)t) : null;
+        string? description = Text(fields, message, 5, "Tray item description");
+        ulong? creatorId = ProtobufWireReader.GetVarint(fields, 6, "Tray item creator_id");
+        string? creatorName = Text(fields, message, 7, "Tray item creator_name");
+        ulong? favorites = ProtobufWireReader.GetVarint(fields, 8, "Tray item favorites");
+        ulong? downloads = ProtobufWireReader.GetVarint(fields, 9, "Tray item downloads");
+        ulong? itemTimestamp = ProtobufWireReader.GetVarint(fields, 11, "Tray item item_timestamp");
+        ulong? modifierId = ProtobufWireReader.GetVarint(fields, 14, "Tray item modifier_id");
+        string? modifierName = Text(fields, message, 15, "Tray item modifier_name");
+        int? verifyCode = ProtobufWireReader.GetVarint(fields, 17, "Tray item verify_code") is { } v ? unchecked((int)v) : null;
+        uint? customImageCount = UInt32(fields, 20, "Tray item custom_image_count");
+        uint? mannequinCount = UInt32(fields, 21, "Tray item mannequin_count");
 
         _raw = data.ToArray();
         U1 = u1;
@@ -90,6 +177,29 @@ public sealed class TrayItemResource : TypedResource
         Fields = fields;
         Id = id;
         Name = name;
+        Type = type is { } ty ? (ExchangeItemType)ty : null;
+        Description = description;
+        CreatorId = creatorId;
+        CreatorName = creatorName;
+        Favorites = favorites;
+        Downloads = downloads;
+        ItemTimestamp = itemTimestamp;
+        ModifierId = modifierId;
+        ModifierName = modifierName;
+        VerifyCode = verifyCode;
+        CustomImageCount = customImageCount;
+        MannequinCount = mannequinCount;
+    }
+
+    private static string? Text(IReadOnlyList<ProtobufField> fields, ReadOnlySpan<byte> message, int number, string what) =>
+        ProtobufWireReader.GetLengthDelimited(fields, number, what) is { } f ? Encoding.UTF8.GetString(f.Slice(message)) : null;
+
+    private static uint? UInt32(IReadOnlyList<ProtobufField> fields, int number, string what)
+    {
+        ulong? value = ProtobufWireReader.GetVarint(fields, number, what);
+        if (value > uint.MaxValue)
+            throw new ResourceFormatException($"{what} is {value}, which does not fit in 32 bits");
+        return (uint?)value;
     }
 
     /// <inheritdoc/>
