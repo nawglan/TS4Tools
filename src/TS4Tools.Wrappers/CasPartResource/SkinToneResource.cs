@@ -78,6 +78,12 @@ public sealed class SkinToneResource : TypedResource
     /// 0 (All) does not occur because it is the filter that shows everything. All 135 ordinary human tones fill
     /// Warm, Neutral and Cool in equal numbers. Every alien, vampire, mermaid and fairy tone is Misc, as are
     /// the human tones with the special occult tuning.
+    /// <para>
+    /// The <see cref="SkinToneType"/> type assumes that the field is one uint16 whose high byte is 0. If the field
+    /// turns out to be two bytes (UIGroup and the S4S "HasColor"), the property type changes again. A resource with a
+    /// non-zero high byte reads as an undefined <see cref="SkinToneType"/> value, for example 0x0104, and writes the
+    /// same two bytes back.
+    /// </para>
     /// </remarks>
     public SkinToneType UIGroup { get; set; }
 

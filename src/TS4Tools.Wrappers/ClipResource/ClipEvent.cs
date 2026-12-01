@@ -18,19 +18,23 @@ internal static class ClipEventConstants
 /// </remarks>
 public abstract class ClipEvent
 {
+    /// <summary>
+    /// The event type in the game's numbering (<c>ClipEventType</c> in <c>core.zip</c>
+    /// <c>native/animation/arb.pyc</c>), which is the numbering the clip bytes use (issue #147). It is the same stored
+    /// value as <see cref="TypeId"/>.
+    /// </summary>
+    /// <remarks>
+    /// It is declared before <see cref="TypeId"/>, so views that list the properties in declaration order show the
+    /// game's name first.
+    /// </remarks>
+    public GameClipEventType GameTypeId => (GameClipEventType)(uint)TypeId;
+
     /// <summary>Event type identifier, in the legacy s4pi numbering.</summary>
     /// <remarks>
     /// The value is the type as stored in the clip. The legacy enum names some values wrongly from 7 on; use
     /// <see cref="GameTypeId"/> for the game's name of the same value.
     /// </remarks>
     public ClipEventType TypeId { get; }
-
-    /// <summary>
-    /// The event type in the game's numbering (<c>ClipEventType</c> in <c>core.zip</c>
-    /// <c>native/animation/arb.pyc</c>), which is the numbering the clip bytes use (issue #147). It is the same stored
-    /// value as <see cref="TypeId"/>.
-    /// </summary>
-    public GameClipEventType GameTypeId => (GameClipEventType)(uint)TypeId;
 
     /// <summary>Unknown value 1.</summary>
     public uint Unknown1 { get; set; }
@@ -100,6 +104,21 @@ public abstract class ClipEvent
     /// Source: ClipEvents.cs lines 608-627
     /// </remarks>
     public static ClipEvent Create(ClipEventType typeId, uint size, ReadOnlySpan<byte> data, int offset)
+    {
+        return CreateCore(typeId, size, data, offset);
+    }
+
+    /// <summary>
+    /// Creates a clip event from binary data, with the type in the game's numbering (the numbering of the clip bytes).
+    /// </summary>
+    /// <remarks>
+    /// The same stored value as <see cref="Create(ClipEventType, uint, ReadOnlySpan{byte}, int)"/>, so callers that
+    /// think in the game's names do not cast to the legacy enum.
+    /// </remarks>
+    public static ClipEvent Create(GameClipEventType typeId, uint size, ReadOnlySpan<byte> data, int offset) =>
+        CreateCore((ClipEventType)(uint)typeId, size, data, offset);
+
+    private static ClipEvent CreateCore(ClipEventType typeId, uint size, ReadOnlySpan<byte> data, int offset)
     {
         if (size < 12 || size > data.Length - offset)
             throw new InvalidDataException($"Invalid clip event size {size} for event type {typeId}");

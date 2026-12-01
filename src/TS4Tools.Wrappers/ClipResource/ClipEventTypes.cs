@@ -309,6 +309,14 @@ public sealed class ClipEventUnknown : ClipEvent
         _data = new byte[Math.Max(0, dataSize)];
     }
 
+    /// <summary>
+    /// Creates a new unknown event with the type in the game's numbering (the numbering of the clip bytes) and the
+    /// specified data size.
+    /// </summary>
+    public ClipEventUnknown(GameClipEventType typeId, int dataSize = 0) : this((ClipEventType)(uint)typeId, dataSize)
+    {
+    }
+
     /// <inheritdoc/>
     protected override void ReadTypeData(ReadOnlySpan<byte> data, int offset)
     {

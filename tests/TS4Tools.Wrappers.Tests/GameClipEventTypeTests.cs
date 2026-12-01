@@ -103,6 +103,24 @@ public class GameClipEventTypeTests
     }
 
     [Fact]
+    public void GameNumberingOverloads_AreTheSameStoredValue()
+    {
+        byte[] data = new byte[13];
+
+        var created = ClipEvent.Create(GameClipEventType.Censor, 13, data, 0);
+        var legacy = ClipEvent.Create((ClipEventType)GameClipEventType.Censor, 13, data, 0);
+        var unknown = new ClipEventUnknown(GameClipEventType.GeometryState, 2);
+
+        created.TypeId.Should().Be(legacy.TypeId);
+        created.GameTypeId.Should().Be(GameClipEventType.Censor);
+        ((uint)unknown.TypeId).Should().Be(17u);
+        unknown.Data.Should().HaveCount(2);
+
+        var lipSync = ClipEvent.Create(GameClipEventType.SuppressLipSync, 16, new byte[28], 0);
+        lipSync.Should().BeOfType<ClipEventCensor>("the legacy reader of type 19 is chosen by value");
+    }
+
+    [Fact]
     public void ClipEventCensor_KeepsTheLegacyType19_WhichIsTheGamesSuppressLipSync()
     {
         var evt = new ClipEventCensor();
