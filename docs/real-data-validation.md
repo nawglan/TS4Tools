@@ -11,6 +11,8 @@ TS4TOOLS_REALDATA_WRITE_DOCS=1 dotnet test tests/TS4Tools.Wrappers.Tests --filte
 Sample cap: none (full run) resources per type per package 
 (`TS4TOOLS_REALDATA_CAP`, 0 = all).
 
+Game install: game version 1.130.60.1030 (`gameversion` in `Game/Bin/Default.ini`).
+
 Columns: *present* = resources of the type in the scanned packages; *sampled* = parsed;
 *read* = decompression failures; *parse*/*write* = exceptions; *empty* = zero-length resources (not checked); *unsupp.* = versions with no known
 layout, refused by the wrapper (see below); *mismatch* = output differs from the
@@ -28,112 +30,93 @@ original (*stable* = of those, how many re-parse to identical output); *fail* = 
 - `game:Delta/GP01/ClientDeltaBuild0.package`
 - `game:Delta/GP01/SimulationPreload.package`
 - `game:Delta/SP01/ClientDeltaBuild0.package`
-- `mods:mod-1 (136 MB)`
-- `mods:mod-2 (23 MB)`
-- `mods:mod-3 (20 MB)`
-- `mods:mod-4 (19 MB)`
-- `mods:mod-5 (15 MB)`
-- `mods:mod-6 (14 MB)`
+- `mods:mod-1 (208 MB)`
+- `mods:mod-2 (199 MB)`
+- `mods:mod-3 (166 MB)`
+- `mods:mod-4 (153 MB)`
+- `mods:mod-5 (143 MB)`
+- `mods:mod-6 (141 MB)`
 
-Resources without a registered wrapper (not checked): 81.
+Resources without a registered wrapper (not checked): 1.
+
+Sampled resources read from a damaged zlib stream (wrong checksum, or shorter than the index size and filled with zeros; the results below are for the repaired data): 0.
 
 ## Results per type
 
 | Type | Wrapper | Family | Pkgs | Present | Sampled | Read | Parse | Write | Empty | Unsupp. | Legacy (rewrite/accepted) | Mismatch (stable) | Fail | First failure |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| `0x0069453E` | Text | Data | 1 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x00B2D882` | Image | Image | 5 | 1340 | 1340 | 0 | 0 | 0 | 156 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x00B2D882` | Image | Image | 5 | 703 | 703 | 0 | 0 | 0 | 156 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x010FAF71` | AgeGenderMap | Animation/Misc | 3 | 3 | 3 | 0 | 0 | 0 | 2 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0119B36D` | QueryableWorldMask | Animation/Misc | 3 | 45 | 45 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x015A1849` | Geom | Rcol | 7 | 11415 | 11415 | 0 | 0 | 0 | 67 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x0166038C` | NameMap | Data | 2 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x01661233` | Rcol | Rcol | 5 | 7023 | 7023 | 0 | 0 | 0 | 310 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x015A1849` | Geom | Rcol | 4 | 10857 | 10857 | 0 | 0 | 0 | 67 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x0166038C` | NameMap | Data | 7 | 7 | 7 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x01661233` | Rcol | Rcol | 5 | 6978 | 6978 | 0 | 0 | 0 | 310 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x01942E2C` | LotDescription | Animation/Misc | 6 | 93 | 93 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x01A527DB` | SoundHeader | Animation/Misc | 5 | 4469 | 4469 | 0 | 0 | 0 | 4401 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x01A527DB` | SoundHeader | Animation/Misc | 6 | 5054 | 5054 | 0 | 0 | 0 | 4401 | 2 | 0/0 | 0 (0) | 0 |  |
 | `0x01D0E75D` | Rcol | Rcol | 3 | 7141 | 7141 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x01D10F34` | Rcol | Rcol | 5 | 13833 | 13833 | 0 | 0 | 0 | 142 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x01D10F34` | Rcol | Rcol | 5 | 13768 | 13768 | 0 | 0 | 0 | 142 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x01EEF63A` | SoundStream | Animation/Misc | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x02019972` | Rcol | Rcol | 2 | 42 | 42 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x025ED6F4` | SimOutfit | CAS | 6 | 1182 | 1182 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x02D5DF13` | Text | Data | 8 | 1004 | 1004 | 0 | 0 | 0 | 44 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x025ED6F4` | SimOutfit | CAS | 5 | 1180 | 1180 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x02D5DF13` | Text | Data | 7 | 955 | 955 | 0 | 0 | 0 | 44 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x033260E3` | TrackMask | Animation/Misc | 1 | 18 | 18 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x033B2B66` | Rcol | Rcol | 4 | 1256 | 1256 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x034AEECB` | CasPart | CAS | 10 | 18947 | 18947 | 0 | 0 | 0 | 8 | 24 | 0/0 | 0 (0) | 0 |  |
-| `0x0354796A` | SkinTone | CAS | 5 | 47 | 47 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x0355E0A6` | Rcol | Rcol | 2 | 113 | 113 | 0 | 0 | 0 | 0 | 0 | 4/0 | 0 (0) | 0 |  |
-| `0x03B33DDF` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x03B4C61D` | Rcol | Rcol | 5 | 4685 | 4685 | 0 | 0 | 0 | 62 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x03E9D964` | Text | Data | 1 | 80 | 80 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x034AEECB` | CasPart | CAS | 7 | 18606 | 18606 | 0 | 0 | 0 | 8 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x0354796A` | SkinTone | CAS | 4 | 46 | 46 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x0355E0A6` | Rcol | Rcol | 1 | 103 | 103 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x03B4C61D` | Rcol | Rcol | 5 | 4640 | 4640 | 0 | 0 | 0 | 62 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0418FE2A` | Cfen | Catalog | 4 | 341 | 341 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x067CAA11` | BlendGeometry | CAS | 1 | 537 | 537 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x07576A17` | CutoutPoly | Animation/Misc | 1 | 30 | 30 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x07936CE0` | Cblk | Catalog | 1 | 32 | 32 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x0C772E27` | Text | Data | 1 | 217 | 217 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0D338A3A` | Thumbnail | Image | 1 | 25 | 25 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x0E4D15FB` | Text | Data | 1 | 23 | 23 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x105205BA` | SimPreset | Animation/Misc | 3 | 327 | 327 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x16CA6BC4` | Thum | Image | 5 | 240 | 240 | 0 | 0 | 0 | 4 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x16CA6BC4` | Thum | Image | 4 | 235 | 235 | 0 | 0 | 0 | 4 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x1709627D` | WaterManifest | Animation/Misc | 3 | 11 | 11 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x1C1CF1F7` | Cral | Catalog | 4 | 147 | 147 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x1C99B344` | PythonPickle | Animation/Misc | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x1CC04273` | Rcol | Rcol | 2 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x1D6DF1CF` | Ccol | Catalog | 6 | 171 | 171 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x220557DA` | Stbl | Data | 2 | 111 | 111 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x2553F435` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x220557DA` | Stbl | Data | 5 | 173 | 173 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x25796DCA` | Font | Animation/Misc | 1 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x26978421` | Cursor | Animation/Misc | 1 | 42 | 42 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x276CA4B9` | Font | Animation/Misc | 1 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x28B64675` | Text | Data | 1 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x2A8A5E22` | TrayItem | Animation/Misc | 1 | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x2BC04EDF` | Lrle | Image | 5 | 1796 | 1796 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x2C70ADF8` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x2E47A104` | Text | Data | 1 | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x2BC04EDF` | Lrle | Image | 2 | 1145 | 1145 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x2F7D0004` | Image | Image | 1 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x2FAE983E` | Cfnd | Catalog | 3 | 101 | 101 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x319E4F1D` | Cobj | Catalog | 8 | 18486 | 18486 | 0 | 0 | 0 | 86 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x339BC5BD` | Text | Data | 1 | 562 | 562 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x3453CF95` | Rle | Image | 6 | 2422 | 2422 | 0 | 0 | 0 | 1187 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x319E4F1D` | Cobj | Catalog | 8 | 18402 | 18402 | 0 | 0 | 0 | 86 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x3453CF95` | Rle | Image | 3 | 2041 | 2041 | 0 | 0 | 0 | 1187 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x346CB93E` | PythonPickle | Animation/Misc | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x376840D7` | Video | Animation/Misc | 1 | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x3C1AF1F2` | Thumbnail | Image | 2 | 1030 | 1030 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x3C2A8647` | Thumbnail | Image | 2 | 16983 | 16983 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x3C1AF1F2` | Thumbnail | Image | 1 | 1221 | 1221 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x3C2A8647` | Thumbnail | Image | 2 | 17438 | 17438 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x3EAAA87C` | Ldnb | Animation/Misc | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x3F0C529A` | Cspn | Catalog | 1 | 33 | 33 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x47FDDFBC` | WaterMask | Animation/Misc | 3 | 45 | 45 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x48C28979` | C48c28979Catalog | Catalog | 1 | 14 | 14 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x48C75CE3` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x4E71B4E6` | QueryableWorldMaskManifest | Animation/Misc | 3 | 45 | 45 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x4F726BBE` | Rcol | Rcol | 1 | 35 | 35 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x4F739CEE` | Text | Data | 1 | 14 | 14 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x51077643` | Text | Data | 1 | 17 | 17 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x545AC67A` | SimData | Data | 8 | 12448 | 12448 | 0 | 0 | 0 | 181 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x598F28E7` | Text | Data | 1 | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x5B02819E` | Text | Data | 1 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x6017E896` | Text | Data | 1 | 324 | 324 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x545AC67A` | SimData | Data | 7 | 13277 | 13277 | 0 | 0 | 0 | 181 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x62E94D38` | CombinedTuning | Animation/Misc | 3 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x656322B7` | CameraManifest | Animation/Misc | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x6B20C4F3` | Clip | Animation/Misc | 6 | 11890 | 11890 | 0 | 0 | 0 | 403 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x6B20C4F3` | Clip | Animation/Misc | 10 | 21659 | 21659 | 0 | 0 | 0 | 403 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x6DFF1A66` | MtxCatalog | Animation/Misc | 2 | 293 | 293 | 0 | 0 | 0 | 148 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x6E0DDA9F` | Text | Data | 1 | 20 | 20 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x6F40796A` | WorldRoadPolys | Animation/Misc | 4 | 1245 | 1245 | 0 | 0 | 0 | 50 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x6FA49828` | Text | Data | 1 | 7 | 7 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x71BDB8A2` | StyleLook | CAS | 5 | 586 | 586 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x729F6C4F` | HouseholdDescription | Animation/Misc | 6 | 93 | 93 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x73996BEB` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x74050B1F` | Strm | Catalog | 7 | 263 | 263 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x76BCF80C` | Trim | Animation/Misc | 2 | 35 | 35 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x78C8BCE4` | WorldManifest | Animation/Misc | 4 | 24 | 24 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x7DF2169C` | Text | Data | 4 | 60 | 60 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x81CA1A10` | Mtbl | Animation/Misc | 8 | 2186 | 2186 | 0 | 0 | 0 | 2123 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x7DF2169C` | Text | Data | 6 | 7 | 7 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x81CA1A10` | Mtbl | Animation/Misc | 8 | 2136 | 2136 | 0 | 0 | 0 | 2123 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x84C23219` | Cflt | Catalog | 1 | 53 | 53 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x8B18FF6E` | SimHotspotControl | Animation/Misc | 4 | 181 | 181 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x8EAF13DE` | Rig | Animation/Misc | 8 | 1245 | 1245 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x8EAF13DE` | Rig | Animation/Misc | 8 | 1193 | 1193 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x91EDBD3E` | RoofStyle | Catalog | 1 | 12 | 12 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9917EACD` | Rcol | Rcol | 1 | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x99C07284` | PlatformTrim | Catalog | 2 | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9A20CD1C` | Cstr | Catalog | 4 | 87 | 87 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9AFE47F5` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x9C07855F` | Text | Data | 1 | 17 | 17 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9C925813` | Image | Image | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9D1AB874` | Rcol | Rcol | 1 | 374 | 374 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9F5CFF10` | Cstl | Catalog | 1 | 13 | 13 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -143,49 +126,34 @@ Resources without a registered wrapper (not checked): 81.
 | `0xA680EA4B` | WorldDescription | Animation/Misc | 6 | 44 | 44 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xA8F7B517` | A8f7b517Catalog | Catalog | 1 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xAC03A936` | GenericMtx | Catalog | 2 | 11 | 11 | 0 | 0 | 0 | 5 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xAC16FBEC` | GeomList | CAS | 8 | 888 | 888 | 0 | 0 | 0 | 12 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xAC16FBEC` | GeomList | CAS | 5 | 751 | 751 | 0 | 0 | 0 | 12 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xAEE860E4` | CrossblendedTexture | Animation/Misc | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB0118C15` | Tmlt | Animation/Misc | 4 | 176 | 176 | 0 | 0 | 0 | 1 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB0311D0F` | Crtr | Catalog | 1 | 50 | 50 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB3C438F0` | HouseholdBinary | Animation/Misc | 1 | 13 | 13 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB4F762C9` | Cflr | Catalog | 6 | 319 | 319 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xB61DE6B4` | Text | Data | 1 | 60 | 60 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xB6C8B6A0` | Image | Image | 2 | 10 | 10 | 0 | 0 | 0 | 9 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xB6C8B6A0` | Image | Image | 1 | 9 | 9 | 0 | 0 | 0 | 9 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB734E44F` | Rcol | Rcol | 1 | 14 | 14 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB93A9915` | ThumbnailIndex | Animation/Misc | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xBA7B60B8` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xBA856C78` | Rle | Image | 4 | 127 | 127 | 0 | 0 | 0 | 6 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xBC4A5044` | ClipHeader | Animation/Misc | 10 | 35461 | 35461 | 0 | 0 | 0 | 588 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xBDD82221` | Auev | Animation/Misc | 2 | 599 | 599 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xC020FCAD` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xC0DB5AE7` | ObjectDefinition | Catalog | 8 | 18671 | 18671 | 0 | 0 | 0 | 86 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xBA856C78` | Rle | Image | 3 | 89 | 89 | 0 | 0 | 0 | 6 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xBC4A5044` | ClipHeader | Animation/Misc | 14 | 45523 | 45523 | 0 | 0 | 0 | 588 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xBDD82221` | Auev | Animation/Misc | 1 | 598 | 598 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xC0DB5AE7` | ObjectDefinition | Catalog | 8 | 18587 | 18587 | 0 | 0 | 0 | 86 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xC202C770` | Text | Data | 3 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xC5F6763E` | SimModifier | Animation/Misc | 2 | 286 | 286 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xC5F6763E` | SimModifier | Animation/Misc | 1 | 276 | 276 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xC71CA490` | TexturePreviewTable | Animation/Misc | 4 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xCB5FDDC7` | Text | Data | 1 | 77 | 77 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xD3044521` | Rcol | Rcol | 8 | 1231 | 1231 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xD382BF57` | Rcol | Rcol | 6 | 4083 | 4083 | 0 | 0 | 0 | 83 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xD3044521` | Rcol | Rcol | 8 | 1193 | 1193 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xD382BF57` | Rcol | Rcol | 6 | 4036 | 4036 | 0 | 0 | 0 | 83 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xD5F0F921` | Cwal | Catalog | 6 | 1553 | 1553 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xD65DAFF9` | RegionDescription | Animation/Misc | 6 | 24 | 24 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xDB43E069` | DeformerMap | CAS | 1 | 250 | 250 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xDEBAFB73` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xE04A24A3` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xE2249422` | PythonPickle | Animation/Misc | 1 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xE350DBD8` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xE6BBD7DE` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xE7ADA79D` | Cftr | Catalog | 1 | 22 | 22 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xE882D22F` | Text | Data | 1 | 733 | 733 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xEA5118B0` | EffectsLibrary | Animation/Misc | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xEAA32ADD` | CasPreset | Animation/Misc | 4 | 2231 | 2231 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xEBCBB16C` | Ctpt | Catalog | 3 | 43 | 43 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xEC3DA10E` | Text | Data | 1 | 11 | 11 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xEC6A8FC6` | Text | Data | 1 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xEE17C6AD` | Text | Data | 1 | 86 | 86 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xF1EDBD86` | Crpt | Catalog | 1 | 82 | 82 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xF958A092` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xFA0FFA34` | Text | Data | 1 | 10 | 10 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xFBC3AEEB` | Text | Data | 1 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xFD04E3BE` | AudioConfiguration | Animation/Misc | 4 | 7235 | 7235 | 0 | 0 | 0 | 1438 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xFD04E3BE` | AudioConfiguration | Animation/Misc | 5 | 7754 | 7754 | 0 | 0 | 0 | 1438 | 0 | 0/0 | 0 (0) | 0 |  |
 
 ## Documented legacy limitations
 
@@ -197,12 +165,12 @@ legacy failures). Accepted mismatches must still be re-parse stable:
 Versions refused as having no known layout (`UnsupportedResourceVersionException`; the
 wrapper cites the legacy code in each check):
 
-- `0x034AEECB` CasPart: 24 resources
-  - CASP version 0x2C has no verified layout (not every version up to the highest supported 0x34 is supported)
+- `0x01A527DB` SoundHeader: 2 resources
+  - Sound header version 0xF is newer than the highest supported version (0x0)
 
 ## Totals
 
-- Types checked: 145
-- Resources sampled: 222665
-- Refused (unsupported newer versions): 24
+- Types checked: 109
+- Resources sampled: 239407
+- Refused (unsupported newer versions): 2
 - Failures: 0

@@ -151,6 +151,28 @@ internal static class RealDataCorpus
         File.WriteAllBytes(Path.Combine(dir, $"{key.ResourceType:X8}_{key.ResourceGroup:X8}_{key.Instance:X16}.bin"), data);
     }
 
+    /// <summary>
+    /// The game version of the install in <see cref="GameDir"/> (the <c>gameversion</c> line of
+    /// <c>Game/Bin/Default.ini</c>), or null when the file or the line is missing. The report states it, so a
+    /// reader can tell which game patch a report describes.
+    /// </summary>
+    public static string? GameVersion()
+    {
+        var ini = Path.Combine(GameDir, "Game", "Bin", "Default.ini");
+        if (!File.Exists(ini)) return null;
+        foreach (var line in File.ReadLines(ini))
+        {
+            var parts = line.Split('=', 2);
+            if (parts.Length == 2 && parts[0].Trim().Equals("gameversion", StringComparison.OrdinalIgnoreCase))
+            {
+                var value = parts[1].Trim();
+                return value.Length is > 0 and <= 40 ? value : null;
+            }
+        }
+
+        return null;
+    }
+
     private static string? Env(string name)
     {
         var v = Environment.GetEnvironmentVariable(name);

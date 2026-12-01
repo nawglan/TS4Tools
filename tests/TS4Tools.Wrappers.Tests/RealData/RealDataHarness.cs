@@ -366,6 +366,8 @@ internal static class RealDataHarness
         sb.AppendLine(ci, $"Sample cap: {(result.Cap == int.MaxValue ? "none (full run)" : result.Cap.ToString(ci))} resources per type per package ");
         sb.AppendLine("(`TS4TOOLS_REALDATA_CAP`, 0 = all).");
         sb.AppendLine();
+        sb.AppendLine(ci, $"Game install: game version {RealDataCorpus.GameVersion() ?? "unknown"} (`gameversion` in `Game/Bin/Default.ini`).");
+        sb.AppendLine();
         sb.AppendLine("Columns: *present* = resources of the type in the scanned packages; *sampled* = parsed;");
         sb.AppendLine("*read* = decompression failures; *parse*/*write* = exceptions; *empty* = zero-length resources (not checked); *unsupp.* = versions with no known");
         sb.AppendLine("layout, refused by the wrapper (see below); *mismatch* = output differs from the");
