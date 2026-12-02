@@ -222,8 +222,16 @@
                 </TextBlock>
                 <TextBlock Grid.Column="3" Text="{Binding ResourceCount, StringFormat='Resources: {0}'}"
                            Margin="16,0" VerticalAlignment="Center" IsVisible="{Binding HasOpenPackage}" />
+                <!-- Hidden during a save: in a narrow window a long path leaves no room for "Saving <file>...". -->
                 <TextBlock Grid.Column="4" Text="{Binding PackagePath}"
-                           VerticalAlignment="Center" Opacity="0.7" IsVisible="{Binding HasOpenPackage}" />
+                           VerticalAlignment="Center" Opacity="0.7">
+                    <TextBlock.IsVisible>
+                        <MultiBinding Converter="{x:Static BoolConverters.And}">
+                            <Binding Path="HasOpenPackage" />
+                            <Binding Path="!IsSaving" />
+                        </MultiBinding>
+                    </TextBlock.IsVisible>
+                </TextBlock>
             </Grid>
         </Border>
 
