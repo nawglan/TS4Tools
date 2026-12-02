@@ -150,12 +150,14 @@ public partial class MainWindowViewModel
         item.Entry ?? _package?.Find(item.Key);
 
     /// <summary>
-    /// Checks that the package can be changed: it is open read-write and no save is running. Every Resource menu
-    /// command that changes the package calls this first.
+    /// Checks that the package can be changed: it is open read-write, no other operation holds the busy state and no
+    /// save is running. Every Resource menu command that changes the package calls this first.
     /// </summary>
-    private bool EnsureWritable()
+    /// <param name="owner">The holder of a batch that calls this while it holds the busy state; null for a
+    /// command.</param>
+    private bool EnsureWritable(BusyOperation? owner = null)
     {
-        if (RefuseWhileSaving()) return false;
+        if (RefuseWhileBusy(owner) || RefuseWhileSaving()) return false;
         if (_package is { IsReadOnly: false }) return true;
         StatusMessage = "Package is read-only";
         return false;
@@ -389,7 +391,7 @@ public partial class MainWindowViewModel
     /// Adds a new, empty resource whose key, name and compression are chosen in the Resource Details dialog.
     /// </summary>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1454-1482 (ResourceAdd)</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task AddResourceAsync()
     {
         if (_package == null || !EnsureWritable()) return;
@@ -439,64 +441,73 @@ public partial class MainWindowViewModel
     /// </summary>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1540-1558 (ResourceDuplicate). Legacy
-    /// duplicates the single selected resource; each selected resource is duplicated here.
+    /// duplicates the single selected resource; each selected resource is duplicated here. This is the reference
+    /// batch for the busy state (MainWindowViewModel.Busy.cs): it holds the state, reports its count, and stops
+    /// between two resources when the user presses Stop, keeping the copies made before.
     /// </remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task DuplicateResourceAsync()
     {
+        const string title = "Duplicate";
         if (_package == null || !EnsureWritable()) return;
 
         var items = GetSelectedItems();
         if (items.Count == 0) return;
 
-        // The reads below await, and the window is not blocked, so a save can start between two of them. Each read
-        // waits for it (the package must not change while it is written) and finds the entry again after it.
-        var packageSession = _packageSession;
-        var savesAtStart = _savesStarted;
-        HashSet<ResourceItemViewModel>? listed = null;
-        var listedAtSave = savesAtStart;
+        // Taken after the checks and before the first await. While it is held nothing else can save, close or
+        // replace the package, so the entries of the rows stay valid and the package stays the same.
+        if (TryBeginBusy("Duplicating", "resources") is not { } busy) return;
+        var package = _package;
+        var done = 0;
+        var stopped = false;
         ResourceItemViewModel? last = null;
-        foreach (var source in items)
+        try
         {
-            var captured = ResolveEntry(source);
-            if (captured == null) continue;
-
-            var read = await ReadWithNoSaveAsync(
-                () =>
-                {
-                    if (_savesStarted == savesAtStart) return captured;
-
-                    // A save ran: find the entry through the row. The rows are put in a set once for each save,
-                    // because a search of the list for each of many selected rows is quadratic.
-                    if (listed == null || listedAtSave != _savesStarted)
-                    {
-                        listed = [.. Resources];
-                        listedAtSave = _savesStarted;
-                    }
-                    return FindCurrentEntry(source, captured, listed);
-                },
-                packageSession);
-            if (_package == null || packageSession != _packageSession)
+            busy.Report(0, items.Count);
+            for (var i = 0; i < items.Count; i++)
             {
-                // The copies made so far went into the package that is no longer open.
-                StatusMessage = "Duplicate stopped: the package is no longer open";
-                return;
+                if (i > 0 && !await busy.BetweenItemsAsync())
+                {
+                    stopped = true;
+                    break;
+                }
+
+                // One item is never cut off: the read does not take the token, and the copy is added at once.
+                var source = items[i];
+                if (ResolveEntry(source) is { } entry)
+                {
+                    var data = await package.GetResourceDataAsync(entry);
+                    Debug.Assert(ReferenceEquals(_package, package), "the package cannot change while the busy state is held");
+                    if (package.AddResource(entry.Key, data, rejectDuplicates: false) is { } newEntry)
+                    {
+                        // Source: MainForm.cs line 1550 (rie.Compressed = SelectedResource.Compressed)
+                        package.SetCompression(newEntry, entry.CompressionType);
+                        last = AddResourceItem(newEntry, select: false, refreshList: false);
+                        done++;
+                    }
+                }
+                busy.Report(i + 1, items.Count);
             }
-            if (!EnsureWritable()) break;
-            if (read is not var (entry, data)) continue;
 
-            var newEntry = _package.AddResource(entry.Key, data, rejectDuplicates: false);
-            if (newEntry == null) continue;
+            if (last != null)
+            {
+                SetPackageDirty(true);
+                ApplyFilter();
+            }
+        }
+        finally
+        {
+            busy.Dispose();
+        }
 
-            // Source: MainForm.cs line 1550 (rie.Compressed = SelectedResource.Compressed)
-            _package.SetCompression(newEntry, entry.CompressionType);
-            last = AddResourceItem(newEntry, select: false, refreshList: false);
+        if (stopped)
+        {
+            await ReportBatchStoppedAsync(title, StoppedSummary(done, items.Count, "resources", "duplicated"),
+                done > 0 ? UnsavedNothingWritten : null);
+            return;
         }
 
         if (last == null) return;
-
-        SetPackageDirty(true);
-        ApplyFilter();
         if (items.Count == 1)
         {
             SelectedResource = last;
@@ -511,7 +522,7 @@ public partial class MainWindowViewModel
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1634-1684 (ResourceReplace: uncommitted
     /// edits are dropped and the resource is reloaded).
     /// </remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task ReplaceResourceAsync()
     {
         if (_package == null || SelectedResource == null || !EnsureWritable()) return;
@@ -568,7 +579,7 @@ public partial class MainWindowViewModel
     /// computes IsPackageDirty = !isPackageDirty || changed, which can clear an already-dirty flag; the
     /// package is simply marked dirty here so unsaved changes are never forgotten.
     /// </remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private void ToggleCompressed()
     {
         if (_package == null || !EnsureWritable()) return;
@@ -599,7 +610,7 @@ public partial class MainWindowViewModel
     /// (the Delete key calls it) and legacy_references/Sims4Tools/s4pi/Package/Package.cs line 117 (deleted
     /// entries are skipped on save).
     /// </remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private void ToggleDeleted()
     {
         if (_package == null || !EnsureWritable()) return;
@@ -626,10 +637,10 @@ public partial class MainWindowViewModel
     /// Shows the Resource Details dialog for the selected resource and applies key, compression and name.
     /// </summary>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1584-1617 (ResourceDetails)</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task ResourceDetailsAsync()
     {
-        if (_package == null || SelectedResource == null) return;
+        if (_package == null || SelectedResource == null || RefuseWhileBusy()) return;
 
         var item = SelectedResource;
         if (ResolveEntry(item) is not { } entry) return;
@@ -687,7 +698,7 @@ public partial class MainWindowViewModel
     /// Copies the selected resource's key to the clipboard ("0xTTTTTTTT-0xGGGGGGGG-0xIIIIIIIIIIIIIIII").
     /// </summary>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1624-1632 (ResourceCopyRk)</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task CopyResourceKeyAsync()
     {
         var items = GetSelectedItems();
@@ -705,7 +716,7 @@ public partial class MainWindowViewModel
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1484-1538 (ResourceCopy). The resources
     /// are kept in-process and put on the system clipboard in a TS4Tools format, with their keys as text.
     /// </remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task CopyResourceAsync()
     {
         if (_package == null) return;
@@ -745,10 +756,10 @@ public partial class MainWindowViewModel
     /// clipboard.
     /// </summary>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 512-559 (ResourcePaste)</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task PasteResourceAsync()
     {
-        if (_package == null || RefuseWhileSaving()) return;
+        if (_package == null || RefuseWhileBusy()) return;
 
         IReadOnlyList<CopiedResource>? resources =
             ResourceClipboardFormat.TryDeserialize(await ResourceOpsDialogs.GetClipboardResourcesAsync());
@@ -900,10 +911,11 @@ public partial class MainWindowViewModel
     /// Imports resource files chosen by the user (several files go through Import Batch).
     /// </summary>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 104-131 (ResourceImport)</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task ImportResourceAsync()
     {
         const string title = "Import Resources";
+        if (RefuseWhileBusy()) return;
         var files = await ResourceOpsDialogs.PickImportFilesAsync(title, allowMultiple: true);
         if (files.Count == 0) return;
 
@@ -921,14 +933,14 @@ public partial class MainWindowViewModel
     /// Opens the Import Batch dialog with no files, so files and folders can be added to it.
     /// </summary>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 654-709 (ImportBatch(string[]))</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private Task BatchImportAsync() => ImportBatchFilesAsync([], "Batch Import");
 
     /// <summary>
     /// Imports all resources of packages chosen by the user.
     /// </summary>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 133-162 (ResourceImportPackages)</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private Task ImportFromPackageAsync() => ImportFromPackagesAsync("Import Packages");
 
     /// <summary>
@@ -936,7 +948,7 @@ public partial class MainWindowViewModel
     /// import: the Import Batch dialog supplies the duplicate handling, compression and name options.
     /// </summary>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 133-162 (ResourceImportPackages)</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private Task MergePackagesAsync() => ImportFromPackagesAsync("Merge Packages");
 
     internal async Task ImportFromPackagesAsync(string title)
@@ -963,7 +975,7 @@ public partial class MainWindowViewModel
     /// Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 197-290 (ResourceImportAsDbc) and
     /// Import/ExperimentalDBCWarning.cs (the warning that must be confirmed first).
     /// </remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task ImportDbcAsync()
     {
         if (_package == null || !EnsureWritable()) return;
@@ -1006,7 +1018,7 @@ public partial class MainWindowViewModel
                 return;
             }
         }
-        else if (_package == null || RefuseWhileSaving())
+        else if (_package == null || RefuseWhileBusy())
         {
             return;
         }
@@ -1114,7 +1126,7 @@ public partial class MainWindowViewModel
     /// </summary>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe Helpers/DDSHelper/Import.cs; the key dialog is
     /// Import.cs lines 592-619 (ImportSingle(string, string)).</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task ImportDdsAsDstAsync()
     {
         if (_package == null || !EnsureWritable()) return;
@@ -1188,7 +1200,7 @@ public partial class MainWindowViewModel
     /// </summary>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe Helpers/ThumbnailHelper/ImportThumb.cs;
     /// the settings are the Import Batch dialog (Import.cs lines 654-709).</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task ImportThumbnailAsync()
     {
         if (_package == null || !EnsureWritable()) return;
@@ -1238,7 +1250,7 @@ public partial class MainWindowViewModel
     /// Replaces the selected resources with the resources of the same key from packages chosen by the user.
     /// </summary>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 164-195 (ResourceReplaceFrom)</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task ReplaceFromPackagesAsync()
     {
         if (_package == null || !EnsureWritable()) return;
@@ -1265,7 +1277,7 @@ public partial class MainWindowViewModel
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 561-590 (browserWidget1_DragDrop)</remarks>
     public async Task ImportDroppedFilesAsync(IReadOnlyList<string> paths)
     {
-        if (paths.Count == 0) return;
+        if (paths.Count == 0 || RefuseWhileBusy()) return;
 
         const string title = "File(s)->Drop";
         if (paths.Count > 1 || Directory.Exists(paths[0]))
@@ -1629,9 +1641,11 @@ public partial class MainWindowViewModel
     /// <summary>
     /// Saves the current package to its file, or asks for one (legacy FileSave).
     /// </summary>
+    /// <param name="owner">The holder of the import, once the import holds the busy state (see
+    /// <see cref="SavePackageAsync"/>).</param>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 841-865 (FileSave)</remarks>
-    private Task<bool> SaveCurrentPackageAsync() =>
-        !IsReadOnly && !string.IsNullOrEmpty(PackagePath) ? SavePackageAsync() : SavePackageAsAsync();
+    internal Task<bool> SaveCurrentPackageAsync(BusyOperation? owner = null) =>
+        !IsReadOnly && !string.IsNullOrEmpty(PackagePath) ? SavePackageAsync(owner) : SavePackageAsAsync(owner);
 
     #endregion
 
@@ -1641,10 +1655,10 @@ public partial class MainWindowViewModel
     /// Exports the selected resource to a file (TGIN file name), or several to a folder.
     /// </summary>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1758-1791 (ResourceExport)</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task ExportResourceAsync()
     {
-        if (_package == null) return;
+        if (_package == null || RefuseWhileBusy()) return;
 
         var items = GetSelectedItems();
         if (items.Count == 0) return;
@@ -1693,10 +1707,10 @@ public partial class MainWindowViewModel
     /// Exports the selected resources to a folder, one TGIN-named file each.
     /// </summary>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1793-1864 (ExportBatch)</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task ExportToFolderAsync()
     {
-        if (_package == null) return;
+        if (_package == null || RefuseWhileBusy()) return;
         var items = GetSelectedItems();
         if (items.Count == 0) return;
         await ExportBatchAsync(items);
@@ -1777,10 +1791,10 @@ public partial class MainWindowViewModel
     /// ExportResourceToPackage). Legacy maps the first button ("Reject") to replace = true; here Reject
     /// keeps the target's resource and Replace replaces it, as the buttons say.
     /// </remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task ExportToPackageAsync()
     {
-        if (_package == null) return;
+        if (_package == null || RefuseWhileBusy()) return;
 
         var items = GetSelectedItems();
         if (items.Count == 0) return;

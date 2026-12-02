@@ -110,14 +110,14 @@ public sealed class SaveProgressTests : IDisposable
 
         vm.IsSaving.Should().BeTrue();
         vm.StatusMessage.Should().Be("Saving test.package...");
-        vm.IsSaveProgressIndeterminate.Should().BeTrue("no count is known before the first report");
+        vm.IsProgressIndeterminate.Should().BeTrue("no count is known before the first report");
 
         gate.Release();
         await save;
 
         vm.IsSaving.Should().BeFalse();
         vm.StatusMessage.Should().Be("Package saved");
-        vm.SaveProgressText.Should().BeEmpty();
+        vm.ProgressText.Should().BeEmpty();
         await vm.DisposeAsync();
     }
 
@@ -131,7 +131,7 @@ public sealed class SaveProgressTests : IDisposable
         var texts = new List<string>();
         PropertyChangedEventHandler handler = (_, e) =>
         {
-            if (e.PropertyName == nameof(MainWindowViewModel.SaveProgressText)) texts.Add(vm.SaveProgressText);
+            if (e.PropertyName == nameof(MainWindowViewModel.ProgressText)) texts.Add(vm.ProgressText);
         };
         vm.PropertyChanged += handler;
 
@@ -141,13 +141,13 @@ public sealed class SaveProgressTests : IDisposable
             var progress = await gate.Started;
 
             progress.Report(new PackageSaveProgress(PackageSavePhase.WritingResources, 12345, 48537));
-            vm.IsSaveProgressIndeterminate.Should().BeFalse();
-            vm.SaveProgressValue.Should().Be(12345);
-            vm.SaveProgressMaximum.Should().Be(48537);
-            vm.SaveProgressText.Should().Be($"{12345:N0} / {48537:N0} resources");
+            vm.IsProgressIndeterminate.Should().BeFalse();
+            vm.ProgressValue.Should().Be(12345);
+            vm.ProgressMaximum.Should().Be(48537);
+            vm.ProgressText.Should().Be($"{12345:N0} / {48537:N0} resources");
 
             progress.Report(new PackageSaveProgress(PackageSavePhase.ReplacingFile, 50, 200));
-            vm.SaveProgressText.Should().Be("Replacing file: 25%");
+            vm.ProgressText.Should().Be("Replacing file: 25%");
 
             gate.Release();
             await save;
@@ -158,7 +158,7 @@ public sealed class SaveProgressTests : IDisposable
             // A report that arrives after the save ended changes nothing.
             progress.Report(new PackageSaveProgress(PackageSavePhase.WritingResources, 1, 2));
             vm.IsSaving.Should().BeFalse();
-            vm.SaveProgressText.Should().BeEmpty();
+            vm.ProgressText.Should().BeEmpty();
             vm.StatusMessage.Should().Be("Package saved");
         }
         finally
@@ -313,11 +313,13 @@ public sealed class SaveProgressTests : IDisposable
         vm.HasOpenPackage.Should().BeTrue();
         vm.PackagePath.Should().Be(path);
 
+        vm.StatusMessage.Should().Be("Saving test.package... Wait for the save to finish.");
+
+        // Issue #158: a refused close of the window says which file is saved.
         var storedSettings = false;
         (await vm.PrepareWindowCloseAsync(() => storedSettings = true)).Should().BeFalse("the window cannot close during a save");
         storedSettings.Should().BeFalse();
-
-        vm.StatusMessage.Should().Be("Saving test.package... Wait for the save to finish.");
+        vm.StatusMessage.Should().Be("Saving test.package. Close the window after the save.");
         vm.IsSaving.Should().BeTrue();
 
         gate.Release();
@@ -615,42 +617,34 @@ public sealed class SaveProgressTests : IDisposable
     }
 
     [Fact]
-    public async Task DuplicateResource_SaveStartsBetweenTwoResources_WaitsAndDuplicatesAll()
+    public async Task DuplicateResource_SaveTriedBetweenTwoResources_IsRefused_AndAllAreDuplicated()
     {
+        // Issue #159: Duplicate holds the busy state, so a save cannot start while it runs (before #159 the second
+        // read waited for the save). The duplicate is not disturbed and adds all its copies.
         var path = await CreatePackageFileAsync();
         var vm = await OpenAsync(path);
         foreach (var row in vm.Resources.ToList()) vm.SelectedResources.Add(row);
-        var gate = new SaveGate();
-        vm.SaveStartingForTesting = gate.Hook;
-        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        vm.WaitingForSaveForTesting = () => waiting.TrySetResult();
+        vm.SaveStartingForTesting = _ => throw new InvalidOperationException("no save may start during the duplicate");
 
-        // The save starts when the first duplicate is listed, before the second resource is read.
-        Task? save = null;
-        PropertyChangedEventHandler handler = (_, e) =>
+        string? status = null;
+        var saving = true;
+        vm.BetweenItemsForTesting = async _ =>
         {
-            if (e.PropertyName == "Count" && save == null) save = vm.SaveCommand.ExecuteAsync(null);
+            vm.SaveCommand.CanExecute(null).Should().BeFalse();
+            await vm.SaveCommand.ExecuteAsync(null);
+            status = vm.StatusMessage;
+            saving = vm.IsSaving;
         };
-        var list = (INotifyPropertyChanged)vm.Resources;
-        list.PropertyChanged += handler;
-        try
-        {
-            var duplicate = vm.DuplicateResourceCommand.ExecuteAsync(null);
-            await Task.WhenAny(waiting.Task, duplicate);
-            waiting.Task.IsCompleted.Should().BeTrue("the second duplicate waits for the save");
-            vm.Resources.Should().HaveCount(3, "nothing is added to the package while it is written");
 
-            gate.Release();
-            await duplicate;
-            await save!;
-        }
-        finally
-        {
-            list.PropertyChanged -= handler;
-        }
+        await vm.DuplicateResourceCommand.ExecuteAsync(null);
 
+        status.Should().Be("Duplicating 1 of 2. Wait, or press Stop.");
+        saving.Should().BeFalse();
         vm.Resources.Should().HaveCount(4);
-        vm.IsPackageDirty.Should().BeTrue("the second duplicate was added after the save");
+        vm.StatusMessage.Should().Be("Duplicated 2 resources");
+        vm.IsPackageDirty.Should().BeTrue();
+
+        vm.SaveStartingForTesting = null;
         await vm.SaveCommand.ExecuteAsync(null);
         await vm.DisposeAsync();
         (await ReadAllFromFileAsync(path)).Should().HaveCount(4);

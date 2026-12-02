@@ -4,35 +4,45 @@ using TS4Tools.Package;
 namespace TS4Tools.UI.ViewModels;
 
 /// <summary>
-/// Save feedback: the "save in progress" state, the progress shown in the status bar, and the guard that keeps the
-/// package from being changed, closed or saved again while a save runs.
+/// Saves as a case of the busy state (MainWindowViewModel.Busy.cs), and the guards for work that awaits while the
+/// window is not blocked.
 /// </summary>
 /// <remarks>
 /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 853-863, 888-899, 918-927 (FileSave, FileSaveAs,
 /// FileSaveCopyAs set Application.UseWaitCursor around a save that blocks the UI thread, so nothing else can run).
-/// Here the save runs asynchronously and the UI stays responsive, so the same exclusion is enforced by
-/// <see cref="IsSaving"/>, and the window disables its menu, toolbar, resource list and editor area.
-/// The progress display has no legacy counterpart.
+/// Here the save runs asynchronously and the UI stays responsive. A save holds the busy state (<see cref="IsBusy"/>
+/// and <see cref="IsSaving"/>); the window disables its menu, toolbar, resource list and editor area, and Stop cancels
+/// the save until it starts to replace the file (issue #158). The progress display has no legacy counterpart.
 /// <para>
 /// The rule for code that changes, closes, replaces or saves the package:
 /// </para>
 /// <list type="bullet">
-/// <item>A command refuses at its start, before its first await (<see cref="RefuseWhileSaving"/>, or EnsureWritable
-/// in MainWindowViewModel.ResourceOps.cs). A save refuses at <see cref="TryBeginSave"/> too, because two saves must
-/// never overlap. A save also refuses while an export reads the package (<see cref="BeginExportAsync"/>).</item>
-/// <item>After an await (a file picker, a file or package read, an external editor), an accepted command does not
-/// refuse, because that would drop a part of its work without a message. It waits for the save
+/// <item>A command refuses at its start, before its first await, if any operation holds the busy state
+/// (<see cref="RefuseWhileBusy"/>, or EnsureWritable in MainWindowViewModel.ResourceOps.cs); its CanExecute is
+/// <see cref="IsIdle"/>, so it is greyed out too. A batch then takes the busy state itself (see
+/// MainWindowViewModel.Busy.cs). A save takes it at <see cref="TryBeginSave"/>, which refuses too, because two
+/// saves must never overlap. A save also refuses while an export reads the package (<see cref="BeginExportAsync"/>;
+/// this goes away when the exports hold the busy state).</item>
+/// <item>A batch that holds the busy state needs none of the guards below for its own package: nothing else can
+/// save, close or replace it. It saves through its holder (<c>SavePackageAsync(busy)</c>).</item>
+/// <item>Work that is not a batch can still await while the window is not blocked: an external editor or helper,
+/// a file picker that does not block the window on every platform, and (until they hold the busy state) the
+/// imports and exports. After such an await, an accepted command does not refuse because of a save, because that
+/// would drop a part of its work without a message. It waits for the save
 /// (<see cref="WaitForSaveInSamePackageAsync"/>), and it does not use an entry captured before the await: a save
 /// replaces every entry of the package. It gets the entry again (<see cref="ResolveEntryAfterAwaitAsync"/>), or it
 /// reads with <see cref="ReadWithNoSaveAsync"/>.</item>
-/// <item>The window is not blocked during such an await, so the user can also close the package or open another
-/// one. Work that awaits keeps the <see cref="_packageSession"/> of its package and stops if that package is no
-/// longer open (<see cref="IsPackageGone"/>); the command that started the work says so in the status bar. A
-/// command takes the session after its own check. Some import commands (Import Resource, Paste, Import DDS as DST,
-/// Import Thumbnails) show a file picker or read the clipboard first and take the session after that, before the
-/// dialog that confirms the import: their package is the one that is open when that dialog is shown. The commit
-/// of an external text editor or helper (AfterEditAsync in MainWindowViewModel.Edit.cs) does not keep a session:
-/// it only waits for the save.</item>
+/// <item>During such an await the user can also close the package or open another one. Work that awaits keeps the
+/// <see cref="_packageSession"/> of its package and stops if that package is no longer open
+/// (<see cref="IsPackageGone"/>); the command that started the work says so in the status bar. A command takes the
+/// session after its own check. Some import commands (Import Resource, Paste, Import DDS as DST, Import Thumbnails)
+/// show a file picker or read the clipboard first and take the session after that, before the dialog that confirms
+/// the import: their package is the one that is open when that dialog is shown. The commit of an external text
+/// editor or helper (AfterEditAsync in MainWindowViewModel.Edit.cs) does not keep a session: it only waits for the
+/// save.</item>
+/// <item><c>_package</c> and <see cref="_packageSession"/> change together, in <see cref="SetPackage"/> only. Save As
+/// attaches the saved file with the session of the package it was saved from, with no moment in between at which
+/// no package is open, so work that waits for the save goes on in the saved file.</item>
 /// </list>
 /// </remarks>
 public partial class MainWindowViewModel
@@ -47,9 +57,9 @@ public partial class MainWindowViewModel
     private int _savesStarted;
 
     /// <summary>
-    /// Identifies the open package: changes when a package is closed or attached, but is the same again after
-    /// Save As reopened the saved file. Work that awaits compares it to tell "the same package, saved meanwhile"
-    /// from "a different package".
+    /// Identifies the open package: changes when a package is closed or attached, but stays the same when Save As
+    /// attaches the saved file. Work that awaits compares it to tell "the same package, saved meanwhile" from "a
+    /// different package". Changed only by <see cref="SetPackage"/>, together with <c>_package</c>.
     /// </summary>
     private int _packageSession;
 
@@ -64,28 +74,17 @@ public partial class MainWindowViewModel
     internal Action? WaitingForSaveForTesting { get; set; }
 
     /// <summary>
-    /// Whether a save (Save, Save As, Save Copy As, or the save offered when closing or importing) is running. While it
-    /// is set, the package cannot be changed, closed, replaced or saved again.
+    /// Whether a save (Save, Save As, Save Copy As, or the save offered when closing or importing) is running, on its
+    /// own or as a phase of a batch that holds the busy state. While it is set, the whole window is disabled and the
+    /// package cannot be changed, closed, replaced or saved again.
     /// </summary>
     [ObservableProperty]
     private bool _isSaving;
 
-    /// <summary>Progress bar value: resources written, or bytes copied while the file is replaced.</summary>
-    [ObservableProperty]
-    private double _saveProgressValue;
-
-    /// <summary>Progress bar maximum (at least 1).</summary>
-    [ObservableProperty]
-    private double _saveProgressMaximum = 1;
-
-    /// <summary>Whether the progress bar shows activity without a count (before the first report, and while a
-    /// saved package is reopened).</summary>
-    [ObservableProperty]
-    private bool _isSaveProgressIndeterminate = true;
-
-    /// <summary>The count next to the progress bar, such as "12,345 / 48,537 resources".</summary>
-    [ObservableProperty]
-    private string _saveProgressText = string.Empty;
+    /// <summary>
+    /// The last number given to a package session (see <see cref="_packageSession"/>). Numbers are never reused.
+    /// </summary>
+    private int _lastPackageSession;
 
     /// <summary>
     /// Test seam: awaited after the save state is set and before the package is written, with the progress the save
@@ -94,7 +93,9 @@ public partial class MainWindowViewModel
     internal Func<IProgress<PackageSaveProgress>, Task>? SaveStartingForTesting { get; set; }
 
     /// <summary>
-    /// If a save is running, says so in the status bar and returns true; the caller then does nothing.
+    /// If a save is running, says so in the status bar and returns true; the caller then does nothing. Commands use
+    /// <see cref="RefuseWhileBusy"/>, which covers every operation; this is for helpers that a batch calls while it
+    /// holds the busy state (NewResource), which must not change the package while the batch's own save runs.
     /// </summary>
     /// <returns>True if the caller must not continue.</returns>
     private bool RefuseWhileSaving()
@@ -302,25 +303,51 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// Starts the save state: <see cref="IsSaving"/>, the "Saving ..." status message and an empty progress bar.
-    /// Refuses (see <see cref="RefuseWhileSaving"/>) if a save is already running: a caller that showed a file picker
-    /// after its own check can reach this while another save runs, and two saves must never write one package at
-    /// the same time. Every session returned must be passed to <see cref="EndSave"/> in a finally block.
+    /// The only place that assigns <c>_package</c>: sets the open package and its session together.
+    /// </summary>
+    /// <param name="package">The package that is open now, or null.</param>
+    /// <param name="session">The session to keep (Save As attaches the saved file with the session of the package
+    /// it was saved from); null starts a new session.</param>
+    /// <remarks>No legacy counterpart: legacy work does not await, so it never compares packages across an await.</remarks>
+    private void SetPackage(DbpfPackage? package, int? session = null)
+    {
+        _package = package;
+        _packageSession = session ?? ++_lastPackageSession;
+    }
+
+    /// <summary>
+    /// Starts a save: <see cref="IsSaving"/>, the "Saving ..." status message, an empty progress bar and Stop.
+    /// With no <paramref name="owner"/>, the save takes the busy state itself, and refuses (see
+    /// <see cref="RefuseWhileBusy"/>) if any operation holds it: a caller that showed a file picker after its own
+    /// check can get here while another operation runs, and two saves must never write one package at the same time.
+    /// With the <paramref name="owner"/> that holds the busy state, the save runs as a phase of that holder. Every
+    /// session returned must be passed to <see cref="EndSave"/> in a finally block.
     /// </summary>
     /// <param name="fileName">The file name shown in the status message.</param>
-    /// <returns>The session, which is also the progress the package save reports to; null if a save is running.</returns>
-    private SaveSession? TryBeginSave(string fileName)
+    /// <param name="owner">The holder of the batch that saves (an import with auto-save), or null.</param>
+    /// <returns>The session, which is also the progress the package save reports to; null if the save is refused.</returns>
+    private SaveSession? TryBeginSave(string fileName, BusyOperation? owner = null)
     {
-        if (RefuseWhileSaving() || RefuseSaveWhileExporting()) return null;
+        if (RefuseWhileBusy(owner) || RefuseWhileSaving() || RefuseSaveWhileExporting()) return null;
 
-        var session = new SaveSession(this, fileName);
+        var parent = owner != null && ReferenceEquals(_busy, owner) ? owner : null;
+        var busy = parent ?? new BusyOperation(this, "Saving", null);
+        var session = new SaveSession(this, fileName, busy, ownsBusy: parent == null);
         _savesStarted++;
         _activeSave = session;
         try
         {
-            ResetSaveProgress();
+            if (parent == null)
+            {
+                BeginBusy(busy, $"Saving {fileName}...");
+            }
+            else
+            {
+                ResetProgress();
+                StatusMessage = $"Saving {fileName}...";
+            }
+            CanStopBusy = true;
             IsSaving = true;
-            StatusMessage = $"Saving {fileName}...";
         }
         catch
         {
@@ -333,7 +360,8 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// Ends the save state. Reports of the session that arrive later (they are posted to the UI thread) are ignored,
-    /// so they can neither show the progress bar again nor change the final status message.
+    /// so they can neither show the progress bar again nor change the final status message. A save that took the
+    /// busy state releases it; a save that ran as a phase of a batch gives the progress bar back to the batch.
     /// </summary>
     private void EndSave(SaveSession session)
     {
@@ -343,11 +371,18 @@ public partial class MainWindowViewModel
             if (!ReferenceEquals(_activeSave, session)) return;
 
             _activeSave = null;
-            ResetSaveProgress();
             IsSaving = false;
+            if (!session.OwnsBusy && ReferenceEquals(_busy, session.Busy))
+            {
+                ResetProgress();
+                ApplyBusyProgress(session.Busy);
+                CanStopBusy = session.Busy.CanStop;
+            }
         }
         finally
         {
+            if (session.OwnsBusy) session.Busy.Dispose();
+
             // Always release the waiters of this session (WaitForSaveToFinishAsync).
             session.Complete();
         }
@@ -355,34 +390,32 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// After the package has been written but while the save state is still on (Save As reopens the new file):
-    /// show a busy indicator without a count and ignore any further reports of the finished write.
+    /// show a busy indicator without a count, ignore any further reports of the finished write, and disable Stop
+    /// (the write is done; the reopen must not be cut off).
     /// </summary>
     private void ShowSaveBusyWithoutCount(SaveSession session)
     {
         session.StopReporting();
-        IsSaveProgressIndeterminate = true;
-        SaveProgressText = string.Empty;
+        IsProgressIndeterminate = true;
+        ProgressText = string.Empty;
+        CanStopBusy = false;
     }
 
-    private void ResetSaveProgress()
-    {
-        IsSaveProgressIndeterminate = true;
-        SaveProgressValue = 0;
-        SaveProgressMaximum = 1;
-        SaveProgressText = string.Empty;
-    }
-
-    /// <summary>Shows one progress report of <paramref name="session"/>, if it is still the running save.</summary>
+    /// <summary>
+    /// Shows one progress report of <paramref name="session"/>, if it is still the running save. Stop is available
+    /// while the resources are written, and not while the file is replaced: that copy must not be interrupted.
+    /// </summary>
     private void ApplySaveProgress(SaveSession session, PackageSaveProgress progress)
     {
         if (!session.IsReporting || !ReferenceEquals(_activeSave, session)) return;
 
         var total = Math.Max(progress.Total, 0);
         var completed = Math.Clamp(progress.Completed, 0, total);
-        SaveProgressMaximum = Math.Max(total, 1);
-        SaveProgressValue = completed;
-        IsSaveProgressIndeterminate = false;
-        SaveProgressText = progress.Phase switch
+        ProgressMaximum = Math.Max(total, 1);
+        ProgressValue = completed;
+        IsProgressIndeterminate = false;
+        CanStopBusy = progress.Phase == PackageSavePhase.WritingResources;
+        ProgressText = progress.Phase switch
         {
             PackageSavePhase.WritingResources => $"{completed:N0} / {total:N0} resources",
             PackageSavePhase.ReplacingFile =>
@@ -393,18 +426,31 @@ public partial class MainWindowViewModel
         };
     }
 
+    /// <summary>The status message after a save was stopped (cancelled before it replaced any file).</summary>
+    private static string SaveStoppedMessage(string fileName) => $"Save stopped. {fileName} was not changed.";
+
     /// <summary>
-    /// One running save: its file name, its completion, and the progress the package reports to. Reports are posted
-    /// to the synchronization context the session was created on (the UI thread); without one (tests) they are
-    /// applied at once.
+    /// One running save: its file name, its completion, the busy holder it runs under (its own, or the batch's) and
+    /// the progress the package reports to. Reports are posted to the synchronization context the session was
+    /// created on (the UI thread); without one (tests) they are applied at once.
     /// </summary>
-    private sealed class SaveSession(MainWindowViewModel owner, string fileName) : IProgress<PackageSaveProgress>
+    private sealed class SaveSession(MainWindowViewModel owner, string fileName, BusyOperation busy, bool ownsBusy)
+        : IProgress<PackageSaveProgress>
     {
         private readonly SynchronizationContext? _context = SynchronizationContext.Current;
         private readonly TaskCompletionSource _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private volatile bool _reporting = true;
 
         public string FileName { get; } = fileName;
+
+        /// <summary>The holder of the busy state that this save runs under.</summary>
+        public BusyOperation Busy { get; } = busy;
+
+        /// <summary>Whether the save took the busy state itself (true), or runs as a phase of a batch (false).</summary>
+        public bool OwnsBusy { get; } = ownsBusy;
+
+        /// <summary>Cancelled by Stop; passed to the package save.</summary>
+        public CancellationToken Token => Busy.Token;
 
         public Task Finished => _finished.Task;
 

@@ -1,0 +1,355 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace TS4Tools.UI.ViewModels;
+
+/// <summary>
+/// The busy state: one operation at a time (a batch or a save) holds it. While it is held, the commands that
+/// change, save, close or replace the package cannot run; the status bar shows the operation, its progress and a
+/// Stop button (issue #159).
+/// </summary>
+/// <remarks>
+/// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 853-863, 888-899, 918-927 (a save under
+/// Application.UseWaitCursor) and legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 314-503
+/// (ImportPackagesCommon runs on the UI thread). Legacy runs these operations on the UI thread, so nothing else can
+/// run until they end, and they cannot be stopped. Here they run asynchronously and the window stays responsive, so
+/// the same exclusion is the busy state. Progress and Stop have no legacy counterpart.
+/// <para>How a batch operation uses it (Duplicate Resource in MainWindowViewModel.ResourceOps.cs is the reference):</para>
+/// <list type="number">
+/// <item>The command has <c>[RelayCommand(CanExecute = nameof(IsIdle))]</c>. When the state changes, every command
+/// of this view model is told to query CanExecute again (<see cref="NotifyCommandsOfBusyChange"/>, which finds them
+/// by reflection), so a new command needs no notification of its own. A test (BusyStateTests) fails for a command
+/// that can run while the state is held and is not on its list of read-only commands.</item>
+/// <item>The command makes its own checks (<see cref="RefuseWhileBusy"/>, or EnsureWritable for a change), then
+/// calls <see cref="TryBeginBusy"/> before its first await. Null means that another operation holds the state; the
+/// status bar already says so. It releases the state with <c>using</c> or a <c>finally</c> block
+/// (<see cref="BusyOperation.Dispose"/>).</item>
+/// <item>It reports its count with <see cref="BusyOperation.Report"/> ("Duplicating: 12 of 40 resources").</item>
+/// <item>Between two items (never inside one) it calls <see cref="BusyOperation.BetweenItemsAsync"/>. False means
+/// that the user pressed Stop: the batch ends there and keeps what it did. It does not pass the token of the holder
+/// to the work of one item, so that no resource is left half added.</item>
+/// <item>After it released the state, a batch that was stopped reports with <see cref="ReportBatchStoppedAsync"/>
+/// (and <see cref="StoppedSummary"/>, <see cref="UnsavedNothingWritten"/>): a dialog if it changed the package,
+/// else the status bar.</item>
+/// <item>A batch that saves while it holds the state (an import with auto-save) passes its holder to the save:
+/// <c>SavePackageAsync(busy)</c> or <c>SavePackageAsAsync(busy)</c>. The save then runs as a phase of the same
+/// holder: <see cref="IsSaving"/> is set, the progress bar shows the save, Stop cancels the save (until it starts
+/// to replace the file) and the token of the batch, and the batch's own progress comes back after the save. A
+/// save without the holder is refused while the batch holds the state.</item>
+/// </list>
+/// <para>
+/// Inside the holder the package cannot be closed, replaced or saved by anything else, so the batch does not need to
+/// wait for a save or to find its entries again. External editors and helpers that were started before the batch
+/// (and file pickers that do not block the window) can still finish during it: they refuse at their next check
+/// (EnsureWritable) or wait for a save, as described in MainWindowViewModel.Saving.cs.
+/// </para>
+/// <para>
+/// Helpers that a batch calls while it holds the state take the holder as <c>owner</c>
+/// (<see cref="RefuseWhileBusy"/>, EnsureWritable): a check refuses only for an operation that is not the caller's.
+/// </para>
+/// </remarks>
+public partial class MainWindowViewModel
+{
+    /// <summary>The operation that holds the busy state, or null.</summary>
+    private BusyOperation? _busy;
+
+    /// <summary>The commands of this view model, found once by reflection (see <see cref="NotifyCommandsOfBusyChange"/>).</summary>
+    private static readonly PropertyInfo[] CommandProperties = [.. typeof(MainWindowViewModel)
+        .GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+        .Where(p => typeof(IRelayCommand).IsAssignableFrom(p.PropertyType) && p.GetIndexParameters().Length == 0)];
+
+    /// <summary>
+    /// Whether an operation (a batch or a save) holds the busy state. While it is set, the commands that change,
+    /// save, close or replace the package cannot run.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsIdle))]
+    private bool _isBusy;
+
+    /// <summary>Whether Stop is available: an operation holds the state and can be stopped now.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(StopBusyCommand))]
+    private bool _canStopBusy;
+
+    /// <summary>Progress bar value: items done, resources written, or bytes copied while a file is replaced.</summary>
+    [ObservableProperty]
+    private double _progressValue;
+
+    /// <summary>Progress bar maximum (at least 1).</summary>
+    [ObservableProperty]
+    private double _progressMaximum = 1;
+
+    /// <summary>Whether the progress bar shows activity without a count (before the first report).</summary>
+    [ObservableProperty]
+    private bool _isProgressIndeterminate = true;
+
+    /// <summary>The count next to the progress bar, such as "Duplicating: 12 of 40 resources".</summary>
+    [ObservableProperty]
+    private string _progressText = string.Empty;
+
+    /// <summary>The CanExecute of every command that must not run while the busy state is held.</summary>
+    public bool IsIdle => !IsBusy;
+
+    /// <summary>
+    /// Test seam: awaited by <see cref="BusyOperation.BetweenItemsAsync"/>, between two items of a batch. A test can
+    /// hold a batch there, try other commands, or press Stop.
+    /// </summary>
+    internal Func<BusyOperation, Task>? BetweenItemsForTesting { get; set; }
+
+    partial void OnIsBusyChanged(bool value) => NotifyCommandsOfBusyChange();
+
+    /// <summary>
+    /// Tells every command of this view model to query CanExecute again. The commands are found by reflection, so a
+    /// new command whose CanExecute is <see cref="IsIdle"/> is greyed out with no notification of its own.
+    /// </summary>
+    private void NotifyCommandsOfBusyChange()
+    {
+        foreach (var property in CommandProperties)
+        {
+            (property.GetValue(this) as IRelayCommand)?.NotifyCanExecuteChanged();
+        }
+    }
+
+    /// <summary>
+    /// Takes the busy state for an operation. Call it after the operation's own checks and before its first await,
+    /// and dispose the result in a finally block (or with <c>using</c>).
+    /// </summary>
+    /// <param name="name">The operation as a present participle for the status bar, such as "Duplicating".</param>
+    /// <param name="unit">The unit of the count, such as "resources"; null shows the count alone.</param>
+    /// <returns>The holder; null if another operation holds the state (the status bar then says so).</returns>
+    internal BusyOperation? TryBeginBusy(string name, string? unit = null)
+    {
+        if (RefuseWhileBusy()) return null;
+        return BeginBusy(new BusyOperation(this, name, unit), $"{name}...");
+    }
+
+    /// <summary>Makes <paramref name="operation"/> the holder of the busy state.</summary>
+    private BusyOperation BeginBusy(BusyOperation operation, string status)
+    {
+        _busy = operation;
+        try
+        {
+            ResetProgress();
+            CanStopBusy = operation.CanStop;
+            IsBusy = true;
+            StatusMessage = status;
+        }
+        catch
+        {
+            // A property-changed subscriber threw: do not leave the state on with no operation to end it.
+            operation.Dispose();
+            throw;
+        }
+        return operation;
+    }
+
+    /// <summary>Ends the busy state of <paramref name="operation"/> (called once, by its Dispose).</summary>
+    private void EndBusy(BusyOperation operation)
+    {
+        if (!ReferenceEquals(_busy, operation)) return;
+        _busy = null;
+        ResetProgress();
+        CanStopBusy = false;
+        IsBusy = false;
+    }
+
+    /// <summary>
+    /// If an operation other than <paramref name="owner"/> holds the busy state, says so in the status bar and
+    /// returns true; the caller then does nothing.
+    /// </summary>
+    /// <param name="owner">The holder of the caller, for a helper that a batch calls while it holds the state.</param>
+    /// <returns>True if the caller must not continue.</returns>
+    private bool RefuseWhileBusy(BusyOperation? owner = null)
+    {
+        if (_busy is not { } busy || ReferenceEquals(busy, owner)) return false;
+        StatusMessage = _activeSave is { } save
+            ? $"Saving {save.FileName}... Wait for the save to finish."
+            : busy.DescribeForRefusal();
+        return true;
+    }
+
+    /// <summary>The status message when a close of the window is refused while the busy state is held.</summary>
+    private string CloseRefusedMessage() => _activeSave is { } save
+        ? $"Saving {save.FileName}. Close the window after the save."
+        : $"{_busy?.DescribeProgress()}. Close the window after it ends, or press Stop.";
+
+    /// <summary>Stops the operation that holds the busy state, at its next safe point (button and Escape).</summary>
+    [RelayCommand(CanExecute = nameof(CanStopBusy))]
+    private void StopBusy()
+    {
+        // CanStopBusy, not the holder's CanStop: a save that runs as a phase of the holder disables Stop while it
+        // replaces the file.
+        if (!CanStopBusy || _busy is not { } busy) return;
+        busy.RequestStop();
+        StatusMessage = _activeSave != null ? "Stopping the save..." : $"Stopping: {busy.Name.ToLowerInvariant()}...";
+    }
+
+    private void ResetProgress()
+    {
+        IsProgressIndeterminate = true;
+        ProgressValue = 0;
+        ProgressMaximum = 1;
+        ProgressText = string.Empty;
+    }
+
+    /// <summary>Shows a count of <paramref name="operation"/>, unless a save of it shows its own progress.</summary>
+    private void ApplyBusyProgress(BusyOperation operation)
+    {
+        if (!ReferenceEquals(_busy, operation) || _activeSave != null || operation.Total <= 0) return;
+
+        ProgressMaximum = operation.Total;
+        ProgressValue = Math.Clamp(operation.Completed, 0, operation.Total);
+        IsProgressIndeterminate = false;
+        ProgressText = $"{operation.Name}: {operation.DescribeCount()}";
+    }
+
+    /// <summary>Makes Stop available or not, if <paramref name="operation"/> holds the state.</summary>
+    private void ApplyCanStop(BusyOperation operation)
+    {
+        if (ReferenceEquals(_busy, operation) && _activeSave == null) CanStopBusy = operation.CanStop;
+    }
+
+    /// <summary>The first sentence of the message after a stop, such as "Stopped. 12 of 40 resources duplicated."</summary>
+    /// <param name="done">Items done before the stop.</param>
+    /// <param name="total">Items the batch had to do.</param>
+    /// <param name="unit">The plural noun of the items, such as "resources".</param>
+    /// <param name="pastParticiple">What was done to them, such as "duplicated".</param>
+    internal static string StoppedSummary(int done, int total, string unit, string pastParticiple) =>
+        $"Stopped. {done:N0} of {total:N0} {unit} {pastParticiple}.";
+
+    /// <summary>What a stop means for the file, for a batch that changed the package and did not save it.</summary>
+    internal const string UnsavedNothingWritten = "The package has unsaved changes. Nothing was written to the file.";
+
+    /// <summary>
+    /// Ends a batch that was stopped: the summary goes to the status bar, and a batch that changed the package also
+    /// shows it in a dialog with what it means for the file. Call it after the busy state is released.
+    /// </summary>
+    /// <param name="title">The dialog title (the command name).</param>
+    /// <param name="summary">The result, from <see cref="StoppedSummary"/>.</param>
+    /// <param name="packageState">What the result means for the package and its file (for example
+    /// <see cref="UnsavedNothingWritten"/>); null if the batch did not change the package (no dialog).</param>
+    private async Task ReportBatchStoppedAsync(string title, string summary, string? packageState)
+    {
+        StatusMessage = summary;
+        if (packageState != null)
+        {
+            await ResourceOpsDialogs.ShowMessageAsync($"{summary}\n\n{packageState}", title);
+        }
+    }
+
+    /// <summary>
+    /// One operation that holds the busy state: its name and count for the status bar, the token that Stop cancels,
+    /// and the end of the state when it is disposed.
+    /// </summary>
+    /// <remarks>
+    /// Reports and Stop are made on the UI thread. A report from another thread is posted to the synchronization
+    /// context the holder was created on (the UI thread); with none (tests) it is applied at once.
+    /// </remarks>
+    internal sealed class BusyOperation : IDisposable
+    {
+        private readonly MainWindowViewModel _owner;
+        private readonly CancellationTokenSource _stop = new();
+        private readonly SynchronizationContext? _context = SynchronizationContext.Current;
+        private bool _canStop = true;
+        private bool _disposed;
+
+        internal BusyOperation(MainWindowViewModel owner, string name, string? unit)
+        {
+            _owner = owner;
+            Name = name;
+            Unit = unit;
+            Token = _stop.Token;
+        }
+
+        /// <summary>The operation for the status bar, such as "Duplicating".</summary>
+        public string Name { get; }
+
+        /// <summary>The unit of the count, such as "resources", or null.</summary>
+        public string? Unit { get; }
+
+        /// <summary>Cancelled when the user presses Stop. A save run as a phase of this holder uses it.</summary>
+        public CancellationToken Token { get; }
+
+        /// <summary>Whether the user pressed Stop.</summary>
+        public bool IsStopRequested => Token.IsCancellationRequested;
+
+        /// <summary>Items done, from the last report.</summary>
+        public int Completed { get; private set; }
+
+        /// <summary>Items to do, from the last report (0 before the first report).</summary>
+        public int Total { get; private set; }
+
+        /// <summary>
+        /// Whether Stop is available. An operation sets it to false for a step that must not be interrupted.
+        /// </summary>
+        public bool CanStop
+        {
+            get => _canStop;
+            set
+            {
+                _canStop = value;
+                Post(static op => op._owner.ApplyCanStop(op));
+            }
+        }
+
+        /// <summary>Reports a count: <paramref name="completed"/> of <paramref name="total"/> items done.</summary>
+        public void Report(int completed, int total)
+        {
+            Total = Math.Max(total, 0);
+            Completed = Math.Clamp(completed, 0, Total);
+            Post(static op => op._owner.ApplyBusyProgress(op));
+        }
+
+        /// <summary>
+        /// Call between two items of a batch (not before the first and not inside one).
+        /// </summary>
+        /// <returns>False if the user pressed Stop: the batch must not start the next item.</returns>
+        public async ValueTask<bool> BetweenItemsAsync()
+        {
+            if (_owner.BetweenItemsForTesting is { } hook) await hook(this);
+            return !IsStopRequested;
+        }
+
+        /// <summary>"12 of 40 resources" (or "12 of 40" with no unit).</summary>
+        internal string DescribeCount() =>
+            Unit == null ? $"{Completed:N0} of {Total:N0}" : $"{Completed:N0} of {Total:N0} {Unit}";
+
+        /// <summary>"Duplicating 12 of 40", or "Duplicating" before the first report.</summary>
+        internal string DescribeProgress() => Total > 0 ? $"{Name} {Completed:N0} of {Total:N0}" : Name;
+
+        /// <summary>The status message for a command that is refused while this operation runs.</summary>
+        internal string DescribeForRefusal() =>
+            CanStop ? $"{DescribeProgress()}. Wait, or press Stop." : $"{DescribeProgress()}. Wait for it to finish.";
+
+        /// <summary>Asks the operation to stop at its next safe point.</summary>
+        internal void RequestStop()
+        {
+            if (_disposed) return;
+            _stop.Cancel();
+        }
+
+        /// <summary>Releases the busy state (once).</summary>
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _owner.EndBusy(this);
+            _stop.Dispose();
+        }
+
+        private void Post(Action<BusyOperation> apply)
+        {
+            if (_context == null || ReferenceEquals(SynchronizationContext.Current, _context))
+            {
+                apply(this);
+                return;
+            }
+
+            _context.Post(static state =>
+            {
+                var (op, action) = ((BusyOperation, Action<BusyOperation>))state!;
+                action(op);
+            }, (this, apply));
+        }
+    }
+}

@@ -19,7 +19,10 @@
     <DockPanel>
         <!-- Menu Bar. The menu bar, the toolbar and the main content are disabled while a save runs (issue #155):
              legacy s4pe saves on the UI thread with a wait cursor (MainForm.cs lines 853-863), so nothing can be
-             used until it ends. The view model refuses the same commands while IsSaving (key bindings included). -->
+             used until it ends. While a batch holds the busy state (issue #159) the menu stays open, and each command
+             that would change, save, close or replace the package is greyed out (CanExecute IsIdle); the toolbar,
+             the resource list and the editor are disabled as during a save. The view model refuses the same
+             commands while IsBusy (key bindings included). -->
         <Menu DockPanel.Dock="Top" x:Name="MainMenu" IsEnabled="{Binding !IsSaving}">
             <MenuItem Header="_File">
                 <MenuItem Header="_New Package" Command="{Binding NewPackageCommand}" InputGesture="Ctrl+N" />
@@ -88,7 +91,13 @@
                 <Separator />
                 <!-- Helper Programs submenu -->
                 <!-- Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3095-3134 -->
-                <MenuItem Header="_Helpers" IsEnabled="{Binding HasHelpers}" ItemsSource="{Binding AvailableHelpers}">
+                <MenuItem Header="_Helpers" ItemsSource="{Binding AvailableHelpers}">
+                    <MenuItem.IsEnabled>
+                        <MultiBinding Converter="{x:Static BoolConverters.And}">
+                            <Binding Path="HasHelpers" />
+                            <Binding Path="IsIdle" />
+                        </MultiBinding>
+                    </MenuItem.IsEnabled>
                     <MenuItem.Styles>
                         <Style Selector="MenuItem">
                             <Setter Property="Header" Value="{ReflectionBinding Label}" />
@@ -191,20 +200,25 @@
 
         <!-- Control Panel Toolbar -->
         <!-- Source: legacy_references/Sims4Tools/s4pe/ControlPanel/ControlPanel.cs -->
-        <ctrl:ControlPanelToolbar x:Name="ControlPanel" DockPanel.Dock="Top" IsEnabled="{Binding !IsSaving}" />
+        <ctrl:ControlPanelToolbar x:Name="ControlPanel" DockPanel.Dock="Top" IsEnabled="{Binding IsIdle}" />
 
         <!-- Status Bar -->
         <Border DockPanel.Dock="Bottom" Background="{DynamicResource SystemControlBackgroundChromeMediumBrush}" Padding="8,4">
             <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto">
                 <TextBlock Grid.Column="0" Text="{Binding StatusMessage}" VerticalAlignment="Center" />
-                <!-- Save progress: resources written (or the file being replaced), or a busy bar without a count.
-                     No legacy counterpart: s4pe only shows a wait cursor (MainForm.cs lines 853-863). -->
-                <StackPanel x:Name="SaveProgressPanel" Grid.Column="1" Orientation="Horizontal" Spacing="8"
-                            Margin="16,0,0,0" VerticalAlignment="Center" IsVisible="{Binding IsSaving}">
-                    <ProgressBar x:Name="SaveProgressBar" Width="160" MinWidth="160" VerticalAlignment="Center"
-                                 Minimum="0" Maximum="{Binding SaveProgressMaximum}" Value="{Binding SaveProgressValue}"
-                                 IsIndeterminate="{Binding IsSaveProgressIndeterminate}" />
-                    <TextBlock Text="{Binding SaveProgressText}" VerticalAlignment="Center" />
+                <!-- Progress of the operation that holds the busy state (a save or a batch): its count (resources
+                     written, the file being replaced, items done), or a busy bar without a count, and Stop (also
+                     Escape). Stop is disabled while a save replaces the file. No legacy counterpart: s4pe only shows a
+                     wait cursor (MainForm.cs lines 853-863) and cannot stop. -->
+                <StackPanel x:Name="BusyProgressPanel" Grid.Column="1" Orientation="Horizontal" Spacing="8"
+                            Margin="16,0,0,0" VerticalAlignment="Center" IsVisible="{Binding IsBusy}">
+                    <ProgressBar x:Name="BusyProgressBar" Width="160" MinWidth="160" VerticalAlignment="Center"
+                                 Minimum="0" Maximum="{Binding ProgressMaximum}" Value="{Binding ProgressValue}"
+                                 IsIndeterminate="{Binding IsProgressIndeterminate}" />
+                    <TextBlock Text="{Binding ProgressText}" VerticalAlignment="Center" />
+                    <Button x:Name="StopBusyButton" Content="Stop" Command="{Binding StopBusyCommand}"
+                            Cursor="Hand" Padding="8,0" VerticalAlignment="Center"
+                            ToolTip.Tip="Stop after the current item (Esc). What was done before is kept." />
                 </StackPanel>
                 <!-- With the bottom strip hidden (View menu) nothing else says that the list is filtered.
                      No legacy counterpart: the s4pe filter strip cannot be hidden. -->
@@ -222,13 +236,13 @@
                 </TextBlock>
                 <TextBlock Grid.Column="3" Text="{Binding ResourceCount, StringFormat='Resources: {0}'}"
                            Margin="16,0" VerticalAlignment="Center" IsVisible="{Binding HasOpenPackage}" />
-                <!-- Hidden during a save: in a narrow window a long path leaves no room for "Saving <file>...". -->
+                <!-- Hidden while busy: in a narrow window a long path leaves no room for "Saving <file>...". -->
                 <TextBlock Grid.Column="4" Text="{Binding PackagePath}"
                            VerticalAlignment="Center" Opacity="0.7">
                     <TextBlock.IsVisible>
                         <MultiBinding Converter="{x:Static BoolConverters.And}">
                             <Binding Path="HasOpenPackage" />
-                            <Binding Path="!IsSaving" />
+                            <Binding Path="IsIdle" />
                         </MultiBinding>
                     </TextBlock.IsVisible>
                 </TextBlock>
@@ -239,7 +253,7 @@
              Legacy layout: splitContainer1 (horizontal) holds splitContainer2 (browser | preview) on top and a
              fixed-height bottom strip with the package info and the resource filter.
              Source: legacy_references/Sims4Tools/s4pe/MainForm.Designer.cs lines 89-125 -->
-        <Grid x:Name="OuterLayoutGrid" IsEnabled="{Binding !IsSaving}">
+        <Grid x:Name="OuterLayoutGrid" IsEnabled="{Binding IsIdle}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="*" MinHeight="120" />
                 <RowDefinition Height="Auto" />
@@ -300,7 +314,13 @@
                             <MenuItem Header="Resource _Details..." Command="{Binding ResourceDetailsCommand}" IsEnabled="{Binding HasSelectedResource}" />
                             <Separator />
                             <!-- Helper Programs submenu in context menu -->
-                            <MenuItem Header="_Helpers" IsEnabled="{Binding HasHelpers}" ItemsSource="{Binding AvailableHelpers}">
+                            <MenuItem Header="_Helpers" ItemsSource="{Binding AvailableHelpers}">
+                                <MenuItem.IsEnabled>
+                                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                        <Binding Path="HasHelpers" />
+                                        <Binding Path="IsIdle" />
+                                    </MultiBinding>
+                                </MenuItem.IsEnabled>
                                 <MenuItem.Styles>
                                     <Style Selector="MenuItem">
                                         <Setter Property="Header" Value="{ReflectionBinding Label}" />

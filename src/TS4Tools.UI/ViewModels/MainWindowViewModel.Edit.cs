@@ -127,7 +127,7 @@ public partial class MainWindowViewModel
     /// the whole preview text is copied.
     /// </summary>
     /// <remarks>Source: MainForm.cs lines 1052-1092 (EditCopy)</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task CopyPreviewAsync()
     {
         if (PreviewModel is ImageViewerViewModel { Image: not null } viewer && viewer.ShareImage() is { } bitmap)
@@ -193,7 +193,7 @@ public partial class MainWindowViewModel
     /// removed when the editor exits.
     /// </summary>
     /// <remarks>Source: MainForm.cs lines 1182-1250 (EditOte, p_Exited)</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task OpenInTextEditorAsync()
     {
         if (!CanOpenInTextEditor) return;
@@ -238,10 +238,10 @@ public partial class MainWindowViewModel
     /// Edits the selected resource with the configured text editor and imports the changes.
     /// </summary>
     /// <remarks>Source: MainForm.cs lines 3095-3172 (TextEdit via HelperManager.Edit)</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task EditInTextEditorAsync()
     {
-        if (_package == null || SelectedResource == null || !HasTextEditor || RefuseWhileSaving()) return;
+        if (_package == null || SelectedResource == null || !HasTextEditor || RefuseWhileBusy()) return;
 
         var settings = ShellSettings;
         var key = SelectedResource.Key;

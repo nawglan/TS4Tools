@@ -1,0 +1,602 @@
+using Avalonia.Controls;
+using Avalonia.Input;
+using AwesomeAssertions;
+using CommunityToolkit.Mvvm.Input;
+using TS4Tools.Package;
+using TS4Tools.UI.Services;
+using TS4Tools.UI.Tests.Mocks;
+using TS4Tools.UI.ViewModels;
+using TS4Tools.UI.Views;
+using Xunit;
+
+namespace TS4Tools.UI.Tests;
+
+/// <summary>
+/// Tests for the busy state of the main window (issue #159) and the Stop of a save (issue #158).
+/// </summary>
+/// <remarks>
+/// Legacy s4pe runs its batches and its saves on the UI thread (legacy_references/Sims4Tools/s4pe/MainForm.cs lines
+/// 841-928, Import/Import.cs lines 314-503), so nothing else can run during them and they cannot be stopped.
+/// TS4Tools runs them asynchronously; these tests check that the same exclusion holds while an operation holds the
+/// busy state, and that Stop ends the operation at a safe point.
+/// </remarks>
+public sealed class BusyStateTests : IDisposable
+{
+    private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "ts4tools-ui-busy-" + Guid.NewGuid().ToString("N"));
+    private readonly FakeDialogService _dialogs = new();
+    private readonly MockFileSystemService _fileSystem = new();
+    private readonly FakeResourceOpsDialogService _ops = new();
+
+    /// <summary>
+    /// The commands that can still run while the busy state is held, each with the reason. Every other command of
+    /// the main view model must be greyed out (CanExecute false).
+    /// </summary>
+    private static readonly Dictionary<string, string> AllowedWhileBusy = new()
+    {
+        ["StopBusyCommand"] = "it stops the operation that holds the state",
+        ["AboutCommand"] = "shows a dialog and does not touch the package",
+        ["CheckForUpdatesCommand"] = "reads a web page and does not touch the package",
+        ["HelpContentsCommand"] = "opens the help and does not touch the package",
+        ["HelpWarrantyCommand"] = "shows a text and does not touch the package",
+        ["HelpLicenceCommand"] = "shows a text and does not touch the package",
+        ["HashCalculatorCommand"] = "computes hashes of typed text and does not touch the package",
+        ["ToggleResourceListCommand"] = "shows or hides a pane; the package is not touched",
+        ["TogglePreviewPanelCommand"] = "shows or hides a pane; the package is not touched",
+        ["ToggleBottomPanelCommand"] = "shows or hides a pane; the package is not touched",
+    };
+
+    public BusyStateTests() => Directory.CreateDirectory(_tempDir);
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_tempDir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    private async Task<string> CreatePackageFileAsync(int resources, string name = "test.package")
+    {
+        var path = Path.Combine(_tempDir, name);
+        await using var package = DbpfPackage.CreateNew();
+        for (var i = 0; i < resources; i++)
+        {
+            package.AddResource(new ResourceKey(0x00B2D882, 0, (ulong)(0x1000 + i)), new[] { (byte)i, (byte)(i + 1) });
+        }
+        await package.SaveAsAsync(path);
+        _fileSystem.SetupFile(path, []); // the recent-file existence check
+        return path;
+    }
+
+    private async Task<MainWindowViewModel> OpenAsync(string path)
+    {
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = _ops };
+        await vm.OpenRecentFileCommand.ExecuteAsync(path);
+        vm.HasOpenPackage.Should().BeTrue();
+        return vm;
+    }
+
+    private static List<(string Name, IRelayCommand Command)> AllCommands(MainWindowViewModel vm) =>
+        [.. typeof(MainWindowViewModel)
+            .GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            .Where(p => typeof(IRelayCommand).IsAssignableFrom(p.PropertyType))
+            .Select(p => (p.Name, (IRelayCommand)p.GetValue(vm)!))];
+
+    [Fact]
+    public async Task WhileBusy_EveryCommandIsDisabled_ExceptTheReadOnlyAllowlist()
+    {
+        // This is how "a new command is protected with no call of its own" is enforced: a new [RelayCommand] needs
+        // CanExecute = nameof(IsIdle), or an entry in the allowlist with its reason.
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = _ops };
+        var commands = AllCommands(vm);
+        commands.Should().HaveCountGreaterThan(50);
+        AllowedWhileBusy.Keys.Should().BeSubsetOf(commands.Select(c => c.Name), "the allowlist names existing commands");
+
+        var notified = new HashSet<string>();
+        var handlers = new List<(IRelayCommand Command, EventHandler Handler)>();
+        foreach (var (name, command) in commands)
+        {
+            EventHandler handler = (_, _) => notified.Add(name);
+            command.CanExecuteChanged += handler;
+            handlers.Add((command, handler));
+        }
+
+        using (var busy = vm.TryBeginBusy("Testing"))
+        {
+            busy.Should().NotBeNull();
+            vm.IsBusy.Should().BeTrue();
+            vm.IsIdle.Should().BeFalse();
+
+            var runnable = commands
+                .Where(c => !AllowedWhileBusy.ContainsKey(c.Name) && c.Command.CanExecute(null))
+                .Select(c => c.Name)
+                .ToList();
+            runnable.Should().BeEmpty("these commands can run while the busy state is held");
+
+            foreach (var name in AllowedWhileBusy.Keys)
+            {
+                commands.Single(c => c.Name == name).Command.CanExecute(null).Should().BeTrue($"{name} is allowed while busy");
+            }
+
+            notified.Should().Contain(commands.Where(c => !AllowedWhileBusy.ContainsKey(c.Name)).Select(c => c.Name),
+                "every command is told to query CanExecute again when the state changes");
+        }
+
+        vm.IsBusy.Should().BeFalse();
+        vm.StopBusyCommand.CanExecute(null).Should().BeFalse("nothing can be stopped");
+        commands.Where(c => c.Name is not "StopBusyCommand" and not "CommitCommand")
+            .Should().AllSatisfy(c => c.Command.CanExecute(null).Should().BeTrue($"{c.Name} runs again when idle"));
+
+        foreach (var (command, handler) in handlers) command.CanExecuteChanged -= handler;
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task WhileBusy_CommandsReachedAnotherWay_RefuseAndSayWhy()
+    {
+        var path = await CreatePackageFileAsync(2);
+        var otherPath = await CreatePackageFileAsync(2, "other.package");
+        var vm = await OpenAsync(path);
+        foreach (var row in vm.Resources.ToList()) vm.SelectedResources.Add(row);
+        vm.SaveStartingForTesting = _ => throw new InvalidOperationException("no save may start");
+
+        var busy = vm.TryBeginBusy("Importing", "packages");
+        busy.Should().NotBeNull();
+        busy!.Report(12, 40);
+        vm.ProgressText.Should().Be("Importing: 12 of 40 packages");
+        vm.IsProgressIndeterminate.Should().BeFalse();
+        const string refused = "Importing 12 of 40. Wait, or press Stop.";
+
+        // A second holder is refused.
+        vm.TryBeginBusy("Duplicating").Should().BeNull();
+        vm.StatusMessage.Should().Be(refused);
+
+        // The commands that change, save, close or replace the package do nothing (Execute does not check
+        // CanExecute, so this is the second line of defense).
+        await vm.SaveCommand.ExecuteAsync(null);
+        await vm.SaveAsCommand.ExecuteAsync(null);
+        await vm.SaveCopyAsCommand.ExecuteAsync(null);
+        (await vm.SaveCurrentPackageAsync()).Should().BeFalse("a save without the holder is refused");
+        await vm.NewPackageCommand.ExecuteAsync(null);
+        await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+        await vm.OpenBookmarkCommand.ExecuteAsync("1:" + otherPath);
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+        await vm.RefreshCommand.ExecuteAsync(null);
+        await vm.DuplicateResourceCommand.ExecuteAsync(null);
+        await vm.PasteResourceCommand.ExecuteAsync(null);
+        await vm.ImportFromPackageCommand.ExecuteAsync(null);
+        await vm.MergePackagesCommand.ExecuteAsync(null);
+        await vm.ImportResourceCommand.ExecuteAsync(null);
+        await vm.ImportDbcCommand.ExecuteAsync(null);
+        await vm.ReplaceFromPackagesCommand.ExecuteAsync(null);
+        await vm.ExportToFolderCommand.ExecuteAsync(null);
+        await vm.ExportToPackageCommand.ExecuteAsync(null);
+        await vm.ImportDroppedFilesAsync([otherPath]);
+        vm.ToggleDeletedCommand.Execute(null);
+        vm.ToggleCompressedCommand.Execute(null);
+        await vm.AddResourceCommand.ExecuteAsync(null);
+        (await vm.ConfirmClosePackageAsync()).Should().BeFalse();
+
+        vm.StatusMessage.Should().Be(refused);
+        _dialogs.SavePathRequests.Should().BeEmpty();
+        _ops.DbcWarningsShown.Should().Be(0);
+        _ops.DetailsShown.Should().BeEmpty();
+        _ops.BatchesShown.Should().BeEmpty();
+        vm.PackagePath.Should().Be(path);
+        vm.Resources.Should().HaveCount(2);
+        vm.Resources.Should().AllSatisfy(r => r.IsDeleted.Should().BeFalse());
+        vm.IsPackageDirty.Should().BeFalse();
+
+        // A close of the window is refused and says what runs.
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        vm.StatusMessage.Should().Be("Importing 12 of 40. Close the window after it ends, or press Stop.");
+
+        busy.Dispose();
+        vm.IsBusy.Should().BeFalse();
+        vm.ProgressText.Should().BeEmpty();
+        vm.SaveStartingForTesting = null;
+        await vm.SaveCommand.ExecuteAsync(null);
+        vm.StatusMessage.Should().Be("Package saved", "the state is free again");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task WhileBusy_OnlyEscapeResolves_AndItStops()
+    {
+        var path = await CreatePackageFileAsync(1);
+        var vm = await OpenAsync(path);
+        MainWindowShortcuts.Resolve(Key.Escape, KeyModifiers.None, vm, null).Should().BeNull("Escape is free when idle");
+
+        using var busy = vm.TryBeginBusy("Duplicating")!;
+        MainWindowShortcuts.Resolve(Key.S, KeyModifiers.Control, vm, null).Should().BeNull();
+        MainWindowShortcuts.Resolve(Key.D, KeyModifiers.Control, vm, null).Should().BeNull();
+        MainWindowShortcuts.Resolve(Key.F, KeyModifiers.Control, vm, null).Should().BeNull();
+        MainWindowShortcuts.Resolve(Key.Escape, KeyModifiers.None, vm, null).Should().BeSameAs(vm.StopBusyCommand);
+
+        vm.CanStopBusy.Should().BeTrue();
+        (await MainWindowShortcuts.TryExecuteAsync(Key.Escape, KeyModifiers.None, vm, null)).Should().BeTrue();
+        busy.IsStopRequested.Should().BeTrue();
+        busy.Token.IsCancellationRequested.Should().BeTrue();
+        vm.StatusMessage.Should().Be("Stopping: duplicating...");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Duplicate_HoldsTheState_ReportsProgress_AndDisabledCommandsDoNothing()
+    {
+        var path = await CreatePackageFileAsync(3);
+        var otherPath = await CreatePackageFileAsync(1, "other.package");
+        var vm = await OpenAsync(path);
+        foreach (var row in vm.Resources.ToList()) vm.SelectedResources.Add(row);
+        vm.SaveStartingForTesting = _ => throw new InvalidOperationException("no save may start");
+
+        var checkedOnce = false;
+        vm.BetweenItemsForTesting = async busy =>
+        {
+            if (checkedOnce) return;
+            checkedOnce = true;
+
+            vm.IsBusy.Should().BeTrue();
+            vm.IsSaving.Should().BeFalse();
+            vm.CanStopBusy.Should().BeTrue();
+            busy.Completed.Should().Be(1);
+            vm.ProgressText.Should().Be("Duplicating: 1 of 3 resources");
+            vm.ProgressValue.Should().Be(1);
+            vm.ProgressMaximum.Should().Be(3);
+
+            vm.DuplicateResourceCommand.CanExecute(null).Should().BeFalse();
+            vm.PasteResourceCommand.CanExecute(null).Should().BeFalse();
+            vm.SaveCommand.CanExecute(null).Should().BeFalse();
+            vm.ClosePackageCommand.CanExecute(null).Should().BeFalse();
+
+            await vm.DuplicateResourceCommand.ExecuteAsync(null);
+            await vm.PasteResourceCommand.ExecuteAsync(null);
+            await vm.SaveCommand.ExecuteAsync(null);
+            await vm.ClosePackageCommand.ExecuteAsync(null);
+            await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+            vm.ToggleDeletedCommand.Execute(null);
+            (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+            vm.StatusMessage.Should().Be("Duplicating 1 of 3. Close the window after it ends, or press Stop.");
+
+            vm.PackagePath.Should().Be(path);
+            vm.Resources.Should().HaveCount(4, "the first copy only");
+            vm.Resources.Should().AllSatisfy(r => r.IsDeleted.Should().BeFalse());
+        };
+
+        await vm.DuplicateResourceCommand.ExecuteAsync(null);
+
+        vm.IsBusy.Should().BeFalse();
+        vm.Resources.Should().HaveCount(6);
+        vm.StatusMessage.Should().Be("Duplicated 3 resources");
+        _ops.Messages.Should().BeEmpty("a batch that was not stopped shows no dialog");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Duplicate_StopBetweenTwoItems_KeepsTheItemsBefore_AndTheMessageStatesTheCounts()
+    {
+        var path = await CreatePackageFileAsync(4);
+        var vm = await OpenAsync(path);
+        foreach (var row in vm.Resources.ToList()) vm.SelectedResources.Add(row);
+
+        // Stop after the second copy, before the third resource is read.
+        vm.BetweenItemsForTesting = busy =>
+        {
+            if (busy.Completed == 2) vm.StopBusyCommand.Execute(null);
+            return Task.CompletedTask;
+        };
+
+        await vm.DuplicateResourceCommand.ExecuteAsync(null);
+
+        vm.IsBusy.Should().BeFalse();
+        vm.Resources.Should().HaveCount(6, "the two copies made before the stop are kept");
+        vm.Resources.Skip(4).Select(r => r.Key.Instance).Should().Equal(0x1000UL, 0x1001UL);
+        vm.IsPackageDirty.Should().BeTrue();
+        vm.StatusMessage.Should().Be("Stopped. 2 of 4 resources duplicated.");
+        _ops.Messages.Should().ContainSingle().Which.Should().Be(
+            "Stopped. 2 of 4 resources duplicated.\n\nThe package has unsaved changes. Nothing was written to the file.");
+
+        // Nothing was written to the file.
+        await using (var onDisk = await DbpfPackage.OpenAsync(path))
+        {
+            onDisk.Resources.Should().HaveCount(4);
+        }
+
+        await vm.SaveCommand.ExecuteAsync(null);
+        await vm.DisposeAsync();
+        await using var saved = await DbpfPackage.OpenAsync(path);
+        saved.Resources.Should().HaveCount(6);
+    }
+
+    [Fact]
+    public async Task Duplicate_StopPressedDuringAnItem_FinishesItAndStopsBeforeTheNext()
+    {
+        var path = await CreatePackageFileAsync(2);
+        var vm = await OpenAsync(path);
+        vm.SelectedResource = vm.Resources[0];
+        await vm.PendingSelectionTask;
+        vm.SelectedResources.Add(vm.Resources[0]);
+        vm.SelectedResources.Add(vm.Resources[1]);
+
+        // A stop pressed during the first item takes effect before the second: the first copy is finished.
+        var stopDuringFirst = true;
+        PropertyChangedEventHandler handler = (_, e) =>
+        {
+            if (e.PropertyName == "Count" && stopDuringFirst)
+            {
+                stopDuringFirst = false;
+                vm.StopBusyCommand.Execute(null);
+            }
+        };
+        var list = (INotifyPropertyChanged)vm.Resources;
+        list.PropertyChanged += handler;
+        try
+        {
+            await vm.DuplicateResourceCommand.ExecuteAsync(null);
+        }
+        finally
+        {
+            list.PropertyChanged -= handler;
+        }
+
+        vm.Resources.Should().HaveCount(3, "the item in work when Stop was pressed is finished");
+        vm.StatusMessage.Should().Be("Stopped. 1 of 2 resources duplicated.");
+        _ops.Messages.Should().ContainSingle();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Save_StopInTheFirstPhase_LeavesTheFileUnchanged_AndClearsTheState()
+    {
+        // Issue #158: a save that hangs in its first phase (writing the resources) can be stopped.
+        var path = await CreatePackageFileAsync(2);
+        var before = await File.ReadAllBytesAsync(path);
+        var vm = await OpenAsync(path);
+        vm.SelectedResource = vm.Resources[0];
+        await vm.PendingSelectionTask;
+        vm.ToggleDeletedCommand.Execute(null);
+        vm.IsPackageDirty.Should().BeTrue();
+
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource<IProgress<PackageSaveProgress>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.SaveStartingForTesting = progress =>
+        {
+            started.TrySetResult(progress);
+            return release.Task;
+        };
+
+        var save = vm.SaveCommand.ExecuteAsync(null);
+        var report = await started.Task;
+        report.Report(new PackageSaveProgress(PackageSavePhase.WritingResources, 1, 2));
+        vm.IsSaving.Should().BeTrue();
+        vm.IsBusy.Should().BeTrue();
+        vm.CanStopBusy.Should().BeTrue("Stop is available while the resources are written");
+        vm.StopBusyCommand.CanExecute(null).Should().BeTrue();
+
+        vm.StopBusyCommand.Execute(null);
+        vm.StatusMessage.Should().Be("Stopping the save...");
+        release.SetResult();
+        await save;
+
+        vm.IsSaving.Should().BeFalse();
+        vm.IsBusy.Should().BeFalse();
+        vm.CanStopBusy.Should().BeFalse();
+        vm.ProgressText.Should().BeEmpty();
+        vm.StatusMessage.Should().Be("Save stopped. test.package was not changed.");
+        vm.IsPackageDirty.Should().BeTrue("the changes were not saved");
+        (await File.ReadAllBytesAsync(path)).Should().Equal(before);
+        Directory.GetFiles(_tempDir).Should().HaveCount(1, "no temporary file is left");
+
+        // The package is still usable: the next save works.
+        vm.SaveStartingForTesting = null;
+        await vm.SaveCommand.ExecuteAsync(null);
+        vm.StatusMessage.Should().Be("Package saved");
+        await vm.DisposeAsync();
+        await using var saved = await DbpfPackage.OpenAsync(path);
+        saved.Resources.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Save_WhileTheFileIsReplaced_StopIsDisabled()
+    {
+        var path = await CreatePackageFileAsync(2);
+        var vm = await OpenAsync(path);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource<IProgress<PackageSaveProgress>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.SaveStartingForTesting = progress =>
+        {
+            started.TrySetResult(progress);
+            return release.Task;
+        };
+
+        var save = vm.SaveCommand.ExecuteAsync(null);
+        var report = await started.Task;
+        report.Report(new PackageSaveProgress(PackageSavePhase.ReplacingFile, 10, 100));
+
+        vm.CanStopBusy.Should().BeFalse();
+        vm.StopBusyCommand.CanExecute(null).Should().BeFalse();
+        MainWindowShortcuts.Resolve(Key.Escape, KeyModifiers.None, vm, null)!.CanExecute(null).Should().BeFalse();
+        vm.StopBusyCommand.Execute(null);
+
+        release.SetResult();
+        await save;
+        vm.StatusMessage.Should().Be("Package saved", "a Stop pressed while the file is replaced does nothing");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task SaveAs_Stopped_KeepsTheOldPackageOpenAndUsable()
+    {
+        var path = await CreatePackageFileAsync(2);
+        var newPath = Path.Combine(_tempDir, "new.package");
+        var vm = await OpenAsync(path);
+        vm.SelectedResource = vm.Resources[0];
+        await vm.PendingSelectionTask;
+        vm.ToggleDeletedCommand.Execute(null);
+        _dialogs.SavePaths.Enqueue(newPath);
+        vm.SaveStartingForTesting = _ =>
+        {
+            vm.StopBusyCommand.Execute(null);
+            return Task.CompletedTask;
+        };
+
+        await vm.SaveAsCommand.ExecuteAsync(null);
+
+        vm.IsBusy.Should().BeFalse();
+        vm.StatusMessage.Should().Be("Save stopped. new.package was not changed.");
+        File.Exists(newPath).Should().BeFalse();
+        Directory.GetFiles(_tempDir).Should().HaveCount(1, "no temporary file is left");
+        vm.HasOpenPackage.Should().BeTrue();
+        vm.PackagePath.Should().Be(path);
+        vm.Resources.Should().HaveCount(2);
+        vm.IsPackageDirty.Should().BeTrue();
+
+        vm.SaveStartingForTesting = null;
+        await vm.SaveCommand.ExecuteAsync(null);
+        vm.StatusMessage.Should().Be("Package saved");
+        vm.Resources.Should().ContainSingle();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task SaveCopyAs_Stopped_WritesNothing()
+    {
+        var path = await CreatePackageFileAsync(2);
+        var copyPath = Path.Combine(_tempDir, "copy.package");
+        var vm = await OpenAsync(path);
+        _dialogs.SavePaths.Enqueue(copyPath);
+        vm.SaveStartingForTesting = _ =>
+        {
+            vm.StopBusyCommand.Execute(null);
+            return Task.CompletedTask;
+        };
+
+        await vm.SaveCopyAsCommand.ExecuteAsync(null);
+
+        vm.IsBusy.Should().BeFalse();
+        vm.StatusMessage.Should().Be("Save stopped. copy.package was not changed.");
+        File.Exists(copyPath).Should().BeFalse();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task NestedSave_RunsAsAPhaseOfTheHolder_ThenTheBatchProgressComesBack()
+    {
+        // An import with auto-save holds the busy state and saves inside it (the adoption in the imports is a later
+        // step of issue #159; this checks the API it uses).
+        var path = await CreatePackageFileAsync(2);
+        var vm = await OpenAsync(path);
+        vm.SelectedResource = vm.Resources[0];
+        await vm.PendingSelectionTask;
+        vm.ToggleDeletedCommand.Execute(null);
+
+        using var busy = vm.TryBeginBusy("Importing", "packages")!;
+        busy.Report(1, 3);
+
+        var sawSaving = false;
+        vm.SaveStartingForTesting = async progress =>
+        {
+            sawSaving = true;
+            vm.IsSaving.Should().BeTrue();
+            vm.IsBusy.Should().BeTrue();
+            vm.StatusMessage.Should().Be("Saving test.package...");
+            progress.Report(new PackageSaveProgress(PackageSavePhase.WritingResources, 1, 2));
+            vm.ProgressText.Should().Be("1 / 2 resources");
+
+            // A report of the batch while its save runs does not replace the save's progress.
+            busy.Report(1, 3);
+            vm.ProgressText.Should().Be("1 / 2 resources");
+
+            // Another save, without the holder, is refused.
+            await vm.SaveCommand.ExecuteAsync(null);
+            vm.StatusMessage.Should().Be("Saving test.package... Wait for the save to finish.");
+        };
+
+        (await vm.SaveCurrentPackageAsync(busy)).Should().BeTrue();
+
+        sawSaving.Should().BeTrue();
+        vm.IsSaving.Should().BeFalse();
+        vm.IsBusy.Should().BeTrue("the batch still holds the state");
+        vm.CanStopBusy.Should().BeTrue();
+        vm.ProgressText.Should().Be("Importing: 1 of 3 packages");
+        vm.StatusMessage.Should().Be("Package saved");
+        vm.IsPackageDirty.Should().BeFalse();
+        busy.IsStopRequested.Should().BeFalse();
+
+        busy.Dispose();
+        vm.IsBusy.Should().BeFalse();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task NestedSave_Stopped_CancelsTheSaveAndTheBatch()
+    {
+        var path = await CreatePackageFileAsync(2);
+        var before = await File.ReadAllBytesAsync(path);
+        var vm = await OpenAsync(path);
+        vm.SelectedResource = vm.Resources[0];
+        await vm.PendingSelectionTask;
+        vm.ToggleDeletedCommand.Execute(null);
+
+        using var busy = vm.TryBeginBusy("Importing", "packages")!;
+        busy.Report(1, 3);
+        vm.SaveStartingForTesting = _ =>
+        {
+            vm.StopBusyCommand.Execute(null);
+            return Task.CompletedTask;
+        };
+
+        (await vm.SaveCurrentPackageAsync(busy)).Should().BeFalse();
+
+        busy.IsStopRequested.Should().BeTrue("the batch sees the stop and ends after its save");
+        vm.IsSaving.Should().BeFalse();
+        vm.IsBusy.Should().BeTrue();
+        vm.StatusMessage.Should().Be("Save stopped. test.package was not changed.");
+        (await File.ReadAllBytesAsync(path)).Should().Equal(before);
+        (await busy.BetweenItemsAsync()).Should().BeFalse();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public Task Window_WhileABatchIsBusy_ShowsProgressAndStop_AndDisablesTheContent() => PreviewLayoutTests.InSessionAsync(() =>
+    {
+        var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(), _ => null)
+        {
+            // Its own settings: closing the window then does not write the user's settings file
+            ShellSettings = new AppSettings { AutoCheckForUpdates = false },
+            ResourceOpsDialogs = new FakeResourceOpsDialogService()
+        };
+        var window = new MainWindow(vm);
+        window.Show();
+        window.UpdateLayout();
+        try
+        {
+            var panel = window.FindControl<StackPanel>("BusyProgressPanel")!;
+            var stop = window.FindControl<Button>("StopBusyButton")!;
+            var menu = window.FindControl<Menu>("MainMenu")!;
+            var content = window.FindControl<Grid>("OuterLayoutGrid")!;
+            panel.IsVisible.Should().BeFalse();
+            content.IsEnabled.Should().BeTrue();
+
+            var busy = vm.TryBeginBusy("Duplicating", "resources")!;
+            busy.Report(12, 40);
+            window.UpdateLayout();
+
+            panel.IsVisible.Should().BeTrue();
+            stop.IsEffectivelyEnabled.Should().BeTrue();
+            menu.IsEnabled.Should().BeTrue("the menu stays open during a batch; its commands are greyed out");
+            content.IsEnabled.Should().BeFalse("the resource list and the editor are disabled as during a save");
+            window.FindControl<Control>("ControlPanel")!.IsEnabled.Should().BeFalse();
+
+            busy.CanStop = false;
+            window.UpdateLayout();
+            stop.IsEffectivelyEnabled.Should().BeFalse();
+
+            busy.Dispose();
+            window.UpdateLayout();
+            panel.IsVisible.Should().BeFalse();
+            content.IsEnabled.Should().BeTrue();
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+}
