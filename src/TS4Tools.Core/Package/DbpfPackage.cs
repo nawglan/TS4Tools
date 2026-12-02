@@ -1039,9 +1039,9 @@ public sealed class DbpfPackage : IMutablePackage
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pi/Package/Package.cs lines 155-160. Progress has no legacy
     /// counterpart and does not change what is written; an exception thrown by <paramref name="progress"/> ends the
-    /// save like a cancellation: an existing target file is kept, except when its folder does not allow new files
-    /// and the target is written directly, where it is left partly written. The receiver must not call back into
-    /// this package.
+    /// save like a cancellation: an existing target file is kept. The receiver must not call back into this package.
+    /// The package is written to a temporary file next to the target and moved into place. If the folder does not
+    /// allow new files, the save throws <see cref="UnauthorizedAccessException"/> and writes nothing.
     /// </remarks>
     public async ValueTask SaveAsAsync(string path, IProgress<PackageSaveProgress>? progress, CancellationToken cancellationToken = default)
     {
@@ -1075,12 +1075,14 @@ public sealed class DbpfPackage : IMutablePackage
         {
             tempStream = new FileStream(tmpFile, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
         }
-        catch (UnauthorizedAccessException) when (File.Exists(fullPath))
+        catch (UnauthorizedAccessException ex)
         {
-            // The folder does not allow new files but the existing target may be writable: write it directly.
-            await using var direct = new FileStream(fullPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
-            await SaveToStreamAsync(direct, progress, cancellationToken).ConfigureAwait(false);
-            return;
+            // The folder does not allow new files. An existing target may still be writable, but writing it directly
+            // would truncate it first, so a failure or cancel halfway would destroy it. Refuse before anything is
+            // written.
+            throw new UnauthorizedAccessException(
+                $"Cannot save to {fullPath}: the folder does not allow new files, and the save needs a temporary " +
+                "file there. Nothing was written.", ex);
         }
 
         try

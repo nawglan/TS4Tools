@@ -257,4 +257,35 @@ public sealed class PackageSaveProgressTests : IDisposable
         reopened.ResourceCount.Should().Be(5);
         (await reopened.GetResourceDataAsync(reopened.Find(new ResourceKey(TypeA, 0, 3))!)).ToArray().Should().Equal(replacement);
     }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task SaveAsAsync_FolderDoesNotAllowNewFiles_ThrowsAndKeepsExistingTarget()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
+        Assert.SkipWhen(Environment.UserName == "root", "root can create files in a read-only folder");
+
+        var folder = Path.Combine(_tempDir, "no-new-files");
+        Directory.CreateDirectory(folder);
+        var target = Path.Combine(folder, "target.package");
+        var existing = new byte[] { 1, 2, 3, 4, 5 };
+        await File.WriteAllBytesAsync(target, existing, TestContext.Current.CancellationToken);
+        using var package = CreatePackage(5);
+
+        // The folder refuses new files, but the target file itself is still writable.
+        File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            var act = async () => await package.SaveAsAsync(target, TestContext.Current.CancellationToken);
+
+            (await act.Should().ThrowAsync<UnauthorizedAccessException>())
+                .WithMessage("*does not allow new files*Nothing was written*");
+            (await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken)).Should().Equal(existing);
+            Directory.GetFiles(folder).Should().Equal(target);
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
 }

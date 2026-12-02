@@ -70,6 +70,12 @@ Package reader (`DbpfPackage`):
 - An entry whose file size equals its memory size is inflated when the index labels it zlib and the stored bytes are
   one complete zlib stream. 0.4.0 returned the zlib bytes as the resource data.
 
+Package writer (`DbpfPackage`):
+
+- `SaveAsAsync` throws `UnauthorizedAccessException` and writes nothing when the folder of the target does not allow
+  new files. 0.4.0 wrote directly into an existing, writable target in that folder, so a failure or a cancel during
+  the write left the target partly written. In the UI, Save As and Save Copy As show the error in the status bar.
+
 Command-line tool (`ts4tools`):
 
 - `scan --roundtrip` has two new classes, `legacy-normalized` and `repaired-read`. A resource in one of them is not
