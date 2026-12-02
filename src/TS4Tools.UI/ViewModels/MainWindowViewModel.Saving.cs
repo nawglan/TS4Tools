@@ -207,36 +207,84 @@ public partial class MainWindowViewModel
     /// <param name="entry">The entry captured before the await.</param>
     /// <param name="packageSession"><see cref="_packageSession"/> captured with the entry.</param>
     /// <returns>
-    /// The current entry. Null if no package or a different package is open, if the resource was deleted, or if the
-    /// row is gone and more than one resource has the key (the right one cannot be told).
+    /// The current entry, or why there is none. <see cref="EntryLookupFailure.Gone"/>: no package or a different
+    /// package is open, the resource was deleted and saved, or its row is gone and no resource has its key.
+    /// <see cref="EntryLookupFailure.KeyNotUnique"/>: the row is gone and more than one resource has the key, marked
+    /// deleted or not (the right one cannot be told). <see cref="EntryLookupFailure.Superseded"/>: another change
+    /// replaced the resource, so its entry takes no change (<see cref="LookUpEntryToChange"/>). The entry can be one
+    /// that is marked deleted: its row and its entry stay until the next save.
     /// </returns>
     /// <remarks>No legacy counterpart: a legacy save blocks the UI thread, so nothing can await across it.</remarks>
-    internal async Task<IResourceIndexEntry?> ResolveEntryAfterAwaitAsync(
+    internal async Task<EntryLookup> ResolveEntryAfterAwaitAsync(
         ResourceItemViewModel? item, IResourceIndexEntry entry, int packageSession)
     {
-        if (!await WaitUntilIdleInSamePackageAsync(packageSession)) return null;
-        return FindCurrentEntry(item, entry);
+        if (!await WaitUntilIdleInSamePackageAsync(packageSession)) return new(null, EntryLookupFailure.Gone);
+        return LookUpEntryToChange(item, entry);
     }
 
     /// <summary>
-    /// The entry of the open package for a resource captured earlier; see <see cref="ResolveEntryAfterAwaitAsync"/>.
-    /// The caller made sure that the same package is open and that no save is running.
+    /// The entry of the open package that a change from outside the built-in editor (the text editor, a helper, the
+    /// hex editor, Replace Resource) goes into, or why there is none. As <see cref="LookUpCurrentEntry"/>, but an
+    /// entry that a replace superseded is refused (<see cref="EntryLookupFailure.Superseded"/>).
+    /// </summary>
+    /// <param name="item">The list row of the resource, if it has one.</param>
+    /// <param name="entry">The entry captured earlier.</param>
+    /// <remarks>
+    /// No legacy counterpart: the legacy window is blocked while the program runs, so no second change can replace
+    /// the resource before the first one is committed.
+    /// </remarks>
+    private EntryLookup LookUpEntryToChange(ResourceItemViewModel? item, IResourceIndexEntry entry)
+    {
+        var lookup = LookUpCurrentEntry(item, entry);
+        return lookup.Entry is { IsDeleted: true } found && _supersededEntries.TryGetValue(found, out _)
+            ? new(null, EntryLookupFailure.Superseded)
+            : lookup;
+    }
+
+    /// <summary>
+    /// The entries that a replace superseded (<see cref="SupersedeEntry"/>: <see cref="NewResource"/> with
+    /// <see cref="ImportDuplicateHandling.Replace"/>, and the DBC clean up): each is marked deleted, and a new live
+    /// entry with its key holds the newer data. The deleted mark alone does not tell such an entry from one that the user marked. A
+    /// change from outside the built-in editor goes into an entry that the user marked, but not into a superseded
+    /// one: the next save drops it, and if the user restored it, two live resources would have one key. An entry
+    /// leaves the table when the user changes its mark (<see cref="ToggleDeleted"/>): from then on the mark is the
+    /// user's. It also leaves when the user changes its key (Resource Details): the entry that replaced it then has
+    /// a different key. The table holds its keys weakly, so the entries of a package that was saved or closed drop out. The
+    /// value is not used (<see cref="SupersededMarker"/>).
+    /// </summary>
+    private readonly ConditionalWeakTable<IResourceIndexEntry, object> _supersededEntries = [];
+
+    /// <summary>The value of every entry of <see cref="_supersededEntries"/>: only the keys carry information.</summary>
+    private static readonly object SupersededMarker = new();
+
+    /// <summary>
+    /// The entry of the open package for a resource captured earlier, or null. A caller that must say why there is
+    /// none uses <see cref="LookUpCurrentEntry"/>.
+    /// </summary>
+    private IResourceIndexEntry? FindCurrentEntry(
+        ResourceItemViewModel? item, IResourceIndexEntry entry, HashSet<ResourceItemViewModel>? listed = null) =>
+        LookUpCurrentEntry(item, entry, listed).Entry;
+
+    /// <summary>
+    /// The entry of the open package for a resource captured earlier, or why there is none (see
+    /// <see cref="ResolveEntryAfterAwaitAsync"/>). The caller made sure that the same package is open and that no
+    /// save is running.
     /// </summary>
     /// <param name="item">The list row of the resource, if it has one.</param>
     /// <param name="entry">The entry captured earlier.</param>
     /// <param name="listed">The rows of <see cref="Resources"/> as a set, for a caller that resolves many rows
     /// (a lookup in the list itself is linear). Null: the list is searched.</param>
-    private IResourceIndexEntry? FindCurrentEntry(
+    private EntryLookup LookUpCurrentEntry(
         ResourceItemViewModel? item, IResourceIndexEntry entry, HashSet<ResourceItemViewModel>? listed = null)
     {
-        if (_package is not { } package) return null;
+        if (_package is not { } package) return new(null, EntryLookupFailure.Gone);
 
         // A row that is still listed has the current entry. This holds for a resource that is only marked deleted
         // too: its row and its entry stay until the next save, and it can still be exported or replaced
         // (legacy s4pe MainForm.cs lines 1574-1582: the mark is a toggle).
         if (item is { Entry: { } rowEntry } && (listed?.Contains(item) ?? Resources.Contains(item)))
         {
-            return rowEntry;
+            return new(rowEntry, EntryLookupFailure.None);
         }
 
         // A save removes the row and the entry of a deleted resource, and both keep the deleted mark. Such a
@@ -244,19 +292,83 @@ public partial class MainWindowViewModel
         // different resource with the key.
         var deleted = entry.IsDeleted || item is { IsDeleted: true };
 
-        // No row, or the list was rebuilt (Save As reopen): the entry itself if the package still holds it, else
-        // the only resource with its key.
+        // No row, or the list was rebuilt (Save As reopen, or a save that found the rows out of order): the entry
+        // itself if the package still holds it, else the only resource with its key. Entries that are marked
+        // deleted count too: the resource can have been marked after the list was rebuilt, and its row is then
+        // still listed. If such an entry were skipped, the resource would look gone, or another resource with the
+        // key would look like the only match and get the change.
         IResourceIndexEntry? byKey = null;
         var sameKey = 0;
         foreach (var current in package.Resources)
         {
-            if (ReferenceEquals(current, entry)) return entry;
-            if (deleted || current.IsDeleted || current.Key != entry.Key) continue;
+            if (ReferenceEquals(current, entry)) return new(entry, EntryLookupFailure.None);
+            if (deleted || current.Key != entry.Key) continue;
             byKey = current;
             sameKey++;
         }
-        return sameKey == 1 ? byKey : null;
+        return sameKey switch
+        {
+            1 => new(byKey, EntryLookupFailure.None),
+            0 => new(null, EntryLookupFailure.Gone),
+            _ => new(null, EntryLookupFailure.KeyNotUnique),
+        };
     }
+
+    /// <summary>The result of a lookup of a resource captured earlier (<see cref="LookUpCurrentEntry"/>).</summary>
+    /// <param name="Entry">The entry that the open package holds now, or null if there is none.</param>
+    /// <param name="Failure">Why <paramref name="Entry"/> is null, or <see cref="EntryLookupFailure.None"/> if it is
+    /// not.</param>
+    internal readonly record struct EntryLookup(IResourceIndexEntry? Entry, EntryLookupFailure Failure);
+
+    /// <summary>Why the lookup of a resource captured earlier found no entry.</summary>
+    internal enum EntryLookupFailure
+    {
+        /// <summary>The entry was found.</summary>
+        None,
+
+        /// <summary>
+        /// No package or a different package is open, the resource was deleted and saved, or a save rebuilt the list
+        /// and no resource has its key.
+        /// </summary>
+        Gone,
+
+        /// <summary>
+        /// The row of the resource is gone (a save rebuilt the list: Save As always does) and more than one resource
+        /// has its key, so the key does not tell which one it was. The resource can still be in the package.
+        /// </summary>
+        KeyNotUnique,
+
+        /// <summary>
+        /// Another change replaced the resource: its entry is marked deleted and a new entry holds the newer data
+        /// (<see cref="_supersededEntries"/>). Only <see cref="LookUpEntryToChange"/> gives this reason.
+        /// </summary>
+        Superseded,
+    }
+
+    /// <summary>
+    /// The reason of a "not applied" status message when another change replaced the edited resource
+    /// (<see cref="EntryLookupFailure.Superseded"/>).
+    /// </summary>
+    private const string SupersededReason = "another change replaced the resource";
+
+    /// <summary>
+    /// The reason of a "not applied" status message of an edit (the text editor, a helper, the hex editor) whose
+    /// resource was not found.
+    /// </summary>
+    /// <param name="failure">Why the lookup found no entry.</param>
+    private static string EditLookupFailureReason(EntryLookupFailure failure) => failure switch
+    {
+        EntryLookupFailure.KeyNotUnique => KeyNotUniqueReason,
+        EntryLookupFailure.Superseded => SupersededReason,
+        _ => "the resource is no longer in the open package",
+    };
+
+    /// <summary>
+    /// The reason of a "not applied" status message when more than one resource has the key of the edited one and
+    /// a save rebuilt the list, so its row is gone (<see cref="EntryLookupFailure.KeyNotUnique"/>).
+    /// </summary>
+    private const string KeyNotUniqueReason =
+        "more than one resource has its key, and the edited one cannot be found after the save";
 
     /// <summary>
     /// Reads the data of a resource such that no operation held the busy state during the read, and returns it with

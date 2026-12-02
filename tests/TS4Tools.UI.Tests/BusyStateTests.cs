@@ -559,36 +559,12 @@ public sealed class BusyStateTests : IDisposable
         await vm.DisposeAsync();
     }
 
-    /// <summary>A helper result that is handed over only when the test releases it: the helper "runs" until then.</summary>
-    private sealed class GatedClipboard(Task<byte[]?> result) : IHelperClipboard
-    {
-        private readonly TaskCompletionSource _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        /// <summary>
-        /// Completes when the resource is handed to the helper: the view model then waits for the helper. The
-        /// wait is here, before the helper program starts, and not in the read of the result: an edit is pending
-        /// from the exit of the program, so a wait after it would not be "the helper still runs".
-        /// </summary>
-        public Task Reached => _reached.Task;
-
-        public async Task SetResourceAsync(byte[] data)
-        {
-            _reached.TrySetResult();
-            await result;
-        }
-
-        public Task<byte[]?> TryGetResourceAsync() => result;
-    }
-
     /// <summary>
     /// Waits until the helper asks for its result. A helper that ended before that (it could not start, or the read
     /// of the resource failed) fails the test at once with its status message, not after the timeout.
     /// </summary>
-    private static async Task WaitUntilTheHelperRunsAsync(MainWindowViewModel vm, GatedClipboard clipboard, Task helper)
-    {
-        await Task.WhenAny(clipboard.Reached, helper).WaitAsync(TimeSpan.FromSeconds(30));
-        clipboard.Reached.IsCompleted.Should().BeTrue($"the helper runs; status: {vm.StatusMessage}");
-    }
+    private static Task WaitUntilTheHelperRunsAsync(MainWindowViewModel vm, GatedHelperClipboard clipboard,
+        Task helper) => clipboard.WaitUntilTheHelperRunsAsync(helper, () => vm.StatusMessage);
 
     [Fact]
     public async Task HelperCommit_ResourceReKeyedAndSavedWhileTheHelperRan_CommitsToTheNewKey()
@@ -601,7 +577,7 @@ public sealed class BusyStateTests : IDisposable
         var path = await CreatePackageFileAsync(1);
         var vm = await OpenAsync(path);
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var clipboard = new GatedClipboard(result.Task);
+        var clipboard = new GatedHelperClipboard(result.Task);
         vm.HelperClipboard = clipboard;
         vm.SelectedResource = vm.Resources[0];
         await vm.PendingSelectionTask;
@@ -640,12 +616,15 @@ public sealed class BusyStateTests : IDisposable
     }
 
     [Fact]
-    public async Task HelperCommit_ResourceDeletedWhileTheHelperRan_DoesNotAddItAgain()
+    public async Task HelperCommit_ResourceMarkedDeletedWhileTheHelperRan_ReplacesTheDataOfTheMarkedEntry()
     {
+        // Issue #168: the mark is a toggle, and the row and the entry stay until the next save. The commit changes
+        // the marked entry in place, the entry keeps its mark, and the status says so. Before the fix the commit
+        // was refused as if the resource were gone.
         var path = await CreatePackageFileAsync(1);
         var vm = await OpenAsync(path);
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var clipboard = new GatedClipboard(result.Task);
+        var clipboard = new GatedHelperClipboard(result.Task);
         vm.HelperClipboard = clipboard;
         vm.SelectedResource = vm.Resources[0];
         await vm.PendingSelectionTask;
@@ -661,12 +640,20 @@ public sealed class BusyStateTests : IDisposable
         result.SetResult([9, 9]);
         await helper.WaitAsync(TimeSpan.FromSeconds(30));
 
-        // Issue #160: the data of the helper exists only in memory; it is kept in a file and the path is given.
-        var kept = _fileSystem.SingleFileWith([9, 9]);
-        vm.StatusMessage.Should().Be(
-            $"Test helper changes not committed: the resource is no longer in the open package. The edited data was kept: {kept}");
+        vm.StatusMessage.Should().Be("Resource updated by Test helper. The resource is marked deleted: restore it, "
+            + "or the next save drops the change");
         vm.Resources.Should().ContainSingle("the deleted resource was not added again").Which.IsDeleted.Should().BeTrue();
+        _fileSystem.WrittenFiles.Values.Where(f => f.AsSpan().SequenceEqual(new byte[] { 9, 9 }))
+            .Should().BeEmpty("the edit was applied, so no copy is kept");
+        vm.IsPackageDirty.Should().BeTrue();
+
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SaveCommand.ExecuteAsync(null);
         await vm.DisposeAsync();
+        await using var saved = await DbpfPackage.OpenAsync(path);
+        var entry = saved.Resources.Should().ContainSingle().Subject;
+        entry.Key.Should().Be(key);
+        (await saved.GetResourceDataAsync(entry)).ToArray().Should().Equal(9, 9);
     }
 
     [Fact]
@@ -677,7 +664,7 @@ public sealed class BusyStateTests : IDisposable
         var path = await CreatePackageFileAsync(1);
         var vm = await OpenAsync(path);
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        vm.HelperClipboard = new GatedClipboard(result.Task);
+        vm.HelperClipboard = new GatedHelperClipboard(result.Task);
         vm.SelectedResource = vm.Resources[0];
         await vm.PendingSelectionTask;
         var key = vm.Resources[0].Key;
@@ -717,7 +704,7 @@ public sealed class BusyStateTests : IDisposable
         var otherPath = await CreatePackageFileAsync(1, "other.package");
         var vm = await OpenAsync(path);
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var clipboard = new GatedClipboard(result.Task);
+        var clipboard = new GatedHelperClipboard(result.Task);
         vm.HelperClipboard = clipboard;
         vm.SelectedResource = vm.Resources[0];
         await vm.PendingSelectionTask;
@@ -755,7 +742,7 @@ public sealed class BusyStateTests : IDisposable
         var path = await CreatePackageFileAsync(1);
         var vm = await OpenAsync(path);
         vm.SaveSettingsAsync = MainWindowViewModel.NoSettingsSave;
-        var clipboard = new GatedClipboard(result.Task);
+        var clipboard = new GatedHelperClipboard(result.Task);
         vm.HelperClipboard = clipboard;
         vm.SelectedResource = vm.Resources[0];
         await vm.PendingSelectionTask;
@@ -819,7 +806,7 @@ public sealed class BusyStateTests : IDisposable
         var path = await CreatePackageFileAsync(1);
         var vm = await OpenAsync(path);
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var clipboard = new GatedClipboard(result.Task);
+        var clipboard = new GatedHelperClipboard(result.Task);
         vm.HelperClipboard = clipboard;
         vm.SelectedResource = vm.Resources[0];
         await vm.PendingSelectionTask;
@@ -1151,7 +1138,7 @@ public sealed class BusyStateTests : IDisposable
         var saved = Path.Combine(_tempDir, "saved.package");
         var vm = await OpenAsync(path);
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var clipboard = new GatedClipboard(result.Task);
+        var clipboard = new GatedHelperClipboard(result.Task);
         vm.HelperClipboard = clipboard;
         vm.SelectedResource = vm.Resources[0];
         await vm.PendingSelectionTask;

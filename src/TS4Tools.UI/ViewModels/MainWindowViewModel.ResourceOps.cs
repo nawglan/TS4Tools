@@ -196,6 +196,26 @@ public partial class MainWindowViewModel
         return item;
     }
 
+    /// <summary>
+    /// Marks an entry deleted because a new entry with its key replaces it, and records that
+    /// (<see cref="_supersededEntries"/>): a change from outside the built-in editor that was started on the entry
+    /// is refused from here on (<see cref="LookUpEntryToChange"/>). Every operation that replaces a resource with a
+    /// new entry marks the old one through this method (<see cref="NewResource"/>, the DBC clean up).
+    /// </summary>
+    /// <param name="package">The open package.</param>
+    /// <param name="entry">The entry that is replaced.</param>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1725-1728 (NewResource: DeleteResource of the
+    /// replaced entry). The record has no legacy counterpart: the legacy window is blocked while a helper or an
+    /// editor runs.
+    /// </remarks>
+    private void SupersedeEntry(DbpfPackage package, IResourceIndexEntry entry)
+    {
+        package.DeleteResource(entry);
+        RefreshItemsFor(entry);
+        _supersededEntries.AddOrUpdate(entry, SupersededMarker);
+    }
+
     private void RefreshItemsFor(IResourceIndexEntry entry)
     {
         foreach (var item in Resources)
@@ -275,19 +295,27 @@ public partial class MainWindowViewModel
     /// <param name="compress">Whether to compress it (ZLIB) when the package is saved.</param>
     /// <param name="owner">The holder of the batch that adds the resource; null for work that does not hold the busy
     /// state (Add Resource, the commit of an external editor), which waited until the state was released.</param>
+    /// <param name="replacing">The live entry with <paramref name="key"/> that counts as the existing resource. If it
+    /// is null, the first live entry with the key counts. The commit of an external editor or helper passes the
+    /// entry that was edited, because the first one with the key can be a different resource.</param>
     /// <returns>The new entry, or null if a duplicate was rejected or another operation holds the busy state (the
     /// status bar then says so).</returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1710-1735 (NewResource). A replaced
     /// duplicate is only marked deleted (Package.DeleteResource), so it stays listed until saved.
+    /// <paramref name="replacing"/> is a planned difference from legacy (issue #168): legacy always finds the
+    /// existing resource by key, and in legacy the list cannot change while a helper runs.
     /// </remarks>
     internal IResourceIndexEntry? NewResource(ResourceKey key, ReadOnlyMemory<byte> data, ImportDuplicateHandling dups,
-        bool compress, BusyOperation? owner = null)
+        bool compress, BusyOperation? owner = null, IResourceIndexEntry? replacing = null)
     {
+        Debug.Assert(replacing == null || (replacing.Key == key && !replacing.IsDeleted),
+            "the entry to replace is a live entry with the key");
+
         // Only the holder of the busy state may add, and not while its own save writes the package.
         if (_package == null || RefuseWhileBusy(owner) || RefuseWhileSaving()) return null;
 
-        var existing = _package.Find(key);
+        var existing = replacing ?? _package.Find(key);
         if (existing != null)
         {
             if (dups == ImportDuplicateHandling.Reject)
@@ -297,8 +325,7 @@ public partial class MainWindowViewModel
 
             if (dups == ImportDuplicateHandling.Replace)
             {
-                _package.DeleteResource(existing);
-                RefreshItemsFor(existing);
+                SupersedeEntry(_package, existing);
             }
         }
 
@@ -600,10 +627,16 @@ public partial class MainWindowViewModel
         // The picker does not block the window on every platform, so a batch or a save may hold the busy state now,
         // a save may have run since the entry was captured, and the package may be a different one: wait until the
         // state is released, and find the entry again.
-        var current = await ResolveEntryAfterAwaitAsync(item, entry, packageSession);
-        if (current == null)
+        var lookup = await ResolveEntryAfterAwaitAsync(item, entry, packageSession);
+        if (lookup.Entry is not { } current)
         {
-            StatusMessage = "Resource not replaced: it is no longer in the open package";
+            StatusMessage = "Resource not replaced: " + lookup.Failure switch
+            {
+                EntryLookupFailure.KeyNotUnique =>
+                    "more than one resource has its key, and it cannot be found after the save",
+                EntryLookupFailure.Superseded => "another change replaced it",
+                _ => "it is no longer in the open package",
+            };
             return;
         }
         if (_package == null || !EnsureWritable()) return;
@@ -614,12 +647,17 @@ public partial class MainWindowViewModel
 
         SetPackageDirty(true);
 
+        // A resource that is only marked deleted gets the data too and keeps its mark (issue #168). The status says
+        // so, because the next save drops it. The mark is read before the await: the status is about the state at
+        // the time of the change.
+        var markedDeleted = current.IsDeleted;
+
         // The picker does not block the window, so another resource may be loaded in the editor now: its uncommitted
         // edits and their dirty flag stay. The edits of the replaced resource are dropped with the data they were
         // made on.
         await ReloadDetailsAfterReplaceAsync(item, current);
 
-        StatusMessage = $"Replaced with {data.Length:N0} bytes";
+        StatusMessage = $"Replaced with {data.Length:N0} bytes" + MarkedDeletedNote(markedDeleted);
     }
 
     /// <summary>
@@ -674,6 +712,11 @@ public partial class MainWindowViewModel
         foreach (var item in items)
         {
             if (ResolveEntry(item) is not IMutableResourceIndexEntry entry) continue;
+
+            // When the toggle changes the mark of an entry that a replace superseded, the mark is the user's from
+            // here on. A selection of marked and live rows marks them all: an entry that is marked already does not
+            // change, and it stays superseded.
+            if (entry.IsDeleted != target) _supersededEntries.Remove(entry);
             entry.IsDeleted = target;
             item.Refresh();
         }
@@ -714,6 +757,10 @@ public partial class MainWindowViewModel
             if (entry is IMutableResourceIndexEntry mutable && mutable.Key != key)
             {
                 mutable.Key = key;
+
+                // An entry that a replace superseded has a new key now: the entry that replaced it no longer has
+                // its key, so it is not superseded any more.
+                _supersededEntries.Remove(entry);
             }
             _package.SetCompression(entry, details.Settings.Compress ? ZlibCompression : (ushort)0);
 
@@ -1325,8 +1372,18 @@ public partial class MainWindowViewModel
                 var newEntry = NewResource(dupKey, mergedStbl.Data, ImportDuplicateHandling.Allow, compress: true, busy);
                 foreach (var old in olds)
                 {
-                    package.DeleteResource(old);
-                    RefreshItemsFor(old);
+                    if (newEntry != null)
+                    {
+                        // The merged table replaces each old one (see SupersedeEntry).
+                        SupersedeEntry(package, old);
+                    }
+                    else
+                    {
+                        // No merged table was added, so nothing replaces the old one: it is only deleted, as in
+                        // legacy (Import.cs lines 228-285).
+                        package.DeleteResource(old);
+                        RefreshItemsFor(old);
+                    }
                 }
                 if (newEntry != null)
                 {
