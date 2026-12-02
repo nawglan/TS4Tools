@@ -330,7 +330,7 @@ public sealed class SaveProgressTests : IDisposable
     }
 
     [Fact]
-    public async Task DuringSave_CommitAndResourceEdits_AreRefused()
+    public async Task DuringSave_CommitAndResourceEdits_AreRefused_AndNameMapMergeWaits()
     {
         var path = await CreatePackageFileAsync();
         var vm = await OpenAsync(path);
@@ -411,45 +411,6 @@ public sealed class SaveProgressTests : IDisposable
     // (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 841-928).
 
     [Fact]
-    public async Task ResolveEntryAfterAwait_ReturnsTheEntryThatTheSaveLeftInThePackage()
-    {
-        var path = await CreatePackageFileAsync();
-        var vm = await OpenAsync(path);
-        var before = vm.Resources.Single(r => r.Key == TextKey).Entry!;
-
-        (await vm.ResolveEntryAfterAwaitAsync(before)).Should().BeSameAs(before, "no save ran");
-
-        await vm.SaveCommand.ExecuteAsync(null);
-        var after = await vm.ResolveEntryAfterAwaitAsync(before);
-
-        after.Should().NotBeNull();
-        after.Should().NotBeSameAs(before, "the save re-read the index");
-        after!.Key.Should().Be(TextKey);
-        after.Should().BeSameAs(vm.Resources.Single(r => r.Key == TextKey).Entry);
-        await vm.DisposeAsync();
-    }
-
-    [Fact]
-    public async Task ResolveEntryAfterAwait_WaitsForARunningSave()
-    {
-        var path = await CreatePackageFileAsync();
-        var vm = await OpenAsync(path);
-        var before = vm.Resources.Single(r => r.Key == TextKey).Entry!;
-        var gate = new SaveGate();
-        vm.SaveStartingForTesting = gate.Hook;
-        var save = vm.SaveCommand.ExecuteAsync(null);
-        await gate.Started;
-
-        var resolve = vm.ResolveEntryAfterAwaitAsync(before);
-        resolve.IsCompleted.Should().BeFalse("the save still runs");
-
-        gate.Release();
-        await save;
-        (await resolve).Should().BeSameAs(vm.Resources.Single(r => r.Key == TextKey).Entry);
-        await vm.DisposeAsync();
-    }
-
-    [Fact]
     public async Task ReplaceResource_SaveFinishedWhilePickerWasOpen_ChangeReachesTheFile()
     {
         var path = await CreatePackageFileAsync();
@@ -500,9 +461,17 @@ public sealed class SaveProgressTests : IDisposable
             return true;
         };
 
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.WaitingForSaveForTesting = () => waiting.TrySetResult();
+
         var import = vm.ImportFromPackageCommand.ExecuteAsync(null);
         await gate.Started;
         vm.IsSaving.Should().BeTrue();
+
+        // The save ends only after the import reached the point where it adds resources.
+        await Task.WhenAny(waiting.Task, import);
+        waiting.Task.IsCompleted.Should().BeTrue("the import waits for the save");
+        import.IsCompleted.Should().BeFalse();
 
         gate.Release();
         await import;
@@ -540,5 +509,150 @@ public sealed class SaveProgressTests : IDisposable
         vm.IsSaving.Should().BeFalse();
         File.Exists(newPath).Should().BeFalse();
         await vm.DisposeAsync();
+    }
+
+    private static readonly ResourceKey DuplicatedKey = new(0x00B2D882, 0, 0x5555);
+
+    /// <summary>A package file with two resources that have the same key, with data { 1 } and { 2 }.</summary>
+    private async Task<string> CreatePackageFileWithDuplicateKeyAsync()
+    {
+        var path = Path.Combine(_tempDir, "duplicates.package");
+        await using var package = DbpfPackage.CreateNew();
+        package.AddResource(DuplicatedKey, new byte[] { 1 }, rejectDuplicates: false);
+        package.AddResource(DuplicatedKey, new byte[] { 2 }, rejectDuplicates: false);
+        await package.SaveAsAsync(path);
+        _fileSystem.SetupFile(path, []);
+        return path;
+    }
+
+    private static async Task<List<byte[]>> ReadAllFromFileAsync(string path)
+    {
+        await using var package = await DbpfPackage.OpenAsync(path);
+        var result = new List<byte[]>();
+        foreach (var entry in package.Resources)
+        {
+            result.Add((await package.GetResourceDataAsync(entry)).ToArray());
+        }
+        return result;
+    }
+
+    [Fact]
+    public async Task ReplaceResource_SaveFinishedWhilePickerWasOpen_DuplicateKey_ChangesTheSelectedCopy()
+    {
+        // After the save, the key alone does not tell the two copies apart. The list row does.
+        var path = await CreatePackageFileWithDuplicateKeyAsync();
+        var ops = new FakeResourceOpsDialogService();
+        var vm = await OpenAsync(path, ops);
+        vm.SelectedResource = vm.Resources[1];
+        await vm.PendingSelectionTask;
+        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ops.ReplaceFileGate = picker.Task;
+        ops.ReplaceFiles.Enqueue("/replacement.bin");
+        _fileSystem.SetupFile("/replacement.bin", [5, 6, 7]);
+
+        var replace = vm.ReplaceResourceCommand.ExecuteAsync(null);
+        await vm.SaveCommand.ExecuteAsync(null);
+        picker.SetResult();
+        await replace;
+
+        await vm.SaveCommand.ExecuteAsync(null);
+        await vm.DisposeAsync();
+        var data = await ReadAllFromFileAsync(path);
+        data.Should().HaveCount(2);
+        data[0].Should().Equal(1);
+        data[1].Should().Equal(5, 6, 7);
+    }
+
+    [Fact]
+    public async Task ReplaceResource_SaveAsFinishedWhilePickerWasOpen_ChangeReachesTheNewFile()
+    {
+        var path = await CreatePackageFileAsync();
+        var newPath = Path.Combine(_tempDir, "new.package");
+        var ops = new FakeResourceOpsDialogService();
+        var vm = await OpenAsync(path, ops);
+        await SelectAsync(vm, TextKey);
+        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ops.ReplaceFileGate = picker.Task;
+        ops.ReplaceFiles.Enqueue("/replacement.bin");
+        _fileSystem.SetupFile("/replacement.bin", [5, 6, 7]);
+        _dialogs.SavePaths.Enqueue(newPath);
+
+        var replace = vm.ReplaceResourceCommand.ExecuteAsync(null);
+        await vm.SaveAsCommand.ExecuteAsync(null);
+        vm.PackagePath.Should().Be(newPath);
+        picker.SetResult();
+        await replace;
+        vm.IsPackageDirty.Should().BeTrue("the reopened file is the same package to the pending replace");
+
+        await vm.SaveCommand.ExecuteAsync(null);
+        await vm.DisposeAsync();
+        (await ReadFromFileAsync(newPath, TextKey)).Should().Equal(5, 6, 7);
+    }
+
+    [Fact]
+    public async Task ReplaceResource_OtherPackageOpenedWhilePickerWasOpen_IsNotApplied()
+    {
+        // The other package has a resource with the same key. The change belongs to the first package.
+        var path = await CreatePackageFileAsync();
+        var otherPath = await CreatePackageFileAsync("other.package");
+        var ops = new FakeResourceOpsDialogService();
+        var vm = await OpenAsync(path, ops);
+        await SelectAsync(vm, TextKey);
+        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ops.ReplaceFileGate = picker.Task;
+        ops.ReplaceFiles.Enqueue("/replacement.bin");
+        _fileSystem.SetupFile("/replacement.bin", [5, 6, 7]);
+
+        var replace = vm.ReplaceResourceCommand.ExecuteAsync(null);
+        await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+        vm.PackagePath.Should().Be(otherPath);
+        picker.SetResult();
+        await replace;
+
+        vm.StatusMessage.Should().Be("Resource not replaced: it is no longer in the open package");
+        vm.IsPackageDirty.Should().BeFalse();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task DuplicateResource_SaveStartsBetweenTwoResources_WaitsAndDuplicatesAll()
+    {
+        var path = await CreatePackageFileAsync();
+        var vm = await OpenAsync(path);
+        foreach (var row in vm.Resources.ToList()) vm.SelectedResources.Add(row);
+        var gate = new SaveGate();
+        vm.SaveStartingForTesting = gate.Hook;
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.WaitingForSaveForTesting = () => waiting.TrySetResult();
+
+        // The save starts when the first duplicate is listed, before the second resource is read.
+        Task? save = null;
+        PropertyChangedEventHandler handler = (_, e) =>
+        {
+            if (e.PropertyName == "Count" && save == null) save = vm.SaveCommand.ExecuteAsync(null);
+        };
+        var list = (INotifyPropertyChanged)vm.Resources;
+        list.PropertyChanged += handler;
+        try
+        {
+            var duplicate = vm.DuplicateResourceCommand.ExecuteAsync(null);
+            await Task.WhenAny(waiting.Task, duplicate);
+            waiting.Task.IsCompleted.Should().BeTrue("the second duplicate waits for the save");
+            vm.Resources.Should().HaveCount(3, "nothing is added to the package while it is written");
+
+            gate.Release();
+            await duplicate;
+            await save!;
+        }
+        finally
+        {
+            list.PropertyChanged -= handler;
+        }
+
+        vm.Resources.Should().HaveCount(4);
+        vm.IsPackageDirty.Should().BeTrue("the second duplicate was added after the save");
+        await vm.SaveCommand.ExecuteAsync(null);
+        await vm.DisposeAsync();
+        (await ReadAllFromFileAsync(path)).Should().HaveCount(4);
     }
 }

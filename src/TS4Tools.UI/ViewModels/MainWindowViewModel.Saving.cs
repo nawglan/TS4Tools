@@ -11,14 +11,42 @@ namespace TS4Tools.UI.ViewModels;
 /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 853-863, 888-899, 918-927 (FileSave, FileSaveAs,
 /// FileSaveCopyAs set Application.UseWaitCursor around a save that blocks the UI thread, so nothing else can run).
 /// Here the save runs asynchronously and the UI stays responsive, so the same exclusion is enforced by
-/// <see cref="IsSaving"/>: every command that changes, closes, replaces or saves the package refuses while it is set
-/// (<see cref="RefuseWhileSaving"/>), and the window disables its menu, toolbar, resource list and editor area.
+/// <see cref="IsSaving"/>, and the window disables its menu, toolbar, resource list and editor area.
 /// The progress display has no legacy counterpart.
+/// <para>
+/// The rule for code that changes, closes, replaces or saves the package:
+/// </para>
+/// <list type="bullet">
+/// <item>A command refuses at its start, before its first await (<see cref="RefuseWhileSaving"/>, or EnsureWritable
+/// in MainWindowViewModel.ResourceOps.cs). A save refuses at <see cref="TryBeginSave"/> too, because two saves must
+/// never overlap.</item>
+/// <item>After an await (a file picker, a file or package read, an external editor), an accepted command does not
+/// refuse, because that would drop a part of its work without a message. It waits for the save
+/// (<see cref="WaitForSaveInSamePackageAsync"/>), and it does not use an entry captured before the await: a save
+/// replaces every entry of the package. It gets the entry again (<see cref="ResolveEntryAfterAwaitAsync"/>), or it
+/// reads with <see cref="ReadWithNoSaveAsync"/>.</item>
+/// </list>
 /// </remarks>
 public partial class MainWindowViewModel
 {
     /// <summary>The save that is running, or null. Its reports are the only ones shown.</summary>
     private SaveSession? _activeSave;
+
+    /// <summary>
+    /// Counts the saves that started. A value that did not change across an await, with no save running, shows that
+    /// the entries of the package are the same objects as before the await.
+    /// </summary>
+    private int _savesStarted;
+
+    /// <summary>
+    /// Identifies the open package: changes when a package is closed or attached, but is the same again after
+    /// Save As reopened the saved file. Work that awaits compares it to tell "the same package, saved meanwhile"
+    /// from "a different package".
+    /// </summary>
+    private int _packageSession;
+
+    /// <summary>Test seam: called each time <see cref="WaitForSaveToFinishAsync"/> has to wait for a save.</summary>
+    internal Action? WaitingForSaveForTesting { get; set; }
 
     /// <summary>
     /// Whether a save (Save, Save As, Save Copy As, or the save offered when closing or importing) is running. While it
@@ -75,36 +103,101 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// Completes when no save is running. Used by edits that finish after an external program exits, which may
-    /// happen during a save: they wait for it instead of changing the package while it is written.
+    /// Completes when no save is running. Used after an await by work that started before the save (see the remarks
+    /// of this class): it waits instead of changing the package while it is written.
     /// </summary>
     private async Task WaitForSaveToFinishAsync()
     {
         while (_activeSave is { } save)
         {
+            WaitingForSaveForTesting?.Invoke();
             await save.Finished;
         }
     }
 
     /// <summary>
-    /// Waits for a running save, then returns the entry of the open package that stands for
-    /// <paramref name="entry"/>: the entry itself if the package still holds it, else the entry with the same key.
-    /// Call this after every await between the capture of an entry and a change made through it. A save re-reads
-    /// the index and Save As reopens the package, so an entry captured before a save is no longer part of the
-    /// package, and a change made through it is lost without an error.
+    /// Waits for a running save, then tells whether the package of <paramref name="packageSession"/> is still open.
     /// </summary>
-    /// <returns>The current entry, or null if no package is open or the resource is no longer in it.</returns>
-    /// <remarks>No legacy counterpart: a legacy save blocks the UI thread, so nothing can await across it.</remarks>
-    internal async Task<IResourceIndexEntry?> ResolveEntryAfterAwaitAsync(IResourceIndexEntry entry)
+    /// <param name="packageSession"><see cref="_packageSession"/> as it was when the work started.</param>
+    /// <returns>False if no package is open or a different package is open: the caller must stop.</returns>
+    private async Task<bool> WaitForSaveInSamePackageAsync(int packageSession)
     {
         await WaitForSaveToFinishAsync();
+        return _package != null && packageSession == _packageSession;
+    }
+
+    /// <summary>
+    /// Waits for a running save, then returns the entry of the open package that stands for a resource captured
+    /// before an await. Call this after every await between the capture of an entry and a change made through it.
+    /// A save re-reads the index and Save As reopens the package, so an entry captured before a save is no longer
+    /// part of the package, and a change made through it is lost without an error.
+    /// </summary>
+    /// <param name="item">The list row of the resource, if it has one. A save moves each row to its new entry by
+    /// position, so the row finds the right entry even if several resources have the same key.</param>
+    /// <param name="entry">The entry captured before the await.</param>
+    /// <param name="packageSession"><see cref="_packageSession"/> captured with the entry.</param>
+    /// <returns>
+    /// The current entry. Null if no package or a different package is open, if the resource was deleted, or if the
+    /// row is gone and more than one resource has the key (the right one cannot be told).
+    /// </returns>
+    /// <remarks>No legacy counterpart: a legacy save blocks the UI thread, so nothing can await across it.</remarks>
+    internal async Task<IResourceIndexEntry?> ResolveEntryAfterAwaitAsync(
+        ResourceItemViewModel? item, IResourceIndexEntry entry, int packageSession)
+    {
+        if (!await WaitForSaveInSamePackageAsync(packageSession)) return null;
+        return FindCurrentEntry(item, entry);
+    }
+
+    /// <summary>
+    /// The entry of the open package for a resource captured earlier; see <see cref="ResolveEntryAfterAwaitAsync"/>.
+    /// The caller made sure that the same package is open and that no save is running.
+    /// </summary>
+    private IResourceIndexEntry? FindCurrentEntry(ResourceItemViewModel? item, IResourceIndexEntry entry)
+    {
         if (_package is not { } package) return null;
 
+        if (item is { Entry: { } rowEntry } && Resources.Contains(item))
+        {
+            return rowEntry.IsDeleted ? null : rowEntry;
+        }
+
+        // No row, or the list was rebuilt (Save As reopen): the entry itself if the package still holds it, else
+        // the only resource with its key.
+        IResourceIndexEntry? byKey = null;
+        var sameKey = 0;
         foreach (var current in package.Resources)
         {
-            if (ReferenceEquals(current, entry)) return entry;
+            if (ReferenceEquals(current, entry)) return entry.IsDeleted ? null : entry;
+            if (current.IsDeleted || current.Key != entry.Key) continue;
+            byKey = current;
+            sameKey++;
         }
-        return package.Find(entry.Key);
+        return sameKey == 1 ? byKey : null;
+    }
+
+    /// <summary>
+    /// Reads the data of a resource such that no save ran during the read, and returns it with the entry that the
+    /// package holds now. A read that a save overlaps can use offsets of the file from before the save, so its
+    /// result is not used: the method waits for the save, finds the entry again and reads again.
+    /// </summary>
+    /// <param name="find">Finds the entry in the open package. Called again after each save.</param>
+    /// <param name="packageSession"><see cref="_packageSession"/> as it was when the work started.</param>
+    /// <returns>Null if the package is no longer open or <paramref name="find"/> returns null.</returns>
+    private async Task<(IResourceIndexEntry Entry, ReadOnlyMemory<byte> Data)?> ReadWithNoSaveAsync(
+        Func<IResourceIndexEntry?> find, int packageSession)
+    {
+        while (true)
+        {
+            if (!await WaitForSaveInSamePackageAsync(packageSession) || _package is not { } package) return null;
+            if (find() is not { } entry) return null;
+
+            var saves = _savesStarted;
+            var data = await package.GetResourceDataAsync(entry);
+            if (_activeSave == null && saves == _savesStarted && packageSession == _packageSession)
+            {
+                return (entry, data);
+            }
+        }
     }
 
     /// <summary>
@@ -120,6 +213,7 @@ public partial class MainWindowViewModel
         if (RefuseWhileSaving()) return null;
 
         var session = new SaveSession(this, fileName);
+        _savesStarted++;
         _activeSave = session;
         try
         {

@@ -305,6 +305,7 @@ public partial class MainWindowViewModel
         await WaitForSaveToFinishAsync();
         if (_package == null || _package.IsReadOnly) return false;
 
+        var packageSession = _packageSession;
         var entry = _package.Find(e => e.Key.ResourceType == NameMapResourceType);
         if (entry == null)
         {
@@ -316,16 +317,12 @@ public partial class MainWindowViewModel
 
         try
         {
-            ReadOnlyMemory<byte> data;
-            while (true)
-            {
-                data = await _package.GetResourceDataAsync(entry);
-                if (_activeSave == null) break;
-
-                // A save started during the read: wait for it, then read the entry it left in the package.
-                if (await ResolveEntryAfterAwaitAsync(entry) is not { } current || _package == null) return false;
-                entry = current;
-            }
+            // If a save runs during the read, the read is repeated on the first name map that the save left in
+            // the package (the one found above, or the one just added).
+            var read = await ReadWithNoSaveAsync(
+                () => _package?.Find(e => e.Key.ResourceType == NameMapResourceType), packageSession);
+            if (read is not var (current, data) || _package == null || _package.IsReadOnly) return false;
+            entry = current;
 
             var nameMap = new NameMapResource(entry.Key, data);
             foreach (var (instance, name) in names)
@@ -447,13 +444,21 @@ public partial class MainWindowViewModel
         var items = GetSelectedItems();
         if (items.Count == 0) return;
 
+        // The reads below await, and the window is not blocked, so a save can start between two of them. Each read
+        // waits for it (the package must not change while it is written) and finds the entry again after it.
+        var packageSession = _packageSession;
+        var savesAtStart = _savesStarted;
         ResourceItemViewModel? last = null;
         foreach (var source in items)
         {
-            var entry = ResolveEntry(source);
-            if (entry == null) continue;
+            var captured = ResolveEntry(source);
+            if (captured == null) continue;
 
-            var data = await _package.GetResourceDataAsync(entry);
+            var read = await ReadWithNoSaveAsync(
+                () => _savesStarted == savesAtStart ? captured : FindCurrentEntry(source, captured), packageSession);
+            if (_package == null || packageSession != _packageSession || !EnsureWritable()) break;
+            if (read is not var (entry, data)) continue;
+
             var newEntry = _package.AddResource(entry.Key, data, rejectDuplicates: false);
             if (newEntry == null) continue;
 
@@ -486,6 +491,7 @@ public partial class MainWindowViewModel
         if (_package == null || SelectedResource == null || !EnsureWritable()) return;
 
         var item = SelectedResource;
+        var packageSession = _packageSession;
         var entry = ResolveEntry(item);
         if (entry == null) return;
 
@@ -504,18 +510,18 @@ public partial class MainWindowViewModel
         }
 
         // The picker does not block the window on every platform, so a save may run now or may have run since the
-        // entry was captured: wait, and find the entry again.
-        var current = await ResolveEntryAfterAwaitAsync(entry);
+        // entry was captured, and the package may be a different one: wait, and find the entry again.
+        var current = await ResolveEntryAfterAwaitAsync(item, entry, packageSession);
         if (current == null)
         {
-            StatusMessage = "Resource not replaced: it is no longer in the package";
+            StatusMessage = "Resource not replaced: it is no longer in the open package";
             return;
         }
         if (_package == null || !EnsureWritable()) return;
 
         _package.ReplaceResource(current, data);
-        item.FileSize = current.MemorySize;
-        if (!ReferenceEquals(item.Entry, current)) RefreshItemsFor(current);
+        if (item.Entry == null) item.FileSize = current.MemorySize;
+        RefreshItemsFor(current);
         IsResourceDirty = false;
         SetPackageDirty(true);
 
@@ -938,31 +944,40 @@ public partial class MainWindowViewModel
     {
         if (_package == null || RefuseWhileSaving()) return;
 
+        var packageSession = _packageSession;
         StatusMessage = "Doing DBC clean up...";
         try
         {
             foreach (var dupKey in DuplicateKeys(_package.FindAll(e => e.Key.ResourceType == StblResourceType)))
             {
-                var olds = _package.FindAll(e => e.Key == dupKey).ToList();
-                var merged = new StblResource(dupKey, ReadOnlyMemory<byte>.Empty);
-                foreach (var old in olds)
+                // The reads await, and the window is not blocked, so a save can start during them. A save replaces
+                // the entries of the package, and NewResource refuses during one (the old tables would then be
+                // deleted with no merged table). So if a save started, wait for it and read the tables again.
+                List<IResourceIndexEntry> olds;
+                StblResource merged;
+                while (true)
                 {
-                    var oldStbl = new StblResource(dupKey, await _package.GetResourceDataAsync(old));
-                    foreach (var entry in oldStbl.Entries)
+                    if (!await WaitForSaveInSamePackageAsync(packageSession)) return;
+
+                    var saves = _savesStarted;
+                    olds = _package.FindAll(e => e.Key == dupKey).ToList();
+                    merged = new StblResource(dupKey, ReadOnlyMemory<byte>.Empty);
+                    foreach (var old in olds)
                     {
-                        if (!merged.ContainsKey(entry.KeyHash))
+                        if (_activeSave != null || saves != _savesStarted) break;
+
+                        var oldStbl = new StblResource(dupKey, await _package.GetResourceDataAsync(old));
+                        foreach (var entry in oldStbl.Entries)
                         {
-                            merged.Add(entry.KeyHash, entry.Value, entry.Flags);
+                            if (!merged.ContainsKey(entry.KeyHash))
+                            {
+                                merged.Add(entry.KeyHash, entry.Value, entry.Flags);
+                            }
                         }
                     }
-                }
 
-                // The reads above await. Wait for a save that started meanwhile (NewResource refuses during one, and
-                // the old tables would then be deleted with no merged table), and list the old tables again,
-                // because a save replaces the entries of the package.
-                await WaitForSaveToFinishAsync();
-                if (_package == null) return;
-                olds = _package.FindAll(e => e.Key == dupKey).ToList();
+                    if (_activeSave == null && saves == _savesStarted && packageSession == _packageSession) break;
+                }
 
                 var newEntry = NewResource(dupKey, merged.Data, ImportDuplicateHandling.Allow, compress: true);
                 foreach (var old in olds)
@@ -1335,6 +1350,11 @@ public partial class MainWindowViewModel
     {
         if (_package == null) return;
 
+        // The package that the import started in. If it is closed or replaced while the import waits for a save,
+        // the import stops and says so.
+        var packageSession = _packageSession;
+        var packageGone = false;
+
         // Source: Import.cs lines 328-345 (Ask: Yes = auto-save, No = don't, Cancel = abort)
         bool autoSave;
         if (autoSaveState == AutoSaveState.Ask)
@@ -1423,8 +1443,13 @@ public partial class MainWindowViewModel
                 {
                     // The reads above await, so a save may have started. NewResource refuses during a save, which
                     // would drop these resources without a message: wait. The loop itself does not await.
-                    await WaitForSaveToFinishAsync();
-                    foreach (var (key, data) in toAdd)
+                    if (!await WaitForSaveInSamePackageAsync(packageSession))
+                    {
+                        packageGone = true;
+                        abort = true;
+                    }
+
+                    foreach (var (key, data) in abort ? [] : toAdd)
                     {
                         // Source: Import.cs lines 441-447 (with Allow, only types in dupsList may be duplicated;
                         // other types replace)
@@ -1448,13 +1473,19 @@ public partial class MainWindowViewModel
             if (autoSave)
             {
                 // A save started by the user would refuse this one, which would end the import early.
-                await WaitForSaveToFinishAsync();
+                if (!await WaitForSaveInSamePackageAsync(packageSession))
+                {
+                    packageGone = true;
+                    break;
+                }
                 if (!await SaveCurrentPackageAsync()) break;
             }
         }
 
         ApplyFilter();
-        StatusMessage = $"Imported {total} resource(s)";
+        StatusMessage = packageGone
+            ? $"Import stopped after {total} resource(s): the package is no longer open"
+            : $"Imported {total} resource(s)";
     }
 
     /// <summary>

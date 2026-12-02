@@ -328,6 +328,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     internal async Task AttachPackageAsync(DbpfPackage package, string path, bool readOnly = false)
     {
         _package = package;
+        _packageSession++;
         _isPackageDirty = false;
         PackagePath = path;
         IsReadOnly = readOnly;
@@ -1022,11 +1023,16 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // Reopen from the new file so subsequent saves go there (legacy: Filename = "1:" + path).
             ShowSaveBusyWithoutCount(session);
             _isPackageDirty = false;
+            var packageSession = _packageSession;
             await CloseCurrentPackageAsync();
             try
             {
                 var reopened = await DbpfPackage.OpenAsync(path, readWrite: true);
                 await AttachPackageAsync(reopened, path, readOnly: false);
+
+                // The reopened file is the same package to work that waits for this save (an import, an external
+                // editor): see _packageSession.
+                _packageSession = packageSession;
                 await AddToRecentFilesAsync(path);
             }
             catch (Exception ex)
@@ -1126,6 +1132,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             await _package.DisposeAsync();
             _package = null;
         }
+        _packageSession++;
         _isPackageDirty = false;
         _hashNameService.Clear();
         PackagePath = string.Empty;
@@ -1497,7 +1504,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
 
         var key = SelectedResource.Key;
-        var entry = ResolveEntry(SelectedResource);
+        var item = SelectedResource;
+        var packageSession = _packageSession;
+        var entry = ResolveEntry(item);
         if (entry == null)
         {
             StatusMessage = "Resource not found";
@@ -1536,11 +1545,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
                 // A save may run now, or may have run while the editor was open. Both replace the entry captured
                 // above (a save re-reads the index, and Save As reopens the package), so wait and find it again.
+                // The window is not blocked while the editor runs, so the package may also be a different one now.
                 // No legacy counterpart.
-                var current = await ResolveEntryAfterAwaitAsync(entry);
+                var current = await ResolveEntryAfterAwaitAsync(item, entry, packageSession);
                 if (_package == null || current == null)
                 {
-                    StatusMessage = "Hex editor changes not applied: the resource is no longer in the package";
+                    StatusMessage = "Hex editor changes not applied: the resource is no longer in the open package";
                     _fileSystem.DeleteFile(tempFile);
                     return;
                 }
