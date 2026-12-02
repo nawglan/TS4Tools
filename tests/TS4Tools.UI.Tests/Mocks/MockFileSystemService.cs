@@ -64,8 +64,15 @@ public sealed class MockFileSystemService : IFileSystemService
 
     /// <summary>
     /// Runs before a read of file bytes returns, with the path: a test can act while the caller waits for the read.
+    /// The bytes are taken before it runs, so it can also delete the file and the read still returns them.
     /// </summary>
     public Func<string, Task>? BeforeReadBytes { get; set; }
+
+    /// <summary>
+    /// Runs before a write of file bytes is done, with the path: a test can act while the caller waits for the
+    /// write.
+    /// </summary>
+    public Func<string, Task>? BeforeWriteBytes { get; set; }
 
     /// <summary>Makes a write of file bytes fail with an <see cref="IOException"/> when it returns true for the path.</summary>
     public Func<string, bool>? FailWriteBytes { get; set; }
@@ -80,24 +87,24 @@ public sealed class MockFileSystemService : IFileSystemService
     public async Task<byte[]> ReadAllBytesAsync(string path, CancellationToken cancellationToken = default)
     {
         OperationLog.Add($"ReadAllBytesAsync: {path}");
-        if (BeforeReadBytes is { } before) await before(path);
-        if (_files.TryGetValue(path, out var content))
+        if (!_files.TryGetValue(path, out var content))
         {
-            return content;
+            throw new FileNotFoundException($"Mock file not found: {path}", path);
         }
-        throw new FileNotFoundException($"Mock file not found: {path}", path);
+        if (BeforeReadBytes is { } before) await before(path);
+        return content;
     }
 
-    public Task WriteAllBytesAsync(string path, byte[] bytes, CancellationToken cancellationToken = default)
+    public async Task WriteAllBytesAsync(string path, byte[] bytes, CancellationToken cancellationToken = default)
     {
         OperationLog.Add($"WriteAllBytesAsync: {path}");
+        if (BeforeWriteBytes is { } before) await before(path);
         if (FailWriteBytes?.Invoke(path) == true)
         {
-            return Task.FromException(new IOException($"Mock write failure: {path}"));
+            throw new IOException($"Mock write failure: {path}");
         }
         _files[path] = bytes;
         _lastWriteTimes[path] = DateTime.UtcNow;
-        return Task.CompletedTask;
     }
 
     public Task<string> ReadAllTextAsync(string path, CancellationToken cancellationToken = default)
@@ -124,9 +131,16 @@ public sealed class MockFileSystemService : IFileSystemService
         return _files.ContainsKey(path) || _textFiles.ContainsKey(path);
     }
 
+    /// <summary>
+    /// Makes a delete do nothing when it returns true for the path, as the real service does when the delete
+    /// fails (it reports no error).
+    /// </summary>
+    public Func<string, bool>? FailDelete { get; set; }
+
     public void DeleteFile(string path)
     {
         OperationLog.Add($"DeleteFile: {path}");
+        if (FailDelete?.Invoke(path) == true) return;
         _files.Remove(path);
         _textFiles.Remove(path);
         _lastWriteTimes.Remove(path);

@@ -558,16 +558,20 @@ public sealed class BusyStateTests : IDisposable
     {
         private readonly TaskCompletionSource _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        /// <summary>Completes when the helper asks for its result: the view model then waits for the helper.</summary>
+        /// <summary>
+        /// Completes when the resource is handed to the helper: the view model then waits for the helper. The
+        /// wait is here, before the helper program starts, and not in the read of the result: an edit is pending
+        /// from the exit of the program, so a wait after it would not be "the helper still runs".
+        /// </summary>
         public Task Reached => _reached.Task;
 
-        public Task SetResourceAsync(byte[] data) => Task.CompletedTask;
-
-        public Task<byte[]?> TryGetResourceAsync()
+        public async Task SetResourceAsync(byte[] data)
         {
             _reached.TrySetResult();
-            return result;
+            await result;
         }
+
+        public Task<byte[]?> TryGetResourceAsync() => result;
     }
 
     /// <summary>
@@ -862,7 +866,7 @@ public sealed class BusyStateTests : IDisposable
 
         canClose.Should().BeFalse("a commit prompt is open");
         vm.StatusMessage.Should().Be(
-            "Changes from an external program are waiting to be committed. Try again when the commit is done.");
+            "Changes from an external program are not applied yet. Answer the commit prompt or wait, then try again.");
         helper.IsCompleted.Should().BeFalse();
 
         answer.SetResult();
@@ -1005,6 +1009,42 @@ public sealed class BusyStateTests : IDisposable
         await using var saved = await DbpfPackage.OpenAsync(path);
         var entry = saved.Resources.Should().ContainSingle().Subject;
         (await saved.GetResourceDataAsync(entry)).ToArray().Should().Equal(9, 9);
+    }
+
+    /// <summary>A clipboard whose read of the helper's result runs <paramref name="read"/>.</summary>
+    private sealed class ReadingClipboard(Func<Task<byte[]?>> read) : IHelperClipboard
+    {
+        public Task SetResourceAsync(byte[] data) => Task.CompletedTask;
+
+        public Task<byte[]?> TryGetResourceAsync() => read();
+    }
+
+    [Fact]
+    public async Task CloseWindow_WhileTheResultOfAHelperThatEndedIsRead_TheCloseIsRefused()
+    {
+        // The helper program ended, and its result is read from the clipboard. From the exit of the program the
+        // changes are only in memory: a window close during the read must be refused, or they are lost.
+        var path = await CreatePackageFileAsync(1);
+        var vm = await OpenAsync(path);
+        vm.SaveSettingsAsync = MainWindowViewModel.NoSettingsSave;
+        bool? canClose = null;
+        vm.HelperClipboard = new ReadingClipboard(async () =>
+        {
+            canClose = await vm.PrepareWindowCloseAsync();
+            return [9, 9];
+        });
+        vm.SelectedResource = vm.Resources[0];
+        await vm.PendingSelectionTask;
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+
+        await vm.ExecuteHelperAsync(new HelperInstance(
+            new HelperDefinition { Id = "test", Label = "Test helper", Command = "sh", Arguments = "-c \"exit 0\"" },
+            vm.Resources[0].Key.ResourceType, 0, 1));
+
+        canClose.Should().BeFalse("the helper ended and its changes are not applied yet");
+        vm.StatusMessage.Should().Be("Resource updated by Test helper");
+        vm.IsPackageDirty.Should().BeTrue("the commit went into the package, which is still open");
+        await vm.DisposeAsync();
     }
 
     [Fact]

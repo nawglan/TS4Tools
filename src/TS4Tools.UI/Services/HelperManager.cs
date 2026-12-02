@@ -591,6 +591,12 @@ public sealed class HelperInstance
     /// Used when the command line has no <c>{}</c>: the resource is placed on the clipboard for the helper and the
     /// helper's result is read back from it.
     /// </param>
+    /// <param name="processExited">
+    /// Called when the helper program has ended, before its result is read from its file or the clipboard. That
+    /// read is an await, and the helper's own file is deleted after it, so from this call until the result is
+    /// returned the changes exist only here. The caller can use it to keep its window open meanwhile. It is called
+    /// on the context that this method was called on. No legacy counterpart: legacy blocks its window.
+    /// </param>
     /// <returns>Result containing modified data if changed.</returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 176-205 (execHelper),
@@ -601,17 +607,19 @@ public sealed class HelperInstance
         ReadOnlyMemory<byte> resourceData,
         string? resourceName = null,
         IReadOnlyDictionary<string, string>? properties = null,
-        IHelperClipboard? clipboard = null)
+        IHelperClipboard? clipboard = null,
+        Action? processExited = null)
     {
         return UsesFileExport
-            ? await ExecuteWithFileAsync(resourceData, resourceName, properties)
-            : await ExecuteWithClipboardAsync(resourceData, properties, clipboard);
+            ? await ExecuteWithFileAsync(resourceData, resourceName, properties, processExited)
+            : await ExecuteWithClipboardAsync(resourceData, properties, clipboard, processExited);
     }
 
     private async Task<HelperExecutionResult> ExecuteWithFileAsync(
         ReadOnlyMemory<byte> resourceData,
         string? resourceName,
-        IReadOnlyDictionary<string, string>? properties)
+        IReadOnlyDictionary<string, string>? properties,
+        Action? processExited)
     {
         var tempFile = GetTempFilename(resourceName);
 
@@ -626,6 +634,7 @@ public sealed class HelperInstance
 
             // Execute the helper
             var success = await ExecuteProcessAsync(cmd, args);
+            processExited?.Invoke();
 
             if (!success)
             {
@@ -682,7 +691,8 @@ public sealed class HelperInstance
     private async Task<HelperExecutionResult> ExecuteWithClipboardAsync(
         ReadOnlyMemory<byte> resourceData,
         IReadOnlyDictionary<string, string>? properties,
-        IHelperClipboard? clipboard)
+        IHelperClipboard? clipboard,
+        Action? processExited)
     {
         if (clipboard == null)
         {
@@ -698,7 +708,9 @@ public sealed class HelperInstance
             await clipboard.SetResourceAsync(resourceData.ToArray());
 
             var (cmd, args) = ExpandArgumentList(null, properties);
-            if (!await ExecuteProcessAsync(cmd, args))
+            var success = await ExecuteProcessAsync(cmd, args);
+            processExited?.Invoke();
+            if (!success)
             {
                 return new HelperExecutionResult
                 {
