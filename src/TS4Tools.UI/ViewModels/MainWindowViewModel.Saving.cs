@@ -19,7 +19,7 @@ namespace TS4Tools.UI.ViewModels;
 /// <list type="bullet">
 /// <item>A command refuses at its start, before its first await (<see cref="RefuseWhileSaving"/>, or EnsureWritable
 /// in MainWindowViewModel.ResourceOps.cs). A save refuses at <see cref="TryBeginSave"/> too, because two saves must
-/// never overlap.</item>
+/// never overlap. A save also refuses while an export reads the package (<see cref="BeginExportAsync"/>).</item>
 /// <item>After an await (a file picker, a file or package read, an external editor), an accepted command does not
 /// refuse, because that would drop a part of its work without a message. It waits for the save
 /// (<see cref="WaitForSaveInSamePackageAsync"/>), and it does not use an entry captured before the await: a save
@@ -52,6 +52,13 @@ public partial class MainWindowViewModel
     /// from "a different package".
     /// </summary>
     private int _packageSession;
+
+    /// <summary>
+    /// The number of exports that read the package now. A save does not start while it is above 0: a save replaces
+    /// every entry of the package, and an export that goes on with the entries from before the save can fail or
+    /// export wrong data.
+    /// </summary>
+    private int _exportsRunning;
 
     /// <summary>Test seam: called each time <see cref="WaitForSaveToFinishAsync"/> has to wait for a save.</summary>
     internal Action? WaitingForSaveForTesting { get; set; }
@@ -95,6 +102,72 @@ public partial class MainWindowViewModel
         if (_activeSave == null) return false;
         StatusMessage = $"Saving {_activeSave.FileName}... Wait for the save to finish.";
         return true;
+    }
+
+    /// <summary>
+    /// If an export reads the package, says so in the status bar and returns true; a save then does not start
+    /// (see <see cref="_exportsRunning"/>).
+    /// </summary>
+    /// <returns>True if the caller must not save.</returns>
+    private bool RefuseSaveWhileExporting()
+    {
+        if (_exportsRunning == 0) return false;
+        StatusMessage = "An export is running. Save after it finishes.";
+        return true;
+    }
+
+    /// <summary>
+    /// Starts an export, after its file picker: waits for a running save, then keeps saves from starting until the
+    /// returned scope is disposed. Entries found after this call stay valid until then.
+    /// </summary>
+    /// <param name="packageSession"><see cref="_packageSession"/> as it was when the export command started.</param>
+    /// <returns>The scope to dispose when the export ends. Null if the package is no longer open; the status bar
+    /// then says so.</returns>
+    /// <remarks>No legacy counterpart: a legacy save blocks the UI thread, so it cannot overlap an export.</remarks>
+    private async Task<IDisposable?> BeginExportAsync(int packageSession)
+    {
+        if (!await WaitForSaveInSamePackageAsync(packageSession))
+        {
+            StatusMessage = "Export stopped: the package is no longer open";
+            return null;
+        }
+
+        _exportsRunning++;
+        return new ExportScope(this);
+    }
+
+    /// <summary>Ends an export when disposed (once): saves can start again.</summary>
+    private sealed class ExportScope(MainWindowViewModel owner) : IDisposable
+    {
+        private bool _disposed;
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            owner._exportsRunning--;
+        }
+    }
+
+    /// <summary>
+    /// The current entries of rows that an export captured before its file picker, found after
+    /// <see cref="BeginExportAsync"/>. Rows whose resource is no longer in the package are left out.
+    /// </summary>
+    /// <param name="items">The rows to export.</param>
+    /// <param name="savesAtStart"><see cref="_savesStarted"/> as it was when the export command started. If a save
+    /// ran since, each entry is found again (see <see cref="FindCurrentEntry"/>).</param>
+    private List<(ResourceItemViewModel Item, IResourceIndexEntry Entry)> ResolveForExport(
+        IReadOnlyList<ResourceItemViewModel> items, int savesAtStart)
+    {
+        HashSet<ResourceItemViewModel>? listed = _savesStarted == savesAtStart ? null : [.. Resources];
+        var result = new List<(ResourceItemViewModel, IResourceIndexEntry)>(items.Count);
+        foreach (var item in items)
+        {
+            var entry = item.Entry ?? _package?.Find(item.Key);
+            if (entry != null && listed != null) entry = FindCurrentEntry(item, entry, listed);
+            if (entry != null) result.Add((item, entry));
+        }
+        return result;
     }
 
     /// <summary>
@@ -234,7 +307,7 @@ public partial class MainWindowViewModel
     /// <returns>The session, which is also the progress the package save reports to; null if a save is running.</returns>
     private SaveSession? TryBeginSave(string fileName)
     {
-        if (RefuseWhileSaving()) return null;
+        if (RefuseWhileSaving() || RefuseSaveWhileExporting()) return null;
 
         var session = new SaveSession(this, fileName);
         _savesStarted++;

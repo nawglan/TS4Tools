@@ -105,8 +105,14 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     public Task<string?> PickExportPackageAsync() =>
         Task.FromResult(ExportPackages.Count > 0 ? ExportPackages.Dequeue() : null);
 
-    public Task<OverwritePromptResult> AskOverwriteAsync(string path) =>
-        Task.FromResult(OverwriteAnswers.Count > 0 ? OverwriteAnswers.Dequeue() : OverwritePromptResult.No);
+    /// <summary>Awaited while the overwrite prompt is shown: what the user does in the window meanwhile.</summary>
+    public Func<Task>? WhileOverwriteIsShown { get; set; }
+
+    public async Task<OverwritePromptResult> AskOverwriteAsync(string path)
+    {
+        if (WhileOverwriteIsShown is { } action) await action();
+        return OverwriteAnswers.Count > 0 ? OverwriteAnswers.Dequeue() : OverwritePromptResult.No;
+    }
 
     /// <summary>Awaited while a Yes/No/Cancel prompt is shown: what the user does in the window meanwhile.</summary>
     public Func<Task>? WhileYesNoCancelIsShown { get; set; }

@@ -1655,6 +1655,7 @@ public partial class MainWindowViewModel
         }
 
         var item = items[0];
+        var packageSession = _packageSession;
         var entry = ResolveEntry(item);
         if (entry == null) return;
 
@@ -1666,9 +1667,20 @@ public partial class MainWindowViewModel
         if (string.IsNullOrEmpty(path)) return;
         settings.LastExportPath = Path.GetDirectoryName(path);
 
+        // The picker does not block the window, so a save may run or may have run: find the entry again, and keep
+        // saves from starting during the read.
+        using var export = await BeginExportAsync(packageSession);
+        if (export == null) return;
+        var current = FindCurrentEntry(item, entry);
+        if (current == null)
+        {
+            StatusMessage = "Resource not exported: it is no longer in the open package";
+            return;
+        }
+
         try
         {
-            var size = await ExportFileAsync(entry, path);
+            var size = await ExportFileAsync(current, path);
             StatusMessage = $"Exported {size:N0} bytes";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PackageFormatException)
@@ -1693,6 +1705,8 @@ public partial class MainWindowViewModel
     private async Task ExportBatchAsync(IReadOnlyList<ResourceItemViewModel> items)
     {
         if (_package == null) return;
+        var packageSession = _packageSession;
+        var savesAtStart = _savesStarted;
 
         // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1798-1804 (the folder browser
         // starts in LastExportPath, which is then set to the chosen folder)
@@ -1701,16 +1715,17 @@ public partial class MainWindowViewModel
         if (string.IsNullOrEmpty(folder)) return;
         settings.LastExportPath = folder;
 
+        // No save starts until the export ends: a save replaces the entries that the loop reads.
+        using var export = await BeginExportAsync(packageSession);
+        if (export == null) return;
+
         var overwriteAll = false;
         var skipAll = false;
         var exported = 0;
         var errors = 0;
 
-        foreach (var item in items)
+        foreach (var (item, entry) in ResolveForExport(items, savesAtStart))
         {
-            var entry = ResolveEntry(item);
-            if (entry == null) continue;
-
             var file = Path.Combine(folder, Tgin.From(entry.Key, item.InstanceName).ToFileName());
             if (_fileSystem.FileExists(file))
             {
@@ -1769,6 +1784,8 @@ public partial class MainWindowViewModel
 
         var items = GetSelectedItems();
         if (items.Count == 0) return;
+        var packageSession = _packageSession;
+        var savesAtStart = _savesStarted;
 
         var targetPath = await ResourceOpsDialogs.PickExportPackageAsync();
         if (string.IsNullOrEmpty(targetPath)) return;
@@ -1802,17 +1819,19 @@ public partial class MainWindowViewModel
                 replace = answer == ExportDuplicatesPromptResult.Replace;
             }
 
+            // No save of the open package starts until the export ends: a save replaces the entries that the loop
+            // reads. The save of the target package below is not affected.
+            using var export = await BeginExportAsync(packageSession);
+            if (export == null) return;
+
             try
             {
                 StatusMessage = $"Exporting to {Path.GetFileNameWithoutExtension(targetPath)}...";
                 var sourceNames = new Dictionary<ulong, string>();
                 var exported = 0;
 
-                foreach (var item in items)
+                foreach (var (item, entry) in ResolveForExport(items, savesAtStart))
                 {
-                    var entry = ResolveEntry(item);
-                    if (entry == null) continue;
-
                     if (!string.IsNullOrEmpty(item.InstanceName))
                     {
                         sourceNames.TryAdd(entry.Key.Instance, item.InstanceName);
