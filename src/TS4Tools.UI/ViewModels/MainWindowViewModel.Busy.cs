@@ -262,10 +262,21 @@ public partial class MainWindowViewModel
         }
 
         /// <summary>The operation for the status bar, such as "Duplicating".</summary>
-        public string Name { get; }
+        public string Name { get; private set; }
 
         /// <summary>The unit of the count, such as "resources", or null.</summary>
-        public string? Unit { get; }
+        public string? Unit { get; private set; }
+
+        /// <summary>
+        /// Starts a new phase of the operation with its own name and unit (an import of packages, then of files;
+        /// the clean up after a DBC import), with a count of 0 of <paramref name="total"/>.
+        /// </summary>
+        public void BeginPhase(string name, string? unit, int total)
+        {
+            Name = name;
+            Unit = unit;
+            Report(0, total);
+        }
 
         /// <summary>Cancelled when the user presses Stop. A save run as a phase of this holder uses it.</summary>
         public CancellationToken Token { get; }

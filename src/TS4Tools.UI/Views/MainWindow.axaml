@@ -79,6 +79,8 @@
                 <MenuItem Header="Import _Thumbnail..." Command="{Binding ImportThumbnailCommand}" IsEnabled="{Binding HasOpenPackage}" />
                 <!-- Source: legacy_references/Sims4Tools/s4pe/Import/ExperimentalDBCWarning.cs -->
                 <MenuItem Header="Import D_BC..." Command="{Binding ImportDbcCommand}" IsEnabled="{Binding HasOpenPackage}" />
+                <!-- Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 228-285 (the DBC clean up, run on its own) -->
+                <MenuItem Header="Clean Up DBC Import" Command="{Binding CleanUpDbcCommand}" IsEnabled="{Binding HasOpenPackage}" />
                 <!-- Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 164-195 (ResourceReplaceFrom) -->
                 <MenuItem Header="Replace Selected from Pac_kage(s)..." Command="{Binding ReplaceFromPackagesCommand}" IsEnabled="{Binding HasSelectedResource}" />
                 <MenuItem Header="_Export Resource..." Command="{Binding ExportResourceCommand}" InputGesture="Ctrl+Shift+X" IsEnabled="{Binding HasSelectedResource}" />

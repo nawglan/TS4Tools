@@ -438,8 +438,10 @@ public sealed class SaveProgressTests : IDisposable
     }
 
     [Fact]
-    public async Task ImportFromPackage_SaveStartsDuringImport_ImportsEverything()
+    public async Task ImportFromPackage_SaveTriedDuringImport_IsRefused_AndImportsEverything()
     {
+        // Issue #159: the import holds the busy state from after its file picker, so a save cannot start during it
+        // (before #159 the import waited for the save). The import is not disturbed and adds everything.
         var importedKey = new ResourceKey(0x00B2D882, 0, 0x7777);
         var sourcePath = Path.Combine(_tempDir, "source.package");
         await using (var source = DbpfPackage.CreateNew())
@@ -451,38 +453,27 @@ public sealed class SaveProgressTests : IDisposable
         var path = await CreatePackageFileAsync();
         var ops = new FakeResourceOpsDialogService();
         var vm = await OpenAsync(path, ops);
-        var gate = new SaveGate();
-        vm.SaveStartingForTesting = gate.Hook;
+        vm.SaveStartingForTesting = _ => throw new InvalidOperationException("no save may start during the import");
         ops.Packages.Enqueue([sourcePath]);
 
-        // The save starts after the import passed its own check: here, while the batch dialog closes.
-        Task? save = null;
+        // The user presses Save while the batch dialog of the import is shown.
+        string? status = null;
         ops.OnImportBatch = _ =>
         {
-            save = vm.SaveCommand.ExecuteAsync(null);
+            vm.SaveCommand.CanExecute(null).Should().BeFalse();
+            vm.SaveCommand.Execute(null);
+            status = vm.StatusMessage;
             return true;
         };
 
-        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        vm.WaitingForSaveForTesting = () => waiting.TrySetResult();
+        await vm.ImportFromPackageCommand.ExecuteAsync(null);
 
-        var import = vm.ImportFromPackageCommand.ExecuteAsync(null);
-        await gate.Started;
-        vm.IsSaving.Should().BeTrue();
-
-        // The save ends only after the import reached the point where it adds resources.
-        await Task.WhenAny(waiting.Task, import);
-        waiting.Task.IsCompleted.Should().BeTrue("the import waits for the save");
-        import.IsCompleted.Should().BeFalse();
-
-        gate.Release();
-        await import;
-        await save!;
-
+        status.Should().Be("Importing. Wait, or press Stop.");
         vm.StatusMessage.Should().Be("Imported 1 resource(s)");
         vm.Resources.Should().Contain(r => r.Key == importedKey);
-        vm.IsPackageDirty.Should().BeTrue("the import ended after the save");
+        vm.IsPackageDirty.Should().BeTrue();
 
+        vm.SaveStartingForTesting = null;
         await vm.SaveCommand.ExecuteAsync(null);
         await vm.DisposeAsync();
         (await ReadFromFileAsync(path, importedKey)).Should().Equal(1, 2, 3);
@@ -746,14 +737,14 @@ public sealed class SaveProgressTests : IDisposable
     private static readonly ResourceKey ImportedKey = new(0x00B2D882, 0, 0x7777);
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task Import_PackageGoneBeforeTheImportStarts_Stops(bool dbc, bool closeOnly)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Import_PackageGoneBeforeTheImportStarts_Stops(bool closeOnly)
     {
         // The import belongs to the package that was open when the command started. The user closes it, or opens
-        // another one, while a dialog of the import is shown.
+        // another one, while the DBC warning is shown: before the file picker, so before the import takes the busy
+        // state. (Issue #159: the other imports take the busy state right after their file picker, so a close or an
+        // open during their batch dialog is refused; see BusyImportTests.)
         var sourcePath = await CreateImportSourceAsync();
         var path = await CreatePackageFileAsync();
         var otherPath = await CreatePackageFileAsync("other.package");
@@ -764,16 +755,8 @@ public sealed class SaveProgressTests : IDisposable
             ? () => vm.ClosePackageCommand.ExecuteAsync(null)
             : () => vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
 
-        if (dbc)
-        {
-            ops.WhileDbcWarningIsShown = userAction;
-            await vm.ImportDbcCommand.ExecuteAsync(null);
-        }
-        else
-        {
-            ops.WhileImportBatchIsShown = userAction;
-            await vm.ImportFromPackageCommand.ExecuteAsync(null);
-        }
+        ops.WhileDbcWarningIsShown = userAction;
+        await vm.ImportDbcCommand.ExecuteAsync(null);
 
         vm.StatusMessage.Should().Be("Import stopped: the package is no longer open");
         vm.IsPackageDirty.Should().BeFalse();
@@ -790,11 +773,11 @@ public sealed class SaveProgressTests : IDisposable
     }
 
     [Fact]
-    public async Task Import_OtherPackageOpenedAfterTheImportStarted_MergesNoNamesAndAddsNothingThere()
+    public async Task Import_OtherPackageOpenedDuringTheAutoSavePrompt_IsRefused_AndTheImportGoesOn()
     {
-        // The other package is opened while the auto-save prompt of the import is shown: after the import took
-        // its package, before it reads the source. An import merges the name map of the source before it adds
-        // resources, so the names must not go into the other package either.
+        // Before issue #159 the other package could be opened while the auto-save prompt of the import was shown, and
+        // the import stopped with nothing added. Now the import holds the busy state, so the open is refused and the
+        // import adds the resource and the name to its own package.
         var sourcePath = await CreateImportSourceAsync();
         var path = await CreatePackageFileAsync();
         var otherPath = await CreatePackageFileAsync("other.package");
@@ -807,15 +790,20 @@ public sealed class SaveProgressTests : IDisposable
             return true;
         };
         ops.YesNoCancelAnswer = YesNoCancelResult.No;
-        ops.WhileYesNoCancelIsShown = () => vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+        string? status = null;
+        ops.WhileYesNoCancelIsShown = async () =>
+        {
+            await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+            status = vm.StatusMessage;
+        };
 
         await vm.ImportFromPackageCommand.ExecuteAsync(null);
 
-        vm.PackagePath.Should().Be(otherPath);
-        vm.StatusMessage.Should().Be("Import stopped after 0 resource(s): the package is no longer open");
-        vm.Resources.Should().HaveCount(2, "no resource and no name map was added to the other package");
-        vm.Resources.Should().NotContain(r => r.Key.ResourceType == NameMapType);
-        vm.IsPackageDirty.Should().BeFalse();
+        status.Should().Be("Importing. Wait, or press Stop.");
+        vm.PackagePath.Should().Be(path);
+        vm.StatusMessage.Should().Be("Imported 1 resource(s)");
+        vm.Resources.Should().Contain(r => r.Key == ImportedKey);
+        vm.Resources.Should().Contain(r => r.Key.ResourceType == NameMapType);
         await vm.DisposeAsync();
     }
 
