@@ -79,7 +79,10 @@ public class GameTuningTypeTests
             .ToList();
 
         unclaimed.Should().BeEmpty(
-            "every instance tuning type of the game is XML text unless it is on the exception list; {0} are not claimed: {1}",
+            "every instance tuning type of the game is XML text unless it is on the exception list; {0} are not claimed: {1}. "
+            + "For each one, add '0xTTTTTTTT TS4 XML -- name' to src/TS4Tools.Wrappers/TextResource/TS4ToolsTextResources.txt "
+            + "and '0xTTTTTTTT  _XML   .xml' to src/TS4Tools.Core/Extensions/TS4ToolsExtensions.txt, "
+            + "or add it to Exceptions in this test with a reason",
             unclaimed.Count, string.Join(", ", unclaimed));
     }
 

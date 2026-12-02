@@ -77,9 +77,18 @@ public class ExtListTests
             ExtList.GetExtension(type).Should().Be(".xml", $"0x{type:X8} is XML tuning");
         }
 
+        // The other direction: a type that the additions tag _XML must be a type that TextResource wraps (through a
+        // list or an attribute), so a type dropped from the TextResource list loses its tag too.
+        var registry = new TS4Tools.Resources.ResourceHandlerRegistry();
+        registry.DiscoverHandlers(typeof(TS4Tools.Wrappers.TextResourceFactory).Assembly);
         var xmlAdditions = ExtList.LoadAdditions().Where(e => e.Value[0] == "_XML")
-            .Select(e => Convert.ToUInt32(e.Key, 16));
-        xmlAdditions.Should().BeEquivalentTo(tuning, "a type dropped from the TextResource list loses its tag too");
+            .Select(e => Convert.ToUInt32(e.Key, 16)).ToList();
+        xmlAdditions.Should().Contain(tuning);
+        foreach (var type in xmlAdditions)
+        {
+            registry.GetFactory(type).Should().BeOfType<TS4Tools.Wrappers.TextResourceFactory>(
+                $"0x{type:X8} is tagged _XML in TS4ToolsExtensions.txt, so TextResource must wrap it");
+        }
     }
 
     [Fact]
