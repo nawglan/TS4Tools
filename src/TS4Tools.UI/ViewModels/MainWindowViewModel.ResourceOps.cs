@@ -296,6 +296,7 @@ public partial class MainWindowViewModel
         if (_package == null || RefuseWhileBusy(owner) || RefuseWhileSaving()) return null;
 
         var existing = replacing ?? _package.Find(key);
+        var replaced = false;
         if (existing != null)
         {
             if (dups == ImportDuplicateHandling.Reject)
@@ -307,11 +308,16 @@ public partial class MainWindowViewModel
             {
                 _package.DeleteResource(existing);
                 RefreshItemsFor(existing);
+                replaced = true;
             }
         }
 
         var entry = _package.AddResource(key, data, rejectDuplicates: false);
         if (entry == null) return null;
+
+        // The replaced entry has a successor now: a change from outside the editor that was started on it is
+        // refused from here on (LookUpEntryToChange). No legacy counterpart (the legacy window is blocked).
+        if (replaced) _supersededEntries.AddOrUpdate(existing!, entry);
 
         // Source: MainForm.cs line 1730 (rie.Compressed = compress ? 0x5A42 : 0)
         _package.SetCompression(entry, compress ? ZlibCompression : (ushort)0);
@@ -611,9 +617,13 @@ public partial class MainWindowViewModel
         var lookup = await ResolveEntryAfterAwaitAsync(item, entry, packageSession);
         if (lookup.Entry is not { } current)
         {
-            StatusMessage = lookup.Failure == EntryLookupFailure.KeyNotUnique
-                ? "Resource not replaced: more than one resource has its key, and it cannot be found after the save"
-                : "Resource not replaced: it is no longer in the open package";
+            StatusMessage = "Resource not replaced: " + lookup.Failure switch
+            {
+                EntryLookupFailure.KeyNotUnique =>
+                    "more than one resource has its key, and it cannot be found after the save",
+                EntryLookupFailure.Superseded => "another change replaced it",
+                _ => "it is no longer in the open package",
+            };
             return;
         }
         if (_package == null || !EnsureWritable()) return;
@@ -687,6 +697,9 @@ public partial class MainWindowViewModel
         {
             if (ResolveEntry(item) is not IMutableResourceIndexEntry entry) continue;
             entry.IsDeleted = target;
+
+            // From here the mark is the user's, also on an entry that a replace superseded.
+            _supersededEntries.Remove(entry);
             item.Refresh();
         }
 

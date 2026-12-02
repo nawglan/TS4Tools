@@ -218,8 +218,38 @@ public partial class MainWindowViewModel
         ResourceItemViewModel? item, IResourceIndexEntry entry, int packageSession)
     {
         if (!await WaitUntilIdleInSamePackageAsync(packageSession)) return new(null, EntryLookupFailure.Gone);
-        return LookUpCurrentEntry(item, entry);
+        return LookUpEntryToChange(item, entry);
     }
+
+    /// <summary>
+    /// The entry of the open package that a change from outside the built-in editor (the text editor, a helper, the
+    /// hex editor, Replace Resource) goes into, or why there is none. As <see cref="LookUpCurrentEntry"/>, but an
+    /// entry that a replace superseded is refused (<see cref="EntryLookupFailure.Superseded"/>).
+    /// </summary>
+    /// <param name="item">The list row of the resource, if it has one.</param>
+    /// <param name="entry">The entry captured earlier.</param>
+    /// <remarks>
+    /// No legacy counterpart: the legacy window is blocked while the program runs, so no second change can replace
+    /// the resource before the first one is committed.
+    /// </remarks>
+    private EntryLookup LookUpEntryToChange(ResourceItemViewModel? item, IResourceIndexEntry entry)
+    {
+        var lookup = LookUpCurrentEntry(item, entry);
+        return lookup.Entry is { IsDeleted: true } found && _supersededEntries.TryGetValue(found, out _)
+            ? new(null, EntryLookupFailure.Superseded)
+            : lookup;
+    }
+
+    /// <summary>
+    /// The entries that a replace superseded (<see cref="NewResource"/> with
+    /// <see cref="ImportDuplicateHandling.Replace"/>): each is marked deleted, and a new live entry with its key
+    /// holds the newer data. The deleted mark alone does not tell such an entry from one that the user marked. A
+    /// change from outside the built-in editor goes into an entry that the user marked, but not into a superseded
+    /// one: the next save drops it, and if the user restored it, two live resources would have one key. An entry
+    /// leaves the table when the user toggles its mark (<see cref="ToggleDeleted"/>): from then on the mark is the
+    /// user's. The table holds its keys weakly, so the entries of a package that was saved or closed drop out.
+    /// </summary>
+    private readonly ConditionalWeakTable<IResourceIndexEntry, object> _supersededEntries = [];
 
     /// <summary>
     /// The entry of the open package for a resource captured earlier, or null. A caller that must say why there is
@@ -301,7 +331,31 @@ public partial class MainWindowViewModel
         /// has its key, so the key does not tell which one it was. The resource can still be in the package.
         /// </summary>
         KeyNotUnique,
+
+        /// <summary>
+        /// Another change replaced the resource: its entry is marked deleted and a new entry holds the newer data
+        /// (<see cref="_supersededEntries"/>). Only <see cref="LookUpEntryToChange"/> gives this reason.
+        /// </summary>
+        Superseded,
     }
+
+    /// <summary>
+    /// The reason of a "not applied" status message when another change replaced the edited resource
+    /// (<see cref="EntryLookupFailure.Superseded"/>).
+    /// </summary>
+    private const string SupersededReason = "another change replaced the resource";
+
+    /// <summary>
+    /// The reason of a "not applied" status message of an edit (the text editor, a helper, the hex editor) whose
+    /// resource was not found.
+    /// </summary>
+    /// <param name="failure">Why the lookup found no entry.</param>
+    private static string EditLookupFailureReason(EntryLookupFailure failure) => failure switch
+    {
+        EntryLookupFailure.KeyNotUnique => KeyNotUniqueReason,
+        EntryLookupFailure.Superseded => SupersededReason,
+        _ => "the resource is no longer in the open package",
+    };
 
     /// <summary>
     /// The reason of a "not applied" status message when more than one resource has the key of the edited one and

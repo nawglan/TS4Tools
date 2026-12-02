@@ -361,6 +361,131 @@ public sealed class OutsideEditCommitTests : IDisposable
         return helper;
     }
 
+    /// <summary>
+    /// Runs a helper on the selected row and commits its data: the entry of the row is marked deleted, and a new
+    /// entry with the key holds <paramref name="data"/> and is selected (a replace supersedes the entry).
+    /// </summary>
+    private async Task CommitHelperEditAsync(MainWindowViewModel vm, byte[] data)
+    {
+        vm.HelperClipboard = new GatedClipboard(Task.FromResult<byte[]?>(data));
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        await vm.ExecuteHelperAsync(Helper());
+        await vm.PendingSelectionTask;
+        vm.StatusMessage.Should().Be("Resource updated by Test helper");
+    }
+
+    /// <summary>
+    /// Checks that a change was not applied to a resource that another commit replaced: the replaced row keeps its
+    /// mark, the new row is live, and after a save the file holds only the data of the other commit.
+    /// </summary>
+    private static async Task ShouldHaveLeftTheSupersededEntryAsync(MainWindowViewModel vm, string path, byte[] other)
+    {
+        vm.Resources.Should().HaveCount(2);
+        vm.Resources[0].IsDeleted.Should().BeTrue("the replaced entry keeps its mark");
+        vm.Resources[1].IsDeleted.Should().BeFalse();
+
+        await vm.SaveCommand.ExecuteAsync(null);
+        await vm.DisposeAsync();
+        (await ReadAllFromFileAsync(path)).Should().ContainSingle().Which.Should().Equal(other);
+    }
+
+    [Fact]
+    public async Task HelperCommit_AnotherCommitReplacedTheResourceWhileTheHelperRan_SaysWhy_AndKeepsTheData()
+    {
+        // Two programs run on one resource. The commit of the first one marks the entry deleted and adds a new
+        // entry. The row of the old entry stays listed, but the user did not mark it: a change in place would be
+        // dropped by the next save, and "restore it" would give two live resources with one key.
+        var path = await CreatePackageFileAsync(1);
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, 0);
+        var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var helper = await StartHelperAsync(vm, result);
+
+        await CommitHelperEditAsync(vm, [7]);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        result.SetResult([9, 9]);
+        await helper.WaitAsync(TimeSpan.FromSeconds(30));
+
+        var kept = _fileSystem.SingleFileWith([9, 9]);
+        vm.StatusMessage.Should().Be("Test helper changes not committed: another change replaced the resource. "
+            + $"The edited data was kept: {kept}");
+        await ShouldHaveLeftTheSupersededEntryAsync(vm, path, [7]);
+    }
+
+    [Fact]
+    public async Task HexEditor_AnotherCommitReplacedTheResourceWhileTheEditorRan_SaysWhy_AndKeepsTheData()
+    {
+        byte[] edited = [9, 9];
+        var path = await CreatePackageFileAsync(1);
+        MainWindowViewModel? viewModel = null;
+        string? editorFile = null;
+        var launcher = new FakeLauncher(async file =>
+        {
+            editorFile = file;
+            await _fileSystem.WriteAllBytesAsync(file, edited);
+            await CommitHelperEditAsync(viewModel!, [7]);
+        });
+        var vm = await OpenAsync(path, new AppSettings { HexEditorCommand = "hexed" }, launcher);
+        viewModel = vm;
+        await SelectAsync(vm, 0);
+
+        await vm.ExecuteHexEditorAsync();
+
+        _fileSystem.SingleFileWith(edited).Should().Be(editorFile, "the file of the editor holds the edit and is kept");
+        vm.StatusMessage.Should().Be("Hex editor changes not applied: another change replaced the resource. "
+            + $"The edited data was kept: {editorFile}");
+        await ShouldHaveLeftTheSupersededEntryAsync(vm, path, [7]);
+    }
+
+    [Fact]
+    public async Task ReplaceResource_AnotherCommitReplacedTheResourceWhilePickerWasOpen_SaysWhy()
+    {
+        var path = await CreatePackageFileAsync(1);
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, 0);
+        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ops.ReplaceFileGate = picker.Task;
+        _ops.ReplaceFiles.Enqueue("/replacement.bin");
+        _fileSystem.SetupFile("/replacement.bin", [9, 9]);
+
+        var replace = vm.ReplaceResourceCommand.ExecuteAsync(null);
+        await CommitHelperEditAsync(vm, [7]);
+        picker.SetResult();
+        await replace;
+
+        vm.StatusMessage.Should().Be("Resource not replaced: another change replaced it");
+        await ShouldHaveLeftTheSupersededEntryAsync(vm, path, [7]);
+    }
+
+    [Fact]
+    public async Task ReplaceResource_ReplacedEntryRestoredAndMarkedAgainByTheUser_ReplacesTheDataOfTheMarkedEntry()
+    {
+        // When the user toggles the mark of an entry that a commit replaced, the mark is the user's from then on,
+        // and the rule for a marked resource holds again.
+        var path = await CreatePackageFileAsync(1);
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, 0);
+        await CommitHelperEditAsync(vm, [7]);
+        await SelectAsync(vm, 0);
+        vm.ToggleDeletedCommand.Execute(null);
+        vm.Resources[0].IsDeleted.Should().BeFalse();
+        vm.ToggleDeletedCommand.Execute(null);
+        vm.Resources[0].IsDeleted.Should().BeTrue();
+        _ops.ReplaceFiles.Enqueue("/replacement.bin");
+        _fileSystem.SetupFile("/replacement.bin", [9, 9]);
+
+        await vm.ReplaceResourceCommand.ExecuteAsync(null);
+
+        vm.StatusMessage.Should().Be("Replaced with 2 bytes" + MarkedDeletedNote);
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SaveCommand.ExecuteAsync(null);
+        await vm.DisposeAsync();
+        var data = await ReadAllFromFileAsync(path);
+        data.Should().HaveCount(2);
+        data[0].Should().Equal(9, 9);
+        data[1].Should().Equal(7);
+    }
+
     [Fact]
     public async Task HelperCommit_SaveAsThenMarkedDeletedWhileTheHelperRan_ReplacesTheDataOfTheMarkedEntry()
     {

@@ -1939,9 +1939,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             var lookup = await ResolveEntryAfterAwaitAsync(item, entry, packageSession);
             if (_package == null || lookup.Entry is not { } current)
             {
-                StatusMessage = "Hex editor changes not applied: " + (lookup.Failure == EntryLookupFailure.KeyNotUnique
-                    ? KeyNotUniqueReason
-                    : "the resource is no longer in the open package");
+                StatusMessage = "Hex editor changes not applied: " + EditLookupFailureReason(lookup.Failure);
                 return;
             }
 

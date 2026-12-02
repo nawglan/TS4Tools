@@ -386,13 +386,16 @@ public partial class MainWindowViewModel
         // The window is not blocked while the program runs, so the resource can be re-keyed, deleted or saved
         // meanwhile. A save replaces every entry of the package, and the entry captured before it keeps its old key.
         // Find the entry that the package holds now (as the hex editor and Replace Resource do) and replace that
-        // entry, not the first one with its key.
-        var lookup = LookUpCurrentEntry(item, entry);
+        // entry, not the first one with its key. An entry that another change replaced meanwhile gets no commit.
+        var lookup = LookUpEntryToChange(item, entry);
         if (lookup.Entry is not { } current)
         {
-            return (lookup.Failure == EntryLookupFailure.KeyNotUnique
-                ? EditCommitResult.KeyNotUnique
-                : EditCommitResult.ResourceGone, null);
+            return (lookup.Failure switch
+            {
+                EntryLookupFailure.KeyNotUnique => EditCommitResult.KeyNotUnique,
+                EntryLookupFailure.Superseded => EditCommitResult.Superseded,
+                _ => EditCommitResult.ResourceGone,
+            }, null);
         }
 
         if (current.IsDeleted)
@@ -681,6 +684,12 @@ public partial class MainWindowViewModel
         /// </summary>
         KeyNotUnique,
 
+        /// <summary>
+        /// Another change replaced the resource while the program ran: its entry is marked deleted, and a new entry
+        /// holds the newer data (<see cref="EntryLookupFailure.Superseded"/>).
+        /// </summary>
+        Superseded,
+
         /// <summary>The package refused the change; the status bar holds the reason until the caller replaces it.</summary>
         Failed,
     }
@@ -689,8 +698,9 @@ public partial class MainWindowViewModel
     private static string NotCommittedReason(EditCommitResult result) => result switch
     {
         EditCommitResult.PackageGone => ": the package is no longer open",
-        EditCommitResult.ResourceGone => ": the resource is no longer in the open package",
-        EditCommitResult.KeyNotUnique => ": " + KeyNotUniqueReason,
+        EditCommitResult.ResourceGone => ": " + EditLookupFailureReason(EntryLookupFailure.Gone),
+        EditCommitResult.KeyNotUnique => ": " + EditLookupFailureReason(EntryLookupFailure.KeyNotUnique),
+        EditCommitResult.Superseded => ": " + EditLookupFailureReason(EntryLookupFailure.Superseded),
         _ => string.Empty,
     };
 
