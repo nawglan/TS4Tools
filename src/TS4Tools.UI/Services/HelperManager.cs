@@ -405,6 +405,19 @@ public sealed class HelperExecutionResult
     /// Error message if execution failed.
     /// </summary>
     public string? ErrorMessage { get; init; }
+
+    /// <summary>
+    /// The file of the helper, if the helper ended and the file could not be read afterward; else null. The file
+    /// can hold the changes of the helper and is the only copy of them, so it is not deleted: the caller tells the
+    /// user where it is. No legacy counterpart: legacy lets the exception of the read end the edit.
+    /// </summary>
+    public string? UnreadFile { get; init; }
+
+    /// <summary>
+    /// Whether the write time of <see cref="UnreadFile"/> changed while the helper ran, so the file holds changes.
+    /// False with a kept file means that the helper ignores the write time: the file can hold changes.
+    /// </summary>
+    public bool UnreadFileChanged { get; init; }
 }
 
 /// <summary>
@@ -623,6 +636,12 @@ public sealed class HelperInstance
     {
         var tempFile = GetTempFilename(resourceName);
 
+        // True while the file can hold changes that were not read: from the read of the file after the helper
+        // ended until that read returns. A read that fails leaves it true, and the file is then kept.
+        var unread = false;
+        var changed = false;
+        string? keptFile = null;
+
         try
         {
             // Write resource data to temp file
@@ -650,9 +669,12 @@ public sealed class HelperInstance
             {
                 var newWriteTime = File.GetLastWriteTimeUtc(tempFile);
 
-                if (IgnoreWriteTimestamp || newWriteTime != lastWriteTime)
+                changed = newWriteTime != lastWriteTime;
+                if (IgnoreWriteTimestamp || changed)
                 {
+                    unread = true;
                     var modifiedData = await File.ReadAllBytesAsync(tempFile);
+                    unread = false;
                     return new HelperExecutionResult
                     {
                         Success = true,
@@ -665,18 +687,23 @@ public sealed class HelperInstance
         }
         catch (Exception ex)
         {
+            // The file was the only copy of the changes of the helper: it is kept, not deleted (as the file of the
+            // text and the hex editor, issue #160).
+            if (unread) keptFile = KeepUnreadFile(tempFile);
             return new HelperExecutionResult
             {
                 Success = false,
-                ErrorMessage = ex.Message
+                ErrorMessage = ex.Message,
+                UnreadFile = keptFile,
+                UnreadFileChanged = keptFile != null && changed
             };
         }
         finally
         {
-            // Clean up temp file
+            // Clean up temp file, unless it is kept under its own name (see KeepUnreadFile)
             try
             {
-                if (File.Exists(tempFile))
+                if (keptFile != tempFile && File.Exists(tempFile))
                 {
                     File.Delete(tempFile);
                 }
@@ -685,6 +712,30 @@ public sealed class HelperInstance
             {
                 // Ignore cleanup errors
             }
+        }
+    }
+
+    /// <summary>
+    /// Keeps the file of a helper whose content could not be read. The name of that file is made from the key of
+    /// the resource only, so the next run of a helper for the same resource writes over it: the file is moved to a
+    /// name of its own. If the move fails (the program that blocked the read can block the move too), the file
+    /// stays where it is.
+    /// </summary>
+    /// <param name="tempFile">The file of the helper.</param>
+    /// <returns>The path of the kept file, or null if the file is gone.</returns>
+    /// <remarks>No legacy counterpart: legacy lets the exception of the read end the edit.</remarks>
+    private static string? KeepUnreadFile(string tempFile)
+    {
+        var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+        var ownName = $"{tempFile}_{stamp}_{Guid.NewGuid().ToString("N")[..8]}";
+        try
+        {
+            File.Move(tempFile, ownName);
+            return ownName;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return File.Exists(tempFile) ? tempFile : null;
         }
     }
 

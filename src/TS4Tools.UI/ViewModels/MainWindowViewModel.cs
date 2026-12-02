@@ -1090,7 +1090,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         StatusMessage = $"Running {helper.Label}...";
 
         // The data the helper returned, until it is committed, declined or kept. The helper has deleted its own file
-        // (or used the clipboard), so the data is only in memory: changes that were neither committed nor declined
+        // (or used the clipboard; a file that could not be read is kept there), so the data is only in memory: changes that were neither committed nor declined
         // are written to a file (issue #160, FinishHelperEditAsync).
         byte[]? modified = null;
 
@@ -1109,7 +1109,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
             if (!result.Success)
             {
-                StatusMessage = $"Helper error: {result.ErrorMessage}";
+                // A helper file that could not be read after the helper ended is kept: it can hold the changes.
+                StatusMessage = $"Helper error: {result.ErrorMessage}" + result.UnreadFile switch
+                {
+                    null => "",
+                    var file when result.UnreadFileChanged => KeptMessage(file),
+                    var file => MaybeKeptMessage(file, "helper")
+                };
                 return;
             }
 

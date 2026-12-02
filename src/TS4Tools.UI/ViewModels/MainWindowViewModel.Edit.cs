@@ -590,12 +590,13 @@ public partial class MainWindowViewModel
         : $". The edited data was kept: {path}";
 
     /// <summary>
-    /// The end of a status message for a file of an editor that was kept because it can hold an edit, but is not
-    /// known to hold one (the setting to ignore the timestamp is on, and the file could not be read).
+    /// The end of a status message for a file of an editor or a helper that was kept because it can hold an edit,
+    /// but is not known to hold one (the setting to ignore the timestamp is on, and the file could not be read).
     /// </summary>
-    /// <param name="path">The file of the editor.</param>
-    private static string MaybeKeptMessage(string path) =>
-        $". The file of the editor was kept, because it can hold changes: {path}";
+    /// <param name="path">The file of the program.</param>
+    /// <param name="program">The kind of program that the file belongs to: "editor" or "helper".</param>
+    private static string MaybeKeptMessage(string path, string program = "editor") =>
+        $". The file of the {program} was kept, because it can hold changes: {path}";
 
     /// <summary>The end of a commit of data from an external editor or helper (<see cref="AfterEditAsync"/>).</summary>
     private enum EditCommitResult

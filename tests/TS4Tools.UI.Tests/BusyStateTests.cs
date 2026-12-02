@@ -1048,6 +1048,39 @@ public sealed class BusyStateTests : IDisposable
     }
 
     [Fact]
+    public async Task Helper_ReadOfItsChangedFileFails_TheStatusGivesTheKeptFile()
+    {
+        // The read of a file with no read permission does not fail for root, and Windows has no chmod.
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root") return;
+
+        // The helper changed its file and ended, and the read of the file fails. The file is the only copy of the
+        // changes: it is kept, and the status says where (as for the text and the hex editor).
+        var path = await CreatePackageFileAsync(1);
+        var vm = await OpenAsync(path);
+        vm.SelectedResource = vm.Resources[0];
+        await vm.PendingSelectionTask;
+
+        await vm.ExecuteHelperAsync(new HelperInstance(
+            new HelperDefinition
+            {
+                Id = "test",
+                Label = "Test helper",
+                Command = "sh",
+                Arguments = "-c \"echo y >> \\\"$0\\\"; chmod 000 \\\"$0\\\"\" \"{}\""
+            },
+            vm.Resources[0].Key.ResourceType, 0x7E57, 0x160));
+
+        const string Marker = ". The edited data was kept: ";
+        vm.StatusMessage.Should().StartWith("Helper error: ").And.Contain(Marker);
+        var kept = vm.StatusMessage[(vm.StatusMessage.IndexOf(Marker, StringComparison.Ordinal) + Marker.Length)..];
+        File.Exists(kept).Should().BeTrue("the status must give a file that exists");
+        File.Delete(kept);
+        vm.IsPackageDirty.Should().BeFalse("nothing was applied");
+        (await vm.PrepareWindowCloseAsync()).Should().BeTrue("the edit is not pending any more");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
     public async Task OpenPackage_CommitPromptStillOpenAfterTheSaveOfTheClose_TheOpenIsRefused_AndTheCommitIsApplied()
     {
         // The open of another package closes the open one through the same prompt and save as the window close.
