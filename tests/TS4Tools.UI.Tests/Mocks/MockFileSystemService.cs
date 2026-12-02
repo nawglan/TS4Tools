@@ -62,12 +62,28 @@ public sealed class MockFileSystemService : IFileSystemService
         _lastWriteTimes[path] = time;
     }
 
-    public Task<byte[]> ReadAllBytesAsync(string path, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Runs before a read of file bytes returns, with the path: a test can act while the caller waits for the read.
+    /// </summary>
+    public Func<string, Task>? BeforeReadBytes { get; set; }
+
+    /// <summary>Makes a write of file bytes fail with an <see cref="IOException"/> when it returns true for the path.</summary>
+    public Func<string, bool>? FailWriteBytes { get; set; }
+
+    /// <summary>
+    /// The path of the single written file that holds <paramref name="data"/>; throws if no file or more than one
+    /// file holds it.
+    /// </summary>
+    public string SingleFileWith(byte[] data) =>
+        _files.Where(f => f.Value.AsSpan().SequenceEqual(data)).Select(f => f.Key).Single();
+
+    public async Task<byte[]> ReadAllBytesAsync(string path, CancellationToken cancellationToken = default)
     {
         OperationLog.Add($"ReadAllBytesAsync: {path}");
+        if (BeforeReadBytes is { } before) await before(path);
         if (_files.TryGetValue(path, out var content))
         {
-            return Task.FromResult(content);
+            return content;
         }
         throw new FileNotFoundException($"Mock file not found: {path}", path);
     }
@@ -75,6 +91,10 @@ public sealed class MockFileSystemService : IFileSystemService
     public Task WriteAllBytesAsync(string path, byte[] bytes, CancellationToken cancellationToken = default)
     {
         OperationLog.Add($"WriteAllBytesAsync: {path}");
+        if (FailWriteBytes?.Invoke(path) == true)
+        {
+            return Task.FromException(new IOException($"Mock write failure: {path}"));
+        }
         _files[path] = bytes;
         _lastWriteTimes[path] = DateTime.UtcNow;
         return Task.CompletedTask;

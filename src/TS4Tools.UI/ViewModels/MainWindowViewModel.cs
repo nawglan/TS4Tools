@@ -817,16 +817,17 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         // The package cannot be closed or replaced while it is being saved or a batch works on it, or while the
         // commit of an external editor or helper is pending (issue #160).
-        if (RefuseWhileBusy() || RefuseWhileEditCommitPending()) return false;
+        if (RefusePackageClose()) return false;
         if (_package == null) return true;
 
         if (!await ResolvePendingResourceEditsAsync(reloadOnDiscard: false)) return false;
 
         if (_isPackageDirty)
         {
-            // The answer to the prompt is for the changes the package has when the prompt opens. An external
-            // editor or helper can commit while the prompt is open (issue #160).
-            var commitsAnswered = _editCommitsDone;
+            // The answer to the prompt is for the changes the package has when the prompt opens. A change can be
+            // applied while the prompt is open: the commit of an external editor or helper, a hex editor change,
+            // a replace whose file picker was open (issue #160).
+            var changesAnswered = _packageChanges;
             var choice = await _dialogs.AskSaveChangesAsync();
             if (choice == SavePromptResult.Cancel) return false;
 
@@ -835,27 +836,34 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // "Don't save" must not clear the dirty flag of a package that the batch changes. The same holds for a
             // commit prompt of an external editor or helper that opened meanwhile: the package stays open, so the
             // flag of its unsaved changes stays too.
-            if (RefuseWhileBusy() || RefuseWhileEditCommitPending()) return false;
+            if (RefusePackageClose()) return false;
 
             if (choice == SavePromptResult.Save)
             {
+                var savesBefore = _savesStarted;
                 var saved = !IsReadOnly && !string.IsNullOrEmpty(PackagePath)
                     ? await SavePackageAsync()
                     : await SavePackageAsAsync();
                 if (!saved) return false;
+                if (PackageSavedByCloseForTesting is { } hold) await hold();
 
-                // The save has every commit that was applied before it started. A commit cannot be applied
-                // during the save (it waits for the busy state), so one counted since then came after the save.
-                commitsAnswered = _editCommitsAtSaveStart;
+                // The save has every change that was counted before it started (TryBeginSave). A change cannot be
+                // applied during the save (it waits for the busy state), so one counted since then came after the
+                // save. The count of the save is used only if a save started in this call: if none did, the count
+                // from before the prompt stays, and that can only refuse a close, never lose a change.
+                if (_savesStarted != savesBefore) changesAnswered = _packageChangesAtSaveStart;
             }
 
-            // A commit that the answer does not cover ("Don't save" given before it, or a save that ended before
-            // it) would be lost with the package. The package stays open with its flag, and the next close asks
-            // again. No legacy counterpart: the legacy window is disabled while the program runs.
-            if (_editCommitsDone != commitsAnswered)
+            // A change that the answer does not cover would be lost with the package: one that was applied while
+            // the prompt was open and before "Don't save" was chosen, or one that was applied after the save
+            // started. The package stays open with its flag, and the next close asks again. In the app, the
+            // second case is a fallback: this method continues right after the save, before work that waited for
+            // the busy state, so the check of the pending commits below refuses first. No legacy counterpart: the
+            // legacy window is disabled while a dialog or a program runs.
+            if (_packageChanges != changesAnswered)
             {
                 MarkPackageDirty();
-                StatusMessage = EditCommittedDuringCloseMessage;
+                StatusMessage = PackageChangedDuringCloseMessage;
                 return false;
             }
 
@@ -864,8 +872,40 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // Checked last, with no await after it: the caller closes or replaces the package next. An external editor
         // or helper can end during the prompts or the save, and its commit prompt can still be open now.
-        return !RefuseWhileBusy() && !RefuseWhileEditCommitPending();
+        return !RefusePackageClose();
     }
+
+    /// <summary>
+    /// The checks that every step of a close of the package makes: no save or batch holds the busy state, and no
+    /// external edit is pending. Each refusal sets its status message.
+    /// </summary>
+    /// <returns>True if the caller must not continue.</returns>
+    private bool RefusePackageClose() => RefuseWhileBusy() || RefuseWhileEditCommitPending();
+
+    /// <summary>
+    /// The checks of <see cref="RefusePackageClose"/> for the close of the window, which names a running save in
+    /// its message (<see cref="CloseRefusedMessage"/>).
+    /// </summary>
+    /// <returns>True if the window must stay open.</returns>
+    private bool RefuseWindowClose()
+    {
+        if (_busy != null)
+        {
+            StatusMessage = CloseRefusedMessage();
+            return true;
+        }
+        return RefuseWhileEditCommitPending();
+    }
+
+    /// <summary>The status of a close that is refused because the package got a change that its save does not have.</summary>
+    private const string PackageChangedDuringCloseMessage =
+        "The package changed while it was being closed. Try again: the new changes are not saved.";
+
+    /// <summary>
+    /// Test hook: awaited by <see cref="ConfirmClosePackageAsync"/> right after its save, so a test can apply a
+    /// change at that point. Null in the app, where nothing runs between the save and the checks after it.
+    /// </summary>
+    internal Func<Task>? PackageSavedByCloseForTesting { get; set; }
 
     /// <summary>
     /// Persists the application settings. Replaceable so tests can observe or fail the save.
@@ -907,37 +947,26 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         // Closing the window would dispose the package halfway through a save or a batch. No legacy counterpart:
         // the legacy save blocks the UI thread, so the window cannot be closed during it.
-        if (_busy != null)
-        {
-            StatusMessage = CloseRefusedMessage();
-            return false;
-        }
-        if (RefuseWhileEditCommitPending()) return false;
-
+        if (RefuseWindowClose()) return false;
         if (HasUnsavedChanges && !await ConfirmClosePackageAsync()) return false;
 
-        // ConfirmClosePackageAsync refuses for a commit that its prompt or its save does not cover. An external
+        // ConfirmClosePackageAsync refuses for a change that its prompt or its save does not cover. An external
         // editor or helper can also end during the save of the settings below, and commit with no save after it
         // (issue #160). No legacy counterpart: the legacy window is disabled while the program runs.
-        var commitsBefore = _editCommitsDone;
+        var changesBefore = _packageChanges;
         storeShellSettings?.Invoke();
         await SaveSettingsAsync();
 
         // An operation can start during the awaits above (a picker that was open before them): check again before
         // the window closes and disposes the package.
-        if (_busy != null)
-        {
-            StatusMessage = CloseRefusedMessage();
-            return false;
-        }
-        if (RefuseWhileEditCommitPending()) return false;
+        if (RefuseWindowClose()) return false;
 
-        // A commit that was applied while the settings were saved is not in the file. The window stays open, and
+        // A change that was applied while the settings were saved is not in the file. The window stays open, and
         // the next close asks to save.
-        if (_editCommitsDone != commitsBefore)
+        if (_packageChanges != changesBefore)
         {
             MarkPackageDirty();
-            StatusMessage = EditCommittedDuringCloseMessage;
+            StatusMessage = PackageChangedDuringCloseMessage;
             return false;
         }
         return true;
@@ -955,10 +984,32 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         {
             SetPackageDirty(true);
         }
+        else
+        {
+            _packageChanges++;
+        }
     }
+
+    /// <summary>
+    /// Counts the changes of the package content: every call that marks the package changed, also when it is
+    /// marked already. The close of the package and of the window compare it across their awaits
+    /// (<see cref="ConfirmClosePackageAsync"/>, <see cref="PrepareWindowCloseAsync"/>): a change that was applied
+    /// after the save prompt opened and that its answer does not cover is not in the file. The count is here, in
+    /// the one place that every change passes, so a new kind of change needs no code of its own.
+    /// </summary>
+    /// <remarks>No legacy counterpart: the legacy window is disabled while a dialog or a program runs.</remarks>
+    private int _packageChanges;
+
+    /// <summary>
+    /// The value of <see cref="_packageChanges"/> when the last save started (TryBeginSave). That save has every
+    /// change counted up to this value; a change counted later came after it, because a change waits for the busy
+    /// state of a save.
+    /// </summary>
+    private int _packageChangesAtSaveStart;
 
     private void SetPackageDirty(bool dirty)
     {
+        if (dirty) _packageChanges++;
         _isPackageDirty = dirty;
         OnPropertyChanged(nameof(IsPackageDirty));
         OnPropertyChanged(nameof(CanSave));
@@ -1047,7 +1098,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // The data the helper returned, until it is committed, declined or kept. The helper has deleted its own file
         // (or used the clipboard), so the data is only in memory: changes that were neither committed nor declined
-        // are written to a file (issue #160).
+        // are written to a file (issue #160, FinishExternalEditAsync).
         byte[]? modified = null;
         try
         {
@@ -1084,10 +1135,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             StatusMessage = $"Helper error: {ex.Message}";
         }
 
-        if (modified != null)
-        {
-            StatusMessage += KeptMessage(await KeepUncommittedEditAsync(key, modified, ".bin"));
-        }
+        await FinishExternalEditAsync(key, modified, null, ".bin");
     }
 
     private static HexViewerViewModel CreateHexViewer(ReadOnlyMemory<byte> data)
@@ -1819,11 +1867,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // The edited data, from when it is read until it is applied. Data that is not applied is kept (issue #165).
         byte[]? modifiedData = null;
-        string? kept = null;
         try
         {
             var data = await _package.GetResourceDataAsync(entry);
-            tempFile = _fileSystem.CombinePath(_fileSystem.GetTempPath(), $"S4_{key.ResourceType:X8}_{key.ResourceGroup:X8}_{key.Instance:X16}.bin");
+            tempFile = _fileSystem.CombinePath(_fileSystem.GetTempPath(), ResourceFileStem(key) + ".bin");
 
             // Write to temp file
             await _fileSystem.WriteAllBytesAsync(tempFile, data.ToArray());
@@ -1836,10 +1883,20 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // Execute editor (through the launcher seam, as the text editor: UseShellExecute = false)
             await ProcessLauncher.RunAsync(settings.HexEditorCommand, args);
 
-            // Check for modifications
-            var newWriteTime = _fileSystem.GetLastWriteTimeUtc(tempFile);
-            if (settings.HexEditorIgnoreTimestamp || newWriteTime != lastWriteTime)
+            // From the exit of the editor until the change is applied, the package is not closed or replaced
+            // (RefuseWhileEditCommitPending). The read of the file is an await too: a close that ends during it
+            // would leave the edit with no package.
+            IResourceIndexEntry? current;
+            using (BeginEditCommit())
             {
+                // Check for modifications
+                var newWriteTime = _fileSystem.GetLastWriteTimeUtc(tempFile);
+                if (!settings.HexEditorIgnoreTimestamp && newWriteTime == lastWriteTime)
+                {
+                    StatusMessage = "Hex editor closed (no changes)";
+                    return;
+                }
+
                 modifiedData = await _fileSystem.ReadAllBytesAsync(tempFile);
 
                 // A batch or a save may run now: wait until no operation holds the busy state, then change the
@@ -1847,36 +1904,21 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 // replaces the entry captured above (it re-reads the index, and Save As reopens the package), so
                 // find it again. The window is not blocked while the editor runs, so the package may also be a
                 // different one now. No legacy counterpart.
-                // Until the change is applied, the package is not closed or replaced (RefuseWhileEditCommitPending).
-                IResourceIndexEntry? current;
-                _editCommitsPending++;
-                try
+                current = await ResolveEntryAfterAwaitAsync(item, entry, packageSession);
+                if (_package == null || current == null)
                 {
-                    current = await ResolveEntryAfterAwaitAsync(item, entry, packageSession);
-                    if (_package == null || current == null)
-                    {
-                        StatusMessage = "Hex editor changes not applied: the resource is no longer in the open package";
-                        return;
-                    }
-
-                    _package.ReplaceResource(current, modifiedData);
-                    _editCommitsDone++;
-                    modifiedData = null;
-                    RefreshItemsFor(current);
-                    MarkPackageDirty();
-                }
-                finally
-                {
-                    _editCommitsPending--;
+                    StatusMessage = "Hex editor changes not applied: the resource is no longer in the open package";
+                    return;
                 }
 
-                await ReloadDetailsAfterReplaceAsync(item, current);
-                StatusMessage = "Resource updated from hex editor";
+                _package.ReplaceResource(current, modifiedData);
+                modifiedData = null;
+                RefreshItemsFor(current);
+                MarkPackageDirty();
             }
-            else
-            {
-                StatusMessage = "Hex editor closed (no changes)";
-            }
+
+            await ReloadDetailsAfterReplaceAsync(item, current);
+            StatusMessage = "Resource updated from hex editor";
         }
         catch (Exception ex)
         {
@@ -1886,12 +1928,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         {
             // The temporary file is removed in every case (also when the editor did not start, issue #163), unless
             // it is the only copy of edited data that was not applied.
-            if (modifiedData != null)
-            {
-                kept = await KeepUncommittedEditAsync(key, modifiedData, ".bin") ?? tempFile;
-                StatusMessage += KeptMessage(kept);
-            }
-            if (tempFile != null && kept != tempFile) _fileSystem.DeleteFile(tempFile);
+            await FinishExternalEditAsync(key, modifiedData, tempFile, ".bin");
         }
     }
 
@@ -2006,7 +2043,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // Build default filename from resource key
         var key = SelectedResource.Key;
-        var baseName = $"S4_{key.ResourceType:X8}_{key.ResourceGroup:X8}_{key.Instance:X16}";
+        var baseName = ResourceFileStem(key);
         if (!string.IsNullOrEmpty(SelectedResource.InstanceName))
         {
             baseName = SelectedResource.InstanceName;

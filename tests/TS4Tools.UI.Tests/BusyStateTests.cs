@@ -652,7 +652,7 @@ public sealed class BusyStateTests : IDisposable
         await helper.WaitAsync(TimeSpan.FromSeconds(30));
 
         // Issue #160: the data of the helper exists only in memory; it is kept in a file and the path is given.
-        var kept = KeptFile([9, 9]);
+        var kept = _fileSystem.SingleFileWith([9, 9]);
         vm.StatusMessage.Should().Be(
             $"Test helper changes not committed: the resource is no longer in the open package. The edited data was kept: {kept}");
         vm.Resources.Should().ContainSingle("the deleted resource was not added again").Which.IsDeleted.Should().BeTrue();
@@ -729,7 +729,7 @@ public sealed class BusyStateTests : IDisposable
         _dialogs.CommitPrompts.Should().BeEmpty("there is nothing to commit to");
         vm.Resources.Should().ContainSingle("the other package is not changed");
         vm.IsPackageDirty.Should().BeFalse();
-        var kept = KeptFile([9, 9]);
+        var kept = _fileSystem.SingleFileWith([9, 9]);
         vm.StatusMessage.Should().Be(
             $"Test helper changes not committed: the package is no longer open. The edited data was kept: {kept}");
         await vm.DisposeAsync();
@@ -831,7 +831,7 @@ public sealed class BusyStateTests : IDisposable
         _dialogs.SavePromptCount.Should().Be(0);
         vm.IsPackageDirty.Should().BeTrue();
         vm.StatusMessage.Should().Be(
-            "Changes from an external program were committed during the close. Close again to save them.");
+            "The package changed while it was being closed. Try again: the new changes are not saved.");
         await vm.DisposeAsync();
     }
 
@@ -929,13 +929,55 @@ public sealed class BusyStateTests : IDisposable
         vm.PackagePath.Should().Be(path, "the close is refused: the answer did not cover the commit");
         vm.IsPackageDirty.Should().BeTrue();
         vm.StatusMessage.Should().Be(
-            "Changes from an external program were committed during the close. Close again to save them.");
+            "The package changed while it was being closed. Try again: the new changes are not saved.");
 
         // The next close asks again, and the user now answers for the commit too.
         _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
         await vm.ClosePackageCommand.ExecuteAsync(null);
         _dialogs.SavePromptCount.Should().Be(2);
         vm.PackagePath.Should().BeNullOrEmpty("the user declined to save with the commit in the package");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ClosePackage_Save_HelperCommitsAfterTheSave_ThePackageStaysOpen_AndTheNextCloseSavesTheCommit()
+    {
+        // The user closes the package and answers Save. The helper ends during the save and the user commits; the
+        // commit waits for the save and is applied after it, before the close continues (the test hook holds the
+        // close until then; in the app the close continues first and refuses for the pending commit). The save
+        // does not have the commit, so the package must stay open.
+        var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (vm, path, helper) = await StartHelperOnDirtyPackageAsync(result);
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.Save);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.WaitingForBusyForTesting = () => waiting.TrySetResult();
+        vm.SaveStartingForTesting = async _ =>
+        {
+            result.SetResult([9, 9]);
+            await waiting.Task.WaitAsync(TimeSpan.FromSeconds(30)); // the user committed; the commit waits
+        };
+        vm.PackageSavedByCloseForTesting = () => helper.WaitAsync(TimeSpan.FromSeconds(30));
+
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+        vm.SaveStartingForTesting = null;
+        vm.WaitingForBusyForTesting = null;
+        vm.PackageSavedByCloseForTesting = null;
+
+        vm.PackagePath.Should().Be(path, "the save of the close does not have the commit");
+        vm.IsPackageDirty.Should().BeTrue();
+        vm.StatusMessage.Should().Be(
+            "The package changed while it was being closed. Try again: the new changes are not saved.");
+
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.Save);
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+        _dialogs.SavePromptCount.Should().Be(2, "the second close asks again");
+        vm.PackagePath.Should().BeNullOrEmpty();
+        await using (var saved = await DbpfPackage.OpenAsync(path))
+        {
+            var entry = saved.Resources.Should().ContainSingle().Subject;
+            (await saved.GetResourceDataAsync(entry)).ToArray().Should().Equal(9, 9);
+        }
         await vm.DisposeAsync();
     }
 
@@ -997,11 +1039,6 @@ public sealed class BusyStateTests : IDisposable
         vm.IsPackageDirty.Should().BeTrue();
         await vm.DisposeAsync();
     }
-
-    /// <summary>The single file that the view model wrote with <paramref name="data"/>: a kept, uncommitted edit.</summary>
-    private string KeptFile(byte[] data) =>
-        _fileSystem.WrittenFiles.Where(f => f.Value.AsSpan().SequenceEqual(data)).Select(f => f.Key)
-            .Should().ContainSingle("the edited data is kept in one file").Subject;
 
     [Fact]
     public async Task HelperCommit_SaveAsWhileTheHelperRan_CommitsToTheSavedPackage_AndThePromptNamesTheEditedResource()

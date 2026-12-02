@@ -255,11 +255,6 @@ public sealed class ShellEditTests
         vm.IsPackageDirty.Should().BeFalse();
     }
 
-    /// <summary>The single file of <paramref name="fs"/> that holds <paramref name="data"/>.</summary>
-    private static string SingleFileWith(MockFileSystemService fs, byte[] data) =>
-        fs.WrittenFiles.Where(f => f.Value.AsSpan().SequenceEqual(data)).Select(f => f.Key)
-            .Should().ContainSingle("the edited data is kept in one file").Subject;
-
     [Fact]
     public async Task EditInTextEditor_AnotherPackageOpenedWhileTheEditorRan_DoesNotCommit_AndKeepsTheEditedData()
     {
@@ -284,7 +279,7 @@ public sealed class ShellEditTests
 
         dialogs.CommitPrompts.Should().BeEmpty("there is nothing to commit to");
         vm.Resources.Should().BeEmpty("the new package is not changed");
-        var kept = SingleFileWith(mockFs, edited);
+        var kept = mockFs.SingleFileWith(edited);
         vm.StatusMessage.Should().Be(
             $"Text editor changes not committed: the package is no longer open. The edited data was kept: {kept}");
     }
@@ -345,7 +340,7 @@ public sealed class ShellEditTests
         await vm.ExecuteHexEditorAsync();
 
         vm.Resources.Should().BeEmpty("the new package is not changed");
-        var kept = SingleFileWith(mockFs, edited);
+        var kept = mockFs.SingleFileWith(edited);
         vm.StatusMessage.Should().Be(
             $"Hex editor changes not applied: the resource is no longer in the open package. The edited data was kept: {kept}");
     }
@@ -378,7 +373,7 @@ public sealed class ShellEditTests
         canClose.Should().BeFalse("the change of the hex editor is not saved");
         vm.IsPackageDirty.Should().BeTrue();
         vm.StatusMessage.Should().Be(
-            "Changes from an external program were committed during the close. Close again to save them.");
+            "The package changed while it was being closed. Try again: the new changes are not saved.");
     }
 
     [Fact]
@@ -393,6 +388,136 @@ public sealed class ShellEditTests
 
         vm.StatusMessage.Should().Be("Hex editor error: no such editor");
         fs.WrittenFiles.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task EditInTextEditor_TheKeptFileCannotBeWritten_KeepsTheFileOfTheEditor()
+    {
+        // The new file for the edit that was not committed cannot be written: the file of the editor is then the
+        // only copy of the edit, and it must not be deleted.
+        var edited = "<I n=\"edited\"/>"u8.ToArray();
+        MainWindowViewModel? viewModel = null;
+        MockFileSystemService? fs = null;
+        string? editorFile = null;
+        var launcher = new FakeLauncher(async (_, args) =>
+        {
+            editorFile = args;
+            await fs!.WriteAllBytesAsync(args, edited);
+            await viewModel!.NewPackageCommand.ExecuteAsync(null);
+        });
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { TextEditorCommand = "ed" }, launcher);
+        viewModel = vm;
+        fs = mockFs;
+        mockFs.FailWriteBytes = path => path.Contains("_edited_", StringComparison.Ordinal);
+        await SelectAsync(vm, TextKey);
+
+        await vm.EditInTextEditorCommand.ExecuteAsync(null);
+
+        mockFs.SingleFileWith(edited).Should().Be(editorFile);
+        vm.StatusMessage.Should().Be(
+            $"Text editor changes not committed: the package is no longer open. The edited data was kept: {editorFile}");
+    }
+
+    [Fact]
+    public async Task HexEditor_TheKeptFileCannotBeWritten_KeepsTheFileOfTheEditor()
+    {
+        byte[] edited = [7, 7, 7];
+        MainWindowViewModel? viewModel = null;
+        MockFileSystemService? fs = null;
+        string? editorFile = null;
+        var launcher = new FakeLauncher(async (_, args) =>
+        {
+            editorFile = args;
+            await fs!.WriteAllBytesAsync(args, edited);
+            await viewModel!.NewPackageCommand.ExecuteAsync(null);
+        });
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { HexEditorCommand = "hexed" }, launcher);
+        viewModel = vm;
+        fs = mockFs;
+        mockFs.FailWriteBytes = path => path.Contains("_edited_", StringComparison.Ordinal);
+        await SelectAsync(vm, TextKey);
+
+        await vm.ExecuteHexEditorAsync();
+
+        mockFs.SingleFileWith(edited).Should().Be(editorFile);
+        vm.StatusMessage.Should().Be(
+            $"Hex editor changes not applied: the resource is no longer in the open package. The edited data was kept: {editorFile}");
+    }
+
+    [Fact]
+    public async Task EditInTextEditor_WindowClosedWhileTheEditedFileIsRead_TheCloseIsRefused()
+    {
+        // The edit is pending from the exit of the editor. Before, it was pending only from the commit prompt: a
+        // close during the read of the edited file was not refused, and the edit had no package to go to.
+        var edited = "<I n=\"edited\"/>"u8.ToArray();
+        MockFileSystemService? fs = null;
+        var launcher = new FakeLauncher(async (_, args) => await fs!.WriteAllBytesAsync(args, edited));
+        var dialogs = new FakeDialogService();
+        dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { TextEditorCommand = "ed" }, launcher, dialogs);
+        fs = mockFs;
+        await SelectAsync(vm, TextKey);
+        bool? canClose = null;
+        mockFs.BeforeReadBytes = async _ => canClose = await vm.PrepareWindowCloseAsync();
+
+        await vm.EditInTextEditorCommand.ExecuteAsync(null);
+
+        canClose.Should().BeFalse("the editor ended and its edit is not committed yet");
+        vm.StatusMessage.Should().Be("Resource updated from text editor");
+        vm.IsPackageDirty.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task HexEditor_WindowClosedWhileTheEditedFileIsRead_TheCloseIsRefused()
+    {
+        MockFileSystemService? fs = null;
+        var launcher = new FakeLauncher(async (_, args) => await fs!.WriteAllBytesAsync(args, [7, 7, 7]));
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { HexEditorCommand = "hexed" }, launcher);
+        fs = mockFs;
+        await SelectAsync(vm, TextKey);
+        bool? canClose = null;
+        mockFs.BeforeReadBytes = async _ => canClose = await vm.PrepareWindowCloseAsync();
+
+        await vm.ExecuteHexEditorAsync();
+
+        canClose.Should().BeFalse("the editor ended and its change is not applied yet");
+        vm.StatusMessage.Should().Be("Resource updated from hex editor");
+        vm.IsPackageDirty.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ClosePackage_HexChangeAppliedWhileTheSavePromptIsOpen_DontSave_ThePackageStaysOpen()
+    {
+        // The package has unsaved changes already, so the change of the hex editor does not turn the dirty flag
+        // on: the close finds it by the count of the changes. "Don't save" was answered for the changes from
+        // before, so the package must stay open.
+        var exit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        MockFileSystemService? fs = null;
+        var launcher = new FakeLauncher(async (_, args) =>
+        {
+            await exit.Task;
+            await fs!.WriteAllBytesAsync(args, [7, 7, 7]);
+        });
+        var dialogs = new FakeDialogService();
+        dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { HexEditorCommand = "hexed" }, launcher, dialogs);
+        fs = mockFs;
+        await SelectAsync(vm, TextKey);
+        vm.ToggleCompressedCommand.Execute(null);
+        vm.IsPackageDirty.Should().BeTrue();
+        var hex = vm.ExecuteHexEditorAsync();
+        dialogs.WhileSavePromptIsShown = async () =>
+        {
+            exit.SetResult();
+            await hex.WaitAsync(TimeSpan.FromSeconds(30));
+        };
+
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+
+        vm.Resources.Should().NotBeEmpty("the close is refused: the answer did not cover the change");
+        vm.IsPackageDirty.Should().BeTrue();
+        vm.StatusMessage.Should().Be(
+            "The package changed while it was being closed. Try again: the new changes are not saved.");
     }
 
     [Fact]
