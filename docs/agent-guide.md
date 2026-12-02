@@ -547,6 +547,24 @@ Classifies every resource in each package (or every `*.package` under a director
 Exit code is 1 when any resource is `unwrapped`, `unsupported-version`, `parse-error` or `roundtrip-mismatch`, or a package fails to open (`empty`, `legacy-normalized` and `repaired-read` do not count). `--json f` and `--markdown f` write reports. The JSON report has `hasProblems` and `problemResources` at the top level and `problemResources` for each type; read these, and do not work out the problem classes from the class names, because a later version can add a class. `hasProblems` is the exit code: it is true when `problemResources` is above zero or `failedPackages` is not empty, so a gate on `problemResources` alone misses a package that failed to open. The detail of a `legacy-normalized` sample names the field (for example `STBL string data length`). `--parallel N` sets package-level parallelism, `--types 0x..` restricts types.
 `scripts/scan-unsupported.sh [gameDir]` runs a scan over the game install (read-only) and writes `docs/unsupported-resources.md`.
 
+#### Game folders
+
+`scan`, `scripts/scan-unsupported.sh` and the real-data tests (`TS4TOOLS_GAME_DIR`) take the folder that holds
+`Data/` and `Delta/`. The layout below that folder is the same on Linux and macOS: `Data/Client/*.package`,
+`Data/Simulation/*.package` and `Delta/<pack>/*.package`. The packs are in a different place on each system.
+
+| Install | Base game folder | Packs |
+|---|---|---|
+| Linux, Steam | `<SteamLibrary>/steamapps/common/The Sims 4` | Subfolders of the base game folder: `EP01/`, `GP01/`, `SP01/`, `FP01/`, ... |
+| macOS, EA app | `/Applications/EA Games/The Sims 4.app/Contents` | A separate folder: `/Applications/EA Games/The Sims 4 Packs/<pack>/` |
+
+On Linux one scan of the base game folder covers the packs. On macOS, pass both folders:
+`ts4tools scan "/Applications/EA Games/The Sims 4.app/Contents" "/Applications/EA Games/The Sims 4 Packs" --roundtrip`.
+The real-data tests find the packs folder themselves: when `TS4TOOLS_GAME_DIR` is `<dir>/The Sims 4.app/Contents`,
+they also read `<dir>/The Sims 4 Packs`. Set `TS4TOOLS_PACKS_DIR` for a packs folder in another place.
+The macOS paths come from an install of game version 1.130 (2026-12-01): 2,618 packages in the base game folder and
+2,598 in the packs folder.
+
 ### extract / replace
 
 - `ts4tools extract <package> <key> <file>` writes the decompressed bytes of one resource.

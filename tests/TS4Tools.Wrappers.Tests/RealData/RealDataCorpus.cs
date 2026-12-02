@@ -10,7 +10,12 @@ namespace TS4Tools.Wrappers.Tests.RealData;
 /// <para>All paths are opened read-only. Nothing from the corpus is copied into the repository.</para>
 /// <para>Environment variables:</para>
 /// <list type="bullet">
-/// <item><c>TS4TOOLS_GAME_DIR</c> - Sims 4 install root (default <see cref="DefaultGameDir"/>).</item>
+/// <item><c>TS4TOOLS_GAME_DIR</c> - the folder that holds <c>Data/</c> and <c>Delta/</c> (default
+/// <see cref="DefaultGameDir"/>; on macOS <c>/Applications/EA Games/The Sims 4.app/Contents</c>; see
+/// "Game folders" in <c>docs/agent-guide.md</c>).</item>
+/// <item><c>TS4TOOLS_PACKS_DIR</c> - the folder that holds the pack folders (<c>EP01/</c>, <c>GP01/</c>, ...). Default: on
+/// macOS, when <c>TS4TOOLS_GAME_DIR</c> is <c>&lt;dir&gt;/The Sims 4.app/Contents</c>, the sibling
+/// <c>&lt;dir&gt;/The Sims 4 Packs</c> if it exists; otherwise the game folder itself (the Linux/Windows layout).</item>
 /// <item><c>TS4TOOLS_MODS_DIR</c> - mods folder (default <see cref="DefaultModsDir"/>).</item>
 /// <item><c>TS4TOOLS_REALDATA_CAP</c> - max resources sampled per type per package (default 200; 0 = all).</item>
 /// <item><c>TS4TOOLS_REALDATA_PACKAGES</c> - explicit package list (separated by <see cref="Path.PathSeparator"/>),
@@ -31,6 +36,44 @@ internal static class RealDataCorpus
 
     public static string GameDir => Env("TS4TOOLS_GAME_DIR") ?? DefaultGameDir;
     public static string ModsDir => Env("TS4TOOLS_MODS_DIR") ?? DefaultModsDir;
+
+    /// <summary>
+    /// The folder that holds the pack folders (<c>EP01/</c>, <c>GP01/</c>, ...). A Linux or Windows install keeps them
+    /// inside <see cref="GameDir"/>; the macOS EA app keeps them in <c>The Sims 4 Packs</c> next to
+    /// <c>The Sims 4.app</c> (see "Game folders" in <c>docs/agent-guide.md</c>).
+    /// </summary>
+    public static string PacksDir => Env("TS4TOOLS_PACKS_DIR") ?? MacPacksDir(GameDir) ?? GameDir;
+
+    /// <summary>The game folder and, when it is a separate folder, <see cref="PacksDir"/>.</summary>
+    public static IReadOnlyList<string> GameRoots =>
+        PathsEqual(PacksDir, GameDir) ? [GameDir] : [GameDir, PacksDir];
+
+    /// <summary>
+    /// Resolves a game package path relative to the game folder (<c>Data/...</c>, <c>Delta/...</c>) or to the packs
+    /// folder (<c>EP01/...</c>): the file under <see cref="GameDir"/> if it exists, else the one under
+    /// <see cref="PacksDir"/>. The result may not exist; callers skip on a missing file.
+    /// </summary>
+    public static string GamePath(string relative)
+    {
+        var inGame = Path.Combine(GameDir, relative);
+        return File.Exists(inGame) ? inGame : Path.Combine(PacksDir, relative);
+    }
+
+    private static string? MacPacksDir(string gameDir)
+    {
+        var contents = Path.TrimEndingDirectorySeparator(gameDir);
+        if (!Path.GetFileName(contents).Equals("Contents", StringComparison.Ordinal)) return null;
+        var app = Path.GetDirectoryName(contents);
+        if (app is null || !app.EndsWith(".app", StringComparison.Ordinal)) return null;
+        var parent = Path.GetDirectoryName(app);
+        if (parent is null) return null;
+        var packs = Path.Combine(parent, Path.GetFileNameWithoutExtension(app) + " Packs");
+        return Directory.Exists(packs) ? packs : null;
+    }
+
+    private static bool PathsEqual(string a, string b) =>
+        string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)), StringComparison.Ordinal);
 
     /// <summary>Per type, per package sample cap; <c>int.MaxValue</c> means unlimited.</summary>
     public static int Cap
@@ -115,6 +158,9 @@ internal static class RealDataCorpus
     {
         if (path.StartsWith(GameDir, StringComparison.Ordinal))
             return "game:" + path[GameDir.Length..].TrimStart('/', '\\');
+        // Pack paths print like the Linux layout (game:EP01/...), so reports from both systems compare.
+        if (path.StartsWith(PacksDir, StringComparison.Ordinal))
+            return "game:" + path[PacksDir.Length..].TrimStart('/', '\\');
         if (path.StartsWith(ModsDir, StringComparison.Ordinal))
         {
             // Never print mod file names: the committed report must not reveal the contents of a
@@ -149,6 +195,30 @@ internal static class RealDataCorpus
         if (DumpCounts.AddOrUpdate(key.ResourceType, 1, (_, n) => n + 1) > 5) return;
         Directory.CreateDirectory(dir);
         File.WriteAllBytes(Path.Combine(dir, $"{key.ResourceType:X8}_{key.ResourceGroup:X8}_{key.Instance:X16}.bin"), data);
+    }
+
+    /// <summary>
+    /// The game version of the install in <see cref="GameDir"/> (the <c>gameversion</c> line of
+    /// <c>Game/Bin/Default.ini</c>, or of <c>Resources/Default.ini</c> in a macOS <c>The Sims 4.app/Contents</c>), or
+    /// null when the file or the line is missing. The report states it, so a reader can tell which game patch a report
+    /// describes.
+    /// </summary>
+    public static string? GameVersion()
+    {
+        var ini = new[] { Path.Combine(GameDir, "Game", "Bin", "Default.ini"), Path.Combine(GameDir, "Resources", "Default.ini") }
+            .FirstOrDefault(File.Exists);
+        if (ini is null) return null;
+        foreach (var line in File.ReadLines(ini))
+        {
+            var parts = line.Split('=', 2);
+            if (parts.Length == 2 && parts[0].Trim().Equals("gameversion", StringComparison.OrdinalIgnoreCase))
+            {
+                var value = parts[1].Trim();
+                return value.Length is > 0 and <= 40 ? value : null;
+            }
+        }
+
+        return null;
     }
 
     private static string? Env(string name)

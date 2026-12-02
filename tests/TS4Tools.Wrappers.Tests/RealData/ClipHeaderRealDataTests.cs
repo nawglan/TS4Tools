@@ -16,7 +16,7 @@ namespace TS4Tools.Wrappers.Tests.RealData;
 [Trait("Category", "RealData")]
 public class ClipHeaderRealDataTests(ITestOutputHelper output)
 {
-    /// <summary>(CLHD package, package holding the CLIPs of the same instances), relative to the game folder.</summary>
+    /// <summary>(CLHD package, package holding the CLIPs of the same instances), relative to the game folder or the packs folder.</summary>
     public static TheoryData<string, string> Packages => new()
     {
         { "Data/Client/ClipHeader.package", "Data/Client/ClientDeltaBuild0.package" },         // base game, version 18
@@ -29,8 +29,8 @@ public class ClipHeaderRealDataTests(ITestOutputHelper output)
     [MemberData(nameof(Packages))]
     public async Task ClipHeaders_ParseAndMatchTheirClip(string clhdPackage, string clipPackage)
     {
-        var clhdPath = Path.Combine(RealDataCorpus.GameDir, clhdPackage);
-        var clipPath = Path.Combine(RealDataCorpus.GameDir, clipPackage);
+        var clhdPath = RealDataCorpus.GamePath(clhdPackage);
+        var clipPath = RealDataCorpus.GamePath(clipPackage);
         Assert.SkipUnless(File.Exists(clhdPath) && File.Exists(clipPath), $"{clhdPackage} / {clipPackage} not found");
 
         await using var headers = await DbpfPackage.OpenAsync(clhdPath);

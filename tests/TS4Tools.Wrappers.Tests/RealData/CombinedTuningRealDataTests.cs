@@ -25,8 +25,10 @@ public class CombinedTuningRealDataTests(ITestOutputHelper output)
         var failures = new List<string>();
         int resources = 0, binary = 0;
         long longest = 0;
-        foreach (var path in Directory.EnumerateFiles(RealDataCorpus.GameDir, "Simulation*.package",
-                     SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+        // On macOS the packs' Simulation*.package files are outside the game folder.
+        foreach (var path in RealDataCorpus.GameRoots
+                     .SelectMany(root => Directory.EnumerateFiles(root, "Simulation*.package", SearchOption.AllDirectories))
+                     .Order(StringComparer.Ordinal))
         {
             await using var package = await DbpfPackage.OpenAsync(path);
             foreach (var entry in package.Resources

@@ -11,10 +11,22 @@ TS4TOOLS_REALDATA_WRITE_DOCS=1 dotnet test tests/TS4Tools.Wrappers.Tests --filte
 Sample cap: none (full run) resources per type per package 
 (`TS4TOOLS_REALDATA_CAP`, 0 = all).
 
+Game install: game version 1.130.60.1230 (`gameversion` in `Default.ini`).
+
 Columns: *present* = resources of the type in the scanned packages; *sampled* = parsed;
 *read* = decompression failures; *parse*/*write* = exceptions; *empty* = zero-length resources (not checked); *unsupp.* = versions with no known
 layout, refused by the wrapper (see below); *mismatch* = output differs from the
 original (*stable* = of those, how many re-parse to identical output); *fail* = what the family tests assert to be 0.
+
+## Installs checked
+
+Each row is the latest run of this report on one system. A run replaces the row of its own system and
+keeps the others. The sections below come from the latest run: macOS, 2026-12-02.
+
+| System | Game version | Run (UTC) | Packages | Sample cap | Types | Resources sampled | Package errors | Failures |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| Linux | 1.130.60.1030 | 2026-12-01 | 16 | none | 109 | 239,407 | 0 | 0 |
+| macOS | 1.130.60.1230 | 2026-12-02 | 16 | none | 145 | 228,244 | 0 | 0 |
 
 ## Packages
 
@@ -29,40 +41,42 @@ original (*stable* = of those, how many re-parse to identical output); *fail* = 
 - `game:Delta/GP01/SimulationPreload.package`
 - `game:Delta/SP01/ClientDeltaBuild0.package`
 - `mods:mod-1 (136 MB)`
-- `mods:mod-2 (23 MB)`
-- `mods:mod-3 (20 MB)`
-- `mods:mod-4 (19 MB)`
-- `mods:mod-5 (15 MB)`
-- `mods:mod-6 (14 MB)`
+- `mods:mod-2 (90 MB)`
+- `mods:mod-3 (23 MB)`
+- `mods:mod-4 (20 MB)`
+- `mods:mod-5 (19 MB)`
+- `mods:mod-6 (15 MB)`
 
-Resources without a registered wrapper (not checked): 81.
+Resources without a registered wrapper (not checked): 80.
+
+Sampled resources read from a damaged zlib stream (wrong checksum, or shorter than the index size and filled with zeros; the results below are for the repaired data): 2 (`0x6B20C4F3`: 2).
 
 ## Results per type
 
 | Type | Wrapper | Family | Pkgs | Present | Sampled | Read | Parse | Write | Empty | Unsupp. | Legacy (rewrite/accepted) | Mismatch (stable) | Fail | First failure |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | `0x0069453E` | Text | Data | 1 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x00B2D882` | Image | Image | 5 | 1340 | 1340 | 0 | 0 | 0 | 156 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x00B2D882` | Image | Image | 5 | 1352 | 1352 | 0 | 0 | 0 | 156 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x010FAF71` | AgeGenderMap | Animation/Misc | 3 | 3 | 3 | 0 | 0 | 0 | 2 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0119B36D` | QueryableWorldMask | Animation/Misc | 3 | 45 | 45 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x015A1849` | Geom | Rcol | 7 | 11415 | 11415 | 0 | 0 | 0 | 67 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x0166038C` | NameMap | Data | 2 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x01661233` | Rcol | Rcol | 5 | 7023 | 7023 | 0 | 0 | 0 | 310 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x015A1849` | Geom | Rcol | 6 | 11187 | 11187 | 0 | 0 | 0 | 67 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x0166038C` | NameMap | Data | 3 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x01661233` | Rcol | Rcol | 5 | 7027 | 7027 | 0 | 0 | 0 | 310 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x01942E2C` | LotDescription | Animation/Misc | 6 | 93 | 93 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x01A527DB` | SoundHeader | Animation/Misc | 5 | 4469 | 4469 | 0 | 0 | 0 | 4401 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x01D0E75D` | Rcol | Rcol | 3 | 7141 | 7141 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x01D10F34` | Rcol | Rcol | 5 | 13833 | 13833 | 0 | 0 | 0 | 142 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x01D10F34` | Rcol | Rcol | 5 | 13845 | 13845 | 0 | 0 | 0 | 142 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x01EEF63A` | SoundStream | Animation/Misc | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x02019972` | Rcol | Rcol | 2 | 42 | 42 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x025ED6F4` | SimOutfit | CAS | 6 | 1182 | 1182 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x02D5DF13` | Text | Data | 8 | 1004 | 1004 | 0 | 0 | 0 | 44 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x033260E3` | TrackMask | Animation/Misc | 1 | 18 | 18 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x033B2B66` | Rcol | Rcol | 4 | 1256 | 1256 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x034AEECB` | CasPart | CAS | 10 | 18947 | 18947 | 0 | 0 | 0 | 8 | 24 | 0/0 | 0 (0) | 0 |  |
+| `0x034AEECB` | CasPart | CAS | 9 | 18860 | 18860 | 0 | 0 | 0 | 8 | 24 | 0/0 | 0 (0) | 0 |  |
 | `0x0354796A` | SkinTone | CAS | 5 | 47 | 47 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0355E0A6` | Rcol | Rcol | 2 | 113 | 113 | 0 | 0 | 0 | 0 | 0 | 4/0 | 0 (0) | 0 |  |
 | `0x03B33DDF` | Text | Data | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x03B4C61D` | Rcol | Rcol | 5 | 4685 | 4685 | 0 | 0 | 0 | 62 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x03B4C61D` | Rcol | Rcol | 5 | 4689 | 4689 | 0 | 0 | 0 | 62 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x03E9D964` | Text | Data | 1 | 80 | 80 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0418FE2A` | Cfen | Catalog | 4 | 341 | 341 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x067CAA11` | BlendGeometry | CAS | 1 | 537 | 537 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -72,7 +86,7 @@ Resources without a registered wrapper (not checked): 81.
 | `0x0D338A3A` | Thumbnail | Image | 1 | 25 | 25 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x0E4D15FB` | Text | Data | 1 | 23 | 23 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x105205BA` | SimPreset | Animation/Misc | 3 | 327 | 327 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x16CA6BC4` | Thum | Image | 5 | 240 | 240 | 0 | 0 | 0 | 4 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x16CA6BC4` | Thum | Image | 5 | 242 | 242 | 0 | 0 | 0 | 4 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x1709627D` | WaterManifest | Animation/Misc | 3 | 11 | 11 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x1C1CF1F7` | Cral | Catalog | 4 | 147 | 147 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x1C99B344` | PythonPickle | Animation/Misc | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -90,13 +104,13 @@ Resources without a registered wrapper (not checked): 81.
 | `0x2E47A104` | Text | Data | 1 | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x2F7D0004` | Image | Image | 1 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x2FAE983E` | Cfnd | Catalog | 3 | 101 | 101 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x319E4F1D` | Cobj | Catalog | 8 | 18486 | 18486 | 0 | 0 | 0 | 86 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x319E4F1D` | Cobj | Catalog | 8 | 18501 | 18501 | 0 | 0 | 0 | 86 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x339BC5BD` | Text | Data | 1 | 562 | 562 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x3453CF95` | Rle | Image | 6 | 2422 | 2422 | 0 | 0 | 0 | 1187 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x3453CF95` | Rle | Image | 5 | 2331 | 2331 | 0 | 0 | 0 | 1187 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x346CB93E` | PythonPickle | Animation/Misc | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x376840D7` | Video | Animation/Misc | 1 | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x3C1AF1F2` | Thumbnail | Image | 2 | 1030 | 1030 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x3C2A8647` | Thumbnail | Image | 2 | 16983 | 16983 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x3C1AF1F2` | Thumbnail | Image | 2 | 1298 | 1298 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x3C2A8647` | Thumbnail | Image | 2 | 17563 | 17563 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x3EAAA87C` | Ldnb | Animation/Misc | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x3F0C529A` | Cspn | Catalog | 1 | 33 | 33 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x47FDDFBC` | WaterMask | Animation/Misc | 3 | 45 | 45 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -106,13 +120,13 @@ Resources without a registered wrapper (not checked): 81.
 | `0x4F726BBE` | Rcol | Rcol | 1 | 35 | 35 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x4F739CEE` | Text | Data | 1 | 14 | 14 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x51077643` | Text | Data | 1 | 17 | 17 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x545AC67A` | SimData | Data | 8 | 12448 | 12448 | 0 | 0 | 0 | 181 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x545AC67A` | SimData | Data | 8 | 14468 | 14468 | 0 | 0 | 0 | 181 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x598F28E7` | Text | Data | 1 | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x5B02819E` | Text | Data | 1 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x6017E896` | Text | Data | 1 | 324 | 324 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x62E94D38` | CombinedTuning | Animation/Misc | 3 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x656322B7` | CameraManifest | Animation/Misc | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x6B20C4F3` | Clip | Animation/Misc | 6 | 11890 | 11890 | 0 | 0 | 0 | 403 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x6B20C4F3` | Clip | Animation/Misc | 7 | 13294 | 13294 | 0 | 0 | 0 | 403 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x6DFF1A66` | MtxCatalog | Animation/Misc | 2 | 293 | 293 | 0 | 0 | 0 | 148 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x6E0DDA9F` | Text | Data | 1 | 20 | 20 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x6F40796A` | WorldRoadPolys | Animation/Misc | 4 | 1245 | 1245 | 0 | 0 | 0 | 50 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -127,7 +141,7 @@ Resources without a registered wrapper (not checked): 81.
 | `0x81CA1A10` | Mtbl | Animation/Misc | 8 | 2186 | 2186 | 0 | 0 | 0 | 2123 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x84C23219` | Cflt | Catalog | 1 | 53 | 53 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x8B18FF6E` | SimHotspotControl | Animation/Misc | 4 | 181 | 181 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0x8EAF13DE` | Rig | Animation/Misc | 8 | 1245 | 1245 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0x8EAF13DE` | Rig | Animation/Misc | 8 | 1246 | 1246 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x91EDBD3E` | RoofStyle | Catalog | 1 | 12 | 12 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x9917EACD` | Rcol | Rcol | 1 | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0x99C07284` | PlatformTrim | Catalog | 2 | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -143,7 +157,7 @@ Resources without a registered wrapper (not checked): 81.
 | `0xA680EA4B` | WorldDescription | Animation/Misc | 6 | 44 | 44 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xA8F7B517` | A8f7b517Catalog | Catalog | 1 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xAC03A936` | GenericMtx | Catalog | 2 | 11 | 11 | 0 | 0 | 0 | 5 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xAC16FBEC` | GeomList | CAS | 8 | 888 | 888 | 0 | 0 | 0 | 12 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xAC16FBEC` | GeomList | CAS | 7 | 831 | 831 | 0 | 0 | 0 | 12 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xAEE860E4` | CrossblendedTexture | Animation/Misc | 1 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB0118C15` | Tmlt | Animation/Misc | 4 | 176 | 176 | 0 | 0 | 0 | 1 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB0311D0F` | Crtr | Catalog | 1 | 50 | 50 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -154,17 +168,17 @@ Resources without a registered wrapper (not checked): 81.
 | `0xB734E44F` | Rcol | Rcol | 1 | 14 | 14 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xB93A9915` | ThumbnailIndex | Animation/Misc | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xBA7B60B8` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xBA856C78` | Rle | Image | 4 | 127 | 127 | 0 | 0 | 0 | 6 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xBC4A5044` | ClipHeader | Animation/Misc | 10 | 35461 | 35461 | 0 | 0 | 0 | 588 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xBA856C78` | Rle | Image | 4 | 129 | 129 | 0 | 0 | 0 | 6 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xBC4A5044` | ClipHeader | Animation/Misc | 11 | 37160 | 37160 | 0 | 0 | 0 | 588 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xBDD82221` | Auev | Animation/Misc | 2 | 599 | 599 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xC020FCAD` | Text | Data | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xC0DB5AE7` | ObjectDefinition | Catalog | 8 | 18671 | 18671 | 0 | 0 | 0 | 86 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xC0DB5AE7` | ObjectDefinition | Catalog | 8 | 18686 | 18686 | 0 | 0 | 0 | 86 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xC202C770` | Text | Data | 3 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xC5F6763E` | SimModifier | Animation/Misc | 2 | 286 | 286 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xC71CA490` | TexturePreviewTable | Animation/Misc | 4 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xCB5FDDC7` | Text | Data | 1 | 77 | 77 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xD3044521` | Rcol | Rcol | 8 | 1231 | 1231 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
-| `0xD382BF57` | Rcol | Rcol | 6 | 4083 | 4083 | 0 | 0 | 0 | 83 | 0 | 0/0 | 0 (0) | 0 |  |
+| `0xD382BF57` | Rcol | Rcol | 6 | 4086 | 4086 | 0 | 0 | 0 | 83 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xD5F0F921` | Cwal | Catalog | 6 | 1553 | 1553 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xD65DAFF9` | RegionDescription | Animation/Misc | 6 | 24 | 24 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
 | `0xDB43E069` | DeformerMap | CAS | 1 | 250 | 250 | 0 | 0 | 0 | 0 | 0 | 0/0 | 0 (0) | 0 |  |
@@ -203,6 +217,6 @@ wrapper cites the legacy code in each check):
 ## Totals
 
 - Types checked: 145
-- Resources sampled: 222665
+- Resources sampled: 228244
 - Refused (unsupported newer versions): 24
 - Failures: 0

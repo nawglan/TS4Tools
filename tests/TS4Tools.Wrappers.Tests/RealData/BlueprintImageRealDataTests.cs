@@ -17,7 +17,7 @@ namespace TS4Tools.Wrappers.Tests.RealData;
 [Trait("Category", "RealData")]
 public class BlueprintImageRealDataTests(ITestOutputHelper output)
 {
-    /// <summary>Every package of the game install that holds the type, relative to the game folder.</summary>
+    /// <summary>Every package of the game install that holds the type, relative to the game folder or the packs folder.</summary>
     public static TheoryData<string> Packages => new()
     {
         "Data/Client/ClientDeltaBuild0.package",
@@ -42,7 +42,7 @@ public class BlueprintImageRealDataTests(ITestOutputHelper output)
     [MemberData(nameof(Packages))]
     public async Task BlueprintImages_ParseRoundTripAndDecode(string package)
     {
-        var path = Path.Combine(RealDataCorpus.GameDir, package);
+        var path = RealDataCorpus.GamePath(package);
         Assert.SkipUnless(File.Exists(path), $"{package} not found");
 
         await using var pkg = await DbpfPackage.OpenAsync(path);

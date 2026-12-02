@@ -1,0 +1,80 @@
+# Changelog
+
+This file lists the changes that can break code or scripts that use TS4Tools. The GitHub Releases page lists every
+pull request of a release.
+
+## 0.5.0
+
+Code that uses the members in "Breaking API changes" does not compile against 0.5.0 until you change it. All of
+these changes are in `TS4Tools.Wrappers`. `TS4Tools.Interfaces`, `TS4Tools.Core` and `TS4Tools.Compatibility` (the
+s4pi layer for plugins) lost no public member.
+
+The list comes from a comparison of the public API of the v0.4.0 libraries with the 0.5.0 libraries. No change in
+this release alters the bytes that a wrapper writes for a valid resource.
+
+### Breaking API changes
+
+Number fields that hold a game enum now have the enum type. The stored value is the same, so a cast is the full
+migration: `(uint)resource.Species` to read, `resource.Species = (Species)value` to write. The enums are in the
+namespace `TS4Tools.Wrappers.CasPartResource`.
+
+| Member | 0.4.0 type | 0.5.0 type |
+|---|---|---|
+| `SimModifierResource.Region` | `uint` | `SimRegion` |
+| `SimModifierResource.Gender` | `uint` | `AgeGenderFlags` |
+| `SimOutfitResource.Species` | `uint` | `Species` |
+| `SimOutfitResource.U2` | `uint` | `OccultType` |
+| `DeformerMapResource.Species` | `uint` | `Species` |
+| `SkinToneResource.UIGroup` | `ushort` | `SkinToneType` |
+| `GeneticPartReference.BodyType` | `uint` | `BodyType` |
+
+`GeneticPartReference` is a record. Its constructor and its `Deconstruct` method take `BodyType` in place of `uint`
+for the second value.
+
+Four members have new names. The names come from the game's `Outfits.proto`.
+
+| 0.4.0 | 0.5.0 |
+|---|---|
+| `OutfitUnknownReference.OutfitFlags2` | `OutfitUnknownReference.OutfitFlagsHigh` |
+| `OutfitUnknownReference.OutfitFlagsList` | `OutfitUnknownReference.OutfitFlagsArray` |
+| `OutfitUnknownReference2.ReferenceValue` (`uint`) | `OutfitUnknownReference2.BodyType` (`BodyType`) |
+| `PeltLayer.Instance` | `PeltLayer.LayerId` |
+
+`OutfitUnknownReference2` is a record. Its constructor and its `Deconstruct` method take `BodyType` in place of
+`uint` for the second value.
+
+### New compiler warnings
+
+The clip event bytes use the game's numbering, which differs from the legacy s4pi `ClipEventType` from value 7 on.
+The legacy members from 17 on and `Deprecated6` are marked `[Obsolete]`. Each message names the member of
+`GameClipEventType` for the same value. No legacy member is removed or renumbered, so code that uses them compiles
+with a warning. A build that treats warnings as errors fails until you change to `GameClipEventType`.
+
+### Changes in behavior
+
+These changes compile without an edit, but the same input can give a different result than in 0.4.0.
+
+Object definitions (OBJD, `ObjectDefinitionResource`):
+
+- The name, tuning and material variant strings are read as a count of UTF-16 chars followed by UTF-8 text. 0.4.0
+  read a byte count and ASCII text, as s4pi does. A name with a non-ASCII character was cut short and saved 1 byte
+  short. Text that is only ASCII reads and writes the same bytes as before.
+- Each property must end before the next property starts. A count that is too high causes a
+  `ResourceFormatException`. 0.4.0 read the bytes of the next property without an error.
+
+Package reader (`DbpfPackage`):
+
+- A zlib entry with a wrong checksum, or with less data than the index size, is read. The missing bytes are zeros.
+  0.4.0 threw "Corrupt ZLIB data". The game uses such data, so the tools read it.
+  `DbpfPackage.GetResourceDataWithRepairAsync` reports that a read was repaired. `GetResourceDataAsync` is unchanged.
+- An entry whose file size equals its memory size is inflated when the index labels it zlib and the stored bytes are
+  one complete zlib stream. 0.4.0 returned the zlib bytes as the resource data.
+
+Command-line tool (`ts4tools`):
+
+- `scan --roundtrip` has two new classes, `legacy-normalized` and `repaired-read`. A resource in one of them is not
+  counted as `ok` and is not a problem for the exit code. 0.4.0 counted a `legacy-normalized` resource as
+  `roundtrip-mismatch`, so a script that compares the mismatch count with an older scan sees a lower number.
+- The scan JSON has the new fields `hasProblems` and `problemResources`.
+- `unpack` and `extract` print a warning for each repaired read, and `unpack` writes the list to
+  `<dir>/repaired-reads.txt`.
