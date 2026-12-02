@@ -61,6 +61,13 @@ public partial class MainWindowViewModel
     private int _savesStarted;
 
     /// <summary>
+    /// Counts the operations that took the busy state. A value that did not change across an await, with no
+    /// operation running, shows that no batch changed the package during the await, even one that began and ended
+    /// inside it.
+    /// </summary>
+    private int _busyStarted;
+
+    /// <summary>
     /// Identifies the open package: changes when a package is closed or attached, but stays the same when Save As
     /// attaches the saved file. Work that awaits compares it to tell "the same package, saved meanwhile" from "a
     /// different package". Changed only by <see cref="SetPackage"/>, together with <c>_package</c>.
@@ -255,8 +262,9 @@ public partial class MainWindowViewModel
             if (find() is not { } entry) return null;
 
             var saves = _savesStarted;
+            var holders = _busyStarted;
             var data = await package.GetResourceDataAsync(entry);
-            if (_busy == null && saves == _savesStarted && packageSession == _packageSession)
+            if (_busy == null && saves == _savesStarted && holders == _busyStarted && packageSession == _packageSession)
             {
                 return (entry, data);
             }

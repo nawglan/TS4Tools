@@ -868,6 +868,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
 
+        // The properties fill the placeholders of the helper's command line. They are read here with the row: after
+        // the await below the wrapper can be that of another resource. While the load of the selected row is
+        // pending, the wrapper is still that of the row before it and is not used.
+        var properties = HelperProperties.From(ReferenceEquals(_loadedResourceItem, item) ? _currentResourceWrapper : null);
+
         StatusMessage = $"Running {helper.Label}...";
 
         try
@@ -876,7 +881,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             var result = await helper.ExecuteAsync(
                 data,
                 item.InstanceName,
-                HelperProperties.From(_currentResourceWrapper),
+                properties,
                 HelperClipboard);
 
             if (!result.Success)
@@ -888,11 +893,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             if (result.ModifiedData != null)
             {
                 // Source: MainForm.cs lines 3157-3161 (AfterEdit unless the helper is read only)
-                StatusMessage = await AfterEditAsync(item, entry, result.ModifiedData, packageSession)
+                var commit = await AfterEditAsync(item, entry, result.ModifiedData, packageSession);
+                StatusMessage = commit == EditCommitResult.Committed
                     ? $"Resource updated by {helper.Label}"
-                    : IsPackageGone(packageSession)
-                        ? $"{helper.Label} changes not committed: the package is no longer open"
-                        : $"{helper.Label} changes not committed";
+                    : $"{helper.Label} changes not committed{NotCommittedReason(commit)}";
             }
             else
             {
@@ -1672,8 +1676,15 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 }
 
                 _package.ReplaceResource(current, modifiedData);
+                RefreshItemsFor(current);
                 MarkPackageDirty();
-                await UpdateSelectedResourceDetailsAsync();
+
+                // The window is not blocked while the editor runs, so another resource may be selected now. Its
+                // details are not loaded again: that would drop its uncommitted edits (as in Replace Resource).
+                if (ReferenceEquals(_loadedResourceItem, item) || ReferenceEquals(SelectedResource, item))
+                {
+                    await UpdateSelectedResourceDetailsAsync();
+                }
                 StatusMessage = "Resource updated from hex editor";
             }
             else

@@ -146,6 +146,7 @@ public partial class MainWindowViewModel
     private BusyOperation BeginBusy(BusyOperation operation, string status)
     {
         _busy = operation;
+        _busyStarted++;
         try
         {
             ResetProgress();

@@ -532,16 +532,23 @@ public partial class MainWindowViewModel
                 }
                 busy.Report(i + 1, items.Count);
             }
-
-            if (last != null)
-            {
-                SetPackageDirty(true);
-                ApplyFilter();
-            }
         }
         finally
         {
-            busy.Dispose();
+            try
+            {
+                // Also after an exception in the loop: the copies made before it are in the package, so the package
+                // is marked changed and the list shows them.
+                if (last != null)
+                {
+                    SetPackageDirty(true);
+                    ApplyFilter();
+                }
+            }
+            finally
+            {
+                busy.Dispose();
+            }
         }
 
         if (stopped)
@@ -604,7 +611,10 @@ public partial class MainWindowViewModel
         _package.ReplaceResource(current, data);
         if (item.Entry == null) item.FileSize = current.MemorySize;
         RefreshItemsFor(current);
-        IsResourceDirty = false;
+
+        // The picker does not block the window, so another resource may be loaded in the editor now. Its uncommitted
+        // edits keep their dirty flag: the close and selection prompts still protect them.
+        if (ReferenceEquals(_loadedResourceItem, item)) IsResourceDirty = false;
         SetPackageDirty(true);
 
         if (ReferenceEquals(_loadedResourceItem, item) || ReferenceEquals(SelectedResource, item))
@@ -1621,9 +1631,11 @@ public partial class MainWindowViewModel
         }
 
         if (TryBeginImport("Importing", null, _packageSession, canStop: false) is not { } busy) return;
-        var details = new ResourceDetailsViewModel(useName: true, displayFilename: true) { Filename = filename };
+        ResourceDetailsViewModel? details = null;
         try
         {
+            // Inside the try: an exception here must release the busy state too.
+            details = new ResourceDetailsViewModel(useName: true, displayFilename: true) { Filename = filename };
             if (!await ResourceOpsDialogs.ShowResourceDetailsAsync(details) || !details.IsValid) return;
 
             var s = details.Settings;
@@ -1632,7 +1644,7 @@ public partial class MainWindowViewModel
         }
         finally
         {
-            details.Detach();
+            details?.Detach();
             busy.Dispose();
         }
     }
@@ -2219,6 +2231,8 @@ public partial class MainWindowViewModel
         if (TryBeginBusy("Exporting") is not { } busy) return;
         try
         {
+            // One resource is one step: there is no point between two items at which a stop can take effect.
+            busy.CanStop = false;
             var current = FindCurrentEntry(item, entry);
             if (current == null)
             {
@@ -2278,13 +2292,16 @@ public partial class MainWindowViewModel
         var exported = 0;
         var errors = 0;
         var stopped = false;
-        var rows = ResolveForExport(items);
+        var total = 0;
         try
         {
+            // Inside the try: an exception here must release the busy state too.
+            var rows = ResolveForExport(items);
+            total = rows.Count;
             busy.Report(0, rows.Count);
             for (var i = 0; i < rows.Count; i++)
             {
-                // Stop takes effect here, between two files: a file that was started is finished.
+                // Stop takes effect here, before a file starts: a file that was started is finished.
                 if (!await busy.ContinueAsync(i))
                 {
                     stopped = true;
@@ -2338,7 +2355,7 @@ public partial class MainWindowViewModel
         if (stopped)
         {
             // The package is not changed, so the message goes to the status bar only.
-            var summary = $"Stopped. {exported:N0} of {rows.Count:N0} files written to {folder}.";
+            var summary = $"Stopped. {exported:N0} of {total:N0} files written to {folder}.";
             await ReportBatchStoppedAsync("Export", errors > 0 ? $"{summary[..^1]} ({errors:N0} errors)." : summary, null);
             return;
         }
@@ -2429,7 +2446,7 @@ public partial class MainWindowViewModel
 
                     for (var i = 0; i < rows.Count; i++)
                     {
-                        // Stop takes effect here, between two resources. The target is built in memory and written
+                        // Stop takes effect here, before a resource starts. The target is built in memory and written
                         // after the loop, so a stop leaves a target with the resources before it (below).
                         if (!await busy.ContinueAsync(i))
                         {

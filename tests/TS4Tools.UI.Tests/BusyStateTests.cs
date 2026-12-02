@@ -479,8 +479,7 @@ public sealed class BusyStateTests : IDisposable
     [Fact]
     public async Task NestedSave_RunsAsAPhaseOfTheHolder_ThenTheBatchProgressComesBack()
     {
-        // An import with auto-save holds the busy state and saves inside it (the adoption in the imports is a later
-        // step of issue #159; this checks the API it uses).
+        // An import with auto-save holds the busy state and saves inside it. This checks the API it uses.
         var path = await CreatePackageFileAsync(2);
         var vm = await OpenAsync(path);
         vm.SelectedResource = vm.Resources[0];
@@ -571,6 +570,86 @@ public sealed class BusyStateTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// Waits until the helper asks for its result. A helper that ended before that (it could not start, or the read
+    /// of the resource failed) fails the test at once with its status message, not after the timeout.
+    /// </summary>
+    private static async Task WaitUntilTheHelperRunsAsync(MainWindowViewModel vm, GatedClipboard clipboard, Task helper)
+    {
+        await Task.WhenAny(clipboard.Reached, helper).WaitAsync(TimeSpan.FromSeconds(30));
+        clipboard.Reached.IsCompleted.Should().BeTrue($"the helper runs; status: {vm.StatusMessage}");
+    }
+
+    [Fact]
+    public async Task HelperCommit_ResourceReKeyedAndSavedWhileTheHelperRan_CommitsToTheNewKey()
+    {
+        // A save replaces every entry of the package. Before the fix the commit used the key of the entry captured
+        // before the helper ran: the changed data went in as a new resource with the old key, and the re-keyed
+        // resource kept its old data.
+        var path = await CreatePackageFileAsync(1);
+        var vm = await OpenAsync(path);
+        var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var clipboard = new GatedClipboard(result.Task);
+        vm.HelperClipboard = clipboard;
+        vm.SelectedResource = vm.Resources[0];
+        await vm.PendingSelectionTask;
+        var oldKey = vm.Resources[0].Key;
+        var newKey = new ResourceKey(oldKey.ResourceType, 0, 0x9999);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        var helper = vm.ExecuteHelperAsync(new HelperInstance(
+            new HelperDefinition { Id = "test", Label = "Test helper", Command = "sh", Arguments = "-c \"exit 0\"" },
+            oldKey.ResourceType, 0, 1));
+        await WaitUntilTheHelperRunsAsync(vm, clipboard, helper);
+
+        _ops.OnResourceDetails = d =>
+        {
+            d.SetKey(newKey);
+            return true;
+        };
+        await vm.ResourceDetailsCommand.ExecuteAsync(null);
+        await vm.SaveCommand.ExecuteAsync(null);
+        vm.Resources.Should().ContainSingle().Which.Key.Should().Be(newKey);
+        result.SetResult([9, 9]);
+        await helper.WaitAsync(TimeSpan.FromSeconds(30));
+
+        vm.StatusMessage.Should().Be("Resource updated by Test helper");
+        vm.Resources.Should().OnlyContain(r => r.Key == newKey, "no resource with the old key was added");
+        vm.Resources.Count(r => !r.IsDeleted).Should().Be(1);
+        await vm.SaveCommand.ExecuteAsync(null);
+        await using var saved = await DbpfPackage.OpenAsync(path);
+        var entry = saved.Resources.Should().ContainSingle().Subject;
+        entry.Key.Should().Be(newKey);
+        (await saved.GetResourceDataAsync(entry)).ToArray().Should().Equal(9, 9);
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task HelperCommit_ResourceDeletedWhileTheHelperRan_DoesNotAddItAgain()
+    {
+        var path = await CreatePackageFileAsync(1);
+        var vm = await OpenAsync(path);
+        var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var clipboard = new GatedClipboard(result.Task);
+        vm.HelperClipboard = clipboard;
+        vm.SelectedResource = vm.Resources[0];
+        await vm.PendingSelectionTask;
+        var key = vm.Resources[0].Key;
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        var helper = vm.ExecuteHelperAsync(new HelperInstance(
+            new HelperDefinition { Id = "test", Label = "Test helper", Command = "sh", Arguments = "-c \"exit 0\"" },
+            key.ResourceType, 0, 1));
+        await WaitUntilTheHelperRunsAsync(vm, clipboard, helper);
+
+        vm.ToggleDeletedCommand.Execute(null);
+        vm.Resources.Should().ContainSingle().Which.IsDeleted.Should().BeTrue();
+        result.SetResult([9, 9]);
+        await helper.WaitAsync(TimeSpan.FromSeconds(30));
+
+        vm.StatusMessage.Should().Be("Test helper changes not committed: the resource is no longer in the open package");
+        vm.Resources.Should().ContainSingle("the deleted resource was not added again").Which.IsDeleted.Should().BeTrue();
+        await vm.DisposeAsync();
+    }
+
     [Fact]
     public async Task HelperCommit_WhileABatchHoldsTheState_WaitsUntilTheBatchEnds_ThenCommits()
     {
@@ -631,7 +710,7 @@ public sealed class BusyStateTests : IDisposable
 
         // The helper first reads the resource from the package. Wait until that read is done and the helper "runs",
         // so that the open below does not race with it.
-        await clipboard.Reached.WaitAsync(TimeSpan.FromSeconds(30));
+        await WaitUntilTheHelperRunsAsync(vm, clipboard, helper);
         await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
         vm.PackagePath.Should().Be(otherPath);
         vm.Resources.Should().ContainSingle().Which.Key.Should().Be(key, "both packages hold the same key");
@@ -663,7 +742,7 @@ public sealed class BusyStateTests : IDisposable
         var helper = vm.ExecuteHelperAsync(new HelperInstance(
             new HelperDefinition { Id = "test", Label = "Test helper", Command = "sh", Arguments = "-c \"exit 0\"" },
             key.ResourceType, 0, 1));
-        await clipboard.Reached.WaitAsync(TimeSpan.FromSeconds(30));
+        await WaitUntilTheHelperRunsAsync(vm, clipboard, helper);
 
         _dialogs.SavePaths.Enqueue(saved);
         await vm.SaveAsCommand.ExecuteAsync(null);
@@ -796,6 +875,7 @@ public sealed class BusyStateTests : IDisposable
         var window = new MainWindow(vm);
         window.Show();
         window.UpdateLayout();
+        MainWindowViewModel.BusyOperation? busy = null;
         try
         {
             var panel = window.FindControl<StackPanel>("BusyProgressPanel")!;
@@ -805,7 +885,7 @@ public sealed class BusyStateTests : IDisposable
             panel.IsVisible.Should().BeFalse();
             content.IsEnabled.Should().BeTrue();
 
-            var busy = vm.TryBeginBusy("Duplicating", "resources")!;
+            busy = vm.TryBeginBusy("Duplicating", "resources")!;
             busy.Report(12, 40);
             window.UpdateLayout();
 
@@ -826,6 +906,8 @@ public sealed class BusyStateTests : IDisposable
         }
         finally
         {
+            // A failed assertion must not leave the state held: the window refuses to close while it is.
+            busy?.Dispose();
             window.Close();
         }
     });
