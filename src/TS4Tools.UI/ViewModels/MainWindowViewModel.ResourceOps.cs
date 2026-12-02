@@ -612,12 +612,11 @@ public partial class MainWindowViewModel
         if (item.Entry == null) item.FileSize = current.MemorySize;
         RefreshItemsFor(current);
 
-        // The picker does not block the window, so another resource may be loaded in the editor now. Its uncommitted
-        // edits keep their dirty flag: the close and selection prompts still protect them. The edits of the replaced
-        // resource itself are dropped with the data they were made on.
-        if (IsRowOf(_loadedResourceItem, item, current)) IsResourceDirty = false;
         SetPackageDirty(true);
 
+        // The picker does not block the window, so another resource may be loaded in the editor now: its uncommitted
+        // edits and their dirty flag stay. The edits of the replaced resource are dropped with the data they were
+        // made on.
         await ReloadDetailsAfterReplaceAsync(item, current);
 
         StatusMessage = $"Replaced with {data.Length:N0} bytes";

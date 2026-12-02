@@ -408,16 +408,34 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (IsResourceDirty && previous != null && !ReferenceEquals(previous, target))
         {
             var choice = await _dialogs.AskCommitChangesAsync(GetResourceDisplayName(previous));
+
+            // The prompt does not block the hex editor or a file picker that was open before it. If the data of the
+            // resource was replaced from there meanwhile, its edits are gone with the data they were made on
+            // (ReloadDetailsAfterReplaceAsync), and the editor no longer holds what the prompt asked about.
+            var editsAreLoaded = ReferenceEquals(_loadedResourceItem, previous) && IsResourceDirty;
             if (choice == CommitPromptResult.Cancel)
             {
                 // Restore the previous selection without re-triggering the prompt.
                 SetSelectedResourceSilently(previous);
+                if (!ReferenceEquals(_loadedResourceItem, previous))
+                {
+                    // The editor must show the resource that is selected again.
+                    await UpdateSelectedResourceDetailsAsync();
+                    StatusMessage = EditsDroppedByReplace;
+                }
                 return;
             }
 
             if (choice == CommitPromptResult.Commit)
             {
-                CommitCurrentResource();
+                if (editsAreLoaded)
+                {
+                    CommitCurrentResource();
+                }
+                else
+                {
+                    StatusMessage = EditsDroppedByReplace;
+                }
             }
         }
 
@@ -426,6 +444,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         await UpdateSelectedResourceDetailsAsync();
     }
+
+    /// <summary>The status after a commit prompt whose edits were dropped while it was open.</summary>
+    private const string EditsDroppedByReplace =
+        "Changes not committed: the data of the resource was replaced while the prompt was open";
 
     private void SetSelectedResourceSilently(ResourceItemViewModel? item)
     {
@@ -446,12 +468,6 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     internal Task PendingSelectionTask => _pendingSelectionTask;
 
     /// <summary>
-    /// Gets the display name used in commit prompts: the resource name, else its TGI.
-    /// </summary>
-    /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2620-2626
-    /// </remarks>
-    /// <summary>
     /// Whether <paramref name="row"/> stands for a resource that was captured before an await as
     /// <paramref name="item"/> and found again as <paramref name="current"/>. Save As builds the list again with new
     /// rows, so the row of the resource can be a different object than the captured one: the entry tells.
@@ -460,39 +476,73 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         => row != null && (ReferenceEquals(row, item) || ReferenceEquals(row.Entry, current));
 
     /// <summary>
-    /// Loads the details of the selected resource again after the data of a resource was replaced from outside the
-    /// editor (the hex editor, Replace Resource), if the editor shows that resource or is about to.
+    /// Brings the editor up to date after the data of a resource was replaced from outside the editor (the hex
+    /// editor, Replace Resource).
     /// </summary>
     /// <remarks>
     /// The window is not blocked while the hex editor or the file picker is open, so the selection can be anything
     /// by now. No legacy counterpart (legacy blocks). The cases:
     /// <list type="bullet">
-    /// <item>The editor shows the replaced resource: load it again, or a commit from the editor would write the
-    /// old data over the new.</item>
+    /// <item>The editor shows the replaced resource and it is selected: load it again, or a commit from the editor
+    /// would write the old data over the new. Uncommitted edits of that resource are dropped: they were made on the
+    /// data that was replaced (as in legacy Replace Resource).</item>
+    /// <item>The editor shows the replaced resource, but another resource is selected. This is the state while the
+    /// commit prompt of the replaced resource is open (<see cref="HandleSelectedResourceChangedAsync"/>). The edit
+    /// state is cleared and nothing is loaded here: the selection change loads the selected resource, or the
+    /// replaced one again after Cancel, when the prompt is answered, and it does not commit an editor that the
+    /// prompt was not for.</item>
     /// <item>The replaced resource is selected and its load is pending, and the resource loaded before it has no
-    /// uncommitted edits: load it again, because the pending load may have read the old data.</item>
+    /// uncommitted edits: load it again, because the pending load may have read the old data. The newer load wins
+    /// (<see cref="_detailsLoadVersion"/>).</item>
     /// <item>The replaced resource is selected, but another resource is still loaded with uncommitted edits: its
     /// commit prompt is open. A load now would drop those edits. The selection change loads the replaced resource
     /// after the prompt, and reads the new data then.</item>
-    /// <item>Another resource is loaded and selected: nothing to load, and its edits stay.</item>
+    /// <item>Another resource is loaded and selected, or nothing is: nothing to do, and edits stay.</item>
     /// </list>
     /// </remarks>
     private async Task ReloadDetailsAfterReplaceAsync(ResourceItemViewModel item, IResourceIndexEntry current)
     {
-        if (IsRowOf(_loadedResourceItem, item, current)
-            || (IsRowOf(SelectedResource, item, current) && !IsResourceDirty))
+        var selected = IsRowOf(SelectedResource, item, current);
+        if (IsRowOf(_loadedResourceItem, item, current))
+        {
+            if (selected)
+            {
+                await UpdateSelectedResourceDetailsAsync();
+            }
+            else
+            {
+                ClearResourceEditState();
+            }
+        }
+        else if (selected && !IsResourceDirty)
         {
             await UpdateSelectedResourceDetailsAsync();
         }
     }
 
+    /// <summary>
+    /// Gets the display name used in commit prompts: the resource name, else its TGI.
+    /// </summary>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2620-2626
+    /// </remarks>
     private static string GetResourceDisplayName(ResourceItemViewModel item)
         => !string.IsNullOrEmpty(item.InstanceName)
             ? item.InstanceName
             : $"TGI {item.Key.ResourceType:X8}-{item.Key.ResourceGroup:X8}-{item.Key.Instance:X16}";
 
+    /// <summary>
+    /// Counts the loads of resource details that started. Two loads can overlap (a selection change and a reload
+    /// after an outside replace, for the same row), and the reads can end in any order. Only the load that started
+    /// last sets the edit state: an older one would show older data and leave the editor of the newer one
+    /// subscribed.
+    /// </summary>
+    private int _detailsLoadVersion;
+
     private async Task UpdateSelectedResourceDetailsAsync()
     {
+        var version = ++_detailsLoadVersion;
+
         // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2615-2616, 2669
         // (unsubscribe from the old resource, reset resourceIsDirty for the new one)
         ClearResourceEditState();
@@ -520,8 +570,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             var read = await _package.GetResourceDataWithRepairAsync(entry);
             var data = read.Data;
 
-            // Selection changed again while reading - the newer change will load its own resource.
-            if (!ReferenceEquals(SelectedResource, item)) return;
+            // Selection changed again while reading - the newer change will load its own resource. Also when a
+            // newer load of the same resource started: it has, or will have, the current data.
+            if (version != _detailsLoadVersion || !ReferenceEquals(SelectedResource, item)) return;
 
             var info = $"Type: 0x{key.ResourceType:X8}\n";
             info += $"Group: 0x{key.ResourceGroup:X8}\n";
@@ -698,7 +749,17 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         if (!IsResourceDirty || _loadedResourceItem == null) return true;
 
-        var choice = await _dialogs.AskCommitChangesAsync(GetResourceDisplayName(_loadedResourceItem));
+        var asked = _loadedResourceItem;
+        var choice = await _dialogs.AskCommitChangesAsync(GetResourceDisplayName(asked));
+
+        // As in HandleSelectedResourceChangedAsync: the data of the resource may have been replaced from the hex
+        // editor or Replace Resource while the prompt was open. There is then nothing left to commit or discard.
+        if (!ReferenceEquals(_loadedResourceItem, asked) || !IsResourceDirty)
+        {
+            if (choice == CommitPromptResult.Commit) StatusMessage = EditsDroppedByReplace;
+            return choice != CommitPromptResult.Cancel;
+        }
+
         switch (choice)
         {
             case CommitPromptResult.Cancel:

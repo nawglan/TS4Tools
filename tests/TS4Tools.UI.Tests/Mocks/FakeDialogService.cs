@@ -20,12 +20,16 @@ public sealed class FakeDialogService : IDialogService
 
     public List<string> SavePathRequests { get; } = [];
 
-    public Task<CommitPromptResult> AskCommitChangesAsync(string resourceName)
+    /// <summary>Awaited while the commit prompt is shown: what happens in the window before the user answers.</summary>
+    public Func<Task>? WhileCommitPromptIsShown { get; set; }
+
+    public async Task<CommitPromptResult> AskCommitChangesAsync(string resourceName)
     {
         CommitPrompts.Add(resourceName);
         if (CommitAnswers.Count == 0)
             throw new InvalidOperationException($"Unexpected commit prompt for {resourceName}");
-        return Task.FromResult(CommitAnswers.Dequeue());
+        if (WhileCommitPromptIsShown is { } action) await action();
+        return CommitAnswers.Dequeue();
     }
 
     public Task<SavePromptResult> AskSaveChangesAsync()

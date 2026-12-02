@@ -412,6 +412,112 @@ public sealed class SaveProgressTests : IDisposable
     // no longer part of the package. Legacy s4pe cannot get there: its save blocks the UI thread
     // (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 841-928).
 
+    // The data of a resource can be replaced from outside the editor (Replace Resource, the hex editor) while the
+    // window is in any state, because the file picker and the external editor do not block it. Legacy s4pe cannot
+    // get there: its dialogs and its helpers block the UI thread.
+
+    /// <summary>
+    /// Starts Replace Resource for the string table with its picker open, and makes the string table dirty in the
+    /// editor. The replace goes on when the returned source completes.
+    /// </summary>
+    private async Task<(MainWindowViewModel Vm, Task Replace, TaskCompletionSource Picker)> ReplaceTheDirtyStringTableAsync(string path)
+    {
+        var ops = new FakeResourceOpsDialogService();
+        var vm = await OpenAsync(path, ops);
+        await SelectAsync(vm, StblKey);
+        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ops.ReplaceFileGate = picker.Task;
+        ops.ReplaceFiles.Enqueue("/replacement.bin");
+        _fileSystem.SetupFile("/replacement.bin", [5, 6, 7]);
+        var replace = vm.ReplaceResourceCommand.ExecuteAsync(null);
+
+        var editor = vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>().Subject;
+        editor.Entries.Single().Value = "edited";
+        vm.IsResourceDirty.Should().BeTrue();
+        return (vm, replace, picker);
+    }
+
+    [Fact]
+    public async Task ReplaceResource_FinishedWhileItsCommitPromptWasOpen_CommitDoesNotCommitTheOtherResource()
+    {
+        // Before the fix the replace loaded the newly selected resource while the prompt for the replaced one was
+        // open, and Commit then committed that other resource.
+        var path = await CreatePackageFileAsync();
+        var (vm, replace, picker) = await ReplaceTheDirtyStringTableAsync(path);
+        var textBefore = await ReadFromFileAsync(path, TextKey);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            picker.SetResult();
+            await replace;
+        };
+
+        await SelectAsync(vm, TextKey);
+
+        _dialogs.CommitPrompts.Should().ContainSingle();
+        vm.StatusMessage.Should().Be("Changes not committed: the data of the resource was replaced while the prompt was open");
+        vm.SelectedResource!.Key.Should().Be(TextKey);
+        vm.SelectedResourceKey.Should().Be(vm.SelectedResource.DisplayKey, "the editor shows the selected resource");
+        vm.IsResourceDirty.Should().BeFalse();
+
+        _dialogs.WhileCommitPromptIsShown = null;
+        await vm.SaveCommand.ExecuteAsync(null);
+        await vm.DisposeAsync();
+        (await ReadFromFileAsync(path, StblKey)).Should().Equal(5, 6, 7);
+        (await ReadFromFileAsync(path, TextKey)).Should().Equal(textBefore, "the other resource was not committed");
+    }
+
+    [Fact]
+    public async Task ReplaceResource_FinishedWhileItsCommitPromptWasOpen_CancelShowsTheReplacedResource()
+    {
+        // Before the fix Cancel selected the replaced resource again while the editor showed the other one.
+        var path = await CreatePackageFileAsync();
+        var (vm, replace, picker) = await ReplaceTheDirtyStringTableAsync(path);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel);
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            picker.SetResult();
+            await replace;
+        };
+
+        await SelectAsync(vm, TextKey);
+
+        vm.SelectedResource!.Key.Should().Be(StblKey, "Cancel keeps the selection");
+        vm.SelectedResourceKey.Should().Be(vm.SelectedResource.DisplayKey, "the editor shows the selected resource");
+        vm.SelectedResourceInfo.Should().Contain("Data Size: 3 bytes", "the editor shows the replaced data");
+        vm.IsResourceDirty.Should().BeFalse("the edits were made on the data that was replaced");
+        vm.StatusMessage.Should().Be("Changes not committed: the data of the resource was replaced while the prompt was open");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ReplaceResource_SaveAsWhilePickerWasOpen_TheEditorShowsTheReplacedData()
+    {
+        // Save As builds the list again with new rows, so the row captured before the picker is not the row that is
+        // selected after it, although it is the same resource. The editor must still load the replaced data: an
+        // editor that keeps the old data writes it over the new data with its next commit.
+        var path = await CreatePackageFileAsync();
+        var ops = new FakeResourceOpsDialogService();
+        var vm = await OpenAsync(path, ops);
+        await SelectAsync(vm, TextKey);
+        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ops.ReplaceFileGate = picker.Task;
+        ops.ReplaceFiles.Enqueue("/replacement.bin");
+        _fileSystem.SetupFile("/replacement.bin", [5, 6, 7]);
+        var replace = vm.ReplaceResourceCommand.ExecuteAsync(null);
+
+        _dialogs.SavePaths.Enqueue(Path.Combine(_tempDir, "saved.package"));
+        await vm.SaveAsCommand.ExecuteAsync(null);
+        await SelectAsync(vm, TextKey);
+        vm.SelectedResourceInfo.Should().NotContain("Data Size: 3 bytes");
+        picker.SetResult();
+        await replace;
+
+        vm.StatusMessage.Should().Be("Replaced with 3 bytes");
+        vm.SelectedResourceInfo.Should().Contain("Data Size: 3 bytes", "the editor shows the replaced data");
+        await vm.DisposeAsync();
+    }
+
     [Fact]
     public async Task ReplaceResource_SaveFinishedWhilePickerWasOpen_ChangeReachesTheFile()
     {

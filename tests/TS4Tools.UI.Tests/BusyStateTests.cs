@@ -609,7 +609,9 @@ public sealed class BusyStateTests : IDisposable
             return true;
         };
         vm.ToggleCompressedCommand.Execute(null); // a change, so that the save writes the file and reads the index again
+        var entryBeforeSave = vm.Resources[0].Entry;
         await vm.SaveCommand.ExecuteAsync(null);
+        vm.Resources[0].Entry.Should().NotBeSameAs(entryBeforeSave, "the save replaced the entry that the helper captured");
         await vm.ResourceDetailsCommand.ExecuteAsync(null);
         vm.Resources.Should().ContainSingle().Which.Key.Should().Be(newKey);
         result.SetResult([9, 9]);
