@@ -1124,10 +1124,19 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             {
                 // Source: MainForm.cs lines 3157-3161 (AfterEdit unless the helper is read only)
                 modified = result.ModifiedData;
-                var commit = await AfterEditAsync(item, entry, modified, packageSession);
-                if (commit is EditCommitResult.Committed or EditCommitResult.Declined) modified = null;
-                StatusMessage = commit == EditCommitResult.Committed
+                var (commit, changedInPlace) = await AfterEditAsync(item, entry, modified, packageSession);
+                if (commit is EditCommitResult.Committed or EditCommitResult.CommittedToMarkedDeleted
+                    or EditCommitResult.Declined)
+                {
+                    modified = null;
+                }
+
+                // The data is in the package before the details are loaded again, so a load that fails does not
+                // make the edit count as not applied (as in the hex editor).
+                if (changedInPlace != null) await ReloadDetailsAfterReplaceAsync(item, changedInPlace);
+                StatusMessage = commit is EditCommitResult.Committed or EditCommitResult.CommittedToMarkedDeleted
                     ? $"Resource updated by {helper.Label}"
+                        + MarkedDeletedNote(commit == EditCommitResult.CommittedToMarkedDeleted)
                     : $"{helper.Label} changes not committed{NotCommittedReason(commit)}";
             }
             else
@@ -1927,10 +1936,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // replaces the entry captured above (it re-reads the index, and Save As reopens the package), so
             // find it again. The window is not blocked while the editor runs, so the package may also be a
             // different one now. No legacy counterpart.
-            var current = await ResolveEntryAfterAwaitAsync(item, entry, packageSession);
-            if (_package == null || current == null)
+            var lookup = await ResolveEntryAfterAwaitAsync(item, entry, packageSession);
+            if (_package == null || lookup.Entry is not { } current)
             {
-                StatusMessage = "Hex editor changes not applied: the resource is no longer in the open package";
+                StatusMessage = "Hex editor changes not applied: " + (lookup.Failure == EntryLookupFailure.KeyNotUnique
+                    ? KeyNotUniqueReason
+                    : "the resource is no longer in the open package");
                 return;
             }
 
@@ -1940,8 +1951,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             RefreshItemsFor(current);
             MarkPackageDirty();
 
+            // A resource that is only marked deleted gets the data too and keeps its mark (issue #168). The status
+            // says so, because the next save drops it.
             await ReloadDetailsAfterReplaceAsync(item, current);
-            StatusMessage = "Resource updated from hex editor";
+            StatusMessage = "Resource updated from hex editor" + MarkedDeletedNote(current.IsDeleted);
         }
         catch (Exception ex)
         {

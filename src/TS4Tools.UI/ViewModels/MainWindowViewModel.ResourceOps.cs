@@ -275,19 +275,27 @@ public partial class MainWindowViewModel
     /// <param name="compress">Whether to compress it (ZLIB) when the package is saved.</param>
     /// <param name="owner">The holder of the batch that adds the resource; null for work that does not hold the busy
     /// state (Add Resource, the commit of an external editor), which waited until the state was released.</param>
+    /// <param name="replacing">The live entry with <paramref name="key"/> that counts as the existing resource. If it
+    /// is null, the first live entry with the key counts. The commit of an external editor or helper passes the
+    /// entry that was edited, because the first one with the key can be a different resource.</param>
     /// <returns>The new entry, or null if a duplicate was rejected or another operation holds the busy state (the
     /// status bar then says so).</returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1710-1735 (NewResource). A replaced
     /// duplicate is only marked deleted (Package.DeleteResource), so it stays listed until saved.
+    /// <paramref name="replacing"/> is a planned difference from legacy (issue #168): legacy always finds the
+    /// existing resource by key, and in legacy the list cannot change while a helper runs.
     /// </remarks>
     internal IResourceIndexEntry? NewResource(ResourceKey key, ReadOnlyMemory<byte> data, ImportDuplicateHandling dups,
-        bool compress, BusyOperation? owner = null)
+        bool compress, BusyOperation? owner = null, IResourceIndexEntry? replacing = null)
     {
+        Debug.Assert(replacing == null || (replacing.Key == key && !replacing.IsDeleted),
+            "the entry to replace is a live entry with the key");
+
         // Only the holder of the busy state may add, and not while its own save writes the package.
         if (_package == null || RefuseWhileBusy(owner) || RefuseWhileSaving()) return null;
 
-        var existing = _package.Find(key);
+        var existing = replacing ?? _package.Find(key);
         if (existing != null)
         {
             if (dups == ImportDuplicateHandling.Reject)
@@ -600,10 +608,12 @@ public partial class MainWindowViewModel
         // The picker does not block the window on every platform, so a batch or a save may hold the busy state now,
         // a save may have run since the entry was captured, and the package may be a different one: wait until the
         // state is released, and find the entry again.
-        var current = await ResolveEntryAfterAwaitAsync(item, entry, packageSession);
-        if (current == null)
+        var lookup = await ResolveEntryAfterAwaitAsync(item, entry, packageSession);
+        if (lookup.Entry is not { } current)
         {
-            StatusMessage = "Resource not replaced: it is no longer in the open package";
+            StatusMessage = lookup.Failure == EntryLookupFailure.KeyNotUnique
+                ? "Resource not replaced: more than one resource has its key, and it cannot be found after the save"
+                : "Resource not replaced: it is no longer in the open package";
             return;
         }
         if (_package == null || !EnsureWritable()) return;
@@ -619,7 +629,9 @@ public partial class MainWindowViewModel
         // made on.
         await ReloadDetailsAfterReplaceAsync(item, current);
 
-        StatusMessage = $"Replaced with {data.Length:N0} bytes";
+        // A resource that is only marked deleted gets the data too and keeps its mark (issue #168). The status says
+        // so, because the next save drops it.
+        StatusMessage = $"Replaced with {data.Length:N0} bytes" + MarkedDeletedNote(current.IsDeleted);
     }
 
     /// <summary>

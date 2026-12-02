@@ -640,8 +640,11 @@ public sealed class BusyStateTests : IDisposable
     }
 
     [Fact]
-    public async Task HelperCommit_ResourceDeletedWhileTheHelperRan_DoesNotAddItAgain()
+    public async Task HelperCommit_ResourceMarkedDeletedWhileTheHelperRan_ReplacesTheDataOfTheMarkedEntry()
     {
+        // Issue #168: the mark is a toggle, and the row and the entry stay until the next save. The commit changes
+        // the marked entry in place, the entry keeps its mark, and the status says so. Before the fix the commit
+        // was refused as if the resource were gone.
         var path = await CreatePackageFileAsync(1);
         var vm = await OpenAsync(path);
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -661,12 +664,20 @@ public sealed class BusyStateTests : IDisposable
         result.SetResult([9, 9]);
         await helper.WaitAsync(TimeSpan.FromSeconds(30));
 
-        // Issue #160: the data of the helper exists only in memory; it is kept in a file and the path is given.
-        var kept = _fileSystem.SingleFileWith([9, 9]);
-        vm.StatusMessage.Should().Be(
-            $"Test helper changes not committed: the resource is no longer in the open package. The edited data was kept: {kept}");
+        vm.StatusMessage.Should().Be("Resource updated by Test helper. The resource is marked deleted: restore it, "
+            + "or the next save drops the change");
         vm.Resources.Should().ContainSingle("the deleted resource was not added again").Which.IsDeleted.Should().BeTrue();
+        _fileSystem.WrittenFiles.Values.Where(f => f.AsSpan().SequenceEqual(new byte[] { 9, 9 }))
+            .Should().BeEmpty("the edit was applied, so no copy is kept");
+        vm.IsPackageDirty.Should().BeTrue();
+
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SaveCommand.ExecuteAsync(null);
         await vm.DisposeAsync();
+        await using var saved = await DbpfPackage.OpenAsync(path);
+        var entry = saved.Resources.Should().ContainSingle().Subject;
+        entry.Key.Should().Be(key);
+        (await saved.GetResourceDataAsync(entry)).ToArray().Should().Equal(9, 9);
     }
 
     [Fact]

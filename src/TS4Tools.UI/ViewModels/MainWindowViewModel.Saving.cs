@@ -207,36 +207,48 @@ public partial class MainWindowViewModel
     /// <param name="entry">The entry captured before the await.</param>
     /// <param name="packageSession"><see cref="_packageSession"/> captured with the entry.</param>
     /// <returns>
-    /// The current entry. Null if no package or a different package is open, if the resource was deleted, or if the
-    /// row is gone and more than one resource has the key (the right one cannot be told).
+    /// The current entry, or why there is none. <see cref="EntryLookupFailure.Gone"/>: no package or a different
+    /// package is open, the resource was deleted and saved, or its row is gone and no resource has its key.
+    /// <see cref="EntryLookupFailure.KeyNotUnique"/>: the row is gone and more than one resource has the key, marked
+    /// deleted or not (the right one cannot be told). The entry can be one
+    /// that is marked deleted: its row and its entry stay until the next save.
     /// </returns>
     /// <remarks>No legacy counterpart: a legacy save blocks the UI thread, so nothing can await across it.</remarks>
-    internal async Task<IResourceIndexEntry?> ResolveEntryAfterAwaitAsync(
+    internal async Task<EntryLookup> ResolveEntryAfterAwaitAsync(
         ResourceItemViewModel? item, IResourceIndexEntry entry, int packageSession)
     {
-        if (!await WaitUntilIdleInSamePackageAsync(packageSession)) return null;
-        return FindCurrentEntry(item, entry);
+        if (!await WaitUntilIdleInSamePackageAsync(packageSession)) return new(null, EntryLookupFailure.Gone);
+        return LookUpCurrentEntry(item, entry);
     }
 
     /// <summary>
-    /// The entry of the open package for a resource captured earlier; see <see cref="ResolveEntryAfterAwaitAsync"/>.
-    /// The caller made sure that the same package is open and that no save is running.
+    /// The entry of the open package for a resource captured earlier, or null. A caller that must say why there is
+    /// none uses <see cref="LookUpCurrentEntry"/>.
+    /// </summary>
+    private IResourceIndexEntry? FindCurrentEntry(
+        ResourceItemViewModel? item, IResourceIndexEntry entry, HashSet<ResourceItemViewModel>? listed = null) =>
+        LookUpCurrentEntry(item, entry, listed).Entry;
+
+    /// <summary>
+    /// The entry of the open package for a resource captured earlier, or why there is none (see
+    /// <see cref="ResolveEntryAfterAwaitAsync"/>). The caller made sure that the same package is open and that no
+    /// save is running.
     /// </summary>
     /// <param name="item">The list row of the resource, if it has one.</param>
     /// <param name="entry">The entry captured earlier.</param>
     /// <param name="listed">The rows of <see cref="Resources"/> as a set, for a caller that resolves many rows
     /// (a lookup in the list itself is linear). Null: the list is searched.</param>
-    private IResourceIndexEntry? FindCurrentEntry(
+    private EntryLookup LookUpCurrentEntry(
         ResourceItemViewModel? item, IResourceIndexEntry entry, HashSet<ResourceItemViewModel>? listed = null)
     {
-        if (_package is not { } package) return null;
+        if (_package is not { } package) return new(null, EntryLookupFailure.Gone);
 
         // A row that is still listed has the current entry. This holds for a resource that is only marked deleted
         // too: its row and its entry stay until the next save, and it can still be exported or replaced
         // (legacy s4pe MainForm.cs lines 1574-1582: the mark is a toggle).
         if (item is { Entry: { } rowEntry } && (listed?.Contains(item) ?? Resources.Contains(item)))
         {
-            return rowEntry;
+            return new(rowEntry, EntryLookupFailure.None);
         }
 
         // A save removes the row and the entry of a deleted resource, and both keep the deleted mark. Such a
@@ -244,19 +256,59 @@ public partial class MainWindowViewModel
         // different resource with the key.
         var deleted = entry.IsDeleted || item is { IsDeleted: true };
 
-        // No row, or the list was rebuilt (Save As reopen): the entry itself if the package still holds it, else
-        // the only resource with its key.
+        // No row, or the list was rebuilt (Save As reopen, or a save that found the rows out of order): the entry
+        // itself if the package still holds it, else the only resource with its key. Entries that are marked
+        // deleted count too: the resource can have been marked after the list was rebuilt, and its row is then
+        // still listed. If such an entry were skipped, the resource would look gone, or another resource with the
+        // key would look like the only match and get the change.
         IResourceIndexEntry? byKey = null;
         var sameKey = 0;
         foreach (var current in package.Resources)
         {
-            if (ReferenceEquals(current, entry)) return entry;
-            if (deleted || current.IsDeleted || current.Key != entry.Key) continue;
+            if (ReferenceEquals(current, entry)) return new(entry, EntryLookupFailure.None);
+            if (deleted || current.Key != entry.Key) continue;
             byKey = current;
             sameKey++;
         }
-        return sameKey == 1 ? byKey : null;
+        return sameKey switch
+        {
+            1 => new(byKey, EntryLookupFailure.None),
+            0 => new(null, EntryLookupFailure.Gone),
+            _ => new(null, EntryLookupFailure.KeyNotUnique),
+        };
     }
+
+    /// <summary>The result of a lookup of a resource captured earlier (<see cref="LookUpCurrentEntry"/>).</summary>
+    /// <param name="Entry">The entry that the open package holds now, or null if there is none.</param>
+    /// <param name="Failure">Why <paramref name="Entry"/> is null, or <see cref="EntryLookupFailure.None"/> if it is
+    /// not.</param>
+    internal readonly record struct EntryLookup(IResourceIndexEntry? Entry, EntryLookupFailure Failure);
+
+    /// <summary>Why the lookup of a resource captured earlier found no entry.</summary>
+    internal enum EntryLookupFailure
+    {
+        /// <summary>The entry was found.</summary>
+        None,
+
+        /// <summary>
+        /// No package or a different package is open, the resource was deleted and saved, or a save rebuilt the list
+        /// and no resource has its key.
+        /// </summary>
+        Gone,
+
+        /// <summary>
+        /// The row of the resource is gone (a save rebuilt the list: Save As always does) and more than one resource
+        /// has its key, so the key does not tell which one it was. The resource can still be in the package.
+        /// </summary>
+        KeyNotUnique,
+    }
+
+    /// <summary>
+    /// The reason of a "not applied" status message when more than one resource has the key of the edited one and
+    /// a save rebuilt the list, so its row is gone (<see cref="EntryLookupFailure.KeyNotUnique"/>).
+    /// </summary>
+    private const string KeyNotUniqueReason =
+        "more than one resource has its key, and the edited one cannot be found after the save";
 
     /// <summary>
     /// Reads the data of a resource such that no operation held the busy state during the read, and returns it with
