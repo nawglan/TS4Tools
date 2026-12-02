@@ -984,7 +984,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 867-901 (FileSaveAs: same path
     /// falls back to FileSave; otherwise SaveAs, clear dirty and reopen the new file read-write, all under
-    /// UseWaitCursor). The save state stays on until the new file has been reopened.
+    /// UseWaitCursor). The save state stays on until the new file has been reopened. If the new file cannot be
+    /// opened, a dialog says so and the package from before the save stays open (legacy closes it first).
     /// </remarks>
     private async Task<bool> SavePackageAsAsync()
     {
@@ -1021,20 +1022,47 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             }
 
             // Reopen from the new file so subsequent saves go there (legacy: Filename = "1:" + path).
+            // Legacy closes the package first. Here the new file is opened first, and the current package is closed
+            // only after that worked, so that a failure does not leave the window with no package.
             ShowSaveBusyWithoutCount(session);
-            _isPackageDirty = false;
-            var packageSession = _packageSession;
-            await CloseCurrentPackageAsync();
+            var fileName = _fileSystem.GetFileName(path);
+            DbpfPackage reopened;
             try
             {
-                var reopened = await DbpfPackage.OpenAsync(path, readWrite: true);
-                await AttachPackageAsync(reopened, path, readOnly: false);
+                reopened = await DbpfPackage.OpenAsync(path, readWrite: true);
+            }
+            catch (Exception ex)
+            {
+                // The file was written, but it cannot be opened now. The causes are outside this program: a network
+                // mount that dropped, a full file system, another program that locks or changes the file. No test
+                // makes this happen reliably, so this branch has no test. The package from before the save stays
+                // open, with its path and its unsaved state as they were.
+                StatusMessage = $"Saved {fileName}, but could not open it. The package from before the save is still open.";
+                await ResourceOpsDialogs.ShowMessageAsync(
+                    $"The package was saved to:\n{path}\n\nThe saved file could not be opened:\n{ex.Message}\n\n" +
+                    "The package from before the save is still open. Later saves go to its own file, not to the new " +
+                    "file. To work in the new file, open it with File > Open.",
+                    "Save Package As");
+                return true;
+            }
 
+            var packageSession = _packageSession;
+            try
+            {
+                await CloseCurrentPackageAsync();
+                await AttachPackageAsync(reopened, path, readOnly: false);
                 await AddToRecentFilesAsync(path);
             }
             catch (Exception ex)
             {
-                StatusMessage = $"Saved, but failed to reopen: {ex.Message}";
+                // Like the branch above, this has no test: the new file opened, but a later step failed (for
+                // example the read of its name map). The old package is closed at this point.
+                if (!ReferenceEquals(_package, reopened)) await reopened.DisposeAsync();
+                StatusMessage = $"Saved {fileName}, but could not show it: {ex.Message}";
+                await ResourceOpsDialogs.ShowMessageAsync(
+                    $"The package was saved to:\n{path}\n\nThe saved file could not be shown completely:\n{ex.Message}\n\n" +
+                    "Close the package and open the saved file again with File > Open.",
+                    "Save Package As");
                 return true;
             }
             finally
