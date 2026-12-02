@@ -7,3 +7,61 @@
 ;
 ; 0x2BC04EDF: LRLE run-length image (magic "LRLE"), wrapped by LrleResource; no legacy wrapper or entry.
 0x2BC04EDF  LRLE   .lrle
+;
+; Game instance tuning types (Types enum of sims4/resources.py in the game's Data/Simulation/Gameplay/core.zip) that
+; legacy does not name: XML tuning, tagged like the legacy tuning types. TextResource claims the same types through
+; TS4Tools.Wrappers/TextResource/TS4ToolsTextResources.txt; a test keeps the two lists in step.
+0x03246B9D  _XML   .xml
+0x0904DF10  _XML   .xml
+0x0CBA50F4  _XML   .xml
+0x0E316F6D  _XML   .xml
+0x16B37B7A  _XML   .xml
+0x1F3413D9  _XML   .xml
+0x2758B34B  _XML   .xml
+0x291CAFBE  _XML   .xml
+0x341D3F25  _XML   .xml
+0x3972E6F3  _XML   .xml
+0x3C1D8799  _XML   .xml
+0x3E753C39  _XML   .xml
+0x3FCD2486  _XML   .xml
+0x497F3271  _XML   .xml
+0x4A864A3A  _XML   .xml
+0x4B6FDEC4  _XML   .xml
+0x537449F6  _XML   .xml
+0x55493B18  _XML   .xml
+0x5806F5BA  _XML   .xml
+0x602B1DAD  _XML   .xml
+0x6690F724  _XML   .xml
+0x749A0636  _XML   .xml
+0x75D807F3  _XML   .xml
+0x80F12D17  _XML   .xml
+0x83F9AA6D  _XML   .xml
+0x8DAD1549  _XML   .xml
+0x9183DC91  _XML   .xml
+0x935A83C2  _XML   .xml
+0x94420322  _XML   .xml
+0x988C2AF5  _XML   .xml
+0x9902FA76  _XML   .xml
+0x998ED0AB  _XML   .xml
+0xAE34E673  _XML   .xml
+0xB16AD2FA  _XML   .xml
+0xB22EA24D  _XML   .xml
+0xB8BF1A63  _XML   .xml
+0xB8E58C6C  _XML   .xml
+0xBB0F19D8  _XML   .xml
+0xC3FBD8DE  _XML   .xml
+0xC5224F94  _XML   .xml
+0xC98DD45E  _XML   .xml
+0xCCDB0EDD  _XML   .xml
+0xCE04FC4B  _XML   .xml
+0xD4A09ABD  _XML   .xml
+0xD958D5B1  _XML   .xml
+0xDE1EF8FB  _XML   .xml
+0xDE64C78B  _XML   .xml
+0xDEBEE6A5  _XML   .xml
+0xE2581892  _XML   .xml
+0xEC68FD22  _XML   .xml
+0xF401205D  _XML   .xml
+0xF537B2E0  _XML   .xml
+0xF6E4CB00  _XML   .xml
+0xFE2DB1AB  _XML   .xml

@@ -70,6 +70,10 @@ public class SettingsAndExtensionsTests
         TS4Tools.Extensions.ExtList.GetTag(0x2BC04EDF).Should().Be("LRLE");
         ExtList.Ext.Should().NotContainKey("0x2BC04EDF");
         ExtList.Ext[0x2BC04EDF].Should().Equal("UNKN", ".bnry");
+
+        // The same for the game tuning types that legacy lacks (0x0904DF10 relationship_bit).
+        TS4Tools.Extensions.ExtList.GetTag(0x0904DF10).Should().Be("_XML");
+        ExtList.Ext.Should().NotContainKey("0x0904DF10");
     }
 
     [Fact]

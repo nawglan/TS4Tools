@@ -44,9 +44,9 @@ public class WrapperRegistrationTests
     public void EmbeddedTypeLists_MatchLegacyLineCounts()
     {
         // TextResources.txt has 105 lines, ImageResources.txt 48, each starting with a unique type id.
-        TextResourceFactory.SupportedTypes.Should().HaveCount(105);
+        TextResourceFactory.LegacyTypes.Should().HaveCount(105);
         ImageResourceFactory.SupportedTypes.Should().HaveCount(48);
-        TextResourceFactory.SupportedTypes.Should().Contain([0x0069453Eu, 0x03B33DDFu, 0x02D5DF13u]);
+        TextResourceFactory.LegacyTypes.Should().Contain([0x0069453Eu, 0x03B33DDFu, 0x02D5DF13u]);
         ImageResourceFactory.SupportedTypes.Should().Contain([0x0580A2B4u, 0x2F7D0002u, 0xFCEAB65Bu]);
     }
 
@@ -76,7 +76,7 @@ public class WrapperRegistrationTests
         var registry = CreateWrappersRegistry();
 
         foreach (var type in TextResourceFactory.SupportedTypes)
-            registry.GetFactory(type).Should().BeOfType<TextResourceFactory>($"0x{type:X8} is in TextResources.txt");
+            registry.GetFactory(type).Should().BeOfType<TextResourceFactory>($"0x{type:X8} is in a TextResource type list");
     }
 
     [Fact]

@@ -1,0 +1,65 @@
+; TS4Tools additions to the TextResource type list (same line format as TextResources.txt: "0xTTTTTTTT description";
+; only the first token is read, and a line whose first token is not a type ID, such as these ';' lines, is skipped).
+;
+; TextResources.txt is a verbatim copy of the legacy s4pi list and stays that way. The legacy list stopped growing
+; years ago, but each game pack added instance tuning types. This file lists the tuning types of the game's Types
+; enum (sims4/resources.py in the game's Data/Simulation/Gameplay/core.zip) that neither TextResources.txt nor a
+; [ResourceHandler] attribute of TextResourceFactory claims. The game stores its own tuning in combined tuning
+; (0x62E94D38), so these types occur as separate XML resources only in mods.
+;
+; One type per line, so a type is added or dropped with a one-line change. Types of the enum that are deliberately
+; not listed: see the exception list in tests/TS4Tools.Wrappers.Tests/TextResource/GameTuningTypeTests.cs.
+0x03246B9D TS4 XML -- cas_stories_question
+0x0904DF10 TS4 XML -- relationship_bit
+0x0CBA50F4 TS4 XML -- cas_menu_item
+0x0E316F6D TS4 XML -- holiday_definition
+0x16B37B7A TS4 XML -- cheat_sheet
+0x1F3413D9 TS4 XML -- spell
+0x2758B34B TS4 XML -- university_major
+0x291CAFBE TS4 XML -- university_course_data
+0x341D3F25 TS4 XML -- breed
+0x3972E6F3 TS4 XML -- household_milestone
+0x3C1D8799 TS4 XML -- zone_modifier
+0x3E753C39 TS4 XML -- narrative
+0x3FCD2486 TS4 XML -- holiday_tradition
+0x497F3271 TS4 XML -- weather_forecast
+0x4A864A3A TS4 XML -- story_chapter
+0x4B6FDEC4 TS4 XML -- open_street_director
+0x537449F6 TS4 XML -- detective_clue
+0x55493B18 TS4 XML -- lunar_cycle
+0x5806F5BA TS4 XML -- weather_event
+0x602B1DAD TS4 XML -- story_arc
+0x6690F724 TS4 XML -- cas_preference_group
+0x749A0636 TS4 XML -- whim
+0x75D807F3 TS4 XML -- business
+0x80F12D17 TS4 XML -- cas_stories_answer
+0x83F9AA6D TS4 XML -- dynasty_seed
+0x8DAD1549 TS4 XML -- cas_stories_trait_chooser
+0x9183DC91 TS4 XML -- conditional_layer
+0x935A83C2 TS4 XML -- cas_menu
+0x94420322 TS4 XML -- career_event
+0x988C2AF5 TS4 XML -- university_course_schedule
+0x9902FA76 TS4 XML -- notebook_entry
+0x998ED0AB TS4 XML -- clan_value
+0xAE34E673 TS4 XML -- relationship_lock
+0xB16AD2FA TS4 XML -- rabbit_hole
+0xB22EA24D TS4 XML -- small_business_seed
+0xB8BF1A63 TS4 XML -- user_interface_info
+0xB8E58C6C TS4 XML -- business_rule
+0xBB0F19D8 TS4 XML -- account_reward
+0xC3FBD8DE TS4 XML -- sickness
+0xC5224F94 TS4 XML -- developmental_milestone
+0xC98DD45E TS4 XML -- season
+0xCCDB0EDD TS4 XML -- career_gig
+0xCE04FC4B TS4 XML -- cas_preference_category
+0xD4A09ABD TS4 XML -- guidance_tip
+0xD958D5B1 TS4 XML -- university
+0xDE1EF8FB TS4 XML -- lot_decoration_preset
+0xDE64C78B TS4 XML -- getaway_challenge
+0xDEBEE6A5 TS4 XML -- clan
+0xE2581892 TS4 XML -- sim_info_fixup
+0xEC68FD22 TS4 XML -- cas_preference_item
+0xF401205D TS4 XML -- headline
+0xF537B2E0 TS4 XML -- call_to_action
+0xF6E4CB00 TS4 XML -- street
+0xFE2DB1AB TS4 XML -- lot_decoration
