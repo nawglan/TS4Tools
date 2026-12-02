@@ -560,6 +560,8 @@ Exit code is 1 when any resource is `unwrapped`, `unsupported-version`, `parse-e
 
 On Linux one scan of the base game folder covers the packs. On macOS, pass both folders:
 `ts4tools scan "/Applications/EA Games/The Sims 4.app/Contents" "/Applications/EA Games/The Sims 4 Packs" --roundtrip`.
+The real-data tests find the packs folder themselves: when `TS4TOOLS_GAME_DIR` is `<dir>/The Sims 4.app/Contents`,
+they also read `<dir>/The Sims 4 Packs`. Set `TS4TOOLS_PACKS_DIR` for a packs folder in another place.
 The macOS paths come from an install of game version 1.130 (2026-12-01): 2,618 packages in the base game folder and
 2,598 in the packs folder.
 
