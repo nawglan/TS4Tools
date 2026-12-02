@@ -413,6 +413,17 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // resource was replaced from there meanwhile, its edits are gone with the data they were made on
             // (ReloadDetailsAfterReplaceAsync), and the editor no longer holds what the prompt asked about.
             var editsAreLoaded = ReferenceEquals(_loadedResourceItem, previous) && IsResourceDirty;
+
+            // A batch can start while the prompt is open (see ResolvePendingResourceEditsAsync). A commit is refused
+            // then, and no resource is loaded while an operation holds the state: keep the selection and the edits,
+            // as after Cancel.
+            if (_busy is { } startedMeanwhile && !ReferenceEquals(_selectingHolder, startedMeanwhile))
+            {
+                SetSelectedResourceSilently(previous);
+                StatusMessage = startedMeanwhile.DescribeForRefusal();
+                return;
+            }
+
             if (choice == CommitPromptResult.Cancel)
             {
                 // Restore the previous selection without re-triggering the prompt.
@@ -511,7 +522,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             }
             else
             {
+                // The view of the editor that was just disposed must not stay on screen. A load follows when the
+                // prompt is answered.
                 ClearResourceEditState();
+                EditorContent = null;
+                PropertyGridContent = null;
             }
         }
         else if (selected && !IsResourceDirty)
@@ -752,12 +767,20 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         var asked = _loadedResourceItem;
         var choice = await _dialogs.AskCommitChangesAsync(GetResourceDisplayName(asked));
 
+        // A batch can start while the prompt is open: an import takes the busy state only after its file picker,
+        // and a picker that was open before the prompt does not block the window on every platform. A commit is
+        // refused under the busy state, so the caller (a save, a close) must stop, and the edits stay.
+        if (RefuseWhileBusy()) return false;
+
         // As in HandleSelectedResourceChangedAsync: the data of the resource may have been replaced from the hex
         // editor or Replace Resource while the prompt was open. There is then nothing left to commit or discard.
+        // After Commit the caller stops, so that the message stays in the status bar: the user asked for a commit
+        // that did not happen, and a save or a close that goes on would hide that.
         if (!ReferenceEquals(_loadedResourceItem, asked) || !IsResourceDirty)
         {
-            if (choice == CommitPromptResult.Commit) StatusMessage = EditsDroppedByReplace;
-            return choice != CommitPromptResult.Cancel;
+            if (choice != CommitPromptResult.Commit) return choice != CommitPromptResult.Cancel;
+            StatusMessage = EditsDroppedByReplace;
+            return false;
         }
 
         switch (choice)
@@ -803,6 +826,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             var choice = await _dialogs.AskSaveChangesAsync();
             if (choice == SavePromptResult.Cancel) return false;
 
+            // The check at the top does not hold across the prompts: a batch can take the busy state while one is
+            // open (see ResolvePendingResourceEditsAsync). The package must not be closed under that batch, and
+            // "Don't save" must not clear the dirty flag of a package that the batch changes.
+            if (RefuseWhileBusy()) return false;
+
             if (choice == SavePromptResult.Save)
             {
                 var saved = !IsReadOnly && !string.IsNullOrEmpty(PackagePath)
@@ -814,7 +842,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             SetPackageDirty(false);
         }
 
-        return true;
+        // Checked last, with no await after it: the caller closes or replaces the package next.
+        return !RefuseWhileBusy();
     }
 
     /// <summary>
@@ -866,6 +895,14 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         storeShellSettings?.Invoke();
         await SaveSettingsAsync();
+
+        // An operation can start during the awaits above (a picker that was open before them): check again before
+        // the window closes and disposes the package.
+        if (_busy != null)
+        {
+            StatusMessage = CloseRefusedMessage();
+            return false;
+        }
         return true;
     }
 

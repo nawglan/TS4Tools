@@ -460,11 +460,12 @@ public sealed class SaveProgressTests : IDisposable
         vm.SelectedResourceKey.Should().Be(vm.SelectedResource.DisplayKey, "the editor shows the selected resource");
         vm.IsResourceDirty.Should().BeFalse();
 
-        _dialogs.WhileCommitPromptIsShown = null;
+        // The status above is what shows the defect: a commit of the other resource writes the same bytes, so the
+        // file cannot tell. The file is still checked for the replace.
         await vm.SaveCommand.ExecuteAsync(null);
         await vm.DisposeAsync();
         (await ReadFromFileAsync(path, StblKey)).Should().Equal(5, 6, 7);
-        (await ReadFromFileAsync(path, TextKey)).Should().Equal(textBefore, "the other resource was not committed");
+        (await ReadFromFileAsync(path, TextKey)).Should().Equal(textBefore);
     }
 
     [Fact]
@@ -487,6 +488,114 @@ public sealed class SaveProgressTests : IDisposable
         vm.SelectedResourceInfo.Should().Contain("Data Size: 3 bytes", "the editor shows the replaced data");
         vm.IsResourceDirty.Should().BeFalse("the edits were made on the data that was replaced");
         vm.StatusMessage.Should().Be("Changes not committed: the data of the resource was replaced while the prompt was open");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Save_ReplaceFinishedWhileItsCommitPromptWasOpen_CommitStopsTheSave_AndTheMessageStays()
+    {
+        // The user asked for a commit that cannot happen: the edits went with the data that was replaced. A save
+        // that goes on would put "Package saved" over the message that says so.
+        var path = await CreatePackageFileAsync();
+        var (vm, replace, picker) = await ReplaceTheDirtyStringTableAsync(path);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            picker.SetResult();
+            await replace;
+        };
+
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        vm.StatusMessage.Should().Be("Changes not committed: the data of the resource was replaced while the prompt was open");
+        vm.IsPackageDirty.Should().BeTrue("the save did not run");
+        vm.IsResourceDirty.Should().BeFalse();
+        vm.SelectedResourceInfo.Should().Contain("Data Size: 3 bytes", "the editor shows the replaced data");
+        await vm.DisposeAsync();
+    }
+
+    // A batch can start while a prompt is open: an import takes the busy state only after its file picker, and a
+    // picker that was open before the prompt does not block the window on every platform. The tests take the state
+    // from inside the prompt, as that import does.
+
+    [Fact]
+    public async Task ClosePackage_BatchStartedWhileTheSavePromptWasOpen_ThePackageStaysOpen()
+    {
+        var path = await CreatePackageFileAsync();
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, StblKey);
+        vm.ToggleCompressedCommand.Execute(null);
+        vm.IsPackageDirty.Should().BeTrue();
+        MainWindowViewModel.BusyOperation? busy = null;
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+        _dialogs.WhileSavePromptIsShown = () =>
+        {
+            busy = vm.TryBeginBusy("Importing", "resources");
+            return Task.CompletedTask;
+        };
+
+        (await vm.ConfirmClosePackageAsync()).Should().BeFalse("the package cannot be closed under the batch");
+
+        busy.Should().NotBeNull();
+        vm.HasOpenPackage.Should().BeTrue();
+        vm.IsPackageDirty.Should().BeTrue("\"Don't save\" did not clear the flag of a package that the batch changes");
+        vm.StatusMessage.Should().Be("Importing. Wait, or press Stop.");
+        busy!.Dispose();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ClosePackage_BatchStartedWhileTheCommitPromptWasOpen_KeepsTheEdits_AndThePackageStaysOpen()
+    {
+        // Before the fix the commit was refused under the busy state, its result was not used, and the close went
+        // on: the edits were lost and the package was closed under the batch.
+        var path = await CreatePackageFileAsync();
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, StblKey);
+        var editor = vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>().Subject;
+        editor.Entries.Single().Value = "edited";
+        MainWindowViewModel.BusyOperation? busy = null;
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.WhileCommitPromptIsShown = () =>
+        {
+            busy = vm.TryBeginBusy("Importing", "resources");
+            return Task.CompletedTask;
+        };
+
+        (await vm.ConfirmClosePackageAsync()).Should().BeFalse();
+
+        vm.HasOpenPackage.Should().BeTrue();
+        vm.IsResourceDirty.Should().BeTrue("the edits stay for a commit after the batch");
+        _dialogs.SavePromptCount.Should().Be(0);
+        busy!.Dispose();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task SelectionChange_BatchStartedWhileTheCommitPromptWasOpen_KeepsTheSelectionAndTheEdits()
+    {
+        // Before the fix the commit was refused under the busy state and the other resource was loaded anyway, which
+        // dropped the edits.
+        var path = await CreatePackageFileAsync();
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, StblKey);
+        var editor = vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>().Subject;
+        editor.Entries.Single().Value = "edited";
+        MainWindowViewModel.BusyOperation? busy = null;
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.WhileCommitPromptIsShown = () =>
+        {
+            busy = vm.TryBeginBusy("Importing", "resources");
+            return Task.CompletedTask;
+        };
+
+        await SelectAsync(vm, TextKey);
+
+        vm.SelectedResource!.Key.Should().Be(StblKey);
+        vm.IsResourceDirty.Should().BeTrue("the edits stay for a commit after the batch");
+        vm.CurrentEditorViewModel.Should().BeSameAs(editor);
+        vm.StatusMessage.Should().Be("Importing. Wait, or press Stop.");
+        busy!.Dispose();
         await vm.DisposeAsync();
     }
 
