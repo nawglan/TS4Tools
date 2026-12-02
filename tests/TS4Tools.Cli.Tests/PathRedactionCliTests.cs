@@ -48,6 +48,9 @@ public class PathRedactionCliTests
         return (run, await File.ReadAllTextAsync(json), await File.ReadAllTextAsync(md));
     }
 
+    /// <summary>The profile token of this system: <c>~</c>, or <c>%USERPROFILE%</c> on Windows.</summary>
+    private static string T => PathRules.Current.ProfileToken;
+
     private static void ShouldNotShowMarker(CliRun run, params string[] reports)
     {
         run.Out.Should().NotContain(Marker);
@@ -68,8 +71,8 @@ public class PathRedactionCliTests
         ShouldNotShowMarker(run, json, md);
         // The message held the path, and the path now starts with the root's display name.
         run.Out.Should().Contain("locked.package: IOException: ").And.Contain("'Mods/locked.package'".Replace('/', Path.DirectorySeparatorChar));
-        run.Out.Should().Contain($"JSON report: ~{Path.DirectorySeparatorChar}out{Path.DirectorySeparatorChar}report.json");
-        run.Out.Should().Contain($"Markdown report: ~{Path.DirectorySeparatorChar}out{Path.DirectorySeparatorChar}report.md");
+        run.Out.Should().Contain($"JSON report: {T}{Path.DirectorySeparatorChar}out{Path.DirectorySeparatorChar}report.json");
+        run.Out.Should().Contain($"Markdown report: {T}{Path.DirectorySeparatorChar}out{Path.DirectorySeparatorChar}report.md");
         using var doc = JsonDocument.Parse(json);
         doc.RootElement.GetProperty("roots")[0].GetString().Should().Be("Mods");
         doc.RootElement.GetProperty("failedPackages")[0].GetProperty("message").GetString()
@@ -86,11 +89,11 @@ public class PathRedactionCliTests
         var (run, json, md) = await ScanLockedAsync(redactor, locked, scratch.Root, scratch.PathOf("out"));
 
         ShouldNotShowMarker(run, json, md);
-        run.Out.Should().Contain("  ~/Mods/locked.package: IOException: ");
-        run.Out.Should().Contain($"'~{Path.DirectorySeparatorChar}Mods{Path.DirectorySeparatorChar}locked.package'");
+        run.Out.Should().Contain($"  {T}/Mods/locked.package: IOException: ");
+        run.Out.Should().Contain($"'{T}{Path.DirectorySeparatorChar}Mods{Path.DirectorySeparatorChar}locked.package'");
         using var doc = JsonDocument.Parse(json);
-        doc.RootElement.GetProperty("failedPackages")[0].GetProperty("package").GetString().Should().Be("~/Mods/locked.package");
-        md.Should().Contain("- `~/Mods/locked.package`: IOException: ");
+        doc.RootElement.GetProperty("failedPackages")[0].GetProperty("package").GetString().Should().Be($"{T}/Mods/locked.package");
+        md.Should().Contain($"- `{T}/Mods/locked.package`: IOException: ");
     }
 
     [Fact]
@@ -104,9 +107,9 @@ public class PathRedactionCliTests
 
         ShouldNotShowMarker(run, json, md);
         using var doc = JsonDocument.Parse(json);
-        doc.RootElement.GetProperty("roots")[0].GetString().Should().Be("~");
+        doc.RootElement.GetProperty("roots")[0].GetString().Should().Be(T);
         doc.RootElement.GetProperty("failedPackages")[0].GetProperty("package").GetString().Should().Be("Mods/locked.package");
-        md.Should().Contain("over: `~`.");
+        md.Should().Contain($"over: `{T}`.");
     }
 
     [Fact]
@@ -131,7 +134,7 @@ public class PathRedactionCliTests
         var run = await CliRunner.RunAsync(redactor, "scan", Path.Combine(profile, "nope"), "--quiet");
 
         run.ExitCode.Should().Be(1);
-        run.Err.Should().Contain($"error: path not found: ~{Path.DirectorySeparatorChar}nope");
+        run.Err.Should().Contain($"error: path not found: {T}{Path.DirectorySeparatorChar}nope");
         ShouldNotShowMarker(run);
     }
 
@@ -144,7 +147,7 @@ public class PathRedactionCliTests
         var run = await CliRunner.RunAsync(redactor, "info", Path.Combine(profile, "missing.package"));
 
         run.ExitCode.Should().Be(1);
-        run.Err.Should().Contain($"~{Path.DirectorySeparatorChar}missing.package");
+        run.Err.Should().Contain($"{T}{Path.DirectorySeparatorChar}missing.package");
         ShouldNotShowMarker(run);
     }
 
@@ -160,7 +163,7 @@ public class PathRedactionCliTests
             run = await CliRunner.RunAsync(redactor, "info", locked);
 
         run.ExitCode.Should().Be(1);
-        run.Err.Should().StartWith("error: ").And.Contain($"'~{Path.DirectorySeparatorChar}Mods{Path.DirectorySeparatorChar}locked.package'");
+        run.Err.Should().StartWith("error: ").And.Contain($"'{T}{Path.DirectorySeparatorChar}Mods{Path.DirectorySeparatorChar}locked.package'");
         ShouldNotShowMarker(run);
     }
 
@@ -175,7 +178,7 @@ public class PathRedactionCliTests
         var run = await CliRunner.RunAsync(redactor, "info", bad);
 
         run.ExitCode.Should().Be(1);
-        run.Err.Should().Contain($"~{Path.DirectorySeparatorChar}bad.package: not a valid package: ");
+        run.Err.Should().Contain($"{T}{Path.DirectorySeparatorChar}bad.package: not a valid package: ");
         ShouldNotShowMarker(run);
     }
 
@@ -190,7 +193,7 @@ public class PathRedactionCliTests
         var run = await CliRunner.RunAsync(redactor, "unpack", package, outDir);
 
         run.ExitCode.Should().Be(0, run.Err);
-        run.Err.Should().Contain($"warning: ~{Path.DirectorySeparatorChar}work{Path.DirectorySeparatorChar}repaired-reads.txt lists");
+        run.Err.Should().Contain($"warning: {T}{Path.DirectorySeparatorChar}work{Path.DirectorySeparatorChar}repaired-reads.txt lists");
         run.Err.Should().NotContain(Marker);
         // The normal output keeps the path: scripts read it.
         run.Out.Should().Contain(outDir);
@@ -243,7 +246,7 @@ public class PathRedactionCliTests
 
     [Theory]
     [InlineData(@"C:\", @"C:\")]
-    [InlineData(@"c:\users\AL", "~")]
+    [InlineData(@"c:\users\AL", "%USERPROFILE%")]
     [InlineData(@"D:\Docs\al", "{Documents}")]
     public void RootDisplayName_Windows(string root, string expected) =>
         ScanPaths.RootDisplayName(new PathRedactor(@"C:\Users\al", @"D:\Docs\al", PathRules.Windows), root).Should().Be(expected);
@@ -257,6 +260,24 @@ public class PathRedactionCliTests
     [InlineData("/home/al", "/home/al/Mods/a.package", "~/", "~/Mods/a.package")]
     public void PackageDisplayPath_Unix(string root, string file, string prefix, string expected) =>
         ScanPaths.PackageDisplayPath(new PathRedactor("/home/al", null, PathRules.Unix), root, file, prefix).Should().Be(expected);
+
+    [Theory]
+    [InlineData(@"C:\Users", @"C:\Users\al\Mods\a.package", "Users/", "%USERPROFILE%/Mods/a.package")]
+    [InlineData(@"C:\", @"c:\users\AL\Mods\a.package", "", "%USERPROFILE%/Mods/a.package")]
+    [InlineData(@"C:\Users", @"C:\Users\bob\a.package", "", "bob/a.package")]
+    public void PackageDisplayPath_Windows_RootAboveTheProfile(string root, string file, string prefix, string expected) =>
+        ScanPaths.PackageDisplayPath(new PathRedactor(@"C:\Users\al", null, PathRules.Windows), root, file, prefix).Should().Be(expected);
+
+    [Fact]
+    public void RootsAndMessages_Windows_ProfileRootShowsAsUserProfileVariable()
+    {
+        var redactor = new PathRedactor(@"C:\Users\al", null, PathRules.Windows);
+        ScanPaths.Prefix(redactor, @"C:\Users\al\").Should().Be("%USERPROFILE%/");
+        ScanPaths.RootDisplayName(redactor, @"C:\Users\al").Should().Be("%USERPROFILE%");
+        var messages = ScanPaths.WithRoots(redactor, [@"C:\Users\al"]);
+        messages.Redact(@"Access to the path 'C:\Users\al\Mods\a.package' is denied.")
+            .Should().Be(@"Access to the path '%USERPROFILE%\Mods\a.package' is denied.");
+    }
 
     [Fact]
     public void PackageDisplayPath_Windows_RootAncestorOfRedirectedDocuments() =>
@@ -280,5 +301,21 @@ public class PathRedactionCliTests
         text.Should().Contain(@"- `~/a.package`: IOException: '\~/a.package' and '\~/b.package'");
         // Text without a tilde is written as before.
         text.Should().Contain(@"- `c.package`: InvalidDataException: bad \| header");
+    }
+
+    [Fact]
+    public async Task Markdown_WindowsProfileToken_IsWrittenAsItIs()
+    {
+        using var scratch = new Scratch();
+        var report = new ScanReport();
+        report.Roots.Add("%USERPROFILE%");
+        report.FailedPackages.Add(new ScanPackageFailure("%USERPROFILE%/a.package",
+            @"IOException: '%USERPROFILE%\a.package' and '%USERPROFILE%\b.package'"));
+        string md = scratch.PathOf("r.md");
+
+        await ScanOutput.WriteMarkdownAsync(report, md, CancellationToken.None);
+
+        string text = await File.ReadAllTextAsync(md);
+        text.Should().Contain(@"- `%USERPROFILE%/a.package`: IOException: '%USERPROFILE%\a.package' and '%USERPROFILE%\b.package'");
     }
 }

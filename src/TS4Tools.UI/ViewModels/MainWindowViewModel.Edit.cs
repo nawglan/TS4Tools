@@ -219,7 +219,7 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex)
         {
-            StatusMessage = $"Application failed to start: {command} ({ErrorText.Of(ex)})";
+            StatusMessage = $"Application failed to start: {ErrorText.Redact(command)} ({ErrorText.Of(ex)})";
         }
         finally
         {
@@ -629,11 +629,15 @@ public partial class MainWindowViewModel
     private static string ExternalEditFileName(ResourceKey key, string extension) =>
         $"{ResourceFileStem(key)}_{HelperInstance.NewRunSuffix()}{extension}";
 
-    /// <summary>The end of a "changes not committed" status message: where the edited data was kept.</summary>
+    /// <summary>
+    /// The end of a "changes not committed" status message: where the edited data was kept. The path is redacted
+    /// (<see cref="ErrorText.Redact"/>): it is in the temp folder, which is below the user profile on Windows, and the
+    /// message reports a failure that users paste into issues.
+    /// </summary>
     /// <param name="path">The file that holds the data, or null if it could not be kept.</param>
     private static string KeptMessage(string? path) => path == null
         ? ". The edited data could not be kept"
-        : $". The edited data was kept: {path}";
+        : $". The edited data was kept: {ErrorText.Redact(path)}";
 
     /// <summary>
     /// The end of the status message of a change from outside the built-in editor (the text editor, a helper, the
@@ -653,7 +657,7 @@ public partial class MainWindowViewModel
     /// <param name="path">The file of the program.</param>
     /// <param name="program">The kind of program that the file belongs to: "editor" or "helper".</param>
     private static string MaybeKeptMessage(string path, string program = "editor") =>
-        $". The file of the {program} was kept, because it can hold changes: {path}";
+        $". The file of the {program} was kept, because it can hold changes: {ErrorText.Redact(path)}";
 
     /// <summary>The end of a commit of data from an external editor or helper (<see cref="AfterEditAsync"/>).</summary>
     private enum EditCommitResult

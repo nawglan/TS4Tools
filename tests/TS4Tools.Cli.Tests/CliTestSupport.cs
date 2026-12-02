@@ -28,13 +28,12 @@ internal sealed record CliRun(int ExitCode, string Out, string Err);
 
 internal static class CliRunner
 {
-    public static async Task<CliRun> RunAsync(params string[] args)
-    {
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
-        int code = await CliApp.RunAsync(args, stdout, stderr);
-        return new CliRun(code, stdout.ToString(), stderr.ToString());
-    }
+    /// <summary>
+    /// Runs the CLI with <see cref="PathRedactor.None"/>: the output does not depend on where the repository is
+    /// checked out (a scratch folder below the real profile would otherwise show as <c>~</c>). Tests of the redaction
+    /// pass a fake profile to <see cref="RunAsync(PathRedactor, string[])"/>.
+    /// </summary>
+    public static Task<CliRun> RunAsync(params string[] args) => RunAsync(PathRedactor.None, args);
 
     /// <summary>Runs the CLI with <paramref name="redactor"/> in place of the one built from the user's profile.</summary>
     public static async Task<CliRun> RunAsync(PathRedactor redactor, params string[] args)

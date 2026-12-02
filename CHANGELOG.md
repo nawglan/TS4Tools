@@ -26,25 +26,34 @@ Game tuning types (`TextResource`):
 
 Command-line tool (`ts4tools`), paths in error text:
 
-- The error and warning lines of every `ts4tools` command show the user profile folder as `~`. A Documents folder
-  that is not below the profile folder shows as `{Documents}`. Users paste this text into issues, and it must not
-  show the account name. The normal output of `info`, `list`, `unpack`, `pack`, `compare`, `extract` and `replace`
-  does not change.
+- The error and warning lines of every `ts4tools` command show the user profile folder as `~` (on Windows
+  `%USERPROFILE%`). Explorer, the file dialogs and `cmd` expand `%USERPROFILE%`, so a path in the text still opens.
+  A Documents folder that is not below the profile folder shows as `{Documents}`. Users paste this text into issues,
+  and it must not show the account name. The normal output of `info`, `list`, `unpack`, `pack`, `compare`,
+  `extract` and `replace` does not change.
+- On Windows, the short form of the profile folder is hidden too. For an account name with a space, Windows can
+  write the temp folder as `C:\Users\JOHNSM~1\AppData\Local\Temp`. A path in that form shows as
+  `%USERPROFILE%\AppData\Local\Temp`.
 - `scan` does the same in its console output and in its JSON and Markdown reports. A message shows a scanned path
-  as the name that `roots` in the report has. A root that is the profile folder shows as `~` in `roots`. When a root
-  is above the profile folder, a package in the profile folder has a path that starts with `~/`.
+  as the name that `roots` in the report has. A root that is the profile folder shows as `~` (on Windows
+  `%USERPROFILE%`) in `roots`. When a root is above the profile folder, a package in the profile folder has a path
+  that starts with `~/` (on Windows `%USERPROFILE%/`).
 - The `JSON report:` and `Markdown report:` lines of `scan`, and its `path not found:` error, show the profile folder
-  as `~`.
+  in the same way.
 - In the Markdown report, a `~` in a message outside a code span is written as `\~`, so that GitHub does not show
   text between two paths as struck through.
 
 Application (`TS4Tools.UI`), paths in error text:
 
-- Error text in the status bar, in dialogs and in viewer panes shows the user profile folder as `~`, and a
-  Documents folder that is not below the profile folder as `{Documents}`. This includes the plugin load errors in
-  Manage Wrappers, the error text of helpers and of the update check, and the entries of the crash log. A dialog
-  that shows a path next to error text shows `~` in that path too. Other text, for example the window title and the
-  recent files list, does not change.
+- Error text in the status bar, in dialogs and in viewer panes shows the user profile folder as `~` (on Windows
+  `%USERPROFILE%`, also for the short form of the profile folder), and a Documents folder that is not below the
+  profile folder as `{Documents}`. This includes the plugin load errors in Manage Wrappers, the error text of
+  helpers and of the update check, the stack traces in the Value pane, and the entries of the crash log.
+- A status line or a dialog that reports a failure and shows a path hides the profile folder in that path too. For
+  example: the file where an edit that was not applied was kept, an editor that failed to start, a recent file or a
+  bookmark that is not found, and a file named on the command line that is not found. On Windows such a path starts
+  with `%USERPROFILE%`, so you can paste it into Explorer. Other text, for example the window title, the recent
+  files list and "Saved" or "Exported" messages, does not change.
 
 ## 0.5.0
 

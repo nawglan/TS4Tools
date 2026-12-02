@@ -109,7 +109,7 @@ public partial class ValueViewerViewModel : ViewModelBase
             sb.Append("\r\nSource: ").Append(inner.Source);
             sb.Append("\r\nAssembly: ").Append(inner.TargetSite?.DeclaringType?.Assembly.FullName);
             sb.Append("\r\n").Append(ErrorText.Of(inner));
-            sb.Append("\r\n----\r\nStack trace:\r\n").Append(inner.StackTrace).Append("\r\n----\r\n");
+            sb.Append("\r\n----\r\nStack trace:\r\n").Append(ErrorText.Redact(inner.StackTrace)).Append("\r\n----\r\n");
         }
         Text = sb.ToString();
         OnPropertyChanged(nameof(CanRefresh));

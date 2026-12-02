@@ -8,14 +8,30 @@ namespace TS4Tools.UI;
 
 /// <summary>
 /// Turns exception text into text that the UI can show (status bar, dialogs, viewer panes, logs): the user profile
-/// folder is shown as <c>~</c>. Every place where exception text becomes visible text goes through this class.
+/// folder is shown as <c>~</c> (on Windows as <c>%USERPROFILE%</c>). Every place where exception text becomes
+/// visible text goes through this class.
 /// </summary>
 internal static class ErrorText
 {
     private static readonly AsyncLocal<PathRedactor?> Override = new();
 
-    /// <summary>The redactor in use: the one of the current <see cref="UseRedactor"/> scope, else <see cref="PathRedactor.Default"/>.</summary>
-    internal static PathRedactor Redactor => Override.Value ?? PathRedactor.Default;
+    private static PathRedactor? _fallback;
+
+    /// <summary>
+    /// The redactor in use: the one of the current <see cref="UseRedactor"/> scope, else <see cref="Fallback"/>.
+    /// </summary>
+    internal static PathRedactor Redactor => Override.Value ?? Fallback;
+
+    /// <summary>
+    /// The redactor outside a <see cref="UseRedactor"/> scope, for the whole process: <see cref="PathRedactor.Default"/>
+    /// unless it is set. The UI test assembly sets it to <see cref="PathRedactor.None"/> once, so that its error text
+    /// does not depend on where the tests run (the temp folder is below the profile on Windows). Null restores the default.
+    /// </summary>
+    internal static PathRedactor Fallback
+    {
+        get => Volatile.Read(ref _fallback) ?? PathRedactor.Default;
+        set => Volatile.Write(ref _fallback, value);
+    }
 
     /// <summary>The message of <paramref name="exception"/>, redacted.</summary>
     public static string Of(Exception exception) => Redactor.RedactMessage(exception);

@@ -9,7 +9,8 @@ internal static class ScanPaths
 {
     /// <summary>
     /// The name a root has in the report: the token of a hidden folder when the root is that folder (<c>~</c> for the
-    /// profile), else its last folder name or file name, else (a file system root) the root itself.
+    /// profile, <c>%USERPROFILE%</c> under the Windows rules), else its last folder name or file name, else (a file
+    /// system root) the root itself.
     /// </summary>
     public static string RootDisplayName(PathRedactor redactor, string fullPath)
     {
@@ -28,7 +29,8 @@ internal static class ScanPaths
     /// The path a package has in the report: <paramref name="prefix"/> plus its path relative to the root, with
     /// <c>/</c> separators. When the root is above a hidden folder (for example <c>/home</c> or <c>C:\Users</c> above
     /// the profile) and the package is in that folder, the path starts with the folder's token instead
-    /// (<c>~/Mods/a.package</c>), so the folder's own name does not show.
+    /// (<c>~/Mods/a.package</c>, or <c>%USERPROFILE%/Mods/a.package</c> under the Windows rules), so the folder's own
+    /// name does not show.
     /// </summary>
     public static string PackageDisplayPath(PathRedactor redactor, string fullRoot, string fullFile, string prefix)
     {

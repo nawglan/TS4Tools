@@ -46,14 +46,14 @@ public class PathRedactorTests
     public void Redact_Windows_ComparesWithoutCaseAndAcceptsBothSeparators()
     {
         var r = Windows();
-        r.Redact(@"'c:\users\AL\Documents\x'").Should().Be(@"'~\Documents\x'");
-        r.Redact("'C:/Users/al/Documents/x'").Should().Be("'~/Documents/x'");
+        r.Redact(@"'c:\users\AL\Documents\x'").Should().Be(@"'%USERPROFILE%\Documents\x'");
+        r.Redact("'C:/Users/al/Documents/x'").Should().Be("'%USERPROFILE%/Documents/x'");
         r.Redact(@"'C:\Users\alice\x'").Should().Be(@"'C:\Users\alice\x'");
     }
 
     [Fact]
     public void Redact_Windows_FolderGivenWithForwardSlashesStillMatches() =>
-        new PathRedactor("C:/Users/al/", null, PathRules.Windows).Redact(@"'C:\Users\al\x'").Should().Be(@"'~\x'");
+        new PathRedactor("C:/Users/al/", null, PathRules.Windows).Redact(@"'C:\Users\al\x'").Should().Be(@"'%USERPROFILE%\x'");
 
     [Theory]
     [InlineData("")]
@@ -82,8 +82,8 @@ public class PathRedactorTests
     public void Documents_BelowTheProfile_IsCoveredByTheProfile()
     {
         var r = Windows(documents: @"C:\Users\al\Documents");
-        r.Replacements.Should().ContainSingle().Which.Should().Be(new PathReplacement(@"C:\Users\al", PathRedactor.ProfileToken));
-        r.Redact(@"'C:\Users\al\Documents\Electronic Arts\x'").Should().Be(@"'~\Documents\Electronic Arts\x'");
+        r.Replacements.Should().ContainSingle().Which.Should().Be(new PathReplacement(@"C:\Users\al", "%USERPROFILE%"));
+        r.Redact(@"'C:\Users\al\Documents\Electronic Arts\x'").Should().Be(@"'%USERPROFILE%\Documents\Electronic Arts\x'");
     }
 
     [Fact]
@@ -154,7 +154,105 @@ public class PathRedactorTests
         PathRedactor.Default.Should().BeSameAs(PathRedactor.Default);
         string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if (profile.Length > 1)
-            PathRedactor.Default.Redact($"'{Path.Combine(profile, "x")}'").Should().Be($"'~{Path.DirectorySeparatorChar}x'");
+            PathRedactor.Default.Redact($"'{Path.Combine(profile, "x")}'")
+                .Should().Be($"'{PathRules.Current.ProfileToken}{Path.DirectorySeparatorChar}x'");
+    }
+
+    [Fact]
+    public void ProfileToken_DependsOnTheRules()
+    {
+        PathRules.Windows.ProfileToken.Should().Be("%USERPROFILE%");
+        PathRules.MacOS.ProfileToken.Should().Be("~");
+        PathRules.Unix.ProfileToken.Should().Be("~");
+        new PathRedactor("/home/al", null, PathRules.Unix).ProfileToken.Should().Be("~");
+    }
+
+    [Fact]
+    public void CreateOrNone_FactoryThrows_GivesARedactorThatHidesNothing()
+    {
+        var redactor = PathRedactor.CreateOrNone(() => throw new PlatformNotSupportedException("no profile"));
+        redactor.Should().BeSameAs(PathRedactor.None);
+        redactor.Redact("'/home/al/x'").Should().Be("'/home/al/x'");
+        PathRedactor.CreateOrNone(() => Unix()).Redact("'/home/al/x'").Should().Be("'~/x'");
+    }
+
+    [Fact]
+    public void Replacements_CannotBeChanged()
+    {
+        var r = Unix();
+        var list = r.Replacements;
+        list.Should().NotBeAssignableTo<PathReplacement[]>();
+        ((ICollection<PathReplacement>)list).IsReadOnly.Should().BeTrue();
+        FluentActions.Invoking(() => ((IList<PathReplacement>)list)[0] = new("/", "x")).Should().Throw<NotSupportedException>();
+    }
+
+    [Fact]
+    public void DescribeShort_NegativeLength_Throws() =>
+        FluentActions.Invoking(() => Unix().DescribeShort(new IOException("x"), -1)).Should().Throw<ArgumentOutOfRangeException>();
+
+    [Fact]
+    public void ProfileAliases_ShortFormOfTheTempFolder_IsAnAlias()
+    {
+        var aliases = PathRedactor.ProfileAliases(@"C:\Users\John Smith", @"C:\Users\John Smith",
+            [@"C:\Users\JOHNSM~1\AppData\Local\Temp", @"C:\Users\JOHNSM~1\AppData\Local\Temp\", null], PathRules.Windows);
+        aliases.Should().Equal(@"C:\Users\JOHNSM~1");
+    }
+
+    [Fact]
+    public void ProfileAliases_TempNotBelowAProfile_GivesNoAlias() =>
+        PathRedactor.ProfileAliases(@"C:\Users\al", null, [@"D:\Temp", @"D:\Temp\", "", @"C:\AppData\Local\Temp"], PathRules.Windows)
+            .Should().BeEmpty();
+
+    [Fact]
+    public void ProfileAliases_SameAsTheProfile_GivesNoDuplicate() =>
+        PathRedactor.ProfileAliases(@"C:\Users\al", @"c:\users\AL\",
+            [@"C:\Users\al\AppData\Local\Temp", @"C:/Users/al/AppData/Local/Temp/"], PathRules.Windows)
+            .Should().BeEmpty();
+
+    [Fact]
+    public void ProfileAliases_RawUserProfileVariableThatDiffers_IsAnAlias() =>
+        PathRedactor.ProfileAliases(@"C:\Users\John Smith", @"C:\Users\JOHNSM~1",
+            [@"C:\Users\JOHNSM~1\AppData\Local\Temp"], PathRules.Windows)
+            .Should().Equal(@"C:\Users\JOHNSM~1");
+
+    [Fact]
+    public void ProfileAliases_OtherRules_GiveNothing()
+    {
+        PathRedactor.ProfileAliases("/home/al", "/home/AL", ["/home/AL/AppData/Local/Temp"], PathRules.Unix).Should().BeEmpty();
+        PathRedactor.ProfileAliases("/Users/al", "/Users/x", ["/Users/x/AppData/Local/Temp"], PathRules.MacOS).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ForUser_Windows_ShortFormOfTheProfile_ShowsAsTheProfile()
+    {
+        var r = PathRedactor.ForUser(@"C:\Users\John Smith", @"C:\Users\JOHNSM~1\Documents", null,
+            [@"C:\Users\JOHNSM~1\AppData\Local\Temp"], PathRules.Windows);
+        r.Redact(@"kept at C:\Users\JOHNSM~1\AppData\Local\Temp\tmpX.tmp.")
+            .Should().Be(@"kept at %USERPROFILE%\AppData\Local\Temp\tmpX.tmp.");
+        r.Redact(@"'C:\Users\John Smith\Mods'").Should().Be(@"'%USERPROFILE%\Mods'");
+        // The Documents folder is below the short form, so it does not get a token of its own.
+        r.Replacements.Should().NotContain(x => x.Replacement == "{Documents}");
+    }
+
+    [Theory]
+    [InlineData("/home/al!", "~!")]
+    [InlineData("/home/al?", "~?")]
+    [InlineData("x=/home/al=y", "x=~=y")]
+    [InlineData("\u201C/home/al\u201D", "\u201C~\u201D")]
+    [InlineData("\u201E/home/al\u201C", "\u201E~\u201C")]
+    [InlineData("\u00AB/home/al\u00BB", "\u00AB~\u00BB")]
+    [InlineData("(see /home/al.)", "(see ~.)")]
+    [InlineData("/home/al.", "~.")]
+    [InlineData("/home/al. Next", "~. Next")]
+    public void Redact_EndsAtAnyCharacterThatIsNotANameCharacter(string text, string expected) =>
+        Unix().Redact(text).Should().Be(expected);
+
+    [Fact]
+    public void Redact_Windows_ShowsTheProfileAsUserProfileVariable()
+    {
+        Windows().Redact(@"The complete saved package was kept at C:\Users\al\AppData\Local\Temp\tmpX.tmp.")
+            .Should().Be(@"The complete saved package was kept at %USERPROFILE%\AppData\Local\Temp\tmpX.tmp.");
+        new PathRedactor("/Users/al", null, PathRules.MacOS).Redact("'/Users/al/x'").Should().Be("'~/x'");
     }
 
     [Fact]

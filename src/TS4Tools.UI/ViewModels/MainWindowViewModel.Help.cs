@@ -169,7 +169,8 @@ public partial class MainWindowViewModel
 
         if (options.Errors.Count > 0)
         {
-            var message = string.Join("\n", options.Errors);
+            // A "File not found" error names the path that was given, which can be below the user profile.
+            var message = ErrorText.Redact(string.Join("\n", options.Errors));
             StatusMessage = message.Replace('\n', ' ');
             await ShowTextAsync("Command line", message);
         }

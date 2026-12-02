@@ -2185,7 +2185,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         else
         {
-            StatusMessage = $"File not found: {path}";
+            StatusMessage = $"File not found: {ErrorText.Redact(path)}";
             // Remove from recent files
             var item = RecentFiles.FirstOrDefault(r => r.Path == path);
             if (item != null)
@@ -2304,7 +2304,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         if (!_fileSystem.FileExists(actualPath))
         {
-            StatusMessage = $"Bookmark not found: {actualPath}";
+            StatusMessage = $"Bookmark not found: {ErrorText.Redact(actualPath)}";
             return;
         }
 

@@ -18,34 +18,62 @@ public partial class ErrorTextConventionTests
     private static readonly string[] HelperFiles = ["src/TS4Tools.UI/ErrorText.cs"];
 
     /// <summary>
-    /// Uses of <c>.Message</c> that are not exception text, or that never reach a user as they are: file (from the repo
-    /// root, with <c>/</c>), a fragment of the line, and the reason. Each entry must still match a line.
+    /// Lines that the test flags but that show no exception text as it is: file (from the repo root, with <c>/</c>),
+    /// the whole line (trimmed, without a trailing comment), how many times that line is in the file, and the reason.
+    /// Each entry must match exactly that many lines: a new line with the same text is not allowed by accident.
     /// </summary>
-    private static readonly (string File, string Fragment, string Reason)[] AllowList =
+    private static readonly (string File, string Line, int Count, string Reason)[] AllowList =
     [
-        ("src/TS4Tools.UI/ViewModels/Editors/TextEditorViewModel.cs", "problem.Message",
+        ("src/TS4Tools.UI/ViewModels/Editors/TextEditorViewModel.cs",
+            "PrettyPrintUnavailableReason = $\"Not pretty-printed: {problem.Message}.\";", 1,
             "XmlLayoutProblem text, not exception text; XmlLayout redacts the XmlException message that it holds"),
-        ("src/TS4Tools.UI/Services/ResourceViewerFactory.cs", "problem.Message",
+        ("src/TS4Tools.UI/ViewModels/Editors/TextEditorViewModel.cs",
+            "? $\"This edit cannot be written back in single-line form: {problem.Message}. \"", 1,
             "XmlLayoutProblem text, not exception text; XmlLayout redacts the XmlException message that it holds"),
-        ("src/TS4Tools.Cli/Scan/ScanOutput.cs", "f.Message",
+        ("src/TS4Tools.UI/Services/ResourceViewerFactory.cs",
+            "notLaidOut = XmlLayout.TryPrettyPrint(xml, out shown, out var problem) ? null : problem.Message;", 1,
+            "XmlLayoutProblem text, not exception text; XmlLayout redacts the XmlException message that it holds"),
+        ("src/TS4Tools.Cli/Scan/ScanOutput.cs", "o.WriteLine($\"  {f.Package}: {f.Message}\");", 1,
             "FailedPackage.Message, which ScanEngine builds with the redactor"),
-        ("src/TS4Tools.Cli/Manifest.cs", "invalid manifest JSON: {ex.Message}",
+        ("src/TS4Tools.Cli/Scan/ScanOutput.cs", "w.WriteString(\"message\", f.Message);", 1,
+            "FailedPackage.Message, which ScanEngine builds with the redactor"),
+        ("src/TS4Tools.Cli/Scan/ScanOutput.cs",
+            "sb.AppendLine(CultureInfo.InvariantCulture, $\"- `{Md(f.Package)}`: {MdText(f.Message)}\");", 1,
+            "FailedPackage.Message, which ScanEngine builds with the redactor"),
+        ("src/TS4Tools.Cli/Manifest.cs", "throw new CliException($\"{path}: invalid manifest JSON: {ex.Message}\");", 1,
             "wrapped in a CliException; CliApp redacts its whole message with context.Redactor"),
-        ("src/TS4Tools.Cli/Commands/ResourceCommands.cs", "not a valid package: {ex.Message}",
+        ("src/TS4Tools.Cli/Commands/ResourceCommands.cs",
+            "throw new CliException($\"{path}: not a valid package: {ex.Message}\");", 1,
             "wrapped in a CliException; CliApp redacts its whole message with context.Redactor"),
-        ("src/TS4Tools.Cli/Commands/InfoCommand.cs", "not a valid package: {ex.Message}",
+        ("src/TS4Tools.Cli/Commands/InfoCommand.cs",
+            "throw new CliException($\"{path}: not a valid package: {ex.Message}\");", 1,
             "wrapped in a CliException; CliApp redacts its whole message with context.Redactor"),
     ];
 
-    [GeneratedRegex(@"\.Message\b")]
-    private static partial Regex MessageAccess();
+    /// <summary>A read of the text of an exception: its message or its stack trace.</summary>
+    [GeneratedRegex(@"\.(?:Message|StackTrace)\b")]
+    private static partial Regex TextAccess();
 
-    /// <summary><c>Redact(x.Message)</c>: the text is redacted where it is read.</summary>
-    [GeneratedRegex(@"\bRedact\(\s*[\w?.]+\.Message\s*\)")]
-    private static partial Regex RedactedMessage();
+    /// <summary>
+    /// <c>Redact(x.Message)</c> or <c>Redact(x.StackTrace)</c> on a known redactor: the text is redacted where it is
+    /// read. Any other method named <c>Redact</c> (for example <c>PathRedactor.None.Redact</c>) does not count.
+    /// </summary>
+    [GeneratedRegex(@"(?<![\w.])(?:ErrorText|redactor|Redactor|context\.Redactor|PathRedactor\.Default)\.Redact\(\s*[\w?.]+\.(?:Message|StackTrace)\s*\)")]
+    private static partial Regex RedactedText();
 
     [GeneratedRegex(@"\bcatch\s*\(\s*[\w.<>]+\s+(\w+)\s*\)")]
     private static partial Regex CatchVariable();
+
+    /// <summary>A parameter, local or pattern variable of a type whose name ends in <c>Exception</c>: <c>IOException? error =</c>.</summary>
+    [GeneratedRegex(@"\b\w*Exception\??\s+(\w+)\s*[,)=;]")]
+    private static partial Regex ExceptionVariable();
+
+    /// <summary>A call that writes its arguments as text; <c>CrashLog.Write</c> redacts its exception itself.</summary>
+    [GeneratedRegex(@"(?:(?<!CrashLog)\.(?:Append|AppendLine|Write|WriteLine|WriteAsync|WriteLineAsync|Trace\w*)|\b[Ss]tring\.Format)\(")]
+    private static partial Regex TextSinkCall();
+
+    /// <summary>An exception that is the member of another object: <c>e.Exception</c>, <c>task.Exception</c>, <c>ex.InnerException</c>.</summary>
+    private const string ExceptionMember = @"(?:\w+\??\.)+(?:Inner)?Exception";
 
     [Fact]
     public void UiAndCli_ShowExceptionTextOnlyThroughTheRedactor()
@@ -54,7 +82,7 @@ public partial class ErrorTextConventionTests
         Assert.SkipUnless(Directory.Exists(Path.Combine(root, "src", "TS4Tools.UI")), "source tree not available");
 
         var violations = new List<string>();
-        var allowUsed = new bool[AllowList.Length];
+        var allowUsed = new int[AllowList.Length];
         int scanned = 0;
         foreach (var (project, fix) in new[] { ("src/TS4Tools.UI", UiFix), ("src/TS4Tools.Cli", CliFix) })
         {
@@ -64,22 +92,20 @@ public partial class ErrorTextConventionTests
                 if (HelperFiles.Contains(relative)) continue;
                 scanned++;
                 var lines = File.ReadAllLines(file);
-                var catchVariables = lines
-                    .SelectMany(l => CatchVariable().Matches(l).Select(m => m.Groups[1].Value))
-                    .ToHashSet(StringComparer.Ordinal);
+                var exceptionNames = ExceptionNames(lines.Select(Code));
                 for (int i = 0; i < lines.Length; i++)
                 {
-                    var code = Code(lines[i]);
+                    var code = Code(lines[i]).Trim();
                     if (code.Length == 0) continue;
-                    var problem = Problem(code, catchVariables);
+                    var problem = Problem(code, exceptionNames);
                     if (problem is null) continue;
-                    int allowed = Array.FindIndex(AllowList, a => a.File == relative && code.Contains(a.Fragment, StringComparison.Ordinal));
-                    if (allowed >= 0)
+                    int allowed = Array.FindIndex(AllowList, a => a.File == relative && a.Line == code);
+                    if (allowed >= 0 && allowUsed[allowed] < AllowList[allowed].Count)
                     {
-                        allowUsed[allowed] = true;
+                        allowUsed[allowed]++;
                         continue;
                     }
-                    violations.Add($"{relative}:{i + 1}: {problem}; {fix}: {lines[i].Trim()}");
+                    violations.Add($"{relative}:{i + 1}: {problem}; {fix}: {code}");
                 }
             }
         }
@@ -88,37 +114,130 @@ public partial class ErrorTextConventionTests
         violations.Should().BeEmpty(
             "exception text can hold the user's profile path (GitHub issue 176); route it through the redactor, " +
             "or add an entry with a reason to AllowList in this test when the text is not exception text");
-        AllowList.Where((_, i) => !allowUsed[i]).Select(a => $"{a.File}: {a.Fragment}").Should().BeEmpty(
-            "an AllowList entry that matches no line must be removed");
+        AllowList.Where((a, i) => allowUsed[i] != a.Count).Select(a => $"{a.File}: {a.Line}").Should().BeEmpty(
+            "an AllowList entry must match as many lines as its count; remove or correct an entry that matches fewer");
     }
 
     [Theory]
+    // .Message and .StackTrace reads
     [InlineData("StatusMessage = $\"Error: {ex.Message}\";", true)]
     [InlineData("x = ex.InnerException?.Message ?? ex.Message;", true)]
-    [InlineData("Debug.WriteLine($\"failed: {ex}\");", true)]
-    [InlineData("var s = ex.ToString();", true)]
+    [InlineData("sb.Append(inner.StackTrace);", true)]
+    [InlineData("var t = PathRedactor.None.Redact(ex.Message);", true)]
+    [InlineData("var t = Scrub.Redact(ex.Message);", true)]
     [InlineData("StatusMessage = $\"Error: {ErrorText.Of(ex)}\";", false)]
     [InlineData("stderr.WriteLine(\"error: \" + redactor.Redact(ex.Message));", false)]
+    [InlineData("stderr.WriteLine(\"error: \" + context.Redactor.Redact(ex.Message));", false)]
+    [InlineData("var t = PathRedactor.Default.Redact(ex.Message);", false)]
+    [InlineData("sb.Append(ErrorText.Redact(inner.StackTrace));", false)]
+    // a catch variable, formatted or turned into text
+    [InlineData("Debug.WriteLine($\"failed: {ex}\");", true)]
+    [InlineData("Debug.WriteLine($\"failed: {ex:G}\");", true)]
+    [InlineData("Debug.WriteLine($\"failed: {ex,-10}\");", true)]
+    [InlineData("var s = ex.ToString();", true)]
+    [InlineData("var s = \"failed: \" + ex;", true)]
+    [InlineData("var s = ex + \" failed\";", true)]
+    // an exception that is not a catch variable
+    [InlineData("Trace.TraceError(\"Unhandled exception: {0}\", e.Exception);", true)]
+    [InlineData("Debug.WriteLine($\"unobserved: {task.Exception}\");", true)]
+    [InlineData("sb.AppendLine(error);", true)]
+    [InlineData("Console.Error.WriteLine(error);", true)]
+    [InlineData("var s = string.Format(\"{0}\", error);", true)]
+    [InlineData("var s = $\"failed: {error,-10:G}\";", true)]
+    [InlineData("var s = \"failed: \" + ex.InnerException;", true)]
+    [InlineData("Trace.TraceError(\"Unhandled exception: {0}\", ErrorText.Full(e.Exception));", false)]
+    [InlineData("CrashLog.Write(\"Dispatcher.UnhandledException\", e.Exception, terminating: false);", false)]
+    [InlineData("ReportError(e.Exception);", false)]
+    [InlineData("var name = error.GetType().Name + \": \" + ErrorText.Of(error);", false)]
+    [InlineData("sb.Append(errorCount);", false)]
+    // not code, or not exception text
     [InlineData("StatusMessage = \"Saved\"; // ex.Message", false)]
     [InlineData("await MessageBox.ShowAsync(this, text);", false)]
     [InlineData("var n = count.ToString();", false)]
     public void Problem_FindsDirectReadsOfExceptionText(string line, bool found)
     {
-        (Problem(Code(line), new HashSet<string>(StringComparer.Ordinal) { "ex" }) is not null).Should().Be(found);
+        var names = new HashSet<string>(StringComparer.Ordinal) { "ex", "error" };
+        (Problem(Code(line).Trim(), names) is not null).Should().Be(found);
+    }
+
+    [Theory]
+    [InlineData("catch (IOException ex)", "ex")]
+    [InlineData("private void OnSaveFailed(object? sender, Exception e) =>", "e")]
+    [InlineData("IOException? stdoutError = null;", "stdoutError")]
+    [InlineData("if (x is InvalidDataException bad)", "bad")]
+    [InlineData("catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)", "ex")]
+    public void ExceptionNames_FindsCatchVariablesParametersAndLocals(string line, string name) =>
+        ExceptionNames([line]).Should().Equal(name);
+
+    /// <summary>The names of catch variables, and of parameters and locals of an exception type, in a file.</summary>
+    private static HashSet<string> ExceptionNames(IEnumerable<string> codeLines)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var code in codeLines)
+        {
+            foreach (Match m in CatchVariable().Matches(code)) names.Add(m.Groups[1].Value);
+            foreach (Match m in ExceptionVariable().Matches(code)) names.Add(m.Groups[1].Value);
+        }
+        return names;
     }
 
     /// <summary>What is wrong with a line of code, or null.</summary>
-    private static string? Problem(string code, IReadOnlySet<string> catchVariables)
+    private static string? Problem(string code, IReadOnlySet<string> exceptionNames)
     {
-        if (MessageAccess().IsMatch(RedactedMessage().Replace(code, "Redact(_)")))
-            return "reads .Message";
-        foreach (var name in catchVariables)
+        if (TextAccess().IsMatch(RedactedText().Replace(code, "Redact(_)")))
+            return "reads .Message or .StackTrace";
+
+        var expressions = exceptionNames.Select(Regex.Escape).Append(ExceptionMember).ToList();
+        foreach (var e in expressions)
         {
-            var escaped = Regex.Escape(name);
-            if (Regex.IsMatch(code, $@"\b{escaped}\.ToString\(\s*\)") || Regex.IsMatch(code, $@"\{{{escaped}(:[^}}]*)?\}}"))
-                return $"formats the caught exception '{name}' with ToString";
+            // {ex}, {ex:G}, {ex,-10}, {ex,-10:G}
+            if (Regex.IsMatch(code, $@"\{{\s*{e}\s*(,[^}}:]*)?(:[^}}]*)?\}}"))
+                return "formats an exception (its ToString holds the message and the stack trace)";
+            if (Regex.IsMatch(code, $@"(?<![\w.]){e}\s*\.ToString\(\s*\)"))
+                return "calls ToString on an exception";
+            if (Regex.IsMatch(code, $@"""\s*\+\s*{e}(?![\w.?(\[])") || Regex.IsMatch(code, $@"(?<![\w.]){e}\s*\+\s*\$?@?"""))
+                return "concatenates an exception with text";
+        }
+
+        foreach (Match call in TextSinkCall().Matches(code))
+        {
+            foreach (var argument in Arguments(code, call.Index + call.Length))
+            {
+                if (expressions.Any(e => Regex.IsMatch(argument, $@"^{e}!?$")))
+                    return "passes an exception to a call that writes it as text";
+            }
         }
         return null;
+    }
+
+    /// <summary>The top-level arguments of the call whose argument list starts at <paramref name="start"/>, trimmed.</summary>
+    private static List<string> Arguments(string code, int start)
+    {
+        var arguments = new List<string>();
+        int depth = 0, from = start;
+        bool inString = false;
+        for (int i = start; i < code.Length; i++)
+        {
+            char c = code[i];
+            if (c == '"' && (i == 0 || code[i - 1] != '\\')) inString = !inString;
+            if (inString) continue;
+            if (c is '(' or '[' or '{') depth++;
+            else if (c is ')' or ']' or '}')
+            {
+                if (depth == 0)
+                {
+                    arguments.Add(code[from..i].Trim());
+                    break;
+                }
+                depth--;
+            }
+            else if (c == ',' && depth == 0)
+            {
+                arguments.Add(code[from..i].Trim());
+                from = i + 1;
+            }
+        }
+        return arguments;
     }
 
     /// <summary>The line without a <c>//</c> comment (a line that is a comment gives an empty string).</summary>

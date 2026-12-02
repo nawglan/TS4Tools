@@ -145,6 +145,9 @@ internal sealed class ScanReport
 /// </summary>
 internal static partial class ScanEngine
 {
+    /// <summary>The length at which a resource-level failure message is cut, after the redaction.</summary>
+    internal const int MaxMessageLength = 200;
+
     /// <summary>A registry with exactly the TS4Tools wrappers (no plugins), default factory for everything else.</summary>
     public static ResourceHandlerRegistry CreateRegistry()
     {
@@ -152,11 +155,6 @@ internal static partial class ScanEngine
         registry.DiscoverHandlers(typeof(UnsupportedResourceVersionException).Assembly);
         return registry;
     }
-
-    /// <summary>Finds *.package files under each root (a root may also be a single package file).</summary>
-    /// <exception cref="CliException">A root does not exist.</exception>
-    public static List<(string FullPath, string Display)> FindPackages(IReadOnlyList<string> roots) =>
-        FindPackages(roots, PathRedactor.Default);
 
     /// <summary>
     /// Finds *.package files under each root (a root may also be a single package file). The display paths do not
@@ -194,14 +192,6 @@ internal static partial class ScanEngine
         result.Sort((a, b) => string.CompareOrdinal(a.Item2, b.Item2));
         return result;
     }
-
-    public static Task<ScanReport> ScanAsync(
-        IReadOnlyList<string> roots,
-        ScanOptions options,
-        IResourceHandlerRegistry registry,
-        Action<int, int>? progress,
-        CancellationToken cancellationToken) =>
-        ScanAsync(roots, options, registry, PathRedactor.Default, progress, cancellationToken);
 
     /// <summary>
     /// Scans every package under <paramref name="roots"/>. Every text in the report (root names, package paths,
@@ -410,8 +400,8 @@ internal static partial class ScanEngine
         return (ScanClass.ParseError, message);
     }
 
-    /// <summary>One line for a resource-level failure: redacted first, then cut to 200 characters.</summary>
-    internal static string Describe(Exception ex, PathRedactor redactor) => redactor.DescribeShort(ex, 200);
+    /// <summary>One line for a resource-level failure: redacted first, then cut to <see cref="MaxMessageLength"/> characters.</summary>
+    internal static string Describe(Exception ex, PathRedactor redactor) => redactor.DescribeShort(ex, MaxMessageLength);
 
     /// <summary>Groups messages that differ only in numbers (offsets, counts, versions).</summary>
     internal static string Normalise(string message) => DigitsRegex().Replace(message, "#");

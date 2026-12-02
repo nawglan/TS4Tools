@@ -34,6 +34,9 @@ public sealed class ErrorTextTests : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* best effort */ }
     }
 
+    /// <summary>The text that stands for the profile folder on this system: <c>~</c>, or <c>%USERPROFILE%</c> on Windows.</summary>
+    private string Token => _redactor.Redact(_profile);
+
     /// <summary>A path below the fake profile that does not exist.</summary>
     private string Missing(string name) => Path.Combine(_profile, "Documents", name);
 
@@ -56,7 +59,7 @@ public sealed class ErrorTextTests : IDisposable
     {
         text.Should().NotBeNull();
         text.Should().NotContain(_marker);
-        text.Should().Contain(PathRedactor.ProfileToken + Path.DirectorySeparatorChar + "Documents");
+        text.Should().Contain(Token + Path.DirectorySeparatorChar + "Documents");
     }
 
     #region Helper
@@ -86,10 +89,18 @@ public sealed class ErrorTextTests : IDisposable
     }
 
     [Fact]
-    public void UseRedactor_RestoresTheDefaultWhenDisposed()
+    public void Fallback_InThisTestAssembly_HidesNothing()
+    {
+        // TestAssemblySetup sets it, so that error text in the other tests does not change with the machine.
+        ErrorText.Fallback.Should().BeSameAs(PathRedactor.None);
+        ErrorText.Redactor.Should().BeSameAs(PathRedactor.None);
+    }
+
+    [Fact]
+    public void UseRedactor_RestoresTheFallbackWhenDisposed()
     {
         var ex = MissingFileException();
-        ErrorText.Redactor.Should().BeSameAs(PathRedactor.Default);
+        ErrorText.Redactor.Should().BeSameAs(ErrorText.Fallback);
         using (ErrorText.UseRedactor(_redactor))
         {
             ErrorText.Redactor.Should().BeSameAs(_redactor);
@@ -99,7 +110,7 @@ public sealed class ErrorTextTests : IDisposable
             }
             ErrorText.Redactor.Should().BeSameAs(_redactor);
         }
-        ErrorText.Redactor.Should().BeSameAs(PathRedactor.Default);
+        ErrorText.Redactor.Should().BeSameAs(ErrorText.Fallback);
     }
 
     #endregion
@@ -124,6 +135,46 @@ public sealed class ErrorTextTests : IDisposable
 
         vm.HasOpenPackage.Should().BeFalse();
         ShouldBeRedacted(vm.StatusMessage);
+    }
+
+    [Fact]
+    public async Task OpenRecentFile_FileIsGone_StatusHidesTheProfile()
+    {
+        var path = Missing("gone.package");
+        var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(), _ => null)
+        {
+            ResourceOpsDialogs = new FakeResourceOpsDialogService(),
+        };
+
+        using (ErrorText.UseRedactor(_redactor))
+        {
+            await vm.OpenRecentFileCommand.ExecuteAsync(path);
+        }
+
+        vm.StatusMessage.Should().StartWith("File not found: ");
+        ShouldBeRedacted(vm.StatusMessage);
+    }
+
+    [Fact]
+    public void ValueViewer_LoadError_StackTraceHidesTheProfile()
+    {
+        // A build from a checkout below the profile puts source paths with the account name into the stack trace.
+        var ex = new TracedException(Path.Combine(_profile, "Documents", "src", "Reader.cs"));
+        var viewer = new ValueViewerViewModel();
+
+        using (ErrorText.UseRedactor(_redactor))
+        {
+            viewer.LoadError("T:0x1 G:0x0 I:0x2", ex);
+        }
+
+        viewer.Text.Should().Contain("Stack trace:").And.Contain("Reader.cs:line 7");
+        ShouldBeRedacted(viewer.Text);
+    }
+
+    /// <summary>An exception whose stack trace names a source file, as a debug build from a checkout does.</summary>
+    private sealed class TracedException(string sourceFile) : Exception("cannot read")
+    {
+        public override string StackTrace => $"   at Reader.Read() in {sourceFile}:line 7";
     }
 
     [Fact]

@@ -35,8 +35,9 @@ internal static class ScanCommand
         are listed. Exit code 1 if any resource is unwrapped,
         unsupported-version, parse-error or roundtrip-mismatch, or a package failed to open
         (empty, legacy-normalized and repaired-read resources do not count).
-        The output and the reports do not show the user profile folder: it is shown as '~', and
-        messages show each scanned path as the folder name that 'roots' in the report has.
+        The output and the reports do not show the user profile folder: it is shown as '~' (on
+        Windows '%USERPROFILE%'), and messages show each scanned path as the folder name that
+        'roots' in the report has.
 
         Options:
           --json <file>       Write the full report as JSON.

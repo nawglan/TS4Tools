@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Media.Imaging;
 using AwesomeAssertions;
 using TS4Tools.Package;
+using TS4Tools.Privacy;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.Tests.Mocks;
 using TS4Tools.UI.ViewModels;
@@ -194,6 +195,52 @@ public sealed class ShellEditTests
 
         vm.StatusMessage.Should().Contain("failed to start");
         fs.OperationLog.Should().Contain(l => l.StartsWith("DeleteFile", StringComparison.Ordinal));
+    }
+
+    /// <summary>A fake profile folder above the temp folder of <see cref="MockFileSystemService"/> (GitHub issue 176).</summary>
+    private static readonly PathRedactor TmpIsTheProfile = new("/tmp", null, PathRules.Unix);
+
+    [Fact]
+    public async Task OpenInTextEditor_EditorBelowTheProfileFailsToStart_StatusHidesTheProfile()
+    {
+        var launcher = new FakeLauncher((_, _) => throw new InvalidOperationException("cannot start /tmp/bin/editor"));
+        var (vm, _, _) = await CreateAsync(new AppSettings { TextEditorCommand = "/tmp/bin/editor" }, launcher);
+        await SelectAsync(vm, TextKey);
+
+        using (ErrorText.UseRedactor(TmpIsTheProfile))
+        {
+            await vm.OpenInTextEditorCommand.ExecuteAsync(null);
+            await vm.LastTextEditorSession;
+        }
+
+        vm.StatusMessage.Should().Be("Application failed to start: ~/bin/editor (cannot start ~/bin/editor)");
+    }
+
+    [Fact]
+    public async Task EditInTextEditor_TheEditedFileCannotBeRead_KeptPathHidesTheProfile()
+    {
+        var edited = "<I n=\"edited\"/>"u8.ToArray();
+        MockFileSystemService? fs = null;
+        string? editorFile = null;
+        var launcher = new FakeLauncher(async (_, args) =>
+        {
+            editorFile = args;
+            await fs!.WriteAllBytesAsync(args, edited);
+        });
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { TextEditorCommand = "ed" }, launcher);
+        fs = mockFs;
+        mockFs.BeforeReadBytes = _ => throw new IOException("the file is in use");
+        await SelectAsync(vm, TextKey);
+
+        using (ErrorText.UseRedactor(TmpIsTheProfile))
+        {
+            await vm.EditInTextEditorCommand.ExecuteAsync(null);
+        }
+
+        editorFile.Should().StartWith("/tmp/mock");
+        vm.StatusMessage.Should().Be(
+            $"Text editor error: the file is in use. The edited data was kept: ~{editorFile!["/tmp".Length..]}");
+        mockFs.BeforeReadBytes = null;
     }
 
     [Fact]

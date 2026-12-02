@@ -6,15 +6,16 @@ using TS4Tools.Privacy;
 
 namespace TS4Tools.Cli;
 
-/// <summary>Output streams and cancellation shared by the commands.</summary>
-internal sealed record CliContext(TextWriter Out, TextWriter Err, CancellationToken CancellationToken)
+/// <summary>Output streams, the redactor and cancellation shared by the commands.</summary>
+/// <param name="Out">Normal output.</param>
+/// <param name="Err">Error and warning output.</param>
+/// <param name="Redactor">
+/// Hides the user profile folder in error and warning text, which users paste into issues (GitHub issue 176).
+/// Normal output (file lists, --json of info/list/compare, manifest.json) is not redacted: scripts read it.
+/// </param>
+/// <param name="CancellationToken">Cancels the command.</param>
+internal sealed record CliContext(TextWriter Out, TextWriter Err, PathRedactor Redactor, CancellationToken CancellationToken)
 {
-    /// <summary>
-    /// Hides the user profile folder in error and warning text, which users paste into issues (GitHub issue 176).
-    /// Normal output (file lists, --json of info/list/compare, manifest.json) is not redacted: scripts read it.
-    /// </summary>
-    public PathRedactor Redactor { get; init; } = PathRedactor.Default;
-
     public void Warn(string message) => Err.WriteLine("warning: " + Redactor.Redact(message));
 }
 
@@ -35,6 +36,7 @@ internal static class CliApp
         (ResourceCommands.ReplaceSpec, ResourceCommands.ReplaceAsync),
     ];
 
+    /// <summary>Runs a command with <see cref="PathRedactor.Default"/>, the redactor for the user that runs the tool.</summary>
     public static Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr,
         CancellationToken cancellationToken = default) =>
         RunAsync(args, stdout, stderr, PathRedactor.Default, cancellationToken);
@@ -44,7 +46,7 @@ internal static class CliApp
         PathRedactor redactor, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(redactor);
-        var context = new CliContext(stdout, stderr, cancellationToken) { Redactor = redactor };
+        var context = new CliContext(stdout, stderr, redactor, cancellationToken);
         if (args.Count == 0)
         {
             stderr.Write(GeneralHelp());

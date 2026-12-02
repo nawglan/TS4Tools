@@ -34,6 +34,9 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="TS4Tools.Core.Tests" />
+    <!-- The CLI (assembly name ts4tools) and its tests use the internal members of TS4Tools.Privacy.PathRedactor. -->
+    <InternalsVisibleTo Include="ts4tools" />
+    <InternalsVisibleTo Include="TS4Tools.Cli.Tests" />
   </ItemGroup>
 
   <ItemGroup>
