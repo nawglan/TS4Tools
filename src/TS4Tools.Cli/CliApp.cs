@@ -2,13 +2,20 @@
 // each command documents the legacy code its behaviour follows.
 
 using TS4Tools.Cli.Commands;
+using TS4Tools.Privacy;
 
 namespace TS4Tools.Cli;
 
 /// <summary>Output streams and cancellation shared by the commands.</summary>
 internal sealed record CliContext(TextWriter Out, TextWriter Err, CancellationToken CancellationToken)
 {
-    public void Warn(string message) => Err.WriteLine("warning: " + message);
+    /// <summary>
+    /// Hides the user profile folder in error and warning text, which users paste into issues (GitHub issue 176).
+    /// Normal output (file lists, --json of info/list/compare, manifest.json) is not redacted: scripts read it.
+    /// </summary>
+    public PathRedactor Redactor { get; init; } = PathRedactor.Default;
+
+    public void Warn(string message) => Err.WriteLine("warning: " + Redactor.Redact(message));
 }
 
 /// <summary>Entry point logic: parses the command name, dispatches and maps errors to exit codes.</summary>
@@ -28,10 +35,16 @@ internal static class CliApp
         (ResourceCommands.ReplaceSpec, ResourceCommands.ReplaceAsync),
     ];
 
+    public static Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr,
+        CancellationToken cancellationToken = default) =>
+        RunAsync(args, stdout, stderr, PathRedactor.Default, cancellationToken);
+
+    /// <summary>Runs a command; <paramref name="redactor"/> hides folders in error, warning and scan output.</summary>
     public static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr,
-        CancellationToken cancellationToken = default)
+        PathRedactor redactor, CancellationToken cancellationToken = default)
     {
-        var context = new CliContext(stdout, stderr, cancellationToken);
+        ArgumentNullException.ThrowIfNull(redactor);
+        var context = new CliContext(stdout, stderr, cancellationToken) { Redactor = redactor };
         if (args.Count == 0)
         {
             stderr.Write(GeneralHelp());
@@ -75,7 +88,7 @@ internal static class CliApp
         }
         catch (UsageException ex)
         {
-            return UsageError(stderr, ex.Message);
+            return UsageError(stderr, redactor.Redact(ex.Message));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -85,13 +98,13 @@ internal static class CliApp
         catch (Exception ex) when (ex is CliException or IOException or UnauthorizedAccessException
                                        or PackageFormatException or ResourceFormatException)
         {
-            stderr.WriteLine("error: " + ex.Message);
+            stderr.WriteLine("error: " + redactor.Redact(ex.Message));
             return ExitCodes.Failure;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // Anything else (e.g. from a wrapper on malformed data) still honours the documented exit codes.
-            stderr.WriteLine($"error: {ex.GetType().Name}: {ex.Message}");
+            stderr.WriteLine("error: " + redactor.Describe(ex));
             return ExitCodes.Failure;
         }
     }

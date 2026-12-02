@@ -705,7 +705,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         }
         catch (Exception ex) when (IsReadFailure(ex))
         {
-            return $"(error: {(ex.InnerException ?? ex).Message})";
+            return $"(error: {ErrorText.Of(ex.InnerException ?? ex)})";
         }
     }
 

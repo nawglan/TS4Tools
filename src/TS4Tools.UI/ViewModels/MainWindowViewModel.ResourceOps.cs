@@ -416,7 +416,7 @@ public partial class MainWindowViewModel
         catch (Exception ex) when (ex is InvalidDataException or ResourceFormatException or ArgumentException or InvalidOperationException)
         {
             // Source: BrowserWidget.cs lines 212-219 ("Resource names cannot be added...")
-            StatusMessage = $"Resource names cannot be added: {ex.Message}";
+            StatusMessage = $"Resource names cannot be added: {ErrorText.Of(ex)}";
             return false;
         }
 
@@ -489,7 +489,7 @@ public partial class MainWindowViewModel
             catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException or ResourceFormatException)
             {
                 // Keep the entry empty if the wrapper cannot create a new resource.
-                Debug.WriteLine($"CreateNewResource failed for {key}: {ex.Message}");
+                Debug.WriteLine($"CreateNewResource failed for {key}: {ErrorText.Of(ex)}");
             }
 
             var item = AddResourceItem(entry, select: true);
@@ -620,7 +620,7 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            await ResourceOpsDialogs.ShowMessageAsync($"Could not open file:\n{path}.\nNo changes made.\n\n{ex.Message}", "Replace Resource");
+            await ResourceOpsDialogs.ShowMessageAsync(ErrorText.Redact($"Could not open file:\n{path}.\nNo changes made.\n\n{ErrorText.Of(ex)}"), "Replace Resource");
             return;
         }
 
@@ -846,7 +846,7 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or PackageFormatException)
         {
-            StatusMessage = $"Copy error: {ex.Message}";
+            StatusMessage = $"Copy error: {ErrorText.Of(ex)}";
         }
     }
 
@@ -1417,7 +1417,7 @@ public partial class MainWindowViewModel
         {
             failed = true;
             ApplyFilter();
-            await ResourceOpsDialogs.ShowMessageAsync($"Could not clean up the DBC import.\n{ex.Message}", title);
+            await ResourceOpsDialogs.ShowMessageAsync($"Could not clean up the DBC import.\n{ErrorText.Of(ex)}", title);
         }
 
         return new(merged, total, stopped, failed);
@@ -1472,7 +1472,7 @@ public partial class MainWindowViewModel
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                StatusMessage = $"Import error: {ex.Message}";
+                StatusMessage = $"Import error: {ErrorText.Of(ex)}";
                 return;
             }
 
@@ -1796,7 +1796,7 @@ public partial class MainWindowViewModel
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 ApplyFilter();
-                await ResourceOpsDialogs.ShowMessageAsync($"Could not import all resources - aborting.\n{ex.Message}", title);
+                await ResourceOpsDialogs.ShowMessageAsync($"Could not import all resources - aborting.\n{ErrorText.Of(ex)}", title);
             }
         }
         finally
@@ -2098,7 +2098,7 @@ public partial class MainWindowViewModel
                 if (skipAll) continue;
                 // Source: Import.cs lines 370-389 ("Skip this", "Skip all", "Abort")
                 var choice = await ResourceOpsDialogs.AskChoiceAsync(
-                    $"Could not open package {Path.GetFileName(filename)}.\n{ex.Message}", title,
+                    $"Could not open package {Path.GetFileName(filename)}.\n{ErrorText.Of(ex)}", title,
                     ["Skip this", "Skip all", "Abort"], defaultIndex: 0, cancelIndex: 2);
                 if (choice == 0) continue;
                 if (choice == 1)
@@ -2154,7 +2154,7 @@ public partial class MainWindowViewModel
                         sourceChanged |= await MergeNameMapAsync(nameMap, create: true, replace: rename, busy);
                     }
                     var rk = current != null ? $"(RK: {ResourceDetailsViewModel.FormatKey(current.Key)})\n" : "(RK is null)\n";
-                    await ResourceOpsDialogs.ShowMessageAsync($"Could not import all resources - aborting.\n{rk}{ex.Message}", title);
+                    await ResourceOpsDialogs.ShowMessageAsync($"Could not import all resources - aborting.\n{rk}{ErrorText.Of(ex)}", title);
                     abort = true;
                 }
 
@@ -2299,7 +2299,7 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PackageFormatException)
         {
-            StatusMessage = $"Export error: {ex.Message}";
+            StatusMessage = $"Export error: {ErrorText.Of(ex)}";
         }
         finally
         {
@@ -2394,7 +2394,7 @@ public partial class MainWindowViewModel
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PackageFormatException)
                     {
-                        Debug.WriteLine($"Export of {file} failed: {ex.Message}");
+                        Debug.WriteLine($"Export of {file} failed: {ErrorText.Of(ex)}");
                         errors++;
                     }
                 }
@@ -2477,7 +2477,7 @@ public partial class MainWindowViewModel
             }
             catch (Exception ex) when (ex is PackageFormatException or InvalidDataException or IOException or UnauthorizedAccessException)
             {
-                await ResourceOpsDialogs.ShowMessageAsync($"Export cannot begin.  Could not open target package:\n{targetPath}\n\n{ex.Message}", "Export to package");
+                await ResourceOpsDialogs.ShowMessageAsync(ErrorText.Redact($"Export cannot begin.  Could not open target package:\n{targetPath}\n\n{ErrorText.Of(ex)}"), "Export to package");
                 return;
             }
 
@@ -2557,7 +2557,7 @@ public partial class MainWindowViewModel
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PackageFormatException or ResourceFormatException)
                 {
-                    StatusMessage = $"Export error: {ex.Message}";
+                    StatusMessage = $"Export error: {ErrorText.Of(ex)}";
                     stopped = false;
                 }
             }

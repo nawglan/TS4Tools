@@ -201,7 +201,7 @@ public sealed class WrapperRegistryService
 
         var files = errors.Select(e => Path.GetFileName(e.Path)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var first = errors[0];
-        return $"{errors.Count} wrapper plugin problem(s) in {string.Join(", ", files)}: {first.Message}" +
+        return $"{errors.Count} wrapper plugin problem(s) in {string.Join(", ", files)}: {ErrorText.Redact(first.Message)}" +
                " (see Settings > Manage Wrappers)";
     }
 }

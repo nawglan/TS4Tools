@@ -219,7 +219,7 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex)
         {
-            StatusMessage = $"Application failed to start: {command} ({ex.Message})";
+            StatusMessage = $"Application failed to start: {command} ({ErrorText.Of(ex)})";
         }
         finally
         {
@@ -310,7 +310,7 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex)
         {
-            StatusMessage = $"Text editor error: {ex.Message}";
+            StatusMessage = $"Text editor error: {ErrorText.Of(ex)}";
         }
         finally
         {

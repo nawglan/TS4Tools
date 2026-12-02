@@ -1,5 +1,7 @@
 // ts4tools console entry point. No legacy equivalent (s4pe is GUI-only, legacy_references/Sims4Tools/s4pe/Program.cs).
 
+using TS4Tools.Privacy;
+
 namespace TS4Tools.Cli;
 
 internal static class Program
@@ -38,7 +40,7 @@ internal static class Program
 
         if (stdoutError != null)
         {
-            try { await stderr.WriteLineAsync("error: writing output: " + stdoutError.Message).ConfigureAwait(false); }
+            try { await stderr.WriteLineAsync("error: writing output: " + PathRedactor.Default.RedactMessage(stdoutError)).ConfigureAwait(false); }
             catch (IOException) { /* nowhere left to report it */ }
             exitCode = ExitCodes.Failure;
         }

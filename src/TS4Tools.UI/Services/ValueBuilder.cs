@@ -80,7 +80,7 @@ public static class ValueBuilder
                 }
                 catch (TargetInvocationException ex)
                 {
-                    sb.Append('\n').Append(prop.Name).Append(": (Exception: ").Append(ex.InnerException?.Message ?? ex.Message).Append(')');
+                    sb.Append('\n').Append(prop.Name).Append(": (Exception: ").Append(ErrorText.Of(ex.InnerException ?? ex)).Append(')');
                     continue;
                 }
 
@@ -179,7 +179,7 @@ public static class ValueBuilder
             }
             catch (Exception ex) when (ex is TargetInvocationException or ArgumentException or IndexOutOfRangeException)
             {
-                sb.Append("\n   [").Append(index).Append("]: (Exception: ").Append(ex.InnerException?.Message ?? ex.Message).Append(')');
+                sb.Append("\n   [").Append(index).Append("]: (Exception: ").Append(ErrorText.Of(ex.InnerException ?? ex)).Append(')');
                 continue;
             }
 

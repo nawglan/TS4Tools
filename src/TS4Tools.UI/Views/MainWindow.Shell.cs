@@ -330,7 +330,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            _viewModel.StatusMessage = $"Start up error: {ex.Message}";
+            _viewModel.StatusMessage = $"Start up error: {ErrorText.Of(ex)}";
         }
     }
 }

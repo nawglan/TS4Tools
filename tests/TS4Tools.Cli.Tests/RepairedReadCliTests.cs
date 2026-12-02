@@ -26,7 +26,7 @@ public class RepairedReadCliTests
     /// Writes a package with one valid, ZLIB-compressed STBL, then flips bits in the last byte of its stored chunk
     /// (the Adler-32 trailer). The library never writes such a stream, so the file is patched.
     /// </summary>
-    private static async Task<string> CreateAsync(Scratch scratch)
+    internal static async Task<string> CreateAsync(Scratch scratch)
     {
         var stbl = new StblResource(Key, ReadOnlyMemory<byte>.Empty);
         stbl.Add(1, new string('A', 400));

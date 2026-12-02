@@ -178,6 +178,13 @@ internal static class ScanOutput
 
     private static string Md(string text) => text.Replace("|", "\\|", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal);
 
+    /// <summary>
+    /// Text outside a code span. A message can hold two paths that start with '~' (the user profile), and GitHub
+    /// renders text between two tildes as strikethrough, so '~' is escaped. Inside a code span use <see cref="Md"/>:
+    /// a backslash there is shown as it is.
+    /// </summary>
+    private static string MdText(string text) => Md(text).Replace("~", "\\~", StringComparison.Ordinal);
+
     private static string N(long n) => n.ToString("N0", CultureInfo.InvariantCulture);
 
     public static async Task WriteMarkdownAsync(ScanReport report, string path, CancellationToken ct)
@@ -256,7 +263,7 @@ internal static class ScanOutput
             foreach (var t in repairedTypes)
             {
                 var s = t.Samples[(int)ScanClass.RepairedRead].FirstOrDefault();
-                string sample = s is null ? "" : $"`{KeyFormat.Compact(s.Key)}` in `{Md(s.Package)}`{(s.Detail.Length > 0 ? " — " + Md(s.Detail) : "")}";
+                string sample = s is null ? "" : $"`{KeyFormat.Compact(s.Key)}` in `{Md(s.Package)}`{(s.Detail.Length > 0 ? " — " + MdText(s.Detail) : "")}";
                 sb.AppendLine(CultureInfo.InvariantCulture,
                     $"| `{KeyFormat.Hex32(t.ResourceType)}` | {Md(Tag(t.ResourceType))} | {Md(t.Wrapper)} | {N(RepairedCount(t))} | {sample} |");
             }
@@ -299,7 +306,7 @@ internal static class ScanOutput
                 foreach (ScanClass c in new[] { ScanClass.UnsupportedVersion, ScanClass.ParseError, ScanClass.RoundtripMismatch })
                     foreach (var s in t.Samples[(int)c])
                         sb.AppendLine(CultureInfo.InvariantCulture,
-                            $"- {ClassName(c)}: `{KeyFormat.Compact(s.Key)}` in `{Md(s.Package)}`{(s.Detail.Length > 0 ? " — " + Md(s.Detail) : "")}");
+                            $"- {ClassName(c)}: `{KeyFormat.Compact(s.Key)}` in `{Md(s.Package)}`{(s.Detail.Length > 0 ? " — " + MdText(s.Detail) : "")}");
                 sb.AppendLine();
             }
         }
@@ -348,7 +355,7 @@ internal static class ScanOutput
         if (report.FailedPackages.Count == 0)
             sb.AppendLine("None.");
         foreach (var f in report.FailedPackages)
-            sb.AppendLine(CultureInfo.InvariantCulture, $"- `{Md(f.Package)}`: {Md(f.Message)}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"- `{Md(f.Package)}`: {MdText(f.Message)}");
 
         await File.WriteAllTextAsync(path, sb.ToString(), new UTF8Encoding(false), ct).ConfigureAwait(false);
     }

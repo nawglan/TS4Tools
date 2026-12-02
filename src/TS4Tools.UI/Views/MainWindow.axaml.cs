@@ -318,7 +318,7 @@ public partial class MainWindow : Window, IAsyncDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            _viewModel.StatusMessage = $"Import error: {ex.Message}";
+            _viewModel.StatusMessage = $"Import error: {ErrorText.Of(ex)}";
         }
     }
 

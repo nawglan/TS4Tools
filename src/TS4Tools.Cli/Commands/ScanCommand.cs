@@ -35,6 +35,8 @@ internal static class ScanCommand
         are listed. Exit code 1 if any resource is unwrapped,
         unsupported-version, parse-error or roundtrip-mismatch, or a package failed to open
         (empty, legacy-normalized and repaired-read resources do not count).
+        The output and the reports do not show the user profile folder: it is shown as '~', and
+        messages show each scanned path as the folder name that 'roots' in the report has.
 
         Options:
           --json <file>       Write the full report as JSON.
@@ -67,7 +69,7 @@ internal static class ScanCommand
             }
         }
 
-        var report = await ScanEngine.ScanAsync(args.Positionals, options, registry, Progress, context.CancellationToken)
+        var report = await ScanEngine.ScanAsync(args.Positionals, options, registry, context.Redactor, Progress, context.CancellationToken)
             .ConfigureAwait(false);
 
         ScanOutput.WriteConsole(report, context.Out, args.Has("--all"));
@@ -75,13 +77,13 @@ internal static class ScanCommand
         {
             CreateParent(json);
             await ScanOutput.WriteJsonAsync(report, json, context.CancellationToken).ConfigureAwait(false);
-            context.Out.WriteLine($"JSON report: {json}");
+            context.Out.WriteLine($"JSON report: {context.Redactor.Redact(json)}");
         }
         if (args.Get("--markdown") is { } md)
         {
             CreateParent(md);
             await ScanOutput.WriteMarkdownAsync(report, md, context.CancellationToken).ConfigureAwait(false);
-            context.Out.WriteLine($"Markdown report: {md}");
+            context.Out.WriteLine($"Markdown report: {context.Redactor.Redact(md)}");
         }
         return report.HasProblems ? ExitCodes.Failure : ExitCodes.Success;
     }

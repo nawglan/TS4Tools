@@ -108,7 +108,7 @@ public partial class ValueViewerViewModel : ViewModelBase
         {
             sb.Append("\r\nSource: ").Append(inner.Source);
             sb.Append("\r\nAssembly: ").Append(inner.TargetSite?.DeclaringType?.Assembly.FullName);
-            sb.Append("\r\n").Append(inner.Message);
+            sb.Append("\r\n").Append(ErrorText.Of(inner));
             sb.Append("\r\n----\r\nStack trace:\r\n").Append(inner.StackTrace).Append("\r\n----\r\n");
         }
         Text = sb.ToString();
@@ -129,7 +129,7 @@ public partial class ValueViewerViewModel : ViewModelBase
         }
         catch (Exception ex) when (ex is TargetInvocationException or InvalidOperationException or NotSupportedException or ArgumentException)
         {
-            Text = Decorate($"(Exception building value: {(ex.InnerException ?? ex).Message})");
+            Text = Decorate($"(Exception building value: {ErrorText.Of(ex.InnerException ?? ex)})");
         }
     }
 

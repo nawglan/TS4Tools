@@ -200,7 +200,7 @@ public sealed class HelperManager
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[TS4Tools] Failed to parse helper file {file}: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"[TS4Tools] Failed to parse helper file {file}: {ErrorText.Of(ex)}");
             }
         }
 
@@ -713,7 +713,7 @@ public sealed class HelperInstance
             return new HelperExecutionResult
             {
                 Success = false,
-                ErrorMessage = ex.Message,
+                ErrorMessage = ErrorText.Of(ex),
                 UnreadFile = keptFile
             };
         }
@@ -775,7 +775,7 @@ public sealed class HelperInstance
             return new HelperExecutionResult
             {
                 Success = false,
-                ErrorMessage = ex.Message
+                ErrorMessage = ErrorText.Of(ex)
             };
         }
     }
@@ -801,8 +801,8 @@ public sealed class HelperInstance
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Failed to start helper: {ex.Message}");
-            throw new InvalidOperationException($"Failed to start '{command}': {ex.Message}", ex);
+            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Failed to start helper: {ErrorText.Of(ex)}");
+            throw new InvalidOperationException($"Failed to start '{command}': {ErrorText.Of(ex)}", ex);
         }
 
         await process.WaitForExitAsync();

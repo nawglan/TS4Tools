@@ -1,4 +1,5 @@
 using TS4Tools.Package;
+using TS4Tools.Privacy;
 
 namespace TS4Tools.Cli.Tests;
 
@@ -32,6 +33,15 @@ internal static class CliRunner
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
         int code = await CliApp.RunAsync(args, stdout, stderr);
+        return new CliRun(code, stdout.ToString(), stderr.ToString());
+    }
+
+    /// <summary>Runs the CLI with <paramref name="redactor"/> in place of the one built from the user's profile.</summary>
+    public static async Task<CliRun> RunAsync(PathRedactor redactor, params string[] args)
+    {
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        int code = await CliApp.RunAsync(args, stdout, stderr, redactor);
         return new CliRun(code, stdout.ToString(), stderr.ToString());
     }
 }

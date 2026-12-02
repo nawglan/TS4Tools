@@ -24,6 +24,28 @@ Game tuning types (`TextResource`):
   from `manifest.json`, so a directory that 0.5.0 unpacked still packs.
 - `ts4tools scan` does not count these types as unwrapped. A scan that exited 1 only because of them now exits 0.
 
+Command-line tool (`ts4tools`), paths in error text:
+
+- The error and warning lines of every `ts4tools` command show the user profile folder as `~`. A Documents folder
+  that is not below the profile folder shows as `{Documents}`. Users paste this text into issues, and it must not
+  show the account name. The normal output of `info`, `list`, `unpack`, `pack`, `compare`, `extract` and `replace`
+  does not change.
+- `scan` does the same in its console output and in its JSON and Markdown reports. A message shows a scanned path
+  as the name that `roots` in the report has. A root that is the profile folder shows as `~` in `roots`. When a root
+  is above the profile folder, a package in the profile folder has a path that starts with `~/`.
+- The `JSON report:` and `Markdown report:` lines of `scan`, and its `path not found:` error, show the profile folder
+  as `~`.
+- In the Markdown report, a `~` in a message outside a code span is written as `\~`, so that GitHub does not show
+  text between two paths as struck through.
+
+Application (`TS4Tools.UI`), paths in error text:
+
+- Error text in the status bar, in dialogs and in viewer panes shows the user profile folder as `~`, and a
+  Documents folder that is not below the profile folder as `{Documents}`. This includes the plugin load errors in
+  Manage Wrappers, the error text of helpers and of the update check, and the entries of the crash log. A dialog
+  that shows a path next to error text shows `~` in that path too. Other text, for example the window title and the
+  recent files list, does not change.
+
 ## 0.5.0
 
 Code that uses the members in "Breaking API changes" does not compile against 0.5.0 until you change it. All of

@@ -141,6 +141,8 @@ There is no single-resource `add` or `delete` command: use `unpack`/`pack`, or t
 warning) files in `resources/` whose names are not keys. `scan` exits 1 when a package holds any type without a wrapper,
 which is normal for game data: read its per-class counts (`parse-error` and `roundtrip-mismatch` must be 0; `legacy-normalized` is fine: the file stores a field that the legacy writer always recomputes, and nothing else differs; `repaired-read` means the file has a damaged zlib stream that the reader repaired, so look at the sample before you save that resource) or compare
 them with a scan of the original.
+Error and warning lines of every command, and the output and reports of `scan`, show the user profile folder as `~`,
+so you can paste them into an issue. In `scan` messages, a scanned path shows as its folder name.
 
 ### Typed edits (library script)
 

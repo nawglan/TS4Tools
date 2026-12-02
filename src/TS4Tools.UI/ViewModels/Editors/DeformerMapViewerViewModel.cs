@@ -164,7 +164,7 @@ public partial class DeformerMapViewerViewModel : ViewModelBase, IDisposable
             SkinImage = null;
             RobeImage = null;
             IsPreviewAvailable = false;
-            StatusMessage = $"Failed to decode deformer map: {ex.Message}";
+            StatusMessage = $"Failed to decode deformer map: {ErrorText.Of(ex)}";
         }
     }
 

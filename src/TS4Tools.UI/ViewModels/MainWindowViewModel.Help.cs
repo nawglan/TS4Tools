@@ -69,7 +69,7 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"[TS4Tools] Could not open {target}: {ex.Message}");
+            Debug.WriteLine($"[TS4Tools] Could not open {target}: {ErrorText.Of(ex)}");
         }
     }
 
@@ -232,7 +232,7 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"[TS4Tools] Startup update check failed: {ex.Message}");
+            Debug.WriteLine($"[TS4Tools] Startup update check failed: {ErrorText.Of(ex)}");
         }
     }
 }
