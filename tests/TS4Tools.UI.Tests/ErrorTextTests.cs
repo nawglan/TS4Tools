@@ -12,8 +12,8 @@ namespace TS4Tools.UI.Tests;
 /// <summary>
 /// Error text that the UI shows does not hold the user's account name (GitHub issue 176). No legacy counterpart:
 /// legacy_references/Sims4Tools/s4pe/MainForm.cs shows exception text as it is. The tests use a fake profile folder
-/// in the temp folder, set with <see cref="ErrorText.UseRedactor"/>, so the real profile and process-wide state are
-/// not touched.
+/// in the temp folder, set with <see cref="ErrorText.UseRedactor"/>, so the real profile is not touched. The
+/// <see cref="ErrorText.UseFallback"/> tests change process-wide state and restore it.
 /// </summary>
 public sealed class ErrorTextTests : IDisposable
 {
@@ -118,12 +118,44 @@ public sealed class ErrorTextTests : IDisposable
         var y = new PathRedactor("/y", null, PathRules.Unix);
         var a = ErrorText.UseFallback(x);
         var b = ErrorText.UseFallback(y);
+        try
+        {
+            a.Dispose();
+            ErrorText.Fallback.Should().BeSameAs(y, "the scope that is still open keeps its value");
+            b.Dispose();
 
-        a.Dispose();
-        ErrorText.Fallback.Should().BeSameAs(y, "the scope that is still open keeps its value");
-        b.Dispose();
+            ErrorText.Fallback.Should().BeSameAs(PathRedactor.None);
+        }
+        finally
+        {
+            b.Dispose();
+            a.Dispose();
+        }
+    }
 
-        ErrorText.Fallback.Should().BeSameAs(PathRedactor.None);
+    [Fact]
+    public async Task UseFallback_TwoScopesEndOnTwoThreadsAtOnce_RestoreTheValueBeforeBoth()
+    {
+        var x = new PathRedactor("/x", null, PathRules.Unix);
+        var y = new PathRedactor("/y", null, PathRules.Unix);
+        for (int i = 0; i < 200; i++)
+        {
+            var a = ErrorText.UseFallback(x);
+            var b = ErrorText.UseFallback(y);
+            try
+            {
+                using var barrier = new Barrier(2);
+                var t1 = Task.Run(() => { barrier.SignalAndWait(); b.Dispose(); });
+                var t2 = Task.Run(() => { barrier.SignalAndWait(); a.Dispose(); });
+                await Task.WhenAll(t1, t2);
+                ErrorText.Fallback.Should().BeSameAs(PathRedactor.None, "iteration {0}", i);
+            }
+            finally
+            {
+                b.Dispose();
+                a.Dispose();
+            }
+        }
     }
 
     [Fact]

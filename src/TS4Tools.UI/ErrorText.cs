@@ -18,6 +18,9 @@ internal static class ErrorText
     /// <summary>The innermost <see cref="UseFallback"/> scope that has not ended; null when there is none.</summary>
     private static FallbackScope? _fallback;
 
+    /// <summary>Guards every change of <see cref="_fallback"/> and of the ended flag of the scopes.</summary>
+    private static readonly Lock FallbackGate = new();
+
     /// <summary>
     /// The redactor in use: the one of the current <see cref="UseRedactor"/> scope, else <see cref="Fallback"/>.
     /// </summary>
@@ -69,19 +72,23 @@ internal static class ErrorText
     /// <see cref="PathRedactor.Default"/>. Scopes are meant to end in reverse order; disposing the innermost one restores
     /// the value of the nearest earlier scope that has not ended. A scope that ends while a later one is still open
     /// changes nothing at once, and is skipped when the later one ends (so the fallback never stays at the value of a
-    /// scope that has ended). For tests: the UI test assembly sets <see cref="PathRedactor.None"/> once, so that its
-    /// error text does not depend on where the tests run (the temp folder is below the profile on Windows).
+    /// scope that has ended). Scopes are safe to start and end from any thread: one lock guards every change. For
+    /// tests: the UI test assembly sets <see cref="PathRedactor.None"/> once, so that its error text does not depend
+    /// on where the tests run (the temp folder is below the profile on Windows).
     /// </summary>
     internal static IDisposable UseFallback(PathRedactor? redactor)
     {
-        var scope = new FallbackScope(redactor);
-        scope.Previous = Interlocked.Exchange(ref _fallback, scope);
-        return scope;
+        lock (FallbackGate)
+        {
+            var scope = new FallbackScope(redactor) { Previous = _fallback };
+            Volatile.Write(ref _fallback, scope);
+            return scope;
+        }
     }
 
     private sealed class FallbackScope(PathRedactor? redactor) : IDisposable
     {
-        private volatile bool _disposed;
+        private bool _disposed;
 
         public PathRedactor? Redactor { get; } = redactor;
 
@@ -89,12 +96,16 @@ internal static class ErrorText
 
         public void Dispose()
         {
-            if (_disposed) return;
-            _disposed = true;
-            // Restore only when this scope is still the current one; otherwise a later scope is open and keeps its value.
-            var restore = Previous;
-            while (restore is { _disposed: true }) restore = restore.Previous;
-            Interlocked.CompareExchange(ref _fallback, restore, this);
+            lock (FallbackGate)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                // Restore only when this scope is still the current one; otherwise a later scope is open and keeps its value.
+                if (!ReferenceEquals(_fallback, this)) return;
+                var restore = Previous;
+                while (restore is { _disposed: true }) restore = restore.Previous;
+                Volatile.Write(ref _fallback, restore);
+            }
         }
     }
 

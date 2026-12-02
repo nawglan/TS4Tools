@@ -266,6 +266,8 @@ public class PathRedactorTests
     [InlineData(@"C:\Users\JOHNSM~1\X")]
     [InlineData(@"C:\Users\Other\JOHNSM~1")]
     [InlineData(@"D:\Users\JOHNSM~1")]
+    [InlineData(@"C:\Other\JOHNSM~1")]
+    [InlineData(@"C:\Other\John Smith")]
     public void ProfileAliases_OtherDepthOrOtherDrive_IsNotAnAlias(string candidate) =>
         PathRedactor.ProfileAliases(@"C:\Users\John Smith", candidate, [], PathRules.Windows).Should().BeEmpty();
 
