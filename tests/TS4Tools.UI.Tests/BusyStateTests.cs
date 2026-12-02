@@ -554,6 +554,131 @@ public sealed class BusyStateTests : IDisposable
         await vm.DisposeAsync();
     }
 
+    /// <summary>A helper result that is handed over only when the test releases it: the helper "runs" until then.</summary>
+    private sealed class GatedClipboard(Task<byte[]?> result) : IHelperClipboard
+    {
+        public Task SetResourceAsync(byte[] data) => Task.CompletedTask;
+
+        public Task<byte[]?> TryGetResourceAsync() => result;
+    }
+
+    [Fact]
+    public async Task HelperCommit_WhileABatchHoldsTheState_WaitsUntilTheBatchEnds_ThenCommits()
+    {
+        // An external helper or editor runs for minutes and does not hold the busy state. Before the fix its commit
+        // waited only for a save, so it changed the package while a batch held the state.
+        var path = await CreatePackageFileAsync(1);
+        var vm = await OpenAsync(path);
+        var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.HelperClipboard = new GatedClipboard(result.Task);
+        vm.SelectedResource = vm.Resources[0];
+        await vm.PendingSelectionTask;
+        var key = vm.Resources[0].Key;
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.WaitingForBusyForTesting = () => waiting.TrySetResult();
+        var helper = vm.ExecuteHelperAsync(new HelperInstance(
+            new HelperDefinition { Id = "test", Label = "Test helper", Command = "sh", Arguments = "-c \"exit 0\"" },
+            key.ResourceType, 0, 1));
+
+        var busy = vm.TryBeginBusy("Importing", "packages")!;
+        busy.Report(1, 3);
+        result.SetResult([9, 9]);
+        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        _dialogs.CommitPrompts.Should().ContainSingle("the user answered Commit");
+        helper.IsCompleted.Should().BeFalse("the commit waits for the batch");
+        vm.Resources.Should().ContainSingle("the package is not changed while the batch holds the state");
+        vm.IsPackageDirty.Should().BeFalse();
+
+        busy.Dispose();
+        await helper.WaitAsync(TimeSpan.FromSeconds(30));
+
+        vm.Resources.Should().HaveCount(2, "the commit replaced the resource after the batch (legacy NewResource Replace)");
+        vm.Resources.Count(r => r.IsDeleted).Should().Be(1);
+        vm.StatusMessage.Should().Be("Resource updated by Test helper");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ReplaceResource_PickerClosedWhileABatchHoldsTheState_WaitsUntilTheBatchEnds_ThenReplaces()
+    {
+        // The file picker does not block the window on every platform. After it, the replace finds its entry again
+        // (ResolveEntryAfterAwaitAsync, also used by the hex editor commit), which now waits for any holder.
+        var path = await CreatePackageFileAsync(1);
+        var vm = await OpenAsync(path);
+        vm.SelectedResource = vm.Resources[0];
+        await vm.PendingSelectionTask;
+        _fileSystem.SetupFile("/new.bin", [7, 7, 7]);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ops.ReplaceFileGate = gate.Task;
+        _ops.ReplaceFiles.Enqueue("/new.bin");
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.WaitingForBusyForTesting = () => waiting.TrySetResult();
+        var replace = vm.ReplaceResourceCommand.ExecuteAsync(null);
+
+        var busy = vm.TryBeginBusy("Importing", "packages")!;
+        gate.SetResult();
+        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        replace.IsCompleted.Should().BeFalse("the replace waits for the batch");
+        vm.IsPackageDirty.Should().BeFalse();
+
+        busy.Dispose();
+        await replace.WaitAsync(TimeSpan.FromSeconds(30));
+
+        vm.IsPackageDirty.Should().BeTrue();
+        vm.StatusMessage.Should().Be("Replaced with 3 bytes");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task WhileABatchHoldsTheState_NewResourceRefuses_AndASelectionChangeFromOutsideIsUndone()
+    {
+        var path = await CreatePackageFileAsync(2);
+        var vm = await OpenAsync(path);
+        vm.SelectedResource = vm.Resources[0];
+        await vm.PendingSelectionTask;
+
+        using (var busy = vm.TryBeginBusy("Importing", "packages")!)
+        {
+            busy.Report(1, 3);
+            vm.NewResource(new ResourceKey(0x03B33DDF, 0, 0x9999), new byte[] { 1 }, ImportDuplicateHandling.Allow, compress: false)
+                .Should().BeNull("only the holder may add resources");
+            vm.StatusMessage.Should().Be("Importing 1 of 3. Wait, or press Stop.");
+
+            vm.SelectedResource = vm.Resources[1];
+            await vm.PendingSelectionTask;
+            vm.SelectedResource.Should().BeSameAs(vm.Resources[0], "no resource is loaded from outside the holder");
+        }
+
+        vm.Resources.Should().HaveCount(2);
+        vm.SelectedResource = vm.Resources[1];
+        await vm.PendingSelectionTask;
+        vm.SelectedResource.Should().BeSameAs(vm.Resources[1]);
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task BeginPhase_WithNoCount_ClearsTheCountOfThePhaseBefore()
+    {
+        var path = await CreatePackageFileAsync(1);
+        var vm = await OpenAsync(path);
+
+        using (var busy = vm.TryBeginBusy("Importing", "packages")!)
+        {
+            busy.Report(2, 3);
+            vm.ProgressText.Should().Be("Importing: 2 of 3 packages");
+
+            busy.BeginPhase("Cleaning up", "string tables", 0);
+
+            vm.ProgressText.Should().BeEmpty();
+            vm.IsProgressIndeterminate.Should().BeTrue();
+            vm.ProgressValue.Should().Be(0);
+        }
+        await vm.DisposeAsync();
+    }
+
     [Fact]
     public Task Window_WhileABatchIsBusy_ShowsProgressAndStop_AndDisablesTheContent() => PreviewLayoutTests.InSessionAsync(() =>
     {

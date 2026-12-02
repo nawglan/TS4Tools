@@ -166,8 +166,14 @@ public partial class MainWindowViewModel
     /// <summary>
     /// Adds a row for a new index entry.
     /// </summary>
+    /// <param name="entry">The new entry.</param>
+    /// <param name="select">Whether to select the new row.</param>
+    /// <param name="refreshList">Whether to rebuild the visible list now.</param>
+    /// <param name="owner">The holder of the batch that adds the row, if any: its selection is then allowed while it
+    /// holds the busy state (see <see cref="SelectAsHolder"/>).</param>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs Add(rie, select)</remarks>
-    private ResourceItemViewModel AddResourceItem(IResourceIndexEntry entry, bool select, bool refreshList = true)
+    private ResourceItemViewModel AddResourceItem(IResourceIndexEntry entry, bool select, bool refreshList = true,
+        BusyOperation? owner = null)
     {
         var item = new ResourceItemViewModel(entry, _hashNameService.TryGetName(entry.Key.Instance));
         Resources.Add(item);
@@ -178,7 +184,14 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(ResourceCount));
         if (select)
         {
-            SelectedResource = item;
+            if (owner != null)
+            {
+                SelectAsHolder(item, owner);
+            }
+            else
+            {
+                SelectedResource = item;
+            }
         }
         return item;
     }
@@ -256,14 +269,23 @@ public partial class MainWindowViewModel
     /// <summary>
     /// Adds a resource, honouring the duplicate handling and compression choice.
     /// </summary>
-    /// <returns>The new entry, or null if a duplicate was rejected.</returns>
+    /// <param name="key">The key of the new resource.</param>
+    /// <param name="data">Its data.</param>
+    /// <param name="dups">What to do if a resource with the key exists.</param>
+    /// <param name="compress">Whether to compress it (ZLIB) when the package is saved.</param>
+    /// <param name="owner">The holder of the batch that adds the resource; null for work that does not hold the busy
+    /// state (Add Resource, the commit of an external editor), which waited until the state was released.</param>
+    /// <returns>The new entry, or null if a duplicate was rejected or another operation holds the busy state (the
+    /// status bar then says so).</returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1710-1735 (NewResource). A replaced
     /// duplicate is only marked deleted (Package.DeleteResource), so it stays listed until saved.
     /// </remarks>
-    internal IResourceIndexEntry? NewResource(ResourceKey key, ReadOnlyMemory<byte> data, ImportDuplicateHandling dups, bool compress)
+    internal IResourceIndexEntry? NewResource(ResourceKey key, ReadOnlyMemory<byte> data, ImportDuplicateHandling dups,
+        bool compress, BusyOperation? owner = null)
     {
-        if (_package == null || RefuseWhileSaving()) return null;
+        // Only the holder of the busy state may add, and not while its own save writes the package.
+        if (_package == null || RefuseWhileBusy(owner) || RefuseWhileSaving()) return null;
 
         var existing = _package.Find(key);
         if (existing != null)
@@ -302,7 +324,8 @@ public partial class MainWindowViewModel
     /// </remarks>
     /// <param name="owner">The holder of the import that calls this while it holds the busy state. Nothing else can
     /// then save, close or replace the package, so the merge neither waits nor reads again. Null for a command that
-    /// does not hold the state (Add Resource, Resource Details after their dialog).</param>
+    /// does not hold the state (Add Resource, Resource Details after their dialog): it waits until no operation holds
+    /// the state.</param>
     internal async Task<bool> MergeNameMapAsync(IEnumerable<KeyValuePair<ulong, string>> names, bool create, bool replace,
         BusyOperation? owner = null)
     {
@@ -313,9 +336,9 @@ public partial class MainWindowViewModel
         }
         else
         {
-            // The caller got here after a dialog, so a save may run: wait for it. A refusal would drop the names
-            // without a message.
-            await WaitForSaveToFinishAsync();
+            // The caller got here after a dialog, so a batch or a save may hold the busy state: wait until it is
+            // released. A refusal would drop the names without a message.
+            await WaitUntilIdleAsync();
             if (_package == null || _package.IsReadOnly) return false;
         }
 
@@ -339,8 +362,8 @@ public partial class MainWindowViewModel
             }
             else
             {
-                // If a save runs during the read, the read is repeated on the first name map that the save left in
-                // the package (the one found above, or the one just added).
+                // If an operation takes the busy state during the read, the read is repeated after it, on the first
+                // name map that is then in the package (the one found above, or the one just added).
                 var read = await ReadWithNoSaveAsync(
                     () => _package?.Find(e => e.Key.ResourceType == NameMapResourceType), packageSession);
                 if (read is not var (current, currentData) || _package == null || _package.IsReadOnly) return false;
@@ -417,6 +440,10 @@ public partial class MainWindowViewModel
         try
         {
             if (!await ResourceOpsDialogs.ShowResourceDetailsAsync(details) || details.Key is not { } key) return;
+
+            // The dialog may not block the window: another operation can hold the busy state now (as in Resource
+            // Details below).
+            if (!EnsureWritable()) return;
 
             var entry = NewResource(key, ReadOnlyMemory<byte>.Empty, details.Settings.DuplicateHandling, details.Settings.Compress);
             if (entry == null)
@@ -563,8 +590,9 @@ public partial class MainWindowViewModel
             return;
         }
 
-        // The picker does not block the window on every platform, so a save may run now or may have run since the
-        // entry was captured, and the package may be a different one: wait, and find the entry again.
+        // The picker does not block the window on every platform, so a batch or a save may hold the busy state now,
+        // a save may have run since the entry was captured, and the package may be a different one: wait until the
+        // state is released, and find the entry again.
         var current = await ResolveEntryAfterAwaitAsync(item, entry, packageSession);
         if (current == null)
         {
@@ -821,7 +849,7 @@ public partial class MainWindowViewModel
     private async Task ImportSingleAsync(CopiedResource data)
     {
         if (!EnsureWritable()) return;
-        if (TryBeginImport("Importing", null, canStop: false) is not { } busy) return;
+        if (TryBeginImport("Importing", null, _packageSession, canStop: false) is not { } busy) return;
         try
         {
             await ImportSingleAsync(data, busy);
@@ -862,7 +890,7 @@ public partial class MainWindowViewModel
     {
         const string title = "Resource->Paste";
         if (!EnsureWritable()) return;
-        if (TryBeginImport("Pasting", "resources") is not { } busy) return;
+        if (TryBeginImport("Pasting", "resources", _packageSession) is not { } busy) return;
 
         var added = 0;
         var total = 0;
@@ -939,15 +967,16 @@ public partial class MainWindowViewModel
     /// </summary>
     /// <param name="name">The operation for the status bar, such as "Importing".</param>
     /// <param name="unit">The unit of the count, such as "packages".</param>
-    /// <param name="packageSession">For a command that showed a file picker after its own check: the
-    /// <see cref="_packageSession"/> of its package. The picker does not block the window on every platform, so the
-    /// package may have been closed or replaced meanwhile; then the import does not start.</param>
+    /// <param name="packageSession">The <see cref="_packageSession"/> of the package the import is for. A command
+    /// that showed a file picker or a dialog after its own check passes the session it took before them: the picker
+    /// does not block the window on every platform, so the package may have been closed or replaced meanwhile, and
+    /// then the import does not start. A command with no await since its check passes the current session.</param>
     /// <param name="canStop">False for an import of one resource: one item is never cut off, so Stop is not
     /// offered.</param>
     /// <returns>The holder; null if the import must not start (the status bar says why).</returns>
-    private BusyOperation? TryBeginImport(string name, string? unit, int? packageSession = null, bool canStop = true)
+    private BusyOperation? TryBeginImport(string name, string? unit, int packageSession, bool canStop = true)
     {
-        if (packageSession is { } session && IsPackageGone(session))
+        if (IsPackageGone(packageSession))
         {
             StatusMessage = ImportStoppedStatus;
             return null;
@@ -989,9 +1018,9 @@ public partial class MainWindowViewModel
         }
 
         if (!EnsureWritable(busy)) return new(false, merged, failed);
-        var entry = NewResource(tgin.Key, data, dups, compress);
+        var entry = NewResource(tgin.Key, data, dups, compress, busy);
         if (entry == null) return new(false, merged, failed);
-        AddResourceItem(entry, select, refreshList: select);
+        AddResourceItem(entry, select, refreshList: select, busy);
         return new(true, merged, failed);
     }
 
@@ -1067,7 +1096,7 @@ public partial class MainWindowViewModel
             busy.Dispose();
         }
 
-        if (result.Stopped) await ReportPackageImportStoppedAsync(title, result);
+        await ReportPackageImportEndAsync(title, result);
     }
 
     /// <summary>The command that runs the DBC clean up on its own, as the message after a stop names it.</summary>
@@ -1105,15 +1134,32 @@ public partial class MainWindowViewModel
             result = await ImportPackagesCommonAsync(busy, files, title, ImportDuplicateHandling.Allow, compress: true,
                 useNames: true, dupsList: DbcAllowedDuplicateTypes, autoSaveState: autoSave);
 
-            // A stop that came after the last source package was imported still comes before the clean up.
-            if (!result.Stopped && !busy.IsStopRequested)
+            // A stop that came after the last source package was imported still comes before the clean up. After an
+            // auto-save that failed, the clean up does not run: in legacy the save exception escapes
+            // ImportPackagesCommon and ResourceImportAsDbc (Import.cs lines 485-488, MainForm.cs FileSave lines
+            // 841-865). If no file was chosen in the Save As picker, legacy FileSave returns false, the import loop
+            // ends, and the clean up runs.
+            var saveError = result.SaveFailed && result.SaveFailure != null;
+            if (!result.Stopped && !busy.IsStopRequested && !saveError)
             {
-                cleanUp = await CleanUpDbcImportAsync(busy);
+                cleanUp = await CleanUpDbcImportAsync(busy, title);
             }
         }
         finally
         {
             busy.Dispose();
+        }
+
+        if (result.SaveFailed)
+        {
+            await ReportPackageImportSaveFailedAsync(title, result, cleanUp switch
+            {
+                null => DbcCleanUpDidNotRun,
+                { Stopped: true } => DbcCleanUpDidNotFinish,
+                { Failed: true } => "The DBC clean up failed. Its changes up to the error are not saved.",
+                _ => "The DBC clean up ran. Its changes are not saved.",
+            });
+            return;
         }
 
         if (cleanUp == null)
@@ -1122,9 +1168,8 @@ public partial class MainWindowViewModel
 
             // Stopped before the clean up.
             var state = PackageImportStoppedState(result);
-            await ReportBatchStoppedAsync(title, PackageImportStoppedSummary(result), state == null ? null :
-                $"{state}\n\nThe DBC clean up did not run: duplicate string tables are not merged. To merge them, " +
-                $"use {DbcCleanUpCommandName}.");
+            await ReportBatchStoppedAsync(title, PackageImportStoppedSummary(result),
+                state == null ? null : $"{state}\n\n{DbcCleanUpDidNotRun}");
             return;
         }
 
@@ -1136,10 +1181,30 @@ public partial class MainWindowViewModel
                 : $"{result.Imported:N0} of {result.Sources:N0} source packages were imported. {UnsavedNothingWritten}";
             await ReportBatchStoppedAsync(title,
                 StoppedSummary(cleanUp.Merged, cleanUp.Total, "duplicate string tables", "merged"),
-                $"{imported}\n\nThe DBC clean up did not finish: the other duplicate string tables are not merged. " +
-                $"To finish it, use {DbcCleanUpCommandName}.");
+                $"{imported}\n\n{DbcCleanUpDidNotFinish}");
+            return;
         }
+
+        StatusMessage = cleanUp.Failed ? "DBC import finished. The clean up failed." : "DBC import finished";
     }
+
+    /// <summary>What a DBC import that ended before its clean up means for the string tables.</summary>
+    private const string DbcCleanUpDidNotRun =
+        "The DBC clean up did not run: duplicate string tables are not merged. To merge them, use " +
+        DbcCleanUpCommandName + ".";
+
+    /// <summary>What a DBC import whose clean up was stopped means for the string tables.</summary>
+    private const string DbcCleanUpDidNotFinish =
+        "The DBC clean up did not finish: the other duplicate string tables are not merged. To finish it, use " +
+        DbcCleanUpCommandName + ".";
+
+    /// <summary>The question that <see cref="CleanUpDbcCommand"/> asks before it changes the package.</summary>
+    private const string CleanUpDbcConfirmation =
+        "Clean Up DBC Import changes the open package:\n\n" +
+        "- String tables that have the same key are merged into one string table. " +
+        "If the same string key is in more than one of them, the first value is kept.\n" +
+        "- Every Sims3Pack manifest (resource type 0x73E93EEB) is deleted.\n\n" +
+        "Use it only on a package that you made with Import DBC. Nothing is written to the file until you save.";
 
     private static readonly HashSet<uint> DbcAllowedDuplicateTypes = [.. DbcXmlTypes, StblResourceType, NameMapResourceType];
 
@@ -1150,19 +1215,27 @@ public partial class MainWindowViewModel
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 228-285 (the DBC clean up). Legacy runs it
     /// only at the end of ResourceImportAsDbc, which cannot be stopped. Here a DBC import can be stopped before or
-    /// during its clean up, so the clean up is also a command, which the message after such a stop names.
+    /// during its clean up, so the clean up is also a command, which the message after such a stop names. The
+    /// command can run on any package, so it says what it changes and asks first (no legacy counterpart; the DBC
+    /// import itself asks with the warning of ExperimentalDBCWarning.cs).
     /// </remarks>
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task CleanUpDbcAsync()
     {
         const string title = "Clean Up DBC Import";
         if (_package == null || !EnsureWritable()) return;
-        if (TryBeginImport("Cleaning up", "string tables") is not { } busy) return;
+        var packageSession = _packageSession;
+
+        var answer = await ResourceOpsDialogs.AskChoiceAsync(CleanUpDbcConfirmation, title, ["_Clean Up", "Cancel"],
+            defaultIndex: 1, cancelIndex: 1);
+        if (answer != 0) return;
+
+        if (TryBeginImport("Cleaning up", "string tables", packageSession) is not { } busy) return;
 
         DbcCleanUpResult result;
         try
         {
-            result = await CleanUpDbcImportAsync(busy);
+            result = await CleanUpDbcImportAsync(busy, title);
         }
         finally
         {
@@ -1179,14 +1252,15 @@ public partial class MainWindowViewModel
             return;
         }
 
-        StatusMessage = "DBC clean up finished";
+        StatusMessage = result.Failed ? "DBC clean up failed" : "DBC clean up finished";
     }
 
     /// <summary>The result of <see cref="CleanUpDbcImportAsync"/>.</summary>
     /// <param name="Merged">Duplicate string table keys merged.</param>
     /// <param name="Total">Duplicate string table keys found.</param>
     /// <param name="Stopped">Whether the user pressed Stop before all of them were merged.</param>
-    internal sealed record DbcCleanUpResult(int Merged, int Total, bool Stopped);
+    /// <param name="Failed">Whether an error ended the clean up (a dialog said so).</param>
+    internal sealed record DbcCleanUpResult(int Merged, int Total, bool Stopped, bool Failed);
 
     /// <summary>
     /// Merges duplicate string tables (the first value of a string key wins), drops Sims3Pack manifests and
@@ -1195,16 +1269,19 @@ public partial class MainWindowViewModel
     /// left for the next run.
     /// </summary>
     /// <param name="busy">The holder of the DBC import or of the clean up command.</param>
+    /// <param name="title">The title of its dialogs: the command that runs it.</param>
+    /// <returns>The counts; the caller sets the status message from them.</returns>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 228-285 (DBC clean up)</remarks>
-    internal async Task<DbcCleanUpResult> CleanUpDbcImportAsync(BusyOperation busy)
+    internal async Task<DbcCleanUpResult> CleanUpDbcImportAsync(BusyOperation busy, string title)
     {
         Debug.Assert(ReferenceEquals(_busy, busy), "the clean up runs inside the busy state of its caller");
-        if (_package is not { } package) return new(0, 0, false);
+        if (_package is not { } package) return new(0, 0, false, false);
 
         var packageSession = _packageSession;
         var merged = 0;
         var total = 0;
         var stopped = false;
+        var failed = false;
         StatusMessage = "Doing DBC clean up...";
         try
         {
@@ -1238,7 +1315,7 @@ public partial class MainWindowViewModel
                 Debug.Assert(ReferenceEquals(_package, package) && packageSession == _packageSession,
                     "the package cannot change while the busy state is held");
 
-                var newEntry = NewResource(dupKey, mergedStbl.Data, ImportDuplicateHandling.Allow, compress: true);
+                var newEntry = NewResource(dupKey, mergedStbl.Data, ImportDuplicateHandling.Allow, compress: true, busy);
                 foreach (var old in olds)
                 {
                     package.DeleteResource(old);
@@ -1254,30 +1331,32 @@ public partial class MainWindowViewModel
 
             if (!stopped)
             {
-                // Source: Import.cs lines 262-277 (get rid of Sims3Pack resources that sneak in)
-                foreach (var manifest in package.FindAll(e => e.Key.ResourceType == Sims3PackManifestType).ToList())
+                // Source: Import.cs lines 262-277 (get rid of Sims3Pack resources that sneak in). Legacy only sets
+                // IsDeleted; the package is marked dirty only if a manifest was there (a merge above marked it
+                // already, in NewResource), so a clean up that changes nothing leaves the package clean.
+                foreach (var manifest in package.FindAll(e => e.Key.ResourceType == Sims3PackManifestType && !e.IsDeleted).ToList())
                 {
                     package.DeleteResource(manifest);
                     RefreshItemsFor(manifest);
+                    SetPackageDirty(true);
                 }
-                SetPackageDirty(true);
             }
             ApplyFilter();
 
             // Source: Import.cs lines 279-283 (remaining duplicate XMLs are too messy to fix automatically)
             if (!stopped && DuplicateKeys(package.FindAll(e => DbcXmlTypes.Contains(e.Key.ResourceType))).Count > 0)
             {
-                await ResourceOpsDialogs.ShowMessageAsync("Manual merge of XML files required.", "Import DBC");
+                await ResourceOpsDialogs.ShowMessageAsync("Manual merge of XML files required.", title);
             }
         }
         catch (Exception ex) when (ex is InvalidDataException or ResourceFormatException or IOException or ArgumentException)
         {
+            failed = true;
             ApplyFilter();
-            await ResourceOpsDialogs.ShowMessageAsync($"Could not clean up the DBC import.\n{ex.Message}", "Import DBC");
+            await ResourceOpsDialogs.ShowMessageAsync($"Could not clean up the DBC import.\n{ex.Message}", title);
         }
 
-        StatusMessage = stopped ? "DBC clean up stopped" : "DBC import finished";
-        return new(merged, total, stopped);
+        return new(merged, total, stopped, failed);
     }
 
     // Source: Import.cs lines 288-303 (DupsOnly: one key for each key that occurs more than once)
@@ -1319,7 +1398,7 @@ public partial class MainWindowViewModel
     internal async Task ImportDdsAsDstFileAsync(string filePath)
     {
         if (_package == null || !EnsureWritable()) return;
-        if (TryBeginImport("Importing", null, canStop: false) is not { } busy) return;
+        if (TryBeginImport("Importing", null, _packageSession, canStop: false) is not { } busy) return;
         try
         {
             byte[] ddsData;
@@ -1398,7 +1477,7 @@ public partial class MainWindowViewModel
     {
         const string title = "Import Thumbnails";
         if (_package == null || !EnsureWritable()) return;
-        if (TryBeginImport("Importing", "thumbnails") is not { } busy) return;
+        if (TryBeginImport("Importing", "thumbnails", _packageSession) is not { } busy) return;
 
         var imported = 0;
         var total = 0;
@@ -1483,7 +1562,7 @@ public partial class MainWindowViewModel
             busy.Dispose();
         }
 
-        if (result.Stopped) await ReportPackageImportStoppedAsync(title, result);
+        await ReportPackageImportEndAsync(title, result);
     }
 
     /// <summary>
@@ -1521,7 +1600,7 @@ public partial class MainWindowViewModel
 
         if (IsPackageFile(filename))
         {
-            if (TryBeginImport("Importing", "packages") is not { } packageBusy) return;
+            if (TryBeginImport("Importing", "packages", _packageSession) is not { } packageBusy) return;
             PackageImportResult result;
             try
             {
@@ -1537,11 +1616,11 @@ public partial class MainWindowViewModel
                 packageBusy.Dispose();
             }
 
-            if (result.Stopped) await ReportPackageImportStoppedAsync(title, result);
+            await ReportPackageImportEndAsync(title, result);
             return;
         }
 
-        if (TryBeginImport("Importing", null, canStop: false) is not { } busy) return;
+        if (TryBeginImport("Importing", null, _packageSession, canStop: false) is not { } busy) return;
         var details = new ResourceDetailsViewModel(useName: true, displayFilename: true) { Filename = filename };
         try
         {
@@ -1574,7 +1653,7 @@ public partial class MainWindowViewModel
             await NewPackageAsync();
         }
         if (!EnsureWritable()) return;
-        if (TryBeginImport("Importing", "files") is not { } busy) return;
+        if (TryBeginImport("Importing", "files", _packageSession) is not { } busy) return;
 
         PackageImportResult? packageResult = null;
         var resourceCount = 0;
@@ -1613,7 +1692,11 @@ public partial class MainWindowViewModel
                 {
                     packageResult = await ImportPackagesCommonAsync(busy, packages, title, s.DuplicateHandling, s.Compress,
                         s.UseName);
-                    stopped = packageResult.Stopped;
+
+                    // After an auto-save that did not save, no other file is imported. Legacy does the same after a
+                    // save error (the exception escapes ImportBatch); when no file was chosen it goes on with the
+                    // files. Here both end the import, so that one message says what was imported and saved.
+                    stopped = packageResult.Stopped || packageResult.SaveFailed;
                 }
 
                 if (!stopped && resources.Count > 0)
@@ -1656,6 +1739,17 @@ public partial class MainWindowViewModel
         }
 
         if (!stopped) return;
+
+        if (packageResult is { SaveFailed: true })
+        {
+            await ReportPackageImportSaveFailedAsync(title, packageResult, otherFiles: resourceCount switch
+            {
+                0 => null,
+                1 => " The other file was not imported.",
+                _ => $" The other {resourceCount:N0} files were not imported.",
+            });
+            return;
+        }
 
         if (packageResult is { Stopped: true })
         {
@@ -1750,6 +1844,20 @@ public partial class MainWindowViewModel
 
         /// <summary>Whether the user pressed Stop before all source packages were imported (and saved).</summary>
         public bool Stopped { get; set; }
+
+        /// <summary>
+        /// With auto-save: whether a save did not save (it failed, or no file was chosen in its picker). The import
+        /// ended after the source package of that save.
+        /// </summary>
+        public bool SaveFailed { get; set; }
+
+        /// <summary>
+        /// The status message of the save that did not save (such as "Save error: ..."); null if no file was chosen.
+        /// </summary>
+        public string? SaveFailure { get; set; }
+
+        /// <summary>The source packages after the one whose save did not save: they were not imported.</summary>
+        public int NotStarted { get; set; }
     }
 
     /// <summary>"Stopped. 3 of 5 source packages imported."</summary>
@@ -1762,14 +1870,70 @@ public partial class MainWindowViewModel
     private static string? PackageImportStoppedState(PackageImportResult result)
     {
         if (!result.Changed) return null;
-        if (!result.AutoSave) return UnsavedNothingWritten;
+        return result.AutoSave ? AutoSavedState(result) : UnsavedNothingWritten;
+    }
 
+    /// <summary>
+    /// For an import with auto-save: which source packages were saved to the file, and which one is in the package
+    /// but not saved. Counts by the number of sources imported; the unsaved one is named by its position in the list.
+    /// </summary>
+    private static string AutoSavedState(PackageImportResult result)
+    {
         var saved = result.Saved == 0
             ? "No source package was saved to the file."
             : $"{result.Saved:N0} of {result.Sources:N0} source packages were imported and saved to the file.";
         return result.Unsaved is { } unsaved
             ? $"{saved} The resources of the {Ordinal(unsaved)} package are in the package but are not saved."
             : saved;
+    }
+
+    /// <summary>"Import ended: the auto-save did not save the package. 2 of 5 source packages imported."</summary>
+    private static string PackageImportSaveFailedSummary(PackageImportResult result) =>
+        $"Import ended: the auto-save did not save the package. {result.Imported:N0} of {result.Sources:N0} " +
+        "source packages imported.";
+
+    /// <summary>
+    /// Ends an import of packages whose auto-save did not save, with a dialog: what was imported, what was saved to
+    /// the file, which source packages were not imported, and why the save did not save. The status bar keeps the
+    /// message of the save (such as "Save error: ..."); if the save set none (no file was chosen), it gets the
+    /// summary.
+    /// </summary>
+    /// <param name="title">The dialog title (the command name).</param>
+    /// <param name="result">The result of the import.</param>
+    /// <param name="cleanUp">For Import DBC: whether its clean up ran.</param>
+    /// <param name="otherFiles">For a batch import of files: the files that were not imported, as a sentence.</param>
+    private async Task ReportPackageImportSaveFailedAsync(string title, PackageImportResult result, string? cleanUp = null,
+        string? otherFiles = null)
+    {
+        var summary = PackageImportSaveFailedSummary(result) + otherFiles;
+        var state = AutoSavedState(result);
+        if (result.NotStarted > 0)
+        {
+            state += result.NotStarted == 1
+                ? " The other source package was not imported."
+                : $" The other {result.NotStarted:N0} source packages were not imported.";
+        }
+        var reason = result.SaveFailure ?? "No file was chosen for the save.";
+        if (result.SaveFailure == null) StatusMessage = summary;
+
+        string[] parts = cleanUp == null ? [summary, state, reason] : [summary, state, cleanUp, reason];
+        await ResourceOpsDialogs.ShowMessageAsync(string.Join("\n\n", parts), title);
+    }
+
+    /// <summary>
+    /// Ends an import of packages that was stopped, or whose auto-save did not save, with its message. An import that
+    /// ran to its end has already set the status bar.
+    /// </summary>
+    private async Task ReportPackageImportEndAsync(string title, PackageImportResult result)
+    {
+        if (result.SaveFailed)
+        {
+            await ReportPackageImportSaveFailedAsync(title, result);
+        }
+        else if (result.Stopped)
+        {
+            await ReportPackageImportStoppedAsync(title, result);
+        }
     }
 
     /// <summary>"1st", "2nd", "3rd", "4th", "11th", "21st", ...</summary>
@@ -1943,7 +2107,7 @@ public partial class MainWindowViewModel
                         var dupThis = dups == ImportDuplicateHandling.Allow && dupsList != null && !dupsList.Contains(key.ResourceType)
                             ? ImportDuplicateHandling.Replace
                             : dups;
-                        var entry = NewResource(key, data, dupThis, compress);
+                        var entry = NewResource(key, data, dupThis, compress, busy);
                         if (entry != null)
                         {
                             AddResourceItem(entry, select: false, refreshList: false);
@@ -1983,14 +2147,19 @@ public partial class MainWindowViewModel
                 }
                 else
                 {
-                    // The save failed or its file picker was cancelled.
+                    // The save failed (its message stays in the status bar), or no file was chosen in its picker.
+                    // Legacy ends the import there too; the caller says what was imported and saved.
+                    result.SaveFailed = true;
+                    result.SaveFailure = _lastSaveFailure;
+                    result.NotStarted = packageList.Count - (i + 1);
+                    if (sourceChanged) result.Unsaved = i + 1;
                     break;
                 }
             }
         }
 
         ApplyFilter();
-        if (!result.Stopped)
+        if (!result.Stopped && !result.SaveFailed)
         {
             StatusMessage = $"Imported {result.Resources} resource(s)";
         }

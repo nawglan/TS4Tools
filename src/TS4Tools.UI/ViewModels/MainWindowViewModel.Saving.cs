@@ -19,27 +19,31 @@ namespace TS4Tools.UI.ViewModels;
 /// <list type="bullet">
 /// <item>A command refuses at its start, before its first await, if any operation holds the busy state
 /// (<see cref="RefuseWhileBusy"/>, or EnsureWritable in MainWindowViewModel.ResourceOps.cs); its CanExecute is
-/// <see cref="IsIdle"/>, so it is greyed out too. A batch then takes the busy state itself (see
-/// MainWindowViewModel.Busy.cs). A save takes it at <see cref="TryBeginSave"/>, which refuses too, because two
-/// saves must never overlap. The exports are batches too: they take the busy state after their file picker, so a
-/// save, a close or an open cannot start while an export reads the package.</item>
+/// <see cref="IsIdle"/>, so it is greyed out too. A batch (an import, a paste, Duplicate, an export, the DBC clean up)
+/// then takes the busy state itself (see MainWindowViewModel.Busy.cs). A save takes it at <see cref="TryBeginSave"/>,
+/// which refuses too, because two saves must never overlap.</item>
 /// <item>A batch that holds the busy state needs none of the guards below for its own package: nothing else can
-/// save, close or replace it. It saves through its holder (<c>SavePackageAsync(busy)</c>).</item>
-/// <item>Work that is not a batch can still await while the window is not blocked: an external editor or helper,
-/// a file picker that does not block the window on every platform, and (until they hold the busy state) the
-/// imports. After such an await, an accepted command does not refuse because of a save, because that
-/// would drop a part of its work without a message. It waits for the save
-/// (<see cref="WaitForSaveInSamePackageAsync"/>), and it does not use an entry captured before the await: a save
-/// replaces every entry of the package. It gets the entry again (<see cref="ResolveEntryAfterAwaitAsync"/>), or it
-/// reads with <see cref="ReadWithNoSaveAsync"/>.</item>
-/// <item>During such an await the user can also close the package or open another one. Work that awaits keeps the
-/// <see cref="_packageSession"/> of its package and stops if that package is no longer open
-/// (<see cref="IsPackageGone"/>); the command that started the work says so in the status bar. A command takes the
-/// session after its own check. Some import commands (Import Resource, Paste, Import DDS as DST, Import Thumbnails)
-/// show a file picker or read the clipboard first and take the session after that, before the dialog that confirms
-/// the import: their package is the one that is open when that dialog is shown. The commit of an external text
-/// editor or helper (AfterEditAsync in MainWindowViewModel.Edit.cs) does not keep a session: it only waits for the
-/// save.</item>
+/// save, close or replace it, so it neither waits nor finds its entries again. It saves through its holder
+/// (<c>SavePackageAsync(busy)</c>), and passes the holder as <c>owner</c> to the helpers it calls.</item>
+/// <item>Some work awaits while it does not hold the busy state, and the window is not blocked then: a file picker
+/// (not modal on every platform), a dialog before an import takes the state, and an external editor or helper that
+/// runs for minutes (hex editor, text editor, helper programs). During such an await another operation can take the
+/// busy state, save, close the package or open another one.</item>
+/// <item>A batch or an export that showed a file picker first takes the <see cref="_packageSession"/> before the
+/// picker and passes it to TryBeginImport, or checks <see cref="IsPackageGone"/> before it takes the busy state:
+/// if its package was closed or replaced meanwhile, it does not start. The picker's result belongs to the package
+/// that was open when it was shown. Some imports (Import Resource, Paste, Import DDS as DST, Import Thumbnails) show
+/// their picker, or read the clipboard, before their own check, and take the session after it.</item>
+/// <item>Work that changes the package after such an await and does not hold the busy state (the commit of an
+/// external editor or helper, Replace Resource after its picker, the name of Add Resource and Resource Details) does
+/// not refuse because of a running operation, because that would drop its result without a message. It waits until
+/// no operation holds the state (<see cref="WaitUntilIdleAsync"/>, which also waits for a save), and it does not use
+/// an entry captured before the await: a save replaces every entry of the package. It gets the entry again
+/// (<see cref="ResolveEntryAfterAwaitAsync"/>), or reads with <see cref="ReadWithNoSaveAsync"/>, and then changes
+/// the package with no await in between. Work with an owner never calls these: it would wait for itself.</item>
+/// <item><see cref="_packageSession"/> tells "the same package, saved meanwhile" from "a different package" after
+/// such an await. <see cref="_savesStarted"/> tells whether a save ran during a read (<see cref="ReadWithNoSaveAsync"/>):
+/// a read that a save overlaps can use offsets from before the save.</item>
 /// <item><c>_package</c> and <see cref="_packageSession"/> change together, in <see cref="SetPackage"/> only. Save As
 /// attaches the saved file with the session of the package it was saved from, with no moment in between at which
 /// no package is open, so work that waits for the save goes on in the saved file.</item>
@@ -63,8 +67,14 @@ public partial class MainWindowViewModel
     /// </summary>
     private int _packageSession;
 
-    /// <summary>Test seam: called each time <see cref="WaitForSaveToFinishAsync"/> has to wait for a save.</summary>
-    internal Action? WaitingForSaveForTesting { get; set; }
+    /// <summary>Test seam: called each time <see cref="WaitUntilIdleAsync"/> has to wait for an operation.</summary>
+    internal Action? WaitingForBusyForTesting { get; set; }
+
+    /// <summary>
+    /// Why the last save that returned false did not save: the status message it set (a save error, a refusal), or
+    /// null if it set none (no file was chosen in the Save As picker). An import with auto-save reports it.
+    /// </summary>
+    private string? _lastSaveFailure;
 
     /// <summary>
     /// Whether a save (Save, Save As, Save Copy As, or the save offered when closing or importing) is running, on its
@@ -86,9 +96,9 @@ public partial class MainWindowViewModel
     internal Func<IProgress<PackageSaveProgress>, Task>? SaveStartingForTesting { get; set; }
 
     /// <summary>
-    /// If a save is running, says so in the status bar and returns true; the caller then does nothing. Commands use
-    /// <see cref="RefuseWhileBusy"/>, which covers every operation; this is for helpers that a batch calls while it
-    /// holds the busy state (NewResource), which must not change the package while the batch's own save runs.
+    /// If a save is running, says so in the status bar and returns true; the caller then does nothing. It is checked
+    /// with <see cref="RefuseWhileBusy"/>(owner): a helper that a batch calls while it holds the busy state passes
+    /// the check for its own holder, and must still not change the package while the batch's own save runs.
     /// </summary>
     /// <returns>True if the caller must not continue.</returns>
     private bool RefuseWhileSaving()
@@ -132,26 +142,29 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// Completes when no save is running. Used after an await by work that started before the save (see the remarks
-    /// of this class): it waits instead of changing the package while it is written.
+    /// Completes when no operation (a batch or a save) holds the busy state. Used after an await by work that does
+    /// not hold the state (see the remarks of this class): it waits instead of changing the package while a batch
+    /// changes it or a save writes it. The caller then changes the package with no await in between. Never call it
+    /// from inside a holder: it would wait for itself.
     /// </summary>
-    private async Task WaitForSaveToFinishAsync()
+    private async Task WaitUntilIdleAsync()
     {
-        while (_activeSave is { } save)
+        while (_busy is { } busy)
         {
-            WaitingForSaveForTesting?.Invoke();
-            await save.Finished;
+            WaitingForBusyForTesting?.Invoke();
+            await busy.Finished;
         }
     }
 
     /// <summary>
-    /// Waits for a running save, then tells whether the package of <paramref name="packageSession"/> is still open.
+    /// Waits until no operation holds the busy state, then tells whether the package of
+    /// <paramref name="packageSession"/> is still open.
     /// </summary>
     /// <param name="packageSession"><see cref="_packageSession"/> as it was when the work started.</param>
     /// <returns>False if no package is open or a different package is open: the caller must stop.</returns>
-    private async Task<bool> WaitForSaveInSamePackageAsync(int packageSession)
+    private async Task<bool> WaitUntilIdleInSamePackageAsync(int packageSession)
     {
-        await WaitForSaveToFinishAsync();
+        await WaitUntilIdleAsync();
         return _package != null && packageSession == _packageSession;
     }
 
@@ -163,8 +176,8 @@ public partial class MainWindowViewModel
     private bool IsPackageGone(int packageSession) => _package == null || packageSession != _packageSession;
 
     /// <summary>
-    /// Waits for a running save, then returns the entry of the open package that stands for a resource captured
-    /// before an await. Call this after every await between the capture of an entry and a change made through it.
+    /// Waits until no operation holds the busy state, then returns the entry of the open package that stands for a
+    /// resource captured before an await. Call this after every await between the capture of an entry and a change made through it.
     /// A save re-reads the index and Save As reopens the package, so an entry captured before a save is no longer
     /// part of the package, and a change made through it is lost without an error.
     /// </summary>
@@ -180,7 +193,7 @@ public partial class MainWindowViewModel
     internal async Task<IResourceIndexEntry?> ResolveEntryAfterAwaitAsync(
         ResourceItemViewModel? item, IResourceIndexEntry entry, int packageSession)
     {
-        if (!await WaitForSaveInSamePackageAsync(packageSession)) return null;
+        if (!await WaitUntilIdleInSamePackageAsync(packageSession)) return null;
         return FindCurrentEntry(item, entry);
     }
 
@@ -225,9 +238,10 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// Reads the data of a resource such that no save ran during the read, and returns it with the entry that the
-    /// package holds now. A read that a save overlaps can use offsets of the file from before the save, so its
-    /// result is not used: the method waits for the save, finds the entry again and reads again.
+    /// Reads the data of a resource such that no operation held the busy state during the read, and returns it with
+    /// the entry that the package holds now. A read that a save overlaps can use offsets of the file from before the
+    /// save, and a batch that started during the read can change the resource, so such a result is not used: the
+    /// method waits until the state is released, finds the entry again and reads again.
     /// </summary>
     /// <param name="find">Finds the entry in the open package. Called again after each save.</param>
     /// <param name="packageSession"><see cref="_packageSession"/> as it was when the work started.</param>
@@ -237,12 +251,12 @@ public partial class MainWindowViewModel
     {
         while (true)
         {
-            if (!await WaitForSaveInSamePackageAsync(packageSession) || _package is not { } package) return null;
+            if (!await WaitUntilIdleInSamePackageAsync(packageSession) || _package is not { } package) return null;
             if (find() is not { } entry) return null;
 
             var saves = _savesStarted;
             var data = await package.GetResourceDataAsync(entry);
-            if (_activeSave == null && saves == _savesStarted && packageSession == _packageSession)
+            if (_busy == null && saves == _savesStarted && packageSession == _packageSession)
             {
                 return (entry, data);
             }
@@ -328,10 +342,8 @@ public partial class MainWindowViewModel
         }
         finally
         {
+            // A save that took the busy state releases it, and with it the work that waits (WaitUntilIdleAsync).
             if (session.OwnsBusy) session.Busy.Dispose();
-
-            // Always release the waiters of this session (WaitForSaveToFinishAsync).
-            session.Complete();
         }
     }
 
@@ -377,7 +389,7 @@ public partial class MainWindowViewModel
     private static string SaveStoppedMessage(string fileName) => $"Save stopped. {fileName} was not changed.";
 
     /// <summary>
-    /// One running save: its file name, its completion, the busy holder it runs under (its own, or the batch's) and
+    /// One running save: its file name, the busy holder it runs under (its own, or the batch's) and
     /// the progress the package reports to. Reports are posted to the synchronization context the session was
     /// created on (the UI thread); without one (tests) they are applied at once.
     /// </summary>
@@ -385,7 +397,6 @@ public partial class MainWindowViewModel
         : IProgress<PackageSaveProgress>
     {
         private readonly SynchronizationContext? _context = SynchronizationContext.Current;
-        private readonly TaskCompletionSource _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private volatile bool _reporting = true;
 
         public string FileName { get; } = fileName;
@@ -399,13 +410,9 @@ public partial class MainWindowViewModel
         /// <summary>Cancelled by Stop; passed to the package save.</summary>
         public CancellationToken Token => Busy.Token;
 
-        public Task Finished => _finished.Task;
-
         public bool IsReporting => _reporting;
 
         public void StopReporting() => _reporting = false;
-
-        public void Complete() => _finished.TrySetResult();
 
         public void Report(PackageSaveProgress value)
         {

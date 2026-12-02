@@ -358,8 +358,8 @@ public sealed class SaveProgressTests : IDisposable
         vm.NewResource(new ResourceKey(0x03B33DDF, 0, 0x9999), new byte[] { 1, 2, 3 }, ImportDuplicateHandling.Allow, compress: false)
             .Should().BeNull();
 
-        // A name map merge is a step of an import that passed its check before the save started: it waits for the
-        // save instead of dropping the names.
+        // A name map merge with no owner (Add Resource, Resource Details after their dialog) waits until the busy
+        // state is released instead of dropping the names.
         var merge = vm.MergeNameMapAsync([new KeyValuePair<ulong, string>(0x42, "name")], create: true, replace: true);
         merge.IsCompleted.Should().BeFalse("the merge waits for the save");
 

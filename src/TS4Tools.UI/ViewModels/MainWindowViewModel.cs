@@ -394,9 +394,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         var target = SelectedResource;
         var previous = _loadedResourceItem;
 
-        // No resource is loaded while a save rewrites the package (the list is disabled then; this also holds for
-        // a selection changed from code). No legacy counterpart: the legacy save blocks the UI thread.
-        if (_activeSave != null)
+        // No resource is loaded while an operation holds the busy state (the list and the editor are disabled then;
+        // this also holds for a selection changed from code). A save rewrites the package, and the commit prompt
+        // below could change the package during a batch. The one exception is a selection that the holder itself
+        // makes (an import selects the resource it added; legacy ImportSingle does the same, and its commit prompt
+        // is then a step of the import). No legacy counterpart: legacy batches and saves block the UI thread.
+        if (_busy is { } busy && (_activeSave != null || !ReferenceEquals(_selectingHolder, busy)))
         {
             if (!ReferenceEquals(target, previous)) SetSelectedResourceSilently(previous);
             return;
@@ -966,12 +969,14 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </remarks>
     private async Task<bool> SavePackageAsync(BusyOperation? owner = null)
     {
-        if (_package == null || RefuseWhileBusy(owner) || RefuseWhileSaving()) return false;
+        _lastSaveFailure = null;
+        if (_package == null) return false;
+        if (RefuseWhileBusy(owner) || RefuseWhileSaving()) return SaveNotDone();
         if (string.IsNullOrEmpty(PackagePath)) return await SavePackageAsAsync(owner);
 
         var package = _package;
         var fileName = _fileSystem.GetFileName(PackagePath);
-        if (TryBeginSave(fileName, owner) is not { } session) return false;
+        if (TryBeginSave(fileName, owner) is not { } session) return SaveNotDone();
         try
         {
             if (SaveStartingForTesting is { } hold) await hold(session);
@@ -985,17 +990,27 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         catch (OperationCanceledException) when (session.Token.IsCancellationRequested)
         {
             StatusMessage = SaveStoppedMessage(fileName);
-            return false;
+            return SaveNotDone();
         }
         catch (Exception ex)
         {
             StatusMessage = $"Save error: {ex.Message}";
-            return false;
+            return SaveNotDone();
         }
         finally
         {
             EndSave(session);
         }
+    }
+
+    /// <summary>
+    /// The end of a save that did not save: keeps the status message it set as <see cref="_lastSaveFailure"/>.
+    /// </summary>
+    /// <returns>False.</returns>
+    private bool SaveNotDone()
+    {
+        _lastSaveFailure = StatusMessage;
+        return false;
     }
 
     /// <summary>
@@ -1013,18 +1028,22 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </remarks>
     private async Task<bool> SavePackageAsAsync(BusyOperation? owner = null)
     {
-        if (_package == null || RefuseWhileBusy(owner) || RefuseWhileSaving()) return false;
+        _lastSaveFailure = null;
+        if (_package == null) return false;
+        if (RefuseWhileBusy(owner) || RefuseWhileSaving()) return SaveNotDone();
 
         var package = _package;
         var path = await _dialogs.PickSavePackagePathAsync("Save Package As");
+
+        // No file chosen: no message (legacy FileSaveAs returns false), and no failure text either.
         if (string.IsNullOrEmpty(path)) return false;
-        if (RefuseIfPackageChanged(package)) return false;
+        if (RefuseIfPackageChanged(package)) return SaveNotDone();
 
         var match = string.IsNullOrEmpty(PackagePath) ? FileMatch.Different : FileIdentity.Compare(path, PackagePath);
         if (match == FileMatch.Unknown)
         {
             StatusMessage = $"Cannot tell whether {_fileSystem.GetFileName(path)} is the open package; choose another file.";
-            return false;
+            return SaveNotDone();
         }
         if (match == FileMatch.Same && !IsReadOnly)
         {
@@ -1032,7 +1051,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
 
         var fileName = _fileSystem.GetFileName(path);
-        if (TryBeginSave(fileName, owner) is not { } session) return false;
+        if (TryBeginSave(fileName, owner) is not { } session) return SaveNotDone();
         try
         {
             try
@@ -1044,12 +1063,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             {
                 // Nothing was moved into place: the package from before the save is still the open package.
                 StatusMessage = SaveStoppedMessage(fileName);
-                return false;
+                return SaveNotDone();
             }
             catch (Exception ex)
             {
                 StatusMessage = $"Save error: {ex.Message}";
-                return false;
+                return SaveNotDone();
             }
 
             // Reopen from the new file so subsequent saves go there (legacy: Filename = "1:" + path).
@@ -1078,9 +1097,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
             try
             {
-                // The reopened file is the same package to work that waits for this save (an import, an external
-                // editor), so it keeps the session, and there is no moment at which no package is open (see
-                // SetPackage). The package from before the save is closed after the swap.
+                // The reopened file is the same package to work that waits for this save (an external editor or
+                // helper, a command whose file picker was open), so it keeps the session, and there is no moment at
+                // which no package is open (see SetPackage). The package from before the save is closed after the
+                // swap.
                 await ReplaceWithSavedPackageAsync(reopened, path);
                 await AddToRecentFilesAsync(path);
             }
@@ -1520,7 +1540,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </summary>
     public void ShowHexView()
     {
-        if (SelectedResource == null || _package == null || RefuseWhileSaving()) return;
+        if (SelectedResource == null || _package == null || RefuseWhileBusy()) return;
 
         var key = SelectedResource.Key;
         var entry = ResolveEntry(SelectedResource);
@@ -1554,7 +1574,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </summary>
     public async void ShowValueView()
     {
-        if (SelectedResource == null || RefuseWhileSaving()) return;
+        if (SelectedResource == null || RefuseWhileBusy()) return;
 
         try
         {
@@ -1632,10 +1652,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             {
                 var modifiedData = await _fileSystem.ReadAllBytesAsync(tempFile);
 
-                // A save may run now, or may have run while the editor was open. Both replace the entry captured
-                // above (a save re-reads the index, and Save As reopens the package), so wait and find it again.
-                // The window is not blocked while the editor runs, so the package may also be a different one now.
-                // No legacy counterpart.
+                // A batch or a save may run now: wait until no operation holds the busy state, then change the
+                // package with no await in between. A save may also have run while the editor was open. A save
+                // replaces the entry captured above (it re-reads the index, and Save As reopens the package), so
+                // find it again. The window is not blocked while the editor runs, so the package may also be a
+                // different one now. No legacy counterpart.
                 var current = await ResolveEntryAfterAwaitAsync(item, entry, packageSession);
                 if (_package == null || current == null)
                 {

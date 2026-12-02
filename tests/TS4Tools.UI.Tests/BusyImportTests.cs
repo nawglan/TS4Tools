@@ -97,22 +97,30 @@ public sealed class BusyImportTests : IDisposable
         var details = _ops.DetailsShown.Count;
         var savePickers = _dialogs.SavePathRequests.Count;
         var dbcWarnings = _ops.DbcWarningsShown;
+        var calls = _ops.Calls.Count;
 
         vm.IsBusy.Should().BeTrue();
         vm.PasteResourceCommand.CanExecute(null).Should().BeFalse();
         vm.ImportFromPackageCommand.CanExecute(null).Should().BeFalse();
         vm.ImportDbcCommand.CanExecute(null).Should().BeFalse();
         vm.CleanUpDbcCommand.CanExecute(null).Should().BeFalse();
+        vm.MergePackagesCommand.CanExecute(null).Should().BeFalse();
+        vm.ReplaceFromPackagesCommand.CanExecute(null).Should().BeFalse();
         vm.SaveCommand.CanExecute(null).Should().BeFalse();
         vm.SaveAsCommand.CanExecute(null).Should().BeFalse();
         vm.ClosePackageCommand.CanExecute(null).Should().BeFalse();
         vm.ExportToFolderCommand.CanExecute(null).Should().BeFalse();
 
         // Execute does not check CanExecute: this is the second line of defense.
+        // The pickers have answers queued, so that a command that got past its check would import something.
         _ops.ClipboardFiles = [otherPath];
         _ops.Packages.Enqueue([otherPath]);
+        _ops.ImportFiles.Enqueue([otherPath]);
+        _ops.ThumbnailFiles = [("other.png", new byte[] { 1 })];
         await vm.PasteResourceCommand.ExecuteAsync(null);
         await vm.ImportFromPackageCommand.ExecuteAsync(null);
+        await vm.MergePackagesCommand.ExecuteAsync(null);
+        await vm.ReplaceFromPackagesCommand.ExecuteAsync(null);
         await vm.ImportResourceCommand.ExecuteAsync(null);
         await vm.ImportDbcCommand.ExecuteAsync(null);
         await vm.CleanUpDbcCommand.ExecuteAsync(null);
@@ -128,8 +136,11 @@ public sealed class BusyImportTests : IDisposable
         await vm.ExportToFolderCommand.ExecuteAsync(null);
         vm.StatusMessage.Should().Be(refused);
 
+        _ops.Calls.Skip(calls).Should().BeEmpty("no command showed a picker or a dialog, or read the clipboard");
         _ops.Packages.Should().ContainSingle("the picker of Import Packages was not shown");
         _ops.Packages.Clear();
+        _ops.ImportFiles.Clear();
+        _ops.ThumbnailFiles = [];
         _ops.ClipboardFiles = [];
         _ops.DbcWarningsShown.Should().Be(dbcWarnings);
         _ops.BatchesShown.Should().HaveCount(batches);
@@ -349,6 +360,9 @@ public sealed class BusyImportTests : IDisposable
             await vm.ImportFromPackageCommand.ExecuteAsync(null);
 
             tries.Should().Be(5, "three saves and two points between source packages");
+            _ops.Calls.Should().NotContain([
+                nameof(_ops.PickExportFolderAsync), nameof(_ops.PickExportPackageAsync), nameof(_ops.PickExportFileAsync)],
+                "neither export showed its picker");
             _ops.ExportFolders.Should().ContainSingle("the export did not show its folder picker");
             _ops.ExportStartFolders.Should().BeEmpty();
             _fileSystem.WrittenFiles.Keys.Should().NotContain(k => k.StartsWith("/out"), "nothing was exported");
@@ -437,6 +451,169 @@ public sealed class BusyImportTests : IDisposable
         vm.Resources.Count(r => r.Key == SourceKey(2)).Should().Be(1, "the second source was not imported");
         _ops.Messages.Should().ContainSingle().Which.Should().Be(
             "Stopped. 1 of 2 source packages imported.\n\nThe package has unsaved changes. Nothing was written to the file.");
+        await vm.DisposeAsync();
+    }
+
+
+    [Fact]
+    public async Task MergePackages_HoldsTheState_AndDisabledCommandsDoNothing()
+    {
+        var sources = await CreateSourcesAsync(2);
+        var path = await CreateTargetAsync(1);
+        var otherPath = await CreateTargetAsync(1, "other.package");
+        var vm = await OpenAsync(path);
+        _ops.Packages.Enqueue(sources);
+        _ops.YesNoCancelAnswer = YesNoCancelResult.No;
+        var checkedOnce = false;
+        vm.BetweenItemsForTesting = async _ =>
+        {
+            checkedOnce = true;
+            vm.ProgressText.Should().Be("Importing: 1 of 2 packages");
+            await CheckDisabledCommandsDoNothingAsync(vm, "Importing 1 of 2. Wait, or press Stop.", otherPath);
+        };
+
+        await vm.MergePackagesCommand.ExecuteAsync(null);
+
+        checkedOnce.Should().BeTrue();
+        vm.StatusMessage.Should().Be("Imported 2 resource(s)");
+        vm.Resources.Select(r => r.Key).Should().Contain([SourceKey(1), SourceKey(2)]);
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ReplaceFromPackages_HoldsTheState_AndDisabledCommandsDoNothing()
+    {
+        var path = await CreateTargetAsync(0);
+        await using (var target = DbpfPackage.CreateNew())
+        {
+            target.AddResource(SourceKey(1), new byte[] { 0 });
+            target.AddResource(SourceKey(2), new byte[] { 0 });
+            await target.SaveAsAsync(path);
+        }
+        var sources = await CreateSourcesAsync(2);
+        var otherPath = await CreateTargetAsync(1, "other.package");
+        var vm = await OpenAsync(path);
+        foreach (var row in vm.Resources.ToList()) vm.SelectedResources.Add(row);
+        _ops.Packages.Enqueue(sources);
+        var checkedOnce = false;
+        vm.BetweenItemsForTesting = async _ =>
+        {
+            checkedOnce = true;
+            await CheckDisabledCommandsDoNothingAsync(vm, "Importing 1 of 2. Wait, or press Stop.", otherPath);
+        };
+
+        await vm.ReplaceFromPackagesCommand.ExecuteAsync(null);
+
+        checkedOnce.Should().BeTrue();
+        vm.Resources.Count(r => r.IsDeleted).Should().Be(2, "each source replaced its resource");
+        _ops.Messages.Should().BeEmpty();
+        await vm.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData("ImportPackages", false)]
+    [InlineData("ImportPackages", true)]
+    [InlineData("Dbc", false)]
+    [InlineData("Dbc", true)]
+    public async Task Import_PackageGoneWhileThePackagePickerIsShown_Stops(string command, bool closeOnly)
+    {
+        // The file picker does not block the window on every platform. The import takes the busy state after it,
+        // and does not start if its package was closed, or another one opened, while the picker was shown.
+        var sources = await CreateSourcesAsync(1);
+        var path = await CreateTargetAsync(1);
+        var otherPath = await CreateTargetAsync(2, "other.package");
+        var vm = await OpenAsync(path);
+        _ops.Packages.Enqueue(sources);
+        _ops.WhilePackagesPickerIsShown = closeOnly
+            ? () => vm.ClosePackageCommand.ExecuteAsync(null)
+            : () => vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+
+        await (command == "Dbc" ? vm.ImportDbcCommand : vm.ImportFromPackageCommand).ExecuteAsync(null);
+
+        vm.StatusMessage.Should().Be("Import stopped: the package is no longer open");
+        vm.IsBusy.Should().BeFalse();
+        vm.IsPackageDirty.Should().BeFalse();
+        _ops.Calls.Should().NotContain([nameof(_ops.ShowImportBatchAsync), nameof(_ops.AskYesNoCancelAsync)]);
+        if (closeOnly)
+        {
+            vm.HasOpenPackage.Should().BeFalse();
+        }
+        else
+        {
+            vm.PackagePath.Should().Be(otherPath);
+            vm.Resources.Should().HaveCount(2, "nothing was imported into the other package");
+        }
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ImportPackages_AutoSave_TheSecondSaveFails_SaysWhatWasSavedAndKeepsTheError()
+    {
+        // Before the fix the import ended with "Imported 2 resource(s)" over the save error, showed no dialog and
+        // did not say that the other source packages were not imported.
+        var sources = await CreateSourcesAsync(4);
+        var path = await CreateTargetAsync(1);
+        var vm = await OpenAsync(path);
+        _ops.Packages.Enqueue(sources);
+        _ops.YesNoCancelAnswer = YesNoCancelResult.Yes;
+        var saves = 0;
+        vm.SaveStartingForTesting = _ =>
+        {
+            saves++;
+            if (saves == 2) throw new IOException("disk full");
+            return Task.CompletedTask;
+        };
+
+        await vm.ImportFromPackageCommand.ExecuteAsync(null);
+
+        saves.Should().Be(2, "the import ends after the save that failed");
+        vm.IsBusy.Should().BeFalse();
+        vm.StatusMessage.Should().Be("Save error: disk full");
+        _ops.Messages.Should().ContainSingle().Which.Should().Be(
+            "Import ended: the auto-save did not save the package. 2 of 4 source packages imported.\n\n" +
+            "1 of 4 source packages were imported and saved to the file. " +
+            "The resources of the 2nd package are in the package but are not saved. " +
+            "The other 2 source packages were not imported.\n\n" +
+            "Save error: disk full");
+        _ops.MessageTitles.Should().Equal("Import Packages");
+        vm.Resources.Select(r => r.Key).Should().Contain([SourceKey(1), SourceKey(2)]);
+        vm.Resources.Select(r => r.Key).Should().NotContain([SourceKey(3), SourceKey(4)]);
+        vm.IsPackageDirty.Should().BeTrue();
+        var onDisk = await KeysOnDiskAsync(path);
+        onDisk.Should().Contain(SourceKey(1));
+        onDisk.Should().NotContain(SourceKey(2));
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ImportPackages_AutoSave_StopDuringTheSaveOfASourceThatAddedNothing_TheMessageIsTrue()
+    {
+        // The second source holds the same key as the first, and the duplicate is rejected: it adds nothing. The
+        // message counts it as imported (it was read), does not count it as saved (its save was stopped), and does
+        // not say that resources of it are unsaved (it has none).
+        var sources = await CreateSourcesAsync(3);
+        await using (var second = DbpfPackage.CreateNew())
+        {
+            second.AddResource(SourceKey(1), new byte[] { 7 });
+            await second.SaveAsAsync(sources[1]);
+        }
+        var path = await CreateTargetAsync(1);
+        var vm = await OpenAsync(path);
+        _ops.Packages.Enqueue(sources);
+        _ops.OnImportBatch = b => { b.Settings.Reject = true; return true; };
+        _ops.YesNoCancelAnswer = YesNoCancelResult.Yes;
+        var saves = 0;
+        vm.SaveStartingForTesting = _ =>
+        {
+            if (++saves == 2) vm.StopBusyCommand.Execute(null);
+            return Task.CompletedTask;
+        };
+
+        await vm.ImportFromPackageCommand.ExecuteAsync(null);
+
+        _ops.Messages.Should().ContainSingle().Which.Should().Be(
+            "Stopped. 2 of 3 source packages imported.\n\n1 of 3 source packages were imported and saved to the file.");
+        vm.IsPackageDirty.Should().BeFalse("the second source changed nothing after the first save");
         await vm.DisposeAsync();
     }
 
@@ -566,10 +743,159 @@ public sealed class BusyImportTests : IDisposable
         await vm.CleanUpDbcCommand.ExecuteAsync(null);
 
         LiveStringTables(vm).Should().Be(1 + 2, "the first key was merged before the stop");
-        _ops.Messages.Should().ContainSingle().Which.Should().Be(
+        _ops.Choices.Should().ContainSingle("the clean up asked before it started");
+        _ops.Messages.Should().HaveCount(2).And.Subject.Last().Should().Be(
             "Stopped. 1 of 2 duplicate string tables merged.\n\n" +
             "The package has unsaved changes. Nothing was written to the file. " +
             "The other duplicate string tables are not merged.");
+        await vm.DisposeAsync();
+    }
+
+
+    [Fact]
+    public async Task ImportDbc_AutoSaveFails_TheCleanUpDoesNotRun_AndTheMessageSaysSo()
+    {
+        // Legacy (Import.cs lines 485-488, MainForm.cs FileSave lines 841-865): the save exception escapes
+        // ImportPackagesCommon and ResourceImportAsDbc, so the clean up does not run.
+        var sources = await CreateDbcSourcesAsync(3);
+        var path = await CreateTargetAsync(0);
+        var vm = await OpenAsync(path);
+        SettingsService.Instance.Settings.PromptDbcAutosave = false;
+        _ops.Packages.Enqueue(sources);
+        var saves = 0;
+        vm.SaveStartingForTesting = _ =>
+        {
+            if (++saves == 2) throw new IOException("disk full");
+            return Task.CompletedTask;
+        };
+
+        await vm.ImportDbcCommand.ExecuteAsync(null);
+
+        saves.Should().Be(2);
+        LiveStringTables(vm).Should().Be(2, "the clean up did not run, so the two tables are not merged");
+        vm.StatusMessage.Should().Be("Save error: disk full");
+        _ops.Messages.Should().ContainSingle().Which.Should().Be(
+            "Import ended: the auto-save did not save the package. 2 of 3 source packages imported.\n\n" +
+            "1 of 3 source packages were imported and saved to the file. " +
+            "The resources of the 2nd package are in the package but are not saved. " +
+            "The other source package was not imported.\n\n" +
+            "The DBC clean up did not run: duplicate string tables are not merged. " +
+            "To merge them, use Resource > Clean Up DBC Import.\n\n" +
+            "Save error: disk full");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ImportDbc_AutoSaveFileNotChosen_TheCleanUpRuns_AndTheMessageSaysSo()
+    {
+        // Legacy: FileSaveAs returns false when no file is chosen, ImportPackagesCommon breaks its loop, and
+        // ResourceImportAsDbc goes on with the clean up.
+        var sources = await CreateDbcSourcesAsync(3);
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = _ops };
+        await vm.NewPackageCommand.ExecuteAsync(null);
+        SettingsService.Instance.Settings.PromptDbcAutosave = false;
+        _ops.Packages.Enqueue(sources);
+
+        await vm.ImportDbcCommand.ExecuteAsync(null);
+
+        _dialogs.SavePathRequests.Should().ContainSingle("the first auto-save asked for a file and got none");
+        LiveStringTables(vm).Should().Be(1);
+        vm.StatusMessage.Should().Be("Import ended: the auto-save did not save the package. 1 of 3 source packages imported.");
+        _ops.Messages.Should().ContainSingle().Which.Should().Be(
+            "Import ended: the auto-save did not save the package. 1 of 3 source packages imported.\n\n" +
+            "No source package was saved to the file. " +
+            "The resources of the 1st package are in the package but are not saved. " +
+            "The other 2 source packages were not imported.\n\n" +
+            "The DBC clean up ran. Its changes are not saved.\n\n" +
+            "No file was chosen for the save.");
+        await vm.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CleanUpDbc_MarksThePackageDirty_OnlyIfItChangedSomething(bool withManifest)
+    {
+        var path = await CreateTargetAsync(1);
+        if (withManifest)
+        {
+            await using var target = await DbpfPackage.OpenAsync(path, readWrite: true);
+            target.AddResource(new ResourceKey(0x73E93EEB, 0, 1), new byte[] { 1 });
+            await target.SaveAsync();
+        }
+        var vm = await OpenAsync(path);
+        vm.IsPackageDirty.Should().BeFalse();
+
+        await vm.CleanUpDbcCommand.ExecuteAsync(null);
+
+        vm.IsPackageDirty.Should().Be(withManifest, "only a deleted manifest changed the package");
+        vm.StatusMessage.Should().Be("DBC clean up finished");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task CleanUpDbc_AsksFirst_AndCancelChangesNothing()
+    {
+        var sources = await CreateDbcSourcesAsync(2);
+        var path = await CreateTargetAsync(0);
+        await using (var target = await DbpfPackage.OpenAsync(path, readWrite: true))
+        {
+            foreach (var source in sources)
+            {
+                await using var src = await DbpfPackage.OpenAsync(source);
+                target.AddResource(src.Resources[0].Key, await src.GetResourceDataAsync(src.Resources[0]), rejectDuplicates: false);
+            }
+            await target.SaveAsync();
+        }
+        var vm = await OpenAsync(path);
+        vm.StatusMessage = "before";
+        _ops.ChoiceAnswer = 1;
+
+        await vm.CleanUpDbcCommand.ExecuteAsync(null);
+
+        var (message, title, options) = _ops.Choices.Should().ContainSingle().Subject;
+        title.Should().Be("Clean Up DBC Import");
+        options.Should().Equal("_Clean Up", "Cancel");
+        message.Should().Be(
+            "Clean Up DBC Import changes the open package:\n\n" +
+            "- String tables that have the same key are merged into one string table. " +
+            "If the same string key is in more than one of them, the first value is kept.\n" +
+            "- Every Sims3Pack manifest (resource type 0x73E93EEB) is deleted.\n\n" +
+            "Use it only on a package that you made with Import DBC. Nothing is written to the file until you save.");
+        vm.IsBusy.Should().BeFalse();
+        vm.StatusMessage.Should().Be("before");
+        LiveStringTables(vm).Should().Be(2);
+        vm.IsPackageDirty.Should().BeFalse();
+
+        _ops.ChoiceAnswer = 0;
+        await vm.CleanUpDbcCommand.ExecuteAsync(null);
+
+        _ops.Choices.Should().HaveCount(2);
+        LiveStringTables(vm).Should().Be(1);
+        vm.IsPackageDirty.Should().BeTrue();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task CleanUpDbc_Error_SaysSoInTheStatusBar_WithTheTitleOfTheCommand()
+    {
+        var path = await CreateTargetAsync(0);
+        await using (var target = await DbpfPackage.OpenAsync(path, readWrite: true))
+        {
+            var key = new ResourceKey(StblType, 0, 0x5000);
+            target.AddResource(key, new byte[] { 1, 2, 3 }, rejectDuplicates: false);
+            target.AddResource(key, new byte[] { 4, 5, 6 }, rejectDuplicates: false);
+            await target.SaveAsync();
+        }
+        var vm = await OpenAsync(path);
+
+        await vm.CleanUpDbcCommand.ExecuteAsync(null);
+
+        _ops.Messages.Should().HaveCount(2);
+        _ops.Messages[1].Should().StartWith("Could not clean up the DBC import.\n");
+        _ops.MessageTitles.Should().Equal("Clean Up DBC Import");
+        vm.StatusMessage.Should().Be("DBC clean up failed");
+        vm.IsBusy.Should().BeFalse();
         await vm.DisposeAsync();
     }
 
@@ -747,6 +1073,7 @@ public sealed class BusyImportTests : IDisposable
         vm.IsBusy.Should().BeFalse();
         vm.StatusMessage.Should().Be("Imported 3 bytes");
         vm.Resources.Select(r => r.Key).Should().Contain(SourceKey(1));
+        vm.SelectedResource!.Key.Should().Be(SourceKey(1), "the import selects the resource it added (legacy ImportSingle)");
         await vm.DisposeAsync();
     }
 }

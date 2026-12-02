@@ -40,12 +40,16 @@ namespace TS4Tools.UI.ViewModels;
 /// <para>
 /// Inside the holder the package cannot be closed, replaced or saved by anything else, so the batch does not need to
 /// wait for a save or to find its entries again. External editors and helpers that were started before the batch
-/// (and file pickers that do not block the window) can still finish during it: they refuse at their next check
-/// (EnsureWritable) or wait for a save, as described in MainWindowViewModel.Saving.cs.
+/// (and file pickers that do not block the window) can still finish during it. Before they change the package they
+/// wait until no operation holds the state (<see cref="WaitUntilIdleAsync"/>), then find their entry again, as
+/// described in MainWindowViewModel.Saving.cs.
 /// </para>
 /// <para>
 /// Helpers that a batch calls while it holds the state take the holder as <c>owner</c>
-/// (<see cref="RefuseWhileBusy"/>, EnsureWritable): a check refuses only for an operation that is not the caller's.
+/// (<see cref="RefuseWhileBusy"/>, EnsureWritable, NewResource, MergeNameMapAsync): a check refuses only for an
+/// operation that is not the caller's, and a helper with an owner never waits for the state to be released (it would
+/// wait for itself). A selection change that the holder makes (an import selects the resource it added) goes through
+/// <see cref="SelectAsHolder"/>; any other selection change is undone while the state is held.
 /// </para>
 /// </remarks>
 public partial class MainWindowViewModel
@@ -192,6 +196,34 @@ public partial class MainWindowViewModel
         ProgressText = string.Empty;
     }
 
+    /// <summary>Clears the count of <paramref name="operation"/>, unless a save of it shows its own progress.</summary>
+    private void ResetBusyProgress(BusyOperation operation)
+    {
+        if (ReferenceEquals(_busy, operation) && _activeSave == null) ResetProgress();
+    }
+
+    /// <summary>
+    /// Makes <paramref name="item"/> the selected resource for the holder <paramref name="owner"/> (an import selects
+    /// the resource it added, as legacy ImportSingle does). Other selection changes are undone while an operation
+    /// holds the busy state (see HandleSelectedResourceChangedAsync).
+    /// </summary>
+    private void SelectAsHolder(ResourceItemViewModel item, BusyOperation owner)
+    {
+        var before = _selectingHolder;
+        _selectingHolder = owner;
+        try
+        {
+            SelectedResource = item;
+        }
+        finally
+        {
+            _selectingHolder = before;
+        }
+    }
+
+    /// <summary>The holder that changes the selection now (<see cref="SelectAsHolder"/>), or null.</summary>
+    private BusyOperation? _selectingHolder;
+
     /// <summary>Shows a count of <paramref name="operation"/>, unless a save of it shows its own progress.</summary>
     private void ApplyBusyProgress(BusyOperation operation)
     {
@@ -250,6 +282,7 @@ public partial class MainWindowViewModel
         private readonly MainWindowViewModel _owner;
         private readonly CancellationTokenSource _stop = new();
         private readonly SynchronizationContext? _context = SynchronizationContext.Current;
+        private readonly TaskCompletionSource _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private bool _canStop = true;
         private bool _disposed;
 
@@ -275,8 +308,14 @@ public partial class MainWindowViewModel
         {
             Name = name;
             Unit = unit;
+
+            // A phase with no count must not leave the count of the phase before on screen.
+            Post(static op => op._owner.ResetBusyProgress(op));
             Report(0, total);
         }
+
+        /// <summary>Completes when the holder released the state (see <see cref="WaitUntilIdleAsync"/>).</summary>
+        public Task Finished => _finished.Task;
 
         /// <summary>Cancelled when the user presses Stop. A save run as a phase of this holder uses it.</summary>
         public CancellationToken Token { get; }
@@ -344,8 +383,17 @@ public partial class MainWindowViewModel
         {
             if (_disposed) return;
             _disposed = true;
-            _owner.EndBusy(this);
-            _stop.Dispose();
+            try
+            {
+                _owner.EndBusy(this);
+            }
+            finally
+            {
+                _stop.Dispose();
+
+                // Always release the work that waits for the state (WaitUntilIdleAsync).
+                _finished.TrySetResult();
+            }
         }
 
         private void Post(Action<BusyOperation> apply)

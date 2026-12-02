@@ -304,10 +304,11 @@ public partial class MainWindowViewModel
             return false;
         }
 
-        // The helper or editor may finish while a save runs (started after it was launched): wait for the save
-        // instead of changing the package while it is written. Only the key and compression of the old entry are
-        // used below, so an index re-read by the save does not matter. No legacy counterpart (legacy saves block).
-        await WaitForSaveToFinishAsync();
+        // The helper or editor may finish while a batch or a save holds the busy state (started after it was
+        // launched): wait until the state is released instead of changing the package during that operation, then
+        // change it with no await in between. Only the key and compression of the old entry are used below, so an
+        // index re-read by a save does not matter. No legacy counterpart (legacy batches and saves block).
+        await WaitUntilIdleAsync();
         if (_package == null) return false;
 
         var newEntry = NewResource(entry.Key, data, ImportDuplicateHandling.Replace, entry.CompressionType != 0);
