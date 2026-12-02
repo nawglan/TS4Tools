@@ -451,6 +451,41 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2620-2626
     /// </remarks>
+    /// <summary>
+    /// Whether <paramref name="row"/> stands for a resource that was captured before an await as
+    /// <paramref name="item"/> and found again as <paramref name="current"/>. Save As builds the list again with new
+    /// rows, so the row of the resource can be a different object than the captured one: the entry tells.
+    /// </summary>
+    private static bool IsRowOf(ResourceItemViewModel? row, ResourceItemViewModel item, IResourceIndexEntry current)
+        => row != null && (ReferenceEquals(row, item) || ReferenceEquals(row.Entry, current));
+
+    /// <summary>
+    /// Loads the details of the selected resource again after the data of a resource was replaced from outside the
+    /// editor (the hex editor, Replace Resource), if the editor shows that resource or is about to.
+    /// </summary>
+    /// <remarks>
+    /// The window is not blocked while the hex editor or the file picker is open, so the selection can be anything
+    /// by now. No legacy counterpart (legacy blocks). The cases:
+    /// <list type="bullet">
+    /// <item>The editor shows the replaced resource: load it again, or a commit from the editor would write the
+    /// old data over the new.</item>
+    /// <item>The replaced resource is selected and its load is pending, and the resource loaded before it has no
+    /// uncommitted edits: load it again, because the pending load may have read the old data.</item>
+    /// <item>The replaced resource is selected, but another resource is still loaded with uncommitted edits: its
+    /// commit prompt is open. A load now would drop those edits. The selection change loads the replaced resource
+    /// after the prompt, and reads the new data then.</item>
+    /// <item>Another resource is loaded and selected: nothing to load, and its edits stay.</item>
+    /// </list>
+    /// </remarks>
+    private async Task ReloadDetailsAfterReplaceAsync(ResourceItemViewModel item, IResourceIndexEntry current)
+    {
+        if (IsRowOf(_loadedResourceItem, item, current)
+            || (IsRowOf(SelectedResource, item, current) && !IsResourceDirty))
+        {
+            await UpdateSelectedResourceDetailsAsync();
+        }
+    }
+
     private static string GetResourceDisplayName(ResourceItemViewModel item)
         => !string.IsNullOrEmpty(item.InstanceName)
             ? item.InstanceName
@@ -1679,12 +1714,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 RefreshItemsFor(current);
                 MarkPackageDirty();
 
-                // The window is not blocked while the editor runs, so another resource may be selected now. Its
-                // details are not loaded again: that would drop its uncommitted edits (as in Replace Resource).
-                if (ReferenceEquals(_loadedResourceItem, item) || ReferenceEquals(SelectedResource, item))
-                {
-                    await UpdateSelectedResourceDetailsAsync();
-                }
+                await ReloadDetailsAfterReplaceAsync(item, current);
                 StatusMessage = "Resource updated from hex editor";
             }
             else

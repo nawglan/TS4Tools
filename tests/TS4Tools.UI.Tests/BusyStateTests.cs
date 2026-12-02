@@ -583,9 +583,11 @@ public sealed class BusyStateTests : IDisposable
     [Fact]
     public async Task HelperCommit_ResourceReKeyedAndSavedWhileTheHelperRan_CommitsToTheNewKey()
     {
-        // A save replaces every entry of the package. Before the fix the commit used the key of the entry captured
-        // before the helper ran: the changed data went in as a new resource with the old key, and the re-keyed
-        // resource kept its old data.
+        // A save replaces every entry of the package, so the entry captured before the helper ran is then no longer
+        // part of it and keeps the old key. A re-key after the save changes the new entry only. Before the fix the
+        // commit used the key of the captured entry: the changed data went in as a new resource with the old key,
+        // and the re-keyed resource kept its old data. (A re-key before the save changes the captured entry itself,
+        // so that order never showed the defect.)
         var path = await CreatePackageFileAsync(1);
         var vm = await OpenAsync(path);
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -606,11 +608,13 @@ public sealed class BusyStateTests : IDisposable
             d.SetKey(newKey);
             return true;
         };
-        await vm.ResourceDetailsCommand.ExecuteAsync(null);
+        vm.ToggleCompressedCommand.Execute(null); // a change, so that the save writes the file and reads the index again
         await vm.SaveCommand.ExecuteAsync(null);
+        await vm.ResourceDetailsCommand.ExecuteAsync(null);
         vm.Resources.Should().ContainSingle().Which.Key.Should().Be(newKey);
         result.SetResult([9, 9]);
         await helper.WaitAsync(TimeSpan.FromSeconds(30));
+        await vm.PendingSelectionTask;
 
         vm.StatusMessage.Should().Be("Resource updated by Test helper");
         vm.Resources.Should().OnlyContain(r => r.Key == newKey, "no resource with the old key was added");
