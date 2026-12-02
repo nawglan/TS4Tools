@@ -86,17 +86,25 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
         return ReplaceFiles.Count > 0 ? ReplaceFiles.Dequeue() : null;
     }
 
-    public Task<string?> PickExportFileAsync(string suggestedFileName, string? startFolder = null)
+    /// <summary>Awaited while the export file picker is shown: what the user does in the window meanwhile.</summary>
+    public Func<Task>? WhileExportFilePickerIsShown { get; set; }
+
+    /// <summary>Awaited while the export folder picker is shown: what the user does in the window meanwhile.</summary>
+    public Func<Task>? WhileExportFolderPickerIsShown { get; set; }
+
+    public async Task<string?> PickExportFileAsync(string suggestedFileName, string? startFolder = null)
     {
         SuggestedExportNames.Add(suggestedFileName);
         ExportStartFolders.Add(startFolder);
-        return Task.FromResult(ExportFiles.Count > 0 ? ExportFiles.Dequeue() : null);
+        if (WhileExportFilePickerIsShown is { } action) await action();
+        return ExportFiles.Count > 0 ? ExportFiles.Dequeue() : null;
     }
 
-    public Task<string?> PickExportFolderAsync(string? startFolder = null)
+    public async Task<string?> PickExportFolderAsync(string? startFolder = null)
     {
         ExportStartFolders.Add(startFolder);
-        return Task.FromResult(ExportFolders.Count > 0 ? ExportFolders.Dequeue() : null);
+        if (WhileExportFolderPickerIsShown is { } action) await action();
+        return ExportFolders.Count > 0 ? ExportFolders.Dequeue() : null;
     }
 
     /// <summary>The start folder passed to each export file/folder picker, in order.</summary>

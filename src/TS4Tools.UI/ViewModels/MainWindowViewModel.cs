@@ -930,7 +930,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task SaveAsync()
     {
-        if (_package == null || RefuseWhileBusy() || RefuseSaveWhileExporting()) return;
+        if (_package == null || RefuseWhileBusy()) return;
         if (!await ResolvePendingResourceEditsAsync(reloadOnDiscard: true)) return;
 
         if (IsReadOnly || string.IsNullOrEmpty(PackagePath))
@@ -946,7 +946,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task SaveAsAsync()
     {
-        if (_package == null || RefuseWhileBusy() || RefuseSaveWhileExporting()) return;
+        if (_package == null || RefuseWhileBusy()) return;
         if (!await ResolvePendingResourceEditsAsync(reloadOnDiscard: true)) return;
 
         await SavePackageAsAsync();
@@ -966,7 +966,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </remarks>
     private async Task<bool> SavePackageAsync(BusyOperation? owner = null)
     {
-        if (_package == null || RefuseWhileBusy(owner) || RefuseWhileSaving() || RefuseSaveWhileExporting()) return false;
+        if (_package == null || RefuseWhileBusy(owner) || RefuseWhileSaving()) return false;
         if (string.IsNullOrEmpty(PackagePath)) return await SavePackageAsAsync(owner);
 
         var package = _package;
@@ -1013,7 +1013,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </remarks>
     private async Task<bool> SavePackageAsAsync(BusyOperation? owner = null)
     {
-        if (_package == null || RefuseWhileBusy(owner) || RefuseWhileSaving() || RefuseSaveWhileExporting()) return false;
+        if (_package == null || RefuseWhileBusy(owner) || RefuseWhileSaving()) return false;
 
         var package = _package;
         var path = await _dialogs.PickSavePackagePathAsync("Save Package As");
@@ -1140,7 +1140,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task SaveCopyAsAsync()
     {
-        if (_package == null || RefuseWhileBusy() || RefuseSaveWhileExporting()) return;
+        if (_package == null || RefuseWhileBusy()) return;
 
         var package = _package;
         var copyPath = await _dialogs.PickSavePackagePathAsync(

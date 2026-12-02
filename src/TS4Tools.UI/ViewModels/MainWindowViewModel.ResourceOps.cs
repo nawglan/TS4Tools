@@ -1681,25 +1681,33 @@ public partial class MainWindowViewModel
         if (string.IsNullOrEmpty(path)) return;
         settings.LastExportPath = Path.GetDirectoryName(path);
 
-        // The picker does not block the window, so a save may run or may have run: find the entry again, and keep
-        // saves from starting during the read.
-        using var export = await BeginExportAsync(packageSession);
-        if (export == null) return;
-        var current = FindCurrentEntry(item, entry);
-        if (current == null)
+        // The picker does not block the window, so the package may have been closed or saved meanwhile. The read
+        // holds the busy state, so the package cannot be closed or saved during it.
+        if (IsPackageGone(packageSession))
         {
-            StatusMessage = "Resource not exported: it is no longer in the open package";
+            StatusMessage = "Export stopped: the package is no longer open";
             return;
         }
-
+        if (TryBeginBusy("Exporting") is not { } busy) return;
         try
         {
+            var current = FindCurrentEntry(item, entry);
+            if (current == null)
+            {
+                StatusMessage = "Resource not exported: it is no longer in the open package";
+                return;
+            }
+
             var size = await ExportFileAsync(current, path);
             StatusMessage = $"Exported {size:N0} bytes";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PackageFormatException)
         {
             StatusMessage = $"Export error: {ex.Message}";
+        }
+        finally
+        {
+            busy.Dispose();
         }
     }
 
@@ -1720,7 +1728,6 @@ public partial class MainWindowViewModel
     {
         if (_package == null) return;
         var packageSession = _packageSession;
-        var savesAtStart = _savesStarted;
 
         // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1798-1804 (the folder browser
         // starts in LastExportPath, which is then set to the chosen folder)
@@ -1729,45 +1736,83 @@ public partial class MainWindowViewModel
         if (string.IsNullOrEmpty(folder)) return;
         settings.LastExportPath = folder;
 
-        // No save starts until the export ends: a save replaces the entries that the loop reads.
-        using var export = await BeginExportAsync(packageSession);
-        if (export == null) return;
+        // The picker does not block the window: make sure that the same package is open, then take the busy state
+        // (after the last await before the loop). While it is held nothing can save, close or replace the package.
+        if (IsPackageGone(packageSession))
+        {
+            StatusMessage = "Export stopped: the package is no longer open";
+            return;
+        }
+        if (TryBeginBusy("Exporting", "files") is not { } busy) return;
 
         var overwriteAll = false;
         var skipAll = false;
         var exported = 0;
         var errors = 0;
-
-        foreach (var (item, entry) in ResolveForExport(items, savesAtStart))
+        var stopped = false;
+        var rows = ResolveForExport(items);
+        try
         {
-            var file = Path.Combine(folder, Tgin.From(entry.Key, item.InstanceName).ToFileName());
-            if (_fileSystem.FileExists(file))
+            busy.Report(0, rows.Count);
+            for (var i = 0; i < rows.Count; i++)
             {
-                if (skipAll) continue;
-                if (!overwriteAll)
+                // Stop takes effect here, between two files: a file that was started is finished.
+                if (i > 0 && !await busy.BetweenItemsAsync())
                 {
-                    var choice = await ResourceOpsDialogs.AskOverwriteAsync(file);
-                    if (choice == OverwritePromptResult.No) continue;
-                    if (choice == OverwritePromptResult.NoToAll)
-                    {
-                        skipAll = true;
-                        continue;
-                    }
-                    if (choice == OverwritePromptResult.YesToAll) overwriteAll = true;
-                    if (choice == OverwritePromptResult.Abandon) break;
+                    stopped = true;
+                    break;
                 }
-            }
 
-            try
-            {
-                await ExportFileAsync(entry, file);
-                exported++;
+                var (item, entry) = rows[i];
+                var file = Path.Combine(folder, Tgin.From(entry.Key, item.InstanceName).ToFileName());
+                var write = true;
+                if (_fileSystem.FileExists(file))
+                {
+                    if (skipAll)
+                    {
+                        write = false;
+                    }
+                    else if (!overwriteAll)
+                    {
+                        var choice = await ResourceOpsDialogs.AskOverwriteAsync(file);
+                        if (choice == OverwritePromptResult.No) write = false;
+                        if (choice == OverwritePromptResult.NoToAll)
+                        {
+                            skipAll = true;
+                            write = false;
+                        }
+                        if (choice == OverwritePromptResult.YesToAll) overwriteAll = true;
+                        if (choice == OverwritePromptResult.Abandon) break;
+                    }
+                }
+
+                if (write)
+                {
+                    try
+                    {
+                        await ExportFileAsync(entry, file);
+                        exported++;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PackageFormatException)
+                    {
+                        Debug.WriteLine($"Export of {file} failed: {ex.Message}");
+                        errors++;
+                    }
+                }
+                busy.Report(i + 1, rows.Count);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PackageFormatException)
-            {
-                Debug.WriteLine($"Export of {file} failed: {ex.Message}");
-                errors++;
-            }
+        }
+        finally
+        {
+            busy.Dispose();
+        }
+
+        if (stopped)
+        {
+            // The package is not changed, so the message goes to the status bar only.
+            var summary = $"Stopped. {exported:N0} of {rows.Count:N0} files written to {folder}.";
+            await ReportBatchStoppedAsync("Export", errors > 0 ? $"{summary[..^1]} ({errors:N0} errors)." : summary, null);
+            return;
         }
 
         StatusMessage = errors > 0
@@ -1799,7 +1844,6 @@ public partial class MainWindowViewModel
         var items = GetSelectedItems();
         if (items.Count == 0) return;
         var packageSession = _packageSession;
-        var savesAtStart = _savesStarted;
 
         var targetPath = await ResourceOpsDialogs.PickExportPackageAsync();
         if (string.IsNullOrEmpty(targetPath)) return;
@@ -1811,84 +1855,125 @@ public partial class MainWindowViewModel
             return;
         }
 
-        var isNew = !_fileSystem.FileExists(targetPath);
-        DbpfPackage target;
-        try
+        // The picker does not block the window: make sure that the same package is open, then take the busy state
+        // before the next await. The prompts below run under it, so the package cannot change while they are shown.
+        if (IsPackageGone(packageSession))
         {
-            target = isNew ? DbpfPackage.CreateNew() : await DbpfPackage.OpenAsync(targetPath, readWrite: true);
-        }
-        catch (Exception ex) when (ex is PackageFormatException or InvalidDataException or IOException or UnauthorizedAccessException)
-        {
-            await ResourceOpsDialogs.ShowMessageAsync($"Export cannot begin.  Could not open target package:\n{targetPath}\n\n{ex.Message}", "Export to package");
+            StatusMessage = "Export stopped: the package is no longer open";
             return;
         }
+        if (TryBeginBusy("Exporting", "resources") is not { } busy) return;
 
-        await using (target)
+        var stopped = false;
+        var exported = 0;
+        var total = 0;
+        var targetName = Path.GetFileName(targetPath);
+        try
         {
-            var replace = false;
-            if (!isNew)
-            {
-                var answer = await ResourceOpsDialogs.AskExportDuplicatesAsync();
-                if (answer == ExportDuplicatesPromptResult.Abandon) return;
-                replace = answer == ExportDuplicatesPromptResult.Replace;
-            }
-
-            // No save of the open package starts until the export ends: a save replaces the entries that the loop
-            // reads. The save of the target package below is not affected.
-            using var export = await BeginExportAsync(packageSession);
-            if (export == null) return;
-
+            var isNew = !_fileSystem.FileExists(targetPath);
+            DbpfPackage target;
             try
             {
-                StatusMessage = $"Exporting to {Path.GetFileNameWithoutExtension(targetPath)}...";
-                var sourceNames = new Dictionary<ulong, string>();
-                var exported = 0;
-
-                foreach (var (item, entry) in ResolveForExport(items, savesAtStart))
-                {
-                    if (!string.IsNullOrEmpty(item.InstanceName))
-                    {
-                        sourceNames.TryAdd(entry.Key.Instance, item.InstanceName);
-                    }
-
-                    if (await ExportResourceToPackageAsync(target, entry, replace))
-                    {
-                        exported++;
-                    }
-                }
-
-                if (sourceNames.Count > 0)
-                {
-                    var nmEntry = target.Find(e => e.Key.ResourceType == NameMapResourceType)
-                        ?? target.AddResource(new ResourceKey(NameMapResourceType, 0,
-                            FNV64.GetHash(targetPath + DateTime.Now.ToString(CultureInfo.CurrentCulture))), rejectDuplicates: true);
-                    if (nmEntry != null)
-                    {
-                        var targetNames = new NameMapResource(nmEntry.Key, await target.GetResourceDataAsync(nmEntry));
-                        foreach (var (instance, name) in sourceNames)
-                        {
-                            targetNames.TryAdd(instance, name);
-                        }
-                        target.ReplaceResource(nmEntry, targetNames.Data);
-                    }
-                }
-
-                StatusMessage = "Saving...";
-                if (isNew)
-                {
-                    await target.SaveAsAsync(targetPath);
-                }
-                else
-                {
-                    await target.SaveAsync();
-                }
-
-                StatusMessage = $"Exported {exported} resources";
+                target = isNew ? DbpfPackage.CreateNew() : await DbpfPackage.OpenAsync(targetPath, readWrite: true);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PackageFormatException or ResourceFormatException)
+            catch (Exception ex) when (ex is PackageFormatException or InvalidDataException or IOException or UnauthorizedAccessException)
             {
-                StatusMessage = $"Export error: {ex.Message}";
+                await ResourceOpsDialogs.ShowMessageAsync($"Export cannot begin.  Could not open target package:\n{targetPath}\n\n{ex.Message}", "Export to package");
+                return;
             }
+
+            await using (target)
+            {
+                var replace = false;
+                if (!isNew)
+                {
+                    var answer = await ResourceOpsDialogs.AskExportDuplicatesAsync();
+                    if (answer == ExportDuplicatesPromptResult.Abandon) return;
+                    replace = answer == ExportDuplicatesPromptResult.Replace;
+                }
+
+                try
+                {
+                    var rows = ResolveForExport(items);
+                    total = rows.Count;
+                    var sourceNames = new Dictionary<ulong, string>();
+                    busy.Report(0, total);
+
+                    for (var i = 0; i < rows.Count; i++)
+                    {
+                        // Stop takes effect here, between two resources. The target is built in memory and written
+                        // after the loop, so a stop leaves a target with the resources before it (below).
+                        if (i > 0 && !await busy.BetweenItemsAsync())
+                        {
+                            stopped = true;
+                            break;
+                        }
+
+                        var (item, entry) = rows[i];
+                        if (!string.IsNullOrEmpty(item.InstanceName))
+                        {
+                            sourceNames.TryAdd(entry.Key.Instance, item.InstanceName);
+                        }
+
+                        if (await ExportResourceToPackageAsync(target, entry, replace))
+                        {
+                            exported++;
+                        }
+                        busy.Report(i + 1, total);
+                    }
+
+                    // A stop before any resource was copied changes nothing: no file is created or rewritten.
+                    if (!stopped || exported > 0)
+                    {
+                        if (sourceNames.Count > 0)
+                        {
+                            var nmEntry = target.Find(e => e.Key.ResourceType == NameMapResourceType)
+                                ?? target.AddResource(new ResourceKey(NameMapResourceType, 0,
+                                    FNV64.GetHash(targetPath + DateTime.Now.ToString(CultureInfo.CurrentCulture))), rejectDuplicates: true);
+                            if (nmEntry != null)
+                            {
+                                var targetNames = new NameMapResource(nmEntry.Key, await target.GetResourceDataAsync(nmEntry));
+                                foreach (var (instance, name) in sourceNames)
+                                {
+                                    targetNames.TryAdd(instance, name);
+                                }
+                                target.ReplaceResource(nmEntry, targetNames.Data);
+                            }
+                        }
+
+                        // The write of the target is one step that the stop does not interrupt.
+                        busy.CanStop = false;
+                        StatusMessage = "Saving...";
+                        if (isNew)
+                        {
+                            await target.SaveAsAsync(targetPath);
+                        }
+                        else
+                        {
+                            await target.SaveAsync();
+                        }
+                    }
+
+                    if (!stopped) StatusMessage = $"Exported {exported} resources";
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PackageFormatException or ResourceFormatException)
+                {
+                    StatusMessage = $"Export error: {ex.Message}";
+                    stopped = false;
+                }
+            }
+        }
+        finally
+        {
+            busy.Dispose();
+        }
+
+        if (stopped)
+        {
+            // The open package is not changed, so the message goes to the status bar only.
+            await ReportBatchStoppedAsync("Export to package", exported > 0
+                ? $"Stopped. {exported:N0} of {total:N0} resources written to {targetName}."
+                : $"Stopped. 0 of {total:N0} resources exported. Nothing was written to {targetName}.", null);
         }
     }
 
