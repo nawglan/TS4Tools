@@ -573,6 +573,60 @@ public sealed class ShellEditTests
     }
 
     [Fact]
+    public async Task EditInTextEditor_AfterAKeptEditorFile_TheNextEditOfTheResourceDoesNotWriteOverIt()
+    {
+        // The read of the first edit fails, so the file of the editor is kept as the only copy. The user edits the
+        // same resource again: that run must use another file.
+        var edited = "<I n=\"edited\"/>"u8.ToArray();
+        MockFileSystemService? fs = null;
+        var files = new List<string>();
+        var launcher = new FakeLauncher(async (_, args) =>
+        {
+            files.Add(args);
+            if (files.Count == 1) await fs!.WriteAllBytesAsync(args, edited);
+        });
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { TextEditorCommand = "ed" }, launcher);
+        fs = mockFs;
+        mockFs.BeforeReadBytes = _ => throw new IOException("the file is in use");
+        await SelectAsync(vm, TextKey);
+        await vm.EditInTextEditorCommand.ExecuteAsync(null);
+        mockFs.BeforeReadBytes = null;
+
+        await vm.EditInTextEditorCommand.ExecuteAsync(null);
+
+        files.Should().HaveCount(2).And.OnlyHaveUniqueItems();
+        vm.StatusMessage.Should().Be("Text editor closed (no changes)");
+        mockFs.SingleFileWith(edited).Should().Be(files[0], "the first edit is still in its file");
+        mockFs.WrittenFiles.Should().NotContainKey(files[1], "the file of the second run is deleted");
+    }
+
+    [Fact]
+    public async Task HexEditor_AfterAKeptEditorFile_TheNextEditOfTheResourceDoesNotWriteOverIt()
+    {
+        byte[] edited = [7, 7, 7];
+        MockFileSystemService? fs = null;
+        var files = new List<string>();
+        var launcher = new FakeLauncher(async (_, args) =>
+        {
+            files.Add(args);
+            if (files.Count == 1) await fs!.WriteAllBytesAsync(args, edited);
+        });
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { HexEditorCommand = "hexed" }, launcher);
+        fs = mockFs;
+        mockFs.BeforeReadBytes = _ => throw new IOException("the file is in use");
+        await SelectAsync(vm, TextKey);
+        await vm.ExecuteHexEditorAsync();
+        mockFs.BeforeReadBytes = null;
+
+        await vm.ExecuteHexEditorAsync();
+
+        files.Should().HaveCount(2).And.OnlyHaveUniqueItems();
+        vm.StatusMessage.Should().Be("Hex editor closed (no changes)");
+        mockFs.SingleFileWith(edited).Should().Be(files[0], "the first edit is still in its file");
+        mockFs.WrittenFiles.Should().NotContainKey(files[1], "the file of the second run is deleted");
+    }
+
+    [Fact]
     public void PreviewText_ForTheTextBasedModels()
     {
         MainWindowViewModel.GetPreviewTextFor(null).Should().BeNull();

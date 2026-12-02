@@ -1874,7 +1874,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         try
         {
             var data = await _package.GetResourceDataAsync(entry);
-            tempFile = _fileSystem.CombinePath(_fileSystem.GetTempPath(), ResourceFileStem(key) + ".bin");
+            tempFile = _fileSystem.CombinePath(_fileSystem.GetTempPath(), EditorFileName(key, ".bin"));
 
             // Write to temp file
             await _fileSystem.WriteAllBytesAsync(tempFile, data.ToArray());

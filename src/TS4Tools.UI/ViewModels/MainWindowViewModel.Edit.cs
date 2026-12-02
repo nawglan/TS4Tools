@@ -257,7 +257,7 @@ public partial class MainWindowViewModel
         }
 
         var data = await _package.GetResourceDataAsync(entry);
-        var file = _fileSystem.CombinePath(_fileSystem.GetTempPath(), ResourceFileStem(key) + ".txt");
+        var file = _fileSystem.CombinePath(_fileSystem.GetTempPath(), EditorFileName(key, ".txt"));
         await _fileSystem.WriteAllBytesAsync(file, data.ToArray());
         var written = _fileSystem.GetLastWriteTimeUtc(file);
 
@@ -406,8 +406,8 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// Writes the data of an external edit that was not committed for a reason other than the user's answer (the
-    /// package or the resource is gone, the commit failed) to a new file in the temporary folder. The file of the
-    /// editor is not kept itself: a later edit of the same resource writes a file of the same name.
+    /// package or the resource is gone, the commit failed) to a new file in the temporary folder. A helper has no
+    /// file of its own left, and the file of an editor can be changed by the editor after it was read.
     /// </summary>
     /// <param name="key">The key of the edited resource, for the file name.</param>
     /// <param name="data">The edited data.</param>
@@ -467,6 +467,17 @@ public partial class MainWindowViewModel
     /// </summary>
     private static string ResourceFileStem(ResourceKey key) =>
         $"S4_{key.ResourceType:X8}_{key.ResourceGroup:X8}_{key.Instance:X16}";
+
+    /// <summary>
+    /// The name of the file that one run of an external editor works on. Every run gets a new name: the file is
+    /// kept when it is the only copy of an edit (<see cref="FinishExternalEditAsync"/>), and a later edit of the
+    /// same resource must not write over it. Two runs for one resource also do not share a file.
+    /// </summary>
+    /// <param name="key">The key of the edited resource.</param>
+    /// <param name="extension">The extension of the file, with its dot.</param>
+    /// <remarks>No legacy counterpart: legacy blocks its window while the editor runs and never keeps the file.</remarks>
+    private static string EditorFileName(ResourceKey key, string extension) =>
+        $"{ResourceFileStem(key)}_{Guid.NewGuid():N}{extension}";
 
     /// <summary>The end of a "changes not committed" status message: where the edited data was kept.</summary>
     /// <param name="path">The file that holds the data, or null if it could not be kept.</param>
