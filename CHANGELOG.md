@@ -15,10 +15,11 @@ Game tuning types (`TextResource`):
   (`sims4/resources.py`) that the legacy s4pi list lacks, for example `0x0904DF10` (relationship bit) and
   `0x3C1D8799` (zone modifier). Only mods hold these types as separate resources. 0.5.0 returned a `DefaultResource`
   for them, so a cast to `DefaultResource` now fails. The bytes of the resource do not change.
-- `TextResourceFactory.SupportedTypes` returns the 105 legacy types and these 54 types. 0.5.0 returned the 105
-  legacy types only.
+- `TextResourceFactory.SupportedTypes` and `TextResourceFactory.ResourceTypes` return the 105 legacy types and
+  these 54 types. 0.5.0 returned the 105 legacy types only.
 - `ExtList` (`TS4Tools.Core`) gives these types the tag `_XML` and the extension `.xml`. 0.5.0 gave `UNKN` and
-  `.bnry`. The s4pi layer (`s4pi.Extensions.ExtList`) reads the legacy list only and does not change.
+  `.bnry`. `ExtList.IsKnown` is true for them, and `ExtList.KnownTypes` lists them. The s4pi layer
+  (`s4pi.Extensions.ExtList`) reads the legacy list only and does not change.
 - `ts4tools unpack` writes `.xml` files for these types, and `list` shows the tag `_XML`. `pack` takes the file names
   from `manifest.json`, so a directory that 0.5.0 unpacked still packs.
 - `ts4tools scan` does not count these types as unwrapped. A scan that exited 1 only because of them now exits 0.

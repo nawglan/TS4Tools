@@ -83,7 +83,8 @@ public class ExtListTests
         registry.DiscoverHandlers(typeof(TS4Tools.Wrappers.TextResourceFactory).Assembly);
         var xmlAdditions = ExtList.LoadAdditions().Where(e => e.Value[0] == "_XML")
             .Select(e => Convert.ToUInt32(e.Key, 16)).ToList();
-        xmlAdditions.Should().Contain(tuning);
+        xmlAdditions.Should().Contain(tuning,
+            "each type of TS4ToolsTextResources.txt needs a line '0xTTTTTTTT  _XML   .xml' in TS4ToolsExtensions.txt");
         foreach (var type in xmlAdditions)
         {
             registry.GetFactory(type).Should().BeOfType<TS4Tools.Wrappers.TextResourceFactory>(

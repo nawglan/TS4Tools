@@ -50,18 +50,24 @@ def fnv1_32(text: str) -> int:
 def literal(node: ast.expr, lineno: int, name: str, what: str):
     try:
         return ast.literal_eval(node)
-    except ValueError:
-        raise SystemExit(f"error: line {lineno}: {name}: {what} is not a literal value")
+    except (ValueError, TypeError, SyntaxError, RecursionError, MemoryError):
+        raise SystemExit(
+            f"error: line {lineno}: {name}: {what} is not a literal value. The script reads literal values only, "
+            "so it needs a change before it can read this entry")
 
 
 def tuning_types(source: str) -> list[tuple[int, str]]:
-    tree = ast.parse(source)
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as error:
+        raise SystemExit(f"error: the file is not valid Python (is it the decompiled resources.py?): {error}")
     types_class = next(
         (n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Types"), None)
     if types_class is None:
         raise SystemExit("error: no 'class Types' in the file")
 
     result = []
+    read_calls = set()
     for stmt in types_class.body:
         if not (isinstance(stmt, ast.Assign) and isinstance(stmt.value, ast.Call)):
             continue
@@ -71,8 +77,6 @@ def tuning_types(source: str) -> list[tuple[int, str]]:
         if len(stmt.targets) != 1 or not isinstance(stmt.targets[0], ast.Name):
             raise SystemExit(f"error: line {stmt.lineno}: unexpected assignment target")
         name = stmt.targets[0].id
-        if not call.args:
-            raise SystemExit(f"error: line {stmt.lineno}: {name} has no type_name")
         if any(isinstance(a, ast.Starred) for a in call.args) or any(k.arg is None for k in call.keywords):
             raise SystemExit(f"error: line {stmt.lineno}: {name} passes *args or **kwargs, which the script cannot read")
         # Only the literal arguments that decide the ID; manager_type etc. are module attributes.
@@ -82,27 +86,36 @@ def tuning_types(source: str) -> list[tuple[int, str]]:
         for keyword in call.keywords:
             if keyword.arg in PARAMETERS:
                 values[keyword.arg] = literal(keyword.value, stmt.lineno, name, keyword.arg)
-        type_name = values["type_name"]
+        type_name = values.get("type_name")
+        if not isinstance(type_name, str):
+            raise SystemExit(f"error: line {stmt.lineno}: {name}: type_name is missing or is not text")
         resource_type = values.get("resource_type")
         if resource_type is None:
             # As InstanceTuningDefinition does: only None means "not given".
             file_extension = values.get("file_extension")
-            resource_type = fnv1_32(type_name if file_extension is None else file_extension)
+            if file_extension is None:
+                file_extension = type_name
+            if not isinstance(file_extension, str):
+                raise SystemExit(f"error: line {stmt.lineno}: {name}: file_extension is not text")
+            resource_type = fnv1_32(file_extension)
         if not isinstance(resource_type, int) or not 0 <= resource_type <= 0xFFFFFFFF:
             raise SystemExit(f"error: line {stmt.lineno}: {name} has an invalid ID {resource_type!r}")
         result.append((resource_type, name))
+        read_calls.add(id(call))
 
     if not result:
         raise SystemExit("error: no _add_inst_tuning entries found")
     # An entry in a syntax that the loop above does not know (for example an annotated assignment) is skipped.
     # A count of every _add_inst_tuning call in the class shows that.
-    calls = sum(
-        1 for node in ast.walk(types_class)
+    skipped = sorted(
+        node.lineno for node in ast.walk(types_class)
         if isinstance(node, ast.Call)
-        and getattr(node.func, "id", getattr(node.func, "attr", None)) == "_add_inst_tuning")
-    if calls != len(result):
+        and getattr(node.func, "id", getattr(node.func, "attr", None)) == "_add_inst_tuning"
+        and id(node) not in read_calls)
+    if skipped:
         raise SystemExit(
-            f"error: class Types has {calls} _add_inst_tuning calls but the script read {len(result)} entries")
+            "error: the script did not read the _add_inst_tuning calls on these lines of class Types: "
+            + ", ".join(str(line) for line in skipped))
     seen = {}
     for resource_type, name in result:
         if resource_type in seen:
@@ -115,7 +128,10 @@ def main() -> int:
     if len(sys.argv) not in (2, 3):
         print(USAGE, file=sys.stderr)
         return 2
-    source = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+    try:
+        source = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise SystemExit(f"error: cannot read {sys.argv[1]}: {error}")
     output = pathlib.Path(sys.argv[2]) if len(sys.argv) == 3 else DEFAULT_OUTPUT
     types = tuning_types(source)
     lines = [HEADER] + [f"0x{t:08X} {name}\n" for t, name in types]
