@@ -149,8 +149,13 @@ public partial class MainWindowViewModel
     private IResourceIndexEntry? ResolveEntry(ResourceItemViewModel item) =>
         item.Entry ?? _package?.Find(item.Key);
 
+    /// <summary>
+    /// Checks that the package can be changed: it is open read-write and no save is running. Every Resource menu
+    /// command that changes the package calls this first.
+    /// </summary>
     private bool EnsureWritable()
     {
+        if (RefuseWhileSaving()) return false;
         if (_package is { IsReadOnly: false }) return true;
         StatusMessage = "Package is read-only";
         return false;
@@ -256,7 +261,7 @@ public partial class MainWindowViewModel
     /// </remarks>
     internal IResourceIndexEntry? NewResource(ResourceKey key, ReadOnlyMemory<byte> data, ImportDuplicateHandling dups, bool compress)
     {
-        if (_package == null) return null;
+        if (_package == null || RefuseWhileSaving()) return null;
 
         var existing = _package.Find(key);
         if (existing != null)
@@ -295,7 +300,7 @@ public partial class MainWindowViewModel
     /// </remarks>
     internal async Task<bool> MergeNameMapAsync(IEnumerable<KeyValuePair<ulong, string>> names, bool create, bool replace)
     {
-        if (_package == null || _package.IsReadOnly) return false;
+        if (_package == null || _package.IsReadOnly || RefuseWhileSaving()) return false;
 
         var entry = _package.Find(e => e.Key.ResourceType == NameMapResourceType);
         if (entry == null)
@@ -687,7 +692,7 @@ public partial class MainWindowViewModel
     [RelayCommand]
     private async Task PasteResourceAsync()
     {
-        if (_package == null) return;
+        if (_package == null || RefuseWhileSaving()) return;
 
         IReadOnlyList<CopiedResource>? resources =
             ResourceClipboardFormat.TryDeserialize(await ResourceOpsDialogs.GetClipboardResourcesAsync());
@@ -905,7 +910,7 @@ public partial class MainWindowViewModel
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 228-285 (DBC clean up)</remarks>
     internal async Task CleanUpDbcImportAsync()
     {
-        if (_package == null) return;
+        if (_package == null || RefuseWhileSaving()) return;
 
         StatusMessage = "Doing DBC clean up...";
         try

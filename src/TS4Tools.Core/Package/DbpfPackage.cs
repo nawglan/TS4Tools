@@ -46,7 +46,7 @@ public sealed class DbpfPackage : IMutablePackage
     private string? _damagedRecoveryPath;
 
     /// <summary>
-    /// Test seam: invoked by <see cref="SaveAsync"/> just before it starts overwriting the backing file, so tests can
+    /// Test seam: invoked by <see cref="SaveAsync(IProgress{PackageSaveProgress}?, CancellationToken)"/> just before it starts overwriting the backing file, so tests can
     /// simulate a failure there (an <see cref="IOException"/> thrown here is handled like a failed overwrite).
     /// </summary>
     internal Action? BeforeOverwriteForTesting { get; set; }
@@ -879,7 +879,25 @@ public sealed class DbpfPackage : IMutablePackage
     /// - Delete temp file and unlock (line 79). If overwriting the original fails, the temp file is kept and its
     ///   path is reported in the thrown <see cref="IOException"/>.
     /// </remarks>
-    public async ValueTask SaveAsync(CancellationToken cancellationToken = default)
+    public ValueTask SaveAsync(CancellationToken cancellationToken = default) => SaveAsync(null, cancellationToken);
+
+    /// <summary>
+    /// Saves the package to its original file like <see cref="SaveAsync(CancellationToken)"/>, and reports progress:
+    /// first <see cref="PackageSavePhase.WritingResources"/> (resources written to the temporary file), then
+    /// <see cref="PackageSavePhase.ReplacingFile"/> (bytes copied over the original file).
+    /// </summary>
+    /// <param name="progress">Receives progress reports; null reports nothing. Reports are made on the thread doing
+    /// the save; use <see cref="Progress{T}"/> to receive them on a UI thread. The receiver must not call back into
+    /// this package: reports of the second phase are made while the package's stream is locked.</param>
+    /// <param name="cancellationToken">Cancels the save until the original file starts being overwritten.</param>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pi/Package/Package.cs lines 54-88 (see <see cref="SaveAsync(CancellationToken)"/>).
+    /// Progress has no legacy counterpart and does not change what is written. An exception thrown by
+    /// <paramref name="progress"/> while the resources are written ends the save like a cancellation (the original
+    /// file is untouched); one thrown while the original file is overwritten is ignored and no further reports are
+    /// made, because that copy must not stop halfway.
+    /// </remarks>
+    public async ValueTask SaveAsync(IProgress<PackageSaveProgress>? progress, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrEmpty(FilePath))
             throw new InvalidOperationException("Package was not opened from a file. Use SaveAsAsync instead.");
@@ -919,7 +937,7 @@ public sealed class DbpfPackage : IMutablePackage
             }
             await using (tempStream)
             {
-                await SaveToStreamAsync(tempStream, cancellationToken).ConfigureAwait(false);
+                await SaveToStreamAsync(tempStream, progress, cancellationToken).ConfigureAwait(false);
                 await tempStream.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
 
@@ -947,7 +965,7 @@ public sealed class DbpfPackage : IMutablePackage
                 _stream.Position = 0;
                 await using (var tempReadStream = new FileStream(tmpFile, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous | FileOptions.SequentialScan))
                 {
-                    await tempReadStream.CopyToAsync(_stream, CancellationToken.None).ConfigureAwait(false);
+                    await CopyWithProgressAsync(tempReadStream, _stream, progress).ConfigureAwait(false);
                 }
 
                 // Truncate to new length to prevent trailing garbage
@@ -1002,12 +1020,30 @@ public sealed class DbpfPackage : IMutablePackage
     /// <summary>
     /// Saves the package to a new file path. The package keeps its original backing file and stays dirty
     /// (legacy SaveAs does not reset any state). Saving onto the package's own file is an in-place
-    /// <see cref="SaveAsync"/> (which does clear <see cref="IsDirty"/>).
+    /// <see cref="SaveAsync(CancellationToken)"/> (which does clear <see cref="IsDirty"/>).
     /// </summary>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pi/Package/Package.cs lines 155-160
     /// </remarks>
-    public async ValueTask SaveAsAsync(string path, CancellationToken cancellationToken = default)
+    public ValueTask SaveAsAsync(string path, CancellationToken cancellationToken = default)
+        => SaveAsAsync(path, null, cancellationToken);
+
+    /// <summary>
+    /// Saves the package to a new file path like <see cref="SaveAsAsync(string, CancellationToken)"/>, and reports
+    /// progress (<see cref="PackageSavePhase.WritingResources"/>; also <see cref="PackageSavePhase.ReplacingFile"/>
+    /// when <paramref name="path"/> is the package's own file and the save is done in place).
+    /// </summary>
+    /// <param name="path">The file to save to.</param>
+    /// <param name="progress">Receives progress reports; null reports nothing.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pi/Package/Package.cs lines 155-160. Progress has no legacy
+    /// counterpart and does not change what is written; an exception thrown by <paramref name="progress"/> ends the
+    /// save like a cancellation: an existing target file is kept, except when its folder does not allow new files
+    /// and the target is written directly, where it is left partly written. The receiver must not call back into
+    /// this package.
+    /// </remarks>
+    public async ValueTask SaveAsAsync(string path, IProgress<PackageSaveProgress>? progress, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(path);
@@ -1027,7 +1063,7 @@ public sealed class DbpfPackage : IMutablePackage
             if (!_stream!.CanWrite)
                 throw new InvalidOperationException(
                     $"Cannot save over {fullPath}: the package is open read-only from that file.");
-            await SaveAsync(cancellationToken).ConfigureAwait(false);
+            await SaveAsync(progress, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -1043,7 +1079,7 @@ public sealed class DbpfPackage : IMutablePackage
         {
             // The folder does not allow new files but the existing target may be writable: write it directly.
             await using var direct = new FileStream(fullPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
-            await SaveToStreamAsync(direct, cancellationToken).ConfigureAwait(false);
+            await SaveToStreamAsync(direct, progress, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -1051,7 +1087,7 @@ public sealed class DbpfPackage : IMutablePackage
         {
             await using (tempStream)
             {
-                await SaveToStreamAsync(tempStream, cancellationToken).ConfigureAwait(false);
+                await SaveToStreamAsync(tempStream, progress, cancellationToken).ConfigureAwait(false);
             }
             File.Move(tmpFile, fullPath, overwrite: true);
         }
@@ -1066,7 +1102,22 @@ public sealed class DbpfPackage : IMutablePackage
     /// <param name="stream">The stream to write to.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pi/Package/Package.cs lines 96-147</remarks>
-    public async ValueTask SaveToStreamAsync(Stream stream, CancellationToken cancellationToken = default)
+    public ValueTask SaveToStreamAsync(Stream stream, CancellationToken cancellationToken = default)
+        => SaveToStreamAsync(stream, null, cancellationToken);
+
+    /// <summary>
+    /// Saves the package to a stream like <see cref="SaveToStreamAsync(Stream, CancellationToken)"/>, and reports
+    /// <see cref="PackageSavePhase.WritingResources"/> progress.
+    /// </summary>
+    /// <param name="stream">The stream to write to.</param>
+    /// <param name="progress">Receives progress reports; null reports nothing.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pi/Package/Package.cs lines 96-147. Progress has no legacy counterpart
+    /// and does not change what is written; an exception thrown by <paramref name="progress"/> ends the save like a
+    /// cancellation, leaving <paramref name="stream"/> partly written.
+    /// </remarks>
+    public async ValueTask SaveToStreamAsync(Stream stream, IProgress<PackageSaveProgress>? progress, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(stream);
@@ -1074,9 +1125,38 @@ public sealed class DbpfPackage : IMutablePackage
             throw new ArgumentException("Cannot save a package onto its own backing stream; use SaveAsync.", nameof(stream));
         ThrowIfBackingDamaged();
 
-        var writer = new PackageWriter(this, _resources, _stream, _streamLock);
+        var writer = new PackageWriter(this, _resources, _stream, _streamLock, progress);
         await writer.WriteAsync(stream, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Copies the saved image from the temporary file over the backing stream, reporting
+    /// <see cref="PackageSavePhase.ReplacingFile"/> progress. Not cancellable, and a failing progress reporter cannot
+    /// stop it: once the original starts being overwritten the copy must finish.
+    /// </summary>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pi/Package/Package.cs lines 71-74 (copy the temp file into the
+    /// package stream). A buffered loop replaces Stream.CopyTo so the bytes copied can be reported; the bytes
+    /// written are the same.
+    /// </remarks>
+    private static async Task CopyWithProgressAsync(Stream source, Stream destination, IProgress<PackageSaveProgress>? progress)
+    {
+        var report = new SaveProgressThrottle(progress, PackageSavePhase.ReplacingFile, source.Length, ignoreReporterErrors: true);
+        report.Report(0);
+
+        var buffer = new byte[CopyBufferSize];
+        long copied = 0;
+        int read;
+        while ((read = await source.ReadAsync(buffer, CancellationToken.None).ConfigureAwait(false)) > 0)
+        {
+            await destination.WriteAsync(buffer.AsMemory(0, read), CancellationToken.None).ConfigureAwait(false);
+            copied += read;
+            report.Report(copied);
+        }
+    }
+
+    // Buffer of the copy-back loop in SaveAsync. No legacy counterpart (legacy uses Stream.CopyTo's own buffer).
+    private const int CopyBufferSize = 1024 * 1024;
 
     private void ThrowIfBackingDamaged()
     {

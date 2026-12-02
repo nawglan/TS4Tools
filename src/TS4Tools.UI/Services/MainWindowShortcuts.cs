@@ -55,9 +55,14 @@ public static class MainWindowShortcuts
     /// <param name="modifiers">The held modifiers.</param>
     /// <param name="viewModel">The main window view model.</param>
     /// <param name="focusedElement">The control with the keyboard focus, if any.</param>
-    /// <returns>The command, or null if the key is not a shortcut (or a text input should handle it).</returns>
+    /// <returns>The command, or null if the key is not a shortcut (or a text input should handle it, or a save is
+    /// running).</returns>
     public static ICommand? Resolve(Key key, KeyModifiers modifiers, MainWindowViewModel viewModel, object? focusedElement)
     {
+        // The menus are disabled while a save runs, so their gestures are too. No legacy counterpart: the legacy
+        // save blocks the UI thread, so no key is handled until it ends.
+        if (viewModel.IsSaving) return null;
+
         foreach (var binding in Bindings)
         {
             if (binding.Key != key || binding.Modifiers != modifiers) continue;

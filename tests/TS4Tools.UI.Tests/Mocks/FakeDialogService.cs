@@ -36,9 +36,13 @@ public sealed class FakeDialogService : IDialogService
         return Task.FromResult(SaveAnswers.Dequeue());
     }
 
-    public Task<string?> PickSavePackagePathAsync(string title, string? suggestedFileName = null)
+    /// <summary>If set, the save-path picker stays open until this task completes.</summary>
+    public Task? SavePathGate { get; set; }
+
+    public async Task<string?> PickSavePackagePathAsync(string title, string? suggestedFileName = null)
     {
         SavePathRequests.Add(title);
-        return Task.FromResult(SavePaths.Count > 0 ? SavePaths.Dequeue() : null);
+        if (SavePathGate is { } gate) await gate;
+        return SavePaths.Count > 0 ? SavePaths.Dequeue() : null;
     }
 }

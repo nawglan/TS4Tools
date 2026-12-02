@@ -1,0 +1,385 @@
+using Avalonia.Input;
+using AwesomeAssertions;
+using TS4Tools.Package;
+using TS4Tools.UI.Services;
+using TS4Tools.UI.Tests.Mocks;
+using TS4Tools.UI.ViewModels;
+using TS4Tools.UI.ViewModels.Editors;
+using TS4Tools.Wrappers;
+using Xunit;
+
+namespace TS4Tools.UI.Tests;
+
+/// <summary>
+/// Tests for the save feedback and the "save in progress" guard of the main window (issue #155).
+/// </summary>
+/// <remarks>
+/// Legacy s4pe saves on the UI thread under a wait cursor (legacy_references/Sims4Tools/s4pe/MainForm.cs lines
+/// 841-928), so nothing else can run during a save. TS4Tools saves asynchronously; these tests check that the same
+/// exclusion holds (no second save, no close, no edit while <see cref="MainWindowViewModel.IsSaving"/>) and that the
+/// status bar says a save is running. A save is held "in progress" with the
+/// <see cref="MainWindowViewModel.SaveStartingForTesting"/> seam.
+/// </remarks>
+public sealed class SaveProgressTests : IDisposable
+{
+    private static readonly ResourceKey StblKey = new(0x220557DA, 0, 0x1111);
+    private static readonly ResourceKey TextKey = new(0x03B33DDF, 0, 0x3333);
+
+    private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "ts4tools-ui-save-" + Guid.NewGuid().ToString("N"));
+    private readonly FakeDialogService _dialogs = new();
+    private readonly MockFileSystemService _fileSystem = new();
+
+    public SaveProgressTests() => Directory.CreateDirectory(_tempDir);
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_tempDir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    /// <summary>Holds a save at its start until <see cref="Release"/> is called.</summary>
+    private sealed class SaveGate
+    {
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<IProgress<PackageSaveProgress>> _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<IProgress<PackageSaveProgress>> Started => _started.Task;
+
+        public Func<IProgress<PackageSaveProgress>, Task> Hook => progress =>
+        {
+            _started.TrySetResult(progress);
+            return _release.Task;
+        };
+
+        public void Release() => _release.TrySetResult();
+    }
+
+    private async Task<string> CreatePackageFileAsync(string name = "test.package")
+    {
+        var path = Path.Combine(_tempDir, name);
+        await using var package = DbpfPackage.CreateNew();
+        var stbl = new StblResource(StblKey, ReadOnlyMemory<byte>.Empty);
+        stbl.Add(0x00000001, "Hello");
+        package.AddResource(StblKey, stbl.Data);
+        var text = new TextResource(TextKey, ReadOnlyMemory<byte>.Empty) { Text = "<I n=\"original\"/>" };
+        package.AddResource(TextKey, text.Data);
+        await package.SaveAsAsync(path);
+        _fileSystem.SetupFile(path, []); // the recent-file existence check
+        return path;
+    }
+
+    private async Task<MainWindowViewModel> OpenAsync(string path)
+    {
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null);
+        await vm.OpenRecentFileCommand.ExecuteAsync(path);
+        vm.HasOpenPackage.Should().BeTrue();
+        return vm;
+    }
+
+    private static async Task SelectAsync(MainWindowViewModel vm, ResourceKey key)
+    {
+        vm.SelectedResource = vm.Resources.Single(r => r.Key == key);
+        await vm.PendingSelectionTask;
+    }
+
+    [Fact]
+    public async Task Save_WhileRunning_ShowsStatusAndIsSaving_ThenClears()
+    {
+        var path = await CreatePackageFileAsync();
+        var vm = await OpenAsync(path);
+        var gate = new SaveGate();
+        vm.SaveStartingForTesting = gate.Hook;
+
+        var save = vm.SaveCommand.ExecuteAsync(null);
+        await gate.Started;
+
+        vm.IsSaving.Should().BeTrue();
+        vm.StatusMessage.Should().Be("Saving test.package...");
+        vm.IsSaveProgressIndeterminate.Should().BeTrue("no count is known before the first report");
+
+        gate.Release();
+        await save;
+
+        vm.IsSaving.Should().BeFalse();
+        vm.StatusMessage.Should().Be("Package saved");
+        vm.SaveProgressText.Should().BeEmpty();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Save_ReportsResourceCount_AndLateReportsAreIgnored()
+    {
+        var path = await CreatePackageFileAsync();
+        var vm = await OpenAsync(path);
+        var gate = new SaveGate();
+        vm.SaveStartingForTesting = gate.Hook;
+        var texts = new List<string>();
+        PropertyChangedEventHandler handler = (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.SaveProgressText)) texts.Add(vm.SaveProgressText);
+        };
+        vm.PropertyChanged += handler;
+
+        try
+        {
+            var save = vm.SaveCommand.ExecuteAsync(null);
+            var progress = await gate.Started;
+
+            progress.Report(new PackageSaveProgress(PackageSavePhase.WritingResources, 12345, 48537));
+            vm.IsSaveProgressIndeterminate.Should().BeFalse();
+            vm.SaveProgressValue.Should().Be(12345);
+            vm.SaveProgressMaximum.Should().Be(48537);
+            vm.SaveProgressText.Should().Be($"{12345:N0} / {48537:N0} resources");
+
+            progress.Report(new PackageSaveProgress(PackageSavePhase.ReplacingFile, 50, 200));
+            vm.SaveProgressText.Should().Be("Replacing file: 25%");
+
+            gate.Release();
+            await save;
+
+            // The real save reported its own resources (2 in this package) before it finished.
+            texts.Should().Contain("2 / 2 resources");
+
+            // A report that arrives after the save ended changes nothing.
+            progress.Report(new PackageSaveProgress(PackageSavePhase.WritingResources, 1, 2));
+            vm.IsSaving.Should().BeFalse();
+            vm.SaveProgressText.Should().BeEmpty();
+            vm.StatusMessage.Should().Be("Package saved");
+        }
+        finally
+        {
+            vm.PropertyChanged -= handler;
+        }
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Save_Fails_ClearsIsSavingAndReportsError()
+    {
+        var path = await CreatePackageFileAsync();
+        var vm = await OpenAsync(path);
+        vm.SaveStartingForTesting = _ => throw new IOException("simulated failure");
+
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        vm.IsSaving.Should().BeFalse();
+        vm.StatusMessage.Should().Be("Save error: simulated failure");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task SaveAs_Fails_ClearsIsSaving()
+    {
+        var path = await CreatePackageFileAsync();
+        var vm = await OpenAsync(path);
+        _dialogs.SavePaths.Enqueue(Path.Combine(_tempDir, "missing-folder", "new.package"));
+
+        await vm.SaveAsCommand.ExecuteAsync(null);
+
+        vm.IsSaving.Should().BeFalse();
+        vm.StatusMessage.Should().StartWith("Save error:");
+        vm.PackagePath.Should().Be(path);
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task SaveAs_WhileRunning_ShowsStatusAndIsSaving_ThenReopensNewFile()
+    {
+        var path = await CreatePackageFileAsync();
+        var newPath = Path.Combine(_tempDir, "new.package");
+        var vm = await OpenAsync(path);
+        var gate = new SaveGate();
+        vm.SaveStartingForTesting = gate.Hook;
+        _dialogs.SavePaths.Enqueue(newPath);
+
+        var save = vm.SaveAsCommand.ExecuteAsync(null);
+        await gate.Started;
+
+        vm.IsSaving.Should().BeTrue();
+        vm.StatusMessage.Should().Be("Saving new.package...");
+        (await vm.ConfirmClosePackageAsync()).Should().BeFalse();
+        vm.PackagePath.Should().Be(path);
+
+        gate.Release();
+        await save;
+
+        vm.IsSaving.Should().BeFalse();
+        vm.PackagePath.Should().Be(newPath);
+        vm.StatusMessage.Should().Be("Package saved");
+        File.Exists(newPath).Should().BeTrue();
+        await vm.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SaveStartedWhileSavePickerIsOpen_PickerResultIsRefused(bool copy)
+    {
+        // The picker does not block the window on every platform, so a save can start while it is open. The
+        // picker's result must then not start a second save of the same package.
+        var path = await CreatePackageFileAsync();
+        var newPath = Path.Combine(_tempDir, "second.package");
+        var vm = await OpenAsync(path);
+        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _dialogs.SavePathGate = picker.Task;
+        _dialogs.SavePaths.Enqueue(newPath);
+        var gate = new SaveGate();
+        vm.SaveStartingForTesting = gate.Hook;
+
+        var pickerSave = copy ? vm.SaveCopyAsCommand.ExecuteAsync(null) : vm.SaveAsCommand.ExecuteAsync(null);
+        var save = vm.SaveCommand.ExecuteAsync(null);
+        await gate.Started;
+        vm.SaveStartingForTesting = _ => throw new InvalidOperationException("a second save must not start");
+
+        picker.SetResult();
+        await pickerSave;
+
+        vm.IsSaving.Should().BeTrue("the first save still runs");
+        vm.StatusMessage.Should().Be("Saving test.package... Wait for the save to finish.");
+        File.Exists(newPath).Should().BeFalse();
+
+        gate.Release();
+        await save;
+
+        vm.IsSaving.Should().BeFalse();
+        vm.PackagePath.Should().Be(path);
+        File.Exists(newPath).Should().BeFalse();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task SaveCopyAs_WhileRunning_IsSaving_ThenClears()
+    {
+        var path = await CreatePackageFileAsync();
+        var copyPath = Path.Combine(_tempDir, "copy.package");
+        var vm = await OpenAsync(path);
+        var gate = new SaveGate();
+        vm.SaveStartingForTesting = gate.Hook;
+        _dialogs.SavePaths.Enqueue(copyPath);
+
+        var save = vm.SaveCopyAsCommand.ExecuteAsync(null);
+        await gate.Started;
+
+        vm.IsSaving.Should().BeTrue();
+        vm.StatusMessage.Should().Be("Saving copy.package...");
+
+        gate.Release();
+        await save;
+
+        vm.IsSaving.Should().BeFalse();
+        vm.StatusMessage.Should().Be("Copy saved to copy.package");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task DuringSave_SecondSaveCloseOpenAndNew_AreRefused()
+    {
+        var path = await CreatePackageFileAsync();
+        var otherPath = await CreatePackageFileAsync("other.package");
+        var vm = await OpenAsync(path);
+        var gate = new SaveGate();
+        vm.SaveStartingForTesting = gate.Hook;
+
+        var save = vm.SaveCommand.ExecuteAsync(null);
+        await gate.Started;
+        vm.SaveStartingForTesting = _ => throw new InvalidOperationException("a second save must not start");
+
+        await vm.SaveCommand.ExecuteAsync(null);
+        await vm.SaveAsCommand.ExecuteAsync(null);
+        await vm.SaveCopyAsCommand.ExecuteAsync(null);
+        _dialogs.SavePathRequests.Should().BeEmpty("no save dialog opens while a save runs");
+
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+        await vm.NewPackageCommand.ExecuteAsync(null);
+        await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+        await vm.OpenBookmarkCommand.ExecuteAsync("1:" + otherPath);
+        await vm.RefreshCommand.ExecuteAsync(null);
+        _dialogs.SavePromptCount.Should().Be(0);
+        vm.HasOpenPackage.Should().BeTrue();
+        vm.PackagePath.Should().Be(path);
+
+        var storedSettings = false;
+        (await vm.PrepareWindowCloseAsync(() => storedSettings = true)).Should().BeFalse("the window cannot close during a save");
+        storedSettings.Should().BeFalse();
+
+        vm.StatusMessage.Should().Be("Saving test.package... Wait for the save to finish.");
+        vm.IsSaving.Should().BeTrue();
+
+        gate.Release();
+        await save;
+
+        vm.IsSaving.Should().BeFalse();
+        vm.StatusMessage.Should().Be("Package saved");
+        vm.PackagePath.Should().Be(path);
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task DuringSave_CommitAndResourceEdits_AreRefused()
+    {
+        var path = await CreatePackageFileAsync();
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, StblKey);
+        var editor = vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>().Subject;
+        editor.Entries.Single().Value = "edited";
+        vm.IsResourceDirty.Should().BeTrue();
+
+        // Save Copy As does not commit pending edits (legacy FileSaveCopyAs), so the edit is still pending during it.
+        var gate = new SaveGate();
+        vm.SaveStartingForTesting = gate.Hook;
+        _dialogs.SavePaths.Enqueue(Path.Combine(_tempDir, "copy.package"));
+        var save = vm.SaveCopyAsCommand.ExecuteAsync(null);
+        await gate.Started;
+
+        vm.CommitCommand.Execute(null);
+        vm.IsResourceDirty.Should().BeTrue("the commit was refused");
+
+        vm.ToggleDeletedCommand.Execute(null);
+        vm.ToggleCompressedCommand.Execute(null);
+        await vm.DuplicateResourceCommand.ExecuteAsync(null);
+        await vm.PasteResourceCommand.ExecuteAsync(null);
+        vm.NewResource(new ResourceKey(0x03B33DDF, 0, 0x9999), new byte[] { 1, 2, 3 }, ImportDuplicateHandling.Allow, compress: false)
+            .Should().BeNull();
+        (await vm.MergeNameMapAsync([new KeyValuePair<ulong, string>(0x42, "name")], create: true, replace: true)).Should().BeFalse();
+
+        // Selecting another resource does not load it while the package is written.
+        vm.SelectedResource = vm.Resources.Single(r => r.Key == TextKey);
+        await vm.PendingSelectionTask;
+        vm.SelectedResource!.Key.Should().Be(StblKey);
+
+        vm.Resources.Should().HaveCount(2);
+        vm.Resources.Should().AllSatisfy(r => r.IsDeleted.Should().BeFalse());
+        vm.IsPackageDirty.Should().BeFalse("nothing changed the package");
+
+        gate.Release();
+        await save;
+
+        vm.IsSaving.Should().BeFalse();
+        vm.CommitCommand.Execute(null);
+        vm.IsResourceDirty.Should().BeFalse("after the save the commit works again");
+        vm.IsPackageDirty.Should().BeTrue();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task DuringSave_KeyboardShortcutsResolveToNothing()
+    {
+        var path = await CreatePackageFileAsync();
+        var vm = await OpenAsync(path);
+        MainWindowShortcuts.Resolve(Key.S, KeyModifiers.Control | KeyModifiers.Shift, vm, null).Should().NotBeNull();
+
+        var gate = new SaveGate();
+        vm.SaveStartingForTesting = gate.Hook;
+        var save = vm.SaveCommand.ExecuteAsync(null);
+        await gate.Started;
+
+        MainWindowShortcuts.Resolve(Key.S, KeyModifiers.Control | KeyModifiers.Shift, vm, null).Should().BeNull();
+        MainWindowShortcuts.Resolve(Key.N, KeyModifiers.Control, vm, null).Should().BeNull();
+        MainWindowShortcuts.Resolve(Key.V, KeyModifiers.Control, vm, null).Should().BeNull();
+        (await MainWindowShortcuts.TryExecuteAsync(Key.O, KeyModifiers.Control, vm, null)).Should().BeFalse();
+
+        gate.Release();
+        await save;
+        MainWindowShortcuts.Resolve(Key.S, KeyModifiers.Control | KeyModifiers.Shift, vm, null).Should().NotBeNull();
+        await vm.DisposeAsync();
+    }
+}

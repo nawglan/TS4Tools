@@ -223,6 +223,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     [RelayCommand]
     private async Task NewPackageAsync()
     {
+        if (RefuseWhileSaving()) return;
         if (!await ConfirmClosePackageAsync()) return;
         await CloseCurrentPackageAsync();
 
@@ -244,6 +245,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     [RelayCommand]
     private async Task OpenPackageAsync()
     {
+        if (RefuseWhileSaving()) return;
         var files = await Storage.PickOpenFilesAsync(new FilePickerOpenOptions
         {
             Title = "Open Package",
@@ -266,6 +268,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     [RelayCommand]
     private async Task OpenPackageReadOnlyAsync()
     {
+        if (RefuseWhileSaving()) return;
         var files = await Storage.PickOpenFilesAsync(new FilePickerOpenOptions
         {
             Title = "Open Package (Read Only)",
@@ -289,6 +292,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 576-594 (Filename setter
         // closes the current package first, which prompts and can be cancelled)
+        if (RefuseWhileSaving()) return;
         if (!await ConfirmClosePackageAsync()) return;
 
         try
@@ -382,6 +386,14 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         var target = SelectedResource;
         var previous = _loadedResourceItem;
+
+        // No resource is loaded while a save rewrites the package (the list is disabled then; this also holds for
+        // a selection changed from code). No legacy counterpart: the legacy save blocks the UI thread.
+        if (_activeSave != null)
+        {
+            if (!ReferenceEquals(target, previous)) SetSelectedResourceSilently(previous);
+            return;
+        }
 
         if (IsResourceDirty && previous != null && !ReferenceEquals(previous, target))
         {
@@ -579,6 +591,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     [RelayCommand(CanExecute = nameof(IsResourceDirty))]
     private void Commit()
     {
+        if (RefuseWhileSaving()) return;
         if (CommitCurrentResource())
         {
             StatusMessage = "Changes committed";
@@ -590,7 +603,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </summary>
     private bool CommitCurrentResource()
     {
-        if (_package == null || _loadedResourceItem == null) return false;
+        if (_package == null || _loadedResourceItem == null || RefuseWhileSaving()) return false;
 
         var entry = ResolveEntry(_loadedResourceItem);
         if (entry == null) return false;
@@ -673,6 +686,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </remarks>
     public async Task<bool> ConfirmClosePackageAsync()
     {
+        // The package cannot be closed or replaced while it is being saved.
+        if (RefuseWhileSaving()) return false;
         if (_package == null) return true;
 
         if (!await ResolvePendingResourceEditsAsync(reloadOnDiscard: false)) return false;
@@ -734,6 +749,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </remarks>
     public async Task<bool> PrepareWindowCloseAsync(Action? storeShellSettings = null)
     {
+        // Closing the window would dispose the package halfway through the save. No legacy counterpart: the
+        // legacy save blocks the UI thread, so the window cannot be closed during it.
+        if (RefuseWhileSaving()) return false;
         if (HasUnsavedChanges && !await ConfirmClosePackageAsync()) return false;
 
         storeShellSettings?.Invoke();
@@ -822,7 +840,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </remarks>
     internal async Task ExecuteHelperAsync(HelperInstance helper)
     {
-        if (_package == null || SelectedResource == null) return;
+        if (_package == null || SelectedResource == null || RefuseWhileSaving()) return;
 
         var key = SelectedResource.Key;
         var entry = ResolveEntry(SelectedResource);
@@ -901,7 +919,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     [RelayCommand]
     private async Task SaveAsync()
     {
-        if (_package == null) return;
+        if (_package == null || RefuseWhileSaving()) return;
         if (!await ResolvePendingResourceEditsAsync(reloadOnDiscard: true)) return;
 
         if (IsReadOnly || string.IsNullOrEmpty(PackagePath))
@@ -917,7 +935,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     [RelayCommand]
     private async Task SaveAsAsync()
     {
-        if (_package == null) return;
+        if (_package == null || RefuseWhileSaving()) return;
         if (!await ResolvePendingResourceEditsAsync(reloadOnDiscard: true)) return;
 
         await SavePackageAsAsync();
@@ -927,16 +945,22 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// Saves the package to its current file.
     /// </summary>
     /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 841-865 (FileSave)
+    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 841-865 (FileSave; UseWaitCursor while saving).
+    /// The save state (<see cref="IsSaving"/>, status message, progress) has no legacy counterpart; see
+    /// MainWindowViewModel.Saving.cs.
     /// </remarks>
     private async Task<bool> SavePackageAsync()
     {
-        if (_package == null) return false;
+        if (_package == null || RefuseWhileSaving()) return false;
         if (string.IsNullOrEmpty(PackagePath)) return await SavePackageAsAsync();
 
+        var package = _package;
+        if (TryBeginSave(_fileSystem.GetFileName(PackagePath)) is not { } session) return false;
         try
         {
-            await _package.SaveAsync();
+            if (SaveStartingForTesting is { } hold) await hold(session);
+            await package.SaveAsync(session);
+            ShowSaveBusyWithoutCount(session);
             SetPackageDirty(false);
             RefreshResourceSizes();
             StatusMessage = "Package saved";
@@ -947,6 +971,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             StatusMessage = $"Save error: {ex.Message}";
             return false;
         }
+        finally
+        {
+            EndSave(session);
+        }
     }
 
     /// <summary>
@@ -954,11 +982,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </summary>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 867-901 (FileSaveAs: same path
-    /// falls back to FileSave; otherwise SaveAs, clear dirty and reopen the new file read-write)
+    /// falls back to FileSave; otherwise SaveAs, clear dirty and reopen the new file read-write, all under
+    /// UseWaitCursor). The save state stays on until the new file has been reopened.
     /// </remarks>
     private async Task<bool> SavePackageAsAsync()
     {
-        if (_package == null) return false;
+        if (_package == null || RefuseWhileSaving()) return false;
 
         var path = await _dialogs.PickSavePackagePathAsync("Save Package As");
         if (string.IsNullOrEmpty(path)) return false;
@@ -974,33 +1003,44 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             return await SavePackageAsync();
         }
 
+        var package = _package;
+        if (TryBeginSave(_fileSystem.GetFileName(path)) is not { } session) return false;
         try
         {
-            await _package.SaveAsAsync(path);
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Save error: {ex.Message}";
-            return false;
-        }
+            try
+            {
+                if (SaveStartingForTesting is { } hold) await hold(session);
+                await package.SaveAsAsync(path, session);
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = $"Save error: {ex.Message}";
+                return false;
+            }
 
-        // Reopen from the new file so subsequent saves go there (legacy: Filename = "1:" + path).
-        _isPackageDirty = false;
-        await CloseCurrentPackageAsync();
-        try
-        {
-            var package = await DbpfPackage.OpenAsync(path, readWrite: true);
-            await AttachPackageAsync(package, path, readOnly: false);
-            await AddToRecentFilesAsync(path);
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Saved, but failed to reopen: {ex.Message}";
+            // Reopen from the new file so subsequent saves go there (legacy: Filename = "1:" + path).
+            ShowSaveBusyWithoutCount(session);
+            _isPackageDirty = false;
+            await CloseCurrentPackageAsync();
+            try
+            {
+                var reopened = await DbpfPackage.OpenAsync(path, readWrite: true);
+                await AttachPackageAsync(reopened, path, readOnly: false);
+                await AddToRecentFilesAsync(path);
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = $"Saved, but failed to reopen: {ex.Message}";
+                return true;
+            }
+
+            StatusMessage = "Package saved";
             return true;
         }
-
-        StatusMessage = "Package saved";
-        return true;
+        finally
+        {
+            EndSave(session);
+        }
     }
 
     /// <summary>
@@ -1012,13 +1052,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// Saves a copy of the package without changing the current file path.
     /// </summary>
     /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 903-928 (FileSaveCopyAs).
+    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 903-928 (FileSaveCopyAs, under UseWaitCursor).
     /// Like legacy, this does not commit pending resource edits or clear the dirty flag.
     /// </remarks>
     [RelayCommand]
     private async Task SaveCopyAsAsync()
     {
-        if (_package == null) return;
+        if (_package == null || RefuseWhileSaving()) return;
 
         var copyPath = await _dialogs.PickSavePackagePathAsync(
             "Save Copy As",
@@ -1037,15 +1077,22 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
 
+        var package = _package;
+        if (TryBeginSave(_fileSystem.GetFileName(copyPath)) is not { } session) return;
         try
         {
-            await _package.SaveAsAsync(copyPath);
+            if (SaveStartingForTesting is { } hold) await hold(session);
+            await package.SaveAsAsync(copyPath, session);
             // Don't update PackagePath, Title or the dirty flag - this is a copy
             StatusMessage = $"Copy saved to {_fileSystem.GetFileName(copyPath)}";
         }
         catch (Exception ex)
         {
             StatusMessage = $"Save error: {ex.Message}";
+        }
+        finally
+        {
+            EndSave(session);
         }
     }
 
@@ -1375,7 +1422,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </summary>
     public void ShowHexView()
     {
-        if (SelectedResource == null || _package == null) return;
+        if (SelectedResource == null || _package == null || RefuseWhileSaving()) return;
 
         var key = SelectedResource.Key;
         var entry = ResolveEntry(SelectedResource);
@@ -1409,7 +1456,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </summary>
     public async void ShowValueView()
     {
-        if (SelectedResource == null) return;
+        if (SelectedResource == null || RefuseWhileSaving()) return;
 
         try
         {
@@ -1438,7 +1485,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </remarks>
     public async Task ExecuteHexEditorAsync()
     {
-        if (_package == null || SelectedResource == null) return;
+        if (_package == null || SelectedResource == null || RefuseWhileSaving()) return;
 
         var settings = SettingsService.Instance.Settings;
         if (string.IsNullOrEmpty(settings.HexEditorCommand))
@@ -1484,6 +1531,21 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             if (settings.HexEditorIgnoreTimestamp || newWriteTime != lastWriteTime)
             {
                 var modifiedData = await _fileSystem.ReadAllBytesAsync(tempFile);
+
+                // The editor may close while a save runs (started after it opened): wait, then find the entry again,
+                // because a save re-reads the index (and Save As reopens the package). No legacy counterpart.
+                if (_activeSave != null)
+                {
+                    await WaitForSaveToFinishAsync();
+                    entry = _package?.Find(key);
+                    if (_package == null || entry == null)
+                    {
+                        StatusMessage = "Hex editor changes not applied: the resource is no longer in the package";
+                        _fileSystem.DeleteFile(tempFile);
+                        return;
+                    }
+                }
+
                 _package.ReplaceResource(entry, modifiedData);
                 MarkPackageDirty();
                 await UpdateSelectedResourceDetailsAsync();
@@ -1704,7 +1766,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     [RelayCommand]
     private async Task OpenRecentFileAsync(string? path)
     {
-        if (string.IsNullOrEmpty(path)) return;
+        if (string.IsNullOrEmpty(path) || RefuseWhileSaving()) return;
 
         if (_fileSystem.FileExists(path))
         {
@@ -1818,7 +1880,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     [RelayCommand]
     private async Task OpenBookmarkAsync(string? path)
     {
-        if (string.IsNullOrEmpty(path)) return;
+        if (string.IsNullOrEmpty(path) || RefuseWhileSaving()) return;
 
         // Parse bookmark format: "0:path" for read-only, "1:path" for read-write
         var isReadOnly = false;
