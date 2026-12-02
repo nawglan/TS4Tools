@@ -75,6 +75,22 @@ public sealed class SaveProgressTests : IDisposable
         return vm;
     }
 
+    private async Task<MainWindowViewModel> OpenAsync(string path, FakeResourceOpsDialogService ops)
+    {
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = ops };
+        await vm.OpenRecentFileCommand.ExecuteAsync(path);
+        vm.HasOpenPackage.Should().BeTrue();
+        return vm;
+    }
+
+    private static async Task<byte[]> ReadFromFileAsync(string path, ResourceKey key)
+    {
+        await using var package = await DbpfPackage.OpenAsync(path);
+        var entry = package.Find(key);
+        entry.Should().NotBeNull();
+        return (await package.GetResourceDataAsync(entry!)).ToArray();
+    }
+
     private static async Task SelectAsync(MainWindowViewModel vm, ResourceKey key)
     {
         vm.SelectedResource = vm.Resources.Single(r => r.Key == key);
@@ -339,7 +355,11 @@ public sealed class SaveProgressTests : IDisposable
         await vm.PasteResourceCommand.ExecuteAsync(null);
         vm.NewResource(new ResourceKey(0x03B33DDF, 0, 0x9999), new byte[] { 1, 2, 3 }, ImportDuplicateHandling.Allow, compress: false)
             .Should().BeNull();
-        (await vm.MergeNameMapAsync([new KeyValuePair<ulong, string>(0x42, "name")], create: true, replace: true)).Should().BeFalse();
+
+        // A name map merge is a step of an import that passed its check before the save started: it waits for the
+        // save instead of dropping the names.
+        var merge = vm.MergeNameMapAsync([new KeyValuePair<ulong, string>(0x42, "name")], create: true, replace: true);
+        merge.IsCompleted.Should().BeFalse("the merge waits for the save");
 
         // Selecting another resource does not load it while the package is written.
         vm.SelectedResource = vm.Resources.Single(r => r.Key == TextKey);
@@ -352,6 +372,8 @@ public sealed class SaveProgressTests : IDisposable
 
         gate.Release();
         await save;
+        (await merge).Should().BeTrue("the merge ran after the save");
+        vm.Resources.Should().HaveCount(3, "the merge added a name map");
 
         vm.IsSaving.Should().BeFalse();
         vm.CommitCommand.Execute(null);
@@ -380,6 +402,143 @@ public sealed class SaveProgressTests : IDisposable
         gate.Release();
         await save;
         MainWindowShortcuts.Resolve(Key.S, KeyModifiers.Control | KeyModifiers.Shift, vm, null).Should().NotBeNull();
+        await vm.DisposeAsync();
+    }
+
+    // The tests below cover changes that await (a file picker, a file read, an external editor) between the capture
+    // of an entry and the change. A save re-reads the index of the package, so the entry captured before a save is
+    // no longer part of the package. Legacy s4pe cannot get there: its save blocks the UI thread
+    // (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 841-928).
+
+    [Fact]
+    public async Task ResolveEntryAfterAwait_ReturnsTheEntryThatTheSaveLeftInThePackage()
+    {
+        var path = await CreatePackageFileAsync();
+        var vm = await OpenAsync(path);
+        var before = vm.Resources.Single(r => r.Key == TextKey).Entry!;
+
+        (await vm.ResolveEntryAfterAwaitAsync(before)).Should().BeSameAs(before, "no save ran");
+
+        await vm.SaveCommand.ExecuteAsync(null);
+        var after = await vm.ResolveEntryAfterAwaitAsync(before);
+
+        after.Should().NotBeNull();
+        after.Should().NotBeSameAs(before, "the save re-read the index");
+        after!.Key.Should().Be(TextKey);
+        after.Should().BeSameAs(vm.Resources.Single(r => r.Key == TextKey).Entry);
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ResolveEntryAfterAwait_WaitsForARunningSave()
+    {
+        var path = await CreatePackageFileAsync();
+        var vm = await OpenAsync(path);
+        var before = vm.Resources.Single(r => r.Key == TextKey).Entry!;
+        var gate = new SaveGate();
+        vm.SaveStartingForTesting = gate.Hook;
+        var save = vm.SaveCommand.ExecuteAsync(null);
+        await gate.Started;
+
+        var resolve = vm.ResolveEntryAfterAwaitAsync(before);
+        resolve.IsCompleted.Should().BeFalse("the save still runs");
+
+        gate.Release();
+        await save;
+        (await resolve).Should().BeSameAs(vm.Resources.Single(r => r.Key == TextKey).Entry);
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ReplaceResource_SaveFinishedWhilePickerWasOpen_ChangeReachesTheFile()
+    {
+        var path = await CreatePackageFileAsync();
+        var ops = new FakeResourceOpsDialogService();
+        var vm = await OpenAsync(path, ops);
+        await SelectAsync(vm, TextKey);
+        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ops.ReplaceFileGate = picker.Task;
+        ops.ReplaceFiles.Enqueue("/replacement.bin");
+        _fileSystem.SetupFile("/replacement.bin", [5, 6, 7]);
+
+        var replace = vm.ReplaceResourceCommand.ExecuteAsync(null);
+        await vm.SaveCommand.ExecuteAsync(null);
+        vm.StatusMessage.Should().Be("Package saved");
+
+        picker.SetResult();
+        await replace;
+        vm.IsPackageDirty.Should().BeTrue();
+
+        await vm.SaveCommand.ExecuteAsync(null);
+        await vm.DisposeAsync();
+        (await ReadFromFileAsync(path, TextKey)).Should().Equal(5, 6, 7);
+    }
+
+    [Fact]
+    public async Task ImportFromPackage_SaveStartsDuringImport_ImportsEverything()
+    {
+        var importedKey = new ResourceKey(0x00B2D882, 0, 0x7777);
+        var sourcePath = Path.Combine(_tempDir, "source.package");
+        await using (var source = DbpfPackage.CreateNew())
+        {
+            source.AddResource(importedKey, new byte[] { 1, 2, 3 });
+            await source.SaveAsAsync(sourcePath);
+        }
+
+        var path = await CreatePackageFileAsync();
+        var ops = new FakeResourceOpsDialogService();
+        var vm = await OpenAsync(path, ops);
+        var gate = new SaveGate();
+        vm.SaveStartingForTesting = gate.Hook;
+        ops.Packages.Enqueue([sourcePath]);
+
+        // The save starts after the import passed its own check: here, while the batch dialog closes.
+        Task? save = null;
+        ops.OnImportBatch = _ =>
+        {
+            save = vm.SaveCommand.ExecuteAsync(null);
+            return true;
+        };
+
+        var import = vm.ImportFromPackageCommand.ExecuteAsync(null);
+        await gate.Started;
+        vm.IsSaving.Should().BeTrue();
+
+        gate.Release();
+        await import;
+        await save!;
+
+        vm.StatusMessage.Should().Be("Imported 1 resource(s)");
+        vm.Resources.Should().Contain(r => r.Key == importedKey);
+        vm.IsPackageDirty.Should().BeTrue("the import ended after the save");
+
+        await vm.SaveCommand.ExecuteAsync(null);
+        await vm.DisposeAsync();
+        (await ReadFromFileAsync(path, importedKey)).Should().Equal(1, 2, 3);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PackageClosedWhileSavePickerIsOpen_PickerResultIsRefused(bool copy)
+    {
+        var path = await CreatePackageFileAsync();
+        var newPath = Path.Combine(_tempDir, "second.package");
+        var vm = await OpenAsync(path);
+        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _dialogs.SavePathGate = picker.Task;
+        _dialogs.SavePaths.Enqueue(newPath);
+
+        var pickerSave = copy ? vm.SaveCopyAsCommand.ExecuteAsync(null) : vm.SaveAsCommand.ExecuteAsync(null);
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+        vm.HasOpenPackage.Should().BeFalse();
+
+        picker.SetResult();
+        await pickerSave;
+
+        vm.StatusMessage.Should().Be("Not saved: the open package changed while the file picker was open.");
+        vm.IsSaving.Should().BeFalse();
+        File.Exists(newPath).Should().BeFalse();
         await vm.DisposeAsync();
     }
 }

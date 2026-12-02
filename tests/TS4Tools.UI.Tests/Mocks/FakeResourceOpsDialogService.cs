@@ -73,8 +73,14 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     public Task<IReadOnlyList<string>> PickPackagesAsync(string title) =>
         Task.FromResult(Packages.Count > 0 ? Packages.Dequeue() : (IReadOnlyList<string>)[]);
 
-    public Task<string?> PickReplaceFileAsync(string title, uint resourceType) =>
-        Task.FromResult(ReplaceFiles.Count > 0 ? ReplaceFiles.Dequeue() : null);
+    /// <summary>If set, the replace-file picker stays open until this task completes.</summary>
+    public Task? ReplaceFileGate { get; set; }
+
+    public async Task<string?> PickReplaceFileAsync(string title, uint resourceType)
+    {
+        if (ReplaceFileGate is { } gate) await gate;
+        return ReplaceFiles.Count > 0 ? ReplaceFiles.Dequeue() : null;
+    }
 
     public Task<string?> PickExportFileAsync(string suggestedFileName, string? startFolder = null)
     {

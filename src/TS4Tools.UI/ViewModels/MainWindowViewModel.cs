@@ -989,8 +989,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         if (_package == null || RefuseWhileSaving()) return false;
 
+        var package = _package;
         var path = await _dialogs.PickSavePackagePathAsync("Save Package As");
         if (string.IsNullOrEmpty(path)) return false;
+        if (RefuseIfPackageChanged(package)) return false;
 
         var match = string.IsNullOrEmpty(PackagePath) ? FileMatch.Different : FileIdentity.Compare(path, PackagePath);
         if (match == FileMatch.Unknown)
@@ -1003,7 +1005,6 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             return await SavePackageAsync();
         }
 
-        var package = _package;
         if (TryBeginSave(_fileSystem.GetFileName(path)) is not { } session) return false;
         try
         {
@@ -1060,6 +1061,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         if (_package == null || RefuseWhileSaving()) return;
 
+        var package = _package;
         var copyPath = await _dialogs.PickSavePackagePathAsync(
             "Save Copy As",
             !string.IsNullOrEmpty(PackagePath)
@@ -1067,6 +1069,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 : "copy.package");
 
         if (string.IsNullOrEmpty(copyPath)) return;
+        if (RefuseIfPackageChanged(package)) return;
 
         // A copy cannot replace the open file: the package would save in place behind the resource list's back
         // (its entries are re-read on save), so the list would show stale entries and later edits could be lost.
@@ -1077,7 +1080,6 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
 
-        var package = _package;
         if (TryBeginSave(_fileSystem.GetFileName(copyPath)) is not { } session) return;
         try
         {
@@ -1532,21 +1534,18 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             {
                 var modifiedData = await _fileSystem.ReadAllBytesAsync(tempFile);
 
-                // The editor may close while a save runs (started after it opened): wait, then find the entry again,
-                // because a save re-reads the index (and Save As reopens the package). No legacy counterpart.
-                if (_activeSave != null)
+                // A save may run now, or may have run while the editor was open. Both replace the entry captured
+                // above (a save re-reads the index, and Save As reopens the package), so wait and find it again.
+                // No legacy counterpart.
+                var current = await ResolveEntryAfterAwaitAsync(entry);
+                if (_package == null || current == null)
                 {
-                    await WaitForSaveToFinishAsync();
-                    entry = _package?.Find(key);
-                    if (_package == null || entry == null)
-                    {
-                        StatusMessage = "Hex editor changes not applied: the resource is no longer in the package";
-                        _fileSystem.DeleteFile(tempFile);
-                        return;
-                    }
+                    StatusMessage = "Hex editor changes not applied: the resource is no longer in the package";
+                    _fileSystem.DeleteFile(tempFile);
+                    return;
                 }
 
-                _package.ReplaceResource(entry, modifiedData);
+                _package.ReplaceResource(current, modifiedData);
                 MarkPackageDirty();
                 await UpdateSelectedResourceDetailsAsync();
                 StatusMessage = "Resource updated from hex editor";

@@ -62,6 +62,19 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
+    /// After a file picker: if the open package is no longer <paramref name="package"/> (it was closed, or another
+    /// one was opened, while the picker was open), says so in the status bar and returns true. The picker does not
+    /// block the window on every platform, and its result belongs to the package that was open when it was shown.
+    /// </summary>
+    /// <returns>True if the caller must not continue.</returns>
+    private bool RefuseIfPackageChanged(DbpfPackage package)
+    {
+        if (ReferenceEquals(_package, package)) return false;
+        StatusMessage = "Not saved: the open package changed while the file picker was open.";
+        return true;
+    }
+
+    /// <summary>
     /// Completes when no save is running. Used by edits that finish after an external program exits, which may
     /// happen during a save: they wait for it instead of changing the package while it is written.
     /// </summary>
@@ -71,6 +84,27 @@ public partial class MainWindowViewModel
         {
             await save.Finished;
         }
+    }
+
+    /// <summary>
+    /// Waits for a running save, then returns the entry of the open package that stands for
+    /// <paramref name="entry"/>: the entry itself if the package still holds it, else the entry with the same key.
+    /// Call this after every await between the capture of an entry and a change made through it. A save re-reads
+    /// the index and Save As reopens the package, so an entry captured before a save is no longer part of the
+    /// package, and a change made through it is lost without an error.
+    /// </summary>
+    /// <returns>The current entry, or null if no package is open or the resource is no longer in it.</returns>
+    /// <remarks>No legacy counterpart: a legacy save blocks the UI thread, so nothing can await across it.</remarks>
+    internal async Task<IResourceIndexEntry?> ResolveEntryAfterAwaitAsync(IResourceIndexEntry entry)
+    {
+        await WaitForSaveToFinishAsync();
+        if (_package is not { } package) return null;
+
+        foreach (var current in package.Resources)
+        {
+            if (ReferenceEquals(current, entry)) return entry;
+        }
+        return package.Find(entry.Key);
     }
 
     /// <summary>

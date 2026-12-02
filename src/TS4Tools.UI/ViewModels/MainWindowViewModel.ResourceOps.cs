@@ -300,7 +300,10 @@ public partial class MainWindowViewModel
     /// </remarks>
     internal async Task<bool> MergeNameMapAsync(IEnumerable<KeyValuePair<ulong, string>> names, bool create, bool replace)
     {
-        if (_package == null || _package.IsReadOnly || RefuseWhileSaving()) return false;
+        // Callers get here after awaits (file reads, pickers), so a save may run: wait for it. A refusal would drop
+        // the names of an import without a message.
+        await WaitForSaveToFinishAsync();
+        if (_package == null || _package.IsReadOnly) return false;
 
         var entry = _package.Find(e => e.Key.ResourceType == NameMapResourceType);
         if (entry == null)
@@ -313,7 +316,17 @@ public partial class MainWindowViewModel
 
         try
         {
-            var data = await _package.GetResourceDataAsync(entry);
+            ReadOnlyMemory<byte> data;
+            while (true)
+            {
+                data = await _package.GetResourceDataAsync(entry);
+                if (_activeSave == null) break;
+
+                // A save started during the read: wait for it, then read the entry it left in the package.
+                if (await ResolveEntryAfterAwaitAsync(entry) is not { } current || _package == null) return false;
+                entry = current;
+            }
+
             var nameMap = new NameMapResource(entry.Key, data);
             foreach (var (instance, name) in names)
             {
@@ -490,8 +503,19 @@ public partial class MainWindowViewModel
             return;
         }
 
-        _package.ReplaceResource(entry, data);
-        item.FileSize = entry.MemorySize;
+        // The picker does not block the window on every platform, so a save may run now or may have run since the
+        // entry was captured: wait, and find the entry again.
+        var current = await ResolveEntryAfterAwaitAsync(entry);
+        if (current == null)
+        {
+            StatusMessage = "Resource not replaced: it is no longer in the package";
+            return;
+        }
+        if (_package == null || !EnsureWritable()) return;
+
+        _package.ReplaceResource(current, data);
+        item.FileSize = current.MemorySize;
+        if (!ReferenceEquals(item.Entry, current)) RefreshItemsFor(current);
         IsResourceDirty = false;
         SetPackageDirty(true);
 
@@ -807,6 +831,8 @@ public partial class MainWindowViewModel
             await MergeNameMapAsync([new(tgin.Instance, tgin.ResourceName)], create: true, replace: rename);
         }
 
+        // NewResource refuses during a save; wait, so that an import that overlaps a save drops nothing.
+        await WaitForSaveToFinishAsync();
         var entry = NewResource(tgin.Key, data, dups, compress);
         if (entry == null) return false;
         AddResourceItem(entry, select, refreshList: select);
@@ -930,6 +956,13 @@ public partial class MainWindowViewModel
                         }
                     }
                 }
+
+                // The reads above await. Wait for a save that started meanwhile (NewResource refuses during one, and
+                // the old tables would then be deleted with no merged table), and list the old tables again,
+                // because a save replaces the entries of the package.
+                await WaitForSaveToFinishAsync();
+                if (_package == null) return;
+                olds = _package.FindAll(e => e.Key == dupKey).ToList();
 
                 var newEntry = NewResource(dupKey, merged.Data, ImportDuplicateHandling.Allow, compress: true);
                 foreach (var old in olds)
@@ -1275,6 +1308,8 @@ public partial class MainWindowViewModel
             namesOk = await MergeNameMapAsync([new(tgin.Instance, tgin.ResourceName)], create: true, replace: rename);
         }
 
+        // NewResource refuses during a save; wait, so that an import that overlaps a save drops nothing.
+        await WaitForSaveToFinishAsync();
         var entry = NewResource(tgin.Key, data, dups, compress);
         if (entry != null)
         {
@@ -1386,6 +1421,9 @@ public partial class MainWindowViewModel
 
                 if (!abort)
                 {
+                    // The reads above await, so a save may have started. NewResource refuses during a save, which
+                    // would drop these resources without a message: wait. The loop itself does not await.
+                    await WaitForSaveToFinishAsync();
                     foreach (var (key, data) in toAdd)
                     {
                         // Source: Import.cs lines 441-447 (with Allow, only types in dupsList may be duplicated;
@@ -1407,7 +1445,12 @@ public partial class MainWindowViewModel
             if (abort) break;
 
             // Source: Import.cs lines 485-488 (auto-save after each package; stop if the save fails)
-            if (autoSave && !await SaveCurrentPackageAsync()) break;
+            if (autoSave)
+            {
+                // A save started by the user would refuse this one, which would end the import early.
+                await WaitForSaveToFinishAsync();
+                if (!await SaveCurrentPackageAsync()) break;
+            }
         }
 
         ApplyFilter();
