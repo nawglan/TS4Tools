@@ -48,6 +48,18 @@ public sealed class PackageSaveProgressTests : IDisposable
         return data;
     }
 
+    /// <summary>
+    /// Reads a file that a package still holds open for writing. On Windows, File.ReadAllBytes refuses that file
+    /// because it does not share write access.
+    /// </summary>
+    private static async Task<byte[]> ReadWhileOpenAsync(string path)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        var bytes = new byte[stream.Length];
+        await stream.ReadExactlyAsync(bytes, TestContext.Current.CancellationToken);
+        return bytes;
+    }
+
     private static DbpfPackage CreatePackage(int count)
     {
         var package = DbpfPackage.CreateNew();
@@ -234,7 +246,7 @@ public sealed class PackageSaveProgressTests : IDisposable
         var save = async () => await package.SaveAsync(recorder);
 
         await save.Should().ThrowAsync<InvalidOperationException>();
-        (await File.ReadAllBytesAsync(path)).Should().Equal(before);
+        (await ReadWhileOpenAsync(path)).Should().Equal(before);
         Directory.GetFiles(_tempDir, "*.tmp-*").Should().BeEmpty("the temporary file is removed");
         package.IsDirty.Should().BeTrue();
     }
