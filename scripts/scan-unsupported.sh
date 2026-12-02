@@ -8,11 +8,12 @@
 #   game-folder is the folder that holds Data/ and Delta/:
 #     Linux, Steam:  <SteamLibrary>/steamapps/common/The Sims 4 (the packs are subfolders)
 #     macOS, EA app: "/Applications/EA Games/The Sims 4.app/Contents"; the packs are in
-#                    "/Applications/EA Games/The Sims 4 Packs", so pass that folder as an extra option
-#                    together with --roundtrip (extra options replace the default)
+#                    "/Applications/EA Games/The Sims 4 Packs", which the script adds to the scan itself
 #   extra options are passed to `ts4tools scan` (default: --roundtrip)
 #
 # The game folder is only read. Package paths in the report are relative to it.
+# The report starts with an "Installs checked" table, one row per system (Linux, macOS, Windows): this run
+# replaces the row of its own system and keeps the others (scripts/installs_table.py).
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -34,14 +35,32 @@ if [[ ! -f "$cli" ]] || [[ -n "$(find "$repo/src" -name '*.cs' -newer "$cli" -pr
   dotnet build "$repo/src/TS4Tools.Cli/TS4Tools.Cli.csproj" -c Release --nologo -v quiet >&2
 fi
 
+# macOS keeps the packs next to the app, not inside the game folder.
+roots=("$game")
+game_abs="$(cd "$game" && pwd)"
+if [[ "$game_abs" == *.app/Contents ]]; then
+  app="$(dirname "$game_abs")"
+  packs="$(dirname "$app")/$(basename "$app" .app) Packs"
+  if [[ -d "$packs" ]]; then
+    roots+=("$packs")
+  fi
+fi
+
 mkdir -p "$repo/artifacts" "$repo/docs"
+doc="$repo/docs/unsupported-resources.md"
+json="$repo/artifacts/unsupported-resources.json"
+previous="$(mktemp)"
+trap 'rm -f "$previous"' EXIT
+if [[ -f "$doc" ]]; then
+  cp "$doc" "$previous"
+fi
+
 status=0
-dotnet "$cli" scan "$game" "$@" \
-  --markdown "$repo/docs/unsupported-resources.md" \
-  --json "$repo/artifacts/unsupported-resources.json" || status=$?
+dotnet "$cli" scan "${roots[@]}" "$@" --markdown "$doc" --json "$json" || status=$?
 
 # Exit code 1 only means "problems were found", which is the expected result of a coverage scan.
 if [[ $status -gt 1 ]]; then
   exit "$status"
 fi
+python3 "$repo/scripts/installs_table.py" --doc "$doc" --json "$json" --game-dir "$game" --previous "$previous"
 echo "Wrote docs/unsupported-resources.md and artifacts/unsupported-resources.json" >&2

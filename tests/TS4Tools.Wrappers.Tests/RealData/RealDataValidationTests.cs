@@ -70,18 +70,19 @@ public class RealDataValidationTests(ITestOutputHelper output)
     public async Task Summary_WritesReport()
     {
         var result = await CorpusAsync();
-        var report = RealDataHarness.Report(result);
+        // The committed report keeps the "Installs checked" rows of the other systems.
+        var docs = FindRepoFile("docs");
+        var docPath = docs is null ? null : Path.Combine(docs, "real-data-validation.md");
+        var previous = docPath is not null && File.Exists(docPath) ? await File.ReadAllTextAsync(docPath) : null;
+        var report = InstallsTable.Merge(previous, RealDataHarness.Report(result),
+            RealDataHarness.InstallsColumns, RealDataHarness.InstallsRow(result));
 
         var outPath = Path.Combine(AppContext.BaseDirectory, "real-data-validation.md");
         await File.WriteAllTextAsync(outPath, report);
         output.WriteLine($"Report: {outPath} (corpus run {result.Elapsed.TotalSeconds:F1}s)");
 
-        if (RealDataCorpus.WriteDocs)
-        {
-            var docs = FindRepoFile("docs");
-            if (docs is not null)
-                await File.WriteAllTextAsync(Path.Combine(docs, "real-data-validation.md"), report);
-        }
+        if (RealDataCorpus.WriteDocs && docPath is not null)
+            await File.WriteAllTextAsync(docPath, report);
 
         output.WriteLine(report);
         result.Types.Should().NotBeEmpty();

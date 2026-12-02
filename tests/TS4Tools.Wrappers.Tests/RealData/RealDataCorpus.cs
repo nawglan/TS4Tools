@@ -199,13 +199,15 @@ internal static class RealDataCorpus
 
     /// <summary>
     /// The game version of the install in <see cref="GameDir"/> (the <c>gameversion</c> line of
-    /// <c>Game/Bin/Default.ini</c>), or null when the file or the line is missing. The report states it, so a
-    /// reader can tell which game patch a report describes.
+    /// <c>Game/Bin/Default.ini</c>, or of <c>Resources/Default.ini</c> in a macOS <c>The Sims 4.app/Contents</c>), or
+    /// null when the file or the line is missing. The report states it, so a reader can tell which game patch a report
+    /// describes.
     /// </summary>
     public static string? GameVersion()
     {
-        var ini = Path.Combine(GameDir, "Game", "Bin", "Default.ini");
-        if (!File.Exists(ini)) return null;
+        var ini = new[] { Path.Combine(GameDir, "Game", "Bin", "Default.ini"), Path.Combine(GameDir, "Resources", "Default.ini") }
+            .FirstOrDefault(File.Exists);
+        if (ini is null) return null;
         foreach (var line in File.ReadLines(ini))
         {
             var parts = line.Split('=', 2);
