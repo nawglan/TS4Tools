@@ -381,7 +381,7 @@ public sealed class BusyStateTests : IDisposable
         vm.ProgressText.Should().BeEmpty();
         vm.StatusMessage.Should().Be("Save stopped. test.package was not changed.");
         vm.IsPackageDirty.Should().BeTrue("the changes were not saved");
-        (await File.ReadAllBytesAsync(path)).Should().Equal(before);
+        (await ReadOpenFileAsync(path)).Should().Equal(before);
         Directory.GetFiles(_tempDir).Should().HaveCount(1, "no temporary file is left");
 
         // The package is still usable: the next save works.
@@ -549,7 +549,7 @@ public sealed class BusyStateTests : IDisposable
         vm.IsSaving.Should().BeFalse();
         vm.IsBusy.Should().BeTrue();
         vm.StatusMessage.Should().Be("Save stopped. test.package was not changed.");
-        (await File.ReadAllBytesAsync(path)).Should().Equal(before);
+        (await ReadOpenFileAsync(path)).Should().Equal(before);
         (await busy.BetweenItemsAsync()).Should().BeFalse();
         await vm.DisposeAsync();
     }
@@ -724,4 +724,16 @@ public sealed class BusyStateTests : IDisposable
             window.Close();
         }
     });
+
+    /// <summary>
+    /// Reads a file that the view model holds open. On Windows the open package denies a plain read, so the read
+    /// shares the file for reading and writing.
+    /// </summary>
+    private static async Task<byte[]> ReadOpenFileAsync(string path)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        var data = new byte[stream.Length];
+        await stream.ReadExactlyAsync(data);
+        return data;
+    }
 }
