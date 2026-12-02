@@ -3,6 +3,26 @@
 This file lists the changes that can break code or scripts that use TS4Tools. The GitHub Releases page lists every
 pull request of a release.
 
+## Unreleased
+
+### Changes in behavior
+
+These changes compile without an edit, but the same input can give a different result than in 0.5.0.
+
+Game tuning types (`TextResource`):
+
+- `TextResource` wraps 54 more resource types. They are the instance tuning types of the game's `Types` enum
+  (`sims4/resources.py`) that the legacy s4pi list lacks, for example `0x0904DF10` (relationship bit) and
+  `0x3C1D8799` (zone modifier). Only mods hold these types as separate resources. 0.5.0 returned a `DefaultResource`
+  for them, so a cast to `DefaultResource` now fails. The bytes of the resource do not change.
+- `TextResourceFactory.SupportedTypes` returns the 105 legacy types and these 54 types. 0.5.0 returned the 105
+  legacy types only.
+- `ExtList` (`TS4Tools.Core`) gives these types the tag `_XML` and the extension `.xml`. 0.5.0 gave `UNKN` and
+  `.bnry`. The s4pi layer (`s4pi.Extensions.ExtList`) reads the legacy list only and does not change.
+- `ts4tools unpack` writes `.xml` files for these types, and `list` shows the tag `_XML`. `pack` takes the file names
+  from `manifest.json`, so a directory that 0.5.0 unpacked still packs.
+- `ts4tools scan` does not count these types as unwrapped. A scan that exited 1 only because of them now exits 0.
+
 ## 0.5.0
 
 Code that uses the members in "Breaking API changes" does not compile against 0.5.0 until you change it. All of
