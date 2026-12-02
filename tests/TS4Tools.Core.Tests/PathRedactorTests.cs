@@ -238,6 +238,38 @@ public class PathRedactorTests
             .Should().Equal("c:/USERS/JOHNSM~1");
 
     [Fact]
+    public void ProfileAliases_ShortFormOfEverySegment_IsAnAlias() =>
+        // A profile below a folder with a space: Windows writes both segments in short form in the temp folder.
+        PathRedactor.ProfileAliases(@"E:\User Data\John Smith", null, [@"E:\USERDA~1\JOHNSM~1\AppData\Local\Temp"], PathRules.Windows)
+            .Should().Equal(@"E:\USERDA~1\JOHNSM~1");
+
+    [Fact]
+    public void ProfileAliases_ShortFormOfTheLastSegment_IsAnAlias() =>
+        PathRedactor.ProfileAliases(@"C:\Users\John Smith", @"C:\Users\JOHNSM~1", [], PathRules.Windows)
+            .Should().Equal(@"C:\Users\JOHNSM~1");
+
+    [Fact]
+    public void ProfileAliases_OtherAccountWithoutAShortName_IsNotAnAlias() =>
+        // runas /env /user:bob: the profile is bob's, while TEMP and USERPROFILE still name al's folder.
+        PathRedactor.ProfileAliases(@"C:\Users\bob", @"C:\Users\al", [@"C:\Users\al\AppData\Local\Temp"], PathRules.Windows)
+            .Should().BeEmpty();
+
+    [Fact]
+    public void ProfileAliases_OtherAccountWithAShortName_IsAnAlias_AcceptedLimit() =>
+        // Without the file system, a short name cannot be told from the short name of another account: AL~1 is
+        // taken as a short form of bob. This is an accepted limit of the rule.
+        PathRedactor.ProfileAliases(@"C:\Users\bob", @"C:\Users\AL~1", [], PathRules.Windows)
+            .Should().Equal(@"C:\Users\AL~1");
+
+    [Theory]
+    [InlineData(@"C:\JOHNSM~1")]
+    [InlineData(@"C:\Users\JOHNSM~1\X")]
+    [InlineData(@"C:\Users\Other\JOHNSM~1")]
+    [InlineData(@"D:\Users\JOHNSM~1")]
+    public void ProfileAliases_OtherDepthOrOtherDrive_IsNotAnAlias(string candidate) =>
+        PathRedactor.ProfileAliases(@"C:\Users\John Smith", candidate, [], PathRules.Windows).Should().BeEmpty();
+
+    [Fact]
     public void ForUser_TempAboveTheProfile_DoesNotHideOtherAccounts()
     {
         var r = PathRedactor.ForUser(@"C:\Users\al", @"C:\Users\Documents", null, [@"C:\Users\AppData\Local\Temp"], PathRules.Windows);

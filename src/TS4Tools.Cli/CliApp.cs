@@ -58,7 +58,7 @@ internal static class CliApp
             {
                 var target = Find(args[1]);
                 if (target is null)
-                    return UsageError(stderr, $"unknown command '{args[1]}'");
+                    return UsageError(stderr, redactor, $"unknown command '{args[1]}'");
                 stdout.Write(CommandHelp(target.Value.Spec));
                 return ExitCodes.Success;
             }
@@ -73,7 +73,7 @@ internal static class CliApp
 
         var command = Find(name);
         if (command is null)
-            return UsageError(stderr, $"unknown command '{name}'");
+            return UsageError(stderr, redactor, $"unknown command '{name}'");
 
         var (spec, handler) = command.Value;
         try
@@ -88,7 +88,7 @@ internal static class CliApp
         }
         catch (UsageException ex)
         {
-            return UsageError(stderr, redactor.Redact(ex.Message));
+            return UsageError(stderr, redactor, ex.Message);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -117,9 +117,13 @@ internal static class CliApp
         return null;
     }
 
-    private static int UsageError(TextWriter stderr, string message)
+    /// <summary>
+    /// Writes a usage error. The message is redacted here, so no caller can forget it: it often repeats an argument as
+    /// typed, and that can be a path below the profile (a package dragged onto the executable is the command name).
+    /// </summary>
+    private static int UsageError(TextWriter stderr, PathRedactor redactor, string message)
     {
-        stderr.WriteLine("error: " + message);
+        stderr.WriteLine("error: " + redactor.Redact(message));
         stderr.WriteLine("Run 'ts4tools --help' for usage.");
         return ExitCodes.Usage;
     }

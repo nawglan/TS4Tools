@@ -66,10 +66,7 @@ public sealed class PathRules
     internal bool PathEquals(string a, string b)
     {
         string x = TrimSeparators(a), y = TrimSeparators(b);
-        if (x.Length != y.Length) return false;
-        for (int i = 0; i < x.Length; i++)
-            if (!CharEquals(x[i], y[i])) return false;
-        return true;
+        return x.Length == y.Length && RegionEquals(x, 0, y);
     }
 
     /// <summary>
@@ -85,13 +82,25 @@ public sealed class PathRules
         string trimmed = TrimSeparators(folder);
         if (trimmed.Length == 0 && (folder.Length == 0 || path.Length == 0 || !IsSeparator(path[0])))
             return false;
-        if (path.Length < trimmed.Length) return false;
-        for (int i = 0; i < trimmed.Length; i++)
-            if (!CharEquals(path[i], trimmed[i])) return false;
+        if (!RegionEquals(path, 0, trimmed)) return false;
         if (path.Length > trimmed.Length && !IsSeparator(path[trimmed.Length])) return false;
         int start = trimmed.Length;
         while (start < path.Length && IsSeparator(path[start])) start++;
         relative = path[start..];
+        return true;
+    }
+
+    /// <summary>
+    /// True when <paramref name="part"/> occurs in <paramref name="text"/> at <paramref name="at"/>, character by
+    /// character under these rules (<see cref="CharEquals"/>). False when it does not fit in the text at that place.
+    /// </summary>
+    internal bool RegionEquals(string text, int at, string part)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(part);
+        if (at < 0 || at > text.Length - part.Length) return false;
+        for (int k = 0; k < part.Length; k++)
+            if (!CharEquals(text[at + k], part[k])) return false;
         return true;
     }
 
@@ -186,7 +195,9 @@ public sealed class PathRedactor
 
     /// <summary>
     /// The redactor for the user that runs this process, built once by <see cref="ForCurrentUser"/>. It never throws:
-    /// when that fails, it hides the profile folder only, and when that fails too, it hides nothing.
+    /// when that fails, it hides the profile folder only, and when that fails too, it hides nothing. Each failure writes
+    /// a trace warning, which reaches only a trace listener or an attached debugger. The shipped tools register no
+    /// listener, so for their users this fallback happens without a visible sign.
     /// </summary>
     public static PathRedactor Default => CurrentUser.Value;
 
@@ -199,9 +210,9 @@ public sealed class PathRedactor
     /// <summary>
     /// A redactor for the user profile and Documents folders of the user that runs this process, from
     /// <see cref="Environment.GetFolderPath(Environment.SpecialFolder)"/>. A folder that the system does not have (an
-    /// empty string, for example in a container) is ignored. On Windows it also hides the other names of the profile
-    /// folder that the <c>TEMP</c>, <c>TMP</c> and <c>USERPROFILE</c> variables can hold, for example the short form
-    /// <c>C:\Users\JOHNSM~1</c> of <c>C:\Users\John Smith</c>.
+    /// empty string, for example in a container) is ignored. On Windows it also hides the 8.3 short forms of the
+    /// profile folder that the <c>TEMP</c>, <c>TMP</c> and <c>USERPROFILE</c> variables can hold, for example
+    /// <c>C:\Users\JOHNSM~1</c> for <c>C:\Users\John Smith</c> (<see cref="ProfileAliases"/>).
     /// </summary>
     public static PathRedactor ForCurrentUser() => ForUser(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
@@ -247,6 +258,11 @@ public sealed class PathRedactor
         return None;
     }
 
+    /// <summary>
+    /// Writes the trace warning of a failed level. <see cref="Trace"/> output reaches only a trace listener or an
+    /// attached debugger; the shipped tools (CLI and UI) register no listener, so the fallback degrades without a
+    /// visible sign. The warning is for a developer who attaches one.
+    /// </summary>
     private static void TraceFailure(int level, int levels, Exception ex)
     {
         try
@@ -266,10 +282,15 @@ public sealed class PathRedactor
     /// <c>USERPROFILE</c> variable, and the folder above <c>\AppData\Local\Temp</c> in each temp folder (Windows
     /// writes the temp folder in 8.3 short form when the account name has a space, for example
     /// <c>C:\Users\JOHNSM~1\AppData\Local\Temp</c>, or with a subfolder such as <c>...\Temp\2</c> in a Remote
-    /// Desktop session). A form is kept only when it is another name of the profile folder: its parent folder is the
-    /// parent folder of the profile, and its last name differs. So another drive, a folder above the profile and a
-    /// folder below it are left out, and so are duplicates. Under other rules than <see cref="PathRules.Windows"/> the
-    /// list is empty.
+    /// Desktop session). A form is kept only when it is an 8.3 short form of the profile folder, judged segment by
+    /// segment: it has as many segments as the profile, the same first segment (drive or root part), each later
+    /// segment is the same or holds <c>~</c> (the mark of a Windows short name), and at least one segment differs. So
+    /// <c>E:\USERDA~1\JOHNSM~1</c> is kept for <c>E:\User Data\John Smith</c>, while another drive, a folder above
+    /// or below the profile, the profile itself, duplicates, and another account's folder without a short name
+    /// (<c>C:\Users\al</c> for the profile <c>C:\Users\bob</c>, as after <c>runas /env</c>) are left out. Limit: a short
+    /// name cannot be told from the short name of another account without the file system, so <c>C:\Users\AL~1</c> is
+    /// kept for <c>C:\Users\bob</c>. Under other rules than <see cref="PathRules.Windows"/>, or for a root or empty
+    /// profile, the list is empty.
     /// </summary>
     internal static IReadOnlyList<string> ProfileAliases(
         string? profile, string? profileVariable, IEnumerable<string?> tempFolders, PathRules rules)
@@ -277,20 +298,14 @@ public sealed class PathRedactor
         ArgumentNullException.ThrowIfNull(tempFolders);
         ArgumentNullException.ThrowIfNull(rules);
         if (rules != PathRules.Windows || rules.IsRootOrEmpty(profile)) return [];
-        string profileText = rules.TrimSeparators(profile);
-        int profileCut = LastSeparator(profileText, rules);
-        if (profileCut < 0) return [];
-        string profileParent = profileText[..profileCut], profileName = profileText[(profileCut + 1)..];
+        string[] profileSegments = rules.TrimSeparators(profile).Split('/', '\\');
 
         var aliases = new List<string>();
         void AddAlias(string? candidate)
         {
             if (rules.IsRootOrEmpty(candidate)) return;
             string trimmed = rules.TrimSeparators(candidate);
-            int cut = LastSeparator(trimmed, rules);
-            // Another name of the profile folder: the same parent folder and another last name.
-            if (cut < 0 || !rules.PathEquals(trimmed[..cut], profileParent)
-                || rules.PathEquals(trimmed[(cut + 1)..], profileName)) return;
+            if (!IsShortFormOf(trimmed.Split('/', '\\'), profileSegments, rules)) return;
             if (aliases.Exists(a => rules.PathEquals(a, trimmed))) return;
             aliases.Add(trimmed);
         }
@@ -305,25 +320,30 @@ public sealed class PathRedactor
             {
                 int end = at + WindowsTempBelowProfile.Length;
                 if ((end == trimmed.Length || rules.IsSeparator(trimmed[end]))
-                    && RegionEquals(trimmed, at, WindowsTempBelowProfile, rules))
+                    && rules.RegionEquals(trimmed, at, WindowsTempBelowProfile))
                     AddAlias(trimmed[..at]);
             }
         }
         return aliases;
     }
 
-    private static int LastSeparator(string path, PathRules rules)
+    /// <summary>
+    /// True when <paramref name="candidate"/> is an 8.3 short form of <paramref name="profile"/>, segment by segment:
+    /// the same number of segments, the same first segment (drive or root part), each later segment the same or a
+    /// short name (it holds <c>~</c>), and at least one segment that differs.
+    /// </summary>
+    private static bool IsShortFormOf(string[] candidate, string[] profile, PathRules rules)
     {
-        for (int i = path.Length - 1; i >= 0; i--)
-            if (rules.IsSeparator(path[i])) return i;
-        return -1;
-    }
-
-    private static bool RegionEquals(string text, int at, string part, PathRules rules)
-    {
-        for (int k = 0; k < part.Length; k++)
-            if (!rules.CharEquals(text[at + k], part[k])) return false;
-        return true;
+        if (candidate.Length != profile.Length || candidate.Length < 2
+            || !rules.PathEquals(candidate[0], profile[0])) return false;
+        bool differs = false;
+        for (int i = 1; i < candidate.Length; i++)
+        {
+            if (rules.PathEquals(candidate[i], profile[i])) continue;
+            if (!candidate[i].Contains('~')) return false;
+            differs = true;
+        }
+        return differs;
     }
 
     /// <summary>A redactor that also hides <paramref name="extra"/>, with the same rules.</summary>
@@ -337,7 +357,9 @@ public sealed class PathRedactor
     public string Redact(string? text)
     {
         if (string.IsNullOrEmpty(text) || _replacements.Length == 0) return text ?? string.Empty;
-        // A scan can hold thousands of replacements: skip text and positions where none of them can match.
+        // Most text that reaches here (status lines, messages without a path) has no separator: return it at once.
+        // The first-character test below skips positions cheaply, but scan roots mostly share their first character,
+        // so it saves little when many replacements exist.
         if (_allHaveSeparator && !HasSeparator(text)) return text;
         StringBuilder? sb = null;
         int copied = 0;
@@ -395,9 +417,7 @@ public sealed class PathRedactor
     /// </summary>
     private bool MatchesAt(string text, int at, string path)
     {
-        if (text.Length - at < path.Length) return false;
-        for (int k = 0; k < path.Length; k++)
-            if (!Rules.CharEquals(text[at + k], path[k])) return false;
+        if (!Rules.RegionEquals(text, at, path)) return false;
         int end = at + path.Length;
         if (end == text.Length) return true;
         char next = text[end];

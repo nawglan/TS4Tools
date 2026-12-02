@@ -199,6 +199,33 @@ public class PathRedactionCliTests
     }
 
     [Fact]
+    public async Task UnknownCommand_PathAsCommandName_HidesTheAccountName()
+    {
+        // A package dragged onto ts4tools.exe, or a path typed without a command: the path is the command name.
+        using var scratch = new Scratch();
+        var (profile, redactor) = FakeProfile(scratch);
+
+        var run = await CliRunner.RunAsync(redactor, Path.Combine(profile, "a.package"));
+
+        run.ExitCode.Should().Be(ExitCodes.Usage, run.Err);
+        run.Err.Should().Contain($"error: unknown command '{T}{Path.DirectorySeparatorChar}a.package'");
+        ShouldNotShowMarker(run);
+    }
+
+    [Fact]
+    public async Task UnknownCommand_HelpWithPath_HidesTheAccountName()
+    {
+        using var scratch = new Scratch();
+        var (profile, redactor) = FakeProfile(scratch);
+
+        var run = await CliRunner.RunAsync(redactor, "help", Path.Combine(profile, "a.package"));
+
+        run.ExitCode.Should().Be(ExitCodes.Usage, run.Err);
+        run.Err.Should().Contain($"error: unknown command '{T}{Path.DirectorySeparatorChar}a.package'");
+        ShouldNotShowMarker(run);
+    }
+
+    [Fact]
     public async Task UnexpectedException_ErrorLineHidesTheAccountName()
     {
         // An exception of a type that CliApp does not expect (here from the output writer) goes to the last catch.

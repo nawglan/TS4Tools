@@ -110,6 +110,23 @@ public sealed class ErrorTextTests : IDisposable
     }
 
     [Fact]
+    public void UseFallback_ScopesEndOutOfOrder_RestoreTheValueBeforeBoth()
+    {
+        // Scopes are meant to end in reverse order. When they do not, the fallback must not stay at the value of a
+        // scope that has ended: after both end, it is the value from before the first (None, set by TestAssembly.cs).
+        var x = new PathRedactor("/x", null, PathRules.Unix);
+        var y = new PathRedactor("/y", null, PathRules.Unix);
+        var a = ErrorText.UseFallback(x);
+        var b = ErrorText.UseFallback(y);
+
+        a.Dispose();
+        ErrorText.Fallback.Should().BeSameAs(y, "the scope that is still open keeps its value");
+        b.Dispose();
+
+        ErrorText.Fallback.Should().BeSameAs(PathRedactor.None);
+    }
+
+    [Fact]
     public void UseRedactor_RestoresTheFallbackWhenDisposed()
     {
         var ex = MissingFileException();
