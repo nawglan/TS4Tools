@@ -33,6 +33,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="TS4Tools.Wrappers.Tests" />
+    <!-- ExtListTests keeps the tags of TS4ToolsExtensions.txt in step with TextResourceFactory.GameTuningTypes -->
+    <InternalsVisibleTo Include="TS4Tools.Core.Tests" />
   </ItemGroup>
 
   <ItemGroup>

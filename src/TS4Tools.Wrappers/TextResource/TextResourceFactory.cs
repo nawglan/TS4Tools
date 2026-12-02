@@ -26,7 +26,8 @@ namespace TS4Tools.Wrappers;
 /// <para>The legacy TextResources.txt stopped growing years ago, but the game added instance tuning types with each
 /// pack. The game defines them in the Types enum of sims4/resources.py (Data/Simulation/Gameplay/core.zip). The tuning
 /// types that neither the legacy list nor an attribute here claims are read from a second embedded list,
-/// TS4ToolsTextResources.txt, in the same line format, and <see cref="ResourceTypes"/> is the union of both lists.
+/// TS4ToolsTextResources.txt, in the same line format. <see cref="SupportedTypes"/> and <see cref="ResourceTypes"/>
+/// are the union of both lists.
 /// The game keeps its own tuning in combined tuning (0x62E94D38), so these types occur as separate XML resources only
 /// in mods. Enum types that are deliberately not claimed are on the exception list of GameTuningTypeTests, which
 /// compares the claims with a checked-in copy of the enum.</para>
@@ -49,7 +50,7 @@ public sealed class TextResourceFactory : IResourceFactory, IResourceTypeProvide
     public const string TypeListResourceName = "TS4Tools.Wrappers.TextResource.TextResources.txt";
 
     /// <summary>Manifest name of the embedded list of game tuning types that the legacy list lacks.</summary>
-    public const string GameTuningTypeListResourceName = "TS4Tools.Wrappers.TextResource.TS4ToolsTextResources.txt";
+    internal const string GameTuningTypeListResourceName = "TS4Tools.Wrappers.TextResource.TS4ToolsTextResources.txt";
 
     /// <summary>"JAZZ tuning" resource type from TextResources.txt.</summary>
     public const uint JazzTuningType = 0x02D5DF13;
@@ -84,16 +85,22 @@ public sealed class TextResourceFactory : IResourceFactory, IResourceTypeProvide
     private static readonly Lazy<IReadOnlyList<uint>> AllListedTypes =
         new(() => Types.Value.Union(TuningTypes.Value).ToList().AsReadOnly());
 
+    /// <summary>
+    /// Gets the resource types that the factory claims through its two embedded lists: the legacy TextResources.txt
+    /// and the TS4Tools additions. Equal to <see cref="ResourceTypes"/>.
+    /// </summary>
+    public static IReadOnlyList<uint> SupportedTypes => AllListedTypes.Value;
+
     /// <summary>Gets the resource types listed in the legacy TextResources.txt (not the TS4Tools additions).</summary>
-    public static IReadOnlyList<uint> SupportedTypes => Types.Value;
+    internal static IReadOnlyList<uint> LegacyTypes => Types.Value;
 
     /// <summary>
     /// Gets the game tuning types that the legacy TextResources.txt lacks (TS4ToolsTextResources.txt).
     /// </summary>
-    public static IReadOnlyList<uint> GameTuningTypes => TuningTypes.Value;
+    internal static IReadOnlyList<uint> GameTuningTypes => TuningTypes.Value;
 
     /// <inheritdoc/>
-    /// <remarks>The union of <see cref="SupportedTypes"/> and <see cref="GameTuningTypes"/>.</remarks>
+    /// <remarks>The union of the legacy list and the TS4Tools additions.</remarks>
     public IReadOnlyCollection<uint> ResourceTypes => AllListedTypes.Value;
 
     /// <inheritdoc/>

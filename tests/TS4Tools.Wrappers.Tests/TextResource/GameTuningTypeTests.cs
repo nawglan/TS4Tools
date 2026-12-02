@@ -104,18 +104,19 @@ public class GameTuningTypeTests
 
         tuning.Should().NotBeEmpty();
         tuning.Should().OnlyContain(t => gameTypes.Contains(t), "the list holds types of the game enum only");
-        tuning.Should().NotIntersectWith(TextResourceFactory.SupportedTypes, "TextResources.txt already claims those");
+        tuning.Should().NotIntersectWith(TextResourceFactory.LegacyTypes, "TextResources.txt already claims those");
         tuning.Should().NotIntersectWith(Exceptions.Keys);
     }
 
     [Fact]
-    public void ResourceTypes_IsTheUnionOfTheLegacyAndTuningLists()
+    public void SupportedTypes_AndResourceTypes_AreTheUnionOfTheLegacyAndTuningLists()
     {
         var factory = new TextResourceFactory();
+        var union = TextResourceFactory.LegacyTypes.Concat(TextResourceFactory.GameTuningTypes).ToList();
 
-        factory.ResourceTypes.Should().BeEquivalentTo(
-            TextResourceFactory.SupportedTypes.Concat(TextResourceFactory.GameTuningTypes));
-        TextResourceFactory.SupportedTypes.Should().HaveCount(105, "the legacy list itself does not change");
+        factory.ResourceTypes.Should().BeEquivalentTo(union);
+        TextResourceFactory.SupportedTypes.Should().BeEquivalentTo(union, "SupportedTypes names every listed type");
+        TextResourceFactory.LegacyTypes.Should().HaveCount(105, "the legacy list itself does not change");
     }
 
     [Theory]
@@ -158,7 +159,7 @@ public class GameTuningTypeTests
         // The legacy list names these types by hash32 of their file extension, the ID the game used before it gave the
         // types explicit IDs. Legacy claims are kept; the game IDs come from the tuning list.
         legacyId.Should().Be(FnvHash.Fnv32(fileExtension));
-        TextResourceFactory.SupportedTypes.Should().Contain(legacyId);
+        TextResourceFactory.LegacyTypes.Should().Contain(legacyId);
         Game.Value.Should().Contain((gameId, name)).And.NotContain(g => g.Type == legacyId);
         TextResourceFactory.GameTuningTypes.Should().Contain(gameId);
     }
