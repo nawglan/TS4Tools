@@ -418,7 +418,7 @@ public partial class MainWindowViewModel
         var path = await Storage.PickSaveFileAsync(new FilePickerSaveOptions
         {
             Title = title,
-            SuggestedFileName = $"S4_{key.ResourceType:X8}_{key.ResourceGroup:X8}_{key.Instance:X16}{ext}",
+            SuggestedFileName = ResourceFileStem(key) + ext,
             DefaultExtension = ext,
             FileTypeChoices = [new FilePickerFileType(ext.TrimStart('.').ToUpperInvariant()) { Patterns = [$"*{ext}"] }, AllFilesType],
         });

@@ -41,6 +41,20 @@ namespace TS4Tools.UI.ViewModels;
 /// an entry captured before the await: a save replaces every entry of the package. It gets the entry again
 /// (<see cref="ResolveEntryAfterAwaitAsync"/>), or reads with <see cref="ReadWithNoSaveAsync"/>, and then changes
 /// the package with no await in between. Work with an owner never calls these: it would wait for itself.</item>
+/// <item>An external edit (the text editor, the hex editor, a helper) is pending from the exit of its program until
+/// it is applied or declined, or until its data is kept (BeginExternalEdit in MainWindowViewModel.Edit.cs). The
+/// close of the package or the window, and the open of another package, refuse at their start and again after
+/// their prompts and their save while one is pending (RefuseWhileExternalEditPending): an edit applied after that
+/// save, or into a package that is then closed, would be lost. They also refuse if the package got a change that
+/// the answer to their save prompt does not cover (_packageChanges): one applied while the prompt was open and
+/// before "Don't save" was chosen, one applied after the save of the close started, or one applied while the
+/// window close saved the settings.</item>
+/// <item>An external edit that is not applied for a reason other than the user's answer is kept, and the status bar
+/// gives the path. For the text and the hex editor, the file of the editor is kept itself, also when the edit
+/// could not be read from it (FinishEditorEditAsync); every run therefore has its own file name
+/// (ExternalEditFileName). A helper deletes its own file, so data that it returned is written to a new file
+/// (FinishHelperEditAsync). A helper file that could not be read is kept by the helper itself
+/// (HelperExecutionResult.UnreadFile); every run of a helper has its own file name too.</item>
 /// <item><see cref="_packageSession"/> tells "the same package, saved meanwhile" from "a different package" after
 /// such an await. <see cref="_savesStarted"/> tells whether a save ran during a read (<see cref="ReadWithNoSaveAsync"/>):
 /// a read that a save overlaps can use offsets from before the save.</item>
@@ -303,6 +317,7 @@ public partial class MainWindowViewModel
         var busy = parent ?? new BusyOperation(this, "Saving", null);
         var session = new SaveSession(this, fileName, busy, ownsBusy: parent == null);
         _savesStarted++;
+        _packageChangesAtSaveStart = _packageChanges;
         _activeSave = session;
         try
         {
