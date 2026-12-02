@@ -55,13 +55,17 @@ public static class MainWindowShortcuts
     /// <param name="modifiers">The held modifiers.</param>
     /// <param name="viewModel">The main window view model.</param>
     /// <param name="focusedElement">The control with the keyboard focus, if any.</param>
-    /// <returns>The command, or null if the key is not a shortcut (or a text input should handle it, or a save is
-    /// running).</returns>
+    /// <returns>The command, or null if the key is not a shortcut (or a text input should handle it). While an
+    /// operation holds the busy state, Escape resolves to Stop and every other key to null.</returns>
     public static ICommand? Resolve(Key key, KeyModifiers modifiers, MainWindowViewModel viewModel, object? focusedElement)
     {
-        // The menus are disabled while a save runs, so their gestures are too. No legacy counterpart: the legacy
-        // save blocks the UI thread, so no key is handled until it ends.
-        if (viewModel.IsSaving) return null;
+        // The commands are disabled while an operation (a save or a batch) holds the busy state, so their gestures
+        // are too; Escape stops the operation. No legacy counterpart: the legacy save blocks the UI thread, so no key
+        // is handled until it ends.
+        if (viewModel.IsBusy)
+        {
+            return key == Key.Escape && modifiers == KeyModifiers.None ? viewModel.StopBusyCommand : null;
+        }
 
         foreach (var binding in Bindings)
         {

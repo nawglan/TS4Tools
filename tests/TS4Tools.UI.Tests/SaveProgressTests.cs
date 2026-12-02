@@ -110,14 +110,14 @@ public sealed class SaveProgressTests : IDisposable
 
         vm.IsSaving.Should().BeTrue();
         vm.StatusMessage.Should().Be("Saving test.package...");
-        vm.IsSaveProgressIndeterminate.Should().BeTrue("no count is known before the first report");
+        vm.IsProgressIndeterminate.Should().BeTrue("no count is known before the first report");
 
         gate.Release();
         await save;
 
         vm.IsSaving.Should().BeFalse();
         vm.StatusMessage.Should().Be("Package saved");
-        vm.SaveProgressText.Should().BeEmpty();
+        vm.ProgressText.Should().BeEmpty();
         await vm.DisposeAsync();
     }
 
@@ -131,7 +131,7 @@ public sealed class SaveProgressTests : IDisposable
         var texts = new List<string>();
         PropertyChangedEventHandler handler = (_, e) =>
         {
-            if (e.PropertyName == nameof(MainWindowViewModel.SaveProgressText)) texts.Add(vm.SaveProgressText);
+            if (e.PropertyName == nameof(MainWindowViewModel.ProgressText)) texts.Add(vm.ProgressText);
         };
         vm.PropertyChanged += handler;
 
@@ -141,13 +141,13 @@ public sealed class SaveProgressTests : IDisposable
             var progress = await gate.Started;
 
             progress.Report(new PackageSaveProgress(PackageSavePhase.WritingResources, 12345, 48537));
-            vm.IsSaveProgressIndeterminate.Should().BeFalse();
-            vm.SaveProgressValue.Should().Be(12345);
-            vm.SaveProgressMaximum.Should().Be(48537);
-            vm.SaveProgressText.Should().Be($"{12345:N0} / {48537:N0} resources");
+            vm.IsProgressIndeterminate.Should().BeFalse();
+            vm.ProgressValue.Should().Be(12345);
+            vm.ProgressMaximum.Should().Be(48537);
+            vm.ProgressText.Should().Be($"{12345:N0} / {48537:N0} resources");
 
             progress.Report(new PackageSaveProgress(PackageSavePhase.ReplacingFile, 50, 200));
-            vm.SaveProgressText.Should().Be("Replacing file: 25%");
+            vm.ProgressText.Should().Be("Replacing file: 25%");
 
             gate.Release();
             await save;
@@ -158,7 +158,7 @@ public sealed class SaveProgressTests : IDisposable
             // A report that arrives after the save ended changes nothing.
             progress.Report(new PackageSaveProgress(PackageSavePhase.WritingResources, 1, 2));
             vm.IsSaving.Should().BeFalse();
-            vm.SaveProgressText.Should().BeEmpty();
+            vm.ProgressText.Should().BeEmpty();
             vm.StatusMessage.Should().Be("Package saved");
         }
         finally
@@ -313,11 +313,13 @@ public sealed class SaveProgressTests : IDisposable
         vm.HasOpenPackage.Should().BeTrue();
         vm.PackagePath.Should().Be(path);
 
+        vm.StatusMessage.Should().Be("Saving test.package... Wait for the save to finish.");
+
+        // Issue #158: a refused close of the window says which file is saved.
         var storedSettings = false;
         (await vm.PrepareWindowCloseAsync(() => storedSettings = true)).Should().BeFalse("the window cannot close during a save");
         storedSettings.Should().BeFalse();
-
-        vm.StatusMessage.Should().Be("Saving test.package... Wait for the save to finish.");
+        vm.StatusMessage.Should().Be("Saving test.package. Close the window after the save.");
         vm.IsSaving.Should().BeTrue();
 
         gate.Release();
@@ -356,8 +358,8 @@ public sealed class SaveProgressTests : IDisposable
         vm.NewResource(new ResourceKey(0x03B33DDF, 0, 0x9999), new byte[] { 1, 2, 3 }, ImportDuplicateHandling.Allow, compress: false)
             .Should().BeNull();
 
-        // A name map merge is a step of an import that passed its check before the save started: it waits for the
-        // save instead of dropping the names.
+        // A name map merge with no owner (Add Resource, Resource Details after their dialog) waits until the busy
+        // state is released instead of dropping the names.
         var merge = vm.MergeNameMapAsync([new KeyValuePair<ulong, string>(0x42, "name")], create: true, replace: true);
         merge.IsCompleted.Should().BeFalse("the merge waits for the save");
 
@@ -410,6 +412,221 @@ public sealed class SaveProgressTests : IDisposable
     // no longer part of the package. Legacy s4pe cannot get there: its save blocks the UI thread
     // (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 841-928).
 
+    // The data of a resource can be replaced from outside the editor (Replace Resource, the hex editor) while the
+    // window is in any state, because the file picker and the external editor do not block it. Legacy s4pe cannot
+    // get there: its dialogs and its helpers block the UI thread.
+
+    /// <summary>
+    /// Starts Replace Resource for the string table with its picker open, and makes the string table dirty in the
+    /// editor. The replace goes on when the returned source completes.
+    /// </summary>
+    private async Task<(MainWindowViewModel Vm, Task Replace, TaskCompletionSource Picker)> ReplaceTheDirtyStringTableAsync(string path)
+    {
+        var ops = new FakeResourceOpsDialogService();
+        var vm = await OpenAsync(path, ops);
+        await SelectAsync(vm, StblKey);
+        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ops.ReplaceFileGate = picker.Task;
+        ops.ReplaceFiles.Enqueue("/replacement.bin");
+        _fileSystem.SetupFile("/replacement.bin", [5, 6, 7]);
+        var replace = vm.ReplaceResourceCommand.ExecuteAsync(null);
+
+        var editor = vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>().Subject;
+        editor.Entries.Single().Value = "edited";
+        vm.IsResourceDirty.Should().BeTrue();
+        return (vm, replace, picker);
+    }
+
+    [Fact]
+    public async Task ReplaceResource_FinishedWhileItsCommitPromptWasOpen_CommitDoesNotCommitTheOtherResource()
+    {
+        // Before the fix the replace loaded the newly selected resource while the prompt for the replaced one was
+        // open, and Commit then committed that other resource.
+        var path = await CreatePackageFileAsync();
+        var (vm, replace, picker) = await ReplaceTheDirtyStringTableAsync(path);
+        var textBefore = await ReadFromFileAsync(path, TextKey);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            picker.SetResult();
+            await replace;
+        };
+
+        await SelectAsync(vm, TextKey);
+
+        _dialogs.CommitPrompts.Should().ContainSingle();
+        vm.StatusMessage.Should().Be("Changes not committed: the data of the resource was replaced while the prompt was open");
+        vm.SelectedResource!.Key.Should().Be(TextKey);
+        vm.SelectedResourceKey.Should().Be(vm.SelectedResource.DisplayKey, "the editor shows the selected resource");
+        vm.IsResourceDirty.Should().BeFalse();
+
+        // The status above is what shows the defect: a commit of the other resource writes the same bytes, so the
+        // file cannot tell. The file is still checked for the replace.
+        await vm.SaveCommand.ExecuteAsync(null);
+        await vm.DisposeAsync();
+        (await ReadFromFileAsync(path, StblKey)).Should().Equal(5, 6, 7);
+        (await ReadFromFileAsync(path, TextKey)).Should().Equal(textBefore);
+    }
+
+    [Fact]
+    public async Task ReplaceResource_FinishedWhileItsCommitPromptWasOpen_CancelShowsTheReplacedResource()
+    {
+        // Before the fix Cancel selected the replaced resource again while the editor showed the other one.
+        var path = await CreatePackageFileAsync();
+        var (vm, replace, picker) = await ReplaceTheDirtyStringTableAsync(path);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel);
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            picker.SetResult();
+            await replace;
+        };
+
+        await SelectAsync(vm, TextKey);
+
+        vm.SelectedResource!.Key.Should().Be(StblKey, "Cancel keeps the selection");
+        vm.SelectedResourceKey.Should().Be(vm.SelectedResource.DisplayKey, "the editor shows the selected resource");
+        vm.SelectedResourceInfo.Should().Contain("Data Size: 3 bytes", "the editor shows the replaced data");
+        vm.IsResourceDirty.Should().BeFalse("the edits were made on the data that was replaced");
+        vm.StatusMessage.Should().Be("Changes not committed: the data of the resource was replaced while the prompt was open");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Save_ReplaceFinishedWhileItsCommitPromptWasOpen_CommitStopsTheSave_AndTheMessageStays()
+    {
+        // The user asked for a commit that cannot happen: the edits went with the data that was replaced. A save
+        // that goes on would put "Package saved" over the message that says so.
+        var path = await CreatePackageFileAsync();
+        var (vm, replace, picker) = await ReplaceTheDirtyStringTableAsync(path);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            picker.SetResult();
+            await replace;
+        };
+
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        vm.StatusMessage.Should().Be("Changes not committed: the data of the resource was replaced while the prompt was open");
+        vm.IsPackageDirty.Should().BeTrue("the save did not run");
+        vm.IsResourceDirty.Should().BeFalse();
+        vm.SelectedResourceInfo.Should().Contain("Data Size: 3 bytes", "the editor shows the replaced data");
+        await vm.DisposeAsync();
+    }
+
+    // A batch can start while a prompt is open: an import takes the busy state only after its file picker, and a
+    // picker that was open before the prompt does not block the window on every platform. The tests take the state
+    // from inside the prompt, as that import does.
+
+    [Fact]
+    public async Task ClosePackage_BatchStartedWhileTheSavePromptWasOpen_ThePackageStaysOpen()
+    {
+        var path = await CreatePackageFileAsync();
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, StblKey);
+        vm.ToggleCompressedCommand.Execute(null);
+        vm.IsPackageDirty.Should().BeTrue();
+        MainWindowViewModel.BusyOperation? busy = null;
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+        _dialogs.WhileSavePromptIsShown = () =>
+        {
+            busy = vm.TryBeginBusy("Importing", "resources");
+            return Task.CompletedTask;
+        };
+
+        (await vm.ConfirmClosePackageAsync()).Should().BeFalse("the package cannot be closed under the batch");
+
+        busy.Should().NotBeNull();
+        vm.HasOpenPackage.Should().BeTrue();
+        vm.IsPackageDirty.Should().BeTrue("\"Don't save\" did not clear the flag of a package that the batch changes");
+        vm.StatusMessage.Should().Be("Importing. Wait, or press Stop.");
+        busy!.Dispose();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ClosePackage_BatchStartedWhileTheCommitPromptWasOpen_KeepsTheEdits_AndThePackageStaysOpen()
+    {
+        // Before the fix the commit was refused under the busy state, its result was not used, and the close went
+        // on: the edits were lost and the package was closed under the batch.
+        var path = await CreatePackageFileAsync();
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, StblKey);
+        var editor = vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>().Subject;
+        editor.Entries.Single().Value = "edited";
+        MainWindowViewModel.BusyOperation? busy = null;
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.WhileCommitPromptIsShown = () =>
+        {
+            busy = vm.TryBeginBusy("Importing", "resources");
+            return Task.CompletedTask;
+        };
+
+        (await vm.ConfirmClosePackageAsync()).Should().BeFalse();
+
+        vm.HasOpenPackage.Should().BeTrue();
+        vm.IsResourceDirty.Should().BeTrue("the edits stay for a commit after the batch");
+        _dialogs.SavePromptCount.Should().Be(0);
+        busy!.Dispose();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task SelectionChange_BatchStartedWhileTheCommitPromptWasOpen_KeepsTheSelectionAndTheEdits()
+    {
+        // Before the fix the commit was refused under the busy state and the other resource was loaded anyway, which
+        // dropped the edits.
+        var path = await CreatePackageFileAsync();
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, StblKey);
+        var editor = vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>().Subject;
+        editor.Entries.Single().Value = "edited";
+        MainWindowViewModel.BusyOperation? busy = null;
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.WhileCommitPromptIsShown = () =>
+        {
+            busy = vm.TryBeginBusy("Importing", "resources");
+            return Task.CompletedTask;
+        };
+
+        await SelectAsync(vm, TextKey);
+
+        vm.SelectedResource!.Key.Should().Be(StblKey);
+        vm.IsResourceDirty.Should().BeTrue("the edits stay for a commit after the batch");
+        vm.CurrentEditorViewModel.Should().BeSameAs(editor);
+        vm.StatusMessage.Should().Be("Importing. Wait, or press Stop.");
+        busy!.Dispose();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ReplaceResource_SaveAsWhilePickerWasOpen_TheEditorShowsTheReplacedData()
+    {
+        // Save As builds the list again with new rows, so the row captured before the picker is not the row that is
+        // selected after it, although it is the same resource. The editor must still load the replaced data: an
+        // editor that keeps the old data writes it over the new data with its next commit.
+        var path = await CreatePackageFileAsync();
+        var ops = new FakeResourceOpsDialogService();
+        var vm = await OpenAsync(path, ops);
+        await SelectAsync(vm, TextKey);
+        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ops.ReplaceFileGate = picker.Task;
+        ops.ReplaceFiles.Enqueue("/replacement.bin");
+        _fileSystem.SetupFile("/replacement.bin", [5, 6, 7]);
+        var replace = vm.ReplaceResourceCommand.ExecuteAsync(null);
+
+        _dialogs.SavePaths.Enqueue(Path.Combine(_tempDir, "saved.package"));
+        await vm.SaveAsCommand.ExecuteAsync(null);
+        await SelectAsync(vm, TextKey);
+        vm.SelectedResourceInfo.Should().NotContain("Data Size: 3 bytes");
+        picker.SetResult();
+        await replace;
+
+        vm.StatusMessage.Should().Be("Replaced with 3 bytes");
+        vm.SelectedResourceInfo.Should().Contain("Data Size: 3 bytes", "the editor shows the replaced data");
+        await vm.DisposeAsync();
+    }
+
     [Fact]
     public async Task ReplaceResource_SaveFinishedWhilePickerWasOpen_ChangeReachesTheFile()
     {
@@ -436,8 +653,10 @@ public sealed class SaveProgressTests : IDisposable
     }
 
     [Fact]
-    public async Task ImportFromPackage_SaveStartsDuringImport_ImportsEverything()
+    public async Task ImportFromPackage_SaveTriedDuringImport_IsRefused_AndImportsEverything()
     {
+        // Issue #159: the import holds the busy state from after its file picker, so a save cannot start during it
+        // (before #159 the import waited for the save). The import is not disturbed and adds everything.
         var importedKey = new ResourceKey(0x00B2D882, 0, 0x7777);
         var sourcePath = Path.Combine(_tempDir, "source.package");
         await using (var source = DbpfPackage.CreateNew())
@@ -449,38 +668,27 @@ public sealed class SaveProgressTests : IDisposable
         var path = await CreatePackageFileAsync();
         var ops = new FakeResourceOpsDialogService();
         var vm = await OpenAsync(path, ops);
-        var gate = new SaveGate();
-        vm.SaveStartingForTesting = gate.Hook;
+        vm.SaveStartingForTesting = _ => throw new InvalidOperationException("no save may start during the import");
         ops.Packages.Enqueue([sourcePath]);
 
-        // The save starts after the import passed its own check: here, while the batch dialog closes.
-        Task? save = null;
+        // The user presses Save while the batch dialog of the import is shown.
+        string? status = null;
         ops.OnImportBatch = _ =>
         {
-            save = vm.SaveCommand.ExecuteAsync(null);
+            vm.SaveCommand.CanExecute(null).Should().BeFalse();
+            vm.SaveCommand.Execute(null);
+            status = vm.StatusMessage;
             return true;
         };
 
-        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        vm.WaitingForSaveForTesting = () => waiting.TrySetResult();
+        await vm.ImportFromPackageCommand.ExecuteAsync(null);
 
-        var import = vm.ImportFromPackageCommand.ExecuteAsync(null);
-        await gate.Started;
-        vm.IsSaving.Should().BeTrue();
-
-        // The save ends only after the import reached the point where it adds resources.
-        await Task.WhenAny(waiting.Task, import);
-        waiting.Task.IsCompleted.Should().BeTrue("the import waits for the save");
-        import.IsCompleted.Should().BeFalse();
-
-        gate.Release();
-        await import;
-        await save!;
-
+        status.Should().Be("Importing. Wait, or press Stop.");
         vm.StatusMessage.Should().Be("Imported 1 resource(s)");
         vm.Resources.Should().Contain(r => r.Key == importedKey);
-        vm.IsPackageDirty.Should().BeTrue("the import ended after the save");
+        vm.IsPackageDirty.Should().BeTrue();
 
+        vm.SaveStartingForTesting = null;
         await vm.SaveCommand.ExecuteAsync(null);
         await vm.DisposeAsync();
         (await ReadFromFileAsync(path, importedKey)).Should().Equal(1, 2, 3);
@@ -615,42 +823,34 @@ public sealed class SaveProgressTests : IDisposable
     }
 
     [Fact]
-    public async Task DuplicateResource_SaveStartsBetweenTwoResources_WaitsAndDuplicatesAll()
+    public async Task DuplicateResource_SaveTriedBetweenTwoResources_IsRefused_AndAllAreDuplicated()
     {
+        // Issue #159: Duplicate holds the busy state, so a save cannot start while it runs (before #159 the second
+        // read waited for the save). The duplicate is not disturbed and adds all its copies.
         var path = await CreatePackageFileAsync();
         var vm = await OpenAsync(path);
         foreach (var row in vm.Resources.ToList()) vm.SelectedResources.Add(row);
-        var gate = new SaveGate();
-        vm.SaveStartingForTesting = gate.Hook;
-        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        vm.WaitingForSaveForTesting = () => waiting.TrySetResult();
+        vm.SaveStartingForTesting = _ => throw new InvalidOperationException("no save may start during the duplicate");
 
-        // The save starts when the first duplicate is listed, before the second resource is read.
-        Task? save = null;
-        PropertyChangedEventHandler handler = (_, e) =>
+        string? status = null;
+        var saving = true;
+        vm.BetweenItemsForTesting = async _ =>
         {
-            if (e.PropertyName == "Count" && save == null) save = vm.SaveCommand.ExecuteAsync(null);
+            vm.SaveCommand.CanExecute(null).Should().BeFalse();
+            await vm.SaveCommand.ExecuteAsync(null);
+            status = vm.StatusMessage;
+            saving = vm.IsSaving;
         };
-        var list = (INotifyPropertyChanged)vm.Resources;
-        list.PropertyChanged += handler;
-        try
-        {
-            var duplicate = vm.DuplicateResourceCommand.ExecuteAsync(null);
-            await Task.WhenAny(waiting.Task, duplicate);
-            waiting.Task.IsCompleted.Should().BeTrue("the second duplicate waits for the save");
-            vm.Resources.Should().HaveCount(3, "nothing is added to the package while it is written");
 
-            gate.Release();
-            await duplicate;
-            await save!;
-        }
-        finally
-        {
-            list.PropertyChanged -= handler;
-        }
+        await vm.DuplicateResourceCommand.ExecuteAsync(null);
 
+        status.Should().Be("Duplicating 1 of 2. Wait, or press Stop.");
+        saving.Should().BeFalse();
         vm.Resources.Should().HaveCount(4);
-        vm.IsPackageDirty.Should().BeTrue("the second duplicate was added after the save");
+        vm.StatusMessage.Should().Be("Duplicated 2 resources");
+        vm.IsPackageDirty.Should().BeTrue();
+
+        vm.SaveStartingForTesting = null;
         await vm.SaveCommand.ExecuteAsync(null);
         await vm.DisposeAsync();
         (await ReadAllFromFileAsync(path)).Should().HaveCount(4);
@@ -752,14 +952,14 @@ public sealed class SaveProgressTests : IDisposable
     private static readonly ResourceKey ImportedKey = new(0x00B2D882, 0, 0x7777);
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task Import_PackageGoneBeforeTheImportStarts_Stops(bool dbc, bool closeOnly)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Import_PackageGoneBeforeTheImportStarts_Stops(bool closeOnly)
     {
         // The import belongs to the package that was open when the command started. The user closes it, or opens
-        // another one, while a dialog of the import is shown.
+        // another one, while the DBC warning is shown: before the file picker, so before the import takes the busy
+        // state. (Issue #159: the other imports take the busy state right after their file picker, so a close or an
+        // open during their batch dialog is refused; see BusyImportTests.)
         var sourcePath = await CreateImportSourceAsync();
         var path = await CreatePackageFileAsync();
         var otherPath = await CreatePackageFileAsync("other.package");
@@ -770,16 +970,8 @@ public sealed class SaveProgressTests : IDisposable
             ? () => vm.ClosePackageCommand.ExecuteAsync(null)
             : () => vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
 
-        if (dbc)
-        {
-            ops.WhileDbcWarningIsShown = userAction;
-            await vm.ImportDbcCommand.ExecuteAsync(null);
-        }
-        else
-        {
-            ops.WhileImportBatchIsShown = userAction;
-            await vm.ImportFromPackageCommand.ExecuteAsync(null);
-        }
+        ops.WhileDbcWarningIsShown = userAction;
+        await vm.ImportDbcCommand.ExecuteAsync(null);
 
         vm.StatusMessage.Should().Be("Import stopped: the package is no longer open");
         vm.IsPackageDirty.Should().BeFalse();
@@ -796,11 +988,11 @@ public sealed class SaveProgressTests : IDisposable
     }
 
     [Fact]
-    public async Task Import_OtherPackageOpenedAfterTheImportStarted_MergesNoNamesAndAddsNothingThere()
+    public async Task Import_OtherPackageOpenedDuringTheAutoSavePrompt_IsRefused_AndTheImportGoesOn()
     {
-        // The other package is opened while the auto-save prompt of the import is shown: after the import took
-        // its package, before it reads the source. An import merges the name map of the source before it adds
-        // resources, so the names must not go into the other package either.
+        // Before issue #159 the other package could be opened while the auto-save prompt of the import was shown, and
+        // the import stopped with nothing added. Now the import holds the busy state, so the open is refused and the
+        // import adds the resource and the name to its own package.
         var sourcePath = await CreateImportSourceAsync();
         var path = await CreatePackageFileAsync();
         var otherPath = await CreatePackageFileAsync("other.package");
@@ -813,15 +1005,20 @@ public sealed class SaveProgressTests : IDisposable
             return true;
         };
         ops.YesNoCancelAnswer = YesNoCancelResult.No;
-        ops.WhileYesNoCancelIsShown = () => vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+        string? status = null;
+        ops.WhileYesNoCancelIsShown = async () =>
+        {
+            await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+            status = vm.StatusMessage;
+        };
 
         await vm.ImportFromPackageCommand.ExecuteAsync(null);
 
-        vm.PackagePath.Should().Be(otherPath);
-        vm.StatusMessage.Should().Be("Import stopped after 0 resource(s): the package is no longer open");
-        vm.Resources.Should().HaveCount(2, "no resource and no name map was added to the other package");
-        vm.Resources.Should().NotContain(r => r.Key.ResourceType == NameMapType);
-        vm.IsPackageDirty.Should().BeFalse();
+        status.Should().Be("Importing. Wait, or press Stop.");
+        vm.PackagePath.Should().Be(path);
+        vm.StatusMessage.Should().Be("Imported 1 resource(s)");
+        vm.Resources.Should().Contain(r => r.Key == ImportedKey);
+        vm.Resources.Should().Contain(r => r.Key.ResourceType == NameMapType);
         await vm.DisposeAsync();
     }
 
@@ -847,54 +1044,5 @@ public sealed class SaveProgressTests : IDisposable
         vm.Resources.Should().Contain(r => r.Key == ImportedKey);
         vm.Resources.Should().Contain(r => r.Key.ResourceType == NameMapType);
         await vm.DisposeAsync();
-    }
-
-    [Fact]
-    public async Task DuringExport_SaveIsRefused_AndWorksAgainAfterIt()
-    {
-        // A save replaces every entry of the package. An export that goes on with the entries from before the save
-        // can fail or export wrong data, so a save does not start while an export reads the package. Legacy s4pe
-        // cannot overlap the two: both block the UI thread (MainForm.cs lines 841-865 and 1793-1864).
-        var settings = SettingsService.Instance.Settings;
-        var savedExportPath = settings.LastExportPath;
-        try
-        {
-            var path = await CreatePackageFileAsync();
-            var ops = new FakeResourceOpsDialogService();
-            var vm = await OpenAsync(path, ops);
-            foreach (var row in vm.Resources.ToList()) vm.SelectedResources.Add(row);
-
-            // The first export creates the files, so that the second one shows the overwrite prompt.
-            ops.ExportFolders.Enqueue("/out");
-            await vm.ExportToFolderCommand.ExecuteAsync(null);
-            vm.StatusMessage.Should().Be("Exported 2 resources to folder");
-
-            // The user presses Save while the overwrite prompt of the second export is shown.
-            string? statusAfterSaveAttempt = null;
-            var savingAfterSaveAttempt = true;
-            ops.WhileOverwriteIsShown = async () =>
-            {
-                await vm.SaveCommand.ExecuteAsync(null);
-                statusAfterSaveAttempt = vm.StatusMessage;
-                savingAfterSaveAttempt = vm.IsSaving;
-                await vm.SaveCopyAsCommand.ExecuteAsync(null);
-            };
-            ops.ExportFolders.Enqueue("/out");
-            ops.OverwriteAnswers.Enqueue(OverwritePromptResult.YesToAll);
-            await vm.ExportToFolderCommand.ExecuteAsync(null);
-
-            statusAfterSaveAttempt.Should().Be("An export is running. Save after it finishes.");
-            savingAfterSaveAttempt.Should().BeFalse();
-            _dialogs.SavePathRequests.Should().BeEmpty("Save Copy As is refused before its file picker");
-            vm.StatusMessage.Should().Be("Exported 2 resources to folder");
-
-            await vm.SaveCommand.ExecuteAsync(null);
-            vm.StatusMessage.Should().Be("Package saved", "the export ended");
-            await vm.DisposeAsync();
-        }
-        finally
-        {
-            settings.LastExportPath = savedExportPath;
-        }
     }
 }

@@ -127,7 +127,7 @@ public partial class MainWindowViewModel
     /// the whole preview text is copied.
     /// </summary>
     /// <remarks>Source: MainForm.cs lines 1052-1092 (EditCopy)</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task CopyPreviewAsync()
     {
         if (PreviewModel is ImageViewerViewModel { Image: not null } viewer && viewer.ShareImage() is { } bitmap)
@@ -193,7 +193,7 @@ public partial class MainWindowViewModel
     /// removed when the editor exits.
     /// </summary>
     /// <remarks>Source: MainForm.cs lines 1182-1250 (EditOte, p_Exited)</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task OpenInTextEditorAsync()
     {
         if (!CanOpenInTextEditor) return;
@@ -238,14 +238,18 @@ public partial class MainWindowViewModel
     /// Edits the selected resource with the configured text editor and imports the changes.
     /// </summary>
     /// <remarks>Source: MainForm.cs lines 3095-3172 (TextEdit via HelperManager.Edit)</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task EditInTextEditorAsync()
     {
-        if (_package == null || SelectedResource == null || !HasTextEditor || RefuseWhileSaving()) return;
+        if (_package == null || SelectedResource == null || !HasTextEditor || RefuseWhileBusy()) return;
 
         var settings = ShellSettings;
-        var key = SelectedResource.Key;
-        var entry = ResolveEntry(SelectedResource);
+        // The editor runs outside the busy state, so the selection can change or be cleared before it ends (a
+        // filter, a Save As). The row is captured here: the commit prompt names the resource that was edited.
+        var packageSession = _packageSession;
+        var item = SelectedResource;
+        var key = item.Key;
+        var entry = ResolveEntry(item);
         if (entry == null)
         {
             StatusMessage = "Resource not found";
@@ -266,9 +270,10 @@ public partial class MainWindowViewModel
             if (settings.TextEditorIgnoreTimestamp || _fileSystem.GetLastWriteTimeUtc(file) != written)
             {
                 var modified = await _fileSystem.ReadAllBytesAsync(file);
-                StatusMessage = await AfterEditAsync(SelectedResource, entry, modified)
+                var commit = await AfterEditAsync(item, entry, modified, packageSession);
+                StatusMessage = commit == EditCommitResult.Committed
                     ? "Resource updated from text editor"
-                    : "Text editor changes not committed";
+                    : $"Text editor changes not committed{NotCommittedReason(commit)}";
             }
             else
             {
@@ -289,33 +294,75 @@ public partial class MainWindowViewModel
     /// Asks whether the data an external helper or editor produced should be committed and, if so,
     /// replaces the resource with it.
     /// </summary>
-    /// <returns>True if the resource was replaced.</returns>
+    /// <returns><see cref="EditCommitResult.Committed"/> if the resource was replaced, else why it was not.</returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3201-3223 (AfterEdit: "Resource has been
     /// updated.  Commit changes?", then NewResource(selected, data, Replace, Compressed != 0) and add to the
     /// browser, which selects the new entry; the replaced entry stays listed, deleted).
     /// </remarks>
-    private async Task<bool> AfterEditAsync(ResourceItemViewModel item, IResourceIndexEntry entry, byte[] data)
+    /// <param name="item">The row of the resource that was edited.</param>
+    /// <param name="entry">The entry of the resource when the editor or helper started.</param>
+    /// <param name="data">The data that the editor or helper returned.</param>
+    /// <param name="packageSession">
+    /// <see cref="_packageSession"/> when the editor or helper started. It runs outside the busy state, so the user
+    /// can close the package and open another one before it ends. The data belongs to the package it was read from
+    /// and is never committed to a different one.
+    /// </param>
+    private async Task<EditCommitResult> AfterEditAsync(ResourceItemViewModel item, IResourceIndexEntry entry,
+        byte[] data, int packageSession)
     {
-        if (_package == null) return false;
+        if (IsPackageGone(packageSession)) return EditCommitResult.PackageGone;
 
         if (await _dialogs.AskCommitChangesAsync(GetResourceDisplayName(item)) != CommitPromptResult.Commit)
         {
-            return false;
+            return EditCommitResult.Declined;
         }
 
-        // The helper or editor may finish while a save runs (started after it was launched): wait for the save
-        // instead of changing the package while it is written. Only the key and compression of the old entry are
-        // used below, so an index re-read by the save does not matter. No legacy counterpart (legacy saves block).
-        await WaitForSaveToFinishAsync();
-        if (_package == null) return false;
+        // The helper or editor may finish while a batch or a save holds the busy state (started after it was
+        // launched): wait until the state is released instead of changing the package during that operation, then
+        // change it with no await in between. No legacy counterpart (legacy batches and saves block).
+        if (!await WaitUntilIdleInSamePackageAsync(packageSession)) return EditCommitResult.PackageGone;
 
-        var newEntry = NewResource(entry.Key, data, ImportDuplicateHandling.Replace, entry.CompressionType != 0);
-        if (newEntry == null) return false;
+        // The window is not blocked while the program runs, so the resource can be re-keyed, deleted or saved
+        // meanwhile. A save replaces every entry of the package, and the entry captured before it keeps its old key.
+        // Find the entry that the package holds now (as the hex editor and Replace Resource do) and commit to its
+        // key. A resource that was deleted meanwhile gets no commit: the commit would add it again.
+        var current = FindCurrentEntry(item, entry);
+        if (current == null || current.IsDeleted) return EditCommitResult.ResourceGone;
+
+        var newEntry = NewResource(current.Key, data, ImportDuplicateHandling.Replace, current.CompressionType != 0);
+        if (newEntry == null) return EditCommitResult.Failed;
 
         AddResourceItem(newEntry, select: true);
-        return true;
+        return EditCommitResult.Committed;
     }
+
+    /// <summary>The end of a commit of data from an external editor or helper (<see cref="AfterEditAsync"/>).</summary>
+    private enum EditCommitResult
+    {
+        /// <summary>The resource was replaced.</summary>
+        Committed,
+
+        /// <summary>The user did not choose Commit.</summary>
+        Declined,
+
+        /// <summary>The package the data came from is no longer open.</summary>
+        PackageGone,
+
+        /// <summary>The resource was deleted from the package while the program ran.</summary>
+        ResourceGone,
+
+        /// <summary>The package refused the change; the status bar holds the reason until the caller replaces it.</summary>
+        Failed,
+    }
+
+    /// <summary>The end of a "changes not committed" status message: the reason, if the user did not decline.</summary>
+    private static string NotCommittedReason(EditCommitResult result) => result switch
+    {
+        EditCommitResult.PackageGone => ": the package is no longer open",
+        EditCommitResult.ResourceGone => ": the resource is no longer in the open package",
+        _ => string.Empty,
+    };
 
     private static string NormaliseLines(string text)
     {

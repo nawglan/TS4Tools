@@ -99,17 +99,20 @@ public partial class MainWindow : Window, IAsyncDisposable
     {
         KeyDown += async (sender, e) =>
         {
-            // No shortcut runs while a save is in progress (the menus are disabled too).
-            if (_viewModel == null || _viewModel.IsSaving) return;
+            if (_viewModel == null) return;
 
             // Menu gestures (Ctrl+N/O/S/F, F5, Ctrl+C/V/D/A, ...); the text inputs keep copy/paste/select all.
-            // Events already handled by a focused control are not seen here.
+            // Events already handled by a focused control are not seen here. While an operation holds the busy
+            // state, only Escape (Stop) resolves to a command.
             if (await MainWindowShortcuts.TryExecuteAsync(e.Key, e.KeyModifiers, _viewModel,
                     TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement()))
             {
                 e.Handled = true;
                 return;
             }
+
+            // No other shortcut runs while an operation holds the busy state (its commands are greyed out too).
+            if (_viewModel.IsBusy) return;
 
             // Ctrl+Shift+V: Paste ResourceKey to filter
             // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2593-2601
@@ -210,11 +213,12 @@ public partial class MainWindow : Window, IAsyncDisposable
                     // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs line 704 (CommitEnabled = resourceIsDirty)
                     ControlPanel.CommitEnabled = _viewModel.IsResourceDirty;
                 }
-                else if (args.PropertyName == nameof(MainWindowViewModel.IsSaving))
+                else if (args.PropertyName == nameof(MainWindowViewModel.IsBusy))
                 {
-                    // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 853-863 (UseWaitCursor while saving)
+                    // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 853-863 (UseWaitCursor while saving).
+                    // The Stop button sets its own cursor.
                     _waitCursor ??= new Cursor(StandardCursorType.Wait);
-                    Cursor = _viewModel.IsSaving ? _waitCursor : null;
+                    Cursor = _viewModel.IsBusy ? _waitCursor : null;
                 }
             };
             _viewModel.PropertyChanged += _viewModelPropertyChangedHandler;
@@ -293,8 +297,8 @@ public partial class MainWindow : Window, IAsyncDisposable
     private void OnResourceDragOver(object? sender, DragEventArgs e)
     {
         if (e.Handled) return;
-        // Nothing can be imported while a save runs (the view model refuses the drop as well).
-        e.DragEffects = e.DataTransfer.Contains(DataFormat.File) && _viewModel?.IsSaving != true
+        // Nothing can be imported while an operation holds the busy state (the view model refuses the drop as well).
+        e.DragEffects = e.DataTransfer.Contains(DataFormat.File) && _viewModel?.IsBusy != true
             ? DragDropEffects.Copy
             : DragDropEffects.None;
         e.Handled = true;

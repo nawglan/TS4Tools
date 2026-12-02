@@ -141,7 +141,7 @@ public partial class MainWindowViewModel
 
     /// <summary>Opens the Manage Wrappers dialog.</summary>
     /// <remarks>Source: MainForm.cs lines 2406-2409 (SettingsManageWrappers).</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task ManageWrappersAsync()
     {
         if (GetTopLevel() is not Window window) return;
@@ -152,7 +152,7 @@ public partial class MainWindowViewModel
 
     /// <summary>Floats the current wrapper's Value text.</summary>
     /// <remarks>Source: MainForm.cs lines 2867-2890 (ValueClick shows the Value text in a floating form).</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private void ShowValue()
     {
         if (_currentResourceWrapper == null || SelectedResource == null) return;
@@ -165,7 +165,7 @@ public partial class MainWindowViewModel
 
     /// <summary>Opens the 3D model viewer for the current MLOD/GEOM resource.</summary>
     /// <remarks>Source: s4pe Helpers/ModelViewer (MLODViewer.helper, GEOMViewer.helper).</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private void OpenModelViewer()
     {
         if (_currentResourceWrapper is not RcolResource rcol || SelectedResource == null) return;
@@ -175,18 +175,18 @@ public partial class MainWindowViewModel
         StatusMessage = vm.Statistics;
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private Task ExportDdsAsync() => PickAndExportAsync(ResourceExportKind.Dds, "Export to DDS");
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private Task ImportDdsAsync() => PickAndImportAsync(ResourceImportKind.Dds, "Import From DDS", "*.dds");
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private Task ImportDdsToDstAsync() => PickAndImportAsync(ResourceImportKind.DdsToDst, "Import DDS as DST", "*.dds");
 
     /// <summary>Replaces the image with a PNG/JPEG file (converted to the resource's DDS/DST/RLE/LRLE layout).</summary>
     /// <remarks>Source: DDSPanel.cs lines 417-462 (Import(string/Stream)), DDSHelper/Import.cs lines 55-72.</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task ImportImageAsync()
     {
         if (!CanEditDdsImage) return;
@@ -198,7 +198,7 @@ public partial class MainWindowViewModel
 
     /// <summary>Takes the alpha channel from the greyscale of an image file.</summary>
     /// <remarks>Source: DDSPanel.cs lines 625-680 (SetAlphaFromGreyscale), DdsFile.cs lines 1392-1412.</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task SetAlphaFromGreyscaleAsync()
     {
         if (!CanEditDdsImage) return;
@@ -210,7 +210,7 @@ public partial class MainWindowViewModel
 
     /// <summary>Makes the image opaque and drops its alpha channel.</summary>
     /// <remarks>Source: DdsFile.cs lines 1454-1466 (DeleteAlphaChannel).</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private void DeleteAlphaChannel()
     {
         EditCurrentImage("Alpha channel deleted", image => image.DeleteAlphaChannel());
@@ -218,7 +218,7 @@ public partial class MainWindowViewModel
 
     /// <summary>Makes the HSV shift set in the image viewer permanent.</summary>
     /// <remarks>Source: DDSPanel.cs lines 625-635 (HSVShift), RGBHSV.cs lines 160-171, DdsFile.cs lines 1535-1560.</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private void ApplyHsvShift()
     {
         if (_currentEditorViewModel is not ImageViewerViewModel viewer || viewer.IsHsvNeutral) return;
@@ -230,13 +230,13 @@ public partial class MainWindowViewModel
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private Task ExportDeformerMapSkinAsync() => PickAndExportAsync(ResourceExportKind.DeformerMapSkin, "Export to Bitmap (Skintight data)");
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private Task ExportDeformerMapRobeAsync() => PickAndExportAsync(ResourceExportKind.DeformerMapRobe, "Export to Bitmap (Robe data)");
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private Task ImportDeformerMapBitmapAsync() => PickAndImportAsync(ResourceImportKind.DeformerMapBitmap, "Import Bitmap", "*.bmp");
 
     #endregion
@@ -269,7 +269,7 @@ public partial class MainWindowViewModel
     /// </summary>
     internal async Task<bool> ImportIntoCurrentAsync(ResourceImportKind kind, string path)
     {
-        if (_currentResourceWrapper == null || _loadedResourceItem == null || RefuseWhileSaving()) return false;
+        if (_currentResourceWrapper == null || _loadedResourceItem == null || RefuseWhileBusy()) return false;
         try
         {
             var bytes = await _fileSystem.ReadAllBytesAsync(path);
@@ -306,7 +306,7 @@ public partial class MainWindowViewModel
     /// </summary>
     internal async Task<bool> ImportImageIntoCurrentAsync(string path)
     {
-        if (_currentResourceWrapper == null || !CanEditDdsImage || RefuseWhileSaving()) return false;
+        if (_currentResourceWrapper == null || !CanEditDdsImage || RefuseWhileBusy()) return false;
 
         var decoded = await DecodeImageFileAsync(path);
         if (decoded is not { } image) return false;
@@ -331,7 +331,7 @@ public partial class MainWindowViewModel
     /// <summary>Sets the current image's alpha from the greyscale of an image file.</summary>
     internal async Task<bool> SetAlphaFromGreyscaleFileAsync(string path)
     {
-        if (_currentResourceWrapper == null || !CanEditDdsImage || RefuseWhileSaving()) return false;
+        if (_currentResourceWrapper == null || !CanEditDdsImage || RefuseWhileBusy()) return false;
 
         var decoded = await DecodeImageFileAsync(path);
         if (decoded is not { } source) return false;
@@ -366,7 +366,7 @@ public partial class MainWindowViewModel
     /// </summary>
     private bool EditCurrentImage(string status, Action<DdsImage> edit)
     {
-        if (_currentResourceWrapper == null || !CanEditDdsImage || RefuseWhileSaving()) return false;
+        if (_currentResourceWrapper == null || !CanEditDdsImage || RefuseWhileBusy()) return false;
         try
         {
             var image = ResourceImageTools.LoadForEdit(_currentResourceWrapper);

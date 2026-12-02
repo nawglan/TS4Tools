@@ -20,20 +20,37 @@ public sealed class FakeDialogService : IDialogService
 
     public List<string> SavePathRequests { get; } = [];
 
-    public Task<CommitPromptResult> AskCommitChangesAsync(string resourceName)
+    /// <summary>
+    /// Awaited while the next commit prompt is shown: what happens in the window before the user answers. It runs
+    /// for one prompt only, so that a prompt raised from inside it does not run it again and wait for itself.
+    /// </summary>
+    public Func<Task>? WhileCommitPromptIsShown { get; set; }
+
+    public async Task<CommitPromptResult> AskCommitChangesAsync(string resourceName)
     {
         CommitPrompts.Add(resourceName);
         if (CommitAnswers.Count == 0)
             throw new InvalidOperationException($"Unexpected commit prompt for {resourceName}");
-        return Task.FromResult(CommitAnswers.Dequeue());
+        var answer = CommitAnswers.Dequeue();
+        var action = WhileCommitPromptIsShown;
+        WhileCommitPromptIsShown = null;
+        if (action != null) await action();
+        return answer;
     }
 
-    public Task<SavePromptResult> AskSaveChangesAsync()
+    /// <summary>Awaited while the next save prompt is shown: what happens in the window before the user answers.</summary>
+    public Func<Task>? WhileSavePromptIsShown { get; set; }
+
+    public async Task<SavePromptResult> AskSaveChangesAsync()
     {
         SavePromptCount++;
         if (SaveAnswers.Count == 0)
             throw new InvalidOperationException("Unexpected save prompt");
-        return Task.FromResult(SaveAnswers.Dequeue());
+        var answer = SaveAnswers.Dequeue();
+        var action = WhileSavePromptIsShown;
+        WhileSavePromptIsShown = null;
+        if (action != null) await action();
+        return answer;
     }
 
     /// <summary>If set, the save-path picker stays open until this task completes.</summary>

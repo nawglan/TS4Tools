@@ -423,15 +423,15 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>Applies the entered filter values.</summary>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private void FilterSet() => Filter.Set();
 
     /// <summary>Copies the applied filter back into the entry boxes.</summary>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private void FilterRevise() => Filter.Revise();
 
     /// <summary>Fills the filter from the selected resource (query by example).</summary>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private void FilterQbe()
     {
         if (SelectedResource != null) Filter.QueryByExample(SelectedResource);
@@ -439,7 +439,7 @@ public partial class MainWindowViewModel
 
     /// <summary>Fills the filter's Type, Group and Instance from a resource key on the clipboard.</summary>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2593-2601 (FilterPaste)</remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task FilterPasteKeyAsync()
     {
         var clipboard = GetTopLevel()?.Clipboard;
