@@ -411,14 +411,16 @@ public sealed class HelperExecutionResult
     /// can hold the changes of the helper and is the only copy of them, so it is not deleted: the caller tells the
     /// user where it is. No legacy counterpart: legacy lets the exception of the read end the edit.
     /// </summary>
-    public string? UnreadFile { get; init; }
-
-    /// <summary>
-    /// Whether the write time of <see cref="UnreadFile"/> changed while the helper ran, so the file holds changes.
-    /// False with a kept file means that the helper ignores the write time: the file can hold changes.
-    /// </summary>
-    public bool UnreadFileChanged { get; init; }
+    public HelperUnreadFile? UnreadFile { get; init; }
 }
+
+/// <summary>A helper file that was kept because it could not be read after the helper ended.</summary>
+/// <param name="Path">The path of the file.</param>
+/// <param name="Changed">
+/// True if the write time of the file changed while the helper ran: the file holds changes. False if the helper
+/// ignores the write time and the time did not change: the file can hold changes.
+/// </param>
+public sealed record HelperUnreadFile(string Path, bool Changed);
 
 /// <summary>
 /// A helper instance bound to a specific resource for execution.
@@ -474,6 +476,19 @@ public sealed class HelperInstance
         }
         return Path.Combine(Path.GetTempPath(), name);
     }
+
+    /// <summary>
+    /// The end of the name of a file for one run of an external program: the local time and a random part. A file
+    /// that holds an edit that was not applied is kept, so every run gets a file of its own and no later run
+    /// writes over that file or deletes it. The time comes first, so the newest file of a resource is the last
+    /// one by name.
+    /// </summary>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1215-1218 (EditOte: a new name for every run,
+    /// from the time).
+    /// </remarks>
+    internal static string NewRunSuffix() =>
+        $"{DateTime.Now:yyyyMMdd-HHmmss}_{Guid.NewGuid().ToString("N")[..8]}";
 
     /// <summary>
     /// Expands command and arguments with the actual filename and resource properties.
@@ -606,8 +621,9 @@ public sealed class HelperInstance
     /// </param>
     /// <param name="processExited">
     /// Called when the helper program has ended, before its result is read from its file or the clipboard. That
-    /// read is an await, and the helper's own file is deleted after it, so from this call until the result is
-    /// returned the changes exist only here. The caller can use it to keep its window open meanwhile. It is called
+    /// read is an await, and the helper's own file is deleted after it (a file that could not be read is kept, see
+    /// <see cref="HelperExecutionResult.UnreadFile"/>), so from this call until the result is returned the changes
+    /// exist only here. The caller can use it to keep its window open meanwhile. It is called
     /// on the context that this method was called on. No legacy counterpart: legacy blocks its window.
     /// </param>
     /// <returns>Result containing modified data if changed.</returns>
@@ -634,13 +650,17 @@ public sealed class HelperInstance
         IReadOnlyDictionary<string, string>? properties,
         Action? processExited)
     {
-        var tempFile = GetTempFilename(resourceName);
+        // Every run has a file of its own. Legacy uses one name for each key
+        // (legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs line 209); it can do that because it blocks
+        // its window while the helper runs and never keeps the file. Here a file that could not be read is kept,
+        // and a later run for the same resource must not write over it or delete it.
+        var tempFile = $"{GetTempFilename(resourceName)}_{NewRunSuffix()}";
 
         // True while the file can hold changes that were not read: from the read of the file after the helper
         // ended until that read returns. A read that fails leaves it true, and the file is then kept.
         var unread = false;
         var changed = false;
-        string? keptFile = null;
+        HelperUnreadFile? keptFile = null;
 
         try
         {
@@ -689,21 +709,20 @@ public sealed class HelperInstance
         {
             // The file was the only copy of the changes of the helper: it is kept, not deleted (as the file of the
             // text and the hex editor, issue #160).
-            if (unread) keptFile = KeepUnreadFile(tempFile);
+            if (unread && File.Exists(tempFile)) keptFile = new HelperUnreadFile(tempFile, changed);
             return new HelperExecutionResult
             {
                 Success = false,
                 ErrorMessage = ex.Message,
-                UnreadFile = keptFile,
-                UnreadFileChanged = keptFile != null && changed
+                UnreadFile = keptFile
             };
         }
         finally
         {
-            // Clean up temp file, unless it is kept under its own name (see KeepUnreadFile)
+            // Clean up temp file, unless it is kept
             try
             {
-                if (keptFile != tempFile && File.Exists(tempFile))
+                if (keptFile == null && File.Exists(tempFile))
                 {
                     File.Delete(tempFile);
                 }
@@ -712,30 +731,6 @@ public sealed class HelperInstance
             {
                 // Ignore cleanup errors
             }
-        }
-    }
-
-    /// <summary>
-    /// Keeps the file of a helper whose content could not be read. The name of that file is made from the key of
-    /// the resource only, so the next run of a helper for the same resource writes over it: the file is moved to a
-    /// name of its own. If the move fails (the program that blocked the read can block the move too), the file
-    /// stays where it is.
-    /// </summary>
-    /// <param name="tempFile">The file of the helper.</param>
-    /// <returns>The path of the kept file, or null if the file is gone.</returns>
-    /// <remarks>No legacy counterpart: legacy lets the exception of the read end the edit.</remarks>
-    private static string? KeepUnreadFile(string tempFile)
-    {
-        var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
-        var ownName = $"{tempFile}_{stamp}_{Guid.NewGuid().ToString("N")[..8]}";
-        try
-        {
-            File.Move(tempFile, ownName);
-            return ownName;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return File.Exists(tempFile) ? tempFile : null;
         }
     }
 

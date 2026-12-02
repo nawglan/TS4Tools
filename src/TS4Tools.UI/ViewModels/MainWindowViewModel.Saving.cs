@@ -52,8 +52,9 @@ namespace TS4Tools.UI.ViewModels;
 /// <item>An external edit that is not applied for a reason other than the user's answer is kept, and the status bar
 /// gives the path. For the text and the hex editor, the file of the editor is kept itself, also when the edit
 /// could not be read from it (FinishEditorEditAsync); every run therefore has its own file name
-/// (ExternalEditFileName). For a helper, which deletes its own file, the data is written to a new file
-/// (FinishHelperEditAsync).</item>
+/// (ExternalEditFileName). A helper deletes its own file, so data that it returned is written to a new file
+/// (FinishHelperEditAsync). A helper file that could not be read is kept by the helper itself
+/// (HelperExecutionResult.UnreadFile); every run of a helper has its own file name too.</item>
 /// <item><see cref="_packageSession"/> tells "the same package, saved meanwhile" from "a different package" after
 /// such an await. <see cref="_savesStarted"/> tells whether a save ran during a read (<see cref="ReadWithNoSaveAsync"/>):
 /// a read that a save overlaps can use offsets from before the save.</item>

@@ -67,7 +67,13 @@ public sealed class BusyStateTests : IDisposable
 
     private async Task<MainWindowViewModel> OpenAsync(string path)
     {
-        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = _ops };
+        // A window close saves the settings. Without this, a test whose close is accepted writes the defaults of
+        // the test process over the user's real settings file.
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null)
+        {
+            ResourceOpsDialogs = _ops,
+            SaveSettingsAsync = MainWindowViewModel.NoSettingsSave
+        };
         await vm.OpenRecentFileCommand.ExecuteAsync(path);
         vm.HasOpenPackage.Should().BeTrue();
         return vm;
@@ -1050,8 +1056,7 @@ public sealed class BusyStateTests : IDisposable
     [Fact]
     public async Task Helper_ReadOfItsChangedFileFails_TheStatusGivesTheKeptFile()
     {
-        // The read of a file with no read permission does not fail for root, and Windows has no chmod.
-        if (OperatingSystem.IsWindows() || Environment.UserName == "root") return;
+        ShellHelperTests.SkipUnlessReadCanBeBlocked();
 
         // The helper changed its file and ended, and the read of the file fails. The file is the only copy of the
         // changes: it is kept, and the status says where (as for the text and the hex editor).
@@ -1060,15 +1065,7 @@ public sealed class BusyStateTests : IDisposable
         vm.SelectedResource = vm.Resources[0];
         await vm.PendingSelectionTask;
 
-        await vm.ExecuteHelperAsync(new HelperInstance(
-            new HelperDefinition
-            {
-                Id = "test",
-                Label = "Test helper",
-                Command = "sh",
-                Arguments = "-c \"echo y >> \\\"$0\\\"; chmod 000 \\\"$0\\\"\" \"{}\""
-            },
-            vm.Resources[0].Key.ResourceType, 0x7E57, 0x160));
+        await vm.ExecuteHelperAsync(UnreadableFileHelper(vm, ShellHelperTests.ChangeAndBlockRead, ignoreTs: false));
 
         const string Marker = ". The edited data was kept: ";
         vm.StatusMessage.Should().StartWith("Helper error: ").And.Contain(Marker);
@@ -1079,6 +1076,38 @@ public sealed class BusyStateTests : IDisposable
         (await vm.PrepareWindowCloseAsync()).Should().BeTrue("the edit is not pending any more");
         await vm.DisposeAsync();
     }
+
+    [Fact]
+    public async Task Helper_IgnoresWriteTime_ReadOfItsFileFails_TheStatusSaysThatTheFileCanHoldChanges()
+    {
+        ShellHelperTests.SkipUnlessReadCanBeBlocked();
+
+        // The write time did not change, so the file is not known to hold an edit: the status does not call it one.
+        var path = await CreatePackageFileAsync(1);
+        var vm = await OpenAsync(path);
+        vm.SelectedResource = vm.Resources[0];
+        await vm.PendingSelectionTask;
+
+        await vm.ExecuteHelperAsync(UnreadableFileHelper(vm, ShellHelperTests.BlockRead, ignoreTs: true));
+
+        const string Marker = ". The file of the helper was kept, because it can hold changes: ";
+        vm.StatusMessage.Should().StartWith("Helper error: ").And.Contain(Marker);
+        var kept = vm.StatusMessage[(vm.StatusMessage.IndexOf(Marker, StringComparison.Ordinal) + Marker.Length)..];
+        File.Exists(kept).Should().BeTrue("the status must give a file that exists");
+        File.Delete(kept);
+        await vm.DisposeAsync();
+    }
+
+    private static HelperInstance UnreadableFileHelper(MainWindowViewModel vm, string arguments, bool ignoreTs) => new(
+        new HelperDefinition
+        {
+            Id = "test",
+            Label = "Test helper",
+            Command = "sh",
+            Arguments = arguments,
+            IgnoreWriteTimestamp = ignoreTs
+        },
+        vm.Resources[0].Key.ResourceType, 0x7E57, 0x160);
 
     [Fact]
     public async Task OpenPackage_CommitPromptStillOpenAfterTheSaveOfTheClose_TheOpenIsRefused_AndTheCommitIsApplied()

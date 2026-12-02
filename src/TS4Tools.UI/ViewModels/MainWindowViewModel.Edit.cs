@@ -567,8 +567,9 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// The name of a file for one external edit: the file that one run of an editor works on, or the copy of data
-    /// that a helper returned and that was not applied. Every file gets a new name, with the local time first, so
-    /// the newest file of a resource is the last one by name. A file that holds an edit is kept
+    /// that a helper returned and that was not applied. Every file gets a new name
+    /// (<see cref="HelperInstance.NewRunSuffix"/>, which the file of a helper run uses too), with the local time
+    /// first, so the newest file of a resource is the last one by name. A file that holds an edit is kept
     /// (<see cref="FinishEditorEditAsync"/>), and a later edit of the same resource must not write over it. Two
     /// runs for one resource also do not share a file.
     /// </summary>
@@ -581,7 +582,7 @@ public partial class MainWindowViewModel
     /// window while the editor runs and never keeps the file.
     /// </remarks>
     private static string ExternalEditFileName(ResourceKey key, string extension) =>
-        $"{ResourceFileStem(key)}_{DateTime.Now:yyyyMMdd-HHmmss}_{Guid.NewGuid().ToString("N")[..8]}{extension}";
+        $"{ResourceFileStem(key)}_{HelperInstance.NewRunSuffix()}{extension}";
 
     /// <summary>The end of a "changes not committed" status message: where the edited data was kept.</summary>
     /// <param name="path">The file that holds the data, or null if it could not be kept.</param>

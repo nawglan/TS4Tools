@@ -294,69 +294,139 @@ public sealed class ShellHelperTests : IDisposable
     }
 
     // A helper that changes its file and then takes away the right to read it: the read after its exit fails.
-    private const string ChangeAndBlockRead = "-c \"echo y >> \\\"$0\\\"; chmod 000 \\\"$0\\\"\" \"{}\"";
+    internal const string ChangeAndBlockRead = "-c \"echo y >> \\\"$0\\\"; chmod 000 \\\"$0\\\"\" \"{}\"";
 
     // A helper that takes away the right to read its file and does not change it.
-    private const string BlockRead = "-c \"chmod 000 \\\"$0\\\"\" \"{}\"";
+    internal const string BlockRead = "-c \"chmod 000 \\\"$0\\\"\" \"{}\"";
 
-    // The read of a file with no read permission does not fail for root, and Windows has no chmod.
-    private static bool CannotBlockRead => OperatingSystem.IsWindows() || Environment.UserName == "root";
+    /// <summary>
+    /// Skips the test where a file mode cannot block a read: on Windows, and for a user that reads every file
+    /// (root, for example).
+    /// </summary>
+    internal static void SkipUnlessReadCanBeBlocked()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the read is blocked with a Unix file mode");
+        var probe = Path.Combine(Path.GetTempPath(), $"ts4tools-read-probe-{Guid.NewGuid():N}");
+        bool canRead;
+        try
+        {
+            File.WriteAllText(probe, "x");
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(probe, UnixFileMode.None);
+            try { File.ReadAllBytes(probe); canRead = true; }
+            catch (UnauthorizedAccessException) { canRead = false; }
+        }
+        finally
+        {
+            File.Delete(probe);
+        }
+        Assert.SkipWhen(canRead, "a file with no read permission is still readable (running as root?)");
+    }
 
-    private static byte[] ReadKeptFileAndDelete(string path)
+    // The files that runs of a helper left in the temporary folder for a resource name. Every test uses a name of
+    // its own, so test runs at the same time do not see the files of each other.
+    private static string[] HelperFiles(HelperInstance helper, string resourceName) =>
+        Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(helper.GetTempFilename(resourceName)) + "*");
+
+    private static string UniqueResourceName(string purpose) => $"{purpose}-{Guid.NewGuid():N}";
+
+    private static void DeleteHelperFiles(HelperInstance helper, string resourceName)
+    {
+        foreach (var file in HelperFiles(helper, resourceName)) File.Delete(file);
+    }
+
+    private static byte[] ReadKeptFile(string path)
     {
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        var content = File.ReadAllBytes(path);
-        File.Delete(path);
-        return content;
+        return File.ReadAllBytes(path);
     }
 
     [Fact]
-    public async Task FileHelper_ReadOfTheChangedFileFails_KeepsTheFileUnderItsOwnName()
+    public async Task FileHelper_ReadOfTheChangedFileFails_KeepsTheFile()
     {
-        if (CannotBlockRead) return;
+        SkipUnlessReadCanBeBlocked();
 
         // The file is the only copy of the changes of the helper: a read that fails must not delete it.
         var helper = Instance("sh", ChangeAndBlockRead);
+        var name = UniqueResourceName("unread-changed");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name);
 
-        var result = await helper.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, "unread-changed");
+            result.Success.Should().BeFalse();
+            result.ModifiedData.Should().BeNull();
+            result.UnreadFile.Should().NotBeNull();
+            result.UnreadFile!.Changed.Should().BeTrue();
+            HelperFiles(helper, name).Should().Equal(result.UnreadFile.Path);
+            Encoding.UTF8.GetString(ReadKeptFile(result.UnreadFile.Path)).Should().Be("x\ny\n");
+        }
+        finally
+        {
+            DeleteHelperFiles(helper, name);
+        }
+    }
 
-        result.Success.Should().BeFalse();
-        result.ModifiedData.Should().BeNull();
-        result.UnreadFile.Should().NotBeNull();
-        result.UnreadFileChanged.Should().BeTrue();
-        var helperFile = helper.GetTempFilename("unread-changed");
-        result.UnreadFile.Should().StartWith(helperFile + "_", "the next run for this resource writes the helper file again");
-        File.Exists(helperFile).Should().BeFalse();
-        Encoding.UTF8.GetString(ReadKeptFileAndDelete(result.UnreadFile!)).Should().Be("x\ny\n");
+    [Fact]
+    public async Task FileHelper_LaterRunForTheSameResource_DoesNotTouchTheKeptFile()
+    {
+        SkipUnlessReadCanBeBlocked();
+
+        // The user runs the helper again after the error. The second run must not write over the kept file or
+        // delete it: every run has a file of its own.
+        var name = UniqueResourceName("unread-then-rerun");
+        var first = Instance("sh", ChangeAndBlockRead);
+        try
+        {
+            var kept = (await first.ExecuteAsync(new byte[] { (byte)'x', (byte)'\n' }, name)).UnreadFile!.Path;
+
+            var second = await Instance("sh", "-c \"echo z >> \\\"$0\\\"\" \"{}\"")
+                .ExecuteAsync(new byte[] { (byte)'o', (byte)'\n' }, name);
+
+            second.Success.Should().BeTrue(second.ErrorMessage);
+            Encoding.UTF8.GetString(second.ModifiedData!).Should().Be("o\nz\n");
+            HelperFiles(first, name).Should().Equal([kept], "the second run deleted its own file only");
+            Encoding.UTF8.GetString(ReadKeptFile(kept)).Should().Be("x\ny\n");
+        }
+        finally
+        {
+            DeleteHelperFiles(first, name);
+        }
     }
 
     [Fact]
     public async Task FileHelper_IgnoresWriteTime_ReadOfTheFileFails_KeepsTheFile_AndDoesNotCallItChanged()
     {
-        if (CannotBlockRead) return;
+        SkipUnlessReadCanBeBlocked();
 
         var helper = Instance("sh", BlockRead, ignoreTs: true);
+        var name = UniqueResourceName("unread-maybe");
+        try
+        {
+            var result = await helper.ExecuteAsync(new byte[] { 7 }, name);
 
-        var result = await helper.ExecuteAsync(new byte[] { 7 }, "unread-maybe");
-
-        result.Success.Should().BeFalse();
-        result.UnreadFile.Should().NotBeNull();
-        result.UnreadFileChanged.Should().BeFalse("the write time did not change");
-        ReadKeptFileAndDelete(result.UnreadFile!).Should().Equal(7);
+            result.Success.Should().BeFalse();
+            result.UnreadFile.Should().NotBeNull();
+            result.UnreadFile!.Changed.Should().BeFalse("the write time did not change");
+            ReadKeptFile(result.UnreadFile.Path).Should().Equal(7);
+        }
+        finally
+        {
+            DeleteHelperFiles(helper, name);
+        }
     }
 
     [Fact]
     public async Task FileHelper_Fails_WithNoUnreadChanges_DeletesItsFile()
     {
-        if (OperatingSystem.IsWindows()) return;
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the helper is a shell command");
 
         var helper = Instance("sh", "-c \"exit 3\" \"{}\"");
+        var name = UniqueResourceName("failed");
 
-        var result = await helper.ExecuteAsync(new byte[] { 1 }, "failed");
+        var result = await helper.ExecuteAsync(new byte[] { 1 }, name);
 
         result.Success.Should().BeFalse();
         result.UnreadFile.Should().BeNull();
-        File.Exists(helper.GetTempFilename("failed")).Should().BeFalse();
+        HelperFiles(helper, name).Should().BeEmpty();
     }
 
     [Fact]
