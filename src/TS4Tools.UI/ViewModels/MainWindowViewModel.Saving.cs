@@ -249,14 +249,18 @@ public partial class MainWindowViewModel
     {
         if (_package is not { } package) return null;
 
-        // A deleted resource has no current entry. A save removes its row and its entry, and both keep the deleted
-        // mark, so this must come first: the lookup by key below could return a different resource with the key.
-        if (entry.IsDeleted || item is { IsDeleted: true }) return null;
-
+        // A row that is still listed has the current entry. This holds for a resource that is only marked deleted
+        // too: its row and its entry stay until the next save, and it can still be exported or replaced
+        // (legacy s4pe MainForm.cs lines 1574-1582: the mark is a toggle).
         if (item is { Entry: { } rowEntry } && (listed?.Contains(item) ?? Resources.Contains(item)))
         {
             return rowEntry;
         }
+
+        // A save removes the row and the entry of a deleted resource, and both keep the deleted mark. Such a
+        // resource has no current entry, and the lookup by key below must not run for it: it could return a
+        // different resource with the key.
+        var deleted = entry.IsDeleted || item is { IsDeleted: true };
 
         // No row, or the list was rebuilt (Save As reopen): the entry itself if the package still holds it, else
         // the only resource with its key.
@@ -265,7 +269,7 @@ public partial class MainWindowViewModel
         foreach (var current in package.Resources)
         {
             if (ReferenceEquals(current, entry)) return entry;
-            if (current.IsDeleted || current.Key != entry.Key) continue;
+            if (deleted || current.IsDeleted || current.Key != entry.Key) continue;
             byKey = current;
             sameKey++;
         }

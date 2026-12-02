@@ -657,6 +657,51 @@ public sealed class SaveProgressTests : IDisposable
     }
 
     [Fact]
+    public async Task ExportResource_MarkedDeletedWithNoSave_IsExported()
+    {
+        // The deleted mark is a toggle (legacy s4pe MainForm.cs lines 1574-1582): the row and its entry stay in the
+        // package until the next save, so the resource can still be exported.
+        var path = await CreatePackageFileWithDuplicateKeyAsync();
+        var ops = new FakeResourceOpsDialogService();
+        await using var vm = await OpenAsync(path, ops);
+        vm.SelectedResource = vm.Resources[1];
+        await vm.PendingSelectionTask;
+        vm.ToggleDeletedCommand.Execute(null);
+        vm.Resources[1].IsDeleted.Should().BeTrue();
+        ops.ExportFiles.Enqueue("/out/deleted.bin");
+
+        await vm.ExportResourceCommand.ExecuteAsync(null);
+
+        vm.StatusMessage.Should().Be("Exported 1 bytes");
+        _fileSystem.WrittenFiles["/out/deleted.bin"].Should().Equal(2);
+    }
+
+    [Fact]
+    public async Task ReplaceResource_MarkedDeletedWithNoSave_ChangesTheSelectedCopy()
+    {
+        // No save ran, so the row still has its entry. The replacement goes to the copy that the user chose, and
+        // not to the other copy with the same key.
+        var path = await CreatePackageFileWithDuplicateKeyAsync();
+        var ops = new FakeResourceOpsDialogService();
+        await using var vm = await OpenAsync(path, ops);
+        vm.SelectedResource = vm.Resources[1];
+        await vm.PendingSelectionTask;
+        vm.ToggleDeletedCommand.Execute(null);
+        ops.ReplaceFiles.Enqueue("/replacement.bin");
+        _fileSystem.SetupFile("/replacement.bin", [5, 6, 7]);
+
+        await vm.ReplaceResourceCommand.ExecuteAsync(null);
+
+        vm.StatusMessage.Should().NotBe("Resource not replaced: it is no longer in the open package");
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SaveCommand.ExecuteAsync(null);
+        var data = await ReadAllFromFileAsync(path);
+        data.Should().HaveCount(2);
+        data[0].Should().Equal(1);
+        data[1].Should().Equal(5, 6, 7);
+    }
+
+    [Fact]
     public async Task ReplaceResource_ResourceDeletedAndSavedWhilePickerWasOpen_IsNotAppliedToTheOtherCopy()
     {
         // The save removes the deleted copy and its row. The other copy has the same key, but it is not the
