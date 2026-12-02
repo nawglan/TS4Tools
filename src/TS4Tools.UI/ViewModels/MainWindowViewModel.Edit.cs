@@ -244,9 +244,12 @@ public partial class MainWindowViewModel
         if (_package == null || SelectedResource == null || !HasTextEditor || RefuseWhileBusy()) return;
 
         var settings = ShellSettings;
+        // The editor runs outside the busy state, so the selection can change or be cleared before it ends (a
+        // filter, a Save As). The row is captured here: the commit prompt names the resource that was edited.
         var packageSession = _packageSession;
-        var key = SelectedResource.Key;
-        var entry = ResolveEntry(SelectedResource);
+        var item = SelectedResource;
+        var key = item.Key;
+        var entry = ResolveEntry(item);
         if (entry == null)
         {
             StatusMessage = "Resource not found";
@@ -267,7 +270,7 @@ public partial class MainWindowViewModel
             if (settings.TextEditorIgnoreTimestamp || _fileSystem.GetLastWriteTimeUtc(file) != written)
             {
                 var modified = await _fileSystem.ReadAllBytesAsync(file);
-                StatusMessage = await AfterEditAsync(SelectedResource, entry, modified, packageSession)
+                StatusMessage = await AfterEditAsync(item, entry, modified, packageSession)
                     ? "Resource updated from text editor"
                     : IsPackageGone(packageSession)
                         ? "Text editor changes not committed: the package is no longer open"

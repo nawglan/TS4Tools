@@ -557,9 +557,18 @@ public sealed class BusyStateTests : IDisposable
     /// <summary>A helper result that is handed over only when the test releases it: the helper "runs" until then.</summary>
     private sealed class GatedClipboard(Task<byte[]?> result) : IHelperClipboard
     {
+        private readonly TaskCompletionSource _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Completes when the helper asks for its result: the view model then waits for the helper.</summary>
+        public Task Reached => _reached.Task;
+
         public Task SetResourceAsync(byte[] data) => Task.CompletedTask;
 
-        public Task<byte[]?> TryGetResourceAsync() => result;
+        public Task<byte[]?> TryGetResourceAsync()
+        {
+            _reached.TrySetResult();
+            return result;
+        }
     }
 
     [Fact]
@@ -610,7 +619,8 @@ public sealed class BusyStateTests : IDisposable
         var otherPath = await CreatePackageFileAsync(1, "other.package");
         var vm = await OpenAsync(path);
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        vm.HelperClipboard = new GatedClipboard(result.Task);
+        var clipboard = new GatedClipboard(result.Task);
+        vm.HelperClipboard = clipboard;
         vm.SelectedResource = vm.Resources[0];
         await vm.PendingSelectionTask;
         var key = vm.Resources[0].Key;
@@ -619,6 +629,9 @@ public sealed class BusyStateTests : IDisposable
             new HelperDefinition { Id = "test", Label = "Test helper", Command = "sh", Arguments = "-c \"exit 0\"" },
             key.ResourceType, 0, 1));
 
+        // The helper first reads the resource from the package. Wait until that read is done and the helper "runs",
+        // so that the open below does not race with it.
+        await clipboard.Reached.WaitAsync(TimeSpan.FromSeconds(30));
         await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
         vm.PackagePath.Should().Be(otherPath);
         vm.Resources.Should().ContainSingle().Which.Key.Should().Be(key, "both packages hold the same key");
@@ -629,6 +642,42 @@ public sealed class BusyStateTests : IDisposable
         vm.Resources.Should().ContainSingle("the other package is not changed");
         vm.IsPackageDirty.Should().BeFalse();
         vm.StatusMessage.Should().Be("Test helper changes not committed: the package is no longer open");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task HelperCommit_SaveAsWhileTheHelperRan_CommitsToTheSavedPackage_AndThePromptNamesTheEditedResource()
+    {
+        // Save As keeps the package session and clears the selection. Before the fix the commit read the selection
+        // after the helper ended: the null selection threw, and the changes of the helper were lost.
+        var path = await CreatePackageFileAsync(1);
+        var saved = Path.Combine(_tempDir, "saved.package");
+        var vm = await OpenAsync(path);
+        var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var clipboard = new GatedClipboard(result.Task);
+        vm.HelperClipboard = clipboard;
+        vm.SelectedResource = vm.Resources[0];
+        await vm.PendingSelectionTask;
+        var key = vm.Resources[0].Key;
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        var helper = vm.ExecuteHelperAsync(new HelperInstance(
+            new HelperDefinition { Id = "test", Label = "Test helper", Command = "sh", Arguments = "-c \"exit 0\"" },
+            key.ResourceType, 0, 1));
+        await clipboard.Reached.WaitAsync(TimeSpan.FromSeconds(30));
+
+        _dialogs.SavePaths.Enqueue(saved);
+        await vm.SaveAsCommand.ExecuteAsync(null);
+        vm.PackagePath.Should().Be(saved);
+        vm.SelectedResource.Should().BeNull("Save As opens the saved package again and clears the selection");
+        result.SetResult([9, 9]);
+        await helper.WaitAsync(TimeSpan.FromSeconds(30));
+
+        _dialogs.CommitPrompts.Should().ContainSingle().Which.Should().Be(
+            $"TGI {key.ResourceType:X8}-{key.ResourceGroup:X8}-{key.Instance:X16}", "the prompt names the resource that was edited");
+        vm.StatusMessage.Should().Be("Resource updated by Test helper");
+        vm.Resources.Should().HaveCount(2, "the commit replaced the resource in the saved package");
+        vm.Resources.Count(r => r.IsDeleted).Should().Be(1);
+        vm.IsPackageDirty.Should().BeTrue();
         await vm.DisposeAsync();
     }
 

@@ -856,9 +856,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         if (_package == null || SelectedResource == null || RefuseWhileBusy()) return;
 
+        // The helper runs outside the busy state, so the selection can change or be cleared before it ends (a
+        // filter, a Save As). The row is captured here: the commit prompt names the resource that was edited.
         var packageSession = _packageSession;
-        var key = SelectedResource.Key;
-        var entry = ResolveEntry(SelectedResource);
+        var item = SelectedResource;
+        var key = item.Key;
+        var entry = ResolveEntry(item);
         if (entry == null)
         {
             StatusMessage = "Resource not found";
@@ -872,7 +875,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             var data = await _package.GetResourceDataAsync(entry);
             var result = await helper.ExecuteAsync(
                 data,
-                SelectedResource.InstanceName,
+                item.InstanceName,
                 HelperProperties.From(_currentResourceWrapper),
                 HelperClipboard);
 
@@ -885,7 +888,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             if (result.ModifiedData != null)
             {
                 // Source: MainForm.cs lines 3157-3161 (AfterEdit unless the helper is read only)
-                StatusMessage = await AfterEditAsync(SelectedResource, entry, result.ModifiedData, packageSession)
+                StatusMessage = await AfterEditAsync(item, entry, result.ModifiedData, packageSession)
                     ? $"Resource updated by {helper.Label}"
                     : IsPackageGone(packageSession)
                         ? $"{helper.Label} changes not committed: the package is no longer open"
