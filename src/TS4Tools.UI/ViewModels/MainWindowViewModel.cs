@@ -815,8 +815,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </remarks>
     public async Task<bool> ConfirmClosePackageAsync()
     {
-        // The package cannot be closed or replaced while it is being saved or a batch works on it.
-        if (RefuseWhileBusy()) return false;
+        // The package cannot be closed or replaced while it is being saved or a batch works on it, or while the
+        // commit of an external editor or helper is pending (issue #160).
+        if (RefuseWhileBusy() || RefuseWhileEditCommitPending()) return false;
         if (_package == null) return true;
 
         if (!await ResolvePendingResourceEditsAsync(reloadOnDiscard: false)) return false;
@@ -828,8 +829,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
             // The check at the top does not hold across the prompts: a batch can take the busy state while one is
             // open (see ResolvePendingResourceEditsAsync). The package must not be closed under that batch, and
-            // "Don't save" must not clear the dirty flag of a package that the batch changes.
-            if (RefuseWhileBusy()) return false;
+            // "Don't save" must not clear the dirty flag of a package that the batch changes. The same holds for a
+            // commit prompt of an external editor or helper that opened meanwhile: the package stays open, so the
+            // flag of its unsaved changes stays too.
+            if (RefuseWhileBusy() || RefuseWhileEditCommitPending()) return false;
 
             if (choice == SavePromptResult.Save)
             {
@@ -842,8 +845,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             SetPackageDirty(false);
         }
 
-        // Checked last, with no await after it: the caller closes or replaces the package next.
-        return !RefuseWhileBusy();
+        // Checked last, with no await after it: the caller closes or replaces the package next. An external editor
+        // or helper can end during the prompts or the save, and its commit prompt can still be open now.
+        return !RefuseWhileBusy() && !RefuseWhileEditCommitPending();
     }
 
     /// <summary>
@@ -891,6 +895,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             StatusMessage = CloseRefusedMessage();
             return false;
         }
+        if (RefuseWhileEditCommitPending()) return false;
+
+        // An external editor or helper can end during the awaits below and commit after the save of the close
+        // (issue #160). No legacy counterpart: the legacy window is disabled while the program runs.
+        var commitsBefore = _editCommitsDone;
         if (HasUnsavedChanges && !await ConfirmClosePackageAsync()) return false;
 
         storeShellSettings?.Invoke();
@@ -901,6 +910,18 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (_busy != null)
         {
             StatusMessage = CloseRefusedMessage();
+            return false;
+        }
+        if (RefuseWhileEditCommitPending()) return false;
+
+        // A commit that was applied during the awaits above is not in the file if it came after the save of the
+        // close. The window stays open, and the next close asks to save again. The dirty flag is set again: the close
+        // cleared it after its save, and the commit can come before or after that.
+        if (_editCommitsDone != commitsBefore)
+        {
+            MarkPackageDirty();
+            StatusMessage = "Changes from an external program were committed while the window was closing. " +
+                "Close the window again to save them.";
             return false;
         }
         return true;
@@ -1008,6 +1029,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         StatusMessage = $"Running {helper.Label}...";
 
+        // The data the helper returned, until it is committed, declined or kept. The helper has deleted its own file
+        // (or used the clipboard), so the data is only in memory: changes that were neither committed nor declined
+        // are written to a file (issue #160).
+        byte[]? modified = null;
         try
         {
             var data = await _package.GetResourceDataAsync(entry);
@@ -1026,7 +1051,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             if (result.ModifiedData != null)
             {
                 // Source: MainForm.cs lines 3157-3161 (AfterEdit unless the helper is read only)
-                var commit = await AfterEditAsync(item, entry, result.ModifiedData, packageSession);
+                modified = result.ModifiedData;
+                var commit = await AfterEditAsync(item, entry, modified, packageSession);
+                if (commit is EditCommitResult.Committed or EditCommitResult.Declined) modified = null;
                 StatusMessage = commit == EditCommitResult.Committed
                     ? $"Resource updated by {helper.Label}"
                     : $"{helper.Label} changes not committed{NotCommittedReason(commit)}";
@@ -1039,6 +1066,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         catch (Exception ex)
         {
             StatusMessage = $"Helper error: {ex.Message}";
+        }
+
+        if (modified != null)
+        {
+            StatusMessage += KeptMessage(await KeepUncommittedEditAsync(key, modified, ".bin"));
         }
     }
 
@@ -1748,7 +1780,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         if (_package == null || SelectedResource == null || RefuseWhileBusy()) return;
 
-        var settings = SettingsService.Instance.Settings;
+        var settings = ShellSettings;
         if (string.IsNullOrEmpty(settings.HexEditorCommand))
         {
             StatusMessage = "No hex editor configured. Set it in Settings > External Programs.";
@@ -1767,10 +1799,15 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         StatusMessage = "Opening hex editor...";
 
+        string? tempFile = null;
+
+        // The edited data, from when it is read until it is applied. Data that is not applied is kept (issue #165).
+        byte[]? modifiedData = null;
+        string? kept = null;
         try
         {
             var data = await _package.GetResourceDataAsync(entry);
-            var tempFile = _fileSystem.CombinePath(_fileSystem.GetTempPath(), $"S4_{key.ResourceType:X8}_{key.ResourceGroup:X8}_{key.Instance:X16}.bin");
+            tempFile = _fileSystem.CombinePath(_fileSystem.GetTempPath(), $"S4_{key.ResourceType:X8}_{key.ResourceGroup:X8}_{key.Instance:X16}.bin");
 
             // Write to temp file
             await _fileSystem.WriteAllBytesAsync(tempFile, data.ToArray());
@@ -1780,37 +1817,42 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             var quote = settings.HexEditorWantsQuotes ? "\"" : "";
             var args = quote + tempFile + quote;
 
-            // Execute editor
-            using var process = new Process();
-            process.StartInfo.FileName = settings.HexEditorCommand;
-            process.StartInfo.Arguments = args;
-            process.StartInfo.UseShellExecute = false;
-
-            process.Start();
-            await process.WaitForExitAsync();
+            // Execute editor (through the launcher seam, as the text editor: UseShellExecute = false)
+            await ProcessLauncher.RunAsync(settings.HexEditorCommand, args);
 
             // Check for modifications
             var newWriteTime = _fileSystem.GetLastWriteTimeUtc(tempFile);
             if (settings.HexEditorIgnoreTimestamp || newWriteTime != lastWriteTime)
             {
-                var modifiedData = await _fileSystem.ReadAllBytesAsync(tempFile);
+                modifiedData = await _fileSystem.ReadAllBytesAsync(tempFile);
 
                 // A batch or a save may run now: wait until no operation holds the busy state, then change the
                 // package with no await in between. A save may also have run while the editor was open. A save
                 // replaces the entry captured above (it re-reads the index, and Save As reopens the package), so
                 // find it again. The window is not blocked while the editor runs, so the package may also be a
                 // different one now. No legacy counterpart.
-                var current = await ResolveEntryAfterAwaitAsync(item, entry, packageSession);
-                if (_package == null || current == null)
+                // Until the change is applied, the package is not closed or replaced (RefuseWhileEditCommitPending).
+                IResourceIndexEntry? current;
+                _editCommitsPending++;
+                try
                 {
-                    StatusMessage = "Hex editor changes not applied: the resource is no longer in the open package";
-                    _fileSystem.DeleteFile(tempFile);
-                    return;
-                }
+                    current = await ResolveEntryAfterAwaitAsync(item, entry, packageSession);
+                    if (_package == null || current == null)
+                    {
+                        StatusMessage = "Hex editor changes not applied: the resource is no longer in the open package";
+                        return;
+                    }
 
-                _package.ReplaceResource(current, modifiedData);
-                RefreshItemsFor(current);
-                MarkPackageDirty();
+                    _package.ReplaceResource(current, modifiedData);
+                    _editCommitsDone++;
+                    modifiedData = null;
+                    RefreshItemsFor(current);
+                    MarkPackageDirty();
+                }
+                finally
+                {
+                    _editCommitsPending--;
+                }
 
                 await ReloadDetailsAfterReplaceAsync(item, current);
                 StatusMessage = "Resource updated from hex editor";
@@ -1819,13 +1861,21 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             {
                 StatusMessage = "Hex editor closed (no changes)";
             }
-
-            // Cleanup
-            _fileSystem.DeleteFile(tempFile);
         }
         catch (Exception ex)
         {
             StatusMessage = $"Hex editor error: {ex.Message}";
+        }
+        finally
+        {
+            // The temporary file is removed in every case (also when the editor did not start, issue #163), unless
+            // it is the only copy of edited data that was not applied.
+            if (modifiedData != null)
+            {
+                kept = await KeepUncommittedEditAsync(key, modifiedData, ".bin") ?? tempFile;
+                StatusMessage += KeptMessage(kept);
+            }
+            if (tempFile != null && kept != tempFile) _fileSystem.DeleteFile(tempFile);
         }
     }
 

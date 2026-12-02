@@ -261,6 +261,9 @@ public partial class MainWindowViewModel
         await _fileSystem.WriteAllBytesAsync(file, data.ToArray());
         var written = _fileSystem.GetLastWriteTimeUtc(file);
 
+        // The edited data, from when it is read until it is committed, declined or kept (see KeepUncommittedEditAsync).
+        byte[]? modified = null;
+        string? kept = null;
         try
         {
             var quote = settings.TextEditorWantsQuotes ? "\"" : "";
@@ -269,8 +272,9 @@ public partial class MainWindowViewModel
 
             if (settings.TextEditorIgnoreTimestamp || _fileSystem.GetLastWriteTimeUtc(file) != written)
             {
-                var modified = await _fileSystem.ReadAllBytesAsync(file);
+                modified = await _fileSystem.ReadAllBytesAsync(file);
                 var commit = await AfterEditAsync(item, entry, modified, packageSession);
+                if (commit is EditCommitResult.Committed or EditCommitResult.Declined) modified = null;
                 StatusMessage = commit == EditCommitResult.Committed
                     ? "Resource updated from text editor"
                     : $"Text editor changes not committed{NotCommittedReason(commit)}";
@@ -286,7 +290,13 @@ public partial class MainWindowViewModel
         }
         finally
         {
-            _fileSystem.DeleteFile(file);
+            // Changes that were neither committed nor declined are kept (issue #160).
+            if (modified != null)
+            {
+                kept = await KeepUncommittedEditAsync(key, modified, ".txt") ?? file;
+                StatusMessage += KeptMessage(kept);
+            }
+            if (kept != file) _fileSystem.DeleteFile(file);
         }
     }
 
@@ -313,29 +323,99 @@ public partial class MainWindowViewModel
     {
         if (IsPackageGone(packageSession)) return EditCommitResult.PackageGone;
 
-        if (await _dialogs.AskCommitChangesAsync(GetResourceDisplayName(item)) != CommitPromptResult.Commit)
+        // From the prompt to the commit, the package must not be closed or replaced: the close and the open refuse
+        // (see RefuseWhileEditCommitPending). No legacy counterpart (the legacy window is disabled while the
+        // program runs).
+        _editCommitsPending++;
+        try
         {
-            return EditCommitResult.Declined;
+            if (await _dialogs.AskCommitChangesAsync(GetResourceDisplayName(item)) != CommitPromptResult.Commit)
+            {
+                return EditCommitResult.Declined;
+            }
+
+            // The helper or editor may finish while a batch or a save holds the busy state (started after it was
+            // launched): wait until the state is released instead of changing the package during that operation,
+            // then change it with no await in between. No legacy counterpart (legacy batches and saves block).
+            if (!await WaitUntilIdleInSamePackageAsync(packageSession)) return EditCommitResult.PackageGone;
+
+            // The window is not blocked while the program runs, so the resource can be re-keyed, deleted or saved
+            // meanwhile. A save replaces every entry of the package, and the entry captured before it keeps its old
+            // key. Find the entry that the package holds now (as the hex editor and Replace Resource do) and commit
+            // to its key. A resource that was deleted meanwhile gets no commit: the commit would add it again.
+            var current = FindCurrentEntry(item, entry);
+            if (current == null || current.IsDeleted) return EditCommitResult.ResourceGone;
+
+            var newEntry = NewResource(current.Key, data, ImportDuplicateHandling.Replace, current.CompressionType != 0);
+            if (newEntry == null) return EditCommitResult.Failed;
+
+            _editCommitsDone++;
+            AddResourceItem(newEntry, select: true);
+            return EditCommitResult.Committed;
         }
-
-        // The helper or editor may finish while a batch or a save holds the busy state (started after it was
-        // launched): wait until the state is released instead of changing the package during that operation, then
-        // change it with no await in between. No legacy counterpart (legacy batches and saves block).
-        if (!await WaitUntilIdleInSamePackageAsync(packageSession)) return EditCommitResult.PackageGone;
-
-        // The window is not blocked while the program runs, so the resource can be re-keyed, deleted or saved
-        // meanwhile. A save replaces every entry of the package, and the entry captured before it keeps its old key.
-        // Find the entry that the package holds now (as the hex editor and Replace Resource do) and commit to its
-        // key. A resource that was deleted meanwhile gets no commit: the commit would add it again.
-        var current = FindCurrentEntry(item, entry);
-        if (current == null || current.IsDeleted) return EditCommitResult.ResourceGone;
-
-        var newEntry = NewResource(current.Key, data, ImportDuplicateHandling.Replace, current.CompressionType != 0);
-        if (newEntry == null) return EditCommitResult.Failed;
-
-        AddResourceItem(newEntry, select: true);
-        return EditCommitResult.Committed;
+        finally
+        {
+            _editCommitsPending--;
+        }
     }
+
+    /// <summary>
+    /// The commits of external editors and helpers that are between their prompt and their end
+    /// (<see cref="AfterEditAsync"/>), and hex editor changes that wait to be applied (ExecuteHexEditorAsync). While
+    /// one is pending, the package is not closed or replaced.
+    /// </summary>
+    private int _editCommitsPending;
+
+    /// <summary>
+    /// Counts the commits of external editors and helpers, and the hex editor changes applied. The window close
+    /// compares it across its awaits: a commit that was applied after the save of the close is not in the file.
+    /// </summary>
+    private int _editCommitsDone;
+
+    /// <summary>
+    /// If the commit of an external editor or helper is pending, says so in the status bar and returns true; the
+    /// caller (a close or a replace of the package) then does nothing. Otherwise the commit would be applied to a
+    /// package that is closed, or after the save that the close made, and be lost (issue #160).
+    /// </summary>
+    /// <returns>True if the caller must not continue.</returns>
+    /// <remarks>No legacy counterpart: the legacy window is disabled while the program runs.</remarks>
+    private bool RefuseWhileEditCommitPending()
+    {
+        if (_editCommitsPending == 0) return false;
+        StatusMessage = "Changes from an external program are waiting to be committed. Try again when the commit is done.";
+        return true;
+    }
+
+    /// <summary>
+    /// Writes the data of an external edit that was not committed for a reason other than the user's answer (the
+    /// package or the resource is gone, the commit failed) to a new file in the temporary folder. The file of the
+    /// editor is not kept itself: a later edit of the same resource writes a file of the same name.
+    /// </summary>
+    /// <param name="key">The key of the edited resource, for the file name.</param>
+    /// <param name="data">The edited data.</param>
+    /// <param name="extension">The extension of the file, with its dot.</param>
+    /// <returns>The path of the new file; null if it could not be written.</returns>
+    /// <remarks>No legacy counterpart: legacy commits right after the program exits, so nothing is left over.</remarks>
+    private async Task<string?> KeepUncommittedEditAsync(ResourceKey key, byte[] data, string extension)
+    {
+        var path = _fileSystem.CombinePath(_fileSystem.GetTempPath(),
+            $"S4_{key.ResourceType:X8}_{key.ResourceGroup:X8}_{key.Instance:X16}_edited_{Guid.NewGuid():N}{extension}");
+        try
+        {
+            await _fileSystem.WriteAllBytesAsync(path, data);
+            return path;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The end of a "changes not committed" status message: where the edited data was kept.</summary>
+    /// <param name="path">The file that holds the data, or null if it could not be kept.</param>
+    private static string KeptMessage(string? path) => path == null
+        ? ". The edited data could not be kept"
+        : $". The edited data was kept: {path}";
 
     /// <summary>The end of a commit of data from an external editor or helper (<see cref="AfterEditAsync"/>).</summary>
     private enum EditCommitResult

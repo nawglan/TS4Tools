@@ -41,6 +41,13 @@ namespace TS4Tools.UI.ViewModels;
 /// an entry captured before the await: a save replaces every entry of the package. It gets the entry again
 /// (<see cref="ResolveEntryAfterAwaitAsync"/>), or reads with <see cref="ReadWithNoSaveAsync"/>, and then changes
 /// the package with no await in between. Work with an owner never calls these: it would wait for itself.</item>
+/// <item>The commit of an external editor or helper is pending from its prompt to its end (AfterEditAsync in
+/// MainWindowViewModel.Edit.cs), and a hex editor change until it is applied. The close of the package or the
+/// window, and the open of another package, refuse at their start and again after their prompts and their save
+/// while one is pending (RefuseWhileEditCommitPending):
+/// a commit applied after that save, or into a package that is then closed, would be lost. The close of the window
+/// also refuses if a commit was applied during its awaits. Data that an editor or helper returned and that was not
+/// committed for a reason other than the user's answer is kept in a file whose path the status bar gives.</item>
 /// <item><see cref="_packageSession"/> tells "the same package, saved meanwhile" from "a different package" after
 /// such an await. <see cref="_savesStarted"/> tells whether a save ran during a read (<see cref="ReadWithNoSaveAsync"/>):
 /// a read that a save overlaps can use offsets from before the save.</item>

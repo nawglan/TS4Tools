@@ -255,6 +255,146 @@ public sealed class ShellEditTests
         vm.IsPackageDirty.Should().BeFalse();
     }
 
+    /// <summary>The single file of <paramref name="fs"/> that holds <paramref name="data"/>.</summary>
+    private static string SingleFileWith(MockFileSystemService fs, byte[] data) =>
+        fs.WrittenFiles.Where(f => f.Value.AsSpan().SequenceEqual(data)).Select(f => f.Key)
+            .Should().ContainSingle("the edited data is kept in one file").Subject;
+
+    [Fact]
+    public async Task EditInTextEditor_AnotherPackageOpenedWhileTheEditorRan_DoesNotCommit_AndKeepsTheEditedData()
+    {
+        // Issue #160: the editor runs outside the busy state, so the user can open another package before it ends.
+        // The edit must not go into that package, and the edited file is the only copy of the edit: before the fix
+        // it was deleted.
+        var edited = "<I n=\"edited\"/>"u8.ToArray();
+        MainWindowViewModel? viewModel = null;
+        MockFileSystemService? fs = null;
+        var launcher = new FakeLauncher(async (_, args) =>
+        {
+            await fs!.WriteAllBytesAsync(args, edited);
+            await viewModel!.NewPackageCommand.ExecuteAsync(null);
+        });
+        var dialogs = new FakeDialogService();
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { TextEditorCommand = "ed" }, launcher, dialogs);
+        viewModel = vm;
+        fs = mockFs;
+        await SelectAsync(vm, TextKey);
+
+        await vm.EditInTextEditorCommand.ExecuteAsync(null);
+
+        dialogs.CommitPrompts.Should().BeEmpty("there is nothing to commit to");
+        vm.Resources.Should().BeEmpty("the new package is not changed");
+        var kept = SingleFileWith(mockFs, edited);
+        vm.StatusMessage.Should().Be(
+            $"Text editor changes not committed: the package is no longer open. The edited data was kept: {kept}");
+    }
+
+    [Fact]
+    public async Task EditInTextEditor_Committed_DeletesTheTemporaryFile()
+    {
+        var edited = "<I n=\"edited\"/>"u8.ToArray();
+        MockFileSystemService? fs = null;
+        var launcher = new FakeLauncher(async (_, args) => await fs!.WriteAllBytesAsync(args, edited));
+        var dialogs = new FakeDialogService();
+        dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { TextEditorCommand = "ed" }, launcher, dialogs);
+        fs = mockFs;
+        await SelectAsync(vm, TextKey);
+
+        await vm.EditInTextEditorCommand.ExecuteAsync(null);
+
+        vm.StatusMessage.Should().Be("Resource updated from text editor");
+        mockFs.WrittenFiles.Values.Where(f => f.AsSpan().SequenceEqual(edited)).Should().BeEmpty("no copy is kept");
+    }
+
+    [Fact]
+    public async Task HexEditor_ChangedFile_ReplacesTheResource_AndDeletesTheTemporaryFile()
+    {
+        // The hex editor starts through the process launcher seam, like the text editor.
+        MockFileSystemService? fs = null;
+        var launcher = new FakeLauncher(async (_, args) => await fs!.WriteAllBytesAsync(args, [7, 7, 7]));
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { HexEditorCommand = "hexed" }, launcher);
+        fs = mockFs;
+        await SelectAsync(vm, TextKey);
+
+        await vm.ExecuteHexEditorAsync();
+
+        launcher.Runs.Should().ContainSingle().Which.Command.Should().Be("hexed");
+        vm.StatusMessage.Should().Be("Resource updated from hex editor");
+        vm.IsPackageDirty.Should().BeTrue();
+        mockFs.WrittenFiles.Should().BeEmpty("the temporary file is deleted");
+    }
+
+    [Fact]
+    public async Task HexEditor_AnotherPackageOpenedWhileTheEditorRan_KeepsTheEditedData()
+    {
+        // Issue #165: the "not applied" branch deleted the temporary file, the only copy of the edit.
+        byte[] edited = [7, 7, 7];
+        MainWindowViewModel? viewModel = null;
+        MockFileSystemService? fs = null;
+        var launcher = new FakeLauncher(async (_, args) =>
+        {
+            await fs!.WriteAllBytesAsync(args, edited);
+            await viewModel!.NewPackageCommand.ExecuteAsync(null);
+        });
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { HexEditorCommand = "hexed" }, launcher);
+        viewModel = vm;
+        fs = mockFs;
+        await SelectAsync(vm, TextKey);
+
+        await vm.ExecuteHexEditorAsync();
+
+        vm.Resources.Should().BeEmpty("the new package is not changed");
+        var kept = SingleFileWith(mockFs, edited);
+        vm.StatusMessage.Should().Be(
+            $"Hex editor changes not applied: the resource is no longer in the open package. The edited data was kept: {kept}");
+    }
+
+    [Fact]
+    public async Task HexEditor_ChangeAppliedWhileTheWindowCloses_TheWindowStaysOpen()
+    {
+        // Issue #160 for the hex editor: its change is applied with no prompt. Applied during the last await of the
+        // window close (the save of the settings), it was not saved, and the window closed with no prompt.
+        var exit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        MockFileSystemService? fs = null;
+        var launcher = new FakeLauncher(async (_, args) =>
+        {
+            await exit.Task;
+            await fs!.WriteAllBytesAsync(args, [7, 7, 7]);
+        });
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { HexEditorCommand = "hexed" }, launcher);
+        fs = mockFs;
+        await SelectAsync(vm, TextKey);
+        vm.HasUnsavedChanges.Should().BeFalse();
+        var hex = vm.ExecuteHexEditorAsync();
+        vm.SaveSettingsAsync = async () =>
+        {
+            exit.SetResult();
+            await hex.WaitAsync(TimeSpan.FromSeconds(30));
+        };
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+
+        canClose.Should().BeFalse("the change of the hex editor is not saved");
+        vm.IsPackageDirty.Should().BeTrue();
+        vm.StatusMessage.Should().Be(
+            "Changes from an external program were committed while the window was closing. Close the window again to save them.");
+    }
+
+    [Fact]
+    public async Task HexEditor_FailsToStart_ReportsAndDeletesTheTemporaryFile()
+    {
+        // Issue #163: the temporary file stayed when the start of the program threw.
+        var launcher = new FakeLauncher((_, _) => throw new InvalidOperationException("no such editor"));
+        var (vm, fs, _) = await CreateAsync(new AppSettings { HexEditorCommand = "missing" }, launcher);
+        await SelectAsync(vm, TextKey);
+
+        await vm.ExecuteHexEditorAsync();
+
+        vm.StatusMessage.Should().Be("Hex editor error: no such editor");
+        fs.WrittenFiles.Should().BeEmpty();
+    }
+
     [Fact]
     public void PreviewText_ForTheTextBasedModels()
     {

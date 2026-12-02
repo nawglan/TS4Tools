@@ -651,7 +651,10 @@ public sealed class BusyStateTests : IDisposable
         result.SetResult([9, 9]);
         await helper.WaitAsync(TimeSpan.FromSeconds(30));
 
-        vm.StatusMessage.Should().Be("Test helper changes not committed: the resource is no longer in the open package");
+        // Issue #160: the data of the helper exists only in memory; it is kept in a file and the path is given.
+        var kept = KeptFile([9, 9]);
+        vm.StatusMessage.Should().Be(
+            $"Test helper changes not committed: the resource is no longer in the open package. The edited data was kept: {kept}");
         vm.Resources.Should().ContainSingle("the deleted resource was not added again").Which.IsDeleted.Should().BeTrue();
         await vm.DisposeAsync();
     }
@@ -726,9 +729,220 @@ public sealed class BusyStateTests : IDisposable
         _dialogs.CommitPrompts.Should().BeEmpty("there is nothing to commit to");
         vm.Resources.Should().ContainSingle("the other package is not changed");
         vm.IsPackageDirty.Should().BeFalse();
-        vm.StatusMessage.Should().Be("Test helper changes not committed: the package is no longer open");
+        var kept = KeptFile([9, 9]);
+        vm.StatusMessage.Should().Be(
+            $"Test helper changes not committed: the package is no longer open. The edited data was kept: {kept}");
         await vm.DisposeAsync();
     }
+
+    /// <summary>
+    /// Opens a package, makes an unsaved change and starts a helper on its resource that waits for
+    /// <paramref name="result"/>.
+    /// </summary>
+    private async Task<(MainWindowViewModel Vm, string Path, Task Helper)> StartHelperOnDirtyPackageAsync(
+        TaskCompletionSource<byte[]?> result)
+    {
+        var path = await CreatePackageFileAsync(1);
+        var vm = await OpenAsync(path);
+        vm.SaveSettingsAsync = MainWindowViewModel.NoSettingsSave;
+        var clipboard = new GatedClipboard(result.Task);
+        vm.HelperClipboard = clipboard;
+        vm.SelectedResource = vm.Resources[0];
+        await vm.PendingSelectionTask;
+        vm.ToggleCompressedCommand.Execute(null); // an unsaved change: the close asks to save
+        vm.IsPackageDirty.Should().BeTrue();
+        var helper = vm.ExecuteHelperAsync(new HelperInstance(
+            new HelperDefinition { Id = "test", Label = "Test helper", Command = "sh", Arguments = "-c \"exit 0\"" },
+            vm.Resources[0].Key.ResourceType, 0, 1));
+        await WaitUntilTheHelperRunsAsync(vm, clipboard, helper);
+        return (vm, path, helper);
+    }
+
+    [Fact]
+    public async Task CloseWindow_HelperCommitsAfterTheSaveOfTheClose_TheWindowStaysOpen_AndTheNextCloseSavesTheCommit()
+    {
+        // Issue #160, case 2: the user closes the window and answers Save. The helper ends during that save and the
+        // user commits; the commit waits for the save and is applied after it. Before the fix the window then
+        // closed with no second prompt: the status bar said the resource was updated, but the file did not have it.
+        var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (vm, path, helper) = await StartHelperOnDirtyPackageAsync(result);
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.Save);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.WaitingForBusyForTesting = () => waiting.TrySetResult();
+        vm.SaveStartingForTesting = async _ =>
+        {
+            result.SetResult([9, 9]);
+            await waiting.Task.WaitAsync(TimeSpan.FromSeconds(30)); // the user committed; the commit waits
+        };
+
+        // The commit is applied after the save, at the latest while the settings are saved (the last await).
+        vm.SaveSettingsAsync = () => helper;
+        var canClose = await vm.PrepareWindowCloseAsync();
+        await helper.WaitAsync(TimeSpan.FromSeconds(30));
+        vm.SaveStartingForTesting = null;
+        vm.WaitingForBusyForTesting = null;
+        vm.SaveSettingsAsync = MainWindowViewModel.NoSettingsSave;
+
+        canClose.Should().BeFalse("the commit came after the save of the close, and closing now would lose it");
+        vm.IsPackageDirty.Should().BeTrue("the commit is not saved yet");
+
+        // The close refuses either because the commit is still pending at its end, or because it was applied
+        // during its awaits; which one depends on when the commit runs. The next close asks again.
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.Save);
+        (await vm.PrepareWindowCloseAsync()).Should().BeTrue();
+        _dialogs.SavePromptCount.Should().Be(2, "the second close asks again");
+        await using (var saved = await DbpfPackage.OpenAsync(path))
+        {
+            var entry = saved.Resources.Should().ContainSingle().Subject;
+            (await saved.GetResourceDataAsync(entry)).ToArray().Should().Equal(9, 9);
+        }
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task CloseWindow_HelperCommitsWhileTheSettingsAreSaved_TheWindowStaysOpen()
+    {
+        // The package has no unsaved changes, so the close does not ask. The helper ends and its commit is applied
+        // during the last await of the close (the save of the settings). Before the fix the window then closed with
+        // the commit unsaved and no prompt.
+        var path = await CreatePackageFileAsync(1);
+        var vm = await OpenAsync(path);
+        var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var clipboard = new GatedClipboard(result.Task);
+        vm.HelperClipboard = clipboard;
+        vm.SelectedResource = vm.Resources[0];
+        await vm.PendingSelectionTask;
+        var helper = vm.ExecuteHelperAsync(new HelperInstance(
+            new HelperDefinition { Id = "test", Label = "Test helper", Command = "sh", Arguments = "-c \"exit 0\"" },
+            vm.Resources[0].Key.ResourceType, 0, 1));
+        await WaitUntilTheHelperRunsAsync(vm, clipboard, helper);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        vm.SaveSettingsAsync = async () =>
+        {
+            result.SetResult([9, 9]);
+            await helper.WaitAsync(TimeSpan.FromSeconds(30));
+        };
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+        vm.SaveSettingsAsync = MainWindowViewModel.NoSettingsSave;
+
+        canClose.Should().BeFalse("the commit is not saved");
+        _dialogs.SavePromptCount.Should().Be(0);
+        vm.IsPackageDirty.Should().BeTrue();
+        vm.StatusMessage.Should().Be(
+            "Changes from an external program were committed while the window was closing. Close the window again to save them.");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task CloseWindow_CommitPromptStillOpenAfterTheSaveOfTheClose_TheWindowStaysOpen()
+    {
+        // Issue #160, case 2 with the commit prompt still open when the close has saved: before the fix the window
+        // closed under the prompt, and the answer then went to a package that was already gone.
+        var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (vm, _, helper) = await StartHelperOnDirtyPackageAsync(result);
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.Save);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            shown.TrySetResult();
+            await answer.Task;
+        };
+        vm.SaveStartingForTesting = async _ =>
+        {
+            result.SetResult([9, 9]);
+            await shown.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        };
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+        vm.SaveStartingForTesting = null;
+
+        canClose.Should().BeFalse("a commit prompt is open");
+        vm.StatusMessage.Should().Be(
+            "Changes from an external program are waiting to be committed. Try again when the commit is done.");
+        helper.IsCompleted.Should().BeFalse();
+
+        answer.SetResult();
+        await helper.WaitAsync(TimeSpan.FromSeconds(30));
+        vm.StatusMessage.Should().Be("Resource updated by Test helper");
+        vm.IsPackageDirty.Should().BeTrue("the next close asks to save the commit");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ClosePackage_DontSaveWhileACommitPromptIsOpen_TheUnsavedChangesKeepTheirPrompt()
+    {
+        // The helper ends while the save prompt of the close is open, and its commit prompt opens. The user answers
+        // "Don't save". The close is refused because the commit is pending, so the package stays open: its unsaved
+        // changes must still be marked, or the next close loses them with no prompt.
+        var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (vm, _, helper) = await StartHelperOnDirtyPackageAsync(result);
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel);
+        var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            shown.TrySetResult();
+            await answer.Task;
+        };
+        _dialogs.WhileSavePromptIsShown = async () =>
+        {
+            result.SetResult([9, 9]);
+            await shown.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        };
+
+        var canClose = await vm.ConfirmClosePackageAsync();
+
+        canClose.Should().BeFalse("a commit prompt is open");
+        vm.IsPackageDirty.Should().BeTrue("the package stays open with the changes that were not saved");
+
+        answer.SetResult();
+        await helper.WaitAsync(TimeSpan.FromSeconds(30));
+        vm.IsPackageDirty.Should().BeTrue("the user did not commit, and the earlier changes are still not saved");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task OpenPackage_CommitPromptStillOpenAfterTheSaveOfTheClose_TheOpenIsRefused_AndTheCommitIsApplied()
+    {
+        // The open of another package closes the open one through the same prompt and save as the window close.
+        var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (vm, path, helper) = await StartHelperOnDirtyPackageAsync(result);
+        var otherPath = await CreatePackageFileAsync(1, "other.package");
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.Save);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            shown.TrySetResult();
+            await answer.Task;
+        };
+        vm.SaveStartingForTesting = async _ =>
+        {
+            result.SetResult([9, 9]);
+            await shown.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        };
+
+        await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+        vm.SaveStartingForTesting = null;
+
+        vm.PackagePath.Should().Be(path, "the open is refused while a commit is pending");
+        answer.SetResult();
+        await helper.WaitAsync(TimeSpan.FromSeconds(30));
+        vm.StatusMessage.Should().Be("Resource updated by Test helper");
+        vm.IsPackageDirty.Should().BeTrue();
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>The single file that the view model wrote with <paramref name="data"/>: a kept, uncommitted edit.</summary>
+    private string KeptFile(byte[] data) =>
+        _fileSystem.WrittenFiles.Where(f => f.Value.AsSpan().SequenceEqual(data)).Select(f => f.Key)
+            .Should().ContainSingle("the edited data is kept in one file").Subject;
 
     [Fact]
     public async Task HelperCommit_SaveAsWhileTheHelperRan_CommitsToTheSavedPackage_AndThePromptNamesTheEditedResource()
