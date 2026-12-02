@@ -263,6 +263,10 @@ public partial class MainWindowViewModel
 
         // The edited data, from when it is read until it is committed, declined or kept (see FinishExternalEditAsync).
         byte[]? modified = null;
+
+        // True from when the file of the editor is known to hold an edit until that edit is read: the file is then
+        // the only copy, and a read that fails must not lead to its delete.
+        var unreadEdit = false;
         try
         {
             var quote = settings.TextEditorWantsQuotes ? "\"" : "";
@@ -274,7 +278,9 @@ public partial class MainWindowViewModel
             using var pending = BeginEditCommit();
             if (settings.TextEditorIgnoreTimestamp || _fileSystem.GetLastWriteTimeUtc(file) != written)
             {
+                unreadEdit = true;
                 modified = await _fileSystem.ReadAllBytesAsync(file);
+                unreadEdit = false;
                 var commit = await AfterEditAsync(item, entry, modified, packageSession);
                 if (commit is EditCommitResult.Committed or EditCommitResult.Declined) modified = null;
                 StatusMessage = commit == EditCommitResult.Committed
@@ -292,7 +298,7 @@ public partial class MainWindowViewModel
         }
         finally
         {
-            await FinishExternalEditAsync(key, modified, file, ".txt");
+            await FinishExternalEditAsync(key, modified, file, unreadEdit, ".txt");
         }
     }
 
@@ -426,19 +432,30 @@ public partial class MainWindowViewModel
     /// <summary>
     /// The last step of an external edit, in every case: keeps edited data that was not applied
     /// (<see cref="KeepUncommittedEditAsync"/>), adds where it is to the status message, and deletes the file of the
-    /// editor unless that file is the only copy of the data (the new file could not be written).
+    /// editor unless that file is the only copy of the data (the new file could not be written, or the edit could
+    /// not be read from the file).
     /// </summary>
     /// <param name="key">The key of the edited resource.</param>
     /// <param name="unapplied">The edited data that was neither applied nor declined; null if there is none.</param>
     /// <param name="editorFile">The file that the editor worked on; null if there is none (a helper deletes its own).</param>
+    /// <param name="editorFileHoldsUnreadEdit">
+    /// True if <paramref name="editorFile"/> holds an edit that was not read (the read failed): the edit is not in
+    /// <paramref name="unapplied"/>, so the file is its only copy and is kept.
+    /// </param>
     /// <param name="extension">The extension of the kept file, with its dot.</param>
     /// <remarks>No legacy counterpart: legacy commits right after the program exits, so nothing is left over.</remarks>
-    private async Task FinishExternalEditAsync(ResourceKey key, byte[]? unapplied, string? editorFile, string extension)
+    private async Task FinishExternalEditAsync(ResourceKey key, byte[]? unapplied, string? editorFile,
+        bool editorFileHoldsUnreadEdit, string extension)
     {
         string? kept = null;
         if (unapplied != null)
         {
             kept = await KeepUncommittedEditAsync(key, unapplied, extension) ?? editorFile;
+            StatusMessage += KeptMessage(kept);
+        }
+        else if (editorFileHoldsUnreadEdit && editorFile != null)
+        {
+            kept = editorFile;
             StatusMessage += KeptMessage(kept);
         }
         if (editorFile != null && kept != editorFile) _fileSystem.DeleteFile(editorFile);

@@ -521,6 +521,58 @@ public sealed class ShellEditTests
     }
 
     [Fact]
+    public async Task EditInTextEditor_TheEditedFileCannotBeRead_KeepsTheFileOfTheEditor()
+    {
+        // The read of the edited file fails (another program still holds it). The edit is then only in that file:
+        // it must not be deleted, and the status gives its path.
+        var edited = "<I n=\"edited\"/>"u8.ToArray();
+        MockFileSystemService? fs = null;
+        string? editorFile = null;
+        var launcher = new FakeLauncher(async (_, args) =>
+        {
+            editorFile = args;
+            await fs!.WriteAllBytesAsync(args, edited);
+        });
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { TextEditorCommand = "ed" }, launcher);
+        fs = mockFs;
+        mockFs.BeforeReadBytes = _ => throw new IOException("the file is in use");
+        await SelectAsync(vm, TextKey);
+
+        await vm.EditInTextEditorCommand.ExecuteAsync(null);
+
+        mockFs.SingleFileWith(edited).Should().Be(editorFile);
+        vm.StatusMessage.Should().Be($"Text editor error: the file is in use. The edited data was kept: {editorFile}");
+        vm.IsPackageDirty.Should().BeFalse();
+        mockFs.BeforeReadBytes = null;
+        (await vm.ConfirmClosePackageAsync()).Should().BeTrue("the failed edit is not pending");
+    }
+
+    [Fact]
+    public async Task HexEditor_TheEditedFileCannotBeRead_KeepsTheFileOfTheEditor()
+    {
+        byte[] edited = [7, 7, 7];
+        MockFileSystemService? fs = null;
+        string? editorFile = null;
+        var launcher = new FakeLauncher(async (_, args) =>
+        {
+            editorFile = args;
+            await fs!.WriteAllBytesAsync(args, edited);
+        });
+        var (vm, mockFs, _) = await CreateAsync(new AppSettings { HexEditorCommand = "hexed" }, launcher);
+        fs = mockFs;
+        mockFs.BeforeReadBytes = _ => throw new IOException("the file is in use");
+        await SelectAsync(vm, TextKey);
+
+        await vm.ExecuteHexEditorAsync();
+
+        mockFs.SingleFileWith(edited).Should().Be(editorFile);
+        vm.StatusMessage.Should().Be($"Hex editor error: the file is in use. The edited data was kept: {editorFile}");
+        vm.IsPackageDirty.Should().BeFalse();
+        mockFs.BeforeReadBytes = null;
+        (await vm.ConfirmClosePackageAsync()).Should().BeTrue("the failed edit is not pending");
+    }
+
+    [Fact]
     public void PreviewText_ForTheTextBasedModels()
     {
         MainWindowViewModel.GetPreviewTextFor(null).Should().BeNull();

@@ -1135,7 +1135,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             StatusMessage = $"Helper error: {ex.Message}";
         }
 
-        await FinishExternalEditAsync(key, modified, null, ".bin");
+        await FinishExternalEditAsync(key, modified, null, false, ".bin");
     }
 
     private static HexViewerViewModel CreateHexViewer(ReadOnlyMemory<byte> data)
@@ -1867,6 +1867,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // The edited data, from when it is read until it is applied. Data that is not applied is kept (issue #165).
         byte[]? modifiedData = null;
+
+        // True from when the file of the editor is known to hold an edit until that edit is read: the file is then
+        // the only copy, and a read that fails must not lead to its delete.
+        var unreadEdit = false;
         try
         {
             var data = await _package.GetResourceDataAsync(entry);
@@ -1897,7 +1901,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                     return;
                 }
 
+                unreadEdit = true;
                 modifiedData = await _fileSystem.ReadAllBytesAsync(tempFile);
+                unreadEdit = false;
 
                 // A batch or a save may run now: wait until no operation holds the busy state, then change the
                 // package with no await in between. A save may also have run while the editor was open. A save
@@ -1928,7 +1934,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         {
             // The temporary file is removed in every case (also when the editor did not start, issue #163), unless
             // it is the only copy of edited data that was not applied.
-            await FinishExternalEditAsync(key, modifiedData, tempFile, ".bin");
+            await FinishExternalEditAsync(key, modifiedData, tempFile, unreadEdit, ".bin");
         }
     }
 
