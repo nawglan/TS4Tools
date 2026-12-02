@@ -205,7 +205,7 @@ public partial class MainWindowViewModel
     /// <param name="package">The open package.</param>
     /// <param name="entry">The entry that is replaced.</param>
     /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1723-1724 (NewResource: DeleteResource of the
+    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1725-1728 (NewResource: DeleteResource of the
     /// replaced entry). The record has no legacy counterpart: the legacy window is blocked while a helper or an
     /// editor runs.
     /// </remarks>
@@ -647,14 +647,17 @@ public partial class MainWindowViewModel
 
         SetPackageDirty(true);
 
+        // A resource that is only marked deleted gets the data too and keeps its mark (issue #168). The status says
+        // so, because the next save drops it. The mark is read before the await: the status is about the state at
+        // the time of the change.
+        var markedDeleted = current.IsDeleted;
+
         // The picker does not block the window, so another resource may be loaded in the editor now: its uncommitted
         // edits and their dirty flag stay. The edits of the replaced resource are dropped with the data they were
         // made on.
         await ReloadDetailsAfterReplaceAsync(item, current);
 
-        // A resource that is only marked deleted gets the data too and keeps its mark (issue #168). The status says
-        // so, because the next save drops it.
-        StatusMessage = $"Replaced with {data.Length:N0} bytes" + MarkedDeletedNote(current.IsDeleted);
+        StatusMessage = $"Replaced with {data.Length:N0} bytes" + MarkedDeletedNote(markedDeleted);
     }
 
     /// <summary>
@@ -754,6 +757,10 @@ public partial class MainWindowViewModel
             if (entry is IMutableResourceIndexEntry mutable && mutable.Key != key)
             {
                 mutable.Key = key;
+
+                // An entry that a replace superseded has a new key now: the entry that replaced it no longer has
+                // its key, so it is not superseded any more.
+                _supersededEntries.Remove(entry);
             }
             _package.SetCompression(entry, details.Settings.Compress ? ZlibCompression : (ushort)0);
 
@@ -1365,8 +1372,18 @@ public partial class MainWindowViewModel
                 var newEntry = NewResource(dupKey, mergedStbl.Data, ImportDuplicateHandling.Allow, compress: true, busy);
                 foreach (var old in olds)
                 {
-                    // The merged table replaces each old one (see SupersedeEntry).
-                    SupersedeEntry(package, old);
+                    if (newEntry != null)
+                    {
+                        // The merged table replaces each old one (see SupersedeEntry).
+                        SupersedeEntry(package, old);
+                    }
+                    else
+                    {
+                        // No merged table was added, so nothing replaces the old one: it is only deleted, as in
+                        // legacy (Import.cs lines 228-285).
+                        package.DeleteResource(old);
+                        RefreshItemsFor(old);
+                    }
                 }
                 if (newEntry != null)
                 {

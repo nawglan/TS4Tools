@@ -1950,9 +1950,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             MarkPackageDirty();
 
             // A resource that is only marked deleted gets the data too and keeps its mark (issue #168). The status
-            // says so, because the next save drops it.
+            // says so, because the next save drops it. The mark is read before the await: the status is about the
+            // state at the time of the change.
+            var markedDeleted = current.IsDeleted;
             await ReloadDetailsAfterReplaceAsync(item, current);
-            StatusMessage = "Resource updated from hex editor" + MarkedDeletedNote(current.IsDeleted);
+            StatusMessage = "Resource updated from hex editor" + MarkedDeletedNote(markedDeleted);
         }
         catch (Exception ex)
         {

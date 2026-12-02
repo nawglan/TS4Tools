@@ -19,7 +19,7 @@ namespace TS4Tools.UI.Tests;
 /// 3147-3223), so nothing can change the resource before the commit. TS4Tools does not block the window. One rule
 /// holds for all four paths: a resource that is marked deleted gets the change in place and keeps its mark.
 /// </remarks>
-public sealed class OutsideEditCommitTests : IDisposable
+public sealed class OutsideEditCommitTests : IAsyncDisposable
 {
     private static readonly ResourceKey Key = new(0x00B2D882, 0, 0x5555);
 
@@ -34,8 +34,14 @@ public sealed class OutsideEditCommitTests : IDisposable
 
     public OutsideEditCommitTests() => Directory.CreateDirectory(_tempDir);
 
-    public void Dispose()
+    /// <summary>The view models of the test: disposed after it, also when an assertion failed.</summary>
+    private readonly List<MainWindowViewModel> _viewModels = [];
+
+    public async ValueTask DisposeAsync()
     {
+        // A test that failed did not reach its own dispose: the package file is then still open, and the folder
+        // could not be deleted on Windows. A second dispose of a view model does nothing.
+        foreach (var vm in _viewModels) await vm.DisposeAsync();
         try { Directory.Delete(_tempDir, recursive: true); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
@@ -43,29 +49,18 @@ public sealed class OutsideEditCommitTests : IDisposable
 
     private sealed class FakeLauncher(Func<string, Task> onRun) : IProcessLauncher
     {
-        public Task<int> RunAsync(string command, string arguments, CancellationToken cancellationToken = default) =>
-            onRun(arguments).ContinueWith(_ => 0, TaskScheduler.Default);
-    }
-
-    /// <summary>Hands the resource to the helper, then waits for the test before the helper program starts.</summary>
-    private sealed class GatedClipboard(Task<byte[]?> result) : IHelperClipboard
-    {
-        private readonly TaskCompletionSource _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public Task Reached => _reached.Task;
-
-        public async Task SetResourceAsync(byte[] data)
+        // An exception of the callback is not hidden: the test then fails where the callback failed.
+        public async Task<int> RunAsync(string command, string arguments, CancellationToken cancellationToken = default)
         {
-            _reached.TrySetResult();
-            await result;
+            await onRun(arguments);
+            return 0;
         }
-
-        public Task<byte[]?> TryGetResourceAsync() => result;
     }
 
-    private static HelperInstance Helper() => new(
+    /// <summary>A helper for the resource with <paramref name="key"/> (<see cref="Key"/> if null).</summary>
+    private static HelperInstance Helper(ResourceKey? key = null) => new(
         new HelperDefinition { Id = "test", Label = "Test helper", Command = "sh", Arguments = "-c \"exit 0\"" },
-        Key.ResourceType, 0, 1);
+        (key ?? Key).ResourceType, 0, 1);
 
     /// <summary>A package file with <paramref name="copies"/> resources that all have <see cref="Key"/>, with data
     /// { 1 }, { 2 }, and so on.</summary>
@@ -98,10 +93,26 @@ public sealed class OutsideEditCommitTests : IDisposable
             SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
             ShellSettings = settings ?? new AppSettings(),
         };
+        _viewModels.Add(vm);
         if (launcher != null) vm.ProcessLauncher = launcher;
         await vm.OpenRecentFileCommand.ExecuteAsync(path);
         vm.HasOpenPackage.Should().BeTrue();
         return vm;
+    }
+
+    /// <summary>Hands a package to a view model that the test made itself. The package is closed if that fails.</summary>
+    private async Task AttachAsync(MainWindowViewModel vm, DbpfPackage package, string path, bool readOnly)
+    {
+        _viewModels.Add(vm);
+        try
+        {
+            await vm.AttachPackageAsync(package, path, readOnly);
+        }
+        catch
+        {
+            await package.DisposeAsync();
+            throw;
+        }
     }
 
     private static async Task SelectAsync(MainWindowViewModel vm, int index)
@@ -211,7 +222,7 @@ public sealed class OutsideEditCommitTests : IDisposable
         // the one the user edited.
         var path = await CreatePackageFileAsync(2);
         var vm = await OpenAsync(path);
-        vm.HelperClipboard = new GatedClipboard(Task.FromResult<byte[]?>([9, 9]));
+        vm.HelperClipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>([9, 9]));
         await SelectAsync(vm, 1);
         var first = vm.Resources[0];
         var second = vm.Resources[1];
@@ -246,13 +257,9 @@ public sealed class OutsideEditCommitTests : IDisposable
         var newPath = Path.Combine(_tempDir, "new.package");
         var vm = await OpenAsync(path);
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var clipboard = new GatedClipboard(result.Task);
-        vm.HelperClipboard = clipboard;
         await SelectAsync(vm, 1);
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
-        var helper = vm.ExecuteHelperAsync(Helper());
-        await Task.WhenAny(clipboard.Reached, helper).WaitAsync(TimeSpan.FromSeconds(30));
-        clipboard.Reached.IsCompleted.Should().BeTrue($"the helper runs; status: {vm.StatusMessage}");
+        var helper = await StartHelperAsync(vm, result);
 
         _dialogs.SavePaths.Enqueue(newPath);
         await vm.SaveAsCommand.ExecuteAsync(null);
@@ -334,9 +341,9 @@ public sealed class OutsideEditCommitTests : IDisposable
         {
             ResourceOpsDialogs = _ops,
             SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
-            HelperClipboard = new GatedClipboard(Task.FromResult<byte[]?>([9, 9])),
+            HelperClipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>([9, 9])),
         };
-        await vm.AttachPackageAsync(package, path, readOnly: true);
+        await AttachAsync(vm, package, path, readOnly: true);
         await SelectAsync(vm, 0);
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
 
@@ -352,13 +359,13 @@ public sealed class OutsideEditCommitTests : IDisposable
 
     /// <summary>Starts a helper on the selected row and waits until it runs; the helper returns
     /// <paramref name="result"/> when the test completes it.</summary>
-    private static async Task<Task> StartHelperAsync(MainWindowViewModel vm, TaskCompletionSource<byte[]?> result)
+    private static async Task<Task> StartHelperAsync(MainWindowViewModel vm, TaskCompletionSource<byte[]?> result,
+        ResourceKey? key = null)
     {
-        var clipboard = new GatedClipboard(result.Task);
+        var clipboard = new GatedHelperClipboard(result.Task);
         vm.HelperClipboard = clipboard;
-        var helper = vm.ExecuteHelperAsync(Helper());
-        await Task.WhenAny(clipboard.Reached, helper).WaitAsync(TimeSpan.FromSeconds(30));
-        clipboard.Reached.IsCompleted.Should().BeTrue($"the helper runs; status: {vm.StatusMessage}");
+        var helper = vm.ExecuteHelperAsync(Helper(key));
+        await clipboard.WaitUntilTheHelperRunsAsync(helper, () => vm.StatusMessage);
         return helper;
     }
 
@@ -368,7 +375,7 @@ public sealed class OutsideEditCommitTests : IDisposable
     /// </summary>
     private async Task CommitHelperEditAsync(MainWindowViewModel vm, byte[] data)
     {
-        vm.HelperClipboard = new GatedClipboard(Task.FromResult<byte[]?>(data));
+        vm.HelperClipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>(data));
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
         await vm.ExecuteHelperAsync(Helper());
         await vm.PendingSelectionTask;
@@ -480,13 +487,7 @@ public sealed class OutsideEditCommitTests : IDisposable
         var vm = await OpenAsync(path);
         await SelectAsync(vm, 0);
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var clipboard = new GatedClipboard(result.Task);
-        vm.HelperClipboard = clipboard;
-        var helper = vm.ExecuteHelperAsync(new HelperInstance(
-            new HelperDefinition { Id = "test", Label = "Test helper", Command = "sh", Arguments = "-c \"exit 0\"" },
-            stblKey.ResourceType, 0, stblKey.Instance));
-        await Task.WhenAny(clipboard.Reached, helper).WaitAsync(TimeSpan.FromSeconds(30));
-        clipboard.Reached.IsCompleted.Should().BeTrue($"the helper runs; status: {vm.StatusMessage}");
+        var helper = await StartHelperAsync(vm, result, stblKey);
 
         await vm.CleanUpDbcCommand.ExecuteAsync(null);
         vm.StatusMessage.Should().Be("DBC clean up finished");
@@ -527,6 +528,29 @@ public sealed class OutsideEditCommitTests : IDisposable
         await vm.ReplaceResourceCommand.ExecuteAsync(null);
 
         vm.StatusMessage.Should().Be("Resource not replaced: another change replaced it");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ReplaceResource_ReplacedEntryWithAKeyChangedByTheUser_ReplacesTheDataOfTheMarkedEntry()
+    {
+        // After Resource Details gave the replaced entry another key, the entry that replaced it has a different
+        // key: a restore gives no two resources with one key, so the rule for a marked resource holds again.
+        var newKey = new ResourceKey(Key.ResourceType, 0, 0x6666);
+        var path = await CreatePackageFileAsync(1);
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, 0);
+        await CommitHelperEditAsync(vm, [7]);
+        await SelectAsync(vm, 0);
+        _ops.OnResourceDetails = details => { details.SetKey(newKey); return true; };
+        await vm.ResourceDetailsCommand.ExecuteAsync(null);
+        vm.Resources[0].Key.Should().Be(newKey);
+        _ops.ReplaceFiles.Enqueue("/replacement.bin");
+        _fileSystem.SetupFile("/replacement.bin", [9, 9]);
+
+        await vm.ReplaceResourceCommand.ExecuteAsync(null);
+
+        vm.StatusMessage.Should().Be("Replaced with 2 bytes" + MarkedDeletedNote);
         await vm.DisposeAsync();
     }
 
@@ -657,9 +681,9 @@ public sealed class OutsideEditCommitTests : IDisposable
         {
             ResourceOpsDialogs = _ops,
             SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
-            HelperClipboard = new GatedClipboard(Task.FromResult<byte[]?>([9, 9])),
+            HelperClipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>([9, 9])),
         };
-        await vm.AttachPackageAsync(package, path);
+        await AttachAsync(vm, package, path, readOnly: false);
         await SelectAsync(vm, 0);
         vm.IsPackageDirty.Should().BeFalse();
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);

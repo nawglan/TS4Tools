@@ -210,7 +210,8 @@ public partial class MainWindowViewModel
     /// The current entry, or why there is none. <see cref="EntryLookupFailure.Gone"/>: no package or a different
     /// package is open, the resource was deleted and saved, or its row is gone and no resource has its key.
     /// <see cref="EntryLookupFailure.KeyNotUnique"/>: the row is gone and more than one resource has the key, marked
-    /// deleted or not (the right one cannot be told). The entry can be one
+    /// deleted or not (the right one cannot be told). <see cref="EntryLookupFailure.Superseded"/>: another change
+    /// replaced the resource, so its entry takes no change (<see cref="LookUpEntryToChange"/>). The entry can be one
     /// that is marked deleted: its row and its entry stay until the next save.
     /// </returns>
     /// <remarks>No legacy counterpart: a legacy save blocks the UI thread, so nothing can await across it.</remarks>
@@ -247,7 +248,8 @@ public partial class MainWindowViewModel
     /// change from outside the built-in editor goes into an entry that the user marked, but not into a superseded
     /// one: the next save drops it, and if the user restored it, two live resources would have one key. An entry
     /// leaves the table when the user changes its mark (<see cref="ToggleDeleted"/>): from then on the mark is the
-    /// user's. The table holds its keys weakly, so the entries of a package that was saved or closed drop out. The
+    /// user's. It also leaves when the user changes its key (Resource Details): the entry that replaced it then has
+    /// a different key. The table holds its keys weakly, so the entries of a package that was saved or closed drop out. The
     /// value is not used (<see cref="SupersededMarker"/>).
     /// </summary>
     private readonly ConditionalWeakTable<IResourceIndexEntry, object> _supersededEntries = [];
