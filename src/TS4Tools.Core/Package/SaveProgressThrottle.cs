@@ -1,50 +1,6 @@
 namespace TS4Tools.Package;
 
 /// <summary>
-/// The stage of a package save that a <see cref="PackageSaveProgress"/> report describes.
-/// </summary>
-/// <remarks>
-/// No legacy counterpart: legacy s4pi saves without reporting progress (Package.cs lines 54-174) and s4pe only
-/// shows a wait cursor (MainForm.cs lines 853-863).
-/// A later version can add phases, and a new phase can count in a different unit. A receiver must not treat an
-/// unknown phase as one that it knows: show it without a unit, for example as a share of the total.
-/// </remarks>
-public enum PackageSavePhase
-{
-    /// <summary>
-    /// The resources are being written to the new package image. <see cref="PackageSaveProgress.Completed"/> and
-    /// <see cref="PackageSaveProgress.Total"/> count resources; entries marked deleted are not counted.
-    /// </summary>
-    WritingResources,
-
-    /// <summary>
-    /// An in-place save (<see cref="DbpfPackage.SaveAsync(IProgress{PackageSaveProgress}?, CancellationToken)"/>) is
-    /// copying the finished image from its temporary file over the package's own file.
-    /// <see cref="PackageSaveProgress.Completed"/> and <see cref="PackageSaveProgress.Total"/> count bytes.
-    /// </summary>
-    ReplacingFile,
-}
-
-/// <summary>
-/// Progress of a package save, reported through an <see cref="IProgress{T}"/> passed to
-/// <see cref="DbpfPackage.SaveAsync(IProgress{PackageSaveProgress}?, CancellationToken)"/>,
-/// <see cref="DbpfPackage.SaveAsAsync(string, IProgress{PackageSaveProgress}?, CancellationToken)"/> or
-/// <see cref="DbpfPackage.SaveToStreamAsync(Stream, IProgress{PackageSaveProgress}?, CancellationToken)"/>.
-/// </summary>
-/// <remarks>
-/// Each phase starts with a report of 0 and ends with a report where <see cref="Completed"/> equals
-/// <see cref="Total"/>. In between, reports are thinned out (about one per 0.1 %), so a package with tens of
-/// thousands of resources does not produce one report per resource.
-/// No legacy counterpart: legacy s4pi saves without reporting progress (Package.cs lines 54-174).
-/// The three positional members are fixed. A later version adds data only as properties with an init accessor, so
-/// that the constructor and the deconstruction that callers use do not change.
-/// </remarks>
-/// <param name="Phase">The stage of the save; it sets the unit of <see cref="Completed"/> and <see cref="Total"/>.</param>
-/// <param name="Completed">Resources written, or bytes copied, so far.</param>
-/// <param name="Total">Resources to write, or bytes to copy, in this phase.</param>
-public readonly record struct PackageSaveProgress(PackageSavePhase Phase, long Completed, long Total);
-
-/// <summary>
 /// Thins out the progress reports of one save phase: it reports the first and the last value and otherwise only
 /// when the completed share moves to the next 1/1000.
 /// </summary>
