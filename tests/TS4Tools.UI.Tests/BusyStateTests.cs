@@ -831,7 +831,7 @@ public sealed class BusyStateTests : IDisposable
         _dialogs.SavePromptCount.Should().Be(0);
         vm.IsPackageDirty.Should().BeTrue();
         vm.StatusMessage.Should().Be(
-            "Changes from an external program were committed while the window was closing. Close the window again to save them.");
+            "Changes from an external program were committed during the close. Close again to save them.");
         await vm.DisposeAsync();
     }
 
@@ -904,6 +904,65 @@ public sealed class BusyStateTests : IDisposable
         await helper.WaitAsync(TimeSpan.FromSeconds(30));
         vm.IsPackageDirty.Should().BeTrue("the user did not commit, and the earlier changes are still not saved");
         await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ClosePackage_HelperCommitsWhileTheSavePromptIsOpen_DontSave_ThePackageStaysOpen()
+    {
+        // The save prompt of the close is open for the changes the package has then. The helper ends and the user
+        // commits; nothing holds the busy state, so the commit is applied at once. "Don't save" was not asked for
+        // that commit: before the fix the package closed and the commit was lost with no prompt (only the window
+        // close refused).
+        var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (vm, path, helper) = await StartHelperOnDirtyPackageAsync(result);
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.WhileSavePromptIsShown = async () =>
+        {
+            result.SetResult([9, 9]);
+            await helper.WaitAsync(TimeSpan.FromSeconds(30));
+        };
+
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+        _dialogs.WhileSavePromptIsShown = null;
+
+        vm.PackagePath.Should().Be(path, "the close is refused: the answer did not cover the commit");
+        vm.IsPackageDirty.Should().BeTrue();
+        vm.StatusMessage.Should().Be(
+            "Changes from an external program were committed during the close. Close again to save them.");
+
+        // The next close asks again, and the user now answers for the commit too.
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+        _dialogs.SavePromptCount.Should().Be(2);
+        vm.PackagePath.Should().BeNullOrEmpty("the user declined to save with the commit in the package");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task CloseWindow_HelperCommitsWhileTheSavePromptIsOpen_Save_TheWindowClosesWithTheCommitSaved()
+    {
+        // A commit that is applied before the save of the close starts is in that save: the close is not refused.
+        var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (vm, path, helper) = await StartHelperOnDirtyPackageAsync(result);
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.Save);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.WhileSavePromptIsShown = async () =>
+        {
+            result.SetResult([9, 9]);
+            await helper.WaitAsync(TimeSpan.FromSeconds(30));
+        };
+
+        var canClose = await vm.PrepareWindowCloseAsync();
+        _dialogs.WhileSavePromptIsShown = null;
+
+        canClose.Should().BeTrue("the save of the close has the commit");
+        _dialogs.SavePromptCount.Should().Be(1);
+        vm.IsPackageDirty.Should().BeFalse();
+        await vm.DisposeAsync();
+        await using var saved = await DbpfPackage.OpenAsync(path);
+        var entry = saved.Resources.Should().ContainSingle().Subject;
+        (await saved.GetResourceDataAsync(entry)).ToArray().Should().Equal(9, 9);
     }
 
     [Fact]

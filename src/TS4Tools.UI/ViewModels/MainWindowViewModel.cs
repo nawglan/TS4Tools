@@ -824,6 +824,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         if (_isPackageDirty)
         {
+            // The answer to the prompt is for the changes the package has when the prompt opens. An external
+            // editor or helper can commit while the prompt is open (issue #160).
+            var commitsAnswered = _editCommitsDone;
             var choice = await _dialogs.AskSaveChangesAsync();
             if (choice == SavePromptResult.Cancel) return false;
 
@@ -840,6 +843,20 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                     ? await SavePackageAsync()
                     : await SavePackageAsAsync();
                 if (!saved) return false;
+
+                // The save has every commit that was applied before it started. A commit cannot be applied
+                // during the save (it waits for the busy state), so one counted since then came after the save.
+                commitsAnswered = _editCommitsAtSaveStart;
+            }
+
+            // A commit that the answer does not cover ("Don't save" given before it, or a save that ended before
+            // it) would be lost with the package. The package stays open with its flag, and the next close asks
+            // again. No legacy counterpart: the legacy window is disabled while the program runs.
+            if (_editCommitsDone != commitsAnswered)
+            {
+                MarkPackageDirty();
+                StatusMessage = EditCommittedDuringCloseMessage;
+                return false;
             }
 
             SetPackageDirty(false);
@@ -897,11 +914,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         if (RefuseWhileEditCommitPending()) return false;
 
-        // An external editor or helper can end during the awaits below and commit after the save of the close
-        // (issue #160). No legacy counterpart: the legacy window is disabled while the program runs.
-        var commitsBefore = _editCommitsDone;
         if (HasUnsavedChanges && !await ConfirmClosePackageAsync()) return false;
 
+        // ConfirmClosePackageAsync refuses for a commit that its prompt or its save does not cover. An external
+        // editor or helper can also end during the save of the settings below, and commit with no save after it
+        // (issue #160). No legacy counterpart: the legacy window is disabled while the program runs.
+        var commitsBefore = _editCommitsDone;
         storeShellSettings?.Invoke();
         await SaveSettingsAsync();
 
@@ -914,14 +932,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         if (RefuseWhileEditCommitPending()) return false;
 
-        // A commit that was applied during the awaits above is not in the file if it came after the save of the
-        // close. The window stays open, and the next close asks to save again. The dirty flag is set again: the close
-        // cleared it after its save, and the commit can come before or after that.
+        // A commit that was applied while the settings were saved is not in the file. The window stays open, and
+        // the next close asks to save.
         if (_editCommitsDone != commitsBefore)
         {
             MarkPackageDirty();
-            StatusMessage = "Changes from an external program were committed while the window was closing. " +
-                "Close the window again to save them.";
+            StatusMessage = EditCommittedDuringCloseMessage;
             return false;
         }
         return true;

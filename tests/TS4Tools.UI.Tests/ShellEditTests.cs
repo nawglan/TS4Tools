@@ -378,7 +378,7 @@ public sealed class ShellEditTests
         canClose.Should().BeFalse("the change of the hex editor is not saved");
         vm.IsPackageDirty.Should().BeTrue();
         vm.StatusMessage.Should().Be(
-            "Changes from an external program were committed while the window was closing. Close the window again to save them.");
+            "Changes from an external program were committed during the close. Close again to save them.");
     }
 
     [Fact]

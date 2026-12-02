@@ -367,10 +367,23 @@ public partial class MainWindowViewModel
     private int _editCommitsPending;
 
     /// <summary>
-    /// Counts the commits of external editors and helpers, and the hex editor changes applied. The window close
-    /// compares it across its awaits: a commit that was applied after the save of the close is not in the file.
+    /// Counts the commits of external editors and helpers, and the hex editor changes applied. The close of the
+    /// package and of the window compare it across their awaits (ConfirmClosePackageAsync, PrepareWindowCloseAsync):
+    /// a commit that was applied after the save prompt was answered "Don't save", or after the save of the close,
+    /// is not in the file.
     /// </summary>
     private int _editCommitsDone;
+
+    /// <summary>
+    /// The value of <see cref="_editCommitsDone"/> when the last save started (TryBeginSave). That save has every
+    /// commit counted up to this value; a commit counted later came after it, because a commit waits for the busy
+    /// state of a save.
+    /// </summary>
+    private int _editCommitsAtSaveStart;
+
+    /// <summary>The status of a close that is refused because a commit was applied that its save does not have.</summary>
+    private const string EditCommittedDuringCloseMessage =
+        "Changes from an external program were committed during the close. Close again to save them.";
 
     /// <summary>
     /// If the commit of an external editor or helper is pending, says so in the status bar and returns true; the
