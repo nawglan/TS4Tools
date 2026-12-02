@@ -164,7 +164,85 @@ public class PathRedactorTests
         PathRules.Windows.ProfileToken.Should().Be("%USERPROFILE%");
         PathRules.MacOS.ProfileToken.Should().Be("~");
         PathRules.Unix.ProfileToken.Should().Be("~");
-        new PathRedactor("/home/al", null, PathRules.Unix).ProfileToken.Should().Be("~");
+        new PathRedactor("/home/al", null, PathRules.Unix).Rules.ProfileToken.Should().Be("~");
+    }
+
+    [Fact]
+    public void CreateOrNone_FirstFactoryThrows_TheSecondIsUsed()
+    {
+        var redactor = PathRedactor.CreateOrNone(() => throw new InvalidOperationException("alias"), () => Unix());
+        redactor.Redact("'/home/al/x'").Should().Be("'~/x'");
+    }
+
+    [Fact]
+    public void CreateOrNone_AllFactoriesThrow_GivesNone() =>
+        PathRedactor.CreateOrNone(() => throw new InvalidOperationException("alias"), () => throw new PlatformNotSupportedException())
+            .Should().BeSameAs(PathRedactor.None);
+
+    [Fact]
+    public void Redact_TextWithoutASeparator_IsTheSameInstance()
+    {
+        string text = "IOException: the file is locked";
+        Unix().Redact(text).Should().BeSameAs(text);
+        Windows().Redact(text).Should().BeSameAs(text);
+        Unix().With([new("/data/Mods", "Mods")]).Redact(text).Should().BeSameAs(text);
+    }
+
+    [Fact]
+    public void Redact_Windows_DriveRelativeText_IsHandledAsBefore()
+    {
+        var r = Windows();
+        r.Redact("C:").Should().Be("C:");
+        r.Redact("C:al").Should().Be("C:al");
+        r.Redact(@"'C:Users\al\x' 'C:/Users/al/x'").Should().Be(@"'C:Users\al\x' '%USERPROFILE%/x'");
+    }
+
+    [Fact]
+    public void Redact_ReplacementWithoutASeparator_StillMatches()
+    {
+        // With accepts a path without a separator; the fast path for text without a separator must not skip it.
+        var r = Unix().With([new("Mods", "M")]);
+        r.Redact("in Mods now").Should().Be("in M now");
+    }
+
+    [Theory]
+    [InlineData(@"C:\Users\JOHNSM~1\AppData\Local\Temp\2")]
+    [InlineData(@"C:\Users\JOHNSM~1\AppData\Local\Temp\Low\")]
+    [InlineData(@"c:\users\johnsm~1\appdata\LOCAL\temp")]
+    [InlineData("C:/Users/JOHNSM~1/AppData/Local/Temp/2")]
+    public void ProfileAliases_TempWithASubfolder_IsAnAlias(string temp)
+    {
+        var aliases = PathRedactor.ProfileAliases(@"C:\Users\John Smith", null, [temp], PathRules.Windows);
+        aliases.Should().ContainSingle();
+        PathRules.Windows.PathEquals(aliases[0], @"C:\Users\JOHNSM~1").Should().BeTrue(aliases[0]);
+    }
+
+    [Fact]
+    public void ProfileAliases_TempNameThatOnlyStartsWithTemp_GivesNoAlias() =>
+        PathRedactor.ProfileAliases(@"C:\Users\John Smith", null, [@"C:\Users\JOHNSM~1\AppData\Local\Temporary"], PathRules.Windows)
+            .Should().BeEmpty();
+
+    [Theory]
+    [InlineData(null, @"D:\Build\AppData\Local\Temp")]
+    [InlineData(null, @"C:\Users\AppData\Local\Temp")]
+    [InlineData(null, @"C:\Users\al\scratch\AppData\Local\Temp")]
+    [InlineData(@"C:\Users", null)]
+    [InlineData(@"C:\Users\al\scratch", null)]
+    [InlineData(@"D:\al", null)]
+    public void ProfileAliases_OtherFolder_IsNotAnAlias(string? profileVariable, string? temp) =>
+        PathRedactor.ProfileAliases(@"C:\Users\al", profileVariable, [temp], PathRules.Windows).Should().BeEmpty();
+
+    [Fact]
+    public void ProfileAliases_SiblingName_IsAnAlias() =>
+        PathRedactor.ProfileAliases(@"C:\Users\John Smith", @"c:/USERS/JOHNSM~1/", [], PathRules.Windows)
+            .Should().Equal("c:/USERS/JOHNSM~1");
+
+    [Fact]
+    public void ForUser_TempAboveTheProfile_DoesNotHideOtherAccounts()
+    {
+        var r = PathRedactor.ForUser(@"C:\Users\al", @"C:\Users\Documents", null, [@"C:\Users\AppData\Local\Temp"], PathRules.Windows);
+        r.Redact(@"'C:\Users\bob\x'").Should().Be(@"'C:\Users\bob\x'");
+        r.Redact(@"'C:\Users\Documents\x'").Should().Be(@"'{Documents}\x'");
     }
 
     [Fact]

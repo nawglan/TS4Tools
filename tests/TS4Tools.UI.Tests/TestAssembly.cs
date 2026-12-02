@@ -17,9 +17,12 @@ namespace TS4Tools.UI.Tests
         /// Error text of the UI hides nothing in this assembly. Outside a test, it hides the real user profile, and
         /// the temp folder that the tests use is below the profile on Windows (and so is a checkout below the home
         /// folder): a test that asserts error text with a real path would change with the machine. Tests of the
-        /// redaction use a fake profile with <see cref="ErrorText.UseRedactor"/>.
+        /// redaction use a fake profile with <see cref="ErrorText.UseRedactor"/>. The scope is kept for the life of
+        /// the process.
         /// </summary>
         [ModuleInitializer]
-        internal static void Initialize() => ErrorText.Fallback = PathRedactor.None;
+        internal static void Initialize() => _fallbackScope = ErrorText.UseFallback(PathRedactor.None);
+
+        private static IDisposable? _fallbackScope;
     }
 }

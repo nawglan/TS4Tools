@@ -183,6 +183,57 @@ public class PathRedactionCliTests
     }
 
     [Fact]
+    public async Task UsageError_EchoedArgumentHidesTheAccountName()
+    {
+        // A path given where the key goes: the usage error repeats the argument.
+        using var scratch = new Scratch();
+        var (profile, redactor) = FakeProfile(scratch);
+        var (ok, _) = await ModsAsync(profile);
+        string notAKey = Path.Combine(profile, "stbl.bin");
+
+        var run = await CliRunner.RunAsync(redactor, "extract", ok, notAKey, Path.Combine(profile, "out.bin"));
+
+        run.ExitCode.Should().Be(ExitCodes.Usage, run.Err);
+        run.Err.Should().Contain($"error: invalid resource key '{T}{Path.DirectorySeparatorChar}stbl.bin'");
+        ShouldNotShowMarker(run);
+    }
+
+    [Fact]
+    public async Task UnexpectedException_ErrorLineHidesTheAccountName()
+    {
+        // An exception of a type that CliApp does not expect (here from the output writer) goes to the last catch.
+        using var scratch = new Scratch();
+        var (profile, redactor) = FakeProfile(scratch);
+        var (ok, _) = await ModsAsync(profile);
+        string outFile = Path.Combine(profile, "out.txt");
+        using var stdout = new ThrowingWriter(new InvalidOperationException($"cannot write to '{outFile}'"));
+        using var stderr = new StringWriter();
+
+        int code = await CliApp.RunAsync(["info", ok], stdout, stderr, redactor);
+
+        code.Should().Be(ExitCodes.Failure);
+        stderr.ToString().Should().Contain(
+            $"error: InvalidOperationException: cannot write to '{T}{Path.DirectorySeparatorChar}out.txt'");
+        stderr.ToString().Should().NotContain(Marker);
+    }
+
+    /// <summary>A writer that throws <paramref name="error"/> on every write.</summary>
+    private sealed class ThrowingWriter(Exception error) : TextWriter
+    {
+        public override Encoding Encoding => Encoding.UTF8;
+
+        public override void Write(char value) => throw error;
+
+        public override void Write(string? value) => throw error;
+
+        public override void WriteLine(string? value) => throw error;
+
+        public override Task WriteAsync(string? value) => throw error;
+
+        public override Task WriteLineAsync(string? value) => throw error;
+    }
+
+    [Fact]
     public async Task Unpack_WarningLinesHideTheAccountName()
     {
         using var scratch = new Scratch();

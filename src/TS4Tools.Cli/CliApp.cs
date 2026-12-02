@@ -36,12 +36,10 @@ internal static class CliApp
         (ResourceCommands.ReplaceSpec, ResourceCommands.ReplaceAsync),
     ];
 
-    /// <summary>Runs a command with <see cref="PathRedactor.Default"/>, the redactor for the user that runs the tool.</summary>
-    public static Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr,
-        CancellationToken cancellationToken = default) =>
-        RunAsync(args, stdout, stderr, PathRedactor.Default, cancellationToken);
-
-    /// <summary>Runs a command; <paramref name="redactor"/> hides folders in error, warning and scan output.</summary>
+    /// <summary>
+    /// Runs a command; <paramref name="redactor"/> hides folders in error, warning and scan output. The tool passes
+    /// <see cref="PathRedactor.Default"/>, the redactor for the user that runs it.
+    /// </summary>
     public static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr,
         PathRedactor redactor, CancellationToken cancellationToken = default)
     {

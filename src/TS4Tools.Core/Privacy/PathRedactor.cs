@@ -48,6 +48,12 @@ public sealed class PathRules
     /// <summary>True when <paramref name="c"/> is a path separator under these rules.</summary>
     internal bool IsSeparator(char c) => c == '/' || (BackslashIsSeparator && c == '\\');
 
+    /// <summary>
+    /// <paramref name="c"/> in a form where two characters are the same under these rules (<see cref="CharEquals"/>)
+    /// exactly when their forms are equal: a separator is <c>/</c>, and without case a letter is upper case.
+    /// </summary>
+    internal char Fold(char c) => IsSeparator(c) ? '/' : IgnoreCase ? char.ToUpperInvariant(c) : c;
+
     /// <summary>True when two path characters are the same under these rules (all separators are the same).</summary>
     internal bool CharEquals(char a, char b)
     {
@@ -135,9 +141,15 @@ public sealed class PathRedactor
     private const string WindowsTempBelowProfile = @"\AppData\Local\Temp";
 
     private static readonly Lazy<PathRedactor> CurrentUser =
-        new(() => CreateOrNone(ForCurrentUser), LazyThreadSafetyMode.ExecutionAndPublication);
+        new(() => CreateOrNone(ForCurrentUser, CurrentProfileOnly), LazyThreadSafetyMode.ExecutionAndPublication);
 
     private readonly PathReplacement[] _replacements;
+
+    /// <summary>The first character of each replacement path, folded by <see cref="PathRules.Fold"/>.</summary>
+    private readonly char[] _firstChars;
+
+    /// <summary>True when every replacement path holds a separator: text without one then has nothing to hide.</summary>
+    private readonly bool _allHaveSeparator;
 
     /// <summary>
     /// Hides <paramref name="profileFolder"/> (as <c>~</c>, or <c>%USERPROFILE%</c> under <see cref="PathRules.Windows"/>),
@@ -164,6 +176,8 @@ public sealed class PathRedactor
             .Select(r => new PathReplacement(rules.TrimSeparators(r.Path), r.Replacement ?? string.Empty))
             .OrderByDescending(r => r.Path.Length)
             .ToArray();
+        _firstChars = Array.ConvertAll(_replacements, r => rules.Fold(r.Path[0]));
+        _allHaveSeparator = Array.TrueForAll(_replacements, r => r.Path.Any(rules.IsSeparator));
         Replacements = Array.AsReadOnly(_replacements);
     }
 
@@ -172,7 +186,7 @@ public sealed class PathRedactor
 
     /// <summary>
     /// The redactor for the user that runs this process, built once by <see cref="ForCurrentUser"/>. It never throws:
-    /// when the folders of the user cannot be read, it is a redactor that hides nothing.
+    /// when that fails, it hides the profile folder only, and when that fails too, it hides nothing.
     /// </summary>
     public static PathRedactor Default => CurrentUser.Value;
 
@@ -181,9 +195,6 @@ public sealed class PathRedactor
 
     /// <summary>How paths compare.</summary>
     internal PathRules Rules { get; }
-
-    /// <summary>The text shown in place of the user profile folder.</summary>
-    internal string ProfileToken => Rules.ProfileToken;
 
     /// <summary>
     /// A redactor for the user profile and Documents folders of the user that runs this process, from
@@ -207,21 +218,46 @@ public sealed class PathRedactor
         IEnumerable<string?> tempFolders, PathRules rules) =>
         new(Folders(profile, ProfileAliases(profile, profileVariable, tempFolders, rules), documents, rules), rules);
 
+    /// <summary>The fallback of <see cref="Default"/> when <see cref="ForCurrentUser"/> throws: the profile folder only.</summary>
+    private static PathRedactor CurrentProfileOnly() =>
+        new(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), null, PathRules.Current);
+
     /// <summary>
-    /// The result of <paramref name="factory"/>, or <see cref="None"/> when it throws. The default redactor is used by
-    /// every error handler, so it must not replace the error it reports with an error of its own.
+    /// The result of the first of <paramref name="factories"/> that does not throw, or <see cref="None"/> when all of
+    /// them throw. Each failure writes one trace warning with the type of the exception (not its message, which can
+    /// hold a path). The default redactor is used by every error handler, so it must not replace the error it reports
+    /// with an error of its own, and a failure in one part must not turn off all redaction.
     /// </summary>
-    internal static PathRedactor CreateOrNone(Func<PathRedactor> factory)
+    internal static PathRedactor CreateOrNone(params Func<PathRedactor>[] factories)
     {
-        ArgumentNullException.ThrowIfNull(factory);
+        ArgumentNullException.ThrowIfNull(factories);
+        for (int i = 0; i < factories.Length; i++)
+        {
+            try
+            {
+                var redactor = factories[i]();
+                if (redactor is not null) return redactor;
+            }
+            // Any failure: the redactor must never throw in an error handler.
+            catch (Exception ex)
+            {
+                TraceFailure(i, factories.Length, ex);
+            }
+        }
+        return None;
+    }
+
+    private static void TraceFailure(int level, int levels, Exception ex)
+    {
         try
         {
-            return factory() ?? None;
+            Trace.TraceWarning(
+                $"TS4Tools.Privacy.PathRedactor: building the redactor (level {level + 1} of {levels}) failed with {ex.GetType().Name}; "
+                + (level + 1 < levels ? "trying a simpler one." : "error text is not redacted."));
         }
-        // Any failure: the redactor must never throw in an error handler.
+        // A trace listener that fails must not make the redactor throw.
         catch (Exception)
         {
-            return None;
         }
     }
 
@@ -229,8 +265,11 @@ public sealed class PathRedactor
     /// Other text forms of <paramref name="profile"/> that Windows can put into paths, without P/Invoke: the raw
     /// <c>USERPROFILE</c> variable, and the folder above <c>\AppData\Local\Temp</c> in each temp folder (Windows
     /// writes the temp folder in 8.3 short form when the account name has a space, for example
-    /// <c>C:\Users\JOHNSM~1\AppData\Local\Temp</c>). A form that is the profile text, a duplicate, or a file system
-    /// root is left out. Under other rules than <see cref="PathRules.Windows"/> the list is empty.
+    /// <c>C:\Users\JOHNSM~1\AppData\Local\Temp</c>, or with a subfolder such as <c>...\Temp\2</c> in a Remote
+    /// Desktop session). A form is kept only when it is another name of the profile folder: its parent folder is the
+    /// parent folder of the profile, and its last name differs. So another drive, a folder above the profile and a
+    /// folder below it are left out, and so are duplicates. Under other rules than <see cref="PathRules.Windows"/> the
+    /// list is empty.
     /// </summary>
     internal static IReadOnlyList<string> ProfileAliases(
         string? profile, string? profileVariable, IEnumerable<string?> tempFolders, PathRules rules)
@@ -238,13 +277,21 @@ public sealed class PathRedactor
         ArgumentNullException.ThrowIfNull(tempFolders);
         ArgumentNullException.ThrowIfNull(rules);
         if (rules != PathRules.Windows || rules.IsRootOrEmpty(profile)) return [];
+        string profileText = rules.TrimSeparators(profile);
+        int profileCut = LastSeparator(profileText, rules);
+        if (profileCut < 0) return [];
+        string profileParent = profileText[..profileCut], profileName = profileText[(profileCut + 1)..];
 
         var aliases = new List<string>();
         void AddAlias(string? candidate)
         {
             if (rules.IsRootOrEmpty(candidate)) return;
             string trimmed = rules.TrimSeparators(candidate);
-            if (rules.PathEquals(trimmed, profile) || aliases.Exists(a => rules.PathEquals(a, trimmed))) return;
+            int cut = LastSeparator(trimmed, rules);
+            // Another name of the profile folder: the same parent folder and another last name.
+            if (cut < 0 || !rules.PathEquals(trimmed[..cut], profileParent)
+                || rules.PathEquals(trimmed[(cut + 1)..], profileName)) return;
+            if (aliases.Exists(a => rules.PathEquals(a, trimmed))) return;
             aliases.Add(trimmed);
         }
 
@@ -253,14 +300,30 @@ public sealed class PathRedactor
         {
             if (rules.IsRootOrEmpty(temp)) continue;
             string trimmed = rules.TrimSeparators(temp);
-            int at = trimmed.Length - WindowsTempBelowProfile.Length;
-            if (at <= 0) continue;
-            bool endsWithTemp = true;
-            for (int k = 0; k < WindowsTempBelowProfile.Length && endsWithTemp; k++)
-                endsWithTemp = rules.CharEquals(trimmed[at + k], WindowsTempBelowProfile[k]);
-            if (endsWithTemp) AddAlias(trimmed[..at]);
+            // \AppData\Local\Temp at the end, or followed by a subfolder (\Temp\2, \Temp\Low).
+            for (int at = 1; at + WindowsTempBelowProfile.Length <= trimmed.Length; at++)
+            {
+                int end = at + WindowsTempBelowProfile.Length;
+                if ((end == trimmed.Length || rules.IsSeparator(trimmed[end]))
+                    && RegionEquals(trimmed, at, WindowsTempBelowProfile, rules))
+                    AddAlias(trimmed[..at]);
+            }
         }
         return aliases;
+    }
+
+    private static int LastSeparator(string path, PathRules rules)
+    {
+        for (int i = path.Length - 1; i >= 0; i--)
+            if (rules.IsSeparator(path[i])) return i;
+        return -1;
+    }
+
+    private static bool RegionEquals(string text, int at, string part, PathRules rules)
+    {
+        for (int k = 0; k < part.Length; k++)
+            if (!rules.CharEquals(text[at + k], part[k])) return false;
+        return true;
     }
 
     /// <summary>A redactor that also hides <paramref name="extra"/>, with the same rules.</summary>
@@ -274,13 +337,18 @@ public sealed class PathRedactor
     public string Redact(string? text)
     {
         if (string.IsNullOrEmpty(text) || _replacements.Length == 0) return text ?? string.Empty;
+        // A scan can hold thousands of replacements: skip text and positions where none of them can match.
+        if (_allHaveSeparator && !HasSeparator(text)) return text;
         StringBuilder? sb = null;
         int copied = 0;
         for (int i = 0; i < text.Length; i++)
         {
             if (i > 0 && IsNameCharBefore(text[i - 1])) continue;
-            foreach (var r in _replacements)
+            char first = Rules.Fold(text[i]);
+            for (int j = 0; j < _replacements.Length; j++)
             {
+                if (_firstChars[j] != first) continue;
+                var r = _replacements[j];
                 if (!MatchesAt(text, i, r.Path)) continue;
                 sb ??= new StringBuilder(text.Length);
                 sb.Append(text, copied, i - copied).Append(r.Replacement);
@@ -336,6 +404,9 @@ public sealed class PathRedactor
         if (next == '.') return end + 1 == text.Length || !IsNameChar(text[end + 1]);
         return !IsNameChar(next);
     }
+
+    private bool HasSeparator(string text) =>
+        Rules.BackslashIsSeparator ? text.AsSpan().IndexOfAny('/', '\\') >= 0 : text.Contains('/');
 
     /// <summary>A character that can be part of a folder name: a letter, a digit, <c>_</c> or <c>-</c>.</summary>
     private static bool IsNameChar(char c) => char.IsLetterOrDigit(c) || c is '_' or '-';

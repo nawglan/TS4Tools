@@ -78,8 +78,7 @@ public partial class ErrorTextConventionTests
     [Fact]
     public void UiAndCli_ShowExceptionTextOnlyThroughTheRedactor()
     {
-        var root = FindRepoRoot();
-        Assert.SkipUnless(Directory.Exists(Path.Combine(root, "src", "TS4Tools.UI")), "source tree not available");
+        var root = FindSourceRoot();
 
         var violations = new List<string>();
         var allowUsed = new int[AllowList.Length];
@@ -257,11 +256,21 @@ public partial class ErrorTextConventionTests
                 .Any(part => part is "bin" or "obj"))
             .Order(StringComparer.Ordinal);
 
-    private static string FindRepoRoot()
+    /// <summary>
+    /// The folder above the test binaries that holds the sources this test reads. Tests always run from a checkout
+    /// (CI and the release workflow run <c>dotnet test</c> in one), so a missing folder fails the test: a skip would
+    /// turn the privacy check off without anything turning red.
+    /// </summary>
+    private static string FindSourceRoot()
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "TS4Tools.sln")))
-            dir = dir.Parent;
-        return dir?.FullName ?? AppContext.BaseDirectory;
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+        {
+            if (Directory.Exists(Path.Combine(dir.FullName, "src", "TS4Tools.UI"))
+                && Directory.Exists(Path.Combine(dir.FullName, "src", "TS4Tools.Cli")))
+                return dir.FullName;
+        }
+        Assert.Fail($"no folder above {AppContext.BaseDirectory} holds src/TS4Tools.UI and src/TS4Tools.Cli; " +
+            "this test reads those sources and must run from a checkout");
+        return string.Empty;
     }
 }

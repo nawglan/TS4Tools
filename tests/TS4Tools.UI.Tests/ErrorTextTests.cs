@@ -97,6 +97,19 @@ public sealed class ErrorTextTests : IDisposable
     }
 
     [Fact]
+    public void UseFallback_Null_UsesTheDefaultUntilTheScopeEnds()
+    {
+        // The UI test assembly runs its tests one at a time (TestAssembly.cs), so no other test sees this change.
+        using (ErrorText.UseFallback(null))
+        {
+            ErrorText.Fallback.Should().BeSameAs(PathRedactor.Default);
+            ErrorText.Redactor.Should().BeSameAs(PathRedactor.Default);
+        }
+        ErrorText.Fallback.Should().BeSameAs(PathRedactor.None);
+        ErrorText.Redactor.Should().BeSameAs(PathRedactor.None);
+    }
+
+    [Fact]
     public void UseRedactor_RestoresTheFallbackWhenDisposed()
     {
         var ex = MissingFileException();

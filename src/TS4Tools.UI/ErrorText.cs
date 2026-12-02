@@ -24,14 +24,9 @@ internal static class ErrorText
 
     /// <summary>
     /// The redactor outside a <see cref="UseRedactor"/> scope, for the whole process: <see cref="PathRedactor.Default"/>
-    /// unless it is set. The UI test assembly sets it to <see cref="PathRedactor.None"/> once, so that its error text
-    /// does not depend on where the tests run (the temp folder is below the profile on Windows). Null restores the default.
+    /// unless a <see cref="UseFallback"/> scope sets another one.
     /// </summary>
-    internal static PathRedactor Fallback
-    {
-        get => Volatile.Read(ref _fallback) ?? PathRedactor.Default;
-        set => Volatile.Write(ref _fallback, value);
-    }
+    internal static PathRedactor Fallback => Volatile.Read(ref _fallback) ?? PathRedactor.Default;
 
     /// <summary>The message of <paramref name="exception"/>, redacted.</summary>
     public static string Of(Exception exception) => Redactor.RedactMessage(exception);
@@ -66,6 +61,30 @@ internal static class ErrorText
         var previous = Override.Value;
         Override.Value = redactor;
         return new Scope(previous);
+    }
+
+    /// <summary>
+    /// Sets <see cref="Fallback"/> for the whole process until the scope is disposed; null gives
+    /// <see cref="PathRedactor.Default"/>. Disposing the scope restores the earlier value. For tests: the UI test
+    /// assembly sets <see cref="PathRedactor.None"/> once, so that its error text does not depend on where the tests run
+    /// (the temp folder is below the profile on Windows).
+    /// </summary>
+    internal static IDisposable UseFallback(PathRedactor? redactor)
+    {
+        var previous = Interlocked.Exchange(ref _fallback, redactor);
+        return new FallbackScope(previous);
+    }
+
+    private sealed class FallbackScope(PathRedactor? previous) : IDisposable
+    {
+        private bool _disposed;
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            Volatile.Write(ref _fallback, previous);
+        }
     }
 
     private sealed class Scope(PathRedactor? previous) : IDisposable
