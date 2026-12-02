@@ -27,6 +27,7 @@ internal sealed class PackageWriter
     private readonly List<ResourceIndexEntry> _resources;
     private readonly Stream? _sourceStream;
     private readonly SemaphoreSlim? _sourceLock;
+    private readonly IProgress<PackageSaveProgress>? _progress;
 
     /// <summary>
     /// Converts a long value to uint with overflow checking for DBPF 4GB limit.
@@ -39,12 +40,22 @@ internal sealed class PackageWriter
         return (uint)value;
     }
 
-    public PackageWriter(DbpfPackage package, List<ResourceIndexEntry> resources, Stream? sourceStream, SemaphoreSlim? sourceLock = null)
+    /// <param name="package">The package whose header is written.</param>
+    /// <param name="resources">The index entries to write; deleted entries are skipped.</param>
+    /// <param name="sourceStream">The package's backing stream, from which unchanged chunks are copied.</param>
+    /// <param name="sourceLock">Serializes access to <paramref name="sourceStream"/>.</param>
+    /// <param name="progress">
+    /// Receives <see cref="PackageSavePhase.WritingResources"/> reports. No legacy counterpart: progress reporting is
+    /// purely additive and does not change what is written.
+    /// </param>
+    public PackageWriter(DbpfPackage package, List<ResourceIndexEntry> resources, Stream? sourceStream, SemaphoreSlim? sourceLock = null,
+        IProgress<PackageSaveProgress>? progress = null)
     {
         _package = package;
         _resources = resources;
         _sourceStream = sourceStream;
         _sourceLock = sourceLock;
+        _progress = progress;
     }
 
     public async Task WriteAsync(Stream output, CancellationToken cancellationToken)
@@ -57,10 +68,12 @@ internal sealed class PackageWriter
         var types = new HashSet<uint>();
         var groups = new HashSet<uint>();
         var instanceHighs = new HashSet<uint>();
+        int resourcesToWrite = 0;
 
         foreach (var entry in _resources)
         {
             if (entry.IsDeleted) continue;
+            resourcesToWrite++;
             types.Add(entry.Key.ResourceType);
             groups.Add(entry.Key.ResourceGroup);
             instanceHighs.Add((uint)(entry.Key.Instance >> 32));
@@ -74,6 +87,10 @@ internal sealed class PackageWriter
 
         // Prepare new entries with updated offsets
         var newEntries = new List<(ResourceIndexEntry Entry, byte[] Data)>();
+
+        // No legacy counterpart: progress is reported after each resource is written (thinned out by the throttle).
+        var progress = new SaveProgressThrottle(_progress, PackageSavePhase.WritingResources, resourcesToWrite);
+        progress.Report(0);
 
         foreach (var entry in _resources)
         {
@@ -120,6 +137,7 @@ internal sealed class PackageWriter
             // Write resource data
             await output.WriteAsync(dataToWrite, cancellationToken).ConfigureAwait(false);
             newEntries.Add((newEntry, dataToWrite));
+            progress.Report(newEntries.Count);
         }
 
         // Reuse a single buffer for all 4-byte writes to reduce allocations

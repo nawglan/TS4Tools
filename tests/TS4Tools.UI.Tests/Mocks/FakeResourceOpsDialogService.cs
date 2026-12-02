@@ -61,10 +61,14 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
         return Task.FromResult(OnResourceDetails(details));
     }
 
-    public Task<bool> ShowImportBatchAsync(ImportBatchViewModel batch)
+    /// <summary>Awaited while the Import Batch dialog is shown: what the user does in the window meanwhile.</summary>
+    public Func<Task>? WhileImportBatchIsShown { get; set; }
+
+    public async Task<bool> ShowImportBatchAsync(ImportBatchViewModel batch)
     {
         BatchesShown.Add(batch);
-        return Task.FromResult(OnImportBatch(batch));
+        if (WhileImportBatchIsShown is { } action) await action();
+        return OnImportBatch(batch);
     }
 
     public Task<IReadOnlyList<string>> PickImportFilesAsync(string title, bool allowMultiple) =>
@@ -73,8 +77,14 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     public Task<IReadOnlyList<string>> PickPackagesAsync(string title) =>
         Task.FromResult(Packages.Count > 0 ? Packages.Dequeue() : (IReadOnlyList<string>)[]);
 
-    public Task<string?> PickReplaceFileAsync(string title, uint resourceType) =>
-        Task.FromResult(ReplaceFiles.Count > 0 ? ReplaceFiles.Dequeue() : null);
+    /// <summary>If set, the replace-file picker stays open until this task completes.</summary>
+    public Task? ReplaceFileGate { get; set; }
+
+    public async Task<string?> PickReplaceFileAsync(string title, uint resourceType)
+    {
+        if (ReplaceFileGate is { } gate) await gate;
+        return ReplaceFiles.Count > 0 ? ReplaceFiles.Dequeue() : null;
+    }
 
     public Task<string?> PickExportFileAsync(string suggestedFileName, string? startFolder = null)
     {
@@ -95,11 +105,23 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     public Task<string?> PickExportPackageAsync() =>
         Task.FromResult(ExportPackages.Count > 0 ? ExportPackages.Dequeue() : null);
 
-    public Task<OverwritePromptResult> AskOverwriteAsync(string path) =>
-        Task.FromResult(OverwriteAnswers.Count > 0 ? OverwriteAnswers.Dequeue() : OverwritePromptResult.No);
+    /// <summary>Awaited while the overwrite prompt is shown: what the user does in the window meanwhile.</summary>
+    public Func<Task>? WhileOverwriteIsShown { get; set; }
 
-    public Task<YesNoCancelResult> AskYesNoCancelAsync(string message, string title) =>
-        Task.FromResult(YesNoCancelAnswer);
+    public async Task<OverwritePromptResult> AskOverwriteAsync(string path)
+    {
+        if (WhileOverwriteIsShown is { } action) await action();
+        return OverwriteAnswers.Count > 0 ? OverwriteAnswers.Dequeue() : OverwritePromptResult.No;
+    }
+
+    /// <summary>Awaited while a Yes/No/Cancel prompt is shown: what the user does in the window meanwhile.</summary>
+    public Func<Task>? WhileYesNoCancelIsShown { get; set; }
+
+    public async Task<YesNoCancelResult> AskYesNoCancelAsync(string message, string title)
+    {
+        if (WhileYesNoCancelIsShown is { } action) await action();
+        return YesNoCancelAnswer;
+    }
 
     public Task<ExportDuplicatesPromptResult> AskExportDuplicatesAsync() =>
         Task.FromResult(ExportDuplicatesAnswer);
@@ -110,10 +132,14 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
         return Task.FromResult(ChoiceAnswer);
     }
 
-    public Task<bool> ConfirmDbcWarningAsync()
+    /// <summary>Awaited while the DBC warning is shown: what the user does in the window meanwhile.</summary>
+    public Func<Task>? WhileDbcWarningIsShown { get; set; }
+
+    public async Task<bool> ConfirmDbcWarningAsync()
     {
         DbcWarningsShown++;
-        return Task.FromResult(DbcWarningAnswer);
+        if (WhileDbcWarningIsShown is { } action) await action();
+        return DbcWarningAnswer;
     }
 
     public Task<IReadOnlyList<(string FileName, byte[] Data)>> ConvertThumbnailImagesAsync() =>

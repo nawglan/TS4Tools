@@ -258,12 +258,14 @@ Duplicate keys: legacy and the game tolerate them, `AddResource(..., rejectDupli
 | Call | Writes to | `IsDirty` afterwards |
 |---|---|---|
 | `SaveAsync()` | back to the file it was opened from (needs `readWrite: true` and a file path) via a temp file, then copies over the original and re-reads the index | `false` |
-| `SaveAsAsync(path)` | a new file (overwritten if it exists) | unchanged (still dirty, still backed by the original) |
+| `SaveAsAsync(path)` | a new file (overwritten if it exists), via a temp file next to it that is then moved into place | unchanged (still dirty, still backed by the original) |
 | `SaveToStreamAsync(stream)` | any stream, never the package's own backing stream | unchanged |
 
 - Untouched resources are copied verbatim from the source stream (same stored bytes, same compression), so saving does not re-compress or change data you did not edit.
 - Saving a clean package still rewrites the file; check `IsDirty` first if you want to avoid that.
 - `SaveAsync` on a stream-opened or new package throws `InvalidOperationException`.
+- `SaveAsAsync` throws `UnauthorizedAccessException` and writes nothing if the folder of `path` does not allow new files. An existing file at `path` is then unchanged. `ts4tools pack` reports the same error.
+- Each save call has an overload that takes an `IProgress<PackageSaveProgress>` (for example `SaveAsync(progress)`). It reports `PackageSavePhase.WritingResources` (resources written; deleted entries not counted), and for an in-place save then `PackageSavePhase.ReplacingFile` (bytes copied over the original). Each phase starts at 0 and ends with `Completed == Total`; reports in between are limited to about 1000 per phase. The bytes written are the same with or without progress.
 
 **Sample 8: save in place, save as, save to stream**
 

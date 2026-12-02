@@ -149,8 +149,13 @@ public partial class MainWindowViewModel
     private IResourceIndexEntry? ResolveEntry(ResourceItemViewModel item) =>
         item.Entry ?? _package?.Find(item.Key);
 
+    /// <summary>
+    /// Checks that the package can be changed: it is open read-write and no save is running. Every Resource menu
+    /// command that changes the package calls this first.
+    /// </summary>
     private bool EnsureWritable()
     {
+        if (RefuseWhileSaving()) return false;
         if (_package is { IsReadOnly: false }) return true;
         StatusMessage = "Package is read-only";
         return false;
@@ -256,7 +261,7 @@ public partial class MainWindowViewModel
     /// </remarks>
     internal IResourceIndexEntry? NewResource(ResourceKey key, ReadOnlyMemory<byte> data, ImportDuplicateHandling dups, bool compress)
     {
-        if (_package == null) return null;
+        if (_package == null || RefuseWhileSaving()) return null;
 
         var existing = _package.Find(key);
         if (existing != null)
@@ -293,10 +298,19 @@ public partial class MainWindowViewModel
     /// Source: legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs lines 176-225
     /// (MergeNamemap / ResourceName: the first name map is updated; a new one is 0x0166038C-0-0).
     /// </remarks>
-    internal async Task<bool> MergeNameMapAsync(IEnumerable<KeyValuePair<ulong, string>> names, bool create, bool replace)
+    internal async Task<bool> MergeNameMapAsync(IEnumerable<KeyValuePair<ulong, string>> names, bool create, bool replace,
+        int? expectedPackageSession = null)
     {
+        // Callers get here after awaits (file reads, pickers), so a save may run: wait for it. A refusal would drop
+        // the names of an import without a message.
+        await WaitForSaveToFinishAsync();
         if (_package == null || _package.IsReadOnly) return false;
 
+        // A caller that awaited since it started (an import that reads its source package) passes the session of
+        // its package: the names must not go into a different package that was opened meanwhile.
+        if (expectedPackageSession is { } expected && expected != _packageSession) return false;
+
+        var packageSession = _packageSession;
         var entry = _package.Find(e => e.Key.ResourceType == NameMapResourceType);
         if (entry == null)
         {
@@ -308,7 +322,13 @@ public partial class MainWindowViewModel
 
         try
         {
-            var data = await _package.GetResourceDataAsync(entry);
+            // If a save runs during the read, the read is repeated on the first name map that the save left in
+            // the package (the one found above, or the one just added).
+            var read = await ReadWithNoSaveAsync(
+                () => _package?.Find(e => e.Key.ResourceType == NameMapResourceType), packageSession);
+            if (read is not var (current, data) || _package == null || _package.IsReadOnly) return false;
+            entry = current;
+
             var nameMap = new NameMapResource(entry.Key, data);
             foreach (var (instance, name) in names)
             {
@@ -429,13 +449,42 @@ public partial class MainWindowViewModel
         var items = GetSelectedItems();
         if (items.Count == 0) return;
 
+        // The reads below await, and the window is not blocked, so a save can start between two of them. Each read
+        // waits for it (the package must not change while it is written) and finds the entry again after it.
+        var packageSession = _packageSession;
+        var savesAtStart = _savesStarted;
+        HashSet<ResourceItemViewModel>? listed = null;
+        var listedAtSave = savesAtStart;
         ResourceItemViewModel? last = null;
         foreach (var source in items)
         {
-            var entry = ResolveEntry(source);
-            if (entry == null) continue;
+            var captured = ResolveEntry(source);
+            if (captured == null) continue;
 
-            var data = await _package.GetResourceDataAsync(entry);
+            var read = await ReadWithNoSaveAsync(
+                () =>
+                {
+                    if (_savesStarted == savesAtStart) return captured;
+
+                    // A save ran: find the entry through the row. The rows are put in a set once for each save,
+                    // because a search of the list for each of many selected rows is quadratic.
+                    if (listed == null || listedAtSave != _savesStarted)
+                    {
+                        listed = [.. Resources];
+                        listedAtSave = _savesStarted;
+                    }
+                    return FindCurrentEntry(source, captured, listed);
+                },
+                packageSession);
+            if (_package == null || packageSession != _packageSession)
+            {
+                // The copies made so far went into the package that is no longer open.
+                StatusMessage = "Duplicate stopped: the package is no longer open";
+                return;
+            }
+            if (!EnsureWritable()) break;
+            if (read is not var (entry, data)) continue;
+
             var newEntry = _package.AddResource(entry.Key, data, rejectDuplicates: false);
             if (newEntry == null) continue;
 
@@ -468,6 +517,7 @@ public partial class MainWindowViewModel
         if (_package == null || SelectedResource == null || !EnsureWritable()) return;
 
         var item = SelectedResource;
+        var packageSession = _packageSession;
         var entry = ResolveEntry(item);
         if (entry == null) return;
 
@@ -485,8 +535,19 @@ public partial class MainWindowViewModel
             return;
         }
 
-        _package.ReplaceResource(entry, data);
-        item.FileSize = entry.MemorySize;
+        // The picker does not block the window on every platform, so a save may run now or may have run since the
+        // entry was captured, and the package may be a different one: wait, and find the entry again.
+        var current = await ResolveEntryAfterAwaitAsync(item, entry, packageSession);
+        if (current == null)
+        {
+            StatusMessage = "Resource not replaced: it is no longer in the open package";
+            return;
+        }
+        if (_package == null || !EnsureWritable()) return;
+
+        _package.ReplaceResource(current, data);
+        if (item.Entry == null) item.FileSize = current.MemorySize;
+        RefreshItemsFor(current);
         IsResourceDirty = false;
         SetPackageDirty(true);
 
@@ -687,7 +748,7 @@ public partial class MainWindowViewModel
     [RelayCommand]
     private async Task PasteResourceAsync()
     {
-        if (_package == null) return;
+        if (_package == null || RefuseWhileSaving()) return;
 
         IReadOnlyList<CopiedResource>? resources =
             ResourceClipboardFormat.TryDeserialize(await ResourceOpsDialogs.GetClipboardResourcesAsync());
@@ -729,9 +790,17 @@ public partial class MainWindowViewModel
     /// Imports one copied resource through the Resource Details dialog.
     /// </summary>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 621-637 (ImportSingle(MyDataFormat))</remarks>
-    private async Task ImportSingleAsync(CopiedResource data)
+    private async Task ImportSingleAsync(CopiedResource data, int? expectedPackageSession = null)
     {
         if (!EnsureWritable()) return;
+
+        // A caller that awaited (the batch dialog of a paste) passes the session of its package.
+        var packageSession = expectedPackageSession ?? _packageSession;
+        if (IsPackageGone(packageSession))
+        {
+            StatusMessage = ImportStoppedStatus;
+            return;
+        }
 
         var details = new ResourceDetailsViewModel(useName: true, displayFilename: true) { Filename = data.Tgin.ToFileName() };
         try
@@ -739,7 +808,9 @@ public partial class MainWindowViewModel
             if (!await ResourceOpsDialogs.ShowResourceDetailsAsync(details) || !details.IsValid) return;
 
             var s = details.Settings;
-            await ImportStreamAsync(data.Data, details.Tgin, s.UseName, s.AllowRename, s.Compress, s.DuplicateHandling, select: true);
+            await ImportStreamAsync(data.Data, details.Tgin, s.UseName, s.AllowRename, s.Compress, s.DuplicateHandling,
+                select: true, packageSession);
+            if (IsPackageGone(packageSession)) StatusMessage = ImportStoppedStatus;
         }
         finally
         {
@@ -754,6 +825,7 @@ public partial class MainWindowViewModel
     private async Task ImportBatchAsync(IReadOnlyList<CopiedResource> ldata)
     {
         if (!EnsureWritable()) return;
+        var packageSession = _packageSession;
 
         var batch = new ImportBatchViewModel(ldata.Select(d => d.Tgin.ToFileName()), ImportBatchMode.Paste, "Resource->Paste");
         if (!await ResourceOpsDialogs.ShowImportBatchAsync(batch)) return;
@@ -771,7 +843,7 @@ public partial class MainWindowViewModel
         if (output.Count == 0) return;
         if (output.Count == 1)
         {
-            await ImportSingleAsync(output[0]);
+            await ImportSingleAsync(output[0], packageSession);
             return;
         }
 
@@ -779,9 +851,15 @@ public partial class MainWindowViewModel
         var added = 0;
         foreach (var data in output)
         {
-            if (await ImportStreamAsync(data.Data, data.Tgin, s.UseName, s.AllowRename, s.Compress, s.DuplicateHandling, select: false))
+            if (await ImportStreamAsync(data.Data, data.Tgin, s.UseName, s.AllowRename, s.Compress, s.DuplicateHandling,
+                    select: false, packageSession))
             {
                 added++;
+            }
+            if (IsPackageGone(packageSession))
+            {
+                StatusMessage = ImportStoppedStatus;
+                return;
             }
         }
 
@@ -789,19 +867,25 @@ public partial class MainWindowViewModel
         StatusMessage = $"Pasted {added} resource(s)";
     }
 
+    /// <summary>The status of an import whose package was closed or replaced while the import awaited.</summary>
+    private const string ImportStoppedStatus = "Import stopped: the package is no longer open";
+
     /// <summary>
     /// Adds one resource from data (and its name, if requested).
     /// </summary>
     /// <returns>True if the resource was added.</returns>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 805-825 (ImportStream)</remarks>
     private async Task<bool> ImportStreamAsync(byte[] data, Tgin tgin, bool useName, bool rename, bool compress,
-        ImportDuplicateHandling dups, bool select)
+        ImportDuplicateHandling dups, bool select, int packageSession)
     {
         if (useName && !string.IsNullOrEmpty(tgin.ResourceName))
         {
-            await MergeNameMapAsync([new(tgin.Instance, tgin.ResourceName)], create: true, replace: rename);
+            await MergeNameMapAsync([new(tgin.Instance, tgin.ResourceName)], create: true, replace: rename, packageSession);
         }
 
+        // NewResource refuses during a save; wait, so that an import that overlaps a save drops nothing. The caller
+        // stops if the package is no longer open (IsPackageGone).
+        if (!await WaitForSaveInSamePackageAsync(packageSession)) return false;
         var entry = NewResource(tgin.Key, data, dups, compress);
         if (entry == null) return false;
         AddResourceItem(entry, select, refreshList: select);
@@ -858,6 +942,7 @@ public partial class MainWindowViewModel
     internal async Task ImportFromPackagesAsync(string title)
     {
         if (_package == null || !EnsureWritable()) return;
+        var packageSession = _packageSession;
 
         var files = await ResourceOpsDialogs.PickPackagesAsync(title);
         if (files.Count == 0) return;
@@ -866,7 +951,8 @@ public partial class MainWindowViewModel
         if (!await ResourceOpsDialogs.ShowImportBatchAsync(batch)) return;
 
         var s = batch.Settings;
-        await ImportPackagesCommonAsync([.. batch.Items], title, s.DuplicateHandling, s.Compress, s.UseName, s.AllowRename);
+        await ImportPackagesCommonAsync([.. batch.Items], title, s.DuplicateHandling, s.Compress, s.UseName, s.AllowRename,
+            expectedPackageSession: packageSession);
     }
 
     /// <summary>
@@ -881,6 +967,7 @@ public partial class MainWindowViewModel
     private async Task ImportDbcAsync()
     {
         if (_package == null || !EnsureWritable()) return;
+        var packageSession = _packageSession;
 
         if (!await ResourceOpsDialogs.ConfirmDbcWarningAsync()) return;
 
@@ -890,10 +977,14 @@ public partial class MainWindowViewModel
 
         // Source: Import.cs lines 214-217 (AskDBCAutoSave: Ask, otherwise always save)
         var autoSave = SettingsService.Instance.Settings.PromptDbcAutosave ? AutoSaveState.Ask : AutoSaveState.Always;
-        await ImportPackagesCommonAsync(files, title, ImportDuplicateHandling.Allow, compress: true, useNames: true,
-            dupsList: DbcAllowedDuplicateTypes, autoSaveState: autoSave);
+        // False: the package is no longer open, and the status bar says so. The clean up belongs to that package.
+        if (!await ImportPackagesCommonAsync(files, title, ImportDuplicateHandling.Allow, compress: true, useNames: true,
+                dupsList: DbcAllowedDuplicateTypes, autoSaveState: autoSave, expectedPackageSession: packageSession))
+        {
+            return;
+        }
 
-        await CleanUpDbcImportAsync();
+        await CleanUpDbcImportAsync(packageSession);
     }
 
     private static readonly HashSet<uint> DbcAllowedDuplicateTypes = [.. DbcXmlTypes, StblResourceType, NameMapResourceType];
@@ -903,27 +994,66 @@ public partial class MainWindowViewModel
     /// reports duplicate XML resources that need a manual merge.
     /// </summary>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 228-285 (DBC clean up)</remarks>
-    internal async Task CleanUpDbcImportAsync()
+    internal async Task CleanUpDbcImportAsync(int? expectedPackageSession = null)
     {
-        if (_package == null) return;
+        // The import that calls this awaited before, so a save may run: wait for it (see the rule in
+        // MainWindowViewModel.Saving.cs). A direct call with no session refuses like a command.
+        if (expectedPackageSession is { } expected)
+        {
+            if (!await WaitForSaveInSamePackageAsync(expected))
+            {
+                StatusMessage = ImportStoppedStatus;
+                return;
+            }
+        }
+        else if (_package == null || RefuseWhileSaving())
+        {
+            return;
+        }
 
+        if (_package == null) return;
+        var packageSession = _packageSession;
+        var stopped = false;
         StatusMessage = "Doing DBC clean up...";
         try
         {
             foreach (var dupKey in DuplicateKeys(_package.FindAll(e => e.Key.ResourceType == StblResourceType)))
             {
-                var olds = _package.FindAll(e => e.Key == dupKey).ToList();
-                var merged = new StblResource(dupKey, ReadOnlyMemory<byte>.Empty);
-                foreach (var old in olds)
+                // The reads await, and the window is not blocked, so a save can start during them. A save replaces
+                // the entries of the package, and NewResource refuses during one (the old tables would then be
+                // deleted with no merged table). So if a save started, wait for it and read the tables again.
+                List<IResourceIndexEntry> olds;
+                StblResource merged;
+                while (true)
                 {
-                    var oldStbl = new StblResource(dupKey, await _package.GetResourceDataAsync(old));
-                    foreach (var entry in oldStbl.Entries)
+                    if (!await WaitForSaveInSamePackageAsync(packageSession))
                     {
-                        if (!merged.ContainsKey(entry.KeyHash))
+                        stopped = true;
+                        return;
+                    }
+
+                    var saves = _savesStarted;
+                    olds = _package.FindAll(e => e.Key == dupKey).ToList();
+                    merged = new StblResource(dupKey, ReadOnlyMemory<byte>.Empty);
+                    foreach (var old in olds)
+                    {
+                        if (_activeSave != null || saves != _savesStarted || packageSession != _packageSession ||
+                            _package is not { } package)
                         {
-                            merged.Add(entry.KeyHash, entry.Value, entry.Flags);
+                            break;
+                        }
+
+                        var oldStbl = new StblResource(dupKey, await package.GetResourceDataAsync(old));
+                        foreach (var entry in oldStbl.Entries)
+                        {
+                            if (!merged.ContainsKey(entry.KeyHash))
+                            {
+                                merged.Add(entry.KeyHash, entry.Value, entry.Flags);
+                            }
                         }
                     }
+
+                    if (_activeSave == null && saves == _savesStarted && packageSession == _packageSession) break;
                 }
 
                 var newEntry = NewResource(dupKey, merged.Data, ImportDuplicateHandling.Allow, compress: true);
@@ -959,7 +1089,7 @@ public partial class MainWindowViewModel
         }
         finally
         {
-            StatusMessage = "DBC import finished";
+            StatusMessage = stopped ? ImportStoppedStatus : "DBC import finished";
         }
     }
 
@@ -998,6 +1128,7 @@ public partial class MainWindowViewModel
     internal async Task ImportDdsAsDstFileAsync(string filePath)
     {
         if (_package == null || !EnsureWritable()) return;
+        var packageSession = _packageSession;
 
         byte[] ddsData;
         try
@@ -1036,13 +1167,14 @@ public partial class MainWindowViewModel
             if (!await ResourceOpsDialogs.ShowResourceDetailsAsync(details) || !details.IsValid) return;
 
             var s = details.Settings;
-            if (await ImportStreamAsync(dstData, details.Tgin, s.UseName, s.AllowRename, s.Compress, s.DuplicateHandling, select: true))
+            if (await ImportStreamAsync(dstData, details.Tgin, s.UseName, s.AllowRename, s.Compress, s.DuplicateHandling,
+                    select: true, packageSession))
             {
                 StatusMessage = $"Imported DDS as DST: {fileName}";
             }
             else
             {
-                StatusMessage = "Duplicate resource rejected";
+                StatusMessage = IsPackageGone(packageSession) ? ImportStoppedStatus : "Duplicate resource rejected";
             }
         }
         finally
@@ -1070,6 +1202,7 @@ public partial class MainWindowViewModel
     internal async Task ImportThumbnailsAsync(IReadOnlyList<(string FileName, byte[] Data)> converted)
     {
         if (_package == null || !EnsureWritable()) return;
+        var packageSession = _packageSession;
 
         const string title = "Import Thumbnails";
         var batch = new ImportBatchViewModel(converted.Select(c => c.FileName), ImportBatchMode.File, title);
@@ -1085,9 +1218,15 @@ public partial class MainWindowViewModel
 
             var baseName = Path.GetFileNameWithoutExtension(match.FileName);
             var tgin = new Tgin(ThumbnailTypeId, 0, Wrappers.Hashing.FnvHash.Fnv64(baseName), baseName);
-            if (await ImportStreamAsync(match.Data, tgin, namesOk && s.UseName, s.AllowRename, s.Compress, s.DuplicateHandling, select: false))
+            if (await ImportStreamAsync(match.Data, tgin, namesOk && s.UseName, s.AllowRename, s.Compress, s.DuplicateHandling,
+                    select: false, packageSession))
             {
                 imported++;
+            }
+            if (IsPackageGone(packageSession))
+            {
+                StatusMessage = ImportStoppedStatus;
+                return;
             }
         }
 
@@ -1103,6 +1242,7 @@ public partial class MainWindowViewModel
     private async Task ReplaceFromPackagesAsync()
     {
         if (_package == null || !EnsureWritable()) return;
+        var packageSession = _packageSession;
 
         var selection = GetSelectedItems().Select(i => i.Key).ToList();
         if (selection.Count == 0) return;
@@ -1115,7 +1255,7 @@ public partial class MainWindowViewModel
         if (!await ResourceOpsDialogs.ShowImportBatchAsync(batch)) return;
 
         await ImportPackagesCommonAsync([.. batch.Items], title, ImportDuplicateHandling.Replace, batch.Settings.Compress,
-            selection: selection);
+            selection: selection, expectedPackageSession: packageSession);
     }
 
     /// <summary>
@@ -1149,6 +1289,7 @@ public partial class MainWindowViewModel
             await NewPackageAsync();
         }
         if (!EnsureWritable()) return;
+        var packageSession = _packageSession;
 
         if (IsPackageFile(filename))
         {
@@ -1156,7 +1297,8 @@ public partial class MainWindowViewModel
             if (!await ResourceOpsDialogs.ShowImportBatchAsync(batch)) return;
 
             var bs = batch.Settings;
-            await ImportPackagesCommonAsync([filename], title, bs.DuplicateHandling, bs.Compress, bs.UseName);
+            await ImportPackagesCommonAsync([filename], title, bs.DuplicateHandling, bs.Compress, bs.UseName,
+                expectedPackageSession: packageSession);
             return;
         }
 
@@ -1166,7 +1308,9 @@ public partial class MainWindowViewModel
             if (!await ResourceOpsDialogs.ShowResourceDetailsAsync(details) || !details.IsValid) return;
 
             var s = details.Settings;
-            await ImportFileAsync(details.Filename, details.Tgin, s.UseName, s.AllowRename, s.Compress, s.DuplicateHandling, select: true);
+            await ImportFileAsync(details.Filename, details.Tgin, s.UseName, s.AllowRename, s.Compress, s.DuplicateHandling,
+                select: true, packageSession);
+            if (IsPackageGone(packageSession)) StatusMessage = ImportStoppedStatus;
         }
         finally
         {
@@ -1188,6 +1332,7 @@ public partial class MainWindowViewModel
             await NewPackageAsync();
         }
         if (!EnsureWritable()) return;
+        var packageSession = _packageSession;
 
         var allFiles = new List<string>();
         foreach (var path in batchPaths)
@@ -1216,7 +1361,12 @@ public partial class MainWindowViewModel
         {
             if (packages.Count > 0)
             {
-                await ImportPackagesCommonAsync(packages, title, s.DuplicateHandling, s.Compress, s.UseName);
+                // False: the package is no longer open, and the status bar says so.
+                if (!await ImportPackagesCommonAsync(packages, title, s.DuplicateHandling, s.Compress, s.UseName,
+                        expectedPackageSession: packageSession))
+                {
+                    return;
+                }
             }
 
             var nmOk = true;
@@ -1224,9 +1374,14 @@ public partial class MainWindowViewModel
             foreach (var file in resources)
             {
                 var (added, namesOk) = await ImportFileAsync(file, Tgin.Parse(file), nmOk && s.UseName, s.AllowRename, s.Compress,
-                    s.DuplicateHandling, select: false);
+                    s.DuplicateHandling, select: false, packageSession);
                 nmOk = namesOk;
                 if (added) imported++;
+                if (IsPackageGone(packageSession))
+                {
+                    StatusMessage = ImportStoppedStatus;
+                    return;
+                }
             }
 
             ApplyFilter();
@@ -1260,16 +1415,20 @@ public partial class MainWindowViewModel
     /// <returns>Whether the resource was added, and whether its name could be written.</returns>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 763-803 (ImportFile)</remarks>
     private async Task<(bool Added, bool NamesOk)> ImportFileAsync(string filename, Tgin tgin, bool useName, bool rename,
-        bool compress, ImportDuplicateHandling dups, bool select)
+        bool compress, ImportDuplicateHandling dups, bool select, int packageSession)
     {
         var data = await _fileSystem.ReadAllBytesAsync(filename);
 
         var namesOk = true;
         if (useName && !string.IsNullOrEmpty(tgin.ResourceName))
         {
-            namesOk = await MergeNameMapAsync([new(tgin.Instance, tgin.ResourceName)], create: true, replace: rename);
+            namesOk = await MergeNameMapAsync([new(tgin.Instance, tgin.ResourceName)], create: true, replace: rename,
+                packageSession);
         }
 
+        // NewResource refuses during a save; wait, so that an import that overlaps a save drops nothing. The caller
+        // stops if the package is no longer open (IsPackageGone).
+        if (!await WaitForSaveInSamePackageAsync(packageSession)) return (false, namesOk);
         var entry = NewResource(tgin.Key, data, dups, compress);
         if (entry != null)
         {
@@ -1289,18 +1448,36 @@ public partial class MainWindowViewModel
     /// Allow, only resource types in the list may be duplicated.
     /// </summary>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 314-503 (ImportPackagesCommon)</remarks>
-    internal async Task ImportPackagesCommonAsync(IReadOnlyList<string> packageList, string title, ImportDuplicateHandling dups,
+    /// <param name="expectedPackageSession">The session of the package of a caller that awaited (a file picker)
+    /// since its own check. Null: the package that is open now.</param>
+    /// <returns>False if the import stopped because its package is no longer open. The status bar then says so,
+    /// and the caller must not go on in the package that is open now.</returns>
+    internal async Task<bool> ImportPackagesCommonAsync(IReadOnlyList<string> packageList, string title, ImportDuplicateHandling dups,
         bool compress, bool useNames = false, bool rename = false, IReadOnlyCollection<ResourceKey>? selection = null,
-        IReadOnlySet<uint>? dupsList = null, AutoSaveState autoSaveState = AutoSaveState.Ask)
+        IReadOnlySet<uint>? dupsList = null, AutoSaveState autoSaveState = AutoSaveState.Ask,
+        int? expectedPackageSession = null)
     {
-        if (_package == null) return;
+        // A direct call with no package open has nothing to do.
+        if (expectedPackageSession == null && _package == null) return true;
+
+        // The package that the import started in. If it is closed or replaced while the import awaits (it reads
+        // files, and it waits for a save), the import stops and says so. The caller awaited too (a picker, a
+        // dialog), so a save may run now: wait for it first, because Save As closes and reopens the package.
+        var packageSession = expectedPackageSession ?? _packageSession;
+        if (!await WaitForSaveInSamePackageAsync(packageSession))
+        {
+            StatusMessage = ImportStoppedStatus;
+            return false;
+        }
+        var packageGone = false;
+        var keepStatus = false;
 
         // Source: Import.cs lines 328-345 (Ask: Yes = auto-save, No = don't, Cancel = abort)
         bool autoSave;
         if (autoSaveState == AutoSaveState.Ask)
         {
             var answer = await ResourceOpsDialogs.AskYesNoCancelAsync("Auto-save current package after each package imported?", title);
-            if (answer == YesNoCancelResult.Cancel) return;
+            if (answer == YesNoCancelResult.Cancel) return true;
             autoSave = answer == YesNoCancelResult.Yes;
         }
         else
@@ -1363,12 +1540,20 @@ public partial class MainWindowViewModel
                             if (useNames)
                             {
                                 var nameMap = new NameMapResource(rie.Key, await imported.GetResourceDataAsync(rie));
-                                await MergeNameMapAsync(nameMap, create: true, replace: rename);
+                                await MergeNameMapAsync(nameMap, create: true, replace: rename, packageSession);
                             }
                         }
                         else
                         {
                             toAdd.Add((rie.Key, await imported.GetResourceDataAsync(rie)));
+                        }
+
+                        // Do not read the rest of a large source for a package that is no longer open.
+                        if (IsPackageGone(packageSession))
+                        {
+                            packageGone = true;
+                            abort = true;
+                            break;
                         }
                     }
                 }
@@ -1381,7 +1566,15 @@ public partial class MainWindowViewModel
 
                 if (!abort)
                 {
-                    foreach (var (key, data) in toAdd)
+                    // The reads above await, so a save may have started. NewResource refuses during a save, which
+                    // would drop these resources without a message: wait. The loop itself does not await.
+                    if (!await WaitForSaveInSamePackageAsync(packageSession))
+                    {
+                        packageGone = true;
+                        abort = true;
+                    }
+
+                    foreach (var (key, data) in abort ? [] : toAdd)
                     {
                         // Source: Import.cs lines 441-447 (with Allow, only types in dupsList may be duplicated;
                         // other types replace)
@@ -1402,11 +1595,35 @@ public partial class MainWindowViewModel
             if (abort) break;
 
             // Source: Import.cs lines 485-488 (auto-save after each package; stop if the save fails)
-            if (autoSave && !await SaveCurrentPackageAsync()) break;
+            if (autoSave)
+            {
+                // A save started by the user would refuse this one, which would end the import early.
+                if (!await WaitForSaveInSamePackageAsync(packageSession))
+                {
+                    packageGone = true;
+                    break;
+                }
+                var saved = await SaveCurrentPackageAsync();
+                if (IsPackageGone(packageSession))
+                {
+                    // The save closed the package (Save As could not reopen it), or the package was closed or
+                    // replaced while the file picker of the save was open. The save said what happened.
+                    packageGone = true;
+                    keepStatus = true;
+                    break;
+                }
+                if (!saved) break;
+            }
         }
 
         ApplyFilter();
-        StatusMessage = $"Imported {total} resource(s)";
+        if (!keepStatus)
+        {
+            StatusMessage = packageGone
+                ? $"Import stopped after {total} resource(s): the package is no longer open"
+                : $"Imported {total} resource(s)";
+        }
+        return !packageGone;
     }
 
     /// <summary>
@@ -1438,6 +1655,7 @@ public partial class MainWindowViewModel
         }
 
         var item = items[0];
+        var packageSession = _packageSession;
         var entry = ResolveEntry(item);
         if (entry == null) return;
 
@@ -1449,9 +1667,20 @@ public partial class MainWindowViewModel
         if (string.IsNullOrEmpty(path)) return;
         settings.LastExportPath = Path.GetDirectoryName(path);
 
+        // The picker does not block the window, so a save may run or may have run: find the entry again, and keep
+        // saves from starting during the read.
+        using var export = await BeginExportAsync(packageSession);
+        if (export == null) return;
+        var current = FindCurrentEntry(item, entry);
+        if (current == null)
+        {
+            StatusMessage = "Resource not exported: it is no longer in the open package";
+            return;
+        }
+
         try
         {
-            var size = await ExportFileAsync(entry, path);
+            var size = await ExportFileAsync(current, path);
             StatusMessage = $"Exported {size:N0} bytes";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PackageFormatException)
@@ -1476,6 +1705,8 @@ public partial class MainWindowViewModel
     private async Task ExportBatchAsync(IReadOnlyList<ResourceItemViewModel> items)
     {
         if (_package == null) return;
+        var packageSession = _packageSession;
+        var savesAtStart = _savesStarted;
 
         // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1798-1804 (the folder browser
         // starts in LastExportPath, which is then set to the chosen folder)
@@ -1484,16 +1715,17 @@ public partial class MainWindowViewModel
         if (string.IsNullOrEmpty(folder)) return;
         settings.LastExportPath = folder;
 
+        // No save starts until the export ends: a save replaces the entries that the loop reads.
+        using var export = await BeginExportAsync(packageSession);
+        if (export == null) return;
+
         var overwriteAll = false;
         var skipAll = false;
         var exported = 0;
         var errors = 0;
 
-        foreach (var item in items)
+        foreach (var (item, entry) in ResolveForExport(items, savesAtStart))
         {
-            var entry = ResolveEntry(item);
-            if (entry == null) continue;
-
             var file = Path.Combine(folder, Tgin.From(entry.Key, item.InstanceName).ToFileName());
             if (_fileSystem.FileExists(file))
             {
@@ -1552,6 +1784,8 @@ public partial class MainWindowViewModel
 
         var items = GetSelectedItems();
         if (items.Count == 0) return;
+        var packageSession = _packageSession;
+        var savesAtStart = _savesStarted;
 
         var targetPath = await ResourceOpsDialogs.PickExportPackageAsync();
         if (string.IsNullOrEmpty(targetPath)) return;
@@ -1585,17 +1819,19 @@ public partial class MainWindowViewModel
                 replace = answer == ExportDuplicatesPromptResult.Replace;
             }
 
+            // No save of the open package starts until the export ends: a save replaces the entries that the loop
+            // reads. The save of the target package below is not affected.
+            using var export = await BeginExportAsync(packageSession);
+            if (export == null) return;
+
             try
             {
                 StatusMessage = $"Exporting to {Path.GetFileNameWithoutExtension(targetPath)}...";
                 var sourceNames = new Dictionary<ulong, string>();
                 var exported = 0;
 
-                foreach (var item in items)
+                foreach (var (item, entry) in ResolveForExport(items, savesAtStart))
                 {
-                    var entry = ResolveEntry(item);
-                    if (entry == null) continue;
-
                     if (!string.IsNullOrEmpty(item.InstanceName))
                     {
                         sourceNames.TryAdd(entry.Key.Instance, item.InstanceName);

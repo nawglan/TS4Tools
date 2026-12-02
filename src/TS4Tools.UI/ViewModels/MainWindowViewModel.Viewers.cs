@@ -269,7 +269,7 @@ public partial class MainWindowViewModel
     /// </summary>
     internal async Task<bool> ImportIntoCurrentAsync(ResourceImportKind kind, string path)
     {
-        if (_currentResourceWrapper == null || _loadedResourceItem == null) return false;
+        if (_currentResourceWrapper == null || _loadedResourceItem == null || RefuseWhileSaving()) return false;
         try
         {
             var bytes = await _fileSystem.ReadAllBytesAsync(path);
@@ -306,7 +306,7 @@ public partial class MainWindowViewModel
     /// </summary>
     internal async Task<bool> ImportImageIntoCurrentAsync(string path)
     {
-        if (_currentResourceWrapper == null || !CanEditDdsImage) return false;
+        if (_currentResourceWrapper == null || !CanEditDdsImage || RefuseWhileSaving()) return false;
 
         var decoded = await DecodeImageFileAsync(path);
         if (decoded is not { } image) return false;
@@ -331,7 +331,7 @@ public partial class MainWindowViewModel
     /// <summary>Sets the current image's alpha from the greyscale of an image file.</summary>
     internal async Task<bool> SetAlphaFromGreyscaleFileAsync(string path)
     {
-        if (_currentResourceWrapper == null || !CanEditDdsImage) return false;
+        if (_currentResourceWrapper == null || !CanEditDdsImage || RefuseWhileSaving()) return false;
 
         var decoded = await DecodeImageFileAsync(path);
         if (decoded is not { } source) return false;
@@ -366,7 +366,7 @@ public partial class MainWindowViewModel
     /// </summary>
     private bool EditCurrentImage(string status, Action<DdsImage> edit)
     {
-        if (_currentResourceWrapper == null || !CanEditDdsImage) return false;
+        if (_currentResourceWrapper == null || !CanEditDdsImage || RefuseWhileSaving()) return false;
         try
         {
             var image = ResourceImageTools.LoadForEdit(_currentResourceWrapper);

@@ -110,7 +110,12 @@ public class Package : APackage
     /// Save the package to a given file.
     /// </summary>
     /// <param name="path">File to save to - will be overwritten or created.</param>
-    /// <remarks>Source: Package.cs lines 155-160</remarks>
+    /// <remarks>
+    /// Source: Package.cs lines 155-160. Unlike s4pi, which writes directly into the target, the package is written
+    /// to a temporary file next to the target and moved into place, so that a failure does not destroy an existing
+    /// target. If the folder does not allow new files, the call throws <see cref="UnauthorizedAccessException"/>
+    /// and writes nothing.
+    /// </remarks>
     [MinimumVersion(1)]
     [MaximumVersion(recommendedApiVersion)]
     public override void SaveAs(string path)

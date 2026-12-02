@@ -14,6 +14,7 @@ public partial class MainWindow : Window, IAsyncDisposable
     private bool _closeConfirmed;
     private bool _closePromptActive;
     private PropertyChangedEventHandler? _viewModelPropertyChangedHandler;
+    private Cursor? _waitCursor;
 
     public MainWindow() : this(new MainWindowViewModel())
     {
@@ -98,7 +99,8 @@ public partial class MainWindow : Window, IAsyncDisposable
     {
         KeyDown += async (sender, e) =>
         {
-            if (_viewModel == null) return;
+            // No shortcut runs while a save is in progress (the menus are disabled too).
+            if (_viewModel == null || _viewModel.IsSaving) return;
 
             // Menu gestures (Ctrl+N/O/S/F, F5, Ctrl+C/V/D/A, ...); the text inputs keep copy/paste/select all.
             // Events already handled by a focused control are not seen here.
@@ -208,6 +210,12 @@ public partial class MainWindow : Window, IAsyncDisposable
                     // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs line 704 (CommitEnabled = resourceIsDirty)
                     ControlPanel.CommitEnabled = _viewModel.IsResourceDirty;
                 }
+                else if (args.PropertyName == nameof(MainWindowViewModel.IsSaving))
+                {
+                    // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 853-863 (UseWaitCursor while saving)
+                    _waitCursor ??= new Cursor(StandardCursorType.Wait);
+                    Cursor = _viewModel.IsSaving ? _waitCursor : null;
+                }
             };
             _viewModel.PropertyChanged += _viewModelPropertyChangedHandler;
         }
@@ -285,7 +293,10 @@ public partial class MainWindow : Window, IAsyncDisposable
     private void OnResourceDragOver(object? sender, DragEventArgs e)
     {
         if (e.Handled) return;
-        e.DragEffects = e.DataTransfer.Contains(DataFormat.File) ? DragDropEffects.Copy : DragDropEffects.None;
+        // Nothing can be imported while a save runs (the view model refuses the drop as well).
+        e.DragEffects = e.DataTransfer.Contains(DataFormat.File) && _viewModel?.IsSaving != true
+            ? DragDropEffects.Copy
+            : DragDropEffects.None;
         e.Handled = true;
     }
 
@@ -330,6 +341,9 @@ public partial class MainWindow : Window, IAsyncDisposable
         UnwireResourceOpsEvents();
 
         DisposeShell();
+
+        _waitCursor?.Dispose();
+        _waitCursor = null;
 
         if (_viewModel != null)
         {
