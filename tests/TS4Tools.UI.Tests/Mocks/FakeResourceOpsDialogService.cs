@@ -116,9 +116,13 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
         return Task.FromResult(ChoiceAnswer);
     }
 
+    /// <summary>Called while the DBC warning is shown (the window is not blocked by every dialog).</summary>
+    public Action? OnDbcWarning { get; set; }
+
     public Task<bool> ConfirmDbcWarningAsync()
     {
         DbcWarningsShown++;
+        OnDbcWarning?.Invoke();
         return Task.FromResult(DbcWarningAnswer);
     }
 

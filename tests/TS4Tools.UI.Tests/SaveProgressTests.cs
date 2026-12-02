@@ -655,4 +655,83 @@ public sealed class SaveProgressTests : IDisposable
         await vm.DisposeAsync();
         (await ReadAllFromFileAsync(path)).Should().HaveCount(4);
     }
+
+    [Fact]
+    public async Task ReplaceResource_ResourceDeletedAndSavedWhilePickerWasOpen_IsNotAppliedToTheOtherCopy()
+    {
+        // The save removes the deleted copy and its row. The other copy has the same key, but it is not the
+        // resource that the user chose to replace.
+        var path = await CreatePackageFileWithDuplicateKeyAsync();
+        var ops = new FakeResourceOpsDialogService();
+        var vm = await OpenAsync(path, ops);
+        vm.SelectedResource = vm.Resources[1];
+        await vm.PendingSelectionTask;
+        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ops.ReplaceFileGate = picker.Task;
+        ops.ReplaceFiles.Enqueue("/replacement.bin");
+        _fileSystem.SetupFile("/replacement.bin", [5, 6, 7]);
+
+        var replace = vm.ReplaceResourceCommand.ExecuteAsync(null);
+        vm.ToggleDeletedCommand.Execute(null);
+        await vm.SaveCommand.ExecuteAsync(null);
+        vm.Resources.Should().ContainSingle();
+        picker.SetResult();
+        await replace;
+
+        vm.StatusMessage.Should().Be("Resource not replaced: it is no longer in the open package");
+        vm.IsPackageDirty.Should().BeFalse();
+        await vm.DisposeAsync();
+        var data = await ReadAllFromFileAsync(path);
+        data.Should().ContainSingle().Which.Should().Equal(1);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Import_OtherPackageOpenedBeforeItAdds_StopsAndLeavesTheOtherPackageAlone(bool dbc)
+    {
+        // The import belongs to the package that was open when the command started. The source has a name map,
+        // which an import merges before it adds resources.
+        var importedKey = new ResourceKey(0x00B2D882, 0, 0x7777);
+        var sourcePath = Path.Combine(_tempDir, "source.package");
+        await using (var source = DbpfPackage.CreateNew())
+        {
+            source.AddResource(importedKey, new byte[] { 1, 2, 3 });
+            var names = new NameMapResource(new ResourceKey(0x0166038C, 0, 7), ReadOnlyMemory<byte>.Empty)
+            {
+                { importedKey.Instance, "imported_name" },
+            };
+            source.AddResource(names.Key, names.Data);
+            await source.SaveAsAsync(sourcePath);
+        }
+
+        var path = await CreatePackageFileAsync();
+        var otherPath = await CreatePackageFileAsync("other.package");
+        var ops = new FakeResourceOpsDialogService();
+        var vm = await OpenAsync(path, ops);
+        ops.Packages.Enqueue([sourcePath]);
+
+        // The user opens the other package while a dialog or picker of the import is open.
+        if (dbc)
+        {
+            ops.YesNoCancelAnswer = YesNoCancelResult.No;
+            ops.OnDbcWarning = () => vm.OpenRecentFileCommand.ExecuteAsync(otherPath).GetAwaiter().GetResult();
+            await vm.ImportDbcCommand.ExecuteAsync(null);
+        }
+        else
+        {
+            ops.OnImportBatch = _ =>
+            {
+                vm.OpenRecentFileCommand.ExecuteAsync(otherPath).GetAwaiter().GetResult();
+                return true;
+            };
+            await vm.ImportFromPackageCommand.ExecuteAsync(null);
+        }
+
+        vm.PackagePath.Should().Be(otherPath);
+        vm.StatusMessage.Should().Be("Import stopped: the package is no longer open");
+        vm.Resources.Should().HaveCount(2, "nothing was imported into the other package");
+        vm.IsPackageDirty.Should().BeFalse();
+        await vm.DisposeAsync();
+    }
 }

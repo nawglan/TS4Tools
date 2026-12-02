@@ -1030,15 +1030,18 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 var reopened = await DbpfPackage.OpenAsync(path, readWrite: true);
                 await AttachPackageAsync(reopened, path, readOnly: false);
 
-                // The reopened file is the same package to work that waits for this save (an import, an external
-                // editor): see _packageSession.
-                _packageSession = packageSession;
                 await AddToRecentFilesAsync(path);
             }
             catch (Exception ex)
             {
                 StatusMessage = $"Saved, but failed to reopen: {ex.Message}";
                 return true;
+            }
+            finally
+            {
+                // The reopened file is the same package to work that waits for this save (an import, an external
+                // editor): see _packageSession. This also holds if a later step of the reopen failed.
+                if (_package != null) _packageSession = packageSession;
             }
 
             StatusMessage = "Package saved";

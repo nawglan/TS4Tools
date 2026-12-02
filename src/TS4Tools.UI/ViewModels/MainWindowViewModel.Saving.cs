@@ -25,6 +25,11 @@ namespace TS4Tools.UI.ViewModels;
 /// (<see cref="WaitForSaveInSamePackageAsync"/>), and it does not use an entry captured before the await: a save
 /// replaces every entry of the package. It gets the entry again (<see cref="ResolveEntryAfterAwaitAsync"/>), or it
 /// reads with <see cref="ReadWithNoSaveAsync"/>.</item>
+/// <item>The window is not blocked during such an await, so the user can also close the package or open another
+/// one. Work that awaits keeps the <see cref="_packageSession"/> of its package and stops, with a status message,
+/// if that package is no longer open (<see cref="IsPackageGone"/>). The one exception is the commit of an
+/// external text editor or helper (AfterEditAsync in MainWindowViewModel.Edit.cs), which only waits for the
+/// save.</item>
 /// </list>
 /// </remarks>
 public partial class MainWindowViewModel
@@ -127,6 +132,13 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
+    /// Whether the package of <paramref name="packageSession"/> is no longer the open package. Work that awaits
+    /// (an import that reads files) checks this before it goes on, so that it does not continue in a different
+    /// package that the user opened meanwhile.
+    /// </summary>
+    private bool IsPackageGone(int packageSession) => _package == null || packageSession != _packageSession;
+
+    /// <summary>
     /// Waits for a running save, then returns the entry of the open package that stands for a resource captured
     /// before an await. Call this after every await between the capture of an entry and a change made through it.
     /// A save re-reads the index and Save As reopens the package, so an entry captured before a save is no longer
@@ -152,11 +164,20 @@ public partial class MainWindowViewModel
     /// The entry of the open package for a resource captured earlier; see <see cref="ResolveEntryAfterAwaitAsync"/>.
     /// The caller made sure that the same package is open and that no save is running.
     /// </summary>
-    private IResourceIndexEntry? FindCurrentEntry(ResourceItemViewModel? item, IResourceIndexEntry entry)
+    /// <param name="item">The list row of the resource, if it has one.</param>
+    /// <param name="entry">The entry captured earlier.</param>
+    /// <param name="listed">The rows of <see cref="Resources"/> as a set, for a caller that resolves many rows
+    /// (a lookup in the list itself is linear). Null: the list is searched.</param>
+    private IResourceIndexEntry? FindCurrentEntry(
+        ResourceItemViewModel? item, IResourceIndexEntry entry, HashSet<ResourceItemViewModel>? listed = null)
     {
         if (_package is not { } package) return null;
 
-        if (item is { Entry: { } rowEntry } && Resources.Contains(item))
+        // A deleted resource has no current entry. A save removes its row and its entry, and both keep the deleted
+        // mark, so this must come first: the lookup by key below could return a different resource with the key.
+        if (entry.IsDeleted || item is { IsDeleted: true }) return null;
+
+        if (item is { Entry: { } rowEntry } && (listed?.Contains(item) ?? Resources.Contains(item)))
         {
             return rowEntry.IsDeleted ? null : rowEntry;
         }
