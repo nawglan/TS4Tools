@@ -1,5 +1,7 @@
 // Source: legacy_references/Sims4Tools/s4pi Wrappers/TextResource/TextResource.cs lines 129-154
 // Source: legacy_references/Sims4Tools/s4pi Wrappers/TextResource/TextResources.txt (embedded verbatim)
+// Source: TS4ToolsTextResources.txt (no legacy equivalent): game tuning types from the Types enum of sims4/resources.py
+// in the game's Data/Simulation/Gameplay/core.zip that the legacy list lacks
 
 using TS4Tools.Resources;
 
@@ -21,6 +23,17 @@ namespace TS4Tools.Wrappers;
 /// XML text (UTF-8, optional BOM; some 0x9AFE47F5 start with an XML comment) or empty, none non-text, so they are
 /// claimed here instead of editing the legacy-verbatim embedded TextResources.txt. Resource counts:
 /// docs/unsupported-resources.md.</para>
+/// <para>The legacy TextResources.txt stopped growing years ago, but the game added instance tuning types with each
+/// pack. The game defines them in the Types enum of sims4/resources.py (Data/Simulation/Gameplay/core.zip). The tuning
+/// types that neither the legacy list nor an attribute here claims are read from a second embedded list,
+/// TS4ToolsTextResources.txt, in the same line format, and <see cref="ResourceTypes"/> is the union of both lists.
+/// The game keeps its own tuning in combined tuning (0x62E94D38), so these types occur as separate XML resources only
+/// in mods. Enum types that are deliberately not claimed are on the exception list of GameTuningTypeTests, which
+/// compares the claims with a checked-in copy of the enum.</para>
+/// <para>Legacy quirk, kept as it is: the legacy list has 0x074DFB83 "relbit" and 0x11E72A63 "notebook_entry". These
+/// are hash32 of "relbit" and "notebook_entry", the ID the game derives for a tuning type that has no explicit
+/// resource_type. The current enum gives these two types explicit IDs, 0x0904DF10 and 0x9902FA76, which the
+/// TS4Tools list claims; the legacy claims stay.</para>
 /// </remarks>
 [ResourceHandler(JazzTuningType, Priority = 1)]
 [ResourceHandler(UiLegalTextType)]
@@ -32,8 +45,11 @@ namespace TS4Tools.Wrappers;
 [ResourceHandler(LocomotionConfigXmlType)]
 public sealed class TextResourceFactory : IResourceFactory, IResourceTypeProvider
 {
-    /// <summary>Manifest name of the embedded type list.</summary>
+    /// <summary>Manifest name of the embedded legacy type list (TextResources.txt, a verbatim copy of legacy).</summary>
     public const string TypeListResourceName = "TS4Tools.Wrappers.TextResource.TextResources.txt";
+
+    /// <summary>Manifest name of the embedded list of game tuning types that the legacy list lacks.</summary>
+    public const string GameTuningTypeListResourceName = "TS4Tools.Wrappers.TextResource.TS4ToolsTextResources.txt";
 
     /// <summary>"JAZZ tuning" resource type from TextResources.txt.</summary>
     public const uint JazzTuningType = 0x02D5DF13;
@@ -62,11 +78,23 @@ public sealed class TextResourceFactory : IResourceFactory, IResourceTypeProvide
     private static readonly Lazy<IReadOnlyList<uint>> Types =
         new(() => ResourceTypeList.LoadEmbedded(typeof(TextResourceFactory).Assembly, TypeListResourceName));
 
-    /// <summary>Gets the resource types listed in TextResources.txt.</summary>
+    private static readonly Lazy<IReadOnlyList<uint>> TuningTypes =
+        new(() => ResourceTypeList.LoadEmbedded(typeof(TextResourceFactory).Assembly, GameTuningTypeListResourceName));
+
+    private static readonly Lazy<IReadOnlyList<uint>> AllListedTypes =
+        new(() => Types.Value.Union(TuningTypes.Value).ToList().AsReadOnly());
+
+    /// <summary>Gets the resource types listed in the legacy TextResources.txt (not the TS4Tools additions).</summary>
     public static IReadOnlyList<uint> SupportedTypes => Types.Value;
 
+    /// <summary>
+    /// Gets the game tuning types that the legacy TextResources.txt lacks (TS4ToolsTextResources.txt).
+    /// </summary>
+    public static IReadOnlyList<uint> GameTuningTypes => TuningTypes.Value;
+
     /// <inheritdoc/>
-    public IReadOnlyCollection<uint> ResourceTypes => Types.Value;
+    /// <remarks>The union of <see cref="SupportedTypes"/> and <see cref="GameTuningTypes"/>.</remarks>
+    public IReadOnlyCollection<uint> ResourceTypes => AllListedTypes.Value;
 
     /// <inheritdoc/>
     public IResource Create(ResourceKey key, ReadOnlyMemory<byte> data)

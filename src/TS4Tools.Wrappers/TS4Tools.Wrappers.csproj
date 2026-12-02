@@ -25,6 +25,8 @@
   <ItemGroup>
     <!-- Source: legacy_references/Sims4Tools/s4pi Wrappers/TextResource/TextResources.txt -->
     <EmbeddedResource Include="TextResource/TextResources.txt" LogicalName="TS4Tools.Wrappers.TextResource.TextResources.txt" />
+    <!-- TS4Tools additions: game tuning types (sims4/resources.py Types enum) that TextResources.txt lacks -->
+    <EmbeddedResource Include="TextResource/TS4ToolsTextResources.txt" LogicalName="TS4Tools.Wrappers.TextResource.TS4ToolsTextResources.txt" />
     <!-- Source: legacy_references/Sims4Tools/s4pi Wrappers/ImageResource/ImageResources.txt -->
     <EmbeddedResource Include="ImageResource/ImageResources.txt" LogicalName="TS4Tools.Wrappers.ImageResource.ImageResources.txt" />
   </ItemGroup>

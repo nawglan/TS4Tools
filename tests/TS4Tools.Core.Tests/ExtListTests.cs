@@ -62,6 +62,27 @@ public class ExtListTests
     }
 
     [Fact]
+    public void GameTuningTypes_AreTaggedXml_InStepWithTextResource()
+    {
+        // TextResource claims the game tuning types that legacy lacks (TS4ToolsTextResources.txt); each needs the
+        // tag and extension of the legacy tuning types, which the legacy Extensions.txt does not give it.
+        var tuning = TS4Tools.Wrappers.TextResourceFactory.GameTuningTypes;
+        var legacy = ExtList.LoadLegacy();
+
+        tuning.Should().NotBeEmpty();
+        foreach (var type in tuning)
+        {
+            legacy.Should().NotContainKey($"0x{type:X8}");
+            ExtList.GetTag(type).Should().Be("_XML", $"0x{type:X8} is XML tuning");
+            ExtList.GetExtension(type).Should().Be(".xml", $"0x{type:X8} is XML tuning");
+        }
+
+        var xmlAdditions = ExtList.LoadAdditions().Where(e => e.Value[0] == "_XML")
+            .Select(e => Convert.ToUInt32(e.Key, 16));
+        xmlAdditions.Should().BeEquivalentTo(tuning, "a type dropped from the TextResource list loses its tag too");
+    }
+
+    [Fact]
     public void Additions_NameOnlyTypesLegacyDoesNot()
     {
         // An addition for a legacy type would be silently ignored (legacy wins), so none may exist.
