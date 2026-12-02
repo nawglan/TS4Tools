@@ -196,6 +196,26 @@ public partial class MainWindowViewModel
         return item;
     }
 
+    /// <summary>
+    /// Marks an entry deleted because a new entry with its key replaces it, and records that
+    /// (<see cref="_supersededEntries"/>): a change from outside the built-in editor that was started on the entry
+    /// is refused from here on (<see cref="LookUpEntryToChange"/>). Every operation that replaces a resource with a
+    /// new entry marks the old one through this method (<see cref="NewResource"/>, the DBC clean up).
+    /// </summary>
+    /// <param name="package">The open package.</param>
+    /// <param name="entry">The entry that is replaced.</param>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1723-1724 (NewResource: DeleteResource of the
+    /// replaced entry). The record has no legacy counterpart: the legacy window is blocked while a helper or an
+    /// editor runs.
+    /// </remarks>
+    private void SupersedeEntry(DbpfPackage package, IResourceIndexEntry entry)
+    {
+        package.DeleteResource(entry);
+        RefreshItemsFor(entry);
+        _supersededEntries.AddOrUpdate(entry, SupersededMarker);
+    }
+
     private void RefreshItemsFor(IResourceIndexEntry entry)
     {
         foreach (var item in Resources)
@@ -296,7 +316,6 @@ public partial class MainWindowViewModel
         if (_package == null || RefuseWhileBusy(owner) || RefuseWhileSaving()) return null;
 
         var existing = replacing ?? _package.Find(key);
-        var replaced = false;
         if (existing != null)
         {
             if (dups == ImportDuplicateHandling.Reject)
@@ -306,18 +325,12 @@ public partial class MainWindowViewModel
 
             if (dups == ImportDuplicateHandling.Replace)
             {
-                _package.DeleteResource(existing);
-                RefreshItemsFor(existing);
-                replaced = true;
+                SupersedeEntry(_package, existing);
             }
         }
 
         var entry = _package.AddResource(key, data, rejectDuplicates: false);
         if (entry == null) return null;
-
-        // The replaced entry has a successor now: a change from outside the editor that was started on it is
-        // refused from here on (LookUpEntryToChange). No legacy counterpart (the legacy window is blocked).
-        if (replaced) _supersededEntries.AddOrUpdate(existing!, entry);
 
         // Source: MainForm.cs line 1730 (rie.Compressed = compress ? 0x5A42 : 0)
         _package.SetCompression(entry, compress ? ZlibCompression : (ushort)0);
@@ -696,10 +709,12 @@ public partial class MainWindowViewModel
         foreach (var item in items)
         {
             if (ResolveEntry(item) is not IMutableResourceIndexEntry entry) continue;
-            entry.IsDeleted = target;
 
-            // From here the mark is the user's, also on an entry that a replace superseded.
-            _supersededEntries.Remove(entry);
+            // When the toggle changes the mark of an entry that a replace superseded, the mark is the user's from
+            // here on. A selection of marked and live rows marks them all: an entry that is marked already does not
+            // change, and it stays superseded.
+            if (entry.IsDeleted != target) _supersededEntries.Remove(entry);
+            entry.IsDeleted = target;
             item.Refresh();
         }
 
@@ -1350,8 +1365,8 @@ public partial class MainWindowViewModel
                 var newEntry = NewResource(dupKey, mergedStbl.Data, ImportDuplicateHandling.Allow, compress: true, busy);
                 foreach (var old in olds)
                 {
-                    package.DeleteResource(old);
-                    RefreshItemsFor(old);
+                    // The merged table replaces each old one (see SupersedeEntry).
+                    SupersedeEntry(package, old);
                 }
                 if (newEntry != null)
                 {

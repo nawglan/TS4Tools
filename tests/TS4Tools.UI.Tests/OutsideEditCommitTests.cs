@@ -4,6 +4,7 @@ using TS4Tools.Package;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.Tests.Mocks;
 using TS4Tools.UI.ViewModels;
+using TS4Tools.Wrappers;
 using Xunit;
 
 namespace TS4Tools.UI.Tests;
@@ -455,6 +456,78 @@ public sealed class OutsideEditCommitTests : IDisposable
 
         vm.StatusMessage.Should().Be("Resource not replaced: another change replaced it");
         await ShouldHaveLeftTheSupersededEntryAsync(vm, path, [7]);
+    }
+
+    [Fact]
+    public async Task HelperCommit_DbcCleanUpMergedTheStringTableWhileTheHelperRan_SaysWhy_AndKeepsTheData()
+    {
+        // The DBC clean up replaces the string tables that have one key with one merged table: the old tables are
+        // marked deleted, but not by the user. A change in place would be dropped by the next save, and "restore
+        // it" would bring back two tables with one key.
+        var stblKey = new ResourceKey(0x220557DA, 0, 0x7777);
+        var path = Path.Combine(_tempDir, "stbl.package");
+        await using (var package = DbpfPackage.CreateNew())
+        {
+            for (uint i = 1; i <= 2; i++)
+            {
+                var stbl = new StblResource(stblKey, ReadOnlyMemory<byte>.Empty);
+                stbl.Add(i, $"text {i}");
+                package.AddResource(stblKey, stbl.Data, rejectDuplicates: false);
+            }
+            await package.SaveAsAsync(path);
+        }
+        _fileSystem.SetupFile(path, []); // the recent-file existence check
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, 0);
+        var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var clipboard = new GatedClipboard(result.Task);
+        vm.HelperClipboard = clipboard;
+        var helper = vm.ExecuteHelperAsync(new HelperInstance(
+            new HelperDefinition { Id = "test", Label = "Test helper", Command = "sh", Arguments = "-c \"exit 0\"" },
+            stblKey.ResourceType, 0, stblKey.Instance));
+        await Task.WhenAny(clipboard.Reached, helper).WaitAsync(TimeSpan.FromSeconds(30));
+        clipboard.Reached.IsCompleted.Should().BeTrue($"the helper runs; status: {vm.StatusMessage}");
+
+        await vm.CleanUpDbcCommand.ExecuteAsync(null);
+        vm.StatusMessage.Should().Be("DBC clean up finished");
+        vm.Resources.Should().HaveCount(3);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        result.SetResult([9, 9]);
+        await helper.WaitAsync(TimeSpan.FromSeconds(30));
+
+        var kept = _fileSystem.SingleFileWith([9, 9]);
+        vm.StatusMessage.Should().Be("Test helper changes not committed: another change replaced the resource. "
+            + $"The edited data was kept: {kept}");
+        vm.Resources.Select(r => r.IsDeleted).Should().Equal(true, true, false);
+        await vm.SaveCommand.ExecuteAsync(null);
+        await vm.DisposeAsync();
+        var saved = (await ReadAllFromFileAsync(path)).Should().ContainSingle().Subject;
+        new StblResource(stblKey, saved).Entries.Select(e => e.Value).Should().Equal("text 1", "text 2");
+    }
+
+    [Fact]
+    public async Task ReplaceResource_ReplacedEntryInASelectionThatIsMarkedAsAWhole_IsStillRefused()
+    {
+        // A selection of a marked row and a live row marks them all. The mark of the replaced entry does not
+        // change, so the user did not make it theirs, and the entry still takes no change.
+        var path = await CreatePackageFileAsync(1);
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, 0);
+        await CommitHelperEditAsync(vm, [7]);
+        vm.SelectedResources.Clear();
+        vm.SelectedResources.Add(vm.Resources[0]);
+        vm.SelectedResources.Add(vm.Resources[1]);
+        vm.ToggleDeletedCommand.Execute(null);
+        vm.Resources.Should().OnlyContain(r => r.IsDeleted);
+        vm.SelectedResources.Clear();
+        await SelectAsync(vm, 0);
+        _ops.ReplaceFiles.Enqueue("/replacement.bin");
+        _fileSystem.SetupFile("/replacement.bin", [9, 9]);
+
+        await vm.ReplaceResourceCommand.ExecuteAsync(null);
+
+        vm.StatusMessage.Should().Be("Resource not replaced: another change replaced it");
+        await vm.DisposeAsync();
     }
 
     [Fact]

@@ -241,15 +241,19 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// The entries that a replace superseded (<see cref="NewResource"/> with
-    /// <see cref="ImportDuplicateHandling.Replace"/>): each is marked deleted, and a new live entry with its key
-    /// holds the newer data. The deleted mark alone does not tell such an entry from one that the user marked. A
+    /// The entries that a replace superseded (<see cref="SupersedeEntry"/>: <see cref="NewResource"/> with
+    /// <see cref="ImportDuplicateHandling.Replace"/>, and the DBC clean up): each is marked deleted, and a new live
+    /// entry with its key holds the newer data. The deleted mark alone does not tell such an entry from one that the user marked. A
     /// change from outside the built-in editor goes into an entry that the user marked, but not into a superseded
     /// one: the next save drops it, and if the user restored it, two live resources would have one key. An entry
-    /// leaves the table when the user toggles its mark (<see cref="ToggleDeleted"/>): from then on the mark is the
-    /// user's. The table holds its keys weakly, so the entries of a package that was saved or closed drop out.
+    /// leaves the table when the user changes its mark (<see cref="ToggleDeleted"/>): from then on the mark is the
+    /// user's. The table holds its keys weakly, so the entries of a package that was saved or closed drop out. The
+    /// value is not used (<see cref="SupersededMarker"/>).
     /// </summary>
     private readonly ConditionalWeakTable<IResourceIndexEntry, object> _supersededEntries = [];
+
+    /// <summary>The value of every entry of <see cref="_supersededEntries"/>: only the keys carry information.</summary>
+    private static readonly object SupersededMarker = new();
 
     /// <summary>
     /// The entry of the open package for a resource captured earlier, or null. A caller that must say why there is
