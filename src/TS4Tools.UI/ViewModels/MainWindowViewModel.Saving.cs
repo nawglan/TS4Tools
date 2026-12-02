@@ -26,10 +26,13 @@ namespace TS4Tools.UI.ViewModels;
 /// replaces every entry of the package. It gets the entry again (<see cref="ResolveEntryAfterAwaitAsync"/>), or it
 /// reads with <see cref="ReadWithNoSaveAsync"/>.</item>
 /// <item>The window is not blocked during such an await, so the user can also close the package or open another
-/// one. Work that awaits keeps the <see cref="_packageSession"/> of its package and stops, with a status message,
-/// if that package is no longer open (<see cref="IsPackageGone"/>). The one exception is the commit of an
-/// external text editor or helper (AfterEditAsync in MainWindowViewModel.Edit.cs), which only waits for the
-/// save.</item>
+/// one. Work that awaits keeps the <see cref="_packageSession"/> of its package and stops if that package is no
+/// longer open (<see cref="IsPackageGone"/>); the command that started the work says so in the status bar. A
+/// command takes the session after its own check. Some import commands (Import Resource, Paste, Import DDS as DST,
+/// Import Thumbnails) show a file picker or read the clipboard first and take the session after that, before the
+/// dialog that confirms the import: their package is the one that is open when that dialog is shown. The commit
+/// of an external text editor or helper (AfterEditAsync in MainWindowViewModel.Edit.cs) does not keep a session:
+/// it only waits for the save.</item>
 /// </list>
 /// </remarks>
 public partial class MainWindowViewModel
@@ -179,7 +182,7 @@ public partial class MainWindowViewModel
 
         if (item is { Entry: { } rowEntry } && (listed?.Contains(item) ?? Resources.Contains(item)))
         {
-            return rowEntry.IsDeleted ? null : rowEntry;
+            return rowEntry;
         }
 
         // No row, or the list was rebuilt (Save As reopen): the entry itself if the package still holds it, else
@@ -188,7 +191,7 @@ public partial class MainWindowViewModel
         var sameKey = 0;
         foreach (var current in package.Resources)
         {
-            if (ReferenceEquals(current, entry)) return entry.IsDeleted ? null : entry;
+            if (ReferenceEquals(current, entry)) return entry;
             if (current.IsDeleted || current.Key != entry.Key) continue;
             byKey = current;
             sameKey++;
@@ -304,9 +307,12 @@ public partial class MainWindowViewModel
         IsSaveProgressIndeterminate = false;
         SaveProgressText = progress.Phase switch
         {
+            PackageSavePhase.WritingResources => $"{completed:N0} / {total:N0} resources",
             PackageSavePhase.ReplacingFile =>
                 $"Replacing file: {(total == 0 ? 100 : completed * 100 / total)}%",
-            _ => $"{completed:N0} / {total:N0} resources",
+
+            // A phase that this version does not know: its unit is not known either (see PackageSavePhase).
+            _ => $"{(total == 0 ? 100 : completed * 100 / total)}%",
         };
     }
 

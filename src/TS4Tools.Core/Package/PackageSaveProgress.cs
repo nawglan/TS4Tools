@@ -6,6 +6,8 @@ namespace TS4Tools.Package;
 /// <remarks>
 /// No legacy counterpart: legacy s4pi saves without reporting progress (Package.cs lines 54-174) and s4pe only
 /// shows a wait cursor (MainForm.cs lines 853-863).
+/// A later version can add phases, and a new phase can count in a different unit. A receiver must not treat an
+/// unknown phase as one that it knows: show it without a unit, for example as a share of the total.
 /// </remarks>
 public enum PackageSavePhase
 {
@@ -34,6 +36,8 @@ public enum PackageSavePhase
 /// <see cref="Total"/>. In between, reports are thinned out (about one per 0.1 %), so a package with tens of
 /// thousands of resources does not produce one report per resource.
 /// No legacy counterpart: legacy s4pi saves without reporting progress (Package.cs lines 54-174).
+/// The three positional members are fixed. A later version adds data only as properties with an init accessor, so
+/// that the constructor and the deconstruction that callers use do not change.
 /// </remarks>
 /// <param name="Phase">The stage of the save; it sets the unit of <see cref="Completed"/> and <see cref="Total"/>.</param>
 /// <param name="Completed">Resources written, or bytes copied, so far.</param>

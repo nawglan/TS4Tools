@@ -75,6 +75,11 @@ Package writer (`DbpfPackage`):
 - `SaveAsAsync` throws `UnauthorizedAccessException` and writes nothing when the folder of the target does not allow
   new files. 0.4.0 wrote directly into an existing, writable target in that folder, so a failure or a cancel during
   the write left the target partly written. In the UI, Save As and Save Copy As show the error in the status bar.
+  The same applies to each caller of `SaveAsAsync`: `ts4tools pack`, and `Package.SaveAs(string)` of the s4pi
+  compatibility layer. s4pi writes directly into the target, so a recompiled plugin that saves into such a folder
+  now gets the exception.
+- The exception to this rule is a `SaveAsAsync` to the file that the package was opened from. That is an in-place
+  save, as before. It uses the system folder for temporary files if the folder of the package allows no new files.
 
 Command-line tool (`ts4tools`):
 

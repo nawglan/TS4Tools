@@ -193,6 +193,9 @@ public interface IMutablePackage : IPackage
     /// If <paramref name="path"/> is the package's own file, this is <see cref="SaveAsync"/>: the file is rewritten in
     /// place, the index is re-read (previously obtained index entries are stale) and the package is no longer dirty.
     /// A package opened read-only cannot be saved over its own file (<see cref="InvalidOperationException"/>).
+    /// An implementation can write to a temporary file next to <paramref name="path"/> and move it into place;
+    /// <c>DbpfPackage</c> does, and throws <see cref="UnauthorizedAccessException"/> without writing anything if
+    /// the folder does not allow new files.
     /// </remarks>
     ValueTask SaveAsAsync(string path, CancellationToken cancellationToken = default);
 

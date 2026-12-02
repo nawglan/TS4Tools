@@ -685,53 +685,122 @@ public sealed class SaveProgressTests : IDisposable
         data.Should().ContainSingle().Which.Should().Equal(1);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Import_OtherPackageOpenedBeforeItAdds_StopsAndLeavesTheOtherPackageAlone(bool dbc)
+    /// <summary>
+    /// A source package for an import: a name map, then one resource that the name map names. The name map is
+    /// first, so an import merges it before it reads anything else.
+    /// </summary>
+    private async Task<string> CreateImportSourceAsync()
     {
-        // The import belongs to the package that was open when the command started. The source has a name map,
-        // which an import merges before it adds resources.
-        var importedKey = new ResourceKey(0x00B2D882, 0, 0x7777);
         var sourcePath = Path.Combine(_tempDir, "source.package");
-        await using (var source = DbpfPackage.CreateNew())
+        await using var source = DbpfPackage.CreateNew();
+        var names = new NameMapResource(new ResourceKey(NameMapType, 0, 7), ReadOnlyMemory<byte>.Empty)
         {
-            source.AddResource(importedKey, new byte[] { 1, 2, 3 });
-            var names = new NameMapResource(new ResourceKey(0x0166038C, 0, 7), ReadOnlyMemory<byte>.Empty)
-            {
-                { importedKey.Instance, "imported_name" },
-            };
-            source.AddResource(names.Key, names.Data);
-            await source.SaveAsAsync(sourcePath);
-        }
+            { ImportedKey.Instance, "imported_name" },
+        };
+        source.AddResource(names.Key, names.Data);
+        source.AddResource(ImportedKey, new byte[] { 1, 2, 3 });
+        await source.SaveAsAsync(sourcePath);
+        return sourcePath;
+    }
 
+    private const uint NameMapType = 0x0166038C;
+    private static readonly ResourceKey ImportedKey = new(0x00B2D882, 0, 0x7777);
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Import_PackageGoneBeforeTheImportStarts_Stops(bool dbc, bool closeOnly)
+    {
+        // The import belongs to the package that was open when the command started. The user closes it, or opens
+        // another one, while a dialog of the import is shown.
+        var sourcePath = await CreateImportSourceAsync();
         var path = await CreatePackageFileAsync();
         var otherPath = await CreatePackageFileAsync("other.package");
         var ops = new FakeResourceOpsDialogService();
         var vm = await OpenAsync(path, ops);
         ops.Packages.Enqueue([sourcePath]);
+        Func<Task> userAction = closeOnly
+            ? () => vm.ClosePackageCommand.ExecuteAsync(null)
+            : () => vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
 
-        // The user opens the other package while a dialog or picker of the import is open.
         if (dbc)
         {
-            ops.YesNoCancelAnswer = YesNoCancelResult.No;
-            ops.OnDbcWarning = () => vm.OpenRecentFileCommand.ExecuteAsync(otherPath).GetAwaiter().GetResult();
+            ops.WhileDbcWarningIsShown = userAction;
             await vm.ImportDbcCommand.ExecuteAsync(null);
         }
         else
         {
-            ops.OnImportBatch = _ =>
-            {
-                vm.OpenRecentFileCommand.ExecuteAsync(otherPath).GetAwaiter().GetResult();
-                return true;
-            };
+            ops.WhileImportBatchIsShown = userAction;
             await vm.ImportFromPackageCommand.ExecuteAsync(null);
         }
 
-        vm.PackagePath.Should().Be(otherPath);
         vm.StatusMessage.Should().Be("Import stopped: the package is no longer open");
-        vm.Resources.Should().HaveCount(2, "nothing was imported into the other package");
         vm.IsPackageDirty.Should().BeFalse();
+        if (closeOnly)
+        {
+            vm.HasOpenPackage.Should().BeFalse();
+        }
+        else
+        {
+            vm.PackagePath.Should().Be(otherPath);
+            vm.Resources.Should().HaveCount(2, "nothing was imported into the other package");
+        }
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Import_OtherPackageOpenedAfterTheImportStarted_MergesNoNamesAndAddsNothingThere()
+    {
+        // The other package is opened while the auto-save prompt of the import is shown: after the import took
+        // its package, before it reads the source. An import merges the name map of the source before it adds
+        // resources, so the names must not go into the other package either.
+        var sourcePath = await CreateImportSourceAsync();
+        var path = await CreatePackageFileAsync();
+        var otherPath = await CreatePackageFileAsync("other.package");
+        var ops = new FakeResourceOpsDialogService();
+        var vm = await OpenAsync(path, ops);
+        ops.Packages.Enqueue([sourcePath]);
+        ops.OnImportBatch = batch =>
+        {
+            batch.Settings.UseName = true;
+            return true;
+        };
+        ops.YesNoCancelAnswer = YesNoCancelResult.No;
+        ops.WhileYesNoCancelIsShown = () => vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+
+        await vm.ImportFromPackageCommand.ExecuteAsync(null);
+
+        vm.PackagePath.Should().Be(otherPath);
+        vm.StatusMessage.Should().Be("Import stopped after 0 resource(s): the package is no longer open");
+        vm.Resources.Should().HaveCount(2, "no resource and no name map was added to the other package");
+        vm.Resources.Should().NotContain(r => r.Key.ResourceType == NameMapType);
+        vm.IsPackageDirty.Should().BeFalse();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Import_SourceWithNameMap_SameSetupAsTheStopTest_ImportsResourceAndName()
+    {
+        // The control for the test above: with no package switch, the same import adds the resource and the name.
+        var sourcePath = await CreateImportSourceAsync();
+        var path = await CreatePackageFileAsync();
+        var ops = new FakeResourceOpsDialogService();
+        var vm = await OpenAsync(path, ops);
+        ops.Packages.Enqueue([sourcePath]);
+        ops.OnImportBatch = batch =>
+        {
+            batch.Settings.UseName = true;
+            return true;
+        };
+        ops.YesNoCancelAnswer = YesNoCancelResult.No;
+
+        await vm.ImportFromPackageCommand.ExecuteAsync(null);
+
+        vm.StatusMessage.Should().Be("Imported 1 resource(s)");
+        vm.Resources.Should().Contain(r => r.Key == ImportedKey);
+        vm.Resources.Should().Contain(r => r.Key.ResourceType == NameMapType);
         await vm.DisposeAsync();
     }
 }

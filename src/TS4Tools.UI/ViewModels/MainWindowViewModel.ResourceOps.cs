@@ -790,10 +790,17 @@ public partial class MainWindowViewModel
     /// Imports one copied resource through the Resource Details dialog.
     /// </summary>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 621-637 (ImportSingle(MyDataFormat))</remarks>
-    private async Task ImportSingleAsync(CopiedResource data)
+    private async Task ImportSingleAsync(CopiedResource data, int? expectedPackageSession = null)
     {
         if (!EnsureWritable()) return;
-        var packageSession = _packageSession;
+
+        // A caller that awaited (the batch dialog of a paste) passes the session of its package.
+        var packageSession = expectedPackageSession ?? _packageSession;
+        if (IsPackageGone(packageSession))
+        {
+            StatusMessage = ImportStoppedStatus;
+            return;
+        }
 
         var details = new ResourceDetailsViewModel(useName: true, displayFilename: true) { Filename = data.Tgin.ToFileName() };
         try
@@ -836,7 +843,7 @@ public partial class MainWindowViewModel
         if (output.Count == 0) return;
         if (output.Count == 1)
         {
-            await ImportSingleAsync(output[0]);
+            await ImportSingleAsync(output[0], packageSession);
             return;
         }
 
@@ -1167,7 +1174,7 @@ public partial class MainWindowViewModel
             }
             else
             {
-                StatusMessage = "Duplicate resource rejected";
+                StatusMessage = IsPackageGone(packageSession) ? ImportStoppedStatus : "Duplicate resource rejected";
             }
         }
         finally
@@ -1450,17 +1457,20 @@ public partial class MainWindowViewModel
         IReadOnlySet<uint>? dupsList = null, AutoSaveState autoSaveState = AutoSaveState.Ask,
         int? expectedPackageSession = null)
     {
-        if (_package == null) return true;
+        // A direct call with no package open has nothing to do.
+        if (expectedPackageSession == null && _package == null) return true;
 
         // The package that the import started in. If it is closed or replaced while the import awaits (it reads
-        // files, and it waits for a save), the import stops and says so.
+        // files, and it waits for a save), the import stops and says so. The caller awaited too (a picker, a
+        // dialog), so a save may run now: wait for it first, because Save As closes and reopens the package.
         var packageSession = expectedPackageSession ?? _packageSession;
-        if (IsPackageGone(packageSession))
+        if (!await WaitForSaveInSamePackageAsync(packageSession))
         {
             StatusMessage = ImportStoppedStatus;
             return false;
         }
         var packageGone = false;
+        var keepStatus = false;
 
         // Source: Import.cs lines 328-345 (Ask: Yes = auto-save, No = don't, Cancel = abort)
         bool autoSave;
@@ -1537,6 +1547,14 @@ public partial class MainWindowViewModel
                         {
                             toAdd.Add((rie.Key, await imported.GetResourceDataAsync(rie)));
                         }
+
+                        // Do not read the rest of a large source for a package that is no longer open.
+                        if (IsPackageGone(packageSession))
+                        {
+                            packageGone = true;
+                            abort = true;
+                            break;
+                        }
                     }
                 }
                 catch (Exception ex) when (ex is PackageFormatException or InvalidDataException or IOException or ResourceFormatException)
@@ -1585,14 +1603,26 @@ public partial class MainWindowViewModel
                     packageGone = true;
                     break;
                 }
-                if (!await SaveCurrentPackageAsync()) break;
+                var saved = await SaveCurrentPackageAsync();
+                if (IsPackageGone(packageSession))
+                {
+                    // The save closed the package (Save As could not reopen it), or the package was closed or
+                    // replaced while the file picker of the save was open. The save said what happened.
+                    packageGone = true;
+                    keepStatus = true;
+                    break;
+                }
+                if (!saved) break;
             }
         }
 
         ApplyFilter();
-        StatusMessage = packageGone
-            ? $"Import stopped after {total} resource(s): the package is no longer open"
-            : $"Imported {total} resource(s)";
+        if (!keepStatus)
+        {
+            StatusMessage = packageGone
+                ? $"Import stopped after {total} resource(s): the package is no longer open"
+                : $"Imported {total} resource(s)";
+        }
         return !packageGone;
     }
 

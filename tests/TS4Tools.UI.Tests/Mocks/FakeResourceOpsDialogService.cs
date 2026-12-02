@@ -61,10 +61,14 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
         return Task.FromResult(OnResourceDetails(details));
     }
 
-    public Task<bool> ShowImportBatchAsync(ImportBatchViewModel batch)
+    /// <summary>Awaited while the Import Batch dialog is shown: what the user does in the window meanwhile.</summary>
+    public Func<Task>? WhileImportBatchIsShown { get; set; }
+
+    public async Task<bool> ShowImportBatchAsync(ImportBatchViewModel batch)
     {
         BatchesShown.Add(batch);
-        return Task.FromResult(OnImportBatch(batch));
+        if (WhileImportBatchIsShown is { } action) await action();
+        return OnImportBatch(batch);
     }
 
     public Task<IReadOnlyList<string>> PickImportFilesAsync(string title, bool allowMultiple) =>
@@ -104,8 +108,14 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     public Task<OverwritePromptResult> AskOverwriteAsync(string path) =>
         Task.FromResult(OverwriteAnswers.Count > 0 ? OverwriteAnswers.Dequeue() : OverwritePromptResult.No);
 
-    public Task<YesNoCancelResult> AskYesNoCancelAsync(string message, string title) =>
-        Task.FromResult(YesNoCancelAnswer);
+    /// <summary>Awaited while a Yes/No/Cancel prompt is shown: what the user does in the window meanwhile.</summary>
+    public Func<Task>? WhileYesNoCancelIsShown { get; set; }
+
+    public async Task<YesNoCancelResult> AskYesNoCancelAsync(string message, string title)
+    {
+        if (WhileYesNoCancelIsShown is { } action) await action();
+        return YesNoCancelAnswer;
+    }
 
     public Task<ExportDuplicatesPromptResult> AskExportDuplicatesAsync() =>
         Task.FromResult(ExportDuplicatesAnswer);
@@ -116,14 +126,14 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
         return Task.FromResult(ChoiceAnswer);
     }
 
-    /// <summary>Called while the DBC warning is shown (the window is not blocked by every dialog).</summary>
-    public Action? OnDbcWarning { get; set; }
+    /// <summary>Awaited while the DBC warning is shown: what the user does in the window meanwhile.</summary>
+    public Func<Task>? WhileDbcWarningIsShown { get; set; }
 
-    public Task<bool> ConfirmDbcWarningAsync()
+    public async Task<bool> ConfirmDbcWarningAsync()
     {
         DbcWarningsShown++;
-        OnDbcWarning?.Invoke();
-        return Task.FromResult(DbcWarningAnswer);
+        if (WhileDbcWarningIsShown is { } action) await action();
+        return DbcWarningAnswer;
     }
 
     public Task<IReadOnlyList<(string FileName, byte[] Data)>> ConvertThumbnailImagesAsync() =>
