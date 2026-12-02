@@ -164,10 +164,14 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
         return YesNoCancelAnswer;
     }
 
-    public Task<ExportDuplicatesPromptResult> AskExportDuplicatesAsync()
+    /// <summary>Awaited while the duplicates prompt of Export to Package is shown: what the user does meanwhile.</summary>
+    public Func<Task>? WhileExportDuplicatesIsShown { get; set; }
+
+    public async Task<ExportDuplicatesPromptResult> AskExportDuplicatesAsync()
     {
         Calls.Add(nameof(AskExportDuplicatesAsync));
-        return Task.FromResult(ExportDuplicatesAnswer);
+        if (WhileExportDuplicatesIsShown is { } action) await action();
+        return ExportDuplicatesAnswer;
     }
 
     public Task<int> AskChoiceAsync(string message, string title, IReadOnlyList<string> options, int defaultIndex, int cancelIndex)

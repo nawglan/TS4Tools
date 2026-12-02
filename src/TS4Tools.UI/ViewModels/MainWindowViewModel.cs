@@ -856,6 +856,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         if (_package == null || SelectedResource == null || RefuseWhileBusy()) return;
 
+        var packageSession = _packageSession;
         var key = SelectedResource.Key;
         var entry = ResolveEntry(SelectedResource);
         if (entry == null)
@@ -884,9 +885,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             if (result.ModifiedData != null)
             {
                 // Source: MainForm.cs lines 3157-3161 (AfterEdit unless the helper is read only)
-                StatusMessage = await AfterEditAsync(SelectedResource, entry, result.ModifiedData)
+                StatusMessage = await AfterEditAsync(SelectedResource, entry, result.ModifiedData, packageSession)
                     ? $"Resource updated by {helper.Label}"
-                    : $"{helper.Label} changes not committed";
+                    : IsPackageGone(packageSession)
+                        ? $"{helper.Label} changes not committed: the package is no longer open"
+                        : $"{helper.Label} changes not committed";
             }
             else
             {

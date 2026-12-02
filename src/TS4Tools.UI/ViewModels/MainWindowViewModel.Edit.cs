@@ -244,6 +244,7 @@ public partial class MainWindowViewModel
         if (_package == null || SelectedResource == null || !HasTextEditor || RefuseWhileBusy()) return;
 
         var settings = ShellSettings;
+        var packageSession = _packageSession;
         var key = SelectedResource.Key;
         var entry = ResolveEntry(SelectedResource);
         if (entry == null)
@@ -266,9 +267,11 @@ public partial class MainWindowViewModel
             if (settings.TextEditorIgnoreTimestamp || _fileSystem.GetLastWriteTimeUtc(file) != written)
             {
                 var modified = await _fileSystem.ReadAllBytesAsync(file);
-                StatusMessage = await AfterEditAsync(SelectedResource, entry, modified)
+                StatusMessage = await AfterEditAsync(SelectedResource, entry, modified, packageSession)
                     ? "Resource updated from text editor"
-                    : "Text editor changes not committed";
+                    : IsPackageGone(packageSession)
+                        ? "Text editor changes not committed: the package is no longer open"
+                        : "Text editor changes not committed";
             }
             else
             {
@@ -295,9 +298,18 @@ public partial class MainWindowViewModel
     /// updated.  Commit changes?", then NewResource(selected, data, Replace, Compressed != 0) and add to the
     /// browser, which selects the new entry; the replaced entry stays listed, deleted).
     /// </remarks>
-    private async Task<bool> AfterEditAsync(ResourceItemViewModel item, IResourceIndexEntry entry, byte[] data)
+    /// <param name="item">The row of the resource that was edited.</param>
+    /// <param name="entry">The entry of the resource when the editor or helper started.</param>
+    /// <param name="data">The data that the editor or helper returned.</param>
+    /// <param name="packageSession">
+    /// <see cref="_packageSession"/> when the editor or helper started. It runs outside the busy state, so the user
+    /// can close the package and open another one before it ends. The data belongs to the package it was read from
+    /// and is never committed to a different one.
+    /// </param>
+    private async Task<bool> AfterEditAsync(ResourceItemViewModel item, IResourceIndexEntry entry, byte[] data,
+        int packageSession)
     {
-        if (_package == null) return false;
+        if (IsPackageGone(packageSession)) return false;
 
         if (await _dialogs.AskCommitChangesAsync(GetResourceDisplayName(item)) != CommitPromptResult.Commit)
         {
@@ -308,8 +320,7 @@ public partial class MainWindowViewModel
         // launched): wait until the state is released instead of changing the package during that operation, then
         // change it with no await in between. Only the key and compression of the old entry are used below, so an
         // index re-read by a save does not matter. No legacy counterpart (legacy batches and saves block).
-        await WaitUntilIdleAsync();
-        if (_package == null) return false;
+        if (!await WaitUntilIdleInSamePackageAsync(packageSession)) return false;
 
         var newEntry = NewResource(entry.Key, data, ImportDuplicateHandling.Replace, entry.CompressionType != 0);
         if (newEntry == null) return false;

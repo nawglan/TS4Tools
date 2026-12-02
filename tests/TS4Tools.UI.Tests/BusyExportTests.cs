@@ -279,8 +279,8 @@ public sealed class BusyExportTests : IDisposable
     [Fact]
     public async Task ExportToPackage_StopBeforeAnyResourceWasCopied_WritesNoFile()
     {
-        // Stop is checked between two items, so the first resource is always copied; a stop with nothing copied
-        // happens when every resource before it was skipped (the target holds them and Reject keeps its own).
+        // A stop between two items with nothing copied: every resource before it was skipped (the target holds them
+        // and Reject keeps its own).
         var path = await CreatePackageFileAsync(3);
         var target = Path.Combine(_tempDir, "target.package");
         await using (var existing = DbpfPackage.CreateNew())
@@ -304,6 +304,39 @@ public sealed class BusyExportTests : IDisposable
 
         await vm.ExportToPackageCommand.ExecuteAsync(null);
 
+        vm.StatusMessage.Should().Be("Stopped. 0 of 3 resources exported. Nothing was written to target.package.");
+        (await File.ReadAllBytesAsync(target)).Should().Equal(before, "the target file was not rewritten");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ExportToPackage_StopAtTheDuplicatesPrompt_CopiesNothing_AndTheTargetIsNotRewritten()
+    {
+        // The busy state is held while the target opens and the duplicates prompt is shown, and Stop is enabled.
+        // Before the fix the loop checked Stop only between two items, so the first resource was copied after the
+        // stop and the existing target file was rewritten.
+        var path = await CreatePackageFileAsync(3);
+        var target = Path.Combine(_tempDir, "target.package");
+        await using (var existing = DbpfPackage.CreateNew())
+        {
+            existing.AddResource(new ResourceKey(0x00B2D882, 0, 0x1000UL), new byte[] { 9 });
+            await existing.SaveAsAsync(target);
+        }
+        _fileSystem.SetupFile(target, []);
+        var before = await File.ReadAllBytesAsync(target);
+        var vm = await OpenSelectedAsync(path);
+        _ops.ExportPackages.Enqueue(target);
+        _ops.ExportDuplicatesAnswer = ExportDuplicatesPromptResult.Replace;
+        _ops.WhileExportDuplicatesIsShown = () =>
+        {
+            vm.CanStopBusy.Should().BeTrue("Stop is offered while the prompt is shown");
+            vm.StopBusyCommand.Execute(null);
+            return Task.CompletedTask;
+        };
+
+        await vm.ExportToPackageCommand.ExecuteAsync(null);
+
+        vm.IsBusy.Should().BeFalse();
         vm.StatusMessage.Should().Be("Stopped. 0 of 3 resources exported. Nothing was written to target.package.");
         (await File.ReadAllBytesAsync(target)).Should().Equal(before, "the target file was not rewritten");
         await vm.DisposeAsync();

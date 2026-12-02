@@ -299,6 +299,53 @@ public sealed class BusyImportTests : IDisposable
     }
 
     [Fact]
+    public async Task ImportPackages_AutoSave_OnAPackageWithNoFile_SavesAsOnce_AndImportsTheOtherSourcesIntoTheSavedPackage()
+    {
+        // The first auto-save of a package with no file is a Save As inside the busy state: the package is saved to
+        // the chosen file and opened again from it, in the middle of the import. The sources after it must go into
+        // the package that was opened again, and each later auto-save must write the chosen file.
+        var sources = await CreateSourcesAsync(3);
+        var saved = Path.Combine(_tempDir, "saved.package");
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = _ops };
+        await vm.NewPackageCommand.ExecuteAsync(null);
+        _dialogs.SavePaths.Enqueue(saved);
+        _ops.Packages.Enqueue(sources);
+        _ops.YesNoCancelAnswer = YesNoCancelResult.Yes;
+
+        await vm.ImportFromPackageCommand.ExecuteAsync(null);
+
+        vm.IsBusy.Should().BeFalse();
+        _dialogs.SavePathRequests.Should().ContainSingle("only the first auto-save asks for a file");
+        _ops.Messages.Should().BeEmpty("the import was not stopped and no save failed");
+        vm.PackagePath.Should().Be(saved);
+        vm.IsPackageDirty.Should().BeFalse();
+        vm.Resources.Select(r => r.Key).Should().BeEquivalentTo([SourceKey(1), SourceKey(2), SourceKey(3)]);
+        (await KeysOnDiskAsync(saved)).Should().BeEquivalentTo([SourceKey(1), SourceKey(2), SourceKey(3)]);
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ImportDbc_AutoSave_OnAPackageWithNoFile_TheCleanUpRunsOnTheSavedPackage()
+    {
+        var sources = await CreateDbcSourcesAsync(3);
+        var saved = Path.Combine(_tempDir, "saved.package");
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = _ops };
+        await vm.NewPackageCommand.ExecuteAsync(null);
+        SettingsService.Instance.Settings.PromptDbcAutosave = false;
+        _dialogs.SavePaths.Enqueue(saved);
+        _ops.Packages.Enqueue(sources);
+
+        await vm.ImportDbcCommand.ExecuteAsync(null);
+
+        vm.IsBusy.Should().BeFalse();
+        _dialogs.SavePathRequests.Should().ContainSingle("only the first auto-save asks for a file");
+        _ops.Messages.Should().BeEmpty("the import was not stopped and no save failed");
+        vm.PackagePath.Should().Be(saved);
+        LiveStringTables(vm).Should().Be(1, "the clean up merged the tables of the three sources in the saved package");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
     public async Task ImportPackages_SaveAsCannotStart_AndTheImportImportsEverySource()
     {
         // Before #159 a Save As during the import changed the package session for a moment, and the import stopped by
@@ -986,6 +1033,56 @@ public sealed class BusyImportTests : IDisposable
         vm.Resources.Should().HaveCount(7, "three copies were pasted before the stop");
         _ops.Messages.Should().ContainSingle().Which.Should().Be(
             "Stopped. 3 of 4 resources pasted.\n\nThe package has unsaved changes. Nothing was written to the file.");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task PasteSeveral_StopPressedDuringAYieldToTheWindow_StopsBeforeTheNextResource()
+    {
+        // The resources of a paste are in memory, so no item awaits. Before the fix the whole paste ran as one block
+        // on the UI thread and Stop could not be pressed. The batch now yields to the window between two items when
+        // the yield interval passed, and a stop pressed there takes effect before the next item.
+        var path = await CreateTargetAsync(4);
+        var vm = await OpenAsync(path);
+        foreach (var row in vm.Resources.ToList()) vm.SelectedResources.Add(row);
+        await vm.CopyResourceCommand.ExecuteAsync(null);
+        vm.BusyYieldInterval = TimeSpan.Zero;
+        var yields = 0;
+        vm.YieldForTesting = busy =>
+        {
+            yields++;
+            if (busy.Completed == 2) vm.StopBusyCommand.Execute(null);
+            return Task.CompletedTask;
+        };
+
+        await vm.PasteResourceCommand.ExecuteAsync(null);
+
+        yields.Should().Be(2, "one yield before the second resource and one before the third");
+        vm.Resources.Should().HaveCount(6, "two copies were pasted before the stop");
+        _ops.Messages.Should().ContainSingle().Which.Should().Be(
+            "Stopped. 2 of 4 resources pasted.\n\nThe package has unsaved changes. Nothing was written to the file.");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task PasteSeveral_BeforeTheYieldIntervalPassed_DoesNotYield()
+    {
+        var path = await CreateTargetAsync(4);
+        var vm = await OpenAsync(path);
+        foreach (var row in vm.Resources.ToList()) vm.SelectedResources.Add(row);
+        await vm.CopyResourceCommand.ExecuteAsync(null);
+        vm.BusyYieldInterval = TimeSpan.FromHours(1);
+        var yields = 0;
+        vm.YieldForTesting = _ =>
+        {
+            yields++;
+            return Task.CompletedTask;
+        };
+
+        await vm.PasteResourceCommand.ExecuteAsync(null);
+
+        yields.Should().Be(0, "a yield for each of many small items would make the batch slow");
+        vm.Resources.Should().HaveCount(8);
         await vm.DisposeAsync();
     }
 

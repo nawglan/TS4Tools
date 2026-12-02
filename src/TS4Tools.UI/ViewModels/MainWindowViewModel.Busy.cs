@@ -25,9 +25,11 @@ namespace TS4Tools.UI.ViewModels;
 /// status bar already says so. It releases the state with <c>using</c> or a <c>finally</c> block
 /// (<see cref="BusyOperation.Dispose"/>).</item>
 /// <item>It reports its count with <see cref="BusyOperation.Report"/> ("Duplicating: 12 of 40 resources").</item>
-/// <item>Between two items (never inside one) it calls <see cref="BusyOperation.BetweenItemsAsync"/>. False means
-/// that the user pressed Stop: the batch ends there and keeps what it did. It does not pass the token of the holder
-/// to the work of one item, so that no resource is left half added.</item>
+/// <item>Before each item (never inside one) it calls <see cref="BusyOperation.ContinueAsync"/> with the index of
+/// the item. False means that the user pressed Stop: the batch ends there and keeps what it did. The call also lets
+/// the window handle input and repaint from time to time, so that Stop can be pressed during a batch whose items
+/// never await. The batch does not pass the token of the holder to the work of one item, so that no resource is
+/// left half added.</item>
 /// <item>After it released the state, a batch that was stopped reports with <see cref="ReportBatchStoppedAsync"/>
 /// (and <see cref="StoppedSummary"/>, <see cref="UnsavedNothingWritten"/>): a dialog if it changed the package,
 /// else the status bar.</item>
@@ -95,10 +97,23 @@ public partial class MainWindowViewModel
     public bool IsIdle => !IsBusy;
 
     /// <summary>
-    /// Test seam: awaited by <see cref="BusyOperation.BetweenItemsAsync"/>, between two items of a batch. A test can
-    /// hold a batch there, try other commands, or press Stop.
+    /// Test seam: awaited by <see cref="BusyOperation.ContinueAsync"/>, between two items of a batch (not before
+    /// the first). A test can hold a batch there, try other commands, or press Stop.
     /// </summary>
     internal Func<BusyOperation, Task>? BetweenItemsForTesting { get; set; }
+
+    /// <summary>
+    /// The longest time a batch runs on the UI thread before <see cref="BusyOperation.ContinueAsync"/> lets the
+    /// window handle input and repaint. Short enough that Stop and the progress bar respond, long enough that the
+    /// yield costs a batch of small items little. A test can set it to zero.
+    /// </summary>
+    internal TimeSpan BusyYieldInterval { get; set; } = TimeSpan.FromMilliseconds(50);
+
+    /// <summary>
+    /// Test seam: replaces the yield to the window that <see cref="BusyOperation.ContinueAsync"/> makes when
+    /// <see cref="BusyYieldInterval"/> passed. A test can press Stop there, as a user does during the yield.
+    /// </summary>
+    internal Func<BusyOperation, Task>? YieldForTesting { get; set; }
 
     partial void OnIsBusyChanged(bool value) => NotifyCommandsOfBusyChange();
 
@@ -285,6 +300,7 @@ public partial class MainWindowViewModel
         private readonly TaskCompletionSource _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private bool _canStop = true;
         private bool _disposed;
+        private long _lastYield = Stopwatch.GetTimestamp();
 
         internal BusyOperation(MainWindowViewModel owner, string name, string? unit)
         {
@@ -351,13 +367,46 @@ public partial class MainWindowViewModel
         }
 
         /// <summary>
-        /// Call between two items of a batch (not before the first and not inside one).
+        /// Call before each item of a batch (never inside one), with the index of the item in the batch.
         /// </summary>
-        /// <returns>False if the user pressed Stop: the batch must not start the next item.</returns>
-        public async ValueTask<bool> BetweenItemsAsync()
+        /// <remarks>
+        /// One method holds the rules that each batch loop needs. Before the first item it only checks Stop: the
+        /// user can press Stop during the awaits between the start of the holder and the loop (a prompt, the open
+        /// of a target), and then no item must start. Between two items it also yields to the window when
+        /// <see cref="BusyYieldInterval"/> passed. A batch whose items never await (a paste, data that is already
+        /// in memory) otherwise runs as one block on the UI thread, and the Stop button, the Escape key and the
+        /// progress bar get no turn. No legacy counterpart (legacy batches block and cannot be stopped).
+        /// </remarks>
+        /// <param name="index">The zero-based index of the item that is about to start.</param>
+        /// <returns>False if the user pressed Stop: the batch must not start the item.</returns>
+        public async ValueTask<bool> ContinueAsync(int index)
         {
-            if (_owner.BetweenItemsForTesting is { } hook) await hook(this);
+            if (index > 0)
+            {
+                if (_owner.BetweenItemsForTesting is { } hook) await hook(this);
+                await YieldIfDueAsync();
+            }
+
             return !IsStopRequested;
+        }
+
+        private async ValueTask YieldIfDueAsync()
+        {
+            if (Stopwatch.GetElapsedTime(_lastYield) < _owner.BusyYieldInterval) return;
+
+            if (_owner.YieldForTesting is { } yield)
+            {
+                await yield(this);
+            }
+            else if (_context is Avalonia.Threading.AvaloniaSynchronizationContext)
+            {
+                // Background is below Input and Render, so the pending key presses, clicks and repaints run first.
+                // With no dispatcher (view model tests) nothing waits for a turn, and there is nothing to yield to.
+                await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(static () => { },
+                    Avalonia.Threading.DispatcherPriority.Background);
+            }
+
+            _lastYield = Stopwatch.GetTimestamp();
         }
 
         /// <summary>"12 of 40 resources" (or "12 of 40" with no unit).</summary>

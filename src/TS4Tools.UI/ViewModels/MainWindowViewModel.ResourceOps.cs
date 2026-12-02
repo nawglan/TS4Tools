@@ -510,7 +510,7 @@ public partial class MainWindowViewModel
             busy.Report(0, items.Count);
             for (var i = 0; i < items.Count; i++)
             {
-                if (i > 0 && !await busy.BetweenItemsAsync())
+                if (!await busy.ContinueAsync(i))
                 {
                     stopped = true;
                     break;
@@ -924,7 +924,7 @@ public partial class MainWindowViewModel
             busy.Report(0, total);
             for (var i = 0; i < output.Count; i++)
             {
-                if (i > 0 ? !await busy.BetweenItemsAsync() : busy.IsStopRequested)
+                if (!await busy.ContinueAsync(i))
                 {
                     stopped = true;
                     break;
@@ -1290,7 +1290,7 @@ public partial class MainWindowViewModel
             busy.BeginPhase("Cleaning up", "string tables", total);
             for (var i = 0; i < dupKeys.Count; i++)
             {
-                if (i > 0 ? !await busy.BetweenItemsAsync() : busy.IsStopRequested)
+                if (!await busy.ContinueAsync(i))
                 {
                     stopped = true;
                     break;
@@ -1497,7 +1497,7 @@ public partial class MainWindowViewModel
             busy.Report(0, total);
             for (var i = 0; i < items.Count; i++)
             {
-                if (i > 0 ? !await busy.BetweenItemsAsync() : busy.IsStopRequested)
+                if (!await busy.ContinueAsync(i))
                 {
                     stopped = true;
                     break;
@@ -1705,7 +1705,7 @@ public partial class MainWindowViewModel
                     var nmOk = true;
                     for (var i = 0; i < resources.Count; i++)
                     {
-                        if (i > 0 ? !await busy.BetweenItemsAsync() : busy.IsStopRequested)
+                        if (!await busy.ContinueAsync(i))
                         {
                             stopped = true;
                             break;
@@ -2004,7 +2004,7 @@ public partial class MainWindowViewModel
 
         for (var i = 0; i < packageList.Count; i++)
         {
-            if (i > 0 ? !await busy.BetweenItemsAsync() : busy.IsStopRequested)
+            if (!await busy.ContinueAsync(i))
             {
                 result.Stopped = true;
                 break;
@@ -2285,7 +2285,7 @@ public partial class MainWindowViewModel
             for (var i = 0; i < rows.Count; i++)
             {
                 // Stop takes effect here, between two files: a file that was started is finished.
-                if (i > 0 && !await busy.BetweenItemsAsync())
+                if (!await busy.ContinueAsync(i))
                 {
                     stopped = true;
                     break;
@@ -2431,7 +2431,7 @@ public partial class MainWindowViewModel
                     {
                         // Stop takes effect here, between two resources. The target is built in memory and written
                         // after the loop, so a stop leaves a target with the resources before it (below).
-                        if (i > 0 && !await busy.BetweenItemsAsync())
+                        if (!await busy.ContinueAsync(i))
                         {
                             stopped = true;
                             break;

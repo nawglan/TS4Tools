@@ -550,7 +550,7 @@ public sealed class BusyStateTests : IDisposable
         vm.IsBusy.Should().BeTrue();
         vm.StatusMessage.Should().Be("Save stopped. test.package was not changed.");
         (await ReadOpenFileAsync(path)).Should().Equal(before);
-        (await busy.BetweenItemsAsync()).Should().BeFalse();
+        (await busy.ContinueAsync(1)).Should().BeFalse();
         await vm.DisposeAsync();
     }
 
@@ -597,6 +597,38 @@ public sealed class BusyStateTests : IDisposable
         vm.Resources.Should().HaveCount(2, "the commit replaced the resource after the batch (legacy NewResource Replace)");
         vm.Resources.Count(r => r.IsDeleted).Should().Be(1);
         vm.StatusMessage.Should().Be("Resource updated by Test helper");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task HelperCommit_AnotherPackageWasOpenedWhileTheHelperRan_DoesNotAskAndDoesNotCommit()
+    {
+        // The helper runs outside the busy state, so the user can open another package before it ends. Before the
+        // fix the commit only checked that a package was open, and the data of the first package replaced the
+        // resource with the same key in the second one.
+        var path = await CreatePackageFileAsync(1);
+        var otherPath = await CreatePackageFileAsync(1, "other.package");
+        var vm = await OpenAsync(path);
+        var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.HelperClipboard = new GatedClipboard(result.Task);
+        vm.SelectedResource = vm.Resources[0];
+        await vm.PendingSelectionTask;
+        var key = vm.Resources[0].Key;
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        var helper = vm.ExecuteHelperAsync(new HelperInstance(
+            new HelperDefinition { Id = "test", Label = "Test helper", Command = "sh", Arguments = "-c \"exit 0\"" },
+            key.ResourceType, 0, 1));
+
+        await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+        vm.PackagePath.Should().Be(otherPath);
+        vm.Resources.Should().ContainSingle().Which.Key.Should().Be(key, "both packages hold the same key");
+        result.SetResult([9, 9]);
+        await helper.WaitAsync(TimeSpan.FromSeconds(30));
+
+        _dialogs.CommitPrompts.Should().BeEmpty("there is nothing to commit to");
+        vm.Resources.Should().ContainSingle("the other package is not changed");
+        vm.IsPackageDirty.Should().BeFalse();
+        vm.StatusMessage.Should().Be("Test helper changes not committed: the package is no longer open");
         await vm.DisposeAsync();
     }
 
@@ -678,6 +710,30 @@ public sealed class BusyStateTests : IDisposable
         }
         await vm.DisposeAsync();
     }
+
+    [Fact]
+    public Task ContinueAsync_OnTheUiThread_YieldsToInputBeforeTheNextItem() => PreviewLayoutTests.InSessionAsync(() =>
+    {
+        // The real yield, with the dispatcher of the window: a key press or click that waits in the queue (here a
+        // Stop posted with the priority of input) runs before the batch starts its next item.
+        var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(), _ => null)
+        {
+            ShellSettings = new AppSettings { AutoCheckForUpdates = false },
+            ResourceOpsDialogs = new FakeResourceOpsDialogService(),
+            BusyYieldInterval = TimeSpan.Zero
+        };
+        using var busy = vm.TryBeginBusy("Pasting", "resources")!;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => vm.StopBusyCommand.Execute(null),
+            Avalonia.Threading.DispatcherPriority.Input);
+
+        busy.ContinueAsync(0).AsTask().Result.Should().BeTrue("before the first item there is no yield, and Stop was not pressed yet");
+        var next = busy.ContinueAsync(1).AsTask();
+        next.IsCompleted.Should().BeFalse("the batch waits for its turn after the input");
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        next.IsCompleted.Should().BeTrue();
+        next.Result.Should().BeFalse("the Stop that waited in the queue ran during the yield");
+    });
 
     [Fact]
     public Task Window_WhileABatchIsBusy_ShowsProgressAndStop_AndDisablesTheContent() => PreviewLayoutTests.InSessionAsync(() =>
