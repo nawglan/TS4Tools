@@ -606,6 +606,67 @@ public sealed class FileIdentityTests : IDisposable
             canonicalizer.Resolve(Path.Combine(mods, $"{i:D3}.package")).Should().Be(Path.Join(root, $"{i:D3}.package"));
     }
 
+    // PathCanonicalizer lists a folder only when the listing can change the result (GitHub issue 210).
+
+    /// <summary>Skips the test when the temp folder folds letter case.</summary>
+    private void SkipUnlessCaseSensitive()
+    {
+        CreateFile("case-probe", "lower");
+        Assert.SkipWhen(File.Exists(Path.Combine(_dir, "CASE-PROBE")), "temp directory is on a case-insensitive file system");
+    }
+
+    [Fact]
+    public void PathCanonicalizer_CaseSensitiveFileSystem_ListsNoFolder()
+    {
+        SkipUnlessCaseSensitive();
+        string folder = CreateFolder("Alpha", "Beta", "Gamma");
+        string file = Path.Combine(folder, "File.package");
+        File.WriteAllText(file, "x");
+        var canonicalizer = new PathCanonicalizer();
+
+        string result = canonicalizer.Resolve(file);
+
+        result.Should().Be(Path.Join(FileIdentity.CanonicalPath(_dir), "Alpha", "Beta", "Gamma", "File.package"));
+        canonicalizer.ListingCount.Should().Be(0, "no listing can change the spelling on a case-sensitive file system");
+    }
+
+    [Fact]
+    public void PathCanonicalizer_CaseSensitiveFileSystem_ListsAFolderThatHoldsAnotherCase()
+    {
+        SkipUnlessCaseSensitive();
+        string folder = CreateFolder("Mix");
+        File.WriteAllText(Path.Combine(folder, "File"), "upper");
+        File.WriteAllText(Path.Combine(folder, "file"), "lower");
+        var canonicalizer = new PathCanonicalizer();
+
+        // The probe "file" exists as a second entry, so the folder must decide.
+        string result = canonicalizer.Resolve(Path.Combine(folder, "File"));
+
+        result.Should().Be(Path.Join(FileIdentity.CanonicalPath(_dir), "Mix", "File"));
+        canonicalizer.ListingCount.Should().Be(1);
+        canonicalizer.Resolve(Path.Combine(folder, "file")).Should().Be(Path.Join(FileIdentity.CanonicalPath(_dir), "Mix", "file"));
+        canonicalizer.ListingCount.Should().Be(1, "the batch keeps the listing");
+    }
+
+    [Fact]
+    public void PathCanonicalizer_CaseSensitiveFileSystem_ListsOnlyForANonAsciiCasedName()
+    {
+        SkipUnlessCaseSensitive();
+        string digits = CreateFolder("123");
+        string accented = CreateFolder("123", "\u00C9\u00E9");
+        string root = FileIdentity.CanonicalPath(_dir);
+
+        // A name without a cased letter has one spelling.
+        var first = new PathCanonicalizer();
+        first.Resolve(digits).Should().Be(Path.Join(root, "123"));
+        first.ListingCount.Should().Be(0);
+
+        // A name with a cased letter but no ASCII letter: a probe could miss the fold of the file system.
+        var second = new PathCanonicalizer();
+        second.Resolve(accented).Should().Be(Path.Join(root, "123", "\u00C9\u00E9"));
+        second.ListingCount.Should().Be(1);
+    }
+
     [Fact]
     public void PathCanonicalizer_Null_Throws()
     {

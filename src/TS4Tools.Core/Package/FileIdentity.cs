@@ -159,8 +159,9 @@ public static class FileIdentity
 /// </summary>
 /// <remarks>
 /// An instance is for one batch of paths. It keeps the listing of each folder and the target of each link that it
-/// reads, so it lists a folder that many paths share one time. It assumes that the file system does not change during
-/// the batch. An instance is not thread-safe.
+/// reads, so it lists a folder that many paths share one time. It lists a folder only when the listing can change the
+/// spelling of a name (see <see cref="Resolve"/>). It assumes that the file system does not change during the batch.
+/// An instance is not thread-safe. Release it when the batch is done, because it keeps the listings in memory.
 /// </remarks>
 public sealed class PathCanonicalizer
 {
@@ -169,6 +170,9 @@ public sealed class PathCanonicalizer
 
     /// <summary>The listing of each folder (canonical text), or null when the folder cannot be listed.</summary>
     private readonly Dictionary<string, FolderListing?> _listings = new(StringComparer.Ordinal);
+
+    /// <summary>The folders that the batch tried to list, for tests.</summary>
+    internal int ListingCount { get; private set; }
 
     /// <summary>What the walk knows about each candidate path that it checked for a link.</summary>
     private readonly Dictionary<string, Link> _links = new(StringComparer.Ordinal);
@@ -186,6 +190,11 @@ public sealed class PathCanonicalizer
     /// the system can open its target. It also follows links in the folders of the target. For each other component
     /// it takes the spelling that the parent folder lists, when the file system folds case. A component that does not
     /// exist and all later components stay as given.</para>
+    /// <para>The method lists a parent folder only when the listing can change the spelling. It does not list for a
+    /// component that does not exist, or for a name without a cased letter. For a name with an ASCII letter, it first
+    /// asks if the name with the case of one ASCII letter changed exists. It lists the folder only when it does, so on
+    /// a file system that keeps case apart it lists nothing in most paths. It always lists for a name whose cased
+    /// letters are all outside ASCII.</para>
     /// <para>A <c>..</c> in a link target is resolved the way the system resolves it. On Linux and macOS the method
     /// follows a link in the target before it applies a later <c>..</c>, so <c>x/..</c> is the parent of the folder
     /// that <c>x</c> names. A target that names a missing entry before <c>..</c>, or that uses <c>..</c> after a file,
@@ -454,8 +463,21 @@ public sealed class PathCanonicalizer
     /// when the folder lists it, when no single other spelling matches, or when the folder cannot be listed. It is
     /// null when <paramref name="candidate"/> does not exist.
     /// </summary>
+    /// <remarks>
+    /// The method lists the folder only when the listing can change the result (GitHub issue 210). A folder that the
+    /// batch has listed already decides at once. Otherwise a missing candidate gives null, and a name that
+    /// <see cref="CanHaveOtherCase"/> clears gives itself.
+    /// </remarks>
     private string? ListedName(string folder, string name, string candidate)
     {
+        if (!_listings.ContainsKey(folder))
+        {
+            if (!Path.Exists(candidate))
+                return null;
+            if (!CanHaveOtherCase(folder, name))
+                return name;
+        }
+
         FolderListing? listing = Listing(folder);
         if (listing is null)
             return Path.Exists(candidate) ? name : null;
@@ -468,11 +490,49 @@ public sealed class PathCanonicalizer
         return listing.Folded.TryGetValue(name, out string? single) && single is not null ? single : name;
     }
 
+    /// <summary>
+    /// False when the existing entry <paramref name="name"/> of <paramref name="folder"/> is surely listed as given,
+    /// so a listing cannot give another spelling. True when only a listing can tell.
+    /// </summary>
+    /// <remarks>
+    /// <para>A name without a cased letter has one spelling. For a name with an ASCII letter, the method changes the
+    /// case of the first ASCII letter and asks if that path exists. When it does not, the file system keeps case apart
+    /// in this folder, so the name as given is the listed spelling. The question goes to the folder itself, so it
+    /// follows a case rule per folder (ext4 casefold on Linux, case sensitivity per folder on Windows).
+    /// <see cref="Path.Exists"/> is also true for a broken link or a loop, so such a probe leads to a listing.</para>
+    /// <para>A name with cased letters but no ASCII letter is always listed. File systems fold other letters by their
+    /// own tables (the NTFS upcase table, APFS, ext4 casefold), and a probe made with .NET casing can miss that fold.
+    /// Every file system that folds case folds ASCII letters. A surrogate counts as such a letter.</para>
+    /// </remarks>
+    private static bool CanHaveOtherCase(string folder, string name)
+    {
+        int ascii = -1;
+        bool cased = false;
+        for (int i = 0; i < name.Length; i++)
+        {
+            char c = name[i];
+            if (char.IsAsciiLetter(c))
+            {
+                ascii = i;
+                break;
+            }
+            if (char.IsSurrogate(c) || char.ToUpperInvariant(c) != c || char.ToLowerInvariant(c) != c)
+                cased = true;
+        }
+        if (ascii < 0)
+            return cased;
+
+        char[] probe = name.ToCharArray();
+        probe[ascii] = char.IsAsciiLetterUpper(probe[ascii]) ? char.ToLowerInvariant(probe[ascii]) : char.ToUpperInvariant(probe[ascii]);
+        return Path.Exists(Path.Join(folder, new string(probe)));
+    }
+
     /// <summary>The listing of <paramref name="folder"/>, read one time per batch. Null when it cannot be listed.</summary>
     private FolderListing? Listing(string folder)
     {
         if (!_listings.TryGetValue(folder, out FolderListing? listing))
         {
+            ListingCount++;
             listing = FolderListing.Read(folder);
             _listings[folder] = listing;
         }

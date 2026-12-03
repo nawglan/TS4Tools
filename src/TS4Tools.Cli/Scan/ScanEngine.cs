@@ -261,17 +261,7 @@ internal static partial class ScanEngine
         CancellationToken cancellationToken)
     {
         var sw = Stopwatch.StartNew();
-        var spellings = new List<(string Given, string FullPath, string Identity)>(roots.Count);
-        // One instance for all roots: it lists each folder one time.
-        var canonicalizer = new PathCanonicalizer();
-        foreach (string r in roots)
-        {
-            // The identity reads the file system, so a long list of roots stops when the user cancels.
-            cancellationToken.ThrowIfCancellationRequested();
-            string full = Path.GetFullPath(r);
-            spellings.Add((r, full, ScanPaths.Identity(canonicalizer, full)));
-        }
-        var named = ScanPaths.NameRoots(redactor, spellings);
+        var named = ScanPaths.NameRoots(redactor, Spellings(roots, cancellationToken));
         var report = new ScanReport { Roundtrip = options.Roundtrip, TypeFilter = options.Types };
         report.RootDetails.AddRange(named.Select(r => new ScanRootDetail(r.Name, r.PathArguments, r.GeneratedName)));
         // Before FindPackages, so the caller can tell it also when a later root does not exist.
@@ -313,6 +303,29 @@ internal static partial class ScanEngine
         report.FailedPackages.Sort((a, b) => string.CompareOrdinal(a.Package, b.Package));
         report.Elapsed = sw.Elapsed;
         return report;
+    }
+
+    /// <summary>
+    /// The given spelling, the full path and the identity of each root, in command-line order.
+    /// </summary>
+    /// <remarks>
+    /// The <see cref="PathCanonicalizer"/> is a local of this method and not of the async <see cref="ScanAsync"/>, so
+    /// the folder listings that it keeps are released before the packages are read (GitHub issue 210).
+    /// </remarks>
+    private static List<(string Given, string FullPath, string Identity)> Spellings(
+        IReadOnlyList<string> roots, CancellationToken cancellationToken)
+    {
+        var spellings = new List<(string Given, string FullPath, string Identity)>(roots.Count);
+        // One instance for all roots: it lists each folder one time.
+        var canonicalizer = new PathCanonicalizer();
+        foreach (string r in roots)
+        {
+            // The identity reads the file system, so a long list of roots stops when the user cancels.
+            cancellationToken.ThrowIfCancellationRequested();
+            string full = Path.GetFullPath(r);
+            spellings.Add((r, full, ScanPaths.Identity(canonicalizer, full)));
+        }
+        return spellings;
     }
 
     /// <summary>
