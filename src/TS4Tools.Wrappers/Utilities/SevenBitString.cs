@@ -63,7 +63,7 @@ public static class SevenBitString
         ArgumentNullException.ThrowIfNull(encoding);
 
         byte[] bytes = encoding.GetBytes(value ?? string.Empty);
-        for (int i = bytes.Length; ; )
+        for (int i = bytes.Length; ;)
         {
             stream.WriteByte((byte)((i & 0x7F) | (i > 0x7F ? 0x80 : 0)));
             i >>= 7;

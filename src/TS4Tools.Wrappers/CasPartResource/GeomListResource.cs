@@ -125,7 +125,7 @@ public sealed class GeomListResource : TypedResource
             {
                 IsValid = false;
             }
-    
+
         }
         finally
         {

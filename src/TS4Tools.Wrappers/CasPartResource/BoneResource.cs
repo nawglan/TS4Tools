@@ -110,7 +110,7 @@ public sealed class BoneResource : TypedResource
             {
                 IsValid = false;
             }
-    
+
         }
         finally
         {

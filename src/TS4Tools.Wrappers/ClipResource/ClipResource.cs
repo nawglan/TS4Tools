@@ -263,7 +263,7 @@ public class ClipResource : TypedResource
             {
                 IsValid = false;
             }
-    
+
         }
         finally
         {
