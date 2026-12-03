@@ -346,11 +346,16 @@ public sealed class PathRedactor
         return differs;
     }
 
-    /// <summary>A redactor that also hides <paramref name="extra"/>, with the same rules.</summary>
+    /// <summary>
+    /// A redactor that also hides <paramref name="extra"/>, with the same rules. The longest path still wins. When an
+    /// entry of <paramref name="extra"/> is the same path as a folder that this redactor hides, the entry of
+    /// <paramref name="extra"/> wins, so a scan root that is the profile folder can show as its own name (<c>~#2</c>).
+    /// </summary>
     internal PathRedactor With(IEnumerable<PathReplacement> extra)
     {
         ArgumentNullException.ThrowIfNull(extra);
-        return new PathRedactor(_replacements.Concat(extra), Rules);
+        // The constructor sorts by path length with a stable sort, so of two entries for one path the first one wins.
+        return new PathRedactor(extra.Concat(_replacements), Rules);
     }
 
     /// <summary><paramref name="text"/> with every hidden folder replaced. Null gives an empty string.</summary>

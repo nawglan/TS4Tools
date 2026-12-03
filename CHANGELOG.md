@@ -38,17 +38,27 @@ Command-line tool (`ts4tools`), paths in error text:
   as the name that `roots` in the report has. A root that is the profile folder shows as `~` (on Windows
   `%USERPROFILE%`) in `roots`. When a root is above the profile folder, a package in the profile folder has a path
   that starts with `~/` (on Windows `%USERPROFILE%/`).
-- When two `scan` roots have the same name, for example `scan /a/Mods /b/Mods`, the second root is named `Mods#2`.
-  A third root is named `Mods#3`, and so on, in command-line order. Before, both roots were named `Mods`, so the
-  report did not show which root a package was in. The name is used in `roots`, in the package paths and in the
-  messages. Names that differ only in letter case count as the same name. A scan of one root, or of roots with
-  different names, gives the same output as before.
-- A `scan` root that is given two times (the same full path) is scanned once and is in `roots` one time. Before,
-  `roots` listed it two times, and the package paths started with the root name as for two roots.
 - The `JSON report:` and `Markdown report:` lines of `scan`, and its `path not found:` error, show the profile folder
   in the same way.
 - In the Markdown report, a `~` in a message outside a code span is written as `\~`, so that GitHub does not show
   text between two paths as struck through.
+- When two `scan` roots have the same name, for example `scan /a/Mods /b/Mods`, the second root is named `Mods#2`.
+  A third root is named `Mods#3`, and so on, in command-line order. Before, both roots were named `Mods`, so the
+  report did not show which root a package was in. The new name is used in `roots`, in the package paths and in the
+  messages.
+- `scan` compares root names without letter case on every system. Two roots in folders named `Mods` and `mods`
+  show as `Mods` and `mods#2`. This rule is about names only. It does not decide which roots are the same folder.
+- A root that is a package file gets the same rule. For `scan /a/x.package /b/x.package`, the path of the second
+  package in the report is `x.package#2`.
+- The report lists the packages in the ordinal order of their paths, so the packages of `Mods#2` come before the
+  packages of `Mods`.
+- A `scan` root that is given two times with the same path, apart from a separator at the end, is scanned one time
+  and is in `roots` one time. When it is the only root, the package paths have no prefix. Before, `roots` listed it
+  two times, and the package paths started with the root name as for two roots. Two spellings of one folder that
+  differ in another way, for example in letter case on Windows, count as two roots, and `scan` scans both.
+- On Windows, a `scan` root on a network share, for example `\\nas\mods`, shows as the share name `mods`. Before, it
+  showed as the full `\\server\share` path.
+- Otherwise, a scan of one root, or of roots with different names, gives the same output as before.
 
 Application (`TS4Tools.UI`), paths in error text:
 

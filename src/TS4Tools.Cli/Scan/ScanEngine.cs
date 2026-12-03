@@ -165,12 +165,14 @@ internal static partial class ScanEngine
     {
         var result = new List<(string, string)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        bool several = roots.Count > 1;
         foreach (var (root, full, name) in roots)
         {
-            string prefix = roots.Count > 1 ? ScanPaths.Prefix(redactor, name) : string.Empty;
+            string prefix = several ? ScanPaths.Prefix(redactor, name) : string.Empty;
             if (File.Exists(full))
             {
-                if (seen.Add(full)) result.Add((full, prefix.Length > 0 ? prefix.TrimEnd('/') : Path.GetFileName(full)));
+                // A package file given as a root shows as the root's name.
+                if (seen.Add(full)) result.Add((full, name));
                 continue;
             }
             if (!Directory.Exists(full))

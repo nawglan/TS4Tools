@@ -408,6 +408,9 @@ public class PathRedactionCliTests
     [InlineData(@"D:\Docs\al", "{Documents}")]
     [InlineData(@"D:\Games\Mods\", "Mods")]
     [InlineData(@"D:/Games/x.package", "x.package")]
+    // A network share shows as its share name, not as the full \\server\share path.
+    [InlineData(@"\\nas\mods", "mods")]
+    [InlineData(@"\\nas\mods\", "mods")]
     public void RootDisplayName_Windows(string root, string expected) =>
         ScanPaths.RootDisplayName(new PathRedactor(@"C:\Users\al", @"D:\Docs\al", PathRules.Windows), root).Should().Be(expected);
 
@@ -472,14 +475,49 @@ public class PathRedactionCliTests
     [Theory]
     [InlineData(@"C:\a\Mods|D:\b\Mods", "Mods|Mods#2")]
     [InlineData(@"C:\a\Mods|D:\b\mods", "Mods|mods#2")]
-    // The same folder under the Windows rules: one root.
-    [InlineData(@"C:\a\Mods|c:\A\mods\", "Mods")]
-    [InlineData(@"C:\Users\al|c:\users\AL\", "%USERPROFILE%")]
+    // Only the same path text (apart from separators at the end) is one root. Another spelling is another root, even
+    // when the Windows rules ignore case: a folder can be case-sensitive.
+    [InlineData(@"C:\a\Mods|C:\a\Mods\", "Mods")]
+    [InlineData(@"C:\a\Mods|c:\A\mods\", "Mods|mods#2")]
+    [InlineData(@"C:\Users\al|c:\users\AL\", "%USERPROFILE%|%USERPROFILE%#2")]
     [InlineData(@"C:\a\x.package|C:\b\X.PACKAGE", "x.package|X.PACKAGE#2")]
     public void NameRoots_Windows(string roots, string expected)
     {
         var named = Named(new PathRedactor(@"C:\Users\al", null, PathRules.Windows), roots);
         string.Join("|", named.Select(r => r.Name)).Should().Be(expected);
+    }
+
+    // The macOS rules ignore case, but a macOS volume can be case-sensitive: /v/Mods and /v/mods are then two folders.
+    [Theory]
+    [InlineData("/v/Mods|/v/mods", "Mods|mods#2")]
+    [InlineData("/v/Mods|/v/Mods/", "Mods")]
+    [InlineData("/v/Mods|/v/MODS/|/v/Mods", "Mods|MODS#2")]
+    [InlineData("/Users/al|/users/AL/", "~|~#2")]
+    public void NameRoots_MacOS(string roots, string expected)
+    {
+        var named = Named(new PathRedactor("/Users/al", null, PathRules.MacOS), roots);
+        string.Join("|", named.Select(r => r.Name)).Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task ScanAsync_MacOSRules_FoldersThatDifferOnlyInCase_AreBothScanned()
+    {
+        // The macOS rules ignore case. Before, the second folder was taken for the first one and was not scanned.
+        using var scratch = new Scratch();
+        string upper = scratch.PathOf("Mods"), lower = scratch.PathOf("mods");
+        Directory.CreateDirectory(upper);
+        Directory.CreateDirectory(lower);
+        await TestPackages.CreateAsync(Path.Combine(upper, "one.package"), [new(new ResourceKey(StblType, 0, 1), ValidStbl())]);
+        // On a file system that folds case, "mods" is "Mods", and the folder now holds both packages.
+        Assert.SkipWhen(File.Exists(Path.Combine(lower, "one.package")), "temp directory is on a case-insensitive file system");
+        await TestPackages.CreateAsync(Path.Combine(lower, "two.package"), [new(new ResourceKey(StblType, 0, 2), ValidStbl())]);
+        var redactor = new PathRedactor(scratch.PathOf("profile"), null, PathRules.MacOS);
+
+        var report = await ScanEngine.ScanAsync([upper, lower], new ScanOptions(false, 1, null), ScanEngine.CreateRegistry(),
+            redactor, null, CancellationToken.None);
+
+        report.PackagesScanned.Should().Be(2);
+        report.Roots.Should().Equal("Mods", "mods#2");
     }
 
     [Fact]
@@ -496,6 +534,18 @@ public class PathRedactionCliTests
         var messages = ScanPaths.WithRoots(redactor, Named(redactor, "/a/Mods|/b/Mods"));
         messages.Redact("'/a/Mods/x.package' and '/b/Mods/y.package'")
             .Should().Be("'Mods/x.package' and 'Mods#2/y.package'");
+    }
+
+    [Fact]
+    public void WithRoots_SuffixedRootThatIsTheProfile_MessagesShowItsOwnName()
+    {
+        // The profile root is named "~#2" because "/tmp/~" took "~". A message must show "~#2", not the profile token.
+        var redactor = new PathRedactor("/home/al", null, PathRules.Unix);
+        var roots = Named(redactor, "/tmp/~|/home/al");
+        roots.Select(r => r.Name).Should().Equal("~", "~#2");
+        var messages = ScanPaths.WithRoots(redactor, roots);
+        messages.Redact("'/home/al/Mods/a.package' and '/tmp/~/b.package'")
+            .Should().Be("'~#2/Mods/a.package' and '~/b.package'");
     }
 
     [Fact]

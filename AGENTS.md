@@ -142,10 +142,10 @@ warning) files in `resources/` whose names are not keys. `scan` exits 1 when a p
 which is normal for game data: read its per-class counts (`parse-error` and `roundtrip-mismatch` must be 0; `legacy-normalized` is fine: the file stores a field that the legacy writer always recomputes, and nothing else differs; `repaired-read` means the file has a damaged zlib stream that the reader repaired, so look at the sample before you save that resource) or compare
 them with a scan of the original.
 Error and warning lines of every command, and the output and reports of `scan`, show the user profile folder as `~`
-(on Windows `%USERPROFILE%`, also for the short form `C:\Users\JOHNSM~1`), so you can paste them into an issue. In
-`scan` messages, a scanned path shows as its folder name. When two roots have the same name, the second one shows as
-`Mods#2` (for example). The application does the same for its error text, and for a
-path in a status line or dialog that reports a failure.
+(on Windows `%USERPROFILE%`, also for the short form `C:\Users\JOHNSM~1`), so you can paste them into an issue. The
+application does the same for its error text, and for a path in a status line or dialog that reports a failure. In
+`scan` messages, a scanned path shows as its folder name. When two roots have the same name, for example `Mods`, the
+second one shows as `Mods#2`.
 
 ### Typed edits (library script)
 
