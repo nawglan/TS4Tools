@@ -96,7 +96,7 @@ Command-line tool (`ts4tools`), paths in error text:
 - The root keeps the first spelling that is a hidden folder, else the first spelling above a hidden folder, else the
   first spelling. So `scan /tmp/home-link ~` names the root `~`. For `scan /tmp/alias /home`, where `/tmp/alias` is a
   link to `/home`, the root keeps `/home`, and a package in the profile folder has a path that starts with `~/`. A root
-  that is a symbolic link keeps its own name, except a link to a hidden folder, which takes the folder's token.
+  that is a symbolic link keeps its own name, with the exception in the next item.
 - A `scan` root that is a hidden folder takes the folder's token, also when the path is a symbolic link to it. With
   `/tmp/p` a link to `/home/al`, `scan /tmp/p` names the root `~`. Before, the root name was `p`. With `/tmp/h` a link
   to `/home`, `scan /tmp/h/al` names the root `~`. Before, the root name was the account name `al`.
@@ -118,8 +118,8 @@ Command-line tool (`ts4tools`), paths in error text:
 - When the tool cannot build its full list of folders to hide, each command writes one more line on stderr at the
   start of the run, also with `scan --quiet`. The line starts with `warning: this run` and says if the run hides only
   the plain form of the profile folder, or no folder. Before, only a trace listener got a sign of this state. No known
-  input causes it. stdout does not change. A profile folder that is a file system root (for example `HOME=/`) gives no
-  warning, because it has nothing to hide.
+  input causes it. stdout does not change. A profile folder that is a file system root (for example `HOME=/`) has
+  nothing to hide, and it gives no warning when the tool can build its list.
 - No other root name changes. A scan of one root, or of roots with different names, gives the output that the items
   above describe.
 

@@ -72,6 +72,8 @@ internal static class ScanPaths
     /// folder can go through a link too: a profile <c>/home/al</c> where <c>/home</c> is a link to <c>/var/home</c>
     /// (as on Fedora Silverblue) is the root <c>/var/home/al</c>. The method skips a hidden folder that is not a full
     /// path on this system, or whose text the canonicalizer rejects.
+    /// The method reads the file system for each hidden folder in every scan, also for a scan that names no path near
+    /// them. A hidden folder on a network share that is offline can delay the start of the scan.
     /// </remarks>
     /// <param name="redactor">The redactor that hides folders in the report.</param>
     /// <param name="canonicalizer">The instance that gives the identities of the roots.</param>
@@ -135,12 +137,12 @@ internal static class ScanPaths
     /// (<see cref="Identity"/>).
     /// </param>
     /// <param name="hiddenFolders">
-    /// The identities of the hidden folders (<see cref="HiddenFolders"/>), or null to match the hidden folders by their
-    /// text only.
+    /// The identities of the hidden folders (<see cref="HiddenFolders"/>). An empty list matches the hidden folders by
+    /// their text only.
     /// </param>
     public static List<ScanRoot> NameRoots(
         PathRedactor redactor, IEnumerable<(string Given, string FullPath, string Identity)> roots,
-        IReadOnlyList<HiddenFolder>? hiddenFolders = null)
+        IReadOnlyList<HiddenFolder> hiddenFolders)
     {
         // The spellings of each identity, in the order of their first spelling.
         var identities = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -181,7 +183,15 @@ internal static class ScanPaths
                 }
             }
             // No spelling is a hidden folder by its text, but the file system says that the root is one (a link).
-            token ??= hiddenFolders?.FirstOrDefault(h => redactor.Rules.PathEquals(identity, h.Identity)).Replacement;
+            if (token is null)
+            {
+                foreach (var hidden in hiddenFolders)
+                {
+                    if (!redactor.Rules.PathEquals(identity, hidden.Identity)) continue;
+                    token = hidden.Replacement;
+                    break;
+                }
+            }
             unique.Add(new UniqueRoot(kept.Given, kept.Position, kept.FullPath, identity,
                 token ?? LastName(redactor.Rules, kept.FullPath), token is not null, [.. spellings.Select(s => s.Position)]));
         }
@@ -300,7 +310,8 @@ internal static class ScanPaths
             foreach (var root in roots)
             {
                 if (!rules.TryGetRelativePath(hidden.Identity, root.Identity, out string below) || below.Length == 0) continue;
-                string alias = rules.TrimSeparators(root.FullPath) + Path.DirectorySeparatorChar + below;
+                // '/' is a separator under every PathRules, and the other path operations here go through the rules.
+                string alias = rules.TrimSeparators(root.FullPath) + '/' + below;
                 if (!redactor.Replacements.Any(r => rules.PathEquals(r.Path, alias))
                     && !aliases.Exists(a => rules.PathEquals(a.Path, alias)))
                     aliases.Add(new PathReplacement(alias, hidden.Replacement));

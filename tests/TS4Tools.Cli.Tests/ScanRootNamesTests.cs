@@ -67,7 +67,7 @@ public class ScanRootNamesTests
     public void NameRoots_SameIdentity_KeepsTheFirstSpellingWithBothArguments()
     {
         // NameRoots takes the identity as input, so a later file-system check (GitHub issue 194) can join spellings.
-        var named = ScanPaths.NameRoots(Unix, [("a/Mods", "/x/a/Mods", "id1"), ("/c", "/c", "id2"), ("b/mods", "/y/b/mods", "id1")]);
+        var named = ScanPaths.NameRoots(Unix, [("a/Mods", "/x/a/Mods", "id1"), ("/c", "/c", "id2"), ("b/mods", "/y/b/mods", "id1")], []);
 
         named.Should().HaveCount(2);
         named[0].Given.Should().Be("a/Mods");
@@ -84,7 +84,7 @@ public class ScanRootNamesTests
     public void NameRoots_ProfileGivenAfterAnotherSpelling_KeepsTheProfileSpellingAndTheToken()
     {
         // GitHub issue 195: a link to the profile comes first, and the root still takes "~", not the name of the link.
-        var named = ScanPaths.NameRoots(Unix, [("/tmp/home-link", "/tmp/home-link", "id"), ("/home/al", "/home/al", "id")]);
+        var named = ScanPaths.NameRoots(Unix, [("/tmp/home-link", "/tmp/home-link", "id"), ("/home/al", "/home/al", "id")], []);
 
         var root = named.Should().ContainSingle().Subject;
         root.Name.Should().Be("~");
@@ -98,7 +98,7 @@ public class ScanRootNamesTests
     [Fact]
     public void NameRoots_ProfileGivenBeforeAnotherSpelling_KeepsTheProfileSpellingAndTheToken()
     {
-        var named = ScanPaths.NameRoots(Unix, [("/home/al", "/home/al", "id"), ("/tmp/home-link", "/tmp/home-link", "id")]);
+        var named = ScanPaths.NameRoots(Unix, [("/home/al", "/home/al", "id"), ("/tmp/home-link", "/tmp/home-link", "id")], []);
 
         var root = named.Should().ContainSingle().Subject;
         root.Name.Should().Be("~");
@@ -113,7 +113,7 @@ public class ScanRootNamesTests
     {
         // The account name "al" never becomes a root name, and the real folder "~" gets a number.
         var named = ScanPaths.NameRoots(Unix,
-            [("/tmp/~", "/tmp/~", "id1"), ("/var/home/al", "/var/home/al", "id2"), ("/home/al", "/home/al", "id2")]);
+            [("/tmp/~", "/tmp/~", "id1"), ("/var/home/al", "/var/home/al", "id2"), ("/home/al", "/home/al", "id2")], []);
 
         named.Select(r => r.Name).Should().Equal("~#2", "~");
         named[1].GivenPosition.Should().Be(3);
@@ -126,7 +126,7 @@ public class ScanRootNamesTests
     [InlineData("/home", "/tmp/alias", 1, 2)]
     public void NameRoots_SpellingAboveTheProfile_IsKeptOverALink(string first, string second, int kept, int dropped)
     {
-        var named = ScanPaths.NameRoots(Unix, [(first, first, "id"), (second, second, "id")]);
+        var named = ScanPaths.NameRoots(Unix, [(first, first, "id"), (second, second, "id")], []);
 
         var root = named.Should().ContainSingle().Subject;
         root.Given.Should().Be("/home");
@@ -143,7 +143,7 @@ public class ScanRootNamesTests
     [Fact]
     public void NameRoots_Windows_SpellingAboveTheProfile_IsKeptOverALink()
     {
-        var named = ScanPaths.NameRoots(Windows, [(@"D:\link", @"D:\link", "id"), (@"C:\Users", @"C:\Users", "id")]);
+        var named = ScanPaths.NameRoots(Windows, [(@"D:\link", @"D:\link", "id"), (@"C:\Users", @"C:\Users", "id")], []);
 
         var root = named.Should().ContainSingle().Subject;
         root.Given.Should().Be(@"C:\Users");
@@ -158,7 +158,7 @@ public class ScanRootNamesTests
     public void NameRoots_HiddenFolderComesBeforeASpellingAboveAHiddenFolder()
     {
         // One identity cannot hold both in practice, but the test fixes the order of the rules.
-        var named = ScanPaths.NameRoots(Unix, [("/home", "/home", "id"), ("/home/al", "/home/al", "id")]);
+        var named = ScanPaths.NameRoots(Unix, [("/home", "/home", "id"), ("/home/al", "/home/al", "id")], []);
 
         var root = named.Should().ContainSingle().Subject;
         root.Name.Should().Be("~");
@@ -209,7 +209,7 @@ public class ScanRootNamesTests
 
     [Fact]
     public void NameRoots_SamePathTextButOtherIdentities_AreTwoRoots() =>
-        ScanPaths.NameRoots(Unix, [("/a/Mods", "/a/Mods", "id1"), ("/a/Mods", "/a/Mods", "id2")])
+        ScanPaths.NameRoots(Unix, [("/a/Mods", "/a/Mods", "id1"), ("/a/Mods", "/a/Mods", "id2")], [])
             .Select(r => r.Name).Should().Equal("Mods", "Mods#2");
 
     /// <summary>

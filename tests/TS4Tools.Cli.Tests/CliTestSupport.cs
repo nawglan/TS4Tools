@@ -104,5 +104,5 @@ internal static class ScanRoots
     /// </summary>
     public static List<ScanRoot> Named(PathRedactor redactor, string roots) =>
         ScanPaths.NameRoots(redactor, roots.Split('|').Select(r =>
-            (r, r, redactor.Rules.IsRootOrEmpty(r) ? r : redactor.Rules.TrimSeparators(r))));
+            (r, r, redactor.Rules.IsRootOrEmpty(r) ? r : redactor.Rules.TrimSeparators(r))), []);
 }

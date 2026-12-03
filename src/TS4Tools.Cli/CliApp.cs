@@ -36,23 +36,23 @@ internal static class CliApp
     /// 218), or null when it lost none. The text holds no folder name, because the output can show it. The caller adds
     /// the <c>warning: </c> prefix. No legacy equivalent (s4pe has no CLI).
     /// </summary>
-    internal static string? RedactorFallbackWarning(PathRedactorFallback fallback) => fallback switch
+    internal static string? RedactorFallbackWarning(PathRedactorFallback fallback) => (fallback switch
     {
         PathRedactorFallback.HidesNothing =>
             "this run does not hide the user profile folder in its output, because the tool could not build its list of folders. "
-            + "Remove the account name by hand before you paste output into an issue. "
-            + "Report this warning in an issue of the project, because it shows a defect in the tool.",
+            + "Remove the account name by hand before you paste output into an issue.",
         PathRedactorFallback.ProfileOnly =>
             "this run hides the user profile folder in its output, but not its other forms, such as a Documents folder outside the profile or a Windows short name like JOHNSM~1. "
-            + "Look for the account name before you paste output into an issue. "
-            + "Report this warning in an issue of the project, because it shows a defect in the tool.",
+            + "Look for the account name before you paste output into an issue.",
         PathRedactorFallback.None => null,
         // A level without its own text still warns.
         _ =>
             "this run can show the user profile folder in its output, because the tool cannot build its full list of folders. "
-            + "Look for the account name before you paste output into an issue. "
-            + "Report this warning in an issue of the project, because it shows a defect in the tool.",
-    };
+            + "Look for the account name before you paste output into an issue.",
+    }) is { } text ? text + ReportThisWarning : null;
+
+    private const string ReportThisWarning =
+        " Report this warning in an issue of the project, because it shows a defect in the tool.";
 
     /// <summary>
     /// Writes the <c>warning: </c> line of <see cref="RedactorFallbackWarning"/> to <paramref name="stderr"/> when the

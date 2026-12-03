@@ -217,18 +217,6 @@ public class PathRedactorTests
         new PathRedactor("/home/al", null, PathRules.Unix).Rules.ProfileToken.Should().Be("~");
     }
 
-    [Fact]
-    public void CreateOrNone_FirstFactoryThrows_TheSecondIsUsed()
-    {
-        var redactor = PathRedactor.CreateOrNone(() => throw new InvalidOperationException("alias"), () => Unix());
-        redactor.Redact("'/home/al/x'").Should().Be("'~/x'");
-    }
-
-    [Fact]
-    public void CreateOrNone_AllFactoriesThrow_GivesNone() =>
-        PathRedactor.CreateOrNone(() => throw new InvalidOperationException("alias"), () => throw new PlatformNotSupportedException())
-            .Should().BeSameAs(PathRedactor.None);
-
     /// <summary>The two builders of <see cref="PathRedactor.Default"/>, with fakes in their place.</summary>
     private static (PathRedactor Redactor, PathRedactorFallback Fallback) WithFallback(
         Func<PathRedactor> full, Func<PathRedactor> profileOnly) =>
@@ -376,15 +364,6 @@ public class PathRedactorTests
         var r = PathRedactor.ForUser(@"C:\Users\al", @"C:\Users\Documents", null, [@"C:\Users\AppData\Local\Temp"], PathRules.Windows);
         r.Redact(@"'C:\Users\bob\x'").Should().Be(@"'C:\Users\bob\x'");
         r.Redact(@"'C:\Users\Documents\x'").Should().Be(@"'{Documents}\x'");
-    }
-
-    [Fact]
-    public void CreateOrNone_FactoryThrows_GivesARedactorThatHidesNothing()
-    {
-        var redactor = PathRedactor.CreateOrNone(() => throw new PlatformNotSupportedException("no profile"));
-        redactor.Should().BeSameAs(PathRedactor.None);
-        redactor.Redact("'/home/al/x'").Should().Be("'/home/al/x'");
-        PathRedactor.CreateOrNone(() => Unix()).Redact("'/home/al/x'").Should().Be("'~/x'");
     }
 
     [Fact]

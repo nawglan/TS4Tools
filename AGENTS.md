@@ -149,10 +149,11 @@ Every line on stderr (errors, warnings and progress) of every command, and the o
 user profile folder as `~` (on Windows `%USERPROFILE%`, also for the short form `C:\Users\JOHNSM~1`), so you can paste
 them into an issue. Other output on stdout shows paths as they are, because scripts read it. The application does the
 same for its error text, and for a path in a status line or dialog that reports a failure. When the tool cannot build
-its full list of folders to hide, it writes one `warning:` line on stderr at the start of the run. The line says which
-paths that run does not hide. The application shows no such warning. In `scan` messages, a scanned path shows as its
-folder name. When two roots have the same name, for example `Mods`, the second one shows as `Mods#2` (for a root name
-that ends in `.package`, `x#2.package`). A folder whose name is the token that the report uses for a hidden folder (`~`
+its full list of folders to hide, it writes one `warning:` line on stderr at the start of the run. The line says if that
+run hides only the plain form of the profile folder, or no folder. The application shows no such warning. In `scan`
+messages, a scanned path shows as its folder name. When two roots have the same name, for example `Mods`, the second one
+shows as `Mods#2` (for a root name that ends in
+`.package`, `x#2.package`). A folder whose name is the token that the report uses for a hidden folder (`~`
 on Linux and macOS, `%USERPROFILE%` on Windows, `{Documents}` for a Documents folder outside the profile) gets a number
 (`~#2`). `rootDetails` in the JSON report gives the `pathArguments` of each root and says whether its name has a number.
 A position is 1-based among the path arguments, and options do not count. Paths that name the same folder or file are

@@ -231,12 +231,13 @@ internal static partial class ScanEngine
         // Each key starts with the identity of the root that finds it, so of two roots with one key the deeper root has
         // the longer identity. Two such identities of the same length are one root, and NameRoots joins them. The first
         // root in command-line order still wins a tie, so the result does not depend on chance.
-        // IsRoot: the package file is the root itself, so it shows as the root's name.
-        var found = new Dictionary<string, (ScanRoot Root, string FullPath, bool IsRoot)>(StringComparer.Ordinal);
-        void Offer(string key, ScanRoot root, string fullPath, bool isRoot)
+        // IsRoot: the package file is the root itself, so it shows as the root's name. Prefix: the prefix of the root
+        // in the display path, built one time for each root.
+        var found = new Dictionary<string, (ScanRoot Root, string FullPath, bool IsRoot, string Prefix)>(StringComparer.Ordinal);
+        void Offer(string key, ScanRoot root, string fullPath, bool isRoot, string prefix)
         {
             if (!found.TryGetValue(key, out var other) || root.Identity.Length > other.Root.Identity.Length)
-                found[key] = (root, fullPath, isRoot);
+                found[key] = (root, fullPath, isRoot, prefix);
         }
 
         bool several = roots.Count > 1;
@@ -245,11 +246,12 @@ internal static partial class ScanEngine
             string full = root.FullPath;
             if (File.Exists(full))
             {
-                Offer(root.Identity, root, full, isRoot: true);
+                Offer(root.Identity, root, full, isRoot: true, string.Empty);
                 continue;
             }
             if (!Directory.Exists(full))
                 throw new CliException($"path not found: {redactor.Redact(root.Given)}");
+            string prefix = several ? ScanPaths.Prefix(redactor, root.Name) : string.Empty;
             var options = new EnumerationOptions
             {
                 RecurseSubdirectories = true,
@@ -261,14 +263,13 @@ internal static partial class ScanEngine
                 AttributesToSkip = FileAttributes.ReparsePoint,
             };
             foreach (var file in Directory.EnumerateFiles(full, "*.package", options))
-                Offer(Path.Join(root.Identity, Path.GetRelativePath(full, file)), root, file, isRoot: false);
+                Offer(Path.Join(root.Identity, Path.GetRelativePath(full, file)), root, file, isRoot: false, prefix);
         }
         // The display path only for the root that wins each package. A package file given as a root shows as the
-        // root's name. The prefix is built one time for each root.
-        var prefixes = roots.ToDictionary(r => r, r => several ? ScanPaths.Prefix(redactor, r.Name) : string.Empty);
+        // root's name.
         var result = found.Values.Select(p => (p.FullPath, Display: p.IsRoot
             ? p.Root.Name
-            : ScanPaths.PackageDisplayPath(redactor, p.Root.FullPath, p.FullPath, prefixes[p.Root]))).ToList();
+            : ScanPaths.PackageDisplayPath(redactor, p.Root.FullPath, p.FullPath, p.Prefix))).ToList();
         result.Sort((a, b) => string.CompareOrdinal(a.Display, b.Display));
         return result;
     }
