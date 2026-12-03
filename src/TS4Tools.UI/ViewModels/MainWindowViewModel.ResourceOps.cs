@@ -2374,6 +2374,16 @@ public partial class MainWindowViewModel
                 var write = true;
                 // Off the UI thread, and so are the write and its clean-up below (GitHub issue 202).
                 var exists = await FileExistsOffUiThreadAsync(file);
+                // The UI thread was free during the check, so the user can have pressed Stop. Nothing was read or
+                // written for this file yet, so it is not started: the stop takes effect here, before the overwrite
+                // prompt and the write, which can block again on a dropped share. This file counts as not tried.
+                if (busy.IsStopRequested)
+                {
+                    end = ExportEnd.Stopped;
+                    notTried = rows.Count - i;
+                    break;
+                }
+
                 if (exists)
                 {
                     if (skipAll)
@@ -2407,9 +2417,9 @@ public partial class MainWindowViewModel
                         var data = await _package!.GetResourceDataAsync(entry);
                         // A failed write of a new file deleted it; a file that is still there holds part of the data.
                         // The check is made for every failure, so the count of such files in the dialog is exact.
-                        var outcome = await WriteExportFileAsync(file, data, exists, lookForPartialFile: true);
-                        leftover = outcome.Leftover;
-                        outcome.ThrowIfFailed();
+                        var written = await TryWriteExportFileAsync(file, data, exists, lookForPartialFile: true);
+                        leftover = written.Leftover;
+                        written.ThrowIfFailed();
                         exported++;
                         log.Succeeded();
                     }
@@ -2433,32 +2443,21 @@ public partial class MainWindowViewModel
             busy.Dispose();
         }
 
+        var outcome = new ExportOutcome(folder, total, exported, end, notTried, log);
         // The status text is kept for the failure dialog, which puts the result of Copy List in front of it.
-        string status;
-        switch (end)
+        var status = ExportStatusText(outcome);
+        if (end == ExportEnd.Stopped)
         {
-            case ExportEnd.Stopped:
-                // The package is not changed, so the stop needs no dialog of its own (packageState null): it goes to
-                // the status bar, and the failure dialog below follows when files failed.
-                status = log.Count > 0
-                    ? ErrorText.Redact($"Stopped. {exported:N0} of {total:N0} files written to {folder} ({log.Count:N0} errors).")
-                    : $"Stopped. {exported:N0} of {total:N0} files written to {folder}.";
-                await ReportBatchStoppedAsync("Export", status, null);
-                break;
-            case ExportEnd.StoppedAfterFailures:
-                status = $"Export stopped after {ExportFailureStreakLimit} failures in a row with the same cause. " +
-                    $"{exported:N0} of {total:N0} files written; {notTried:N0} not tried.";
-                StatusMessage = status;
-                break;
-            default:
-                status = log.Count > 0
-                    ? $"Exported {exported:N0} resources ({log.Count:N0} errors)"
-                    : $"Exported {exported:N0} resources to folder";
-                StatusMessage = status;
-                break;
+            // The package is not changed, so the stop needs no dialog of its own (packageState null): it goes to the
+            // status bar, and the failure dialog below follows when files failed.
+            await ReportBatchStoppedAsync("Export", status, null);
+        }
+        else
+        {
+            StatusMessage = status;
         }
 
-        if (log.Count > 0) await ReportExportFailuresAsync(new ExportOutcome(folder, total, exported, end, notTried, log), status);
+        if (log.Count > 0) await ReportExportFailuresAsync(outcome, status);
     }
 
     /// <summary>
@@ -2510,7 +2509,7 @@ public partial class MainWindowViewModel
     {
         var data = await _package!.GetResourceDataAsync(entry);
         var existed = await FileExistsOffUiThreadAsync(path);
-        (await WriteExportFileAsync(path, data, existed, lookForPartialFile: false)).ThrowIfFailed();
+        (await TryWriteExportFileAsync(path, data, existed, lookForPartialFile: false)).ThrowIfFailed();
         return data.Length;
     }
 
@@ -2524,10 +2523,13 @@ public partial class MainWindowViewModel
     private Task<bool> FileExistsOffUiThreadAsync(string path) => Task.Run(() => _fileSystem.FileExists(path));
 
     /// <summary>
-    /// Writes one exported file on a thread-pool thread. When the write fails and the file was not there before it
-    /// (<paramref name="existed"/> is false), the file (which can hold part of the data) is deleted, and with
-    /// <paramref name="lookForPartialFile"/> the export then looks whether a file is still there. A file that was there
-    /// before is never deleted: a failed overwrite (for example of a read-only file) can leave the old data intact.
+    /// Tries to write one exported file on a thread-pool thread. A failed write (an <see cref="IOException"/> or an
+    /// <see cref="UnauthorizedAccessException"/>) is returned in the outcome, not thrown: the caller must call
+    /// <see cref="ExportWriteOutcome.ThrowIfFailed"/>, or a failed write counts as written. When the write fails and
+    /// the file was not there before it (<paramref name="existed"/> is false), the file (which can hold part of the
+    /// data) is deleted, and with <paramref name="lookForPartialFile"/> the export then looks whether a file is still
+    /// there. A file that was there before is never deleted: a failed overwrite (for example of a read-only file) can
+    /// leave the old data intact.
     /// </summary>
     /// <remarks>
     /// Not in legacy: ExportFile (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1866-1880) writes on the UI
@@ -2539,11 +2541,11 @@ public partial class MainWindowViewModel
     /// file that was started is finished.
     /// </remarks>
     /// <returns>
-    /// The outcome on the caller's context: a failure of the write (or of the delete) that the export reports, which
-    /// <see cref="ExportWriteOutcome.ThrowIfFailed"/> throws there, and what it left in the folder. Any other
-    /// exception is thrown by the await.
+    /// The outcome on the caller's context: the failure of the write that the export reports (null when the file was
+    /// written), which <see cref="ExportWriteOutcome.ThrowIfFailed"/> throws there, and what the failed write left in
+    /// the folder. An exception of any other kind is thrown by the await.
     /// </returns>
-    private Task<ExportWriteOutcome> WriteExportFileAsync(
+    private Task<ExportWriteOutcome> TryWriteExportFileAsync(
         string path, ReadOnlyMemory<byte> data, bool existed, bool lookForPartialFile)
     {
         var bytes = data.ToArray();
@@ -2555,23 +2557,15 @@ public partial class MainWindowViewModel
                 await _fileSystem.WriteAllBytesAsync(path, bytes);
                 return default(ExportWriteOutcome);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PackageFormatException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 failure = ExceptionDispatchInfo.Capture(ex);
             }
 
-            if (!existed && failure.SourceException is IOException or UnauthorizedAccessException)
+            if (!existed)
             {
-                try
-                {
-                    // DeleteFile does nothing when there is no file and reports no error of its own.
-                    _fileSystem.DeleteFile(path);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    // As before the hop, an error of the delete replaces the error of the write.
-                    failure = ExceptionDispatchInfo.Capture(ex);
-                }
+                // DeleteFile does nothing when there is no file and reports no error of its own.
+                _fileSystem.DeleteFile(path);
             }
 
             var leftover = existed ? ExportLeftover.ExistedBefore
@@ -2582,7 +2576,7 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// The outcome of <see cref="WriteExportFileAsync"/>: the failure that the export reports (null when the file was
+    /// The outcome of <see cref="TryWriteExportFileAsync"/>: the failure that the export reports (null when the file was
     /// written) and what the failed write left in the folder.
     /// </summary>
     /// <remarks>Not in legacy (GitHub issue 202): the failure is carried back to the UI thread and thrown there, so

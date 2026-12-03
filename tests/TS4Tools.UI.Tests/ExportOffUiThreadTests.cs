@@ -120,11 +120,11 @@ public sealed class ExportOffUiThreadTests : IDisposable
     /// <summary>
     /// Blocks the calls that enter it until the test releases it, as a call to a dropped network share blocks. It
     /// records the thread of the first call. A call that the test never releases fails after a timeout, so a test
-    /// cannot hang.
+    /// cannot hang. The test awaits the entry of the first call without blocking a thread.
     /// </summary>
     private sealed class Gate : IDisposable
     {
-        private readonly ManualResetEventSlim _entered = new();
+        private readonly TaskCompletionSource _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly ManualResetEventSlim _released = new();
         private int _thread;
 
@@ -134,26 +134,24 @@ public sealed class ExportOffUiThreadTests : IDisposable
         public void Block()
         {
             Interlocked.CompareExchange(ref _thread, Environment.CurrentManagedThreadId, 0);
-            _entered.Set();
+            _entered.TrySetResult();
             if (!_released.Wait(Timeout * 3))
             {
                 throw new TimeoutException("The test did not release the gate.");
             }
         }
 
-        public async Task WaitEnteredAsync(string what)
-        {
-            if (!await Within(Task.Run(() => _entered.Wait(Timeout * 2)), what)) Assert.Fail($"Timed out waiting until {what}.");
-        }
+        public Task WaitEnteredAsync(string what) => Within(_entered.Task, what);
 
         public void Release() => _released.Set();
 
-        public void Dispose()
-        {
-            _released.Set();
-            _entered.Dispose();
-            _released.Dispose();
-        }
+        /// <summary>
+        /// Releases every call that waits, and the calls that enter later. The event is not disposed: a call of a
+        /// test that timed out can still be on its way into <see cref="Block"/> on another thread, and a wait on a
+        /// disposed event throws <see cref="ObjectDisposedException"/>. The slim event allocates no OS handle unless
+        /// its WaitHandle is read (it never is here), so the garbage collector reclaims it.
+        /// </summary>
+        public void Dispose() => _released.Set();
     }
 
     /// <summary>
@@ -337,10 +335,10 @@ public sealed class ExportOffUiThreadTests : IDisposable
     }
 
     [Fact]
-    public async Task ExportToFolder_StopWhileACheckBlocks_FinishesThatFile_AndStartsNoOther()
+    public async Task ExportToFolder_StopWhileACheckBlocks_DoesNotWriteThatFile_AndStartsNoOther()
     {
-        // The user can press Stop while the call blocks, because the UI thread is free. A file that was started is
-        // finished; Stop takes effect before the next file.
+        // The user can press Stop while the check blocks, because the UI thread is free. Nothing was read or written
+        // for that file yet, so the stop takes effect after the check: no prompt, no read and no write for it.
         var vm = await OpenSelectedAsync(4);
         _ops.ExportFolders.Enqueue(OutDir);
         using var gate = new Gate();
@@ -359,7 +357,38 @@ public sealed class ExportOffUiThreadTests : IDisposable
             });
 
         vm.IsBusy.Should().BeFalse();
+        _fileSystem.WrittenFiles.Keys.Where(InOutDir).Should().BeEquivalentTo([OutFile(0)]);
+        OperationsOn(OutFile(1)).Should().Equal(["FileExists"], "nothing is done for the file after its check");
+        OperationsOn(OutFile(2)).Should().BeEmpty("no file starts after the stop");
+        OperationsOn(OutFile(3)).Should().BeEmpty("no file starts after the stop");
+        vm.StatusMessage.Should().Be($"Stopped. 1 of 4 files written to {OutDir}.");
+        _ops.Messages.Should().BeEmpty();
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
+    public async Task ExportToFolder_StopWhileTheStartOfAWriteBlocks_FinishesThatFile_AndStartsNoOther()
+    {
+        // A file whose write started is finished; Stop takes effect before the next file.
+        var vm = await OpenSelectedAsync(4);
+        _ops.ExportFolders.Enqueue(OutDir);
+        using var gate = new Gate();
+        _fileSystem.BeforeWriteBytes = p =>
+        {
+            if (p == OutFile(1)) gate.Block();
+            return Task.CompletedTask;
+        };
+
+        await RunWithBlockedCallAsync(gate, "WriteAllBytesAsync", () => vm.ExportToFolderCommand.ExecuteAsync(null),
+            whileBlocked: () =>
+            {
+                vm.StopBusyCommand.CanExecute(null).Should().BeTrue("Stop is offered during the export");
+                vm.StopBusyCommand.Execute(null);
+            });
+
+        vm.IsBusy.Should().BeFalse();
         _fileSystem.WrittenFiles.Keys.Where(InOutDir).Should().BeEquivalentTo([OutFile(0), OutFile(1)]);
+        _fileSystem.WrittenFiles[OutFile(1)].Should().HaveCount(40, "the file whose write started is finished");
         OperationsOn(OutFile(2)).Should().BeEmpty("no file starts after the stop");
         OperationsOn(OutFile(3)).Should().BeEmpty("no file starts after the stop");
         vm.StatusMessage.Should().Be($"Stopped. 2 of 4 files written to {OutDir}.");

@@ -787,12 +787,13 @@ public sealed class ExportFolderFailureTests : IDisposable
     /// <summary>
     /// The outcome of an export of <paramref name="total"/> files into <paramref name="folder"/> that ended as
     /// <paramref name="end"/> with the failures in <paramref name="log"/>, and <paramref name="notTried"/> files not
-    /// tried. The texts do not read the count of written files; it is set to the files that neither failed nor were
-    /// not tried.
+    /// tried, of which <paramref name="exported"/> were written. Only the status text reads the count of written
+    /// files; the texts of the failure dialog and of its list do not, so those tests leave it at 0.
     /// </summary>
     private static ExportFailureReport.ExportOutcome OutcomeOf(
-        string folder, int total, ExportFailureReport.ExportFailureLog log, ExportFailureReport.ExportEnd end, int notTried) =>
-        new(folder, total, total - log.Count - notTried, end, notTried, log);
+        string folder, int total, ExportFailureReport.ExportFailureLog log, ExportFailureReport.ExportEnd end, int notTried,
+        int exported = 0) =>
+        new(folder, total, exported, end, notTried, log);
 
     [Fact]
     public void ExportFailuresMessage_ListsTenFiles_ThenSaysHowManyMore()
@@ -894,5 +895,61 @@ public sealed class ExportFolderFailureTests : IDisposable
 
         text.Should().EndWith($"\nf{kept - 1}.bin: cause {kept - 1}\n...and 3 more.");
         text.Should().StartWith($"{kept + 3:N0} of {5000:N0} files could not be written to /out.\n\nf0.bin: cause 0\n");
+    }
+
+    [Fact]
+    public void ExportStatusText_Completed_SaysHowManyWereExported()
+    {
+        // 3 of 10 written, the others skipped with No: the count of written files is not derived from the others.
+        ExportFailureReport.ExportStatusText(OutcomeOf("/out", 10, LogOf(0), ExportFailureReport.ExportEnd.Completed, 0, exported: 3))
+            .Should().Be("Exported 3 resources to folder");
+    }
+
+    [Fact]
+    public void ExportStatusText_CompletedWithFailures_SaysHowManyErrors()
+    {
+        ExportFailureReport.ExportStatusText(OutcomeOf("/out", 10, LogOf(2), ExportFailureReport.ExportEnd.Completed, 0, exported: 1234))
+            .Should().Be($"Exported {1234:N0} resources (2 errors)");
+    }
+
+    [Fact]
+    public void ExportStatusText_Abandoned_IsTheTextOfACompletedExport()
+    {
+        ExportFailureReport.ExportStatusText(OutcomeOf("/out", 10, LogOf(0), ExportFailureReport.ExportEnd.Abandoned, 6, exported: 4))
+            .Should().Be("Exported 4 resources to folder");
+        ExportFailureReport.ExportStatusText(OutcomeOf("/out", 10, LogOf(1), ExportFailureReport.ExportEnd.Abandoned, 6, exported: 3))
+            .Should().Be("Exported 3 resources (1 errors)");
+    }
+
+    [Fact]
+    public void ExportStatusText_Stopped_SaysHowManyOfHowManyWereWrittenToTheFolder()
+    {
+        ExportFailureReport.ExportStatusText(OutcomeOf("/out", 4, LogOf(0), ExportFailureReport.ExportEnd.Stopped, 2, exported: 2))
+            .Should().Be("Stopped. 2 of 4 files written to /out.");
+    }
+
+    [Fact]
+    public void ExportStatusText_StoppedWithFailures_SaysHowManyErrors_AndHidesTheProfile()
+    {
+        var marker = "ts4t-profile-" + Guid.NewGuid().ToString("N")[..12];
+        var profile = Path.Combine(_tempDir, marker);
+        var redactor = new PathRedactor(profile, null, PathRules.Current);
+        var folder = Path.Combine(profile, "out");
+        var shown = redactor.Redact(profile) + Path.DirectorySeparatorChar + "out";
+
+        string text;
+        using (ErrorText.UseRedactor(redactor))
+        {
+            text = ExportFailureReport.ExportStatusText(OutcomeOf(folder, 4, LogOf(2), ExportFailureReport.ExportEnd.Stopped, 1, exported: 1));
+        }
+
+        text.Should().Be($"Stopped. 1 of 4 files written to {shown} (2 errors).");
+    }
+
+    [Fact]
+    public void ExportStatusText_StoppedAfterFailures_SaysWhyAndHowManyWereNotTried()
+    {
+        ExportFailureReport.ExportStatusText(OutcomeOf("/out", 20, LogOf(5), ExportFailureReport.ExportEnd.StoppedAfterFailures, 8, exported: 7))
+            .Should().Be("Export stopped after 5 failures in a row with the same cause. 7 of 20 files written; 8 not tried.");
     }
 }

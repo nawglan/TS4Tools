@@ -2,9 +2,9 @@ namespace TS4Tools.UI.ViewModels;
 
 /// <summary>
 /// The failure report of Export to Folder: the limits of the failure log, the log itself, how the export ended, the
-/// result of one export, and the texts of the failure dialog and of its Copy List. Nothing here reads the state of
-/// <see cref="MainWindowViewModel"/> or touches the file system; the export loop and the dialogs stay in the view
-/// model (MainWindowViewModel.ResourceOps.cs).
+/// result of one export, its status text, and the texts of the failure dialog and of its Copy List. Nothing here
+/// reads the state of <see cref="MainWindowViewModel"/> or touches the file system; the export loop and the dialogs
+/// stay in the view model (MainWindowViewModel.ResourceOps.cs).
 /// </summary>
 /// <remarks>Not in legacy: an exception ends ExportBatch (legacy_references/Sims4Tools/s4pe/MainForm.cs lines
 /// 1796-1864). Added for GitHub issues 169 and 198, and moved out of the view model for GitHub issue 201.</remarks>
@@ -157,6 +157,31 @@ internal static class ExportFailureReport
     /// <param name="Log">The files that could not be written.</param>
     /// <remarks>Not in legacy: added for GitHub issue 201, so that the texts take one value.</remarks>
     internal sealed record ExportOutcome(string Folder, int Total, int Exported, ExportEnd End, int NotTried, ExportFailureLog Log);
+
+    /// <summary>
+    /// The status-bar text at the end of Export to Folder: after a stop, how many of how many files were written to
+    /// the folder (redacted when files failed); after <see cref="ExportFailureStreakLimit"/> failures in a row, why it
+    /// stopped and how many files were written and not tried; otherwise (also after Abandon) how many files were
+    /// exported, and how many failed if any. The failure dialog puts the result of Copy List in front of it.
+    /// </summary>
+    /// <remarks>Not in legacy: ExportBatch (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1796-1864) sets no
+    /// status text. Moved out of the view model for GitHub issue 201, so that the text takes one value.</remarks>
+    internal static string ExportStatusText(ExportOutcome outcome)
+    {
+        var (folder, total, exported, errors) = (outcome.Folder, outcome.Total, outcome.Exported, outcome.Log.Count);
+        return outcome.End switch
+        {
+            ExportEnd.Stopped => errors > 0
+                ? ErrorText.Redact($"Stopped. {exported:N0} of {total:N0} files written to {folder} ({errors:N0} errors).")
+                : $"Stopped. {exported:N0} of {total:N0} files written to {folder}.",
+            ExportEnd.StoppedAfterFailures =>
+                $"Export stopped after {ExportFailureStreakLimit} failures in a row with the same cause. " +
+                $"{exported:N0} of {total:N0} files written; {outcome.NotTried:N0} not tried.",
+            _ => errors > 0
+                ? $"Exported {exported:N0} resources ({errors:N0} errors)"
+                : $"Exported {exported:N0} resources to folder",
+        };
+    }
 
     /// <summary>
     /// The text of the dialog that reports the files that Export to Folder could not write: how many out of how many

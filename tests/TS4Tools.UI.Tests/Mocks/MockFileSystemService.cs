@@ -10,8 +10,11 @@ namespace TS4Tools.UI.Tests.Mocks;
 /// without accessing the actual file system.
 /// <para>
 /// The product calls some methods from a thread-pool thread (Export to Folder, GitHub issue 202), so every method
-/// takes a lock around the log and the dictionaries. A test reads <see cref="OperationLog"/> and
-/// <see cref="WrittenFiles"/> after the operation ended (after an await, which orders the accesses).
+/// takes a lock around the log and the dictionaries, and <see cref="OperationLog"/>, <see cref="WrittenFiles"/>,
+/// <see cref="WrittenTextFiles"/> and <see cref="CreatedDirectories"/> each return a copy taken under that lock. A
+/// test can read them at any time, also while an operation runs on another thread; a copy does not change after it
+/// was taken, so read the property again after the operation to see its effect. The copies of the dictionaries and
+/// of the set keep the case-insensitive comparer of the mock.
 /// </para>
 /// </remarks>
 public sealed class MockFileSystemService : IFileSystemService
@@ -21,26 +24,53 @@ public sealed class MockFileSystemService : IFileSystemService
     private readonly Dictionary<string, DateTime> _lastWriteTimes = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _directories = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _lock = new();
+    private readonly List<string> _operationLog = [];
 
     /// <summary>
-    /// Tracks all operations performed for verification in tests.
+    /// A copy of the operations performed so far, in order, for verification in tests.
     /// </summary>
-    public List<string> OperationLog { get; } = [];
+    public IReadOnlyList<string> OperationLog
+    {
+        get
+        {
+            lock (_lock) return _operationLog.ToArray();
+        }
+    }
 
     /// <summary>
-    /// Gets the files that have been written (for verification).
+    /// A copy of the files that have been written (for verification), with the case-insensitive comparer of the mock.
     /// </summary>
-    public IReadOnlyDictionary<string, byte[]> WrittenFiles => _files;
+    public IReadOnlyDictionary<string, byte[]> WrittenFiles
+    {
+        get
+        {
+            lock (_lock) return new Dictionary<string, byte[]>(_files, _files.Comparer);
+        }
+    }
 
     /// <summary>
-    /// Gets the text files that have been written (for verification).
+    /// A copy of the text files that have been written (for verification), with the case-insensitive comparer of the
+    /// mock.
     /// </summary>
-    public IReadOnlyDictionary<string, string> WrittenTextFiles => _textFiles;
+    public IReadOnlyDictionary<string, string> WrittenTextFiles
+    {
+        get
+        {
+            lock (_lock) return new Dictionary<string, string>(_textFiles, _textFiles.Comparer);
+        }
+    }
 
     /// <summary>
-    /// Gets the directories that have been created (for verification).
+    /// A copy of the directories that have been created (for verification), with the case-insensitive comparer of the
+    /// mock.
     /// </summary>
-    public IReadOnlyCollection<string> CreatedDirectories => _directories;
+    public IReadOnlyCollection<string> CreatedDirectories
+    {
+        get
+        {
+            lock (_lock) return new HashSet<string>(_directories, _directories.Comparer);
+        }
+    }
 
     /// <summary>
     /// Configures a file to exist with the given content.
@@ -124,7 +154,7 @@ public sealed class MockFileSystemService : IFileSystemService
 
     private void Log(string operation)
     {
-        lock (_lock) OperationLog.Add(operation);
+        lock (_lock) _operationLog.Add(operation);
     }
 
     public async Task<byte[]> ReadAllBytesAsync(string path, CancellationToken cancellationToken = default)

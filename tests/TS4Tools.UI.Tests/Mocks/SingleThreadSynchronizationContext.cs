@@ -14,6 +14,7 @@ public sealed class SingleThreadSynchronizationContext : SynchronizationContext,
 {
     private readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> _queue = new();
     private readonly Thread _thread;
+    private int _disposed;
 
     public SingleThreadSynchronizationContext()
     {
@@ -27,7 +28,25 @@ public sealed class SingleThreadSynchronizationContext : SynchronizationContext,
     /// <summary>Whether the caller runs on the "UI thread".</summary>
     public bool IsCurrent => Environment.CurrentManagedThreadId == ThreadId;
 
-    public override void Post(SendOrPostCallback d, object? state) => _queue.Add((d, state));
+    /// <summary>
+    /// Queues <paramref name="d"/> for the "UI thread". After <see cref="Dispose"/> it drops the callback and does not
+    /// throw: a test that timed out leaves its export running, and the next await continuation of that export posts
+    /// here from a thread-pool thread, where an exception would end the test host and hide the failed test.
+    /// </summary>
+    public override void Post(SendOrPostCallback d, object? state)
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+        try
+        {
+            _queue.Add((d, state));
+        }
+        // A Dispose between the check and the add: InvalidOperationException after CompleteAdding, and its subclass
+        // ObjectDisposedException after the queue was disposed.
+        catch (InvalidOperationException)
+        {
+            // Dropped, as after Dispose.
+        }
+    }
 
     public override void Send(SendOrPostCallback d, object? state) =>
         throw new NotSupportedException("The tests post to the UI thread; a Send could deadlock them.");
@@ -87,11 +106,17 @@ public sealed class SingleThreadSynchronizationContext : SynchronizationContext,
         }
     }
 
+    /// <summary>Stops the "UI thread" after the callbacks already queued. A second call does nothing.</summary>
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _queue.CompleteAdding();
         // A pump that is stuck in a blocked callback is a background thread and does not keep the process alive.
-        _thread.Join(TimeSpan.FromSeconds(10));
-        _queue.Dispose();
+        // The queue is disposed only when the pump ended: a pump that is still stuck enumerates it when its callback
+        // returns, and a disposed queue would throw on that thread. Its queue is then left to the garbage collector.
+        if (_thread.Join(TimeSpan.FromSeconds(10)))
+        {
+            _queue.Dispose();
+        }
     }
 }
