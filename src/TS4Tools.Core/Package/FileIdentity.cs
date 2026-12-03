@@ -170,8 +170,11 @@ public sealed class PathCanonicalizer
     /// <summary>The listing of each folder (canonical text), or null when the folder cannot be listed.</summary>
     private readonly Dictionary<string, FolderListing?> _listings = new(StringComparer.Ordinal);
 
-    /// <summary>The absolute target of each candidate path, or null when the walk does not follow it.</summary>
-    private readonly Dictionary<string, string?> _links = new(StringComparer.Ordinal);
+    /// <summary>What the walk knows about each candidate path that it checked for a link.</summary>
+    private readonly Dictionary<string, Link> _links = new(StringComparer.Ordinal);
+
+    /// <summary>The links whose target the walk resolves now. A link that is in this set again is in a loop.</summary>
+    private readonly HashSet<string> _resolving = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Returns one fixed spelling of <paramref name="path"/>. The file system decides it, not the text, so two
@@ -180,23 +183,29 @@ public sealed class PathCanonicalizer
     /// <remarks>
     /// <para>The method makes the path absolute and removes a separator at the end. On Windows it writes the root in
     /// upper case. It then walks the components from the root down. It follows a symbolic link or junction only when
-    /// the whole chain of links ends at an existing entry. It follows one link at a time and then walks the target
-    /// from its root, so it also follows links in the folders of the target. For each other component it takes the
-    /// spelling that the parent folder lists, when the file system folds case. A component that does not exist and
-    /// all later components stay as given.</para>
+    /// the system can open its target. It also follows links in the folders of the target. For each other component
+    /// it takes the spelling that the parent folder lists, when the file system folds case. A component that does not
+    /// exist and all later components stay as given.</para>
+    /// <para>A <c>..</c> in a link target is resolved the way the system resolves it. On Linux and macOS the method
+    /// follows a link in the target before it applies a later <c>..</c>, so <c>x/..</c> is the parent of the folder
+    /// that <c>x</c> names. A target that names a missing entry before <c>..</c>, or that uses <c>..</c> after a file,
+    /// is a broken link. A <c>..</c> at the root stays at the root. On Windows the method removes <c>x\..</c> from the
+    /// target as text, as Windows does. A <c>..</c> in <paramref name="path"/> itself is always removed as text,
+    /// because .NET does the same before it opens a path.</para>
     /// <para>A broken link and a link in a loop are not followed. Such a component stays as given, and the walk goes
-    /// on with the next component. When the path holds more than 40 links to follow, the method returns the absolute
-    /// path as given, without a separator at the end. It never returns a path that is resolved only in part.</para>
+    /// on with the next component. On Linux and macOS a link whose target needs more than 40 links is not followed
+    /// either. When the path holds more than 40 links to follow, the method returns the absolute path as given,
+    /// without a separator at the end. It never returns a path that is resolved only in part.</para>
     /// <para>The method never throws for a file-system error. When a folder cannot be listed, a name in it stays as
     /// given if the path exists. It throws <see cref="ArgumentException"/> for a path that
     /// <see cref="Path.GetFullPath(string)"/> rejects.</para>
     /// <para>Limits: A Windows 8.3 short name (<c>JOHNSM~1</c>) of an existing path gives the long name, because
     /// <see cref="Path.GetFullPath(string)"/> expands it. For a path that does not exist, Windows expands the short names in the longest part that exists, so
     /// <c>C:\Users\JOHNSM~1\missing\x</c> gives <c>C:\Users\John Smith\missing\x</c>. A short name stays as given
-    /// only when no folder at or above it exists, or when the volume has no short names. A link target that holds
-    /// <c>..</c> after a folder that is itself a link is resolved as text, and the operating system resolves it another
-    /// way. The method computes <c>Path.GetFullPath(target, folder)</c> and follows the link only when that path
-    /// exists. So it does not follow such a link when the path as text does not exist (GitHub issue 209). Hard links are not detected. Another
+    /// only when no folder at or above it exists, or when the volume has no short names. On Windows a <c>..</c> in a
+    /// link target stops at the root of the path text, but Windows fails to open a target that climbs above the root.
+    /// So the method can follow a link that Windows cannot open. Hard links are not
+    /// detected. Another
     /// Unicode form of a name on macOS (NFC or NFD) is not matched. <c>subst</c> drives and mount points are not
     /// resolved, so a folder where a volume is mounted keeps its own name. When a parent folder cannot be listed,
     /// another letter case of a name is not matched, so two spellings stay two paths.</para>
@@ -217,15 +226,17 @@ public sealed class PathCanonicalizer
         while (pending.TryPop(out string? name))
         {
             string candidate = Path.Join(current, name);
-            if (LinkTarget(current, candidate) is { } target)
+            Link link = LinkTarget(current, candidate, depth: 0);
+            if (link.Target is { } target)
             {
                 // Too many links: give the path as given, never a path that is resolved only in part.
-                if (links == MaxLinks)
+                links += link.Count;
+                if (links > MaxLinks)
                     return Path.TrimEndingDirectorySeparator(full);
 
-                // Walk the target from its root, then the components after the link.
-                links++;
-                current = StartWalk(target, pending);
+                // Windows: walk the target text from its root, then the components after the link. Linux and macOS:
+                // the target is resolved already, so go on with the components after the link.
+                current = OperatingSystem.IsWindows() ? StartWalk(target, pending) : target;
                 continue;
             }
 
@@ -251,30 +262,164 @@ public sealed class PathCanonicalizer
     {
         full = Path.TrimEndingDirectorySeparator(full);
         string root = Path.GetPathRoot(full) ?? string.Empty;
-        string[] names = full[root.Length..].Split(
-            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
-        for (int i = names.Length - 1; i >= 0; i--)
-            pending.Push(names[i]);
+        PushNames(full[root.Length..], pending);
         return OperatingSystem.IsWindows() ? root.ToUpperInvariant() : root;
     }
 
-    /// <summary>The result of <see cref="FollowLink"/> for <paramref name="candidate"/>, read one time per batch.</summary>
-    private string? LinkTarget(string folder, string candidate)
+    /// <summary>
+    /// Pushes the names of the path text <paramref name="names"/> on <paramref name="pending"/>, the first name on
+    /// top. The names stay as written, so <c>.</c> and <c>..</c> stay too.
+    /// </summary>
+    private static void PushNames(string names, Stack<string> pending)
     {
-        if (!_links.TryGetValue(candidate, out string? target))
-        {
-            target = FollowLink(folder, candidate);
-            _links[candidate] = target;
-        }
-        return target;
+        string[] parts = names.Split(
+            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        for (int i = parts.Length - 1; i >= 0; i--)
+            pending.Push(parts[i]);
     }
 
     /// <summary>
-    /// The absolute direct target of <paramref name="candidate"/> when it is a link whose whole chain ends at an
-    /// existing entry. Null when it is no link, or a broken, looping or unreadable one. Also null when the direct
-    /// target path does not exist, as for a folder where a Windows volume is mounted. Such a link stays as given,
-    /// like a broken link.
+    /// What the walk knows about one candidate path.
     /// </summary>
+    /// <param name="IsLink">The candidate is a symbolic link or junction.</param>
+    /// <param name="Target">Where the walk goes on, or null when it does not follow the candidate. On Windows it is
+    /// the absolute direct target. On Linux and macOS it is the resolved path of the whole chain.</param>
+    /// <param name="Count">The links that the system follows to reach <paramref name="Target"/>, this one
+    /// included.</param>
+    /// <param name="Keep">False when the result depends on how deep the walk was. The batch does not keep such a
+    /// result.</param>
+    private readonly record struct Link(bool IsLink, string? Target, int Count, bool Keep = true)
+    {
+        public static Link None => new(false, null, 0);
+
+        public static Link NotFollowed => new(true, null, 0);
+    }
+
+    /// <summary>The <see cref="Link"/> of <paramref name="candidate"/>, read one time per batch.</summary>
+    private Link LinkTarget(string folder, string candidate, int depth)
+    {
+        if (_links.TryGetValue(candidate, out Link link))
+            return link;
+        link = OperatingSystem.IsWindows() ? FollowWindowsLink(folder, candidate) : FollowUnixLink(folder, candidate, depth);
+        if (link.Keep)
+            _links[candidate] = link;
+        return link;
+    }
+
+    /// <summary>
+    /// Resolves the link <paramref name="candidate"/> in <paramref name="folder"/> the way Linux and macOS do. The
+    /// result is not followed when the system cannot open the target: the link is broken or in a loop, or the
+    /// chain holds more than 40 links.
+    /// </summary>
+    /// <remarks>
+    /// <para>The method walks the target text name by name and does not normalize it. Linux and macOS follow a link in
+    /// the target before they apply a later <c>..</c>, so <c>x/..</c> is the parent of the folder that <c>x</c> names
+    /// (path_resolution(7) on Linux). A relative target starts in <paramref name="folder"/>, an absolute target at the
+    /// root. The walk only ever stands in a resolved folder that holds no link, so the parent of its text is its real
+    /// parent. <c>..</c> at the root stays at the root, as on Linux and macOS.</para>
+    /// <para>A name that does not exist, or <c>.</c> or <c>..</c> after a file, makes the link broken, because the
+    /// system looks up every name of the target.</para>
+    /// <para>.NET does not help here: <see cref="FileSystemInfo.ResolveLinkTarget"/> removes <c>x/..</c> as text,
+    /// and <see cref="Path.Exists"/> is true for a broken link or a loop.</para>
+    /// </remarks>
+    private Link FollowUnixLink(string folder, string candidate, int depth)
+    {
+        string? text;
+        try
+        {
+            text = new FileInfo(candidate).LinkTarget;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+            or NotSupportedException)
+        {
+            return Link.NotFollowed;
+        }
+        if (text is null)
+            return Link.None;
+        if (text.Length == 0)
+            return Link.NotFollowed;
+
+        // A chain this deep holds more than 40 links. Do not keep the result: from a link deeper in the chain, the
+        // rest of the chain can be short enough.
+        if (depth >= MaxLinks)
+            return Link.NotFollowed with { Keep = false };
+
+        // The target needs this link again: a loop, as ELOOP.
+        if (!_resolving.Add(candidate))
+            return Link.NotFollowed;
+        try
+        {
+            return WalkUnixTarget(folder, text, depth);
+        }
+        finally
+        {
+            _resolving.Remove(candidate);
+        }
+    }
+
+    /// <summary>Walks the raw link target <paramref name="text"/>. See <see cref="FollowUnixLink"/>.</summary>
+    private Link WalkUnixTarget(string folder, string text, int depth)
+    {
+        var pending = new Stack<string>();
+        string root = Path.GetPathRoot(text) ?? string.Empty;
+        PushNames(text[root.Length..], pending);
+        string current = root.Length > 0 ? root : folder;
+        int count = 1;
+        while (pending.TryPop(out string? name))
+        {
+            if (name is "." or "..")
+            {
+                // Only a folder has the entries "." and "..".
+                if (!Directory.Exists(current))
+                    return Link.NotFollowed;
+                if (name == "..")
+                    current = Path.GetDirectoryName(current) ?? current;
+                continue;
+            }
+
+            string candidate = Path.Join(current, name);
+            Link inner = LinkTarget(current, candidate, depth + 1);
+            if (inner.IsLink)
+            {
+                if (inner.Target is null)
+                    return Link.NotFollowed with { Keep = inner.Keep };
+                count += inner.Count;
+                if (count > MaxLinks)
+                    return Link.NotFollowed;
+                current = inner.Target;
+                continue;
+            }
+
+            string? listed = ListedName(current, name, candidate);
+            if (listed is null)
+                return Link.NotFollowed;
+            current = Path.Join(current, listed);
+        }
+
+        // "dir/" names a folder only.
+        if (Path.EndsInDirectorySeparator(text) && !Directory.Exists(current))
+            return Link.NotFollowed;
+        return new Link(true, current, count);
+    }
+
+    /// <summary>
+    /// For Windows: the absolute direct target of <paramref name="candidate"/> when it is a link whose whole chain
+    /// ends at an existing entry. Not followed when it is no link, or a broken, looping or unreadable one. Also not
+    /// followed when the direct target path does not exist, as for a folder where a volume is mounted. Such a link
+    /// stays as given, like a broken link.
+    /// </summary>
+    /// <remarks>
+    /// Windows removes <c>x\..</c> from a relative target as text, before it follows a link in it. Microsoft Learn,
+    /// "Creating Symbolic Links" (https://learn.microsoft.com/windows/win32/fileio/creating-symbolic-links): the
+    /// target replaces the link in the path, and "any dots (..) in this new path replace components that appear
+    /// before the dots". So this method keeps the text rule of <see cref="Path.GetFullPath(string, string)"/>.
+    /// </remarks>
+    private static Link FollowWindowsLink(string folder, string candidate)
+    {
+        return FollowLink(folder, candidate) is { } direct ? new Link(true, direct, 1) : Link.None;
+    }
+
+    /// <summary>The direct target for <see cref="FollowWindowsLink"/>, or null when the walk does not follow it.</summary>
     private static string? FollowLink(string folder, string candidate)
     {
         try

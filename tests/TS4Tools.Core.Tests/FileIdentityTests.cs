@@ -377,6 +377,156 @@ public sealed class FileIdentityTests : IDisposable
         FileIdentity.CanonicalPath(over + Path.DirectorySeparatorChar).Should().Be(Path.GetFullPath(over));
     }
 
+    // A link target that holds ".." (GitHub issue 209). Linux and macOS follow a link in the target before they take
+    // the parent with "..". Windows removes "x\.." from a relative target as text (Microsoft Learn, "Creating Symbolic
+    // Links"). The tests prove which folder the system opens with a marker file, not with the algorithm under test.
+
+    /// <summary>Writes a marker file with a unique text into <paramref name="folder"/> and returns the text.</summary>
+    private static string PutMarker(string folder)
+    {
+        string text = Guid.NewGuid().ToString("N");
+        File.WriteAllText(Path.Combine(folder, "marker"), text);
+        return text;
+    }
+
+    [Fact]
+    public void CanonicalPath_LinkTargetWithDotDotAfterLink_GivesTheFolderThatTheSystemOpens()
+    {
+        // Issue 209: Mods -> sub/inner/../Mods2, and sub/inner -> elsewhere/x.
+        string physical = CreateFolder("elsewhere", "Mods2");
+        CreateFolder("elsewhere", "x");
+        string text = CreateFolder("sub", "Mods2");
+        string physicalMarker = PutMarker(physical);
+        string textMarker = PutMarker(text);
+        CreateFolderLink(Path.Combine(_dir, "sub", "inner"), Path.Combine(_dir, "elsewhere", "x"));
+        string link = Path.Combine(_dir, "Mods");
+        CreateFolderLink(link, Path.Combine("sub", "inner", "..", "Mods2"));
+
+        string canonical = FileIdentity.CanonicalPath(link);
+
+        // The marker read through the link is the marker in the folder that CanonicalPath names.
+        string opened = File.ReadAllText(Path.Combine(link, "marker"));
+        File.ReadAllText(Path.Combine(canonical, "marker")).Should().Be(opened);
+        FileIdentity.CanonicalPath(Path.Combine(link, "marker")).Should().Be(Path.Join(canonical, "marker"));
+        new PathCanonicalizer().Resolve(link).Should().Be(canonical);
+        if (!OperatingSystem.IsWindows())
+        {
+            opened.Should().Be(physicalMarker, "Linux and macOS follow sub/inner before they apply ..");
+            canonical.Should().Be(FileIdentity.CanonicalPath(physical));
+        }
+        else
+        {
+            opened.Should().Be(textMarker, "Windows removes inner\\.. from a relative target as text");
+        }
+    }
+
+    [Fact]
+    public void CanonicalPath_LinkTargetWithDotDotAfterFolder_GivesTarget()
+    {
+        // No link in the target: the text rule and the system agree.
+        string target = CreateFolder("Target");
+        CreateFolder("Sub");
+        string marker = PutMarker(target);
+        string link = Path.Combine(_dir, "Link");
+        CreateFolderLink(link, Path.Combine("Sub", ".", "..", "Target"));
+
+        File.ReadAllText(Path.Combine(link, "marker")).Should().Be(marker);
+        FileIdentity.CanonicalPath(link).Should().Be(FileIdentity.CanonicalPath(target));
+    }
+
+    [Fact]
+    public void CanonicalPath_AbsoluteLinkTargetWithDotDotAfterLink_GivesTheFolderThatTheSystemOpens()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the rule for '..' after a link is the one of Linux and macOS");
+        string physical = CreateFolder("elsewhere", "Mods2");
+        CreateFolder("elsewhere", "x");
+        string text = CreateFolder("sub", "Mods2");
+        string physicalMarker = PutMarker(physical);
+        PutMarker(text);
+        CreateFolderLink(Path.Combine(_dir, "sub", "inner"), Path.Combine(_dir, "elsewhere", "x"));
+        string link = Path.Combine(_dir, "Mods");
+        CreateFolderLink(link, _dir + "/sub/inner/../Mods2");
+
+        File.ReadAllText(Path.Combine(link, "marker")).Should().Be(physicalMarker);
+        FileIdentity.CanonicalPath(link).Should().Be(FileIdentity.CanonicalPath(physical));
+    }
+
+    [Fact]
+    public void CanonicalPath_LinkTargetWithDotDotAfterMissingName_KeepsTheLinkAsGiven()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows removes 'missing\\..' as text");
+        CreateFolder("Target");
+        string link = Path.Combine(_dir, "Link");
+        CreateFolderLink(link, "missing/../Target");
+
+        // Linux and macOS look up "missing" first, so the link is broken.
+        Directory.Exists(link).Should().BeFalse();
+        FileIdentity.CanonicalPath(link).Should().Be(Path.Join(FileIdentity.CanonicalPath(_dir), "Link"));
+    }
+
+    [Fact]
+    public void CanonicalPath_LinkTargetWithDotDotAfterFile_KeepsTheLinkAsGiven()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows removes 'file\\..' as text");
+        CreateFolder("Target");
+        CreateFile("file");
+        string link = Path.Combine(_dir, "Link");
+        CreateFolderLink(link, "file/../Target");
+
+        // A file has no parent entry "..": the system cannot open the target.
+        Directory.Exists(link).Should().BeFalse();
+        FileIdentity.CanonicalPath(link).Should().Be(Path.Join(FileIdentity.CanonicalPath(_dir), "Link"));
+    }
+
+    [Fact]
+    public void CanonicalPath_LinkTargetWithDotDotAboveTheRoot_StaysAtTheRoot()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows fails a link target that climbs above the root");
+        string target = CreateFolder("Target");
+        string marker = PutMarker(target);
+        string root = FileIdentity.CanonicalPath(_dir);
+        int depth = root.Split('/', StringSplitOptions.RemoveEmptyEntries).Length;
+        string link = Path.Combine(_dir, "Link");
+        // More ".." than the link folder has parents, then the path of Target from the root.
+        CreateFolderLink(link, string.Concat(Enumerable.Repeat("../", depth + 3)) + root.TrimStart('/') + "/Target");
+
+        File.ReadAllText(Path.Combine(link, "marker")).Should().Be(marker);
+        FileIdentity.CanonicalPath(link).Should().Be(FileIdentity.CanonicalPath(target));
+    }
+
+    [Fact]
+    public void PathCanonicalizer_LongLinkChain_IsNotFollowedAndAShortPartOfItIs()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the limit of links in one lookup is the one of Linux and macOS");
+        string target = CreateFolder("Target");
+        CreateFolderLink(Path.Combine(_dir, "L44"), target);
+        for (int i = 43; i >= 0; i--)
+            CreateFolderLink(Path.Combine(_dir, $"L{i}"), $"L{i + 1}");
+        string root = FileIdentity.CanonicalPath(_dir);
+
+        // 45 links in one lookup are too many for Linux (40) and macOS (32). 15 links are not.
+        Directory.Exists(Path.Combine(_dir, "L0")).Should().BeFalse();
+        Directory.Exists(Path.Combine(_dir, "L30")).Should().BeTrue();
+
+        // In one batch: the failed chain of L0 must not mark the links after it as broken.
+        var canonicalizer = new PathCanonicalizer();
+        canonicalizer.Resolve(Path.Combine(_dir, "L0")).Should().Be(Path.Join(root, "L0"));
+        canonicalizer.Resolve(Path.Combine(_dir, "L30")).Should().Be(FileIdentity.CanonicalPath(target));
+    }
+
+    [Fact]
+    public void CanonicalPath_LoopThroughDotDot_KeepsTheLinkAsGiven()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the rule for '..' after a link is the one of Linux and macOS");
+        CreateFolder("Sub");
+        string link = Path.Combine(_dir, "Sub", "Link");
+        // Link -> Link/../Link: the system must follow Link to resolve Link.
+        CreateFolderLink(link, "Link/../Link");
+
+        Directory.Exists(link).Should().BeFalse();
+        FileIdentity.CanonicalPath(link).Should().Be(Path.Join(FileIdentity.CanonicalPath(_dir), "Sub", "Link"));
+    }
+
     [Fact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void CanonicalPath_UnlistableFolder_KeepsExistingNameAsGiven()
