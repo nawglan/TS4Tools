@@ -35,7 +35,8 @@ public interface IFileSystemService
     bool FileExists(string path);
 
     /// <summary>
-    /// Deletes a file if it exists.
+    /// Deletes a file if it exists. When there is no file, it does nothing. It does not throw when the delete fails:
+    /// the failure is ignored, so a caller that must know whether the file is gone looks for it afterward.
     /// </summary>
     void DeleteFile(string path);
 

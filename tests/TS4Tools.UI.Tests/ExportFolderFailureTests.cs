@@ -727,7 +727,7 @@ public sealed class ExportFolderFailureTests : IDisposable
     [Fact]
     public async Task ExportToFolder_MoreFailuresThanKept_CopiesTheFirst_AndCountsAPartialFilePastThem()
     {
-        var kept = MainWindowViewModel.ExportFailuresKept;
+        var kept = ExportFailureReport.ExportFailuresKept;
         var count = kept + 2;
         var path = await CreatePackageFileAsync(count);
         var vm = await OpenSelectedAsync(path);
@@ -743,7 +743,7 @@ public sealed class ExportFolderFailureTests : IDisposable
         WriteAttempts().Should().HaveCount(count);
         var message = _ops.Choices.Should().ContainSingle().Which.Message;
         message.Should().Contain(
-            $"...and {count - MainWindowViewModel.ExportFailuresListed:N0} more. " +
+            $"...and {count - ExportFailureReport.ExportFailuresListed:N0} more. " +
             "1 of them can have left a file with part of the data in the folder.");
         _ops.ClipboardText!.TrimEnd().Should().EndWith("...and 2 more.");
         vm.StatusMessage.Should().Be(
@@ -774,21 +774,32 @@ public sealed class ExportFolderFailureTests : IDisposable
     /// A log of <paramref name="count"/> failures of <c>f{i}.bin</c> with the cause <c>cause {i}</c>; failure
     /// <c>i</c> left <paramref name="leftover"/>(i), or nothing.
     /// </summary>
-    private static MainWindowViewModel.ExportFailureLog LogOf(int count, Func<int, MainWindowViewModel.ExportLeftover>? leftover = null)
+    private static ExportFailureReport.ExportFailureLog LogOf(int count, Func<int, ExportFailureReport.ExportLeftover>? leftover = null)
     {
-        var log = new MainWindowViewModel.ExportFailureLog();
+        var log = new ExportFailureReport.ExportFailureLog();
         for (var i = 0; i < count; i++)
         {
-            log.Record(new PackageFormatException($"cause {i}"), $"f{i}.bin", leftover?.Invoke(i) ?? MainWindowViewModel.ExportLeftover.None);
+            log.Record(new PackageFormatException($"cause {i}"), $"f{i}.bin", leftover?.Invoke(i) ?? ExportFailureReport.ExportLeftover.None);
         }
         return log;
     }
 
+    /// <summary>
+    /// The outcome of an export of <paramref name="total"/> files into <paramref name="folder"/> that ended as
+    /// <paramref name="end"/> with the failures in <paramref name="log"/>: <paramref name="exported"/> of the files
+    /// were written and <paramref name="notTried"/> were not tried. Only the status text reads the count of written
+    /// files; the texts of the failure dialog and of its list do not, so those tests leave it at 0.
+    /// </summary>
+    private static ExportFailureReport.ExportOutcome OutcomeOf(
+        string folder, int total, ExportFailureReport.ExportFailureLog log, ExportFailureReport.ExportEnd end, int notTried,
+        int exported = 0) =>
+        new(folder, total, exported, end, notTried, log);
+
     [Fact]
     public void ExportFailuresMessage_ListsTenFiles_ThenSaysHowManyMore()
     {
-        var message = MainWindowViewModel.ExportFailuresMessage(
-            "/out", 20, LogOf(13), MainWindowViewModel.ExportEnd.Completed, 0);
+        var message = ExportFailureReport.ExportFailuresMessage(OutcomeOf(
+            "/out", 20, LogOf(13), ExportFailureReport.ExportEnd.Completed, 0));
 
         message.Should().Be(
             "13 of 20 files could not be written to /out.\n\n" +
@@ -799,14 +810,14 @@ public sealed class ExportFolderFailureTests : IDisposable
     [Fact]
     public void ExportFailuresMessage_EveryFailureListed_SaysNoMore()
     {
-        MainWindowViewModel.ExportFailuresMessage("/out", 20, LogOf(3), MainWindowViewModel.ExportEnd.Completed, 0)
+        ExportFailureReport.ExportFailuresMessage(OutcomeOf("/out", 20, LogOf(3), ExportFailureReport.ExportEnd.Completed, 0))
             .Should().NotContain("more").And.NotContain("Copy List");
     }
 
     [Fact]
     public void ExportFailuresMessage_OneFileNotTried_IsSingular()
     {
-        MainWindowViewModel.ExportFailuresMessage("/out", 2, LogOf(1), MainWindowViewModel.ExportEnd.Stopped, 1)
+        ExportFailureReport.ExportFailuresMessage(OutcomeOf("/out", 2, LogOf(1), ExportFailureReport.ExportEnd.Stopped, 1))
             .Should().Be("1 of 2 files could not be written to /out.\n\nThe export was stopped. 1 file was not tried.\n\nf0.bin: cause 0");
     }
 
@@ -815,30 +826,30 @@ public sealed class ExportFolderFailureTests : IDisposable
     {
         var log = LogOf(14, i => i switch
         {
-            10 => MainWindowViewModel.ExportLeftover.ExistedBefore,
-            12 => MainWindowViewModel.ExportLeftover.PartialFile,
-            _ => MainWindowViewModel.ExportLeftover.None,
+            10 => ExportFailureReport.ExportLeftover.ExistedBefore,
+            12 => ExportFailureReport.ExportLeftover.PartialFile,
+            _ => ExportFailureReport.ExportLeftover.None,
         });
 
-        MainWindowViewModel.ExportFailuresMessage("/out", 20, log, MainWindowViewModel.ExportEnd.Completed, 0)
+        ExportFailureReport.ExportFailuresMessage(OutcomeOf("/out", 20, log, ExportFailureReport.ExportEnd.Completed, 0))
             .Should().Contain("\n...and 4 more. 2 of them can have left a file with part of the data in the folder.\n\n");
     }
 
     [Fact]
     public void ExportFailuresMessage_OneLeftoverPastTheList_IsSingular()
     {
-        var log = LogOf(13, i => i == 11 ? MainWindowViewModel.ExportLeftover.ExistedBefore : MainWindowViewModel.ExportLeftover.None);
+        var log = LogOf(13, i => i == 11 ? ExportFailureReport.ExportLeftover.ExistedBefore : ExportFailureReport.ExportLeftover.None);
 
-        MainWindowViewModel.ExportFailuresMessage("/out", 20, log, MainWindowViewModel.ExportEnd.Completed, 0)
+        ExportFailureReport.ExportFailuresMessage(OutcomeOf("/out", 20, log, ExportFailureReport.ExportEnd.Completed, 0))
             .Should().Contain("\n...and 3 more. 1 of them can have left a file with part of the data in the folder.\n\n");
     }
 
     [Fact]
     public void ExportFailuresMessage_OneMoreFailure_WithALeftover_SaysIt()
     {
-        var log = LogOf(11, i => i == 10 ? MainWindowViewModel.ExportLeftover.ExistedBefore : MainWindowViewModel.ExportLeftover.None);
+        var log = LogOf(11, i => i == 10 ? ExportFailureReport.ExportLeftover.ExistedBefore : ExportFailureReport.ExportLeftover.None);
 
-        MainWindowViewModel.ExportFailuresMessage("/out", 20, log, MainWindowViewModel.ExportEnd.Completed, 0)
+        ExportFailureReport.ExportFailuresMessage(OutcomeOf("/out", 20, log, ExportFailureReport.ExportEnd.Completed, 0))
             .Should().Contain("\n...and 1 more. It can have left a file with part of the data in the folder.\n\n");
     }
 
@@ -846,27 +857,27 @@ public sealed class ExportFolderFailureTests : IDisposable
     public void ExportFailuresMessage_NoLeftoverPastTheList_HasNoSentenceAboutIt()
     {
         // The listed failures carry their own note; only those past the list are counted.
-        var log = LogOf(12, i => i < 10 ? MainWindowViewModel.ExportLeftover.ExistedBefore : MainWindowViewModel.ExportLeftover.None);
+        var log = LogOf(12, i => i < 10 ? ExportFailureReport.ExportLeftover.ExistedBefore : ExportFailureReport.ExportLeftover.None);
 
-        MainWindowViewModel.ExportFailuresMessage("/out", 20, log, MainWindowViewModel.ExportEnd.Completed, 0)
+        ExportFailureReport.ExportFailuresMessage(OutcomeOf("/out", 20, log, ExportFailureReport.ExportEnd.Completed, 0))
             .Should().Contain("\n...and 2 more.\n\nCopy List").And.NotContain("of them").And.NotContain("It can have");
     }
 
     [Fact]
     public void ExportFailuresMessage_MoreFailuresThanKept_SaysThatTheListHoldsTheFirst()
     {
-        var kept = MainWindowViewModel.ExportFailuresKept;
+        var kept = ExportFailureReport.ExportFailuresKept;
 
-        MainWindowViewModel.ExportFailuresMessage("/out", 5000, LogOf(kept + 1), MainWindowViewModel.ExportEnd.Completed, 0)
+        ExportFailureReport.ExportFailuresMessage(OutcomeOf("/out", 5000, LogOf(kept + 1), ExportFailureReport.ExportEnd.Completed, 0))
             .Should().EndWith($"Copy List puts the name and the cause of the first {kept:N0} failed files on the clipboard.");
     }
 
     [Fact]
     public void ExportFailuresListText_ListsEveryKeptFailure_WithTheSummaryOfTheDialog()
     {
-        var log = LogOf(12, i => i == 11 ? MainWindowViewModel.ExportLeftover.PartialFile : MainWindowViewModel.ExportLeftover.None);
+        var log = LogOf(12, i => i == 11 ? ExportFailureReport.ExportLeftover.PartialFile : ExportFailureReport.ExportLeftover.None);
 
-        MainWindowViewModel.ExportFailuresListText("/out", 20, log, MainWindowViewModel.ExportEnd.StoppedAfterFailures, 8)
+        ExportFailureReport.ExportFailuresListText(OutcomeOf("/out", 20, log, ExportFailureReport.ExportEnd.StoppedAfterFailures, 8))
             .Should().Be(
                 "12 of 20 files could not be written to /out.\n\n" +
                 "The export stopped after 5 failures in a row with the same cause. 8 files were not tried.\n\n" +
@@ -877,12 +888,68 @@ public sealed class ExportFolderFailureTests : IDisposable
     [Fact]
     public void ExportFailuresListText_MoreFailuresThanKept_EndsWithHowManyMore()
     {
-        var kept = MainWindowViewModel.ExportFailuresKept;
+        var kept = ExportFailureReport.ExportFailuresKept;
 
-        var text = MainWindowViewModel.ExportFailuresListText(
-            "/out", 5000, LogOf(kept + 3), MainWindowViewModel.ExportEnd.Completed, 0);
+        var text = ExportFailureReport.ExportFailuresListText(OutcomeOf(
+            "/out", 5000, LogOf(kept + 3), ExportFailureReport.ExportEnd.Completed, 0));
 
         text.Should().EndWith($"\nf{kept - 1}.bin: cause {kept - 1}\n...and 3 more.");
         text.Should().StartWith($"{kept + 3:N0} of {5000:N0} files could not be written to /out.\n\nf0.bin: cause 0\n");
+    }
+
+    [Fact]
+    public void ExportStatusText_Completed_SaysHowManyWereExported()
+    {
+        // 3 of 10 written, the others skipped with No: the count of written files is not derived from the others.
+        ExportFailureReport.ExportStatusText(OutcomeOf("/out", 10, LogOf(0), ExportFailureReport.ExportEnd.Completed, 0, exported: 3))
+            .Should().Be("Exported 3 resources to folder");
+    }
+
+    [Fact]
+    public void ExportStatusText_CompletedWithFailures_SaysHowManyErrors()
+    {
+        ExportFailureReport.ExportStatusText(OutcomeOf("/out", 10, LogOf(2), ExportFailureReport.ExportEnd.Completed, 0, exported: 1234))
+            .Should().Be($"Exported {1234:N0} resources (2 errors)");
+    }
+
+    [Fact]
+    public void ExportStatusText_Abandoned_IsTheTextOfACompletedExport()
+    {
+        ExportFailureReport.ExportStatusText(OutcomeOf("/out", 10, LogOf(0), ExportFailureReport.ExportEnd.Abandoned, 6, exported: 4))
+            .Should().Be("Exported 4 resources to folder");
+        ExportFailureReport.ExportStatusText(OutcomeOf("/out", 10, LogOf(1), ExportFailureReport.ExportEnd.Abandoned, 6, exported: 3))
+            .Should().Be("Exported 3 resources (1 errors)");
+    }
+
+    [Fact]
+    public void ExportStatusText_Stopped_SaysHowManyOfHowManyWereWrittenToTheFolder()
+    {
+        ExportFailureReport.ExportStatusText(OutcomeOf("/out", 4, LogOf(0), ExportFailureReport.ExportEnd.Stopped, 2, exported: 2))
+            .Should().Be("Stopped. 2 of 4 files written to /out.");
+    }
+
+    [Fact]
+    public void ExportStatusText_StoppedWithFailures_SaysHowManyErrors_AndHidesTheProfile()
+    {
+        var marker = "ts4t-profile-" + Guid.NewGuid().ToString("N")[..12];
+        var profile = Path.Combine(_tempDir, marker);
+        var redactor = new PathRedactor(profile, null, PathRules.Current);
+        var folder = Path.Combine(profile, "out");
+        var shown = redactor.Redact(profile) + Path.DirectorySeparatorChar + "out";
+
+        string text;
+        using (ErrorText.UseRedactor(redactor))
+        {
+            text = ExportFailureReport.ExportStatusText(OutcomeOf(folder, 4, LogOf(2), ExportFailureReport.ExportEnd.Stopped, 1, exported: 1));
+        }
+
+        text.Should().Be($"Stopped. 1 of 4 files written to {shown} (2 errors).");
+    }
+
+    [Fact]
+    public void ExportStatusText_StoppedAfterFailures_SaysWhyAndHowManyWereNotTried()
+    {
+        ExportFailureReport.ExportStatusText(OutcomeOf("/out", 20, LogOf(5), ExportFailureReport.ExportEnd.StoppedAfterFailures, 8, exported: 7))
+            .Should().Be("Export stopped after 5 failures in a row with the same cause. 7 of 20 files written; 8 not tried.");
     }
 }

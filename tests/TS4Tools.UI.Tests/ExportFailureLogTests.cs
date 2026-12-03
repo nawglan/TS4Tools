@@ -1,8 +1,8 @@
 using AwesomeAssertions;
 using TS4Tools.UI.ViewModels;
 using Xunit;
-using ExportFailureLog = TS4Tools.UI.ViewModels.MainWindowViewModel.ExportFailureLog;
-using ExportLeftover = TS4Tools.UI.ViewModels.MainWindowViewModel.ExportLeftover;
+using ExportFailureLog = TS4Tools.UI.ViewModels.ExportFailureReport.ExportFailureLog;
+using ExportLeftover = TS4Tools.UI.ViewModels.ExportFailureReport.ExportLeftover;
 
 namespace TS4Tools.UI.Tests;
 
@@ -14,7 +14,7 @@ namespace TS4Tools.UI.Tests;
 /// 1796-1864).</remarks>
 public sealed class ExportFailureLogTests
 {
-    private const int Limit = MainWindowViewModel.ExportFailureStreakLimit;
+    private const int Limit = ExportFailureReport.ExportFailureStreakLimit;
     private const int DiskFull = unchecked((int)0x80070070);
     private const int NetworkGone = unchecked((int)0x80070040);
     private const int SharingViolation = unchecked((int)0x80070020);
@@ -67,7 +67,7 @@ public sealed class ExportFailureLogTests
     {
         var log = new ExportFailureLog();
 
-        var total = MainWindowViewModel.ExportFailuresListed + Limit;
+        var total = ExportFailureReport.ExportFailuresListed + Limit;
 
         RecordMany(log, total, () => new IOException("in use", hResult), ExportLeftover.ExistedBefore).Should().BeFalse();
         log.Count.Should().Be(total);
@@ -78,7 +78,7 @@ public sealed class ExportFailureLogTests
     {
         var log = new ExportFailureLog();
 
-        var total = MainWindowViewModel.ExportFailuresListed + Limit;
+        var total = ExportFailureReport.ExportFailuresListed + Limit;
 
         RecordMany(log, total, () => new UnauthorizedAccessException("denied"), ExportLeftover.ExistedBefore).Should().BeFalse();
         log.Count.Should().Be(total);
@@ -140,7 +140,7 @@ public sealed class ExportFailureLogTests
     public void Record_ListsOnlyTheFirstFailuresListed_AndCountsAll()
     {
         var log = new ExportFailureLog();
-        var listed = MainWindowViewModel.ExportFailuresListed;
+        var listed = ExportFailureReport.ExportFailuresListed;
 
         for (var i = 0; i < listed + 3; i++)
         {
@@ -158,7 +158,7 @@ public sealed class ExportFailureLogTests
     public void Record_KeepsOnlyTheFirstFailuresKept_AndCountsAll()
     {
         var log = new ExportFailureLog();
-        var kept = MainWindowViewModel.ExportFailuresKept;
+        var kept = ExportFailureReport.ExportFailuresKept;
 
         for (var i = 0; i < kept + 1; i++)
         {
@@ -169,7 +169,7 @@ public sealed class ExportFailureLogTests
         log.Kept.Should().HaveCount(kept);
         log.Kept[^1].FileName.Should().Be($"f{kept - 1}.bin");
         log.Listed.Select(f => f.FileName).Should().Equal(
-            Enumerable.Range(0, MainWindowViewModel.ExportFailuresListed).Select(i => $"f{i}.bin"));
+            Enumerable.Range(0, ExportFailureReport.ExportFailuresListed).Select(i => $"f{i}.bin"));
     }
 
     [Theory]
@@ -193,7 +193,7 @@ public sealed class ExportFailureLogTests
         var log = new ExportFailureLog();
         var error = new UnauthorizedAccessException("denied");
 
-        RecordMany(log, MainWindowViewModel.ExportFailuresListed, () => error, ExportLeftover.ExistedBefore);
+        RecordMany(log, ExportFailureReport.ExportFailuresListed, () => error, ExportLeftover.ExistedBefore);
         log.LeftoversNotListed.Should().Be(0, "the listed failures carry their own note");
 
         log.Record(error, "over.bin", ExportLeftover.ExistedBefore);
@@ -207,7 +207,7 @@ public sealed class ExportFailureLogTests
     public void Record_CountsLeftoversPastTheKeptFailures()
     {
         var log = new ExportFailureLog();
-        var kept = MainWindowViewModel.ExportFailuresKept;
+        var kept = ExportFailureReport.ExportFailuresKept;
 
         RecordMany(log, kept, () => new PackageFormatException("damaged"));
         log.Record(new UnauthorizedAccessException("denied"), "over.bin", ExportLeftover.ExistedBefore);
