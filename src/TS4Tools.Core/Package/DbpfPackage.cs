@@ -1057,7 +1057,7 @@ public sealed class DbpfPackage : IMutablePackage
         var match = FilePath != null && _stream != null ? FileIdentity.Compare(fullPath, FilePath) : FileMatch.Different;
         if (match == FileMatch.Unknown)
             throw new IOException(
-                $"Cannot tell whether {fullPath} is this package's own file (a folder could not be listed); not saving.");
+                $"Cannot tell whether {fullPath} is this package's own file; not saving.");
         if (match == FileMatch.Same)
         {
             if (!_stream!.CanWrite)

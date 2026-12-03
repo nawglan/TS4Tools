@@ -221,11 +221,47 @@ public sealed class FileIdentityTests : IDisposable
     }
 
     [Fact]
+    public void Compare_BrokenLinkAndItsMissingTarget_AreDifferent()
+    {
+        // 0.5.0 compared the missing final target of a broken link and returned Same. A broken link stays as given:
+        // a write to it replaces the link and does not create the target.
+        string missing = Path.Combine(_dir, "missing.package");
+        string dangling = Path.Combine(_dir, "dangling.package");
+        try
+        {
+            File.CreateSymbolicLink(dangling, missing);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
+        }
+
+        FileIdentity.Compare(dangling, missing).Should().Be(FileMatch.Different);
+    }
+
+    [Fact]
+    public void CaseInsensitiveFileSystem_Compare_LinkUnderAnotherCase_FollowsTheSameLink()
+    {
+        CreateFolder("Mods");
+        string real = CreateFolder("real");
+        string file = Path.Combine(real, "p.package");
+        File.WriteAllText(file, "p");
+        File.WriteAllText(Path.Combine(real, "other.package"), "other");
+        Assert.SkipUnless(Directory.Exists(Path.Combine(_dir, "MODS")), "temp directory is on a case-sensitive file system");
+        CreateFolderLink(Path.Combine(_dir, "Mods", "Link"), Path.Combine("..", "real"));
+        string upper = Path.Combine(_dir, "MODS", "LINK", "p.package");
+
+        FileIdentity.Compare(Path.Combine(_dir, "Mods", "Link", "p.package"), upper).Should().Be(FileMatch.Same);
+        FileIdentity.Compare(upper, file).Should().Be(FileMatch.Same);
+        FileIdentity.Compare(upper, Path.Combine(real, "other.package")).Should().Be(FileMatch.Different);
+    }
+
+    [Fact]
     public void Compare_DifferentFileNames_ListsNoFolder()
     {
-        // The full pass must list the parent of a non-ASCII cased name on any file system. Compare needs the full pass
-        // only when the paths differ only in letter case (review of PR 211).
-        string folder = CreateFolder("Éé");
+        // A pass that decides the letter case would list the parent of "\u00C9\u00E9" on every file system. Compare
+        // must not run such a pass for paths that differ in more than letter case (review of PR 211).
+        string folder = CreateFolder("\u00C9\u00E9");
         string a = Path.Combine(folder, "a.package");
         string b = Path.Combine(folder, "b.package");
         File.WriteAllText(a, "a");
@@ -830,6 +866,21 @@ public sealed class FileIdentityTests : IDisposable
         var second = new PathCanonicalizer();
         second.Resolve(accented).Should().Be(Path.Join(root, "123", "\u00C9\u00E9"));
         second.ListingCount.Should().Be(1);
+    }
+
+    // An existing name that stays as given without proof from the listing is undecided (review of PR 211). No file
+    // system here gives such a listing, so the rule is tested on its own.
+
+    [Theory]
+    [InlineData(new[] { "Foo", "foo" }, "FOO", "FOO", false)] // two listed names fold to it: the server picks
+    [InlineData(new[] { "bar" }, "FOO", "FOO", false)] // no listed name folds to it by the .NET rule
+    [InlineData(new[] { "foo" }, "FOO", "foo", true)] // one listed name folds to it
+    [InlineData(new[] { "Foo" }, "Foo", "Foo", true)] // listed as given
+    public void FolderListing_SpellingOf_DecidesOnlyWithProof(string[] listed, string name, string spelling, bool decided)
+    {
+        var listing = PathCanonicalizer.FolderListing.FromNames(listed);
+
+        listing.SpellingOf(name).Should().Be((spelling, decided));
     }
 
     [Fact]

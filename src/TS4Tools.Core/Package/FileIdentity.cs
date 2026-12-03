@@ -24,9 +24,12 @@ public enum FileMatch
     Same,
 
     /// <summary>
-    /// The method cannot decide. Either the paths differ only in letter case and a folder that would decide it could
-    /// not be listed, or a path holds more symbolic links than the limit of <see cref="PathCanonicalizer.Resolve"/>.
-    /// Callers about to write should refuse rather than guess.
+    /// The method cannot decide. There are three causes. The paths differ only in letter case, and a folder that holds
+    /// a name that differs could not be listed. Or the paths differ only in letter case, and the listing of that
+    /// folder does not prove the spelling of the name: two listed names fold to it, or none does by the .NET rule. Or
+    /// a path passes through more symbolic links than the limit of <see cref="PathCanonicalizer.Resolve"/>, spread
+    /// over several of its names, so that each link opens on its own. Callers about to write should refuse rather
+    /// than guess.
     /// </summary>
     Unknown,
 }
@@ -57,10 +60,14 @@ public static class FileIdentity
     /// <para>Two spellings of a file that does not exist are the same when their folders are the same and the missing
     /// names are equal. A missing name that differs only in letter case gives <see cref="FileMatch.Different"/>.</para>
     /// <para>When the canonical paths differ only in letter case, the method returns <see cref="FileMatch.Unknown"/>
-    /// if a name that differs is in a folder that it could not list. A folder that cannot be listed elsewhere in the
-    /// paths does not change the result. When a path holds more symbolic links than the limit of
-    /// <see cref="PathCanonicalizer.Resolve"/> and the two paths do not resolve to the same text, the method returns
-    /// <see cref="FileMatch.Unknown"/>.</para>
+    /// if a name that differs stayed as given without proof: its folder could not be listed, or the listing showed two
+    /// names that fold to it, or none by the .NET rule. A folder that cannot be listed elsewhere in the paths does not
+    /// change the result.</para>
+    /// <para>When the links on a path add up to more than the limit of <see cref="PathCanonicalizer.Resolve"/>, and
+    /// the two paths do not resolve to the same text, the method returns <see cref="FileMatch.Unknown"/>. This needs
+    /// links in several names of the path, each of which opens on its own. A single link whose own chain is longer
+    /// than the limit is a broken link, which the system cannot open either, so it gives
+    /// <see cref="FileMatch.Different"/>.</para>
     /// <para>Hard links are not detected. The limits of <see cref="PathCanonicalizer.Resolve"/> apply.</para>
     /// </remarks>
     /// <param name="first">The first path. It may be relative, and it need not exist.</param>
@@ -84,13 +91,23 @@ public static class FileIdentity
         if (string.Equals(Path.GetFullPath(first), Path.GetFullPath(second), StringComparison.Ordinal))
             return FileMatch.Same;
 
-        // A pass that follows links but does not decide the letter case lists no folder. The walk checks for a link
-        // with the name as given, before it decides the spelling, and both spellings of an existing name open the
-        // same entry. So both passes follow the same links (also a relative target, which starts in a folder whose
-        // text differs only in letter case), and they stop at the same missing name and at the same link limit. The
-        // full pass only puts another letter case of the same name in place of a name. So when the results of this
-        // pass differ in more than letter case, the results of the full pass differ too.
+        // The first pass follows links but keeps each name as given, so it lists no folder.
         var linksOnly = new PathCanonicalizer(decideCase: false);
+        PathCanonicalizer? full = null;
+        try
+        {
+            return CompareInPasses(first, second, linksOnly, ref full);
+        }
+        finally
+        {
+            listings = linksOnly.ListingCount + (full?.ListingCount ?? 0);
+        }
+    }
+
+    /// <summary>The passes of <see cref="Compare"/>. <paramref name="full"/> is set when the full pass runs.</summary>
+    private static FileMatch CompareInPasses(
+        string first, string second, PathCanonicalizer linksOnly, ref PathCanonicalizer? full)
+    {
         string a = linksOnly.Resolve(first);
         bool gaveUp = linksOnly.LastResolveGaveUp;
         string b = linksOnly.Resolve(second);
@@ -102,19 +119,18 @@ public static class FileIdentity
         // than the limit of the walk. A write guard must not guess.
         if (gaveUp)
             return FileMatch.Unknown;
+
+        // The walk checks for a link with the name as given, before it decides the spelling, and both spellings of an
+        // existing name open the same entry. So both passes follow the same links (also a relative target, which
+        // starts in a folder whose text differs only in letter case), and they stop at the same missing name and at
+        // the same link limit. The full pass only puts another letter case of the same name in place of a name. So
+        // when the results of this pass differ in more than letter case, the results of the full pass differ too.
         if (a.Length != b.Length || !string.Equals(a, b, StringComparison.OrdinalIgnoreCase))
             return FileMatch.Different;
 
         // Only the letter case differs: decide it with the full pass.
-        var canonicalizer = new PathCanonicalizer();
-        try
-        {
-            return CompareCaseOnly(first, second, canonicalizer);
-        }
-        finally
-        {
-            listings = canonicalizer.ListingCount;
-        }
+        full = new PathCanonicalizer();
+        return CompareCaseOnly(first, second, full);
     }
 
     /// <summary>The full pass of <see cref="Compare"/>, for two paths whose links-only results differ only in case.</summary>
@@ -207,14 +223,15 @@ public sealed class PathCanonicalizer
     internal int ListingCount { get; private set; }
 
     /// <summary>
-    /// The existing paths (canonical text up to and including the name) whose last name stayed as given because only
-    /// a listing could decide its spelling and the folder could not be listed.
+    /// The existing paths (canonical text up to and including the name) whose last name stayed as given without proof:
+    /// only a listing could decide its spelling, and the folder could not be listed or its listing did not prove the
+    /// spelling.
     /// </summary>
     private readonly HashSet<string> _undecided = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// True when the batch kept the last name of <paramref name="path"/> as given because its folder could not be
-    /// listed. <paramref name="path"/> is a result of <see cref="Resolve"/>, or a part of one that ends at a name.
+    /// True when the batch kept the last name of <paramref name="path"/> as given without proof from a listing.
+    /// <paramref name="path"/> is a result of <see cref="Resolve"/>, or a part of one that ends at a name.
     /// <see cref="FileIdentity.Compare"/> uses it to return <see cref="FileMatch.Unknown"/>.
     /// </summary>
     internal bool IsUndecided(string path) => _undecided.Contains(path);
@@ -558,13 +575,14 @@ public sealed class PathCanonicalizer
             _undecided.Add(candidate);
             return name;
         }
-        if (listing.Names.Contains(name))
-            return name;
-        if (!(exists ??= Path.Exists(candidate)))
+        if (!listing.Names.Contains(name) && !(exists ??= Path.Exists(candidate)))
             return null;
 
-        // The path exists under a spelling the folder does not list: the file system folds case.
-        return listing.Folded.TryGetValue(name, out string? single) && single is not null ? single : name;
+        // An existing name that stays as given without proof from the listing is undecided.
+        (string spelling, bool decided) = listing.SpellingOf(name);
+        if (!decided)
+            _undecided.Add(candidate);
+        return spelling;
     }
 
     /// <summary>
@@ -617,7 +635,7 @@ public sealed class PathCanonicalizer
     }
 
     /// <summary>The names that one folder lists.</summary>
-    private sealed class FolderListing
+    internal sealed class FolderListing
     {
         /// <summary>The listed names, compared ordinal.</summary>
         public HashSet<string> Names { get; } = new(StringComparer.Ordinal);
@@ -628,6 +646,37 @@ public sealed class PathCanonicalizer
         /// </summary>
         public Dictionary<string, string?> Folded { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+        /// <summary>
+        /// The spelling of the existing name <paramref name="name"/> in this folder, and whether the listing proves
+        /// it. The file system decides nothing here, so the rule can be tested without one.
+        /// </summary>
+        public (string Spelling, bool Decided) SpellingOf(string name)
+        {
+            if (Names.Contains(name))
+                return (name, true);
+            // The path exists under a spelling the folder does not list: the file system folds case. One listed name
+            // that folds to it is the proof. Two such names, or none (the file system folds by another rule than
+            // .NET, for example another Unicode form), prove nothing: the name stays as given, undecided.
+            return Folded.TryGetValue(name, out string? single) && single is not null ? (single, true) : (name, false);
+        }
+
+        /// <summary>A listing of the names <paramref name="names"/>, as a folder would list them.</summary>
+        public static FolderListing FromNames(IEnumerable<string> names)
+        {
+            var listing = new FolderListing();
+            foreach (string name in names)
+                listing.Add(name);
+            return listing;
+        }
+
+        private void Add(string name)
+        {
+            if (!Names.Add(name))
+                return;
+            // A second spelling that differs only in letter case makes the name ambiguous.
+            Folded[name] = Folded.ContainsKey(name) ? null : name;
+        }
+
         /// <summary>Lists <paramref name="folder"/>. Returns null when the folder cannot be listed.</summary>
         public static FolderListing? Read(string folder)
         {
@@ -636,13 +685,7 @@ public sealed class PathCanonicalizer
             {
                 // Compare listed names: a Unix name can hold '*' and '?', so a name is never a search pattern.
                 foreach (string entry in Directory.EnumerateFileSystemEntries(folder))
-                {
-                    string name = Path.GetFileName(entry);
-                    if (!listing.Names.Add(name))
-                        continue;
-                    // A second spelling that differs only in letter case makes the name ambiguous.
-                    listing.Folded[name] = listing.Folded.ContainsKey(name) ? null : name;
-                }
+                    listing.Add(Path.GetFileName(entry));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
                 or NotSupportedException)

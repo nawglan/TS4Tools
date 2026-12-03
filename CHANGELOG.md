@@ -125,9 +125,23 @@ Same-file check (`FileIdentity.Compare` in `TS4Tools.Core`):
   folder names above it still differ only in case. 0.5.0 returned `Different` then. When the file system shows that
   a folder keeps case apart for a name, `Compare` returns `Different` without a listing, where 0.5.0 could return
   `Unknown`.
-- `Compare` returns `Unknown` when a path holds more symbolic links than one lookup may follow (40, or 32 on macOS)
-  and the two paths do not resolve to the same text. 0.5.0 did not follow links in parent folders and returned
-  `Different`.
+- `Unknown` also comes back when the paths differ only in letter case and the listing of the folder does not prove
+  the spelling of a name that differs: two listed names fold to it (`Foo.package` and `foo.package` against
+  `FOO.package`, for example on a share that keeps case apart, mounted so that it ignores case), or no listed name
+  folds to it by the .NET rule. 0.5.0 returned `Same` then.
+- `Compare` returns `Unknown` when the links on a path add up to more than one lookup may follow (40, or 32 on
+  macOS), with links in several names of the path that each open on their own, and the two paths do not resolve to
+  the same text. 0.5.0 did not follow links in parent folders and returned `Different`. A single link whose own
+  chain is longer than the limit is a broken link, and the result is `Different`.
+- For `Unknown`, `DbpfPackage.SaveAsAsync` throws `IOException` with the text `Cannot tell whether <path> is this
+  package's own file; not saving.` 0.5.0 added `(a folder could not be listed)` before `; not saving`.
+- A broken link is compared as the link itself. `Compare("dir/dangling.package", "dir/missing.package")`, where
+  `dangling.package` is a link to the missing `missing.package`, returns `Different`. 0.5.0 compared the missing
+  target and returned `Same`. A write to the broken link replaces the link and does not create the target.
+- A link as the last name whose target holds `x/..`, where `x` is itself a link, now names the file that Linux and
+  macOS open: they follow `x` first and then take the parent. 0.5.0 removed `x/..` from the target as text, so it
+  could return `Same` for the file that the text names and `Different` for the file that the system opens. On Windows
+  `Compare` still removes `x\..` as text, as Windows does.
 - Hard links are still not detected.
 
 Application (`TS4Tools.UI`), paths in error text:
