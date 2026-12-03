@@ -261,11 +261,12 @@ public sealed class PathRedactor
     /// comes with its level. A builder that throws or gives null fails, and the next one is tried. When all of them
     /// fail, the result is <see cref="None"/> with <see cref="PathRedactorFallback.HidesNothing"/>. A builder with a
     /// level other than <see cref="PathRedactorFallback.None"/> that gives a redactor with no folder to hide also gives
-    /// <see cref="PathRedactorFallback.HidesNothing"/>: the text of its own level is then false. Each failure writes
-    /// one trace warning with the type of the exception (not its message, which can hold a path). The default redactor
-    /// is used by every error handler, so it must not replace the error it reports with an error of its own, and a
-    /// failure in one part must not turn off all redaction. The command-line tool writes a warning line when
-    /// <see cref="Default"/> falls back. The application shows no sign.
+    /// <see cref="PathRedactorFallback.HidesNothing"/>: the text of its own level is then false. Each builder that
+    /// throws writes one trace warning with the type of the exception (not its message, which can hold a path). A
+    /// builder that gives null writes none. The default redactor is used by every error handler, so it must not
+    /// replace the error it reports with an error of its own, and a failure in one part must not turn off all
+    /// redaction. The command-line tool writes a warning line when <see cref="Default"/> falls back. The application
+    /// shows no sign.
     /// </summary>
     internal static (PathRedactor Redactor, PathRedactorFallback Fallback) CreateWithFallback(
         params (Func<PathRedactor> Build, PathRedactorFallback Level)[] builders)

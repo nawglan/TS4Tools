@@ -347,7 +347,8 @@ public class RedactingStderrTests
         // CHANGELOG.md tells scripts that the line starts with "warning: this run".
         text.Should().StartWith("warning: this run ").And.EndWith(Environment.NewLine);
         text.TrimEnd().Should().NotContain("\n");
-        text.Should().Contain("issue");
+        // Each text ends with the request to report the warning.
+        text.TrimEnd().Should().EndWith("Report this warning in an issue of the project, because it shows a defect in the tool.");
     }
 
     [Fact]
