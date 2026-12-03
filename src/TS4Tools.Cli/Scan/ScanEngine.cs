@@ -131,7 +131,8 @@ internal sealed record ScanRootDetail(string Name, IReadOnlyList<int> Arguments,
 /// <summary>A path argument that names the same root as an earlier argument, so it is not scanned again.</summary>
 /// <param name="Given">The dropped argument, as given on the command line.</param>
 /// <param name="SameAs">The earlier argument that is scanned, as given on the command line.</param>
-internal sealed record ScanDroppedRoot(string Given, string SameAs);
+/// <param name="IsFile">True when the root is a file (a package), false when it is a folder.</param>
+internal sealed record ScanDroppedRoot(string Given, string SameAs, bool IsFile);
 
 /// <summary>Aggregated scan result.</summary>
 internal sealed class ScanReport
@@ -184,7 +185,9 @@ internal static partial class ScanEngine
     {
         var result = new List<(string, string)>();
         // Keyed by identity (the root's identity plus the path below the root), so a package that two roots hold is
-        // scanned one time. The files are still opened under the path as given, so messages keep the user's spelling.
+        // scanned one time, also when one root reaches it through a symbolic link or another letter case. The files are
+        // still opened under the path as given, so messages keep the user's spelling. The identity has the limits of
+        // ScanPaths.Identity: a Windows short name and a hard link count as another folder.
         var seen = new HashSet<string>(StringComparer.Ordinal);
         bool several = roots.Count > 1;
         foreach (var root in roots)
@@ -233,7 +236,7 @@ internal static partial class ScanEngine
         var named = ScanPaths.NameRoots(redactor, roots.Select(r =>
         {
             string full = Path.GetFullPath(r);
-            return (r, full, ScanPaths.Identity(redactor, full));
+            return (r, full, ScanPaths.Identity(full));
         }));
         var packages = FindPackages(named, redactor);
         var report = new ScanReport { Roundtrip = options.Roundtrip, TypeFilter = options.Types };
@@ -242,7 +245,7 @@ internal static partial class ScanEngine
         report.DroppedRoots.AddRange(named
             .SelectMany(r => r.Arguments.Skip(1).Select(a => (Argument: a, Root: r)))
             .OrderBy(d => d.Argument)
-            .Select(d => new ScanDroppedRoot(roots[d.Argument - 1], d.Root.Given)));
+            .Select(d => new ScanDroppedRoot(roots[d.Argument - 1], d.Root.Given, File.Exists(d.Root.FullPath))));
         var messages = ScanPaths.WithRoots(redactor, named);
 
         // Largest first, so the big packages do not form a long single-threaded tail.

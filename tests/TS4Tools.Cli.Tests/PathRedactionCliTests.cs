@@ -445,7 +445,7 @@ public class PathRedactionCliTests
 
     /// <summary>The roots in <paramref name="roots"/> (full paths separated by <c>|</c>), named as the scan names them.</summary>
     private static List<ScanRoot> Named(PathRedactor redactor, string roots) =>
-        ScanPaths.NameRoots(redactor, roots.Split('|').Select(r => (r, r, ScanPaths.Identity(redactor, r))));
+        ScanPaths.NameRoots(redactor, roots.Split('|').Select(r => (r, r, redactor.Rules.IsRootOrEmpty(r) ? r : redactor.Rules.TrimSeparators(r))));
 
     // GitHub issue 188: roots with the same name get a suffix, in command-line order, so they can be told apart.
     [Theory]

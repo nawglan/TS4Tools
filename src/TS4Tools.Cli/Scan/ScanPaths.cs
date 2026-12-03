@@ -1,6 +1,7 @@
 // How `ts4tools scan` names its roots and packages without the user's account name (GitHub issues 176 and 188).
 // No legacy equivalent: s4pe has no scan command.
 
+using TS4Tools.Package;
 using TS4Tools.Privacy;
 
 namespace TS4Tools.Cli.Scan;
@@ -44,14 +45,11 @@ internal static class ScanPaths
     /// <summary>
     /// The key that tells which folder or file a root is: two roots with the same key (ordinal) are one root, and
     /// <see cref="ScanEngine.FindPackages"/> keys the packages it finds by it. This is the one place that decides it.
-    /// Today the key is the full path without the separators at its end (a file system root stays as it is), so only
-    /// the same path text is one root (GitHub issue 194 can change this to a check of the file system).
+    /// The file system decides the key (<see cref="FileIdentity.CanonicalPath"/>): a symbolic link, the letter case on a
+    /// file system that ignores case, <c>Mods</c> and <c>./Mods</c> give one key. Limits: a Windows short name such as
+    /// <c>C:\Users\JOHNSM~1</c> and a hard link still count as another folder or file.
     /// </summary>
-    public static string Identity(PathRedactor redactor, string fullPath)
-    {
-        var rules = redactor.Rules;
-        return rules.IsRootOrEmpty(fullPath) ? fullPath : rules.TrimSeparators(fullPath);
-    }
+    public static string Identity(string fullPath) => FileIdentity.CanonicalPath(fullPath);
 
     /// <summary>
     /// The roots of a scan, each with the name it has in the report, in command-line order. This is the one place that
@@ -60,8 +58,9 @@ internal static class ScanPaths
     /// </summary>
     /// <remarks>
     /// <para>
-    /// A root is dropped when its <c>Identity</c> is the same text (ordinal) as the identity of an earlier root. The
-    /// first spelling is kept, and <see cref="ScanRoot.Arguments"/> of the kept root holds the positions of both.
+    /// A root is dropped when its <c>Identity</c> is the same key (ordinal) as the identity of an earlier root. The
+    /// first spelling is kept, also when it is a symbolic link: the root name, the package paths and the messages use
+    /// the link's own name. <see cref="ScanRoot.Arguments"/> of the kept root holds the positions of both.
     /// </para>
     /// <para>
     /// A token of the redactor (<c>~</c>, <c>%USERPROFILE%</c>, <c>{Documents}</c>) always stands for its hidden folder
@@ -167,12 +166,12 @@ internal static class ScanPaths
 }
 
 /// <summary>
-/// A root of a scan. <see cref="ScanPaths.NameRoots"/> drops a root whose <paramref name="Identity"/> is the same as the
-/// identity of an earlier root.
+/// A root of a scan. <see cref="ScanPaths.NameRoots"/> drops a root whose <paramref name="Identity"/> is the same key as
+/// the key of an earlier root. <paramref name="FullPath"/> stays as given, so a symbolic link keeps its own name.
 /// </summary>
 /// <param name="Given">The path as given on the command line (the first spelling when the root was given more than once).</param>
 /// <param name="FullPath">The full path of <paramref name="Given"/> (<see cref="Path.GetFullPath(string)"/>).</param>
-/// <param name="Identity">The key that tells which folder or file the root is (<see cref="ScanPaths.Identity"/>).</param>
+/// <param name="Identity">The key that the file system gives to the folder or file of the root (<see cref="ScanPaths.Identity"/>).</param>
 /// <param name="Name">The name of the root in the report, distinct from the names of the other roots.</param>
 /// <param name="GeneratedName">
 /// True when <paramref name="Name"/> has a number (<c>Mods#2</c>), so it is neither the token of a hidden folder nor the

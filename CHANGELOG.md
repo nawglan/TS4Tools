@@ -82,14 +82,15 @@ Command-line tool (`ts4tools`), paths in error text:
   says that the roots are in command-line order and how the numbers are given. Without a generated name, the Markdown
   report does not change.
 - When a `scan` argument names the same root as an earlier argument, `scan` writes one line on stderr, also with
-  `--quiet`: `warning: scan: './Mods' is the same path as 'Mods' and is scanned one time`.
+  `--quiet`: `warning: scan: './Mods' is the same folder as 'Mods' and is scanned one time` (`the same file` for a package file).
 - The report lists the packages in the ordinal order of their paths, so the packages of `Mods#2` come before the
   packages of `Mods`.
-- A `scan` root that is given two times is scanned one time and is in `roots` one time. Two arguments are the same
-  root when their full paths are the same text, apart from a separator at the end. For example, `Mods` and `./Mods`
-  are one root. When it is the only root, the package paths have no prefix. Before, `roots` listed it two times, and
-  the package paths started with the root name as for two roots. Two spellings of one folder whose full paths
-  differ, for example in letter case on Windows, count as two roots, and `scan` scans both.
+- `scan` decides from the file system if two arguments name one folder or file: letter case on a file system that
+  ignores case, a symbolic link, `Mods` and `./Mods`. It scans the folder one time, lists it one time in `roots`, and
+  writes the warning line. When it is the only root, the package paths have no prefix. Before, `roots` listed such a
+  folder two times, and `scan` scanned it two times. Two folders that differ
+  only in letter case on a case-sensitive file system are two roots. A Windows short name (`C:\Users\JOHNSM~1`) and a
+  hard link still count as another folder. A root that is a symbolic link keeps its own name.
 - On Windows, a `scan` root on a network share, for example `\\nas\mods`, shows as the share name `mods`. Before, it
   showed as the full `\\server\share` path.
 - No other root name changes. A scan of one root, or of roots with different names, gives the output that the items

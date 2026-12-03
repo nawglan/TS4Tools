@@ -151,8 +151,10 @@ application does the same for its error text, and for a path in a status line or
 `scan` messages, a scanned path shows as its folder name. When two roots have the same name, for example `Mods`, the
 second one shows as `Mods#2` (for a package file `x#2.package`). A folder that is named `~`, `%USERPROFILE%` or
 `{Documents}` gets a number too (`~#2`): these names stand only for the hidden folders. `rootDetails` in the JSON report
-gives the command-line positions of each root and says whether its name has a number. A path that names the same root as
-an earlier path is scanned one time, and `scan` writes a warning line for it.
+gives the command-line positions of each root and says whether its name has a number. A path that names the same folder or
+file as an earlier path is scanned one time, and `scan` writes a warning line for it. The file system decides it (a symbolic
+link, letter case on a file system that ignores case, `Mods` and `./Mods`). A Windows short name and a hard link count as
+another folder.
 
 ### Typed edits (library script)
 

@@ -22,7 +22,7 @@ public class ScanRootNamesTests
 
     /// <summary>The roots in <paramref name="roots"/> (full paths separated by <c>|</c>), named as the scan names them.</summary>
     private static List<ScanRoot> Named(PathRedactor redactor, string roots) =>
-        ScanPaths.NameRoots(redactor, roots.Split('|').Select(r => (r, r, ScanPaths.Identity(redactor, r))));
+        ScanPaths.NameRoots(redactor, roots.Split('|').Select(r => (r, r, redactor.Rules.IsRootOrEmpty(r) ? r : redactor.Rules.TrimSeparators(r))));
 
     private static string Names(PathRedactor redactor, string roots) =>
         string.Join("|", Named(redactor, roots).Select(r => r.Name));
@@ -89,13 +89,6 @@ public class ScanRootNamesTests
     public void NameRoots_SamePathTextButOtherIdentities_AreTwoRoots() =>
         ScanPaths.NameRoots(Unix, [("/a/Mods", "/a/Mods", "id1"), ("/a/Mods", "/a/Mods", "id2")])
             .Select(r => r.Name).Should().Equal("Mods", "Mods#2");
-
-    [Theory]
-    [InlineData("/a/Mods", "/a/Mods")]
-    [InlineData("/a/Mods/", "/a/Mods")]
-    [InlineData("/", "/")]
-    public void Identity_IsTheFullPathWithoutSeparatorsAtTheEnd(string fullPath, string expected) =>
-        ScanPaths.Identity(Unix, fullPath).Should().Be(expected);
 
     /// <summary>
     /// For each package, as <see cref="ScanEngine.FindPackages"/> finds it (below the first root that holds it): the
@@ -284,8 +277,8 @@ public class ScanRootNamesTests
         md.Should().NotContain(ScanOutput.GeneratedNamesSentence);
         var warnings = run.Err.Split(Environment.NewLine).Where(l => l.StartsWith("warning: ", StringComparison.Ordinal)).ToList();
         warnings.Should().Equal(
-            $"warning: scan: '{dotted}' is the same path as '{mods}' and is scanned one time",
-            $"warning: scan: '{trailing}' is the same path as '{mods}' and is scanned one time");
+            $"warning: scan: '{dotted}' is the same folder as '{mods}' and is scanned one time",
+            $"warning: scan: '{trailing}' is the same folder as '{mods}' and is scanned one time");
         if (quiet) run.Err.Should().NotContain("packages");
     }
 
@@ -302,7 +295,7 @@ public class ScanRootNamesTests
 
         var (run, _, _) = await ScanAsync(scratch, redactor, mods, mods + sep, "--quiet");
 
-        run.Err.Should().Contain($"warning: scan: '{token}{sep}Mods{sep}' is the same path as '{token}{sep}Mods' and is scanned one time");
+        run.Err.Should().Contain($"warning: scan: '{token}{sep}Mods{sep}' is the same folder as '{token}{sep}Mods' and is scanned one time");
         run.Err.Should().NotContain("MARKER_ACCOUNT");
     }
 

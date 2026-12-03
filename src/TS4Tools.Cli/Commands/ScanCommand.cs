@@ -43,7 +43,10 @@ internal static class ScanCommand
         '%USERPROFILE%' or '{Documents}' gets a number too ('~#2'), because these names stand
         for the hidden folders. 'rootDetails' in the JSON report gives, for each root, the
         positions of its paths on the command line and whether its name has a number. A path
-        that names the same root as an earlier path is scanned one time, with a warning.
+        that names the same folder or file as an earlier path is scanned one time, with a
+        warning. The file system decides it: a symbolic link, the letter case on a file system
+        that ignores case, and 'Mods' and './Mods' are one root. A Windows short name and a
+        hard link count as another folder.
 
         Options:
           --json <file>       Write the full report as JSON.
@@ -81,7 +84,7 @@ internal static class ScanCommand
 
         // Not progress: --quiet does not hide it, because the report has fewer roots than the command line has paths.
         foreach (var dropped in report.DroppedRoots)
-            context.Warn($"scan: '{dropped.Given}' is the same path as '{dropped.SameAs}' and is scanned one time");
+            context.Warn($"scan: '{dropped.Given}' is the same {(dropped.IsFile ? "file" : "folder")} as '{dropped.SameAs}' and is scanned one time");
 
         ScanOutput.WriteConsole(report, context.Out, args.Has("--all"));
         if (args.Get("--json") is { } json)
