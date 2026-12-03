@@ -221,6 +221,81 @@ public sealed class FileIdentityTests : IDisposable
     }
 
     [Fact]
+    public void Compare_DifferentFileNames_ListsNoFolder()
+    {
+        // The full pass must list the parent of a non-ASCII cased name on any file system. Compare needs the full pass
+        // only when the paths differ only in letter case (review of PR 211).
+        string folder = CreateFolder("Éé");
+        string a = Path.Combine(folder, "a.package");
+        string b = Path.Combine(folder, "b.package");
+        File.WriteAllText(a, "a");
+        File.WriteAllText(b, "b");
+
+        FileIdentity.CompareCounting(a, b, out int listings).Should().Be(FileMatch.Different);
+        listings.Should().Be(0);
+    }
+
+    [Fact]
+    public void Compare_CaseOnlyDifference_RunsTheFullPass()
+    {
+        SkipUnlessCaseSensitive();
+        string folder = CreateFolder("Mix");
+        File.WriteAllText(Path.Combine(folder, "File"), "upper");
+        File.WriteAllText(Path.Combine(folder, "file"), "lower");
+
+        // The probe of each name exists as a second entry, so the full pass lists "Mix" to decide.
+        FileIdentity.CompareCounting(Path.Combine(folder, "File"), Path.Combine(folder, "file"), out int listings)
+            .Should().Be(FileMatch.Different);
+        listings.Should().Be(1);
+    }
+
+    [Fact]
+    public void Compare_PathOverTheLinkLimit_IsUnknown()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the system limit of links in one lookup is the one of Linux and macOS");
+        string root = FileIdentity.CanonicalPath(_dir);
+        CreateFolderLink(Path.Combine(_dir, "Self"), root);
+        string target = CreateFolder("Target");
+        File.WriteAllText(Path.Combine(target, "p.package"), "x");
+
+        // Each "Self" opens on its own, but 41 of them are more links than one lookup may follow.
+        string over = Path.Join([_dir, .. Enumerable.Repeat("Self", 41), "Target", "p.package"]);
+        File.Exists(over).Should().BeFalse("the system also refuses more than its limit of links");
+
+        FileIdentity.Compare(over, Path.Combine(target, "p.package")).Should().Be(FileMatch.Unknown);
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void CanonicalPath_FolderWithoutSearchPermission_NameCountsAsMissing()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
+        string folder = CreateFolder("noexec");
+        File.WriteAllText(Path.Combine(folder, "A.package"), "x");
+        string link = Path.Combine(_dir, "Link");
+        CreateFolderLink(link, Path.Combine("noexec", "A.package"));
+        string root = FileIdentity.CanonicalPath(_dir);
+
+        // Read but no search (execute) permission: the folder can be listed, but no name in it can be opened.
+        File.SetUnixFileMode(folder, UnixFileMode.UserRead);
+        try
+        {
+            bool canOpen = File.Exists(Path.Combine(folder, "A.package"));
+            Assert.SkipWhen(canOpen, "the file can still be opened (running as root?)");
+
+            // The name counts as missing, so it and the rest stay as given.
+            FileIdentity.CanonicalPath(Path.Combine(folder, "A.package", "x"))
+                .Should().Be(Path.Join(root, "noexec", "A.package", "x"));
+            // A link whose target is in that folder is broken, as the system says.
+            FileIdentity.CanonicalPath(link).Should().Be(Path.Join(root, "Link"));
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
+    [Fact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void UnlistableFolderAboveTheDifference_CaseOnlyDifference_IsDecided()
     {

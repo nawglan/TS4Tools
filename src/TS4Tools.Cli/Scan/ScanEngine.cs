@@ -309,8 +309,10 @@ internal static partial class ScanEngine
     /// The given spelling, the full path and the identity of each root, in command-line order.
     /// </summary>
     /// <remarks>
-    /// The <see cref="PathCanonicalizer"/> is a local of this method and not of the async <see cref="ScanAsync"/>, so
-    /// the folder listings that it keeps are released before the packages are read (GitHub issue 210).
+    /// The <see cref="PathCanonicalizer"/> is a local of this method and not of the async <see cref="ScanAsync"/>. In
+    /// a Debug build the compiler keeps every local of an async method until the method ends. In this helper the
+    /// folder listings that the canonicalizer keeps are released before the packages are read, in every build (GitHub
+    /// issue 210).
     /// </remarks>
     private static List<(string Given, string FullPath, string Identity)> Spellings(
         IReadOnlyList<string> roots, CancellationToken cancellationToken)

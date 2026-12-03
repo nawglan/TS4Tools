@@ -108,7 +108,8 @@ Same-file check (`FileIdentity.Compare` in `TS4Tools.Core`):
 
 - `Compare` follows a symbolic link or junction in a parent folder. When `/x/link` is a link to `/x/real`,
   `Compare("/x/link/p.package", "/x/real/p.package")` returns `Same`. 0.5.0 returned `Different`, so a write to the
-  first path went over the second file. `Compare` now gives the same answer as `CanonicalPath`.
+  first path went over the second file. `Compare` returns `Same` at least when `CanonicalPath` gives the same path
+  for both.
 - So the guards that use `Compare` refuse or redirect such a write. `DbpfPackage.SaveAsAsync` to the package's own
   file through a linked folder saves in place, or throws `InvalidOperationException` when the package is open
   read-only. `ts4tools replace --output` exits 2 with `--output is the same file as <package>`. In the application,
@@ -117,11 +118,16 @@ Same-file check (`FileIdentity.Compare` in `TS4Tools.Core`):
 - Two spellings of a file that does not exist give `Same` when their folders are one folder and the missing names
   are equal, for example `Mods/new.package` and `mods/new.package` on a file system that ignores case. 0.5.0 returned
   `Different` for every pair that differs in letter case where one file does not exist.
+- Folders compare the same way as files. `Compare("/x/Mods", "/x/mods")` returns `Same` on a file system that
+  ignores case. 0.5.0 returned `Different`, because it compared another letter case only for two existing files.
 - `Unknown` keeps its meaning: the paths differ only in letter case, and a folder that holds a name that differs
   could not be listed. It can now also come back when the file under one spelling does not exist, because the
   folder names above it still differ only in case. 0.5.0 returned `Different` then. When the file system shows that
   a folder keeps case apart for a name, `Compare` returns `Different` without a listing, where 0.5.0 could return
   `Unknown`.
+- `Compare` returns `Unknown` when a path holds more symbolic links than one lookup may follow (40, or 32 on macOS)
+  and the two paths do not resolve to the same text. 0.5.0 did not follow links in parent folders and returned
+  `Different`.
 - Hard links are still not detected.
 
 Application (`TS4Tools.UI`), paths in error text:

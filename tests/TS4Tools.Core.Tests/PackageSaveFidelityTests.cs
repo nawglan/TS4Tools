@@ -203,6 +203,42 @@ public sealed class PackageSaveFidelityTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveAsAsync_OntoOwnFileThroughLinkedFolder_ReadWrite_SavesInPlace()
+    {
+        var (path, data) = await CreatePackageFileAsync();
+        string linkedFolder = Path.Combine(_tempDir, "linked");
+        try
+        {
+            Directory.CreateSymbolicLink(linkedFolder, _tempDir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
+        }
+        string throughLink = Path.Combine(linkedFolder, Path.GetFileName(path));
+        var key1 = new ResourceKey(TypeA, 0, 1);
+        var changed = Compressible(9, 5000);
+        var added = new ResourceKey(TypeA, 0, 12);
+
+        await using (var package = await DbpfPackage.OpenAsync(path, readWrite: true))
+        {
+            package.ReplaceResource(package.Find(key1)!, changed);
+            await package.SaveAsAsync(throughLink);
+
+            // The package is still attached to its file: a later edit and save reach it.
+            (await package.GetResourceDataAsync(package.Find(key1)!)).ToArray().Should().Equal(changed);
+            package.AddResource(added, Compressible(10, 300));
+            await package.SaveAsync();
+        }
+
+        await using var reloaded = await DbpfPackage.OpenAsync(path);
+        reloaded.ResourceCount.Should().Be(data.Count + 1);
+        (await reloaded.GetResourceDataAsync(reloaded.Find(key1)!)).ToArray().Should().Equal(changed);
+        reloaded.Find(added).Should().NotBeNull();
+        Directory.GetFiles(_tempDir).Should().BeEquivalentTo([path]);
+    }
+
+    [Fact]
     public async Task SaveAsync_Twice_ProducesValidPackage()
     {
         var (path, data) = await CreatePackageFileAsync();
