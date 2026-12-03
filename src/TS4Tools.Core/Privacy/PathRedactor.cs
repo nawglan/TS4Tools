@@ -349,7 +349,10 @@ public sealed class PathRedactor
     /// <summary>
     /// A redactor that also hides <paramref name="extra"/>, with the same rules. The longest path still wins. When an
     /// entry of <paramref name="extra"/> is the same path as a folder that this redactor hides, the entry of
-    /// <paramref name="extra"/> wins, so a scan root that is the profile folder can show as its own name (<c>~#2</c>).
+    /// <paramref name="extra"/> wins. A second spelling of the profile folder is the same root, so this only shows a
+    /// different folder under its own name (<c>~#2</c>). Its path text is equal to a hidden folder under the rules of
+    /// this redactor. An example is <c>/Users/AL</c> next to the profile <c>/Users/al</c> on a case-sensitive volume
+    /// under the macOS rules.
     /// </summary>
     internal PathRedactor With(IEnumerable<PathReplacement> extra)
     {

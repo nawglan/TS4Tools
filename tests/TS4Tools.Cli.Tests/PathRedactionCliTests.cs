@@ -14,10 +14,6 @@ namespace TS4Tools.Cli.Tests;
 public class PathRedactionCliTests
 {
     private const string Marker = "MARKER_ACCOUNT";
-    private const uint StblType = 0x220557DA;
-
-    private static byte[] ValidStbl() =>
-        ScanEngine.CreateRegistry().CreateNewResource(new ResourceKey(StblType, 0, 1)).Data.ToArray();
 
     private static (string Profile, PathRedactor Redactor) FakeProfile(Scratch scratch)
     {
@@ -31,8 +27,8 @@ public class PathRedactionCliTests
     {
         string mods = Path.Combine(profile, "Mods");
         Directory.CreateDirectory(mods);
-        string ok = await TestPackages.CreateAsync(Path.Combine(mods, "ok.package"), [new(new ResourceKey(StblType, 0, 1), ValidStbl())]);
-        string locked = await TestPackages.CreateAsync(Path.Combine(mods, "locked.package"), [new(new ResourceKey(StblType, 0, 2), ValidStbl())]);
+        string ok = await TestPackages.CreateAsync(Path.Combine(mods, "ok.package"), [new(new ResourceKey(TestPackages.StblType, 0, 1), TestPackages.ValidStbl())]);
+        string locked = await TestPackages.CreateAsync(Path.Combine(mods, "locked.package"), [new(new ResourceKey(TestPackages.StblType, 0, 2), TestPackages.ValidStbl())]);
         return (ok, locked);
     }
 
@@ -133,8 +129,8 @@ public class PathRedactionCliTests
         string a = scratch.PathOf("a", "Mods"), b = scratch.PathOf("b", "Mods");
         Directory.CreateDirectory(a);
         Directory.CreateDirectory(b);
-        string lockedA = await TestPackages.CreateAsync(Path.Combine(a, "one.package"), [new(new ResourceKey(StblType, 0, 1), ValidStbl())]);
-        string lockedB = await TestPackages.CreateAsync(Path.Combine(b, "two.package"), [new(new ResourceKey(StblType, 0, 2), ValidStbl())]);
+        string lockedA = await TestPackages.CreateAsync(Path.Combine(a, "one.package"), [new(new ResourceKey(TestPackages.StblType, 0, 1), TestPackages.ValidStbl())]);
+        string lockedB = await TestPackages.CreateAsync(Path.Combine(b, "two.package"), [new(new ResourceKey(TestPackages.StblType, 0, 2), TestPackages.ValidStbl())]);
         string json = scratch.PathOf("report.json");
         char sep = Path.DirectorySeparatorChar;
 
@@ -164,8 +160,8 @@ public class PathRedactionCliTests
         using var scratch = new Scratch();
         Directory.CreateDirectory(scratch.PathOf("a"));
         Directory.CreateDirectory(scratch.PathOf("b"));
-        string lockedA = await TestPackages.CreateAsync(scratch.PathOf("a", "x.package"), [new(new ResourceKey(StblType, 0, 1), ValidStbl())]);
-        string lockedB = await TestPackages.CreateAsync(scratch.PathOf("b", "x.package"), [new(new ResourceKey(StblType, 0, 2), ValidStbl())]);
+        string lockedA = await TestPackages.CreateAsync(scratch.PathOf("a", "x.package"), [new(new ResourceKey(TestPackages.StblType, 0, 1), TestPackages.ValidStbl())]);
+        string lockedB = await TestPackages.CreateAsync(scratch.PathOf("b", "x.package"), [new(new ResourceKey(TestPackages.StblType, 0, 2), TestPackages.ValidStbl())]);
         string json = scratch.PathOf("report.json");
 
         CliRun run;
@@ -176,12 +172,12 @@ public class PathRedactionCliTests
         run.ExitCode.Should().Be(1, run.Out + run.Err);
         run.Out.Should().NotContain(scratch.PathOf("a")).And.NotContain(scratch.PathOf("b"));
         using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(json));
-        doc.RootElement.GetProperty("roots").EnumerateArray().Select(r => r.GetString()).Should().Equal("x.package", "x.package#2");
+        doc.RootElement.GetProperty("roots").EnumerateArray().Select(r => r.GetString()).Should().Equal("x.package", "x#2.package");
         var failed = doc.RootElement.GetProperty("failedPackages").EnumerateArray()
             .Select(f => (f.GetProperty("package").GetString(), f.GetProperty("message").GetString())).ToList();
-        failed.Select(f => f.Item1).Should().BeEquivalentTo("x.package", "x.package#2");
+        failed.Select(f => f.Item1).Should().BeEquivalentTo("x.package", "x#2.package");
         failed.Single(f => f.Item1 == "x.package").Item2.Should().Contain("'x.package'");
-        failed.Single(f => f.Item1 == "x.package#2").Item2.Should().Contain("'x.package#2'");
+        failed.Single(f => f.Item1 == "x#2.package").Item2.Should().Contain("'x#2.package'");
     }
 
     [Fact]
@@ -399,8 +395,8 @@ public class PathRedactionCliTests
     [InlineData("/home/al/Mods", "Mods")]
     [InlineData("/home", "home")]
     [InlineData("/data/x.package", "x.package")]
-    public void RootDisplayName_Unix(string root, string expected) =>
-        ScanPaths.RootDisplayName(new PathRedactor("/home/al", null, PathRules.Unix), root).Should().Be(expected);
+    public void NameRoots_OneRoot_Unix(string root, string expected) =>
+        ScanRoots.Named(new PathRedactor("/home/al", null, PathRules.Unix), root).Should().ContainSingle().Which.Name.Should().Be(expected);
 
     [Theory]
     [InlineData(@"C:\", @"C:\")]
@@ -411,8 +407,9 @@ public class PathRedactionCliTests
     // A network share shows as its share name, not as the full \\server\share path.
     [InlineData(@"\\nas\mods", "mods")]
     [InlineData(@"\\nas\mods\", "mods")]
-    public void RootDisplayName_Windows(string root, string expected) =>
-        ScanPaths.RootDisplayName(new PathRedactor(@"C:\Users\al", @"D:\Docs\al", PathRules.Windows), root).Should().Be(expected);
+    public void NameRoots_OneRoot_Windows(string root, string expected) =>
+        ScanRoots.Named(new PathRedactor(@"C:\Users\al", @"D:\Docs\al", PathRules.Windows), root)
+            .Should().ContainSingle().Which.Name.Should().Be(expected);
 
     [Theory]
     [InlineData("/", "/home/al/Mods/a.package", "", "~/Mods/a.package")]
@@ -435,17 +432,13 @@ public class PathRedactionCliTests
     public void RootsAndMessages_Windows_ProfileRootShowsAsUserProfileVariable()
     {
         var redactor = new PathRedactor(@"C:\Users\al", null, PathRules.Windows);
-        var roots = Named(redactor, @"C:\Users\al\");
+        var roots = ScanRoots.Named(redactor, @"C:\Users\al\");
         ScanPaths.Prefix(redactor, roots[0].Name).Should().Be("%USERPROFILE%/");
-        ScanPaths.RootDisplayName(redactor, @"C:\Users\al").Should().Be("%USERPROFILE%");
-        var messages = ScanPaths.WithRoots(redactor, Named(redactor, @"C:\Users\al"));
+        ScanRoots.Named(redactor, @"C:\Users\al").Should().ContainSingle().Which.Name.Should().Be("%USERPROFILE%");
+        var messages = ScanPaths.WithRoots(redactor, ScanRoots.Named(redactor, @"C:\Users\al"));
         messages.Redact(@"Access to the path 'C:\Users\al\Mods\a.package' is denied.")
             .Should().Be(@"Access to the path '%USERPROFILE%\Mods\a.package' is denied.");
     }
-
-    /// <summary>The roots in <paramref name="roots"/> (full paths separated by <c>|</c>), named as the scan names them.</summary>
-    private static List<ScanRoot> Named(PathRedactor redactor, string roots) =>
-        ScanPaths.NameRoots(redactor, roots.Split('|').Select(r => (r, r)));
 
     // GitHub issue 188: roots with the same name get a suffix, in command-line order, so they can be told apart.
     [Theory]
@@ -458,7 +451,8 @@ public class PathRedactionCliTests
     [InlineData("/a/Mods#2|/b/Mods|/c/Mods", "Mods#2|Mods|Mods#3")]
     // Names that differ only in case get a suffix too (different folders under the Unix rules).
     [InlineData("/a/Mods|/a/mods", "Mods|mods#2")]
-    [InlineData("/a/x.package|/b/x.package", "x.package|x.package#2")]
+    // A package file keeps its extension at the end of the name (GitHub issue 193).
+    [InlineData("/a/x.package|/b/x.package", "x.package|x#2.package")]
     [InlineData("/home/al|/a/Mods", "~|Mods")]
     [InlineData("/a|/a/Mods", "a|Mods")]
     [InlineData("/|/home", "/|home")]
@@ -468,26 +462,27 @@ public class PathRedactionCliTests
     [InlineData("/home/al|/home/al/", "~")]
     public void NameRoots_Unix(string roots, string expected)
     {
-        var named = Named(new PathRedactor("/home/al", null, PathRules.Unix), roots);
+        var named = ScanRoots.Named(new PathRedactor("/home/al", null, PathRules.Unix), roots);
         string.Join("|", named.Select(r => r.Name)).Should().Be(expected);
     }
 
     [Theory]
     [InlineData(@"C:\a\Mods|D:\b\Mods", "Mods|Mods#2")]
     [InlineData(@"C:\a\Mods|D:\b\mods", "Mods|mods#2")]
-    // Only the same path text (apart from separators at the end) is one root. Another spelling is another root, even
-    // when the Windows rules ignore case: a folder can be case-sensitive.
+    // These cases test the names with a text identity: only the same path text (apart from separators at the end) is
+    // one root here. The scan asks the file system (ScanRootIdentityTests).
     [InlineData(@"C:\a\Mods|C:\a\Mods\", "Mods")]
     [InlineData(@"C:\a\Mods|c:\A\mods\", "Mods|mods#2")]
     [InlineData(@"C:\Users\al|c:\users\AL\", "%USERPROFILE%|%USERPROFILE%#2")]
-    [InlineData(@"C:\a\x.package|C:\b\X.PACKAGE", "x.package|X.PACKAGE#2")]
+    [InlineData(@"C:\a\x.package|C:\b\X.PACKAGE", "x.package|X#2.PACKAGE")]
     public void NameRoots_Windows(string roots, string expected)
     {
-        var named = Named(new PathRedactor(@"C:\Users\al", null, PathRules.Windows), roots);
+        var named = ScanRoots.Named(new PathRedactor(@"C:\Users\al", null, PathRules.Windows), roots);
         string.Join("|", named.Select(r => r.Name)).Should().Be(expected);
     }
 
-    // The macOS rules ignore case, but a macOS volume can be case-sensitive: /v/Mods and /v/mods are then two folders.
+    // The macOS rules ignore case for the names. These cases test the names with a text identity, so /v/Mods and
+    // /v/mods are two roots here. The scan asks the file system (ScanRootIdentityTests).
     [Theory]
     [InlineData("/v/Mods|/v/mods", "Mods|mods#2")]
     [InlineData("/v/Mods|/v/Mods/", "Mods")]
@@ -495,7 +490,7 @@ public class PathRedactionCliTests
     [InlineData("/Users/al|/users/AL/", "~|~#2")]
     public void NameRoots_MacOS(string roots, string expected)
     {
-        var named = Named(new PathRedactor("/Users/al", null, PathRules.MacOS), roots);
+        var named = ScanRoots.Named(new PathRedactor("/Users/al", null, PathRules.MacOS), roots);
         string.Join("|", named.Select(r => r.Name)).Should().Be(expected);
     }
 
@@ -507,14 +502,14 @@ public class PathRedactionCliTests
         string upper = scratch.PathOf("Mods"), lower = scratch.PathOf("mods");
         Directory.CreateDirectory(upper);
         Directory.CreateDirectory(lower);
-        await TestPackages.CreateAsync(Path.Combine(upper, "one.package"), [new(new ResourceKey(StblType, 0, 1), ValidStbl())]);
+        await TestPackages.CreateAsync(Path.Combine(upper, "one.package"), [new(new ResourceKey(TestPackages.StblType, 0, 1), TestPackages.ValidStbl())]);
         // On a file system that folds case, "mods" is "Mods", and the folder now holds both packages.
         Assert.SkipWhen(File.Exists(Path.Combine(lower, "one.package")), "temp directory is on a case-insensitive file system");
-        await TestPackages.CreateAsync(Path.Combine(lower, "two.package"), [new(new ResourceKey(StblType, 0, 2), ValidStbl())]);
+        await TestPackages.CreateAsync(Path.Combine(lower, "two.package"), [new(new ResourceKey(TestPackages.StblType, 0, 2), TestPackages.ValidStbl())]);
         var redactor = new PathRedactor(scratch.PathOf("profile"), null, PathRules.MacOS);
 
         var report = await ScanEngine.ScanAsync([upper, lower], new ScanOptions(false, 1, null), ScanEngine.CreateRegistry(),
-            redactor, null, CancellationToken.None);
+            redactor, null, null, CancellationToken.None);
 
         report.PackagesScanned.Should().Be(2);
         report.Roots.Should().Equal("Mods", "mods#2");
@@ -523,7 +518,7 @@ public class PathRedactionCliTests
     [Fact]
     public void NameRoots_KeepsTheFirstSpellingOfARoot()
     {
-        var named = Named(new PathRedactor("/home/al", null, PathRules.Unix), "/a/Mods/|/a/Mods");
+        var named = ScanRoots.Named(new PathRedactor("/home/al", null, PathRules.Unix), "/a/Mods/|/a/Mods");
         named.Should().ContainSingle().Which.FullPath.Should().Be("/a/Mods/");
     }
 
@@ -531,21 +526,21 @@ public class PathRedactionCliTests
     public void WithRoots_TwoRootsWithTheSameName_EachMessageShowsItsOwnRoot()
     {
         var redactor = new PathRedactor("/home/al", null, PathRules.Unix);
-        var messages = ScanPaths.WithRoots(redactor, Named(redactor, "/a/Mods|/b/Mods"));
+        var messages = ScanPaths.WithRoots(redactor, ScanRoots.Named(redactor, "/a/Mods|/b/Mods"));
         messages.Redact("'/a/Mods/x.package' and '/b/Mods/y.package'")
             .Should().Be("'Mods/x.package' and 'Mods#2/y.package'");
     }
 
     [Fact]
-    public void WithRoots_SuffixedRootThatIsTheProfile_MessagesShowItsOwnName()
+    public void WithRoots_FolderNamedLikeTheProfileToken_MessagesShowItsOwnName()
     {
-        // The profile root is named "~#2" because "/tmp/~" took "~". A message must show "~#2", not the profile token.
+        // GitHub issue 195: the profile root keeps "~" in any order, and the real folder "/tmp/~" gets "~#2".
         var redactor = new PathRedactor("/home/al", null, PathRules.Unix);
-        var roots = Named(redactor, "/tmp/~|/home/al");
-        roots.Select(r => r.Name).Should().Equal("~", "~#2");
+        var roots = ScanRoots.Named(redactor, "/tmp/~|/home/al");
+        roots.Select(r => r.Name).Should().Equal("~#2", "~");
         var messages = ScanPaths.WithRoots(redactor, roots);
         messages.Redact("'/home/al/Mods/a.package' and '/tmp/~/b.package'")
-            .Should().Be("'~#2/Mods/a.package' and '~/b.package'");
+            .Should().Be("'~/Mods/a.package' and '~#2/b.package'");
     }
 
     [Fact]
@@ -559,7 +554,7 @@ public class PathRedactionCliTests
     {
         using var scratch = new Scratch();
         var report = new ScanReport();
-        report.Roots.Add("~");
+        report.RootDetails.Add(new ScanRootDetail("~", [1], false));
         report.FailedPackages.Add(new ScanPackageFailure("~/a.package", "IOException: '~/a.package' and '~/b.package'"));
         report.FailedPackages.Add(new ScanPackageFailure("c.package", "InvalidDataException: bad | header"));
         string md = scratch.PathOf("r.md");
@@ -577,7 +572,7 @@ public class PathRedactionCliTests
     {
         using var scratch = new Scratch();
         var report = new ScanReport();
-        report.Roots.Add("%USERPROFILE%");
+        report.RootDetails.Add(new ScanRootDetail("%USERPROFILE%", [1], false));
         report.FailedPackages.Add(new ScanPackageFailure("%USERPROFILE%/a.package",
             @"IOException: '%USERPROFILE%\a.package' and '%USERPROFILE%\b.package'"));
         string md = scratch.PathOf("r.md");

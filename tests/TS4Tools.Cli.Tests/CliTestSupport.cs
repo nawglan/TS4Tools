@@ -1,3 +1,4 @@
+using TS4Tools.Cli.Scan;
 using TS4Tools.Package;
 using TS4Tools.Privacy;
 
@@ -50,6 +51,20 @@ internal sealed record TestResource(ResourceKey Key, byte[] Data, ushort Compres
 
 internal static class TestPackages
 {
+    /// <summary>The resource type of a string table (STBL).</summary>
+    public const uint StblType = 0x220557DA;
+
+    /// <summary>The bytes of an empty string table that the TS4Tools wrapper parses and writes back unchanged.</summary>
+    public static byte[] ValidStbl() =>
+        ScanEngine.CreateRegistry().CreateNewResource(new ResourceKey(StblType, 0, 1)).Data.ToArray();
+
+    /// <summary>Creates the folder of <paramref name="path"/> and a package there with one valid string table.</summary>
+    public static async Task<string> StblPackageAsync(string path, ulong instance)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        return await CreateAsync(path, [new(new ResourceKey(StblType, 0, instance), ValidStbl())]);
+    }
+
     public static byte[] Compressible(int size, int seed = 7) =>
         Enumerable.Range(0, size).Select(i => (byte)(i % seed)).ToArray();
 
@@ -79,4 +94,15 @@ internal static class TestPackages
     public static object HeaderFields(DbpfPackage p) => (p.MajorVersion, p.MinorVersion, p.UserVersionMajor,
         p.UserVersionMinor, p.Unused1, p.CreationTime, p.UpdatedTime, p.Unused2, p.Unused3, p.Unused4,
         Convert.ToHexString(p.Unused5.Span));
+}
+
+internal static class ScanRoots
+{
+    /// <summary>
+    /// The roots in <paramref name="roots"/> (full paths separated by <c>|</c>), named as the scan names them. The
+    /// identity is the path text without separators at the end, so these cases test the names, not the file system.
+    /// </summary>
+    public static List<ScanRoot> Named(PathRedactor redactor, string roots) =>
+        ScanPaths.NameRoots(redactor, roots.Split('|').Select(r =>
+            (r, r, redactor.Rules.IsRootOrEmpty(r) ? r : redactor.Rules.TrimSeparators(r))));
 }

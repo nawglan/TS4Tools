@@ -20,8 +20,7 @@ namespace TS4Tools.Cli.Tests;
 /// </summary>
 public class RepairedReadCliTests
 {
-    private const uint StblType = 0x220557DA;
-    private static readonly ResourceKey Key = new(StblType, 0, 0x149);
+    private static readonly ResourceKey Key = new(TestPackages.StblType, 0, 0x149);
 
     /// <summary>
     /// Writes a package with one valid, ZLIB-compressed STBL, then flips bits in the last byte of its stored chunk
@@ -55,9 +54,9 @@ public class RepairedReadCliTests
         using var scratch = new Scratch();
         string path = await CreateAsync(scratch);
 
-        var report = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), ScanEngine.CreateRegistry(), PathRedactor.None, null, CancellationToken.None);
+        var report = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), ScanEngine.CreateRegistry(), PathRedactor.None, null, null, CancellationToken.None);
 
-        var stats = report.Types[StblType];
+        var stats = report.Types[TestPackages.StblType];
         stats.Counts[(int)ScanClass.RepairedRead].Should().Be(1);
         stats.Counts[(int)ScanClass.Ok].Should().Be(0);
         stats.Problems.Should().Be(0);
@@ -107,9 +106,9 @@ public class RepairedReadCliTests
         bytes[end - 1] ^= 0x5A;
         await File.WriteAllBytesAsync(path, bytes);
 
-        var report = await ScanEngine.ScanAsync([path], new ScanOptions(false, 1, null), ScanEngine.CreateRegistry(), PathRedactor.None, null, CancellationToken.None);
+        var report = await ScanEngine.ScanAsync([path], new ScanOptions(false, 1, null), ScanEngine.CreateRegistry(), PathRedactor.None, null, null, CancellationToken.None);
 
-        var stats = report.Types[StblType];
+        var stats = report.Types[TestPackages.StblType];
         stats.Counts[(int)ScanClass.ParseError].Should().Be(1);
         stats.Counts[(int)ScanClass.RepairedRead].Should().Be(0);
         report.HasProblems.Should().BeTrue();
@@ -125,7 +124,7 @@ public class RepairedReadCliTests
         Directory.CreateDirectory(dir);
         File.Move(await CreateAsync(scratch), Path.Combine(dir, "bad-adler.package"));
         await TestPackages.CreateAsync(Path.Combine(dir, "broken.package"),
-            [new TestResource(new ResourceKey(StblType, 0, 2), Encoding.ASCII.GetBytes("XXXXnot a string table at all"))]);
+            [new TestResource(new ResourceKey(TestPackages.StblType, 0, 2), Encoding.ASCII.GetBytes("XXXXnot a string table at all"))]);
         string json = scratch.PathOf("out", "report.json");
         string md = scratch.PathOf("out", "report.md");
 
@@ -185,7 +184,7 @@ public class RepairedReadCliTests
         stbl.Add(1, new string('A', 400));
         byte[] data = stbl.Data.ToArray();
         await TestPackages.CreateAsync(path,
-            Enumerable.Range(1, total).Select(i => new TestResource(new ResourceKey(StblType, 0, (ulong)i), data)));
+            Enumerable.Range(1, total).Select(i => new TestResource(new ResourceKey(TestPackages.StblType, 0, (ulong)i), data)));
         var ends = new List<uint>();
         await using (var package = await DbpfPackage.OpenAsync(path))
             ends.AddRange(package.Resources.Select(e => e.ChunkOffset + e.FileSize));
@@ -225,8 +224,8 @@ public class RepairedReadCliTests
         byte[] data = stbl.Data.ToArray();
         await TestPackages.CreateAsync(path,
         [
-            new TestResource(new ResourceKey(StblType, 0, 1), data),
-            new TestResource(new ResourceKey(StblType, 0, 2), data),
+            new TestResource(new ResourceKey(TestPackages.StblType, 0, 1), data),
+            new TestResource(new ResourceKey(TestPackages.StblType, 0, 2), data),
         ]);
         (uint Offset, uint Size)[] chunks;
         await using (var package = await DbpfPackage.OpenAsync(path))
@@ -255,7 +254,7 @@ public class RepairedReadCliTests
         stbl.Add(1, new string('A', 400));
         byte[] data = stbl.Data.ToArray();
         await TestPackages.CreateAsync(path,
-            Enumerable.Range(1, Total).Select(i => new TestResource(new ResourceKey(StblType, 0, (ulong)i), data)));
+            Enumerable.Range(1, Total).Select(i => new TestResource(new ResourceKey(TestPackages.StblType, 0, (ulong)i), data)));
         var ends = new List<uint>();
         await using (var package = await DbpfPackage.OpenAsync(path))
             ends.AddRange(package.Resources.Select(e => e.ChunkOffset + e.FileSize));

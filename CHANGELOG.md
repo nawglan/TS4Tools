@@ -69,15 +69,36 @@ Command-line tool (`ts4tools`), paths in error text:
   messages.
 - `scan` compares root names without letter case on every system. Two roots in folders named `Mods` and `mods`
   show as `Mods` and `mods#2`. This rule is about names only. It does not decide which roots are the same folder.
-- A root that is a package file gets the same rule. For `scan /a/x.package /b/x.package`, the path of the second
-  package in the report is `x.package#2`.
+- A root name that ends in `.package` gets the same rule, and the number goes before the extension. For
+  `scan /a/x.package /b/x.package`, the path of the second package in the report is `x#2.package`.
+- The token that the report uses for a hidden folder stands only for that folder. The tokens are `~` on Linux and
+  macOS, `%USERPROFILE%` on Windows, and `{Documents}` for a Documents folder outside the profile. A root that is a
+  hidden folder gets its token in any command-line order. A real folder whose name is the token gets a number, also
+  when it is the only root: `scan /tmp/~` names the root `~#2`. So the report never uses one name for two folders.
+- The JSON report of `scan` has a new array `rootDetails` right after `roots`, with one object per root in the same
+  order: `{ "name": "Mods#2", "pathArguments": [2], "generatedName": true }`. `pathArguments` holds the positions of
+  the paths that name the root. A position is 1-based among the path arguments, and options do not count.
+  `generatedName` is true when `scan` added a number to the name. `roots` and `formatVersion` do not change.
+- When a root has a generated name, the Markdown report of `scan` has one more sentence in its first paragraph. It
+  says that the roots are in command-line order and how the numbers are given. Without a generated name, the Markdown
+  report does not change.
+- When two `scan` paths name the same root, `scan` writes one line on stderr for each path that it does not keep,
+  also with `--quiet`: `warning: scan: path 2 is the same folder as path 1 (root 'Mods') and is scanned one time`
+  (`the same file` for a package file). The line names positions and the root name, not the typed paths. It comes
+  before the scan starts, so it also shows when a later path does not exist.
 - The report lists the packages in the ordinal order of their paths, so the packages of `Mods#2` come before the
   packages of `Mods`.
-- A `scan` root that is given two times is scanned one time and is in `roots` one time. Two arguments are the same
-  root when their full paths are the same text, apart from a separator at the end. For example, `Mods` and `./Mods`
-  are one root. When it is the only root, the package paths have no prefix. Before, `roots` listed it two times, and
-  the package paths started with the root name as for two roots. Two spellings of one folder whose full paths
-  differ, for example in letter case on Windows, count as two roots, and `scan` scans both.
+- `scan` decides from the file system if two arguments name one folder or file: letter case on a file system that
+  ignores case, a symbolic link, `Mods` and `./Mods`, and a Windows short name of an existing folder. It scans the
+  folder one time, lists it one time in `roots`, and writes the warning line. When it is the only root, the package
+  paths have no prefix. Before, `roots` listed such a folder two times. A folder that was given as a symbolic link or in another letter case was also scanned two times.
+  Two folders that differ only in letter case on a case-sensitive file system are two roots.
+- The root keeps the first spelling that is a hidden folder, else the first spelling above a hidden folder, else the
+  first spelling. So `scan /tmp/home-link ~` names the root `~`. For `scan /tmp/alias /home`, where `/tmp/alias` is a
+  link to `/home`, the root keeps `/home`, and a package in the profile folder has a path that starts with `~/`. A root
+  that is a symbolic link keeps its own name.
+- Limits: a hard link to a package file counts as another file. When `scan` cannot list the parent folder of a root,
+  it does not match another letter case of the root's name.
 - On Windows, a `scan` root on a network share, for example `\\nas\mods`, shows as the share name `mods`. Before, it
   showed as the full `\\server\share` path.
 - No other root name changes. A scan of one root, or of roots with different names, gives the output that the items

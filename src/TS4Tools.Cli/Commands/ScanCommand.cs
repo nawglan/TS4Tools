@@ -38,7 +38,20 @@ internal static class ScanCommand
         The output and the reports do not show the user profile folder: it is shown as '~' (on
         Windows '%USERPROFILE%'), and messages show each scanned path as the folder name that
         'roots' in the report has. When two scanned paths have the same folder name, the
-        second one shows as 'Mods#2' (for the name 'Mods'), a third one as 'Mods#3'.
+        second one shows as 'Mods#2' (for the name 'Mods'), a third one as 'Mods#3'. For a
+        root name that ends in '.package', the number goes before the extension: 'x#2.package'.
+        A folder whose name is the token that the report uses for a hidden folder gets a number
+        too ('~#2'). The tokens are '~' on Linux and macOS, '%USERPROFILE%' on Windows, and
+        '{Documents}' for a Documents folder outside the profile. 'rootDetails' in the JSON
+        report gives, for each root, its 'pathArguments' and whether its name has a number. A
+        position is 1-based among the path arguments, and options do not count. Paths that name
+        the same folder or file are one root, scanned one time, with a warning for each other
+        path. The file system decides it: a symbolic link, the letter case on a file system that
+        ignores case, 'Mods' and './Mods', and a Windows short name of an existing folder
+        ('C:\Users\JOHNSM~1') are one root. The root keeps the first path that is a hidden
+        folder, else the first path above a hidden folder, else the first path. A hard link to a
+        package file counts as another file. When scan cannot list the parent folder of a path,
+        it does not match another letter case of the path's name.
 
         Options:
           --json <file>       Write the full report as JSON.
@@ -71,7 +84,14 @@ internal static class ScanCommand
             }
         }
 
-        var report = await ScanEngine.ScanAsync(args.Positionals, options, registry, context.Redactor, Progress, context.CancellationToken)
+        // Not progress: --quiet does not hide it, because the report has fewer roots than the command line has paths.
+        // It names positions and the root name, not a typed path: the redactor cannot hide every spelling of the profile.
+        void DroppedRoot(ScanDroppedRoot dropped) =>
+            context.Warn($"scan: path {dropped.PathArgument} is the same {(dropped.IsFile ? "file" : "folder")} as path " +
+                         $"{dropped.KeptPathArgument} (root '{dropped.Name}') and is scanned one time");
+
+        var report = await ScanEngine.ScanAsync(
+                args.Positionals, options, registry, context.Redactor, Progress, DroppedRoot, context.CancellationToken)
             .ConfigureAwait(false);
 
         ScanOutput.WriteConsole(report, context.Out, args.Has("--all"));

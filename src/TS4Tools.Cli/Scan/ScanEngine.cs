@@ -122,10 +122,53 @@ internal sealed class TypeStats(uint resourceType)
     }
 }
 
+/// <summary>
+/// What a root name in the report stands for (<c>rootDetails</c> in the JSON report). Record equality compares
+/// <see cref="PathArguments"/> by reference.
+/// </summary>
+/// <param name="Name">The name of the root, as in <see cref="ScanReport.Roots"/>.</param>
+/// <param name="PathArguments">
+/// The 1-based positions of the path arguments that name this root. Options do not count.
+/// </param>
+/// <param name="GeneratedName">True when the name has a number (<c>Mods#2</c>).</param>
+internal sealed record ScanRootDetail(string Name, IReadOnlyList<int> PathArguments, bool GeneratedName)
+{
+    /// <summary>An immutable copy of the positions that the constructor got.</summary>
+    public IReadOnlyList<int> PathArguments { get; } = [.. PathArguments];
+}
+
+/// <summary>
+/// A path argument that names the same root as another argument, so the root is scanned one time. It holds no
+/// typed path: the redactor cannot hide every spelling of the profile folder (a symbolic link to it, for example).
+/// </summary>
+/// <param name="PathArgument">The 1-based position of the dropped path among the path arguments.</param>
+/// <param name="KeptPathArgument">The 1-based position of the kept spelling (<see cref="ScanRoot.GivenPosition"/>).</param>
+/// <param name="Name">The name of the root in the report.</param>
+/// <param name="IsFile">True when the root is a file (a package), false when it is a folder.</param>
+internal sealed record ScanDroppedRoot(int PathArgument, int KeptPathArgument, string Name, bool IsFile);
+
+/// <summary>What a scan root is on the disk.</summary>
+internal enum ScanRootKind
+{
+    /// <summary>The path does not exist.</summary>
+    Missing,
+
+    /// <summary>The path is a file (a package).</summary>
+    File,
+
+    /// <summary>The path is a folder.</summary>
+    Folder,
+}
+
 /// <summary>Aggregated scan result.</summary>
 internal sealed class ScanReport
 {
-    public List<string> Roots { get; } = [];
+    /// <summary>One entry per root, in command-line order. This is the one store of the roots.</summary>
+    public List<ScanRootDetail> RootDetails { get; } = [];
+
+    /// <summary>The root names, in the order of <see cref="RootDetails"/>.</summary>
+    public IReadOnlyList<string> Roots => [.. RootDetails.Select(d => d.Name)];
+
     public bool Roundtrip { get; init; }
     public IReadOnlySet<uint>? TypeFilter { get; init; }
     public int PackagesScanned { get; set; }
@@ -164,18 +207,23 @@ internal static partial class ScanEngine
     public static List<(string FullPath, string Display)> FindPackages(IReadOnlyList<ScanRoot> roots, PathRedactor redactor)
     {
         var result = new List<(string, string)>();
+        // Keyed by identity (the root's identity plus the path below the root), so a package that two roots hold is
+        // scanned one time, also when one root reaches it through a symbolic link or another letter case. The files are
+        // still opened under the path as given, so messages keep the user's spelling. The identity has the limits of
+        // ScanPaths.Identity: a hard link counts as another file.
         var seen = new HashSet<string>(StringComparer.Ordinal);
         bool several = roots.Count > 1;
-        foreach (var (root, full, name) in roots)
+        foreach (var root in roots)
         {
+            string full = root.FullPath, name = root.Name;
             if (File.Exists(full))
             {
                 // A package file given as a root shows as the root's name.
-                if (seen.Add(full)) result.Add((full, name));
+                if (seen.Add(root.Identity)) result.Add((full, name));
                 continue;
             }
             if (!Directory.Exists(full))
-                throw new CliException($"path not found: {redactor.Redact(root)}");
+                throw new CliException($"path not found: {redactor.Redact(root.Given)}");
             string prefix = several ? ScanPaths.Prefix(redactor, name) : string.Empty;
             var options = new EnumerationOptions
             {
@@ -186,7 +234,7 @@ internal static partial class ScanEngine
             };
             foreach (var file in Directory.EnumerateFiles(full, "*.package", options))
             {
-                if (!seen.Add(file)) continue;
+                if (!seen.Add(Path.Join(root.Identity, Path.GetRelativePath(full, file)))) continue;
                 result.Add((file, ScanPaths.PackageDisplayPath(redactor, full, file, prefix)));
             }
         }
@@ -199,19 +247,37 @@ internal static partial class ScanEngine
     /// messages) hides the folders of <paramref name="redactor"/>, and in messages each root's full path is replaced
     /// with its name. <see cref="ScanPaths.NameRoots"/> gives each root a distinct name.
     /// </summary>
+    /// <param name="droppedRoot">
+    /// Called for each path argument that names the same root as another argument, in command-line order, before any
+    /// package is found or read (<see cref="DroppedRoots"/>).
+    /// </param>
     public static async Task<ScanReport> ScanAsync(
         IReadOnlyList<string> roots,
         ScanOptions options,
         IResourceHandlerRegistry registry,
         PathRedactor redactor,
         Action<int, int>? progress,
+        Action<ScanDroppedRoot>? droppedRoot,
         CancellationToken cancellationToken)
     {
         var sw = Stopwatch.StartNew();
-        var named = ScanPaths.NameRoots(redactor, roots.Select(r => (r, Path.GetFullPath(r))));
-        var packages = FindPackages(named, redactor);
+        var spellings = new List<(string Given, string FullPath, string Identity)>(roots.Count);
+        // One instance for all roots: it lists each folder one time.
+        var canonicalizer = new PathCanonicalizer();
+        foreach (string r in roots)
+        {
+            // The identity reads the file system, so a long list of roots stops when the user cancels.
+            cancellationToken.ThrowIfCancellationRequested();
+            string full = Path.GetFullPath(r);
+            spellings.Add((r, full, ScanPaths.Identity(canonicalizer, full)));
+        }
+        var named = ScanPaths.NameRoots(redactor, spellings);
         var report = new ScanReport { Roundtrip = options.Roundtrip, TypeFilter = options.Types };
-        report.Roots.AddRange(named.Select(r => r.Name));
+        report.RootDetails.AddRange(named.Select(r => new ScanRootDetail(r.Name, r.PathArguments, r.GeneratedName)));
+        // Before FindPackages, so the caller can tell it also when a later root does not exist.
+        if (droppedRoot != null)
+            foreach (var dropped in DroppedRoots(named, PathKind)) droppedRoot(dropped);
+        var packages = FindPackages(named, redactor);
         var messages = ScanPaths.WithRoots(redactor, named);
 
         // Largest first, so the big packages do not form a long single-threaded tail.
@@ -248,6 +314,37 @@ internal static partial class ScanEngine
         report.Elapsed = sw.Elapsed;
         return report;
     }
+
+    /// <summary>
+    /// Every path argument of <paramref name="named"/> that is not the kept spelling of its root, in command-line order.
+    /// A root that is neither a file nor a folder gives none: <see cref="FindPackages"/> reports that it does not exist.
+    /// </summary>
+    /// <param name="named">The roots.</param>
+    /// <param name="kind">
+    /// Tells what a full path is. The method calls it only for a root with two or more path arguments.
+    /// <see cref="ScanAsync"/> passes <see cref="PathKind"/>, the one reader of the disk.
+    /// </param>
+    internal static List<ScanDroppedRoot> DroppedRoots(IEnumerable<ScanRoot> named, Func<string, ScanRootKind> kind)
+    {
+        var dropped = new List<ScanDroppedRoot>();
+        foreach (var root in named)
+        {
+            if (root.PathArguments.Count < 2) continue;
+            var rootKind = kind(root.FullPath);
+            if (rootKind == ScanRootKind.Missing) continue;
+            foreach (int position in root.PathArguments)
+                if (position != root.GivenPosition)
+                    dropped.Add(new ScanDroppedRoot(position, root.GivenPosition, root.Name, rootKind == ScanRootKind.File));
+        }
+        dropped.Sort((a, b) => a.PathArgument.CompareTo(b.PathArgument));
+        return dropped;
+    }
+
+    /// <summary>What <paramref name="fullPath"/> is on the disk.</summary>
+    private static ScanRootKind PathKind(string fullPath) =>
+        File.Exists(fullPath) ? ScanRootKind.File
+        : Directory.Exists(fullPath) ? ScanRootKind.Folder
+        : ScanRootKind.Missing;
 
     private static long SafeLength(string path)
     {

@@ -1,6 +1,7 @@
 // How `ts4tools scan` names its roots and packages without the user's account name (GitHub issues 176 and 188).
 // No legacy equivalent: s4pe has no scan command.
 
+using TS4Tools.Package;
 using TS4Tools.Privacy;
 
 namespace TS4Tools.Cli.Scan;
@@ -10,18 +11,33 @@ internal static class ScanPaths
     /// <summary>Between a root name and the number that makes it distinct (<c>Mods#2</c>).</summary>
     private const string NumberSeparator = "#";
 
-    /// <summary>
-    /// The name a root has in the report: the token of a hidden folder when the root is that folder (<c>~</c> for the
-    /// profile, <c>%USERPROFILE%</c> under the Windows rules), else its last folder name or file name, else (a file
-    /// system root) the root itself.
-    /// </summary>
-    public static string RootDisplayName(PathRedactor redactor, string fullPath)
+    /// <summary>The extension that stays at the end of a generated name (<c>x#2.package</c>).</summary>
+    private const string PackageExtension = ".package";
+
+    /// <summary>The token of the hidden folder that <paramref name="fullPath"/> is, or null when it is no hidden folder.</summary>
+    private static string? HiddenFolderToken(PathRedactor redactor, string fullPath)
     {
         foreach (var hidden in redactor.Replacements)
             if (redactor.Rules.TryGetRelativePath(fullPath, hidden.Path, out string rest) && rest.Length == 0)
                 return hidden.Replacement;
+        return null;
+    }
+
+    /// <summary>
+    /// True when <paramref name="folder"/> is below <paramref name="fullRoot"/> and is not the root itself. This is the
+    /// one test for a root above a hidden folder (<see cref="NameRoots"/> and <see cref="PackageDisplayPath"/>).
+    /// </summary>
+    private static bool IsBelow(PathRules rules, string folder, string fullRoot) =>
+        rules.TryGetRelativePath(folder, fullRoot, out string below) && below.Length > 0;
+
+    /// <summary>True when a hidden folder of <paramref name="redactor"/> is below <paramref name="fullPath"/>.</summary>
+    private static bool IsAboveAHiddenFolder(PathRedactor redactor, string fullPath) =>
+        redactor.Replacements.Any(hidden => IsBelow(redactor.Rules, hidden.Path, fullPath));
+
+    /// <summary>The last folder name or file name of <paramref name="fullPath"/>, or (a file system root) the path itself.</summary>
+    private static string LastName(PathRules rules, string fullPath)
+    {
         // Split by the redactor's rules rather than Path.GetFileName, so the Windows rules can be tested on any system.
-        var rules = redactor.Rules;
         if (rules.IsRootOrEmpty(fullPath)) return fullPath;
         string trimmed = rules.TrimSeparators(fullPath);
         int last = trimmed.Length - 1;
@@ -30,46 +46,146 @@ internal static class ScanPaths
     }
 
     /// <summary>
+    /// The key that tells which folder or file a root is: two roots with the same key (ordinal) are one root, and
+    /// <see cref="ScanEngine.FindPackages"/> keys the packages it finds by it. This is the one place that decides it.
+    /// The file system decides the key (<see cref="PathCanonicalizer.Resolve"/>): a symbolic link, the letter case on a
+    /// file system that ignores case, <c>Mods</c> and <c>./Mods</c> give one key. A Windows short name of an existing
+    /// folder (<c>C:\Users\JOHNSM~1</c>) gives the key of its long name. Limits: a hard link to a package file counts
+    /// as another file. When the parent folder of a path cannot be listed, another letter case of its name gives another
+    /// key.
+    /// </summary>
+    /// <param name="canonicalizer">
+    /// One instance for all roots of a scan. It lists each folder one time, so many roots in one folder
+    /// (<c>scan Mods/*.package</c>) do not list that folder once for each root.
+    /// </param>
+    /// <param name="fullPath">The full path of the root.</param>
+    public static string Identity(PathCanonicalizer canonicalizer, string fullPath) => canonicalizer.Resolve(fullPath);
+
+    /// <summary>
     /// The roots of a scan, each with the name it has in the report, in command-line order. This is the one place that
-    /// names the roots: <c>roots</c> in the report, the package paths and the messages all use it (GitHub issue 188).
+    /// names the roots: <c>roots</c> in the report, the package paths and the messages all use it (GitHub issues 188,
+    /// 193 and 195).
     /// </summary>
     /// <remarks>
-    /// A root is dropped only when its full path is the same text as the full path of an earlier root, apart from
-    /// separators at the end. Every other root is kept, also when <see cref="PathRedactor.Rules"/> ignore case: a folder
-    /// on a case-sensitive volume can differ from another one only in case. The first root with a name keeps it
-    /// (<see cref="RootDisplayName"/>). A later root with the same name gets <c>name#2</c>, <c>name#3</c> and so on,
-    /// with the next number that no other root uses as its name. Names are compared without case on every system, so
-    /// the report is the same everywhere and no two roots differ only in case.
+    /// <para>
+    /// Paths with the same <c>Identity</c> (ordinal) are one root. The root keeps one spelling (the kept spelling): the
+    /// first one that is a hidden folder, else the first one that is above a hidden folder, else the first one. So a
+    /// root that is the profile takes the token in any order, also when another spelling of it comes first. A root
+    /// above the profile keeps a spelling that <see cref="PackageDisplayPath"/> can match with the profile, so the
+    /// package paths start with the token. The kept spelling can be a symbolic link: the root name, the package paths
+    /// and the messages then use the link's own name. <see cref="ScanRoot.PathArguments"/> holds the positions of all
+    /// spellings. The roots are in the order of their first spelling.
+    /// </para>
+    /// <para>
+    /// A token of the redactor (<c>~</c> on Linux and macOS, <c>%USERPROFILE%</c> on Windows, <c>{Documents}</c> for a
+    /// Documents folder outside the profile) always stands for its hidden folder and for nothing else. A root that is a hidden folder takes the token as its name, in any command-line order. A
+    /// root that is not a hidden folder but has a token as its folder name gets a number (<c>~#2</c>), also when it is
+    /// the only root. Every other name belongs to the first root with that name. A later root with the same name gets
+    /// <c>name#2</c>, <c>name#3</c> and so on, with the next number that no other root uses as its name. A name that
+    /// ends in <c>.package</c> keeps its extension at the end (<c>x#2.package</c>). Names are compared without case on
+    /// every system, so the report is the same everywhere and no two roots differ only in case.
+    /// </para>
     /// </remarks>
     /// <param name="redactor">The redactor that hides folders in the report.</param>
-    /// <param name="roots">Each root as given on the command line and as a full path.</param>
-    public static List<ScanRoot> NameRoots(PathRedactor redactor, IEnumerable<(string Given, string FullPath)> roots)
+    /// <param name="roots">
+    /// Each root in command-line order: as given on the command line, as a full path, and its identity
+    /// (<see cref="Identity"/>).
+    /// </param>
+    public static List<ScanRoot> NameRoots(
+        PathRedactor redactor, IEnumerable<(string Given, string FullPath, string Identity)> roots)
     {
-        var rules = redactor.Rules;
-        var paths = new HashSet<string>(StringComparer.Ordinal);
-        var unique = new List<(string Given, string FullPath, string Name)>();
-        foreach (var (given, full) in roots)
-            if (paths.Add(rules.TrimSeparators(full)))
-                unique.Add((given, full, RootDisplayName(redactor, full)));
+        // The spellings of each identity, in the order of their first spelling.
+        var identities = new Dictionary<string, int>(StringComparer.Ordinal);
+        var groups = new List<(string Identity, List<(string Given, string FullPath, int Position)> Spellings)>();
+        int position = 0;
+        foreach (var (given, full, identity) in roots)
+        {
+            position++;
+            if (!identities.TryGetValue(identity, out int at))
+            {
+                at = groups.Count;
+                identities.Add(identity, at);
+                groups.Add((identity, []));
+            }
+            groups[at].Spellings.Add((given, full, position));
+        }
 
-        // The names of the roots are reserved first, so a generated name never takes the name of a later root.
-        var used = new HashSet<string>(unique.Select(u => u.Name), StringComparer.OrdinalIgnoreCase);
-        // The next number to try for each name that a root already has.
+        var unique = new List<UniqueRoot>();
+        foreach (var (identity, spellings) in groups)
+        {
+            // The kept spelling: the first one that is a hidden folder, else the first one above a hidden folder (so
+            // PackageDisplayPath finds the hidden folder below it), else the first one.
+            var kept = spellings[0];
+            string? token = null;
+            bool keptIsAbove = false;
+            foreach (var spelling in spellings)
+            {
+                token = HiddenFolderToken(redactor, spelling.FullPath);
+                if (token is not null)
+                {
+                    kept = spelling;
+                    break;
+                }
+                if (!keptIsAbove && IsAboveAHiddenFolder(redactor, spelling.FullPath))
+                {
+                    kept = spelling;
+                    keptIsAbove = true;
+                }
+            }
+            unique.Add(new UniqueRoot(kept.Given, kept.Position, kept.FullPath, identity,
+                token ?? LastName(redactor.Rules, kept.FullPath), token is not null, [.. spellings.Select(s => s.Position)]));
+        }
+
+        // The tokens and the names of the roots are reserved first, so a generated name never takes a token or the
+        // name of a later root.
+        var tokens = new HashSet<string>(redactor.Replacements.Select(r => r.Replacement), StringComparer.OrdinalIgnoreCase);
+        var used = new HashSet<string>(unique.Select(u => u.Name).Concat(tokens), StringComparer.OrdinalIgnoreCase);
+        // Which root keeps each name: for a token the first root that is its hidden folder (none when no root is),
+        // for every other name the first root with that name.
+        var owners = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < unique.Count; i++)
+            if (unique[i].Hidden || !tokens.Contains(unique[i].Name))
+                owners.TryAdd(unique[i].Name, i);
+        // The next number to try for each name.
         var next = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var result = new List<ScanRoot>(unique.Count);
-        foreach (var (given, full, name) in unique)
+        for (int i = 0; i < unique.Count; i++)
         {
+            var root = unique[i];
+            string name = root.Name;
+            bool generated = !(owners.TryGetValue(name, out int owner) && owner == i);
             string distinct = name;
-            if (!next.TryAdd(name, 2))
+            if (generated)
             {
-                int n = next[name];
-                do distinct = name + NumberSeparator + (n++).ToString(CultureInfo.InvariantCulture);
+                int n = next.GetValueOrDefault(name, 2);
+                do distinct = Numbered(name, n++);
                 while (!used.Add(distinct));
                 next[name] = n;
             }
-            result.Add(new ScanRoot(given, full, distinct));
+            result.Add(new ScanRoot(root.Given, root.GivenPosition, root.FullPath, root.Identity, distinct, generated,
+                root.PathArguments));
         }
         return result;
+    }
+
+    /// <summary>One root of <see cref="NameRoots"/> before it gets its distinct name.</summary>
+    /// <param name="Given">The kept spelling as given on the command line.</param>
+    /// <param name="GivenPosition">The 1-based position of <paramref name="Given"/> among the path arguments.</param>
+    /// <param name="FullPath">The full path of <paramref name="Given"/>.</param>
+    /// <param name="Identity">The identity of the root (<see cref="Identity"/>).</param>
+    /// <param name="Name">The token of the hidden folder that the root is, else the last name of the kept spelling.</param>
+    /// <param name="Hidden">True when the root is a hidden folder, so <paramref name="Name"/> is its token.</param>
+    /// <param name="PathArguments">The 1-based positions of all spellings of the root.</param>
+    private readonly record struct UniqueRoot(
+        string Given, int GivenPosition, string FullPath, string Identity, string Name, bool Hidden, int[] PathArguments);
+
+    /// <summary><paramref name="name"/> with the number <paramref name="n"/>, before a <c>.package</c> extension.</summary>
+    private static string Numbered(string name, int n)
+    {
+        string number = NumberSeparator + n.ToString(CultureInfo.InvariantCulture);
+        return name.Length > PackageExtension.Length && name.EndsWith(PackageExtension, StringComparison.OrdinalIgnoreCase)
+            ? name[..^PackageExtension.Length] + number + name[^PackageExtension.Length..]
+            : name + number;
     }
 
     /// <summary>The prefix of package paths when several roots are scanned: <paramref name="rootName"/> plus <c>/</c>.</summary>
@@ -81,15 +197,15 @@ internal static class ScanPaths
     /// <c>/</c> separators. When the root is above a hidden folder (for example <c>/home</c> or <c>C:\Users</c> above
     /// the profile) and the package is in that folder, the path starts with the folder's token instead
     /// (<c>~/Mods/a.package</c>, or <c>%USERPROFILE%/Mods/a.package</c> under the Windows rules), so the folder's own
-    /// name does not show.
+    /// name does not show. <see cref="NameRoots"/> gives a token to no other root, so the messages of the package
+    /// (<see cref="WithRoots"/>) start with the same name.
     /// </summary>
     public static string PackageDisplayPath(PathRedactor redactor, string fullRoot, string fullFile, string prefix)
     {
         var rules = redactor.Rules;
         foreach (var hidden in redactor.Replacements)
         {
-            if (rules.TryGetRelativePath(hidden.Path, fullRoot, out string below) && below.Length > 0
-                && rules.TryGetRelativePath(fullFile, hidden.Path, out string relative))
+            if (IsBelow(rules, hidden.Path, fullRoot) && rules.TryGetRelativePath(fullFile, hidden.Path, out string relative))
                 return hidden.Replacement + "/" + relative.Replace('\\', '/');
         }
         string fromRoot = rules.TryGetRelativePath(fullFile, fullRoot, out string rest) ? rest : Path.GetRelativePath(fullRoot, fullFile);
@@ -102,11 +218,27 @@ internal static class ScanPaths
 }
 
 /// <summary>
-/// A root of a scan. <see cref="ScanPaths.NameRoots"/> drops a root whose full path is the same text as the full path
-/// of an earlier root, apart from separators at the end. Two spellings of one folder that differ in another way are two
-/// roots.
+/// A root of a scan. <see cref="ScanPaths.NameRoots"/> joins the paths with one <paramref name="Identity"/> into one
+/// root. The root keeps one spelling: a hidden folder first, then a spelling above a hidden folder, then the first one.
+/// <paramref name="FullPath"/> stays as given, so a symbolic link keeps its own name. Record equality compares
+/// <see cref="PathArguments"/> by reference.
 /// </summary>
-/// <param name="Given">The path as given on the command line.</param>
-/// <param name="FullPath">The full path (<see cref="Path.GetFullPath(string)"/>).</param>
+/// <param name="Given">The kept spelling as given on the command line (see <see cref="ScanPaths.NameRoots"/>).</param>
+/// <param name="GivenPosition">The 1-based position of <paramref name="Given"/> among the path arguments.</param>
+/// <param name="FullPath">The full path of <paramref name="Given"/> (<see cref="Path.GetFullPath(string)"/>).</param>
+/// <param name="Identity">The key that the file system gives to the folder or file of the root (<see cref="ScanPaths.Identity"/>).</param>
 /// <param name="Name">The name of the root in the report, distinct from the names of the other roots.</param>
-internal readonly record struct ScanRoot(string Given, string FullPath, string Name);
+/// <param name="GeneratedName">
+/// True when <paramref name="Name"/> has a number (<c>Mods#2</c>), so it is neither the token of a hidden folder nor the
+/// real last name of the root.
+/// </param>
+/// <param name="PathArguments">
+/// The 1-based positions among the path arguments of every spelling of this root, in command-line order.
+/// </param>
+internal sealed record ScanRoot(
+    string Given, int GivenPosition, string FullPath, string Identity, string Name, bool GeneratedName,
+    IReadOnlyList<int> PathArguments)
+{
+    /// <summary>An immutable copy of the positions that the constructor got.</summary>
+    public IReadOnlyList<int> PathArguments { get; } = [.. PathArguments];
+}
