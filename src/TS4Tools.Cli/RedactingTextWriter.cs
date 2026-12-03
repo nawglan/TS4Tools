@@ -21,7 +21,8 @@ namespace TS4Tools.Cli;
 /// <para>
 /// <see cref="Flush"/>, <see cref="FlushAsync()"/>, Dispose and DisposeAsync write a partial line (text without a
 /// terminator), redacted. A path that a call to Flush cuts in two can then stay visible. No CLI code flushes in the
-/// middle of a line.
+/// middle of a line. Text without a line ending shows only at the next line ending, at Flush or at dispose, so a
+/// caller writes whole lines (a prompt without a line ending would not show).
 /// </para>
 /// <para>
 /// Some callers redact text before they write it (the text of an exception, which the guard test
@@ -34,9 +35,16 @@ namespace TS4Tools.Cli;
 /// memory. A limit would cut a long line in two, and a path at the cut could then stay visible.
 /// </para>
 /// <para>
-/// The writer is thread-safe: one lock covers the buffer and the write to the inner writer, so lines from two
-/// threads do not mix. A <c>WriteLine</c> writes its text and its terminator under one lock. The async methods
-/// do their work at once on the calling thread (stderr gets a few short lines) and return a completed task.
+/// One lock covers the buffer and the write to the inner writer. Each <c>WriteLine</c> call writes its text and its
+/// line ending under that lock, so a line that one call writes stays whole. The async methods do their work at once
+/// on the calling thread (stderr gets a few short lines) and return a completed task.
+/// </para>
+/// <para>
+/// The buffer of the current line is shared by all threads. Text that a thread writes with <c>Write</c> and no line
+/// ending can join the text of another thread, and a path at the join can then stay visible. So code that writes
+/// from more than one thread must write each line with one <c>WriteLine</c> call. The buffer is shared on purpose:
+/// async code can continue a line on another thread after an <c>await</c>, and a buffer for each thread would cut
+/// that line in two.
 /// </para>
 /// </remarks>
 internal sealed class RedactingTextWriter : TextWriter
@@ -102,6 +110,42 @@ internal sealed class RedactingTextWriter : TextWriter
     /// <inheritdoc/>
     public override void WriteLine(string? value) => WriteCore(value, newLine: true);
 
+    // The base class writes the text of each overload below with one call and the line ending with a second call.
+    // Another thread could write between the two calls. Each override here makes one call.
+
+    /// <inheritdoc/>
+    public override void WriteLine(char value) => WriteCore([value], newLine: true);
+
+    /// <inheritdoc/>
+    public override void WriteLine(char[]? buffer) => WriteCore(buffer, newLine: true);
+
+    /// <inheritdoc/>
+    public override void WriteLine(StringBuilder? value) => WriteCore(value?.ToString(), newLine: true);
+
+    /// <inheritdoc/>
+    public override void WriteLine(bool value) => WriteCore(value ? "True" : "False", newLine: true);
+
+    /// <inheritdoc/>
+    public override void WriteLine(int value) => WriteCore(value.ToString(FormatProvider), newLine: true);
+
+    /// <inheritdoc/>
+    public override void WriteLine(uint value) => WriteCore(value.ToString(FormatProvider), newLine: true);
+
+    /// <inheritdoc/>
+    public override void WriteLine(long value) => WriteCore(value.ToString(FormatProvider), newLine: true);
+
+    /// <inheritdoc/>
+    public override void WriteLine(ulong value) => WriteCore(value.ToString(FormatProvider), newLine: true);
+
+    /// <inheritdoc/>
+    public override void WriteLine(float value) => WriteCore(value.ToString(FormatProvider), newLine: true);
+
+    /// <inheritdoc/>
+    public override void WriteLine(double value) => WriteCore(value.ToString(FormatProvider), newLine: true);
+
+    /// <inheritdoc/>
+    public override void WriteLine(decimal value) => WriteCore(value.ToString(FormatProvider), newLine: true);
+
     /// <inheritdoc/>
     public override Task WriteAsync(char value)
     {
@@ -148,6 +192,14 @@ internal sealed class RedactingTextWriter : TextWriter
     /// <inheritdoc/>
     public override Task WriteLineAsync(string? value)
     {
+        WriteLine(value);
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc/>
+    public override Task WriteLineAsync(StringBuilder? value, CancellationToken cancellationToken = default)
+    {
+        if (cancellationToken.IsCancellationRequested) return Task.FromCanceled(cancellationToken);
         WriteLine(value);
         return Task.CompletedTask;
     }

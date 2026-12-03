@@ -148,9 +148,60 @@ public class RedactingStderrTests
         await w.WriteLineAsync("13 /home/al".AsMemory(), ct);
         await w.WriteLineAsync("14 /home/al".ToCharArray());
         await w.WriteLineAsync();
+        w.WriteLine("15 /home/al".ToCharArray());
+        await w.WriteLineAsync(new StringBuilder("16 /home/al"), ct);
 
         inner.ToString().Split('\n').Where(l => l.Length > 0)
-            .Should().Equal(Enumerable.Range(1, 14).Select(i => $"{i} ~"));
+            .Should().Equal(Enumerable.Range(1, 16).Select(i => $"{i} ~"));
+    }
+
+    [Fact]
+    public void WriteLineOverloads_WriteTheValueAndTheLineEnding()
+    {
+        var (w, inner) = Create();
+
+        w.Write("a /home/al ");
+        w.WriteLine('x');
+        w.Write("b /home/al ");
+        w.WriteLine(42);
+        w.Write("c /home/al ");
+        w.WriteLine(true);
+        w.Write("d /home/al ");
+        w.WriteLine(7UL);
+        w.WriteLine((char[]?)null);
+        w.WriteLine((StringBuilder?)null);
+
+        inner.ToString().Should().Be("a ~ x\nb ~ 42\nc ~ True\nd ~ 7\n\n\n");
+    }
+
+    [Fact]
+    public void ManyThreads_LinesOfEveryOverloadStayWhole()
+    {
+        var (w, inner) = Create();
+        const int threads = 16, lines = 4000;
+
+        Parallel.For(0, threads, t =>
+        {
+            for (int i = 0; i < lines; i++)
+            {
+                switch (i % 4)
+                {
+                    case 0: w.WriteLine(new StringBuilder($"sb{t} /home/al/{i}")); break;
+                    case 1: w.WriteLine($"ca{t} /home/al/{i}".ToCharArray()); break;
+                    case 2: w.WriteLine(1000000 + t * 10000 + i); break;
+                    default: w.WriteLine((char)('A' + t)); break;
+                }
+            }
+        });
+
+        var written = inner.ToString().Split('\n');
+        written[^1].Should().BeEmpty("the text ends with a line ending");
+        var all = written[..^1];
+        all.Should().HaveCount(threads * lines);
+        all.Should().AllSatisfy(l => l.Should().MatchRegex(@"^(sb\d+ ~/\d+|ca\d+ ~/\d+|\d+|[A-P])$"));
+        all.Count(l => l.StartsWith("sb", StringComparison.Ordinal)).Should().Be(threads * lines / 4);
+        all.Count(l => l.StartsWith("ca", StringComparison.Ordinal)).Should().Be(threads * lines / 4);
+        all.Count(l => l.Length == 1).Should().Be(threads * lines / 4);
     }
 
     [Fact]

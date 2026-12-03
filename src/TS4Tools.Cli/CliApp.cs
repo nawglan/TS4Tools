@@ -9,17 +9,22 @@ namespace TS4Tools.Cli;
 /// <summary>Output streams, the redactor and cancellation shared by the commands.</summary>
 /// <param name="Out">Normal output.</param>
 /// <param name="Err">
-/// Error, warning and progress output. It is a <see cref="RedactingTextWriter"/> with <paramref name="Redactor"/>:
-/// every line written to it hides the user profile folder (GitHub issue 191), so a caller does not redact the text.
-/// </param>
-/// <param name="Redactor">
-/// Hides the user profile folder in error and warning text, which users paste into issues (GitHub issue 176).
-/// Normal output (file lists, --json of info/list/compare, manifest.json) is not redacted: scripts read it. Use it
-/// for text that does not go to <paramref name="Err"/> (the scan reports), and where an exception's text is read.
+/// Error, warning and progress output. Every line written to it hides the user profile folder (GitHub issue 191).
+/// The type is <see cref="RedactingTextWriter"/>, so the compiler makes sure that no code builds a context on a raw
+/// writer. Text of an exception is still redacted where it is read (<c>Redactor.Redact(ex.Message)</c>,
+/// <c>Redactor.Describe(ex)</c>), because the guard test ErrorTextConventionTests wants the redaction at each such
+/// read. Other text is not redacted by the caller.
 /// </param>
 /// <param name="CancellationToken">Cancels the command.</param>
-internal sealed record CliContext(TextWriter Out, TextWriter Err, PathRedactor Redactor, CancellationToken CancellationToken)
+internal sealed record CliContext(TextWriter Out, RedactingTextWriter Err, CancellationToken CancellationToken)
 {
+    /// <summary>
+    /// Hides the user profile folder in error and warning text, which users paste into issues (GitHub issue 176).
+    /// Normal output (file lists, --json of info/list/compare, manifest.json) is not redacted: scripts read it. Use it
+    /// for text that does not go to <see cref="Err"/> (the scan reports), and where an exception's text is read.
+    /// </summary>
+    public PathRedactor Redactor => Err.Redactor;
+
     public void Warn(string message) => Err.WriteLine("warning: " + message);
 }
 
@@ -81,12 +86,13 @@ internal static class CliApp
         var err = stderr is RedactingTextWriter r && ReferenceEquals(r.Redactor, redactor)
             ? r
             : new RedactingTextWriter(stderr, redactor, ownsInner: false);
-        return new CliContext(stdout, err, redactor, cancellationToken);
+        return new CliContext(stdout, err, cancellationToken);
     }
 
     private static async Task<int> DispatchAsync(IReadOnlyList<string> args, CliContext context)
     {
-        var (stdout, stderr, redactor, cancellationToken) = context;
+        var (stdout, stderr, cancellationToken) = context;
+        var redactor = context.Redactor;
         if (args.Count == 0)
         {
             stderr.Write(GeneralHelp());
@@ -164,7 +170,7 @@ internal static class CliApp
     /// argument as typed, and that can be a path below the profile (a package dragged onto the executable is the
     /// command name): the writer hides it.
     /// </summary>
-    private static int UsageError(TextWriter stderr, string message)
+    private static int UsageError(RedactingTextWriter stderr, string message)
     {
         stderr.WriteLine("error: " + message);
         stderr.WriteLine("Run 'ts4tools --help' for usage.");
