@@ -507,7 +507,8 @@ public class UnpackPackTests
             "--output", original, "--force");
 
         run.ExitCode.Should().Be(2);
-        run.Err.Should().Contain("same file as <package>");
+        run.Err.Should().Contain("--output is the same file as <package>; omit --output to replace in place");
+        run.Err.Should().NotContain("cannot tell");
         (await File.ReadAllBytesAsync(original)).Should().Equal(sourceBytes);
     }
 
@@ -534,7 +535,8 @@ public class UnpackPackTests
             "--output", Path.Combine(linkedFolder, "p.package"), "--force");
 
         run.ExitCode.Should().Be(2, run.Err);
-        run.Err.Should().Contain("same file as <package>");
+        run.Err.Should().Contain("--output is the same file as <package>; omit --output to replace in place");
+        run.Err.Should().NotContain("cannot tell");
         (await File.ReadAllBytesAsync(original)).Should().Equal(sourceBytes);
     }
 
@@ -580,6 +582,40 @@ public class UnpackPackTests
 
         // No output or temporary file is written.
         Directory.GetFiles(folder).Should().BeEquivalentTo([upper, lower]);
+    }
+
+    [Fact]
+    public async Task Replace_Output_PathOverTheLinkLimit_IsRefusedWithItsOwnText()
+    {
+        // GitHub issue 212: this cause of Unknown does not depend on the operating system, so the branch also runs on
+        // Windows and macOS.
+        using var scratch = new Scratch();
+        string original = await TestPackages.CreateAsync(scratch.PathOf("p.package"), SampleResources());
+        byte[] sourceBytes = await File.ReadAllBytesAsync(original);
+        string file = scratch.PathOf("r.bin");
+        await File.WriteAllBytesAsync(file, [9]);
+        try
+        {
+            Directory.CreateSymbolicLink(scratch.PathOf("L"), scratch.Root);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
+        }
+
+        // 41 is more links than the walk follows on each system (40, and 32 on macOS).
+        string over = Path.Join([scratch.Root, .. Enumerable.Repeat("L", 41), "out.package"]);
+
+        var run = await CliRunner.RunAsync("replace", original, "220557DA:80000000:0123456789ABCDEF", file,
+            "--output", over, "--force");
+
+        run.ExitCode.Should().Be(2, run.Err);
+        run.Err.Should().Contain("cannot tell whether --output is the same file as <package>; choose another output file");
+        run.Err.Should().NotContain("omit --output");
+        (await File.ReadAllBytesAsync(original)).Should().Equal(sourceBytes);
+        // "L" is a folder link, so it is not in GetFiles.
+        Directory.GetFiles(scratch.Root).Should().BeEquivalentTo([original, file]);
+        File.Exists(scratch.PathOf("out.package")).Should().BeFalse();
     }
 
     private static void MakeReadOnly(string path)

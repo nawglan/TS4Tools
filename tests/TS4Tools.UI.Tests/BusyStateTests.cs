@@ -524,6 +524,40 @@ public sealed class BusyStateTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveCopyAs_PathOverTheLinkLimit_RefusesWithItsOwnText()
+    {
+        // GitHub issue 212: this cause of Unknown does not depend on the operating system, so the branch also runs on
+        // Windows and macOS.
+        var path = await CreatePackageFileAsync(2);
+        var bytes = await File.ReadAllBytesAsync(path);
+        try
+        {
+            Directory.CreateSymbolicLink(Path.Combine(_tempDir, "L"), _tempDir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
+        }
+
+        // 41 is more links than the walk follows on each system (40, and 32 on macOS).
+        var over = Path.Join([_tempDir, .. Enumerable.Repeat("L", 41), "copy.package"]);
+        await using (var vm = await OpenAsync(path))
+        {
+            _dialogs.SavePaths.Enqueue(over);
+
+            await vm.SaveCopyAsCommand.ExecuteAsync(null);
+
+            vm.StatusMessage.Should().Be("Cannot tell whether copy.package is the open package; choose another file.");
+        }
+
+        // Read after the package is closed: Windows does not share a file that the package holds open.
+        (await File.ReadAllBytesAsync(path)).Should().Equal(bytes);
+        // "L" is a folder link, so it is not in GetFiles.
+        Directory.GetFiles(_tempDir).Should().BeEquivalentTo([path]);
+        File.Exists(Path.Combine(_tempDir, "copy.package")).Should().BeFalse();
+    }
+
+    [Fact]
     public async Task SaveCopyAs_Stopped_WritesNothing()
     {
         var path = await CreatePackageFileAsync(2);

@@ -304,13 +304,12 @@ public sealed class FileIdentityTests : IDisposable
     [Fact]
     public void CompareCaseOnly_PathOverTheLinkLimit_IsUnknown()
     {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "the system limit of links in one lookup is the one of Linux and macOS");
         string root = FileIdentity.CanonicalPath(_dir);
-        CreateFolderLink(Path.Combine(_dir, "Self"), root);
+        CreateFolderLink(Path.Combine(_dir, "L"), root);
 
         // The walk gives up on both paths, so both results are the paths as given. Their texts differ only in the
         // letter case of the missing last name, and the results hold no names to pair.
-        string over = Path.Join([_dir, .. Enumerable.Repeat("Self", 41)]);
+        string over = Path.Join([_dir, .. Enumerable.Repeat("L", 41)]);
         string upper = Path.Join(over, "File");
         string lower = Path.Join(over, "file");
 
