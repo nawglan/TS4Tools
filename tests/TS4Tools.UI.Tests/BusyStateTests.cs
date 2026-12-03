@@ -462,6 +462,64 @@ public sealed class BusyStateTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveCopyAs_OnTheOpenPackage_IsRefusedAndWritesNothing()
+    {
+        var path = await CreatePackageFileAsync(2);
+        var bytes = await File.ReadAllBytesAsync(path);
+        var vm = await OpenAsync(path);
+        // Another spelling of the same file: the guard compares files, not text.
+        _dialogs.SavePaths.Enqueue(Path.Combine(_tempDir, ".", Path.GetFileName(path)));
+
+        await vm.SaveCopyAsCommand.ExecuteAsync(null);
+
+        vm.StatusMessage.Should().Be("A copy cannot replace the open package; use Save to save it in place.");
+        (await File.ReadAllBytesAsync(path)).Should().Equal(bytes);
+        Directory.GetFiles(_tempDir).Should().HaveCount(1, "no temporary file is left");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task SaveCopyAs_CannotTellIfOpenPackage_RefusesWithItsOwnText()
+    {
+        // GitHub issue 212: Unknown is not Same, so the text must not claim that the copy replaces the package.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
+        var folder = Path.Combine(_tempDir, "locked");
+        Directory.CreateDirectory(folder);
+        var upper = await CreatePackageFileAsync(2, Path.Combine("locked", "A.package"));
+        var lower = Path.Combine(folder, "a.package");
+        await File.WriteAllBytesAsync(lower, [1, 2, 3]);
+        var upperBytes = await File.ReadAllBytesAsync(upper);
+        Assert.SkipWhen(upperBytes.Length == 3, "temp directory is on a case-insensitive file system");
+        var vm = await OpenAsync(upper);
+        _dialogs.SavePaths.Enqueue(lower);
+
+        // Search (execute) but no read permission: the folder that decides the two spellings cannot be listed.
+        File.SetUnixFileMode(folder, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try
+        {
+            bool canList;
+            try { _ = Directory.EnumerateFileSystemEntries(folder).Any(); canList = true; }
+            catch (UnauthorizedAccessException) { canList = false; }
+            Assert.SkipWhen(canList, "the folder can still be listed (running as root?)");
+
+            await vm.SaveCopyAsCommand.ExecuteAsync(null);
+
+            vm.StatusMessage.Should().Be("Cannot tell whether a.package is the open package; choose another file.");
+            (await File.ReadAllBytesAsync(upper)).Should().Equal(upperBytes);
+            (await File.ReadAllBytesAsync(lower)).Should().Equal(1, 2, 3);
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        // No temporary file is left in the folder.
+        Directory.GetFiles(folder).Should().BeEquivalentTo([upper, lower]);
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
     public async Task SaveCopyAs_Stopped_WritesNothing()
     {
         var path = await CreatePackageFileAsync(2);

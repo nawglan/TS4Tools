@@ -538,6 +538,50 @@ public class UnpackPackTests
         (await File.ReadAllBytesAsync(original)).Should().Equal(sourceBytes);
     }
 
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task Replace_Output_CannotTellIfSameFile_IsRefusedWithItsOwnText()
+    {
+        // GitHub issue 212: Unknown is not Same, so the text must not claim that the files are the same.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
+        using var scratch = new Scratch();
+        string folder = scratch.PathOf("locked");
+        Directory.CreateDirectory(folder);
+        string upper = await TestPackages.CreateAsync(Path.Combine(folder, "A.package"), SampleResources());
+        string lower = Path.Combine(folder, "a.package");
+        await File.WriteAllBytesAsync(lower, [1, 2, 3]);
+        byte[] upperBytes = await File.ReadAllBytesAsync(upper);
+        Assert.SkipWhen(upperBytes.Length == 3, "temp directory is on a case-insensitive file system");
+        string file = scratch.PathOf("r.bin");
+        await File.WriteAllBytesAsync(file, [9]);
+
+        // Search (execute) but no read permission: the folder that decides the two spellings cannot be listed.
+        File.SetUnixFileMode(folder, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try
+        {
+            bool canList;
+            try { _ = Directory.EnumerateFileSystemEntries(folder).Any(); canList = true; }
+            catch (UnauthorizedAccessException) { canList = false; }
+            Assert.SkipWhen(canList, "the folder can still be listed (running as root?)");
+
+            var run = await CliRunner.RunAsync("replace", upper, "220557DA:80000000:0123456789ABCDEF", file,
+                "--output", lower, "--force");
+
+            run.ExitCode.Should().Be(2, run.Err);
+            run.Err.Should().Contain("cannot tell whether --output is the same file as <package>; choose another output file");
+            run.Err.Should().NotContain("omit --output");
+            (await File.ReadAllBytesAsync(upper)).Should().Equal(upperBytes);
+            (await File.ReadAllBytesAsync(lower)).Should().Equal(1, 2, 3);
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        // No output or temporary file is written.
+        Directory.GetFiles(folder).Should().BeEquivalentTo([upper, lower]);
+    }
+
     private static void MakeReadOnly(string path)
     {
         if (OperatingSystem.IsWindows())

@@ -1437,11 +1437,20 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // A copy cannot replace the open file: the package would save in place behind the resource list's back
         // (its entries are re-read on save), so the list would show stale entries and later edits could be lost.
-        if (!string.IsNullOrEmpty(PackagePath) &&
-            FileIdentity.Compare(copyPath, PackagePath) != FileMatch.Different)
+        if (!string.IsNullOrEmpty(PackagePath))
         {
-            StatusMessage = "A copy cannot replace the open package; use Save to save it in place.";
-            return;
+            var match = FileIdentity.Compare(copyPath, PackagePath);
+            if (match == FileMatch.Unknown)
+            {
+                // Same text as Save As. A guard must not guess, and Unknown has several causes, so none is named.
+                StatusMessage = $"Cannot tell whether {_fileSystem.GetFileName(copyPath)} is the open package; choose another file.";
+                return;
+            }
+            if (match == FileMatch.Same)
+            {
+                StatusMessage = "A copy cannot replace the open package; use Save to save it in place.";
+                return;
+            }
         }
 
         var copyName = _fileSystem.GetFileName(copyPath);

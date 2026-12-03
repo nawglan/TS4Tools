@@ -155,6 +155,10 @@ Same-file check (`FileIdentity.Compare` in `TS4Tools.Core`):
   could return `Same` for the file that the text names and `Different` for the file that the system opens. On Windows
   `Compare` still removes `x\..` as text, as Windows does.
 - Hard links are still not detected.
+- For `Unknown`, the two guards that refuse a write now say so. `ts4tools replace --output` exits 2 with `cannot tell
+  whether --output is the same file as <package>; choose another output file`. In the application, Save Copy As
+  shows `Cannot tell whether <name> is the open package; choose another file.` Both used the text for `Same` before,
+  which said that the files are the same. The refusal and the exit code do not change.
 
 Application (`TS4Tools.UI`), paths in error text:
 
