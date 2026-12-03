@@ -162,8 +162,14 @@ public sealed class PathRedactor
     /// <summary>The end of the Windows temp folder below a profile folder.</summary>
     private const string WindowsTempBelowProfile = @"\AppData\Local\Temp";
 
-    private static readonly Lazy<(PathRedactor Redactor, int Failures)> CurrentUser =
-        new(() => CreateCounted(ForCurrentUser, CurrentProfileOnly), LazyThreadSafetyMode.ExecutionAndPublication);
+    /// <summary>
+    /// <see cref="Default"/> and its level. Each builder stands next to its level, so the two cannot drift apart.
+    /// </summary>
+    private static readonly Lazy<(PathRedactor Redactor, PathRedactorFallback Fallback)> CurrentUser =
+        new(() => CreateWithFallback(
+                (ForCurrentUser, PathRedactorFallback.None),
+                (CurrentProfileOnly, PathRedactorFallback.ProfileOnly)),
+            LazyThreadSafetyMode.ExecutionAndPublication);
 
     private readonly PathReplacement[] _replacements;
 
@@ -216,12 +222,7 @@ public sealed class PathRedactor
     public static PathRedactor Default => CurrentUser.Value.Redactor;
 
     /// <summary>How <see cref="Default"/> was built. Reading it never throws, like <see cref="Default"/>.</summary>
-    internal static PathRedactorFallback DefaultFallback => CurrentUser.Value.Failures switch
-    {
-        0 => PathRedactorFallback.None,
-        1 => PathRedactorFallback.ProfileOnly,
-        _ => PathRedactorFallback.HidesNothing,
-    };
+    internal static PathRedactorFallback DefaultFallback => CurrentUser.Value.Fallback;
 
     /// <summary>The folders this redactor hides (trimmed of separators at the end), longest first. Read-only.</summary>
     internal IReadOnlyList<PathReplacement> Replacements { get; }
@@ -262,29 +263,40 @@ public sealed class PathRedactor
     /// with an error of its own, and a failure in one part must not turn off all redaction. The command-line tool
     /// writes a warning line when <see cref="Default"/> falls back. The application shows no sign.
     /// </summary>
-    internal static PathRedactor CreateOrNone(params Func<PathRedactor>[] factories) => CreateCounted(factories).Redactor;
-
-    /// <summary>
-    /// Like <see cref="CreateOrNone"/>, and it also gives the number of factories that failed (threw or gave null)
-    /// before the redactor was built. The number equals the length of <paramref name="factories"/> when all failed.
-    /// </summary>
-    internal static (PathRedactor Redactor, int Failures) CreateCounted(params Func<PathRedactor>[] factories)
+    internal static PathRedactor CreateOrNone(params Func<PathRedactor>[] factories)
     {
         ArgumentNullException.ThrowIfNull(factories);
-        for (int i = 0; i < factories.Length; i++)
+        return CreateWithFallback([.. factories.Select(f => (f, PathRedactorFallback.None))]).Redactor;
+    }
+
+    /// <summary>
+    /// Like <see cref="CreateOrNone"/>, and it also gives the level of the builder that worked. Each builder comes with
+    /// its level. A builder that throws or gives null fails, and the next one is tried. When all of them fail, the
+    /// result is <see cref="None"/> with <see cref="PathRedactorFallback.HidesNothing"/>. A builder with a level other
+    /// than <see cref="PathRedactorFallback.None"/> that gives a redactor with no folder to hide also gives
+    /// <see cref="PathRedactorFallback.HidesNothing"/>: the text of its own level is then false.
+    /// </summary>
+    internal static (PathRedactor Redactor, PathRedactorFallback Fallback) CreateWithFallback(
+        params (Func<PathRedactor> Build, PathRedactorFallback Level)[] builders)
+    {
+        ArgumentNullException.ThrowIfNull(builders);
+        for (int i = 0; i < builders.Length; i++)
         {
             try
             {
-                var redactor = factories[i]();
-                if (redactor is not null) return (redactor, i);
+                var (build, level) = builders[i];
+                var redactor = build();
+                if (redactor is null) continue;
+                bool fallbackHidesNothing = level != PathRedactorFallback.None && redactor.Replacements.Count == 0;
+                return (redactor, fallbackHidesNothing ? PathRedactorFallback.HidesNothing : level);
             }
             // Any failure: the redactor must never throw in an error handler.
             catch (Exception ex)
             {
-                TraceFailure(i, factories.Length, ex);
+                TraceFailure(i, builders.Length, ex);
             }
         }
-        return (None, factories.Length);
+        return (None, PathRedactorFallback.HidesNothing);
     }
 
     /// <summary>

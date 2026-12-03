@@ -166,6 +166,36 @@ public class ScanRootNamesTests
     }
 
     [Fact]
+    public void NameRoots_IdentityIsAHiddenFolder_TakesTheToken()
+    {
+        // A link /tmp/p to the profile: no spelling is the profile by its text, but its identity is.
+        var named = ScanPaths.NameRoots(Unix, [("/tmp/x", "/tmp/x", "/srv/x"), ("/tmp/p", "/tmp/p", "/home/al")],
+            [new HiddenFolder("/home/al", "~")]);
+
+        named.Select(r => r.Name).Should().Equal("x", "~");
+        named[1].GeneratedName.Should().BeFalse();
+        named[1].FullPath.Should().Be("/tmp/p");
+    }
+
+    [Fact]
+    public void NameRoots_Windows_IdentityIsAHiddenFolder_TakesTheTokenOverAFolderNamedLikeIt()
+    {
+        var named = ScanPaths.NameRoots(Windows,
+            [(@"E:\%USERPROFILE%", @"E:\%USERPROFILE%", @"E:\%USERPROFILE%"), (@"D:\p", @"D:\p", @"C:\USERS\AL")],
+            [new HiddenFolder(@"C:\Users\al", "%USERPROFILE%")]);
+
+        named.Select(r => r.Name).Should().Equal("%USERPROFILE%#2", "%USERPROFILE%");
+    }
+
+    [Theory]
+    // Below or above the hidden folder by identity: the root keeps its own name.
+    [InlineData("/home/al/Mods")]
+    [InlineData("/home")]
+    public void NameRoots_IdentityIsNotTheHiddenFolder_KeepsItsOwnName(string identity) =>
+        ScanPaths.NameRoots(Unix, [("/tmp/p", "/tmp/p", identity)], [new HiddenFolder("/home/al", "~")])
+            .Single().Name.Should().Be("p");
+
+    [Fact]
     public void ScanRootAndDetail_PathArguments_IsACopy()
     {
         var positions = new List<int> { 1, 2 };

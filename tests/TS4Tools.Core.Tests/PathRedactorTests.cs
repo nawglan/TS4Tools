@@ -229,29 +229,53 @@ public class PathRedactorTests
         PathRedactor.CreateOrNone(() => throw new InvalidOperationException("alias"), () => throw new PlatformNotSupportedException())
             .Should().BeSameAs(PathRedactor.None);
 
+    /// <summary>The two builders of <see cref="PathRedactor.Default"/>, with fakes in their place.</summary>
+    private static (PathRedactor Redactor, PathRedactorFallback Fallback) WithFallback(
+        Func<PathRedactor> full, Func<PathRedactor> profileOnly) =>
+        PathRedactor.CreateWithFallback((full, PathRedactorFallback.None), (profileOnly, PathRedactorFallback.ProfileOnly));
+
     [Fact]
-    public void CreateCounted_FirstFactoryWorks_ReportsNoFailure()
+    public void CreateWithFallback_FirstBuilderWorks_GivesNone()
     {
-        var (redactor, failures) = PathRedactor.CreateCounted(() => Unix(), () => throw new InvalidOperationException("alias"));
-        failures.Should().Be(0);
+        var (redactor, fallback) = WithFallback(() => Unix(), () => throw new InvalidOperationException("alias"));
+        fallback.Should().Be(PathRedactorFallback.None);
         redactor.Redact("'/home/al/x'").Should().Be("'~/x'");
     }
 
     [Fact]
-    public void CreateCounted_FirstFactoryThrows_ReportsOneFailure()
+    public void CreateWithFallback_FirstBuilderThrows_GivesProfileOnly()
     {
-        var (redactor, failures) = PathRedactor.CreateCounted(() => throw new InvalidOperationException("alias"), () => Unix());
-        failures.Should().Be(1);
+        var (redactor, fallback) = WithFallback(() => throw new InvalidOperationException("alias"), () => Unix());
+        fallback.Should().Be(PathRedactorFallback.ProfileOnly);
         redactor.Redact("'/home/al/x'").Should().Be("'~/x'");
     }
 
     [Fact]
-    public void CreateCounted_AllFactoriesThrow_ReportsAllFailuresAndNone()
+    public void CreateWithFallback_AllBuildersThrow_GivesHidesNothingAndNone()
     {
-        var (redactor, failures) = PathRedactor.CreateCounted(
+        var (redactor, fallback) = WithFallback(
             () => throw new InvalidOperationException("alias"), () => throw new PlatformNotSupportedException());
-        failures.Should().Be(2);
+        fallback.Should().Be(PathRedactorFallback.HidesNothing);
         redactor.Should().BeSameAs(PathRedactor.None);
+        redactor.Redact("'/home/al/x'").Should().Be("'/home/al/x'");
+    }
+
+    [Fact]
+    public void CreateWithFallback_FirstBuilderThrowsAndSecondHidesNothing_GivesHidesNothing()
+    {
+        // A profile folder that is a file system root (HOME=/) gives a redactor with no folder to hide.
+        var (redactor, fallback) = WithFallback(() => throw new InvalidOperationException("alias"), () => Unix("/"));
+        fallback.Should().Be(PathRedactorFallback.HidesNothing);
+        redactor.Replacements.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void CreateWithFallback_FirstBuilderHidesNothing_GivesNone()
+    {
+        // HOME=/ with the full builder: nothing to hide, and nothing lost.
+        var (redactor, fallback) = WithFallback(() => Unix("/"), () => throw new InvalidOperationException("alias"));
+        fallback.Should().Be(PathRedactorFallback.None);
+        redactor.Replacements.Should().BeEmpty();
     }
 
     [Fact]

@@ -145,18 +145,83 @@ public class ScanNestedRootsTests
         failure.Message.Should().NotContain("MARKER_ACCOUNT");
     }
 
+    [Theory]
+    [InlineData("top", "profile")]
+    [InlineData("profile", "top")]
+    [InlineData("profile")]
+    public async Task ScanAsync_RootIsTheProfileThroughALink_NoTextShowsTheAccountName(params string[] names)
+    {
+        // Before, the root h/MARKER_ACCOUNT won the package and took the last name of its text, MARKER_ACCOUNT.
+        using var scratch = new Scratch();
+        var (redactor, locked, top, link) = await ProfileBelowALinkAsync(scratch);
+        string viaLink = Path.Combine(link, "MARKER_ACCOUNT");
+        string[] roots = [.. names.Select(n => n == "profile" ? viaLink : top)];
+        string token = PathRules.Current.ProfileToken;
+
+        var (report, failure) = await ScanLockedAsync(redactor, locked, roots);
+
+        report.PackagesScanned.Should().Be(1);
+        report.Roots.Should().Contain(token).And.NotContain(r => r.Contains("MARKER_ACCOUNT"));
+        report.RootDetails.Single(d => d.Name == token).GeneratedName.Should().BeFalse();
+        failure.Package.Should().NotContain("MARKER_ACCOUNT");
+        failure.Message.Should().NotContain("MARKER_ACCOUNT");
+        if (roots.Length > 1)
+        {
+            PathAndMessageAre(failure, token + "/Mods/x.package");
+        }
+        else
+        {
+            // One root: the package path has no prefix, and the message starts with the root name, as for any root.
+            failure.Package.Should().Be("Mods/x.package");
+            failure.Message.Should().Contain("'" + Path.Combine(token, "Mods", "x.package") + "'");
+        }
+    }
+
+    [Theory]
+    [InlineData("top")]
+    [InlineData("profile")]
+    [InlineData("top", "profile")]
+    public async Task ScanAsync_ProfileTextGoesThroughALink_NoTextShowsTheAccountName(params string[] names)
+    {
+        // The profile folder is known as h/MARKER_ACCOUNT, and the roots are given without the link, so the text of
+        // each root is its identity.
+        using var scratch = new Scratch();
+        var (_, locked, top, link) = await ProfileBelowALinkAsync(scratch);
+        var redactor = new PathRedactor(Path.Combine(link, "MARKER_ACCOUNT"), null, PathRules.Current);
+        string profile = Path.Combine(top, "home", "MARKER_ACCOUNT");
+        string[] roots = [.. names.Select(n => n == "profile" ? profile : top)];
+        string token = PathRules.Current.ProfileToken;
+
+        var (report, failure) = await ScanLockedAsync(redactor, locked, roots);
+
+        report.PackagesScanned.Should().Be(1);
+        report.Roots.Should().NotContain(r => r.Contains("MARKER_ACCOUNT"));
+        failure.Package.Should().NotContain("MARKER_ACCOUNT");
+        failure.Message.Should().NotContain("MARKER_ACCOUNT");
+        if (names.Contains("profile")) report.Roots.Should().Contain(token);
+        if (names.Length > 1 || names[0] == "top") failure.Package.Should().Be(token + "/Mods/x.package");
+    }
+
     /// <summary>The root of <paramref name="fullPath"/> with its identity, named as a single root.</summary>
     private static ScanRoot Root(PathRedactor redactor, PathCanonicalizer canonicalizer, string fullPath) =>
-        ScanPaths.NameRoots(redactor, [(fullPath, fullPath, ScanPaths.Identity(canonicalizer, fullPath))]).Single();
+        ScanPaths.NameRoots(redactor, [(fullPath, fullPath, ScanPaths.Identity(canonicalizer, fullPath))],
+            ScanPaths.HiddenFolders(redactor, canonicalizer, CancellationToken.None)).Single();
+
+    /// <summary><see cref="ScanPaths.WithHiddenFolderAliases"/> for one root.</summary>
+    private static PathRedactor Aliased(PathRedactor redactor, string fullPath)
+    {
+        var canonicalizer = new PathCanonicalizer();
+        return ScanPaths.WithHiddenFolderAliases(redactor, [Root(redactor, canonicalizer, fullPath)],
+            ScanPaths.HiddenFolders(redactor, canonicalizer, CancellationToken.None));
+    }
 
     [Fact]
     public async Task WithHiddenFolderAliases_RootIsALinkAboveTheProfile_HidesTheProfileBelowTheLink()
     {
         using var scratch = new Scratch();
         var (redactor, _, _, link) = await ProfileBelowALinkAsync(scratch);
-        var canonicalizer = new PathCanonicalizer();
 
-        var aliased = ScanPaths.WithHiddenFolderAliases(redactor, [Root(redactor, canonicalizer, link)], canonicalizer);
+        var aliased = Aliased(redactor, link);
 
         string sep = Path.DirectorySeparatorChar.ToString();
         aliased.Redact(Path.Combine(link, "MARKER_ACCOUNT", "Mods")).Should().Be(PathRules.Current.ProfileToken + sep + "Mods");
@@ -167,38 +232,83 @@ public class ScanNestedRootsTests
     {
         using var scratch = new Scratch();
         var (redactor, _, top, _) = await ProfileBelowALinkAsync(scratch);
-        var canonicalizer = new PathCanonicalizer();
 
-        var aliased = ScanPaths.WithHiddenFolderAliases(redactor, [Root(redactor, canonicalizer, top)], canonicalizer);
-
-        aliased.Replacements.Should().Equal(redactor.Replacements);
+        Aliased(redactor, top).Replacements.Should().Equal(redactor.Replacements);
     }
 
     [Fact]
-    public async Task WithHiddenFolderAliases_RootIsALinkToTheProfile_AddsNothing()
+    public async Task NameRoots_RootIsALinkToTheProfile_TakesTheTokenAndAddsNoAlias()
     {
-        // The root keeps the name of the link (p), and nothing below it shows the account name.
+        // The root takes the token, so WithRoots hides its path. Before, it kept the name of the link (p).
         using var scratch = new Scratch();
         var (redactor, _, _, _) = await ProfileBelowALinkAsync(scratch);
         string p = scratch.PathOf("p");
         ScanRootIdentityTests.CreateLink(p, redactor.Replacements[0].Path, isFolder: true);
-        var canonicalizer = new PathCanonicalizer();
 
-        var aliased = ScanPaths.WithHiddenFolderAliases(redactor, [Root(redactor, canonicalizer, p)], canonicalizer);
+        var root = Root(redactor, new PathCanonicalizer(), p);
 
-        aliased.Replacements.Should().Equal(redactor.Replacements);
+        root.Name.Should().Be(PathRules.Current.ProfileToken);
+        root.GeneratedName.Should().BeFalse();
+        Aliased(redactor, p).Replacements.Should().Equal(redactor.Replacements);
     }
 
     [Fact]
-    public void WithHiddenFolderAliases_HiddenFolderUnderTheRulesOfAnotherSystem_IsSkipped()
+    public async Task NameRoots_RootIsALinkToAFolderBelowTheProfile_KeepsItsOwnName()
     {
-        // A fake redactor of a test: the path cannot be resolved on every system, and that must not throw.
-        var redactor = new PathRedactor(OperatingSystem.IsWindows() ? "/home/al" : @"C:\Users\al", null, PathRules.Windows);
         using var scratch = new Scratch();
+        var (redactor, _, _, _) = await ProfileBelowALinkAsync(scratch);
+        string mods = scratch.PathOf("ModsLink");
+        ScanRootIdentityTests.CreateLink(mods, Path.Combine(redactor.Replacements[0].Path, "Mods"), isFolder: true);
+
+        Root(redactor, new PathCanonicalizer(), mods).Name.Should().Be("ModsLink");
+    }
+
+    [Fact]
+    public void HiddenFolders_HiddenFolderThatIsNoFullPathOnThisSystem_IsSkipped()
+    {
+        // Path.IsPathFullyQualified skips it before the canonicalizer sees it.
+        var redactor = new PathRedactor(OperatingSystem.IsWindows() ? "/home/al" : @"C:\Users\al", null, PathRules.Windows);
+
+        ScanPaths.HiddenFolders(redactor, new PathCanonicalizer(), CancellationToken.None).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void HiddenFolders_PathTextThatGetFullPathRejects_IsSkipped()
+    {
+        var redactor = new PathRedactor(Path.Combine(Path.GetTempPath(), "a\0b"), null, PathRules.Current);
+
+        ScanPaths.HiddenFolders(redactor, new PathCanonicalizer(), CancellationToken.None).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task HiddenFolders_TwoHiddenFoldersWithOneIdentity_GiveOneEntryAndOneAlias()
+    {
+        // As the profile and its Windows short form: two spellings of one folder with one token.
+        using var scratch = new Scratch();
+        var (plain, _, _, link) = await ProfileBelowALinkAsync(scratch);
+        string token = PathRules.Current.ProfileToken;
+        var redactor = new PathRedactor(
+            [new PathReplacement(plain.Replacements[0].Path, token), new PathReplacement(Path.Combine(link, "MARKER_ACCOUNT"), token)],
+            PathRules.Current);
         var canonicalizer = new PathCanonicalizer();
 
-        var aliased = ScanPaths.WithHiddenFolderAliases(redactor, [Root(redactor, canonicalizer, scratch.Root)], canonicalizer);
+        var hidden = ScanPaths.HiddenFolders(redactor, canonicalizer, CancellationToken.None);
+        string other = scratch.PathOf("other");
+        ScanRootIdentityTests.CreateLink(other, scratch.PathOf("top"), isFolder: true);
+        var aliased = ScanPaths.WithHiddenFolderAliases(redactor, [Root(redactor, canonicalizer, other)], hidden);
 
-        aliased.Replacements.Should().Equal(redactor.Replacements);
+        hidden.Should().ContainSingle();
+        aliased.Replacements.Should().HaveCount(redactor.Replacements.Count + 1);
+    }
+
+    [Fact]
+    public void HiddenFolders_Cancelled_Throws()
+    {
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        var redactor = new PathRedactor(Path.GetTempPath(), null, PathRules.Current);
+
+        FluentActions.Invoking(() => ScanPaths.HiddenFolders(redactor, new PathCanonicalizer(), cancelled.Token))
+            .Should().Throw<OperationCanceledException>();
     }
 }

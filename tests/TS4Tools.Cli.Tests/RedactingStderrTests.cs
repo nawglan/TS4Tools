@@ -344,10 +344,28 @@ public class RedactingStderrTests
         CliApp.WriteRedactorFallbackWarning(writer, fallback);
 
         var text = writer.ToString();
-        text.Should().StartWith("warning: ").And.EndWith(Environment.NewLine);
+        // CHANGELOG.md tells scripts that the line starts with "warning: this run".
+        text.Should().StartWith("warning: this run ").And.EndWith(Environment.NewLine);
         text.TrimEnd().Should().NotContain("\n");
         text.Should().Contain("issue");
     }
+
+    [Fact]
+    public void RedactorFallbackWarning_EveryLevelButNone_GivesAWarningLine()
+    {
+        // PathRedactorFallback is internal, so a [Theory] cannot take it as a parameter.
+        foreach (var fallback in Enum.GetValues<PathRedactorFallback>())
+        {
+            if (fallback == PathRedactorFallback.None)
+                CliApp.RedactorFallbackWarning(fallback).Should().BeNull();
+            else
+                AssertOneWarningLine(fallback);
+        }
+    }
+
+    [Fact]
+    public void RedactorFallbackWarning_LevelWithoutItsOwnText_GivesTheGeneralWarning() =>
+        CliApp.RedactorFallbackWarning((PathRedactorFallback)99).Should().StartWith("this run can show the user profile folder");
 
     [Fact]
     public void RedactorFallbackWarning_TheTwoLevelsHaveDifferentText() =>
