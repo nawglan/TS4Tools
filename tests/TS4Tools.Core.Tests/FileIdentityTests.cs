@@ -302,6 +302,21 @@ public sealed class FileIdentityTests : IDisposable
     }
 
     [Fact]
+    public void CompareCaseOnly_PathOverTheLinkLimit_IsUnknown()
+    {
+        string root = FileIdentity.CanonicalPath(_dir);
+        CreateFolderLink(Path.Combine(_dir, "L"), root);
+
+        // The walk gives up on both paths, so both results are the paths as given. Their texts differ only in the
+        // letter case of the missing last name, and the results hold no names to pair.
+        string over = Path.Join([_dir, .. Enumerable.Repeat("L", 41)]);
+        string upper = Path.Join(over, "File");
+        string lower = Path.Join(over, "file");
+
+        FileIdentity.CompareCaseOnly(upper, lower, new PathCanonicalizer()).Should().Be(FileMatch.Unknown);
+    }
+
+    [Fact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void CanonicalPath_FolderWithoutSearchPermission_NameCountsAsMissing()
     {
@@ -902,11 +917,12 @@ public sealed class FileIdentityTests : IDisposable
         string canonicalFolder = FileIdentity.CanonicalPath(folder);
         canonicalizer.UseListing(canonicalFolder, PathCanonicalizer.FolderListing.FromNames(listed));
 
-        string result = canonicalizer.Resolve(Path.Combine(folder, "FOO.package"));
+        PathCanonicalizer.Resolution resolution = canonicalizer.ResolveNames(Path.Combine(folder, "FOO.package"));
+        string result = resolution.Path.Text;
 
         result.Should().Be(Path.Join(canonicalFolder, spelling));
-        // The walk marks the candidate, the name as given.
-        canonicalizer.IsUndecided(Path.Join(canonicalFolder, "FOO.package")).Should().Be(!decided);
+        // The walk marks the last name of the result. An undecided name stays as given.
+        resolution.Path.Undecided.Should().Be(!decided);
     }
 
     [Fact]
@@ -952,16 +968,183 @@ public sealed class FileIdentityTests : IDisposable
             Assert.SkipWhen(canList, "the folder can still be listed (running as root?)");
 
             var canonicalizer = new PathCanonicalizer();
+            var undecided = new Dictionary<string, bool>();
             foreach (string path in digitsFirst ? new[] { digits, letters } : [letters, digits])
-                canonicalizer.Resolve(path).Should().Be(path);
+            {
+                PathCanonicalizer.Resolution resolution = canonicalizer.ResolveNames(path);
+                resolution.Path.Text.Should().Be(path);
+                undecided[path] = resolution.Path.Undecided;
+            }
 
             // "A.package" needs the listing, which fails. "123" has one spelling, whatever the batch saw before.
-            canonicalizer.IsUndecided(letters).Should().BeTrue();
-            canonicalizer.IsUndecided(digits).Should().BeFalse();
+            undecided[letters].Should().BeTrue();
+            undecided[digits].Should().BeFalse();
         }
         finally
         {
             File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
+    // The walk gives the undecided mark with each name of the result (GitHub issue 213), so Compare does not find it
+    // through the text. The mark of a name in a link target goes with the target that the batch keeps.
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PathCanonicalizer_GivenListing_UndecidedNameInLinkTargetKeepsItsMark(bool linkFirst)
+    {
+        string folder = CreateFolder("d");
+        string upper = Path.Combine(folder, "FOO.package");
+        File.WriteAllText(upper, "upper");
+        if (!File.Exists(Path.Combine(folder, "fOO.package")))
+        {
+            // The file system keeps case apart: a second entry makes the probe exist, and "Foo.package" must exist.
+            File.WriteAllText(Path.Combine(folder, "fOO.package"), "probe");
+            File.WriteAllText(Path.Combine(folder, "Foo.package"), "open");
+        }
+        string link = Path.Combine(_dir, "Link");
+        try
+        {
+            File.CreateSymbolicLink(link, Path.Combine("d", "FOO.package"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
+        }
+        string canonicalFolder = FileIdentity.CanonicalPath(folder);
+        var canonicalizer = new PathCanonicalizer();
+        // Two listed names fold to "FOO.package", so the listing proves nothing for it.
+        canonicalizer.UseListing(canonicalFolder, PathCanonicalizer.FolderListing.FromNames(["Foo.package", "foo.package"]));
+
+        PathCanonicalizer.Resolution first = canonicalizer.ResolveNames(linkFirst ? link : upper);
+        PathCanonicalizer.Resolution second = canonicalizer.ResolveNames(linkFirst ? upper : link);
+        PathCanonicalizer.Resolution again = canonicalizer.ResolveNames(link);
+
+        foreach (PathCanonicalizer.Resolution resolution in new[] { first, second, again })
+        {
+            resolution.GaveUp.Should().BeFalse();
+            resolution.Path.Text.Should().Be(Path.Join(canonicalFolder, "FOO.package"));
+            resolution.Path.Undecided.Should().BeTrue();
+            resolution.Path.Parent!.Undecided.Should().BeFalse("only the name in \"d\" is undecided");
+        }
+        FileIdentity.CompareCaseOnly(link, Path.Combine(folder, "Foo.package"), canonicalizer)
+            .Should().Be(FileMatch.Unknown);
+    }
+
+    [Fact]
+    public void CompareCaseOnly_GivenListing_UndecidedFolderAboveMissingName_IsUnknown()
+    {
+        string parent = CreateFolder("p");
+        string upper = CreateFolder("p", "SUB");
+        if (!Directory.Exists(Path.Combine(parent, "sUB")))
+        {
+            // The file system keeps case apart: a second entry makes the probe exist, and "Sub" must exist.
+            CreateFolder("p", "sUB");
+            CreateFolder("p", "Sub");
+        }
+        var canonicalizer = new PathCanonicalizer();
+        canonicalizer.UseListing(FileIdentity.CanonicalPath(parent),
+            PathCanonicalizer.FolderListing.FromNames(["Sub", "sub"]));
+
+        // "SUB" is undecided and the names below it are missing: the mark of the folder decides.
+        FileIdentity.CompareCaseOnly(
+                Path.Combine(upper, "new.package"), Path.Combine(parent, "Sub", "new.package"), canonicalizer)
+            .Should().Be(FileMatch.Unknown);
+        // The same names differ only in the missing file name, which is not undecided.
+        FileIdentity.CompareCaseOnly(
+                Path.Combine(upper, "new.package"), Path.Combine(upper, "NEW.package"), canonicalizer)
+            .Should().Be(FileMatch.Different);
+    }
+
+    // A batch asks the file system about a name one time (GitHub issue 214). FileSystemCalls counts each call, so the
+    // tests compare exact counts.
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PathCanonicalizer_SecondPathWithSameParentFolders_AsksOnlyAboutItsOwnName(bool decideCase)
+    {
+        string folder = CreateFolder("Alpha", "Beta", "Gamma");
+        string first = Path.Combine(folder, "1");
+        string second = Path.Combine(folder, "2");
+        File.WriteAllText(first, "x");
+        File.WriteAllText(second, "x");
+
+        var batch = new PathCanonicalizer(decideCase);
+        batch.Resolve(first);
+        int afterFirst = batch.FileSystemCalls;
+        batch.Resolve(second).Should().Be(new PathCanonicalizer(decideCase).Resolve(second));
+        int forSecond = batch.FileSystemCalls - afterFirst;
+
+        // The work for the name "2" alone: a path with "2" less the path without it, each in a new batch.
+        var withoutName = new PathCanonicalizer(decideCase);
+        withoutName.Resolve(folder);
+        var withName = new PathCanonicalizer(decideCase);
+        withName.Resolve(second);
+        forSecond.Should().Be(withName.FileSystemCalls - withoutName.FileSystemCalls);
+        // "2" has no cased letter, so it needs one link test and one existence test, and no probe.
+        forSecond.Should().Be(2);
+
+        // A path that the batch has resolved asks nothing.
+        batch.Resolve(second);
+        batch.FileSystemCalls.Should().Be(afterFirst + forSecond);
+    }
+
+    /// <summary>Makes the links L0 to L44 in the test folder, each to the next, and L44 to the folder Target.</summary>
+    private string CreateLongLinkChain()
+    {
+        string target = CreateFolder("Target");
+        CreateFolderLink(Path.Combine(_dir, "L44"), target);
+        for (int i = 43; i >= 0; i--)
+            CreateFolderLink(Path.Combine(_dir, $"L{i}"), $"L{i + 1}");
+        return target;
+    }
+
+    [Fact]
+    public void PathCanonicalizer_LinkWithTooLongChain_IsReadOneTimePerBatch()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the limit of links in one lookup is the one of Linux and macOS");
+        CreateLongLinkChain();
+        string link = Path.Combine(_dir, "L0");
+        string under = Path.Combine(link, "x");
+        string root = FileIdentity.CanonicalPath(_dir);
+
+        var batch = new PathCanonicalizer();
+        batch.Resolve(link).Should().Be(Path.Join(root, "L0"));
+        int afterFirst = batch.FileSystemCalls;
+        batch.Resolve(under).Should().Be(Path.Join(root, "L0", "x"));
+        int forSecond = batch.FileSystemCalls - afterFirst;
+
+        // The second use of L0 reads none of its chain: only the work for "x" is new.
+        var withoutName = new PathCanonicalizer();
+        withoutName.Resolve(link);
+        var withName = new PathCanonicalizer();
+        withName.Resolve(under);
+        forSecond.Should().Be(withName.FileSystemCalls - withoutName.FileSystemCalls);
+        (withoutName.FileSystemCalls - afterFirst).Should().Be(0, "a new batch does the same work for the first path");
+        afterFirst.Should().BeGreaterThan(32, "the first use reads the whole chain");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PathCanonicalizer_LongLinkChain_ResultsDoNotDependOnOrder(bool shortFirst)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the limit of links in one lookup is the one of Linux and macOS");
+        string target = CreateLongLinkChain();
+        string root = FileIdentity.CanonicalPath(_dir);
+        string longChain = Path.Combine(_dir, "L0");
+        string shortChain = Path.Combine(_dir, "L30");
+        string expectedLong = Path.Join(root, "L0");
+        string expectedShort = FileIdentity.CanonicalPath(target);
+
+        var canonicalizer = new PathCanonicalizer();
+        foreach (string path in shortFirst
+            ? new[] { shortChain, longChain, shortChain, longChain }
+            : [longChain, shortChain, longChain, shortChain])
+        {
+            canonicalizer.Resolve(path).Should().Be(path == longChain ? expectedLong : expectedShort, path);
         }
     }
 

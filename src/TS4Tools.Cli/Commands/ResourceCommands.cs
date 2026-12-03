@@ -70,7 +70,10 @@ internal static class ResourceCommands
         string target = source;
         if (output != null)
         {
-            if (FileIdentity.Compare(output, source) != FileMatch.Different)
+            var match = FileIdentity.Compare(output, source);
+            if (match == FileMatch.Unknown)
+                throw new UsageException("cannot tell whether --output is the same file as <package>; choose another output file");
+            if (match == FileMatch.Same)
                 throw new UsageException("--output is the same file as <package>; omit --output to replace in place");
             if (File.Exists(output) && !args.Has("--force"))
                 throw new CliException($"output package exists: {output} (use --force to overwrite)");

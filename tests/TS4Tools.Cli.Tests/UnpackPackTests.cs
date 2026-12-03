@@ -507,7 +507,8 @@ public class UnpackPackTests
             "--output", original, "--force");
 
         run.ExitCode.Should().Be(2);
-        run.Err.Should().Contain("same file as <package>");
+        run.Err.Should().Contain("--output is the same file as <package>; omit --output to replace in place");
+        run.Err.Should().NotContain("cannot tell");
         (await File.ReadAllBytesAsync(original)).Should().Equal(sourceBytes);
     }
 
@@ -534,8 +535,87 @@ public class UnpackPackTests
             "--output", Path.Combine(linkedFolder, "p.package"), "--force");
 
         run.ExitCode.Should().Be(2, run.Err);
-        run.Err.Should().Contain("same file as <package>");
+        run.Err.Should().Contain("--output is the same file as <package>; omit --output to replace in place");
+        run.Err.Should().NotContain("cannot tell");
         (await File.ReadAllBytesAsync(original)).Should().Equal(sourceBytes);
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task Replace_Output_CannotTellIfSameFile_IsRefusedWithItsOwnText()
+    {
+        // GitHub issue 212: Unknown is not Same, so the text must not claim that the files are the same.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
+        using var scratch = new Scratch();
+        string folder = scratch.PathOf("locked");
+        Directory.CreateDirectory(folder);
+        string upper = await TestPackages.CreateAsync(Path.Combine(folder, "A.package"), SampleResources());
+        string lower = Path.Combine(folder, "a.package");
+        await File.WriteAllBytesAsync(lower, [1, 2, 3]);
+        byte[] upperBytes = await File.ReadAllBytesAsync(upper);
+        Assert.SkipWhen(upperBytes.Length == 3, "temp directory is on a case-insensitive file system");
+        string file = scratch.PathOf("r.bin");
+        await File.WriteAllBytesAsync(file, [9]);
+
+        // Search (execute) but no read permission: the folder that decides the two spellings cannot be listed.
+        File.SetUnixFileMode(folder, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try
+        {
+            bool canList;
+            try { _ = Directory.EnumerateFileSystemEntries(folder).Any(); canList = true; }
+            catch (UnauthorizedAccessException) { canList = false; }
+            Assert.SkipWhen(canList, "the folder can still be listed (running as root?)");
+
+            var run = await CliRunner.RunAsync("replace", upper, "220557DA:80000000:0123456789ABCDEF", file,
+                "--output", lower, "--force");
+
+            run.ExitCode.Should().Be(2, run.Err);
+            run.Err.Should().Contain("cannot tell whether --output is the same file as <package>; choose another output file");
+            run.Err.Should().NotContain("omit --output");
+            (await File.ReadAllBytesAsync(upper)).Should().Equal(upperBytes);
+            (await File.ReadAllBytesAsync(lower)).Should().Equal(1, 2, 3);
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        // No output or temporary file is written.
+        Directory.GetFiles(folder).Should().BeEquivalentTo([upper, lower]);
+    }
+
+    [Fact]
+    public async Task Replace_Output_PathOverTheLinkLimit_IsRefusedWithItsOwnText()
+    {
+        // GitHub issue 212: this cause of Unknown does not depend on the operating system, so the branch also runs on
+        // Windows and macOS.
+        using var scratch = new Scratch();
+        string original = await TestPackages.CreateAsync(scratch.PathOf("p.package"), SampleResources());
+        byte[] sourceBytes = await File.ReadAllBytesAsync(original);
+        string file = scratch.PathOf("r.bin");
+        await File.WriteAllBytesAsync(file, [9]);
+        try
+        {
+            Directory.CreateSymbolicLink(scratch.PathOf("L"), scratch.Root);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
+        }
+
+        // 41 is more links than the walk follows on each system (40, and 32 on macOS).
+        string over = Path.Join([scratch.Root, .. Enumerable.Repeat("L", 41), "out.package"]);
+
+        var run = await CliRunner.RunAsync("replace", original, "220557DA:80000000:0123456789ABCDEF", file,
+            "--output", over, "--force");
+
+        run.ExitCode.Should().Be(2, run.Err);
+        run.Err.Should().Contain("cannot tell whether --output is the same file as <package>; choose another output file");
+        run.Err.Should().NotContain("omit --output");
+        (await File.ReadAllBytesAsync(original)).Should().Equal(sourceBytes);
+        // "L" is a folder link, so it is not in GetFiles.
+        Directory.GetFiles(scratch.Root).Should().BeEquivalentTo([original, file]);
+        File.Exists(scratch.PathOf("out.package")).Should().BeFalse();
     }
 
     private static void MakeReadOnly(string path)

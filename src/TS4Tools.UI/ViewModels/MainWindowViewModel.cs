@@ -1277,6 +1277,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     }
 
     /// <summary>
+    /// The text of Save As and Save Copy As when <see cref="FileIdentity.Compare"/> cannot tell whether
+    /// <paramref name="path"/> is the open package.
+    /// </summary>
+    private string CannotTellIfOpenPackageMessage(string path) =>
+        $"Cannot tell whether {_fileSystem.GetFileName(path)} is the open package; choose another file.";
+
+    /// <summary>
     /// Saves the package to a new file chosen by the user and makes that file the current package.
     /// </summary>
     /// <param name="owner">The holder of a batch that saves while it holds the busy state; see
@@ -1305,7 +1312,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         var match = string.IsNullOrEmpty(PackagePath) ? FileMatch.Different : FileIdentity.Compare(path, PackagePath);
         if (match == FileMatch.Unknown)
         {
-            StatusMessage = $"Cannot tell whether {_fileSystem.GetFileName(path)} is the open package; choose another file.";
+            StatusMessage = CannotTellIfOpenPackageMessage(path);
             return SaveNotDone();
         }
         if (match == FileMatch.Same && !IsReadOnly)
@@ -1437,11 +1444,20 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // A copy cannot replace the open file: the package would save in place behind the resource list's back
         // (its entries are re-read on save), so the list would show stale entries and later edits could be lost.
-        if (!string.IsNullOrEmpty(PackagePath) &&
-            FileIdentity.Compare(copyPath, PackagePath) != FileMatch.Different)
+        if (!string.IsNullOrEmpty(PackagePath))
         {
-            StatusMessage = "A copy cannot replace the open package; use Save to save it in place.";
-            return;
+            var match = FileIdentity.Compare(copyPath, PackagePath);
+            if (match == FileMatch.Unknown)
+            {
+                // Same text as Save As. A guard must not guess, and Unknown has several causes, so none is named.
+                StatusMessage = CannotTellIfOpenPackageMessage(copyPath);
+                return;
+            }
+            if (match == FileMatch.Same)
+            {
+                StatusMessage = "A copy cannot replace the open package; use Save to save it in place.";
+                return;
+            }
         }
 
         var copyName = _fileSystem.GetFileName(copyPath);
