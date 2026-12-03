@@ -8,6 +8,11 @@ namespace TS4Tools.UI.Tests.Mocks;
 /// <remarks>
 /// This mock provides in-memory file system operations for unit testing
 /// without accessing the actual file system.
+/// <para>
+/// The product calls some methods from a thread-pool thread (Export to Folder, GitHub issue 202), so every method
+/// takes a lock around the log and the dictionaries. A test reads <see cref="OperationLog"/> and
+/// <see cref="WrittenFiles"/> after the operation ended (after an await, which orders the accesses).
+/// </para>
 /// </remarks>
 public sealed class MockFileSystemService : IFileSystemService
 {
@@ -15,6 +20,7 @@ public sealed class MockFileSystemService : IFileSystemService
     private readonly Dictionary<string, string> _textFiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTime> _lastWriteTimes = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _directories = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Lock _lock = new();
 
     /// <summary>
     /// Tracks all operations performed for verification in tests.
@@ -41,8 +47,11 @@ public sealed class MockFileSystemService : IFileSystemService
     /// </summary>
     public void SetupFile(string path, byte[] content)
     {
-        _files[path] = content;
-        _lastWriteTimes[path] = DateTime.UtcNow;
+        lock (_lock)
+        {
+            _files[path] = content;
+            _lastWriteTimes[path] = DateTime.UtcNow;
+        }
     }
 
     /// <summary>
@@ -50,8 +59,11 @@ public sealed class MockFileSystemService : IFileSystemService
     /// </summary>
     public void SetupTextFile(string path, string content)
     {
-        _textFiles[path] = content;
-        _lastWriteTimes[path] = DateTime.UtcNow;
+        lock (_lock)
+        {
+            _textFiles[path] = content;
+            _lastWriteTimes[path] = DateTime.UtcNow;
+        }
     }
 
     /// <summary>
@@ -59,7 +71,7 @@ public sealed class MockFileSystemService : IFileSystemService
     /// </summary>
     public void SetupLastWriteTime(string path, DateTime time)
     {
-        _lastWriteTimes[path] = time;
+        lock (_lock) _lastWriteTimes[path] = time;
     }
 
     /// <summary>
@@ -93,13 +105,34 @@ public sealed class MockFileSystemService : IFileSystemService
     /// The path of the single written file that holds <paramref name="data"/>; throws if no file or more than one
     /// file holds it.
     /// </summary>
-    public string SingleFileWith(byte[] data) =>
-        _files.Where(f => f.Value.AsSpan().SequenceEqual(data)).Select(f => f.Key).Single();
+    public string SingleFileWith(byte[] data)
+    {
+        lock (_lock) return _files.Where(f => f.Value.AsSpan().SequenceEqual(data)).Select(f => f.Key).Single();
+    }
+
+    /// <summary>
+    /// Runs at the start of <see cref="FileExists"/>, on the calling thread and before the answer: a test can record
+    /// the thread, or block the call as a dropped network share does.
+    /// </summary>
+    public Action<string>? OnFileExists { get; set; }
+
+    /// <summary>
+    /// Runs at the start of <see cref="DeleteFile"/>, on the calling thread and before the delete: a test can record
+    /// the thread, or block the call.
+    /// </summary>
+    public Action<string>? OnDeleteFile { get; set; }
+
+    private void Log(string operation)
+    {
+        lock (_lock) OperationLog.Add(operation);
+    }
 
     public async Task<byte[]> ReadAllBytesAsync(string path, CancellationToken cancellationToken = default)
     {
-        OperationLog.Add($"ReadAllBytesAsync: {path}");
-        if (!_files.TryGetValue(path, out var content))
+        Log($"ReadAllBytesAsync: {path}");
+        byte[]? content;
+        lock (_lock) _files.TryGetValue(path, out content);
+        if (content == null)
         {
             throw new FileNotFoundException($"Mock file not found: {path}", path);
         }
@@ -109,7 +142,7 @@ public sealed class MockFileSystemService : IFileSystemService
 
     public async Task WriteAllBytesAsync(string path, byte[] bytes, CancellationToken cancellationToken = default)
     {
-        OperationLog.Add($"WriteAllBytesAsync: {path}");
+        Log($"WriteAllBytesAsync: {path}");
         if (BeforeWriteBytes is { } before) await before(path);
         if (FailWriteBytes?.Invoke(path) == true)
         {
@@ -119,19 +152,27 @@ public sealed class MockFileSystemService : IFileSystemService
         {
             if (FailedWriteLeavesPartialFile)
             {
-                _files[path] = bytes[..(bytes.Length / 2)];
-                _lastWriteTimes[path] = DateTime.UtcNow;
+                lock (_lock)
+                {
+                    _files[path] = bytes[..(bytes.Length / 2)];
+                    _lastWriteTimes[path] = DateTime.UtcNow;
+                }
             }
             throw error;
         }
-        _files[path] = bytes;
-        _lastWriteTimes[path] = DateTime.UtcNow;
+        lock (_lock)
+        {
+            _files[path] = bytes;
+            _lastWriteTimes[path] = DateTime.UtcNow;
+        }
     }
 
     public Task<string> ReadAllTextAsync(string path, CancellationToken cancellationToken = default)
     {
-        OperationLog.Add($"ReadAllTextAsync: {path}");
-        if (_textFiles.TryGetValue(path, out var content))
+        Log($"ReadAllTextAsync: {path}");
+        string? content;
+        lock (_lock) _textFiles.TryGetValue(path, out content);
+        if (content != null)
         {
             return Task.FromResult(content);
         }
@@ -140,16 +181,20 @@ public sealed class MockFileSystemService : IFileSystemService
 
     public Task WriteAllTextAsync(string path, string contents, CancellationToken cancellationToken = default)
     {
-        OperationLog.Add($"WriteAllTextAsync: {path}");
-        _textFiles[path] = contents;
-        _lastWriteTimes[path] = DateTime.UtcNow;
+        Log($"WriteAllTextAsync: {path}");
+        lock (_lock)
+        {
+            _textFiles[path] = contents;
+            _lastWriteTimes[path] = DateTime.UtcNow;
+        }
         return Task.CompletedTask;
     }
 
     public bool FileExists(string path)
     {
-        OperationLog.Add($"FileExists: {path}");
-        return _files.ContainsKey(path) || _textFiles.ContainsKey(path);
+        OnFileExists?.Invoke(path);
+        Log($"FileExists: {path}");
+        lock (_lock) return _files.ContainsKey(path) || _textFiles.ContainsKey(path);
     }
 
     /// <summary>
@@ -160,27 +205,27 @@ public sealed class MockFileSystemService : IFileSystemService
 
     public void DeleteFile(string path)
     {
-        OperationLog.Add($"DeleteFile: {path}");
+        OnDeleteFile?.Invoke(path);
+        Log($"DeleteFile: {path}");
         if (FailDelete?.Invoke(path) == true) return;
-        _files.Remove(path);
-        _textFiles.Remove(path);
-        _lastWriteTimes.Remove(path);
+        lock (_lock)
+        {
+            _files.Remove(path);
+            _textFiles.Remove(path);
+            _lastWriteTimes.Remove(path);
+        }
     }
 
     public DateTime GetLastWriteTimeUtc(string path)
     {
-        OperationLog.Add($"GetLastWriteTimeUtc: {path}");
-        if (_lastWriteTimes.TryGetValue(path, out var time))
-        {
-            return time;
-        }
-        return DateTime.MinValue;
+        Log($"GetLastWriteTimeUtc: {path}");
+        lock (_lock) return _lastWriteTimes.TryGetValue(path, out var time) ? time : DateTime.MinValue;
     }
 
     public void CreateDirectory(string path)
     {
-        OperationLog.Add($"CreateDirectory: {path}");
-        _directories.Add(path);
+        Log($"CreateDirectory: {path}");
+        lock (_lock) _directories.Add(path);
     }
 
     public string CombinePath(params string[] paths)
