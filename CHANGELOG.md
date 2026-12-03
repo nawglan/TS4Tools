@@ -129,10 +129,12 @@ Same-file check (`FileIdentity.Compare` in `TS4Tools.Core`):
   the spelling of a name that differs: two listed names fold to it (`Foo.package` and `foo.package` against
   `FOO.package`, for example on a share that keeps case apart, mounted so that it ignores case), or no listed name
   folds to it by the .NET rule. 0.5.0 returned `Same` then.
-- `Compare` returns `Unknown` when the links on a path add up to more than one lookup may follow (40, or 32 on
-  macOS), with links in several names of the path that each open on their own, and the two paths do not resolve to
-  the same text. 0.5.0 did not follow links in parent folders and returned `Different`. A single link whose own
-  chain is longer than the limit is a broken link, and the result is `Different`.
+- `Compare` returns `Unknown` when the links on a path add up to more than the limit (40, or 32 on macOS) and the
+  two paths do not resolve to the same text. 0.5.0 did not follow links in parent folders and returned `Different`.
+  On Linux and macOS this needs links in several names of the path that each open on their own. There a single link
+  whose own chain is longer than the limit is a broken link, and the result is `Different`. On Windows one chain of
+  more than 40 links also gives `Unknown`, because `Compare` counts each link of the chain. Windows opens a longer
+  chain.
 - For `Unknown`, `DbpfPackage.SaveAsAsync` throws `IOException` with the text `Cannot tell whether <path> is this
   package's own file; not saving.` 0.5.0 added `(a folder could not be listed)` before `; not saving`.
 - A broken link is compared as the link itself. `Compare("dir/dangling.package", "dir/missing.package")`, where

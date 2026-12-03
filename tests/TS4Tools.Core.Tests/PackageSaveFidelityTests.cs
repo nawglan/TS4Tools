@@ -239,6 +239,47 @@ public sealed class PackageSaveFidelityTests : IDisposable
     }
 
     [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task SaveAsAsync_CannotTellWhetherOwnFile_ThrowsAndWritesNothing()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
+        var (source, _) = await CreatePackageFileAsync();
+        string folder = Path.Combine(_tempDir, "locked");
+        Directory.CreateDirectory(folder);
+        string upper = Path.Combine(folder, "A.package");
+        string lower = Path.Combine(folder, "a.package");
+        File.Copy(source, upper);
+        await File.WriteAllBytesAsync(lower, [1, 2, 3]);
+        byte[] upperBytes = await File.ReadAllBytesAsync(upper);
+        Assert.SkipWhen(upperBytes.Length == 3, "temp directory is on a case-insensitive file system");
+
+        // Search (execute) but no read permission: the folder that decides the two spellings cannot be listed.
+        File.SetUnixFileMode(folder, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try
+        {
+            bool canList;
+            try { _ = Directory.EnumerateFileSystemEntries(folder).Any(); canList = true; }
+            catch (UnauthorizedAccessException) { canList = false; }
+            Assert.SkipWhen(canList, "the folder can still be listed (running as root?)");
+            FileIdentity.Compare(lower, upper).Should().Be(FileMatch.Unknown);
+
+            await using (var package = await DbpfPackage.OpenAsync(upper, readWrite: true))
+            {
+                var act = async () => await package.SaveAsAsync(lower);
+                (await act.Should().ThrowAsync<IOException>()).Which.Message
+                    .Should().Contain("is this package's own file; not saving.");
+            }
+
+            (await File.ReadAllBytesAsync(upper)).Should().Equal(upperBytes);
+            (await File.ReadAllBytesAsync(lower)).Should().Equal(1, 2, 3);
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
+    [Fact]
     public async Task SaveAsync_Twice_ProducesValidPackage()
     {
         var (path, data) = await CreatePackageFileAsync();

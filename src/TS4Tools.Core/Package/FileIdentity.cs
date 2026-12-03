@@ -3,7 +3,8 @@
 // the file being read or, on Linux/macOS, leaves the package attached to the replaced (unlinked) file.
 // CanonicalPath gives one spelling per existing path, and Compare is built on it, so the write guards and scan use one
 // rule for "the same file" (GitHub issue 208). In production, scan uses one PathCanonicalizer for all its roots, so
-// that roots given under two spellings are scanned once. CanonicalPath is the call for a single path (GitHub issue 194).
+// that roots given under two spellings are scanned once. CanonicalPath is the call for a single path (GitHub
+// issue 194).
 
 namespace TS4Tools.Package;
 
@@ -27,9 +28,9 @@ public enum FileMatch
     /// The method cannot decide. There are three causes. The paths differ only in letter case, and a folder that holds
     /// a name that differs could not be listed. Or the paths differ only in letter case, and the listing of that
     /// folder does not prove the spelling of the name: two listed names fold to it, or none does by the .NET rule. Or
-    /// a path passes through more symbolic links than the limit of <see cref="PathCanonicalizer.Resolve"/>, spread
-    /// over several of its names, so that each link opens on its own. Callers about to write should refuse rather
-    /// than guess.
+    /// a path passes through more symbolic links than the limit of <see cref="PathCanonicalizer.Resolve"/>. On Linux
+    /// and macOS that needs links in several of its names, each of which opens on its own. On Windows one chain of
+    /// links that is longer than the limit is enough. Callers about to write should refuse rather than guess.
     /// </summary>
     Unknown,
 }
@@ -64,16 +65,19 @@ public static class FileIdentity
     /// names that fold to it, or none by the .NET rule. A folder that cannot be listed elsewhere in the paths does not
     /// change the result.</para>
     /// <para>When the links on a path add up to more than the limit of <see cref="PathCanonicalizer.Resolve"/>, and
-    /// the two paths do not resolve to the same text, the method returns <see cref="FileMatch.Unknown"/>. This needs
-    /// links in several names of the path, each of which opens on its own. A single link whose own chain is longer
-    /// than the limit is a broken link, which the system cannot open either, so it gives
-    /// <see cref="FileMatch.Different"/>.</para>
+    /// the two paths do not resolve to the same text, the method returns <see cref="FileMatch.Unknown"/>. On Linux and
+    /// macOS this needs links in several names of the path, each of which opens on its own. There a single link whose
+    /// own chain is longer than the limit is a broken link, which the system cannot open either, so it gives
+    /// <see cref="FileMatch.Different"/>. On Windows the method follows a chain one link at a time and counts each
+    /// link, so one chain that is longer than the limit also gives <see cref="FileMatch.Unknown"/>. Windows opens a
+    /// longer chain than the limit.</para>
     /// <para>Hard links are not detected. The limits of <see cref="PathCanonicalizer.Resolve"/> apply.</para>
     /// </remarks>
     /// <param name="first">The first path. It may be relative, and it need not exist.</param>
     /// <param name="second">The second path. It may be relative, and it need not exist.</param>
     /// <returns>Whether the two paths name the same file.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="first"/> or <paramref name="second"/> is null.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="first"/> or <paramref name="second"/> is
+    /// null.</exception>
     /// <exception cref="ArgumentException">A path is not a valid path, for example an empty string or a string with a
     /// null character.</exception>
     public static FileMatch Compare(string first, string second) => CompareCounting(first, second, out _);
@@ -91,22 +95,23 @@ public static class FileIdentity
         if (string.Equals(Path.GetFullPath(first), Path.GetFullPath(second), StringComparison.Ordinal))
             return FileMatch.Same;
 
-        // The first pass follows links but keeps each name as given, so it lists no folder.
+        // The first pass follows links but keeps each name as given, so it lists no folder. The second pass runs only
+        // for a case-only difference.
         var linksOnly = new PathCanonicalizer(decideCase: false);
-        PathCanonicalizer? full = null;
+        var full = new PathCanonicalizer();
         try
         {
-            return CompareInPasses(first, second, linksOnly, ref full);
+            return CompareInPasses(first, second, linksOnly, full);
         }
         finally
         {
-            listings = linksOnly.ListingCount + (full?.ListingCount ?? 0);
+            listings = linksOnly.ListingCount + full.ListingCount;
         }
     }
 
-    /// <summary>The passes of <see cref="Compare"/>. <paramref name="full"/> is set when the full pass runs.</summary>
+    /// <summary>The passes of <see cref="Compare"/>.</summary>
     private static FileMatch CompareInPasses(
-        string first, string second, PathCanonicalizer linksOnly, ref PathCanonicalizer? full)
+        string first, string second, PathCanonicalizer linksOnly, PathCanonicalizer full)
     {
         string a = linksOnly.Resolve(first);
         bool gaveUp = linksOnly.LastResolveGaveUp;
@@ -129,12 +134,14 @@ public static class FileIdentity
             return FileMatch.Different;
 
         // Only the letter case differs: decide it with the full pass.
-        full = new PathCanonicalizer();
         return CompareCaseOnly(first, second, full);
     }
 
-    /// <summary>The full pass of <see cref="Compare"/>, for two paths whose links-only results differ only in case.</summary>
-    private static FileMatch CompareCaseOnly(string first, string second, PathCanonicalizer canonicalizer)
+    /// <summary>
+    /// The full pass of <see cref="Compare"/>, for two paths whose links-only results differ only in case. Internal so
+    /// that a test can pass a canonicalizer with a given listing.
+    /// </summary>
+    internal static FileMatch CompareCaseOnly(string first, string second, PathCanonicalizer canonicalizer)
     {
         string a = canonicalizer.Resolve(first);
         string b = canonicalizer.Resolve(second);
@@ -195,7 +202,9 @@ public sealed class PathCanonicalizer
     /// </summary>
     private static readonly int MaxLinks = OperatingSystem.IsMacOS() ? 32 : 40;
 
-    /// <summary>False when the walk follows links but keeps each name as given (see the internal constructor).</summary>
+    /// <summary>
+    /// False when the walk follows links but keeps each name as given (see the internal constructor).
+    /// </summary>
     private readonly bool _decideCase;
 
     /// <summary>Creates a canonicalizer for one batch of paths.</summary>
@@ -236,6 +245,12 @@ public sealed class PathCanonicalizer
     /// </summary>
     internal bool IsUndecided(string path) => _undecided.Contains(path);
 
+    /// <summary>
+    /// Gives the batch the listing of <paramref name="folder"/> (canonical text), for tests. A test can then build a
+    /// listing that no file system here gives.
+    /// </summary>
+    internal void UseListing(string folder, FolderListing listing) => _listings[folder] = listing;
+
     /// <summary>What the walk knows about each candidate path that it checked for a link.</summary>
     private readonly Dictionary<string, Link> _links = new(StringComparer.Ordinal);
 
@@ -265,23 +280,27 @@ public sealed class PathCanonicalizer
     /// because .NET does the same before it opens a path.</para>
     /// <para>A broken link and a link in a loop are not followed. Such a component stays as given, and the walk goes
     /// on with the next component. The method follows at most 40 links on Linux and Windows and 32 on macOS. These
-    /// are the limits of Linux and macOS. On Linux and macOS a link whose target needs more links than the limit is not followed either. When the
-    /// path holds more links to follow than the limit, the method returns the absolute path as given, without a
-    /// separator at the end. It never returns a path that is resolved only in part.</para>
+    /// are the limits of Linux and macOS. On Linux and macOS a link whose target needs more links than the limit is
+    /// not followed either. When the path holds more links to follow than the limit, the method returns the absolute
+    /// path as given, without a separator at the end. On Windows each link of a chain counts as one link to follow.
+    /// It never returns a path that is resolved only in part.</para>
     /// <para>The method never throws for a file-system error. When a folder cannot be listed, a name in it stays as
     /// given if the path exists. It throws <see cref="ArgumentException"/> for a path that
     /// <see cref="Path.GetFullPath(string)"/> rejects.</para>
     /// <para>Limits: A Windows 8.3 short name (<c>JOHNSM~1</c>) of an existing path gives the long name, because
-    /// <see cref="Path.GetFullPath(string)"/> expands it. For a path that does not exist, Windows expands the short names in the longest part that exists, so
-    /// <c>C:\Users\JOHNSM~1\missing\x</c> gives <c>C:\Users\John Smith\missing\x</c>. A short name stays as given
-    /// only when no folder at or above it exists, or when the volume has no short names. On Windows a <c>..</c> in a
+    /// <see cref="Path.GetFullPath(string)"/> expands it. For a path that does not exist, Windows expands the short
+    /// names in the longest part that exists, so <c>C:\Users\JOHNSM~1\missing\x</c> gives
+    /// <c>C:\Users\John Smith\missing\x</c>. A short name stays as given only when no folder at or above it exists, or
+    /// when the volume has no short names. On Windows a <c>..</c> in a
     /// link target stops at the root of the path text, but Windows fails to open a target that climbs above the root.
     /// So the method can follow a link that Windows cannot open. Windows has its own link limit: Microsoft documents 63
     /// reparse points on one path, or 31 when the targets are fully qualified paths. So on Windows the method can give
     /// up on a path that Windows opens, or follow a path that Windows does not open. Hard links are not detected.
-    /// Another Unicode form of a name on macOS (NFC or NFD) is not matched. <c>subst</c> drives and mount points are not
-    /// resolved, so a folder where a volume is mounted keeps its own name. When a parent folder cannot be listed,
-    /// another letter case of a name is not matched, so two spellings stay two paths.</para>
+    /// Another Unicode form of a name on macOS (NFC or NFD) is not matched. <c>subst</c> drives and mount points are
+    /// not resolved, so a folder where a volume is mounted keeps its own name. When a parent folder cannot be listed,
+    /// another letter case of a name is not matched, so two spellings stay two paths. A name that the folder lists
+    /// exactly counts as proof of its spelling. A mount that ignores case over a share that keeps case apart can still
+    /// map two listed spellings to one entry, and the method does not detect that.</para>
     /// </remarks>
     /// <param name="path">The path to resolve. It may be relative, and it need not exist.</param>
     /// <returns>The absolute path in its one fixed spelling.</returns>
@@ -401,7 +420,9 @@ public sealed class PathCanonicalizer
     {
         if (_links.TryGetValue(candidate, out Link link))
             return link;
-        link = OperatingSystem.IsWindows() ? FollowWindowsLink(folder, candidate) : FollowUnixLink(folder, candidate, depth);
+        link = OperatingSystem.IsWindows()
+            ? FollowWindowsLink(folder, candidate)
+            : FollowUnixLink(folder, candidate, depth);
         if (link.Kind != LinkKind.TooDeep)
             _links[candidate] = link;
         return link;
@@ -545,41 +566,27 @@ public sealed class PathCanonicalizer
     }
 
     /// <summary>
-    /// The spelling of <paramref name="name"/> that <paramref name="folder"/> lists. It is <paramref name="name"/>
-    /// when the folder lists it, when no single other spelling matches, or when the folder cannot be listed. It is
-    /// null when <paramref name="candidate"/> does not exist.
+    /// The spelling of <paramref name="name"/> that <paramref name="folder"/> lists. It is null when
+    /// <paramref name="candidate"/> does not exist. For an existing candidate it is <paramref name="name"/> in the
+    /// links-only mode (<c>decideCase: false</c>), when no listing can change the spelling, when the folder cannot be
+    /// listed, and when the listing does not prove another spelling. Otherwise it is the spelling that the listing
+    /// proves.
     /// </summary>
     /// <remarks>
-    /// The method lists the folder only when the listing can change the result (GitHub issue 210). A folder that the
-    /// batch has listed already decides at once. Otherwise a missing candidate gives null, and a name that
-    /// <see cref="CanHaveOtherCase"/> clears gives itself.
+    /// The method lists the folder only when the listing can change the result (GitHub issue 210). The steps are the
+    /// same for every name, whatever the batch has listed before, so the result and the undecided mark do not depend
+    /// on the order of the batch. A listing that the batch keeps only saves reading the folder again.
     /// </remarks>
     private string? ListedName(string folder, string name, string candidate)
     {
-        // Asked at most one time per call.
-        bool? exists = null;
-        if (!_listings.ContainsKey(folder))
-        {
-            exists = Path.Exists(candidate);
-            if (!exists.Value)
-                return null;
-            if (!_decideCase || !CanHaveOtherCase(folder, name))
-                return name;
-        }
-
-        FolderListing? listing = Listing(folder);
-        if (listing is null)
-        {
-            if (!(exists ??= Path.Exists(candidate)))
-                return null;
-            _undecided.Add(candidate);
-            return name;
-        }
-        if (!listing.Names.Contains(name) && !(exists ??= Path.Exists(candidate)))
+        if (!Path.Exists(candidate))
             return null;
+        if (!_decideCase || !CanHaveOtherCase(folder, name))
+            return name;
 
         // An existing name that stays as given without proof from the listing is undecided.
-        (string spelling, bool decided) = listing.SpellingOf(name);
+        FolderListing? listing = Listing(folder);
+        (string spelling, bool decided) = listing is null ? (name, false) : listing.SpellingOf(name);
         if (!decided)
             _undecided.Add(candidate);
         return spelling;
@@ -618,11 +625,14 @@ public sealed class PathCanonicalizer
             return cased;
 
         char[] probe = name.ToCharArray();
-        probe[ascii] = char.IsAsciiLetterUpper(probe[ascii]) ? char.ToLowerInvariant(probe[ascii]) : char.ToUpperInvariant(probe[ascii]);
+        char letter = probe[ascii];
+        probe[ascii] = char.IsAsciiLetterUpper(letter) ? char.ToLowerInvariant(letter) : char.ToUpperInvariant(letter);
         return Path.Exists(Path.Join(folder, new string(probe)));
     }
 
-    /// <summary>The listing of <paramref name="folder"/>, read one time per batch. Null when it cannot be listed.</summary>
+    /// <summary>
+    /// The listing of <paramref name="folder"/>, read one time per batch. Null when it cannot be listed.
+    /// </summary>
     private FolderListing? Listing(string folder)
     {
         if (!_listings.TryGetValue(folder, out FolderListing? listing))
@@ -638,26 +648,31 @@ public sealed class PathCanonicalizer
     internal sealed class FolderListing
     {
         /// <summary>The listed names, compared ordinal.</summary>
-        public HashSet<string> Names { get; } = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _names = new(StringComparer.Ordinal);
 
         /// <summary>
         /// For each name without letter case, the single listed spelling. Null when more than one listed name is
         /// equal to it without letter case.
         /// </summary>
-        public Dictionary<string, string?> Folded { get; } = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string?> _folded = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
         /// The spelling of the existing name <paramref name="name"/> in this folder, and whether the listing proves
         /// it. The file system decides nothing here, so the rule can be tested without one.
         /// </summary>
+        /// <remarks>
+        /// A name that the folder lists exactly is its own proof, also when the folder lists another letter case of
+        /// it, as two separate entries. A mount that ignores case over a share that keeps case apart can still map two
+        /// listed spellings to one entry. That case is not detected.
+        /// </remarks>
         public (string Spelling, bool Decided) SpellingOf(string name)
         {
-            if (Names.Contains(name))
+            if (_names.Contains(name))
                 return (name, true);
             // The path exists under a spelling the folder does not list: the file system folds case. One listed name
             // that folds to it is the proof. Two such names, or none (the file system folds by another rule than
             // .NET, for example another Unicode form), prove nothing: the name stays as given, undecided.
-            return Folded.TryGetValue(name, out string? single) && single is not null ? (single, true) : (name, false);
+            return _folded.TryGetValue(name, out string? single) && single is not null ? (single, true) : (name, false);
         }
 
         /// <summary>A listing of the names <paramref name="names"/>, as a folder would list them.</summary>
@@ -671,10 +686,10 @@ public sealed class PathCanonicalizer
 
         private void Add(string name)
         {
-            if (!Names.Add(name))
+            if (!_names.Add(name))
                 return;
             // A second spelling that differs only in letter case makes the name ambiguous.
-            Folded[name] = Folded.ContainsKey(name) ? null : name;
+            _folded[name] = _folded.ContainsKey(name) ? null : name;
         }
 
         /// <summary>Lists <paramref name="folder"/>. Returns null when the folder cannot be listed.</summary>

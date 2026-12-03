@@ -876,11 +876,92 @@ public sealed class FileIdentityTests : IDisposable
     [InlineData(new[] { "bar" }, "FOO", "FOO", false)] // no listed name folds to it by the .NET rule
     [InlineData(new[] { "foo" }, "FOO", "foo", true)] // one listed name folds to it
     [InlineData(new[] { "Foo" }, "Foo", "Foo", true)] // listed as given
+    [InlineData(new[] { "Foo", "foo" }, "Foo", "Foo", true)] // listed exactly: proof, also next to another case
     public void FolderListing_SpellingOf_DecidesOnlyWithProof(string[] listed, string name, string spelling, bool decided)
     {
         var listing = PathCanonicalizer.FolderListing.FromNames(listed);
 
         listing.SpellingOf(name).Should().Be((spelling, decided));
+    }
+
+    // The walk marks a name undecided when the listing does not prove its spelling. The seam UseListing gives the
+    // batch a listing that no file system here gives. The files exist under the given spellings, and a second entry
+    // makes the probe of each name exist, so the walk asks the listing.
+
+    [Theory]
+    [InlineData(new[] { "Foo.package", "foo.package" }, "FOO.package", false)]
+    [InlineData(new[] { "bar" }, "FOO.package", false)]
+    [InlineData(new[] { "foo.package" }, "foo.package", true)]
+    public void PathCanonicalizer_GivenListing_MarksAnUnprovedNameUndecided(string[] listed, string spelling, bool decided)
+    {
+        SkipUnlessCaseSensitive();
+        string folder = CreateFolder("d");
+        File.WriteAllText(Path.Combine(folder, "FOO.package"), "x");
+        File.WriteAllText(Path.Combine(folder, "fOO.package"), "probe");
+        var canonicalizer = new PathCanonicalizer();
+        string canonicalFolder = FileIdentity.CanonicalPath(folder);
+        canonicalizer.UseListing(canonicalFolder, PathCanonicalizer.FolderListing.FromNames(listed));
+
+        string result = canonicalizer.Resolve(Path.Combine(folder, "FOO.package"));
+
+        result.Should().Be(Path.Join(canonicalFolder, spelling));
+        canonicalizer.IsUndecided(result).Should().Be(!decided);
+    }
+
+    [Fact]
+    public void CompareCaseOnly_GivenListingThatProvesNothing_IsUnknown()
+    {
+        SkipUnlessCaseSensitive();
+        string folder = CreateFolder("d");
+        File.WriteAllText(Path.Combine(folder, "FOO.package"), "upper");
+        File.WriteAllText(Path.Combine(folder, "fOO.package"), "probe");
+        File.WriteAllText(Path.Combine(folder, "Foo.package"), "open");
+        var canonicalizer = new PathCanonicalizer();
+        canonicalizer.UseListing(FileIdentity.CanonicalPath(folder),
+            PathCanonicalizer.FolderListing.FromNames(["Foo.package", "foo.package"]));
+
+        // A mount that ignores case over a share that keeps case apart: the server picks which entry FOO.package
+        // opens, so a write can reach the open Foo.package.
+        FileIdentity.CompareCaseOnly(Path.Combine(folder, "FOO.package"), Path.Combine(folder, "Foo.package"), canonicalizer)
+            .Should().Be(FileMatch.Unknown);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void PathCanonicalizer_UnlistableFolder_UndecidedDoesNotDependOnOrder(bool digitsFirst)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
+        SkipUnlessCaseSensitive();
+        string folder = CreateFolder("locked");
+        File.WriteAllText(Path.Combine(folder, "A.package"), "upper");
+        File.WriteAllText(Path.Combine(folder, "a.package"), "lower");
+        File.WriteAllText(Path.Combine(folder, "123"), "digits");
+        string root = FileIdentity.CanonicalPath(_dir);
+        string letters = Path.Join(root, "locked", "A.package");
+        string digits = Path.Join(root, "locked", "123");
+
+        File.SetUnixFileMode(folder, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try
+        {
+            bool canList;
+            try { _ = Directory.EnumerateFileSystemEntries(folder).Any(); canList = true; }
+            catch (UnauthorizedAccessException) { canList = false; }
+            Assert.SkipWhen(canList, "the folder can still be listed (running as root?)");
+
+            var canonicalizer = new PathCanonicalizer();
+            foreach (string path in digitsFirst ? new[] { digits, letters } : [letters, digits])
+                canonicalizer.Resolve(path).Should().Be(path);
+
+            // "A.package" needs the listing, which fails. "123" has one spelling, whatever the batch saw before.
+            canonicalizer.IsUndecided(letters).Should().BeTrue();
+            canonicalizer.IsUndecided(digits).Should().BeFalse();
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
     }
 
     [Fact]
