@@ -2346,8 +2346,9 @@ public partial class MainWindowViewModel
         var exported = 0;
         var total = 0;
         // Not in legacy (an exception ends its ExportBatch): each file that cannot be written is counted, the first
-        // few are kept for one dialog at the end, and the export stops after several failures in a row with the same
-        // cause, such as a full disk or a dropped share (GitHub issue 169).
+        // few are listed in one dialog at the end, and the export stops after several failures in a row with the same
+        // cause, such as a full disk or a dropped share (GitHub issue 169). The first ExportFailuresKept are kept for
+        // Copy List in that dialog (GitHub issue 198).
         var log = new ExportFailureLog();
         var end = ExportEnd.Completed;
         var notTried = 0;
@@ -2410,10 +2411,11 @@ public partial class MainWindowViewModel
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PackageFormatException)
                     {
                         // A failed write of a new file deleted it; a file that is still there holds part of the data.
-                        // That check is made only when the failure will be listed. The other two values need no I/O.
+                        // That check is made only when the failure will be kept (the first ExportFailuresKept), so a
+                        // batch with many failures does not pay for it on each. The other two values need no I/O.
                         var leftover = !writing ? ExportLeftover.None
                             : exists ? ExportLeftover.ExistedBefore
-                            : !log.ListIsFull && _fileSystem.FileExists(file) ? ExportLeftover.PartialFile
+                            : log.KeepsNextFailure && _fileSystem.FileExists(file) ? ExportLeftover.PartialFile
                             : ExportLeftover.None;
                         // A stop on the last file would stop nothing: every file was tried.
                         if (log.Record(ex, Path.GetFileName(file), leftover) && i + 1 < rows.Count)
@@ -2453,10 +2455,24 @@ public partial class MainWindowViewModel
                 break;
         }
 
-        if (log.Count > 0)
+        if (log.Count == 0) return;
+        var message = ExportFailuresMessage(folder, total, log, end, notTried);
+        if (log.Count <= ExportFailuresListed)
         {
-            await ResourceOpsDialogs.ShowMessageAsync(ExportFailuresMessage(folder, total, log.Count, log.Listed, end, notTried), "Export");
+            await ResourceOpsDialogs.ShowMessageAsync(message, "Export");
+            return;
         }
+
+        // Not in legacy: the dialog lists the first few failures, and Copy List puts the kept ones on the clipboard,
+        // so the user can learn which other files failed (GitHub issue 198).
+        var answer = await ResourceOpsDialogs.AskChoiceAsync(message, "Export", ["_Copy List", "Close"],
+            defaultIndex: 1, cancelIndex: 1);
+        if (answer != 0) return;
+        await ResourceOpsDialogs.SetClipboardTextAsync(NormaliseLines(ExportFailuresListText(folder, total, log, end, notTried)));
+        var copied = log.Kept.Count == log.Count
+            ? $"Copied the list of {log.Count:N0} failed files to the clipboard."
+            : $"Copied the list of the first {log.Kept.Count:N0} of {log.Count:N0} failed files to the clipboard.";
+        StatusMessage = $"{copied} {exported:N0} of {total:N0} files written.";
     }
 
     // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1866-1880 (ExportFile writes the uncompressed data)
@@ -2494,6 +2510,12 @@ public partial class MainWindowViewModel
     /// <summary>The number of failed files that the failure dialog of Export to Folder lists by name.</summary>
     internal const int ExportFailuresListed = 10;
 
+    /// <summary>
+    /// The number of failed files that Export to Folder keeps, with their cause, for Copy List in its failure dialog
+    /// (GitHub issue 198). A batch can hold 100,000 files, so the list has a limit.
+    /// </summary>
+    internal const int ExportFailuresKept = 1000;
+
     /// <summary>What a failed write of Export to Folder can have left in the folder.</summary>
     internal enum ExportLeftover
     {
@@ -2505,7 +2527,8 @@ public partial class MainWindowViewModel
 
         /// <summary>
         /// The write failed on a file that the export created, and the partial file could not be deleted. The check for
-        /// this file is made only for a failure that is listed, so a failure past the list holds <see cref="None"/>.
+        /// this file is made only for a failure that is kept (the first <see cref="ExportFailuresKept"/>), so a
+        /// failure past the kept ones holds <see cref="None"/>.
         /// </summary>
         PartialFile,
     }
@@ -2517,8 +2540,9 @@ public partial class MainWindowViewModel
     internal readonly record struct ExportFailure(string FileName, string Cause, ExportLeftover Leftover);
 
     /// <summary>
-    /// The files that Export to Folder could not write: how many, the first <see cref="ExportFailuresListed"/> with
+    /// The files that Export to Folder could not write: how many, the first <see cref="ExportFailuresKept"/> with
     /// their cause, and the run of failures in a row with the same cause that stops the export (GitHub issue 169).
+    /// The dialog lists the first <see cref="ExportFailuresListed"/>; Copy List copies the kept ones (GitHub issue 198).
     /// </summary>
     /// <remarks>Not in legacy: an exception ends ExportBatch (legacy_references/Sims4Tools/s4pe/MainForm.cs lines
     /// 1796-1864). The type does no file-system access.</remarks>
@@ -2530,18 +2554,31 @@ public partial class MainWindowViewModel
         /// <summary>Windows ERROR_LOCK_VIOLATION as an HResult: another program has locked part of the file.</summary>
         private const int LockViolation = unchecked((int)0x80070021);
 
-        private readonly List<ExportFailure> _listed = new(ExportFailuresListed);
+        // Not preallocated: most exports have no failure, or a few.
+        private readonly List<ExportFailure> _kept = [];
         private (Type Type, int HResult)? _streakCause;
         private int _streak;
 
         /// <summary>The number of failed files.</summary>
         public int Count { get; private set; }
 
-        /// <summary>The first <see cref="ExportFailuresListed"/> failed files, in order.</summary>
-        public IReadOnlyList<ExportFailure> Listed => _listed;
+        /// <summary>The first <see cref="ExportFailuresKept"/> failed files, in order.</summary>
+        public IReadOnlyList<ExportFailure> Kept => _kept;
 
-        /// <summary>True when the next failure is counted but not listed.</summary>
-        public bool ListIsFull => _listed.Count >= ExportFailuresListed;
+        /// <summary>The first <see cref="ExportFailuresListed"/> failed files, in order: the lines of the dialog.</summary>
+        public IReadOnlyList<ExportFailure> Listed =>
+            _kept.Count <= ExportFailuresListed ? _kept : _kept.GetRange(0, ExportFailuresListed);
+
+        /// <summary>True when the next failure is kept; false when it is only counted.</summary>
+        public bool KeepsNextFailure => _kept.Count < ExportFailuresKept;
+
+        /// <summary>
+        /// The number of failures past the first <see cref="ExportFailuresListed"/> that can have left a file with part
+        /// of the data in the folder (<see cref="ExportLeftover.ExistedBefore"/> or <see cref="ExportLeftover.PartialFile"/>;
+        /// GitHub issue 198). Past the kept failures it counts only <see cref="ExportLeftover.ExistedBefore"/>: no
+        /// check is made there for a partial file.
+        /// </summary>
+        public int LeftoversNotListed { get; private set; }
 
         /// <summary>A file was written: the run of failures in a row ends.</summary>
         public void Succeeded()
@@ -2559,15 +2596,17 @@ public partial class MainWindowViewModel
         /// <param name="leftover">
         /// What the failed write left in the folder. <see cref="ExportLeftover.None"/> for a failed read of the resource.
         /// Pass <see cref="ExportLeftover.ExistedBefore"/> for every failed overwrite of a file that was there before,
-        /// also past the listed ones, because the stop rule reads it. Only <see cref="ExportLeftover.PartialFile"/>
-        /// may be left out for a failure past the list.
+        /// also past the kept ones, because the stop rule and <see cref="LeftoversNotListed"/> read it. Only
+        /// <see cref="ExportLeftover.PartialFile"/> may be left out, for a failure past the kept ones
+        /// (<see cref="KeepsNextFailure"/> is false).
         /// </param>
         public bool Record(Exception ex, string fileName, ExportLeftover leftover)
         {
+            if (Count >= ExportFailuresListed && leftover != ExportLeftover.None) LeftoversNotListed++;
             Count++;
-            if (!ListIsFull)
+            if (KeepsNextFailure)
             {
-                _listed.Add(new ExportFailure(fileName, ErrorText.Of(ex), leftover));
+                _kept.Add(new ExportFailure(fileName, ErrorText.Of(ex), leftover));
             }
 
             // Only a failure that says something about the folder or the package counts toward the stop: a failed
@@ -2607,15 +2646,59 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// The text of the dialog that reports the files that Export to Folder could not write: how many
-    /// (<paramref name="failureCount"/>) out of how many, the folder (redacted), why the export ended early if it did,
-    /// the files in <paramref name="listed"/> with their cause, and how many failed files the list leaves out.
-    /// The export passes <see cref="ExportFailureLog.Count"/> and <see cref="ExportFailureLog.Listed"/>.
+    /// The text of the dialog that reports the files that Export to Folder could not write: how many out of how many
+    /// (<paramref name="total"/>), the folder (redacted), why the export ended early if it did, the files in
+    /// <see cref="ExportFailureLog.Listed"/> with their cause, and how many failed files the list leaves out. When it
+    /// leaves files out, it also says how many of them can have left part of the data in the folder and what Copy List
+    /// does (GitHub issue 198).
     /// </summary>
-    internal static string ExportFailuresMessage(
-        string folder, int total, int failureCount, IReadOnlyList<ExportFailure> listed, ExportEnd end, int notTried)
+    internal static string ExportFailuresMessage(string folder, int total, ExportFailureLog log, ExportEnd end, int notTried)
     {
         var text = new StringBuilder();
+        AppendExportFailuresSummary(text, folder, total, log.Count, end, notTried);
+        var listed = log.Listed;
+        text.AppendJoin('\n', listed.Select(ExportFailureLine));
+        var more = log.Count - listed.Count;
+        if (more > 0)
+        {
+            text.Append(CultureInfo.CurrentCulture, $"\n...and {more:N0} more.");
+            var leftovers = log.LeftoversNotListed;
+            if (leftovers > 0)
+            {
+                var which = more == 1 ? "It" : $"{leftovers:N0} of them";
+                text.Append(CultureInfo.CurrentCulture, $" {which} can have left a file with part of the data in the folder.");
+            }
+            text.Append(log.Count > ExportFailuresKept
+                ? string.Create(CultureInfo.CurrentCulture,
+                    $"\n\nCopy List puts the name and the cause of the first {ExportFailuresKept:N0} failed files on the clipboard.")
+                : "\n\nCopy List puts the name and the cause of each failed file on the clipboard.");
+        }
+        return text.ToString();
+    }
+
+    /// <summary>
+    /// The text that Copy List of the Export to Folder failure dialog puts on the clipboard: the summary of the dialog,
+    /// then each failure in <see cref="ExportFailureLog.Kept"/> with its cause, then how many failed files the list
+    /// leaves out (GitHub issue 198). Lines end with <c>\n</c>.
+    /// </summary>
+    internal static string ExportFailuresListText(string folder, int total, ExportFailureLog log, ExportEnd end, int notTried)
+    {
+        var text = new StringBuilder();
+        AppendExportFailuresSummary(text, folder, total, log.Count, end, notTried);
+        text.AppendJoin('\n', log.Kept.Select(ExportFailureLine));
+        if (log.Count > log.Kept.Count)
+        {
+            text.Append(CultureInfo.CurrentCulture, $"\n...and {log.Count - log.Kept.Count:N0} more.");
+        }
+        return text.ToString();
+    }
+
+    /// <summary>
+    /// The first lines of the Export to Folder failure dialog and of its list: how many files failed out of how many,
+    /// the folder (redacted), and why the export ended early if it did.
+    /// </summary>
+    private static void AppendExportFailuresSummary(StringBuilder text, string folder, int total, int failureCount, ExportEnd end, int notTried)
+    {
         text.Append(CultureInfo.CurrentCulture, $"{failureCount:N0} of {total:N0} files could not be written to {ErrorText.Redact(folder)}.\n\n");
         var notTriedText = notTried == 1 ? "1 file was not tried." : $"{notTried:N0} files were not tried.";
         if (end == ExportEnd.StoppedAfterFailures)
@@ -2627,20 +2710,15 @@ public partial class MainWindowViewModel
         {
             text.Append(CultureInfo.CurrentCulture, $"The export was stopped. {notTriedText}\n\n");
         }
-
-        var lines = listed.Select(f => f.Leftover switch
-        {
-            ExportLeftover.ExistedBefore => $"{f.FileName}: {f.Cause} The file was there before and may now hold part of the new data.",
-            ExportLeftover.PartialFile => $"{f.FileName}: {f.Cause} A file with part of the data is still in the folder.",
-            _ => $"{f.FileName}: {f.Cause}",
-        });
-        text.AppendJoin('\n', lines);
-        if (failureCount > listed.Count)
-        {
-            text.Append(CultureInfo.CurrentCulture, $"\n...and {failureCount - listed.Count:N0} more.");
-        }
-        return text.ToString();
     }
+
+    /// <summary>One failed file in the Export to Folder failure dialog and its list: the name, the cause and a note.</summary>
+    private static string ExportFailureLine(ExportFailure f) => f.Leftover switch
+    {
+        ExportLeftover.ExistedBefore => $"{f.FileName}: {f.Cause} The file was there before and may now hold part of the new data.",
+        ExportLeftover.PartialFile => $"{f.FileName}: {f.Cause} A file with part of the data is still in the folder.",
+        _ => $"{f.FileName}: {f.Cause}",
+    };
 
     /// <summary>
     /// Exports the selected resources (and their names) into another package.

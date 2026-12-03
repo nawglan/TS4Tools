@@ -7,7 +7,8 @@ using ExportLeftover = TS4Tools.UI.ViewModels.MainWindowViewModel.ExportLeftover
 namespace TS4Tools.UI.Tests;
 
 /// <summary>
-/// Tests for the failure count, the listed failures and the stop rule of Export to Folder (GitHub issue 169).
+/// Tests for the failure count, the listed failures and the stop rule of Export to Folder (GitHub issue 169), and for
+/// the kept failures and the count of part-written files past the listed ones (GitHub issue 198).
 /// </summary>
 /// <remarks>Not in legacy: an exception ends ExportBatch (legacy_references/Sims4Tools/s4pe/MainForm.cs lines
 /// 1796-1864).</remarks>
@@ -136,14 +137,13 @@ public sealed class ExportFailureLogTests
     }
 
     [Fact]
-    public void Record_KeepsOnlyTheFirstFailuresListed_AndCountsAll()
+    public void Record_ListsOnlyTheFirstFailuresListed_AndCountsAll()
     {
         var log = new ExportFailureLog();
         var listed = MainWindowViewModel.ExportFailuresListed;
 
         for (var i = 0; i < listed + 3; i++)
         {
-            log.ListIsFull.Should().Be(i >= listed);
             log.Record(new PackageFormatException($"cause {i}"), $"f{i}.bin", ExportLeftover.None);
         }
 
@@ -151,6 +151,58 @@ public sealed class ExportFailureLogTests
         log.Listed.Should().HaveCount(listed);
         log.Listed.Select(f => f.FileName).Should().Equal(Enumerable.Range(0, listed).Select(i => $"f{i}.bin"));
         log.Listed[0].Cause.Should().Be("cause 0");
+        log.Kept.Select(f => f.FileName).Should().Equal(Enumerable.Range(0, listed + 3).Select(i => $"f{i}.bin"));
+    }
+
+    [Fact]
+    public void Record_KeepsOnlyTheFirstFailuresKept_AndCountsAll()
+    {
+        var log = new ExportFailureLog();
+        var kept = MainWindowViewModel.ExportFailuresKept;
+
+        for (var i = 0; i < kept + 1; i++)
+        {
+            log.KeepsNextFailure.Should().Be(i < kept);
+            log.Record(new PackageFormatException($"cause {i}"), $"f{i}.bin", ExportLeftover.None);
+        }
+
+        log.KeepsNextFailure.Should().BeFalse();
+        log.Count.Should().Be(kept + 1, "the failure past the kept ones is counted");
+        log.Kept.Should().HaveCount(kept);
+        log.Kept[^1].FileName.Should().Be($"f{kept - 1}.bin");
+        log.Listed.Select(f => f.FileName).Should().Equal(
+            Enumerable.Range(0, MainWindowViewModel.ExportFailuresListed).Select(i => $"f{i}.bin"));
+    }
+
+    [Fact]
+    public void Record_CountsTheFailuresPastTheListedThatCanHaveLeftPartOfTheData()
+    {
+        var log = new ExportFailureLog();
+        var error = new UnauthorizedAccessException("denied");
+
+        RecordMany(log, MainWindowViewModel.ExportFailuresListed, () => error, ExportLeftover.ExistedBefore);
+        log.LeftoversNotListed.Should().Be(0, "the listed failures carry their own note");
+
+        log.Record(error, "over.bin", ExportLeftover.ExistedBefore);
+        log.Record(error, "part.bin", ExportLeftover.PartialFile);
+        log.Record(error, "read.bin", ExportLeftover.None);
+
+        log.LeftoversNotListed.Should().Be(2);
+    }
+
+    [Fact]
+    public void Record_CountsFailedOverwritesPastTheKeptFailures()
+    {
+        var log = new ExportFailureLog();
+        var kept = MainWindowViewModel.ExportFailuresKept;
+
+        RecordMany(log, kept, () => new PackageFormatException("damaged"));
+        log.Record(new UnauthorizedAccessException("denied"), "over1.bin", ExportLeftover.ExistedBefore);
+        log.Record(new UnauthorizedAccessException("denied"), "over2.bin", ExportLeftover.ExistedBefore);
+
+        log.Count.Should().Be(kept + 2);
+        log.Kept.Should().HaveCount(kept);
+        log.LeftoversNotListed.Should().Be(2);
     }
 
     [Fact]
