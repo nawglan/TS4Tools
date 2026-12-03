@@ -300,7 +300,7 @@ public sealed class ExportFolderFailureTests : IDisposable
     }
 
     [Fact]
-    public async Task ExportToFolder_FiveFailedOverwritesInARow_DoNotStopTheExport()
+    public async Task ExportToFolder_FiveFailedOverwritesOfReadOnlyFilesInARow_DoNotStopTheExport()
     {
         // A read-only or locked file fails on its own: the files after it can still be written.
         var path = await CreatePackageFileAsync(7);

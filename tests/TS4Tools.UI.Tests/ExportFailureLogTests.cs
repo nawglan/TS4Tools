@@ -24,10 +24,10 @@ public sealed class ExportFailureLogTests
     private static IOException NetworkGoneError() => new("The network name is no longer available.", NetworkGone);
 
     /// <summary>Records <paramref name="times"/> failures and returns what the last one returned.</summary>
-    private static bool RecordMany(ExportFailureLog log, int times, Func<Exception> error, bool writing = true, bool existed = false)
+    private static bool RecordMany(ExportFailureLog log, int times, Func<Exception> error, ExportLeftover leftover = ExportLeftover.None)
     {
         var stop = false;
-        for (var i = 0; i < times; i++) stop = log.Record(error(), $"f{i}.bin", writing, existed, partialFileLeft: false);
+        for (var i = 0; i < times; i++) stop = log.Record(error(), $"f{i}.bin", leftover);
         return stop;
     }
 
@@ -46,16 +46,16 @@ public sealed class ExportFailureLogTests
     {
         var log = new ExportFailureLog();
 
-        RecordMany(log, Limit, DiskFullError, writing: false).Should().BeTrue();
+        RecordMany(log, Limit, DiskFullError).Should().BeTrue();
     }
 
     [Fact]
-    public void Record_FailedReadsOfFilesThatWereThere_CountTowardTheStop()
+    public void Record_FailedReadsWithUnauthorizedAccess_CountTowardTheStop()
     {
-        // The exemption is for a failed overwrite: a failed read has not touched the file.
+        // The exemption is for a failed overwrite (ExistedBefore): a failed read has not touched the file.
         var log = new ExportFailureLog();
 
-        RecordMany(log, Limit, () => new UnauthorizedAccessException("denied"), writing: false, existed: true).Should().BeTrue();
+        RecordMany(log, Limit, () => new UnauthorizedAccessException("denied")).Should().BeTrue();
     }
 
     [Fact]
@@ -63,7 +63,7 @@ public sealed class ExportFailureLogTests
     {
         var log = new ExportFailureLog();
 
-        RecordMany(log, Limit, DiskFullError, existed: true).Should().BeTrue();
+        RecordMany(log, Limit, DiskFullError, ExportLeftover.ExistedBefore).Should().BeTrue();
     }
 
     [Theory]
@@ -73,7 +73,7 @@ public sealed class ExportFailureLogTests
     {
         var log = new ExportFailureLog();
 
-        RecordMany(log, Limit * 2, () => new IOException("in use", hResult), existed: true).Should().BeFalse();
+        RecordMany(log, Limit * 2, () => new IOException("in use", hResult), ExportLeftover.ExistedBefore).Should().BeFalse();
         log.Count.Should().Be(Limit * 2);
     }
 
@@ -82,7 +82,7 @@ public sealed class ExportFailureLogTests
     {
         var log = new ExportFailureLog();
 
-        RecordMany(log, Limit * 2, () => new UnauthorizedAccessException("denied"), existed: true).Should().BeFalse();
+        RecordMany(log, Limit * 2, () => new UnauthorizedAccessException("denied"), ExportLeftover.ExistedBefore).Should().BeFalse();
     }
 
     [Fact]
@@ -99,11 +99,11 @@ public sealed class ExportFailureLogTests
         var log = new ExportFailureLog();
 
         RecordMany(log, Limit - 1, DiskFullError);
-        log.Record(new PackageFormatException("damaged"), "d.bin", writing: false, existed: false, partialFileLeft: false)
+        log.Record(new PackageFormatException("damaged"), "d.bin", ExportLeftover.None)
             .Should().BeFalse();
-        log.Record(new UnauthorizedAccessException("denied"), "r.bin", writing: true, existed: true, partialFileLeft: false)
+        log.Record(new UnauthorizedAccessException("denied"), "r.bin", ExportLeftover.ExistedBefore)
             .Should().BeFalse();
-        RecordMany(log, 1, DiskFullError).Should().BeTrue("the run of four disk-full failures went on");
+        RecordMany(log, 1, DiskFullError).Should().BeTrue($"the run of {Limit} disk-full failures went on");
         log.Count.Should().Be(Limit + 2);
     }
 
@@ -112,7 +112,7 @@ public sealed class ExportFailureLogTests
     {
         var log = new ExportFailureLog();
 
-        RecordMany(log, Limit * 2, () => new PackageFormatException("damaged"), writing: false).Should().BeFalse();
+        RecordMany(log, Limit * 2, () => new PackageFormatException("damaged")).Should().BeFalse();
     }
 
     [Fact]
@@ -146,7 +146,7 @@ public sealed class ExportFailureLogTests
         for (var i = 0; i < listed + 3; i++)
         {
             log.ListIsFull.Should().Be(i >= listed);
-            log.Record(new PackageFormatException($"cause {i}"), $"f{i}.bin", writing: false, existed: false, partialFileLeft: false);
+            log.Record(new PackageFormatException($"cause {i}"), $"f{i}.bin", ExportLeftover.None);
         }
 
         log.Count.Should().Be(listed + 3);
@@ -161,10 +161,10 @@ public sealed class ExportFailureLogTests
         var log = new ExportFailureLog();
         var error = new UnauthorizedAccessException("denied");
 
-        log.Record(error, "read.bin", writing: false, existed: true, partialFileLeft: false);
-        log.Record(error, "over.bin", writing: true, existed: true, partialFileLeft: false);
-        log.Record(error, "part.bin", writing: true, existed: false, partialFileLeft: true);
-        log.Record(error, "gone.bin", writing: true, existed: false, partialFileLeft: false);
+        log.Record(error, "read.bin", ExportLeftover.None);
+        log.Record(error, "over.bin", ExportLeftover.ExistedBefore);
+        log.Record(error, "part.bin", ExportLeftover.PartialFile);
+        log.Record(error, "gone.bin", ExportLeftover.None);
 
         log.Listed.Select(f => f.Leftover).Should().Equal(
             ExportLeftover.None, ExportLeftover.ExistedBefore, ExportLeftover.PartialFile, ExportLeftover.None);

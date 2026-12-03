@@ -2410,10 +2410,13 @@ public partial class MainWindowViewModel
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PackageFormatException)
                     {
                         // A failed write of a new file deleted it; a file that is still there holds part of the data.
-                        // The check is made only when the failure will be listed.
-                        var partialFileLeft = writing && !exists && !log.ListIsFull && _fileSystem.FileExists(file);
+                        // That check is made only when the failure will be listed. The other two values need no I/O.
+                        var leftover = !writing ? ExportLeftover.None
+                            : exists ? ExportLeftover.ExistedBefore
+                            : !log.ListIsFull && _fileSystem.FileExists(file) ? ExportLeftover.PartialFile
+                            : ExportLeftover.None;
                         // A stop on the last file would stop nothing: every file was tried.
-                        if (log.Record(ex, Path.GetFileName(file), writing, exists, partialFileLeft) && i + 1 < rows.Count)
+                        if (log.Record(ex, Path.GetFileName(file), leftover) && i + 1 < rows.Count)
                         {
                             end = ExportEnd.StoppedAfterFailures;
                             notTried = rows.Count - (i + 1);
@@ -2500,7 +2503,10 @@ public partial class MainWindowViewModel
         /// <summary>The write failed on a file that was there before, which may now hold part of the new data.</summary>
         ExistedBefore,
 
-        /// <summary>The write failed on a file that the export created, and the partial file could not be deleted.</summary>
+        /// <summary>
+        /// The write failed on a file that the export created, and the partial file could not be deleted. The check for
+        /// this file is made only for a failure that is listed, so a failure past the list holds <see cref="None"/>.
+        /// </summary>
         PartialFile,
     }
 
@@ -2550,18 +2556,14 @@ public partial class MainWindowViewModel
         /// </summary>
         /// <param name="ex">The failure.</param>
         /// <param name="fileName">The file name, without the folder.</param>
-        /// <param name="writing">True when the write failed; false when the read of the resource failed.</param>
-        /// <param name="existed">True when the file was there before the export.</param>
-        /// <param name="partialFileLeft">True when the failed write created a file that is still there.</param>
-        public bool Record(Exception ex, string fileName, bool writing, bool existed, bool partialFileLeft)
+        /// <param name="leftover">
+        /// What the failed write left in the folder. <see cref="ExportLeftover.None"/> for a failed read of the resource.
+        /// </param>
+        public bool Record(Exception ex, string fileName, ExportLeftover leftover)
         {
             Count++;
             if (!ListIsFull)
             {
-                var leftover = !writing ? ExportLeftover.None
-                    : existed ? ExportLeftover.ExistedBefore
-                    : partialFileLeft ? ExportLeftover.PartialFile
-                    : ExportLeftover.None;
                 _listed.Add(new ExportFailure(fileName, ErrorText.Of(ex), leftover));
             }
 
@@ -2572,7 +2574,7 @@ public partial class MainWindowViewModel
             // (read-only, or held open or locked by another program), after which other files can still be written.
             // On Linux and macOS a sharing violation comes only from another .NET process and carries a raw errno as
             // its HResult (IOException 0x0000000B on Linux), so it counts: accepted.
-            if (ex is PackageFormatException || (writing && existed && IsCauseOfOneFile(ex))) return false;
+            if (ex is PackageFormatException || (leftover == ExportLeftover.ExistedBefore && IsCauseOfOneFile(ex))) return false;
 
             // The cause is compared by type and HResult, not by message: the message names the file.
             var cause = (ex.GetType(), ex.HResult);
