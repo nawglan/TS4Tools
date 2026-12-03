@@ -129,6 +129,46 @@ public class PathRedactorTests
         r.Redact("'/home/al/x'").Should().Be("'~/x'");
     }
 
+    [Theory]
+    [InlineData("Could not find file '/home/al/Mods/a.package'.")]
+    [InlineData("'/home/al' and '/home/al/' and /home/al.")]
+    [InlineData("'~/Mods/a.package' '{Documents}/x'")]
+    [InlineData("'/home/al/backup/home/al/x'")]
+    [InlineData("'/data/docs/x' '/home/al/x'")]
+    public void Redact_Twice_GivesTheSameTextAsOnce_Unix(string text)
+    {
+        // The CLI writes every stderr line through a redacting writer, and some lines are redacted before (GitHub
+        // issue 191). The tokens ~ and {Documents} must stay as they are.
+        var r = Unix(documents: "/data/docs");
+        string once = r.Redact(text);
+        r.Redact(once).Should().Be(once);
+    }
+
+    [Theory]
+    [InlineData(@"Could not find file 'C:\Users\al\Mods\a.package'.")]
+    [InlineData(@"'%USERPROFILE%\Mods' '{Documents}\x'")]
+    [InlineData(@"'D:\Docs\al\x' 'C:\Users\al\x'")]
+    public void Redact_Twice_GivesTheSameTextAsOnce_Windows(string text)
+    {
+        var r = new PathRedactor(@"\\nas\home\al", @"D:\Docs\al", PathRules.Windows)
+            .With([new(@"C:\Users\al", "%USERPROFILE%")]);
+        string once = r.Redact(text);
+        r.Redact(once).Should().Be(once);
+    }
+
+    [Theory]
+    [InlineData("'/home/al/home/al/x'", "'~/home/al/x'", "'~~/x'")]
+    [InlineData("'/home/al/data/docs/x'", "'~/data/docs/x'", "'~{Documents}/x'")]
+    public void Redact_Twice_HidesAPathThatFollowsAHiddenPath(string text, string once, string twice)
+    {
+        // The one case where a second pass changes the text: a hidden path right after another hidden path. The
+        // first pass keeps the second path, because a name character comes before it. The second pass finds it
+        // after the token. A second pass can hide more text, and it never shows text that the first pass hid.
+        var r = Unix(documents: "/data/docs");
+        r.Redact(text).Should().Be(once);
+        r.Redact(once).Should().Be(twice);
+    }
+
     [Fact]
     public void Describe_RedactsTheMessage()
     {

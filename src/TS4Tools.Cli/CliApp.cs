@@ -8,15 +8,19 @@ namespace TS4Tools.Cli;
 
 /// <summary>Output streams, the redactor and cancellation shared by the commands.</summary>
 /// <param name="Out">Normal output.</param>
-/// <param name="Err">Error and warning output.</param>
+/// <param name="Err">
+/// Error, warning and progress output. It is a <see cref="RedactingTextWriter"/> with <paramref name="Redactor"/>:
+/// every line written to it hides the user profile folder (GitHub issue 191), so a caller does not redact the text.
+/// </param>
 /// <param name="Redactor">
 /// Hides the user profile folder in error and warning text, which users paste into issues (GitHub issue 176).
-/// Normal output (file lists, --json of info/list/compare, manifest.json) is not redacted: scripts read it.
+/// Normal output (file lists, --json of info/list/compare, manifest.json) is not redacted: scripts read it. Use it
+/// for text that does not go to <paramref name="Err"/> (the scan reports), and where an exception's text is read.
 /// </param>
 /// <param name="CancellationToken">Cancels the command.</param>
 internal sealed record CliContext(TextWriter Out, TextWriter Err, PathRedactor Redactor, CancellationToken CancellationToken)
 {
-    public void Warn(string message) => Err.WriteLine("warning: " + Redactor.Redact(message));
+    public void Warn(string message) => Err.WriteLine("warning: " + message);
 }
 
 /// <summary>Entry point logic: parses the command name, dispatches and maps errors to exit codes.</summary>
@@ -37,14 +41,52 @@ internal static class CliApp
     ];
 
     /// <summary>
-    /// Runs a command; <paramref name="redactor"/> hides folders in error, warning and scan output. The tool passes
-    /// <see cref="PathRedactor.Default"/>, the redactor for the user that runs it.
+    /// Runs a command; <paramref name="redactor"/> hides folders in every line on <paramref name="stderr"/> and in the
+    /// scan output. The tool passes <see cref="PathRedactor.Default"/>, the redactor for the user that runs it.
+    /// <paramref name="stdout"/> gets the normal output as it is.
     /// </summary>
     public static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr,
         PathRedactor redactor, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(redactor);
-        var context = new CliContext(stdout, stderr, redactor, cancellationToken);
+        var context = CreateContext(stdout, stderr, redactor, cancellationToken);
+        try
+        {
+            return await DispatchAsync(args, context).ConfigureAwait(false);
+        }
+        finally
+        {
+            // A partial line (text without a terminator) must not stay in the buffer when the command ends.
+            try
+            {
+                context.Err.Flush();
+            }
+            catch (IOException)
+            {
+                // stderr is gone: nowhere left to report it.
+            }
+        }
+    }
+
+    /// <summary>
+    /// The context of a run: <see cref="CliContext.Err"/> is <paramref name="stderr"/> behind a
+    /// <see cref="RedactingTextWriter"/> with <paramref name="redactor"/>. A <paramref name="stderr"/> that is already
+    /// such a writer with the same redactor (the one that Program makes) is used as it is. The writer does not own
+    /// <paramref name="stderr"/>: tests read their writer after the run.
+    /// </summary>
+    internal static CliContext CreateContext(TextWriter stdout, TextWriter stderr, PathRedactor redactor,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(stderr);
+        var err = stderr is RedactingTextWriter r && ReferenceEquals(r.Redactor, redactor)
+            ? r
+            : new RedactingTextWriter(stderr, redactor, ownsInner: false);
+        return new CliContext(stdout, err, redactor, cancellationToken);
+    }
+
+    private static async Task<int> DispatchAsync(IReadOnlyList<string> args, CliContext context)
+    {
+        var (stdout, stderr, redactor, cancellationToken) = context;
         if (args.Count == 0)
         {
             stderr.Write(GeneralHelp());
@@ -58,7 +100,7 @@ internal static class CliApp
             {
                 var target = Find(args[1]);
                 if (target is null)
-                    return UsageError(stderr, redactor, $"unknown command '{args[1]}'");
+                    return UsageError(stderr, $"unknown command '{args[1]}'");
                 stdout.Write(CommandHelp(target.Value.Spec));
                 return ExitCodes.Success;
             }
@@ -73,7 +115,7 @@ internal static class CliApp
 
         var command = Find(name);
         if (command is null)
-            return UsageError(stderr, redactor, $"unknown command '{name}'");
+            return UsageError(stderr, $"unknown command '{name}'");
 
         var (spec, handler) = command.Value;
         try
@@ -88,7 +130,7 @@ internal static class CliApp
         }
         catch (UsageException ex)
         {
-            return UsageError(stderr, redactor, ex.Message);
+            return UsageError(stderr, redactor.Redact(ex.Message));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -118,12 +160,13 @@ internal static class CliApp
     }
 
     /// <summary>
-    /// Writes a usage error. The message is redacted here, so no caller can forget it: it often repeats an argument as
-    /// typed, and that can be a path below the profile (a package dragged onto the executable is the command name).
+    /// Writes a usage error to <paramref name="stderr"/>, the redacting writer of the run. The message often repeats an
+    /// argument as typed, and that can be a path below the profile (a package dragged onto the executable is the
+    /// command name): the writer hides it.
     /// </summary>
-    private static int UsageError(TextWriter stderr, PathRedactor redactor, string message)
+    private static int UsageError(TextWriter stderr, string message)
     {
-        stderr.WriteLine("error: " + redactor.Redact(message));
+        stderr.WriteLine("error: " + message);
         stderr.WriteLine("Run 'ts4tools --help' for usage.");
         return ExitCodes.Usage;
     }

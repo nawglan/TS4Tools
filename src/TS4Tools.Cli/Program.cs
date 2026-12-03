@@ -17,9 +17,11 @@ internal static class Program
 
         // Buffered stdout: list/scan can print hundreds of thousands of lines.
         var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false), 1 << 16) { AutoFlush = false };
-        var stderr = new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false)) { AutoFlush = true };
-        // One redactor for all error text of this run (GitHub issue 176).
+        // One redactor for all error text of this run (GitHub issue 176). Every line on stderr goes through it (GitHub
+        // issue 191); CliApp.RunAsync uses this writer as it is. The writer owns the stream writer and disposes it.
         var redactor = PathRedactor.Default;
+        var stderr = new RedactingTextWriter(
+            new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false)) { AutoFlush = true }, redactor, ownsInner: true);
         IOException? stdoutError = null;
         int exitCode;
         try
