@@ -52,13 +52,15 @@ Command-line tool (`ts4tools`), paths in error text:
   package in the report is `x.package#2`.
 - The report lists the packages in the ordinal order of their paths, so the packages of `Mods#2` come before the
   packages of `Mods`.
-- A `scan` root that is given two times with the same path, apart from a separator at the end, is scanned one time
-  and is in `roots` one time. When it is the only root, the package paths have no prefix. Before, `roots` listed it
-  two times, and the package paths started with the root name as for two roots. Two spellings of one folder that
-  differ in another way, for example in letter case on Windows, count as two roots, and `scan` scans both.
+- A `scan` root that is given two times is scanned one time and is in `roots` one time. Two arguments are the same
+  root when their full paths are the same text, apart from a separator at the end. For example, `Mods` and `./Mods`
+  are one root. When it is the only root, the package paths have no prefix. Before, `roots` listed it two times, and
+  the package paths started with the root name as for two roots. Two spellings of one folder whose full paths
+  differ, for example in letter case on Windows, count as two roots, and `scan` scans both.
 - On Windows, a `scan` root on a network share, for example `\\nas\mods`, shows as the share name `mods`. Before, it
   showed as the full `\\server\share` path.
-- Otherwise, a scan of one root, or of roots with different names, gives the same output as before.
+- No other root name changes. A scan of one root, or of roots with different names, gives the output that the items
+  above describe.
 
 Application (`TS4Tools.UI`), paths in error text:
 

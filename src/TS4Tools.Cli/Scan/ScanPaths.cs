@@ -1,4 +1,4 @@
-// How `ts4tools scan` names its roots and packages without the user's account name (GitHub issue 176).
+// How `ts4tools scan` names its roots and packages without the user's account name (GitHub issues 176 and 188).
 // No legacy equivalent: s4pe has no scan command.
 
 using TS4Tools.Privacy;

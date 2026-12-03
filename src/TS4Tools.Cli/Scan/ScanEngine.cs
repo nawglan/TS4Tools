@@ -168,7 +168,6 @@ internal static partial class ScanEngine
         bool several = roots.Count > 1;
         foreach (var (root, full, name) in roots)
         {
-            string prefix = several ? ScanPaths.Prefix(redactor, name) : string.Empty;
             if (File.Exists(full))
             {
                 // A package file given as a root shows as the root's name.
@@ -177,6 +176,7 @@ internal static partial class ScanEngine
             }
             if (!Directory.Exists(full))
                 throw new CliException($"path not found: {redactor.Redact(root)}");
+            string prefix = several ? ScanPaths.Prefix(redactor, name) : string.Empty;
             var options = new EnumerationOptions
             {
                 RecurseSubdirectories = true,
