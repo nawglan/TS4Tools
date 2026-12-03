@@ -122,10 +122,29 @@ internal sealed class TypeStats(uint resourceType)
     }
 }
 
+/// <summary>What a root name in the report stands for (<c>rootDetails</c> in the JSON report).</summary>
+/// <param name="Name">The name of the root, as in <see cref="ScanReport.Roots"/>.</param>
+/// <param name="Arguments">The 1-based positions of the path arguments that name this root.</param>
+/// <param name="GeneratedName">True when the name has a number (<c>Mods#2</c>).</param>
+internal sealed record ScanRootDetail(string Name, IReadOnlyList<int> Arguments, bool GeneratedName);
+
+/// <summary>A path argument that names the same root as an earlier argument, so it is not scanned again.</summary>
+/// <param name="Given">The dropped argument, as given on the command line.</param>
+/// <param name="SameAs">The earlier argument that is scanned, as given on the command line.</param>
+internal sealed record ScanDroppedRoot(string Given, string SameAs);
+
 /// <summary>Aggregated scan result.</summary>
 internal sealed class ScanReport
 {
+    /// <summary>The root names, in command-line order.</summary>
     public List<string> Roots { get; } = [];
+
+    /// <summary>One entry per root of <see cref="Roots"/>, in the same order. Empty for a report built without them.</summary>
+    public List<ScanRootDetail> RootDetails { get; } = [];
+
+    /// <summary>The path arguments that were not scanned again, in command-line order.</summary>
+    public List<ScanDroppedRoot> DroppedRoots { get; } = [];
+
     public bool Roundtrip { get; init; }
     public IReadOnlySet<uint>? TypeFilter { get; init; }
     public int PackagesScanned { get; set; }
@@ -164,18 +183,21 @@ internal static partial class ScanEngine
     public static List<(string FullPath, string Display)> FindPackages(IReadOnlyList<ScanRoot> roots, PathRedactor redactor)
     {
         var result = new List<(string, string)>();
+        // Keyed by identity (the root's identity plus the path below the root), so a package that two roots hold is
+        // scanned one time. The files are still opened under the path as given, so messages keep the user's spelling.
         var seen = new HashSet<string>(StringComparer.Ordinal);
         bool several = roots.Count > 1;
-        foreach (var (root, full, name) in roots)
+        foreach (var root in roots)
         {
+            string full = root.FullPath, name = root.Name;
             if (File.Exists(full))
             {
                 // A package file given as a root shows as the root's name.
-                if (seen.Add(full)) result.Add((full, name));
+                if (seen.Add(root.Identity)) result.Add((full, name));
                 continue;
             }
             if (!Directory.Exists(full))
-                throw new CliException($"path not found: {redactor.Redact(root)}");
+                throw new CliException($"path not found: {redactor.Redact(root.Given)}");
             string prefix = several ? ScanPaths.Prefix(redactor, name) : string.Empty;
             var options = new EnumerationOptions
             {
@@ -186,7 +208,7 @@ internal static partial class ScanEngine
             };
             foreach (var file in Directory.EnumerateFiles(full, "*.package", options))
             {
-                if (!seen.Add(file)) continue;
+                if (!seen.Add(Path.Join(root.Identity, Path.GetRelativePath(full, file)))) continue;
                 result.Add((file, ScanPaths.PackageDisplayPath(redactor, full, file, prefix)));
             }
         }
@@ -208,10 +230,19 @@ internal static partial class ScanEngine
         CancellationToken cancellationToken)
     {
         var sw = Stopwatch.StartNew();
-        var named = ScanPaths.NameRoots(redactor, roots.Select(r => (r, Path.GetFullPath(r))));
+        var named = ScanPaths.NameRoots(redactor, roots.Select(r =>
+        {
+            string full = Path.GetFullPath(r);
+            return (r, full, ScanPaths.Identity(redactor, full));
+        }));
         var packages = FindPackages(named, redactor);
         var report = new ScanReport { Roundtrip = options.Roundtrip, TypeFilter = options.Types };
         report.Roots.AddRange(named.Select(r => r.Name));
+        report.RootDetails.AddRange(named.Select(r => new ScanRootDetail(r.Name, r.Arguments, r.GeneratedName)));
+        report.DroppedRoots.AddRange(named
+            .SelectMany(r => r.Arguments.Skip(1).Select(a => (Argument: a, Root: r)))
+            .OrderBy(d => d.Argument)
+            .Select(d => new ScanDroppedRoot(roots[d.Argument - 1], d.Root.Given)));
         var messages = ScanPaths.WithRoots(redactor, named);
 
         // Largest first, so the big packages do not form a long single-threaded tail.

@@ -69,8 +69,20 @@ Command-line tool (`ts4tools`), paths in error text:
   messages.
 - `scan` compares root names without letter case on every system. Two roots in folders named `Mods` and `mods`
   show as `Mods` and `mods#2`. This rule is about names only. It does not decide which roots are the same folder.
-- A root that is a package file gets the same rule. For `scan /a/x.package /b/x.package`, the path of the second
-  package in the report is `x.package#2`.
+- A root that is a package file gets the same rule, and the number goes before the extension. For
+  `scan /a/x.package /b/x.package`, the path of the second package in the report is `x#2.package`.
+- The root names `~`, `%USERPROFILE%` and `{Documents}` stand only for the hidden folders. A root that is a hidden
+  folder gets its name in any command-line order. A real folder with that name gets a number, also when it is the only
+  root: `scan /tmp/~` names the root `~#2`. So the report never uses one name for two folders.
+- The JSON report of `scan` has a new array `rootDetails` right after `roots`, with one object per root in the same
+  order: `{ "name": "Mods#2", "arguments": [2], "generatedName": true }`. `arguments` holds the 1-based positions of the
+  path arguments that name the root. `generatedName` is true when `scan` added a number to the name. `roots` and
+  `formatVersion` do not change.
+- When a root has a generated name, the Markdown report of `scan` has one more sentence in its first paragraph. It
+  says that the roots are in command-line order and how the numbers are given. Without a generated name, the Markdown
+  report does not change.
+- When a `scan` argument names the same root as an earlier argument, `scan` writes one line on stderr, also with
+  `--quiet`: `warning: scan: './Mods' is the same path as 'Mods' and is scanned one time`.
 - The report lists the packages in the ordinal order of their paths, so the packages of `Mods#2` come before the
   packages of `Mods`.
 - A `scan` root that is given two times is scanned one time and is in `roots` one time. Two arguments are the same

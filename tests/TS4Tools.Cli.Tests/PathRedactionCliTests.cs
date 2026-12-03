@@ -176,12 +176,12 @@ public class PathRedactionCliTests
         run.ExitCode.Should().Be(1, run.Out + run.Err);
         run.Out.Should().NotContain(scratch.PathOf("a")).And.NotContain(scratch.PathOf("b"));
         using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(json));
-        doc.RootElement.GetProperty("roots").EnumerateArray().Select(r => r.GetString()).Should().Equal("x.package", "x.package#2");
+        doc.RootElement.GetProperty("roots").EnumerateArray().Select(r => r.GetString()).Should().Equal("x.package", "x#2.package");
         var failed = doc.RootElement.GetProperty("failedPackages").EnumerateArray()
             .Select(f => (f.GetProperty("package").GetString(), f.GetProperty("message").GetString())).ToList();
-        failed.Select(f => f.Item1).Should().BeEquivalentTo("x.package", "x.package#2");
+        failed.Select(f => f.Item1).Should().BeEquivalentTo("x.package", "x#2.package");
         failed.Single(f => f.Item1 == "x.package").Item2.Should().Contain("'x.package'");
-        failed.Single(f => f.Item1 == "x.package#2").Item2.Should().Contain("'x.package#2'");
+        failed.Single(f => f.Item1 == "x#2.package").Item2.Should().Contain("'x#2.package'");
     }
 
     [Fact]
@@ -445,7 +445,7 @@ public class PathRedactionCliTests
 
     /// <summary>The roots in <paramref name="roots"/> (full paths separated by <c>|</c>), named as the scan names them.</summary>
     private static List<ScanRoot> Named(PathRedactor redactor, string roots) =>
-        ScanPaths.NameRoots(redactor, roots.Split('|').Select(r => (r, r)));
+        ScanPaths.NameRoots(redactor, roots.Split('|').Select(r => (r, r, ScanPaths.Identity(redactor, r))));
 
     // GitHub issue 188: roots with the same name get a suffix, in command-line order, so they can be told apart.
     [Theory]
@@ -458,7 +458,8 @@ public class PathRedactionCliTests
     [InlineData("/a/Mods#2|/b/Mods|/c/Mods", "Mods#2|Mods|Mods#3")]
     // Names that differ only in case get a suffix too (different folders under the Unix rules).
     [InlineData("/a/Mods|/a/mods", "Mods|mods#2")]
-    [InlineData("/a/x.package|/b/x.package", "x.package|x.package#2")]
+    // A package file keeps its extension at the end of the name (GitHub issue 193).
+    [InlineData("/a/x.package|/b/x.package", "x.package|x#2.package")]
     [InlineData("/home/al|/a/Mods", "~|Mods")]
     [InlineData("/a|/a/Mods", "a|Mods")]
     [InlineData("/|/home", "/|home")]
@@ -480,7 +481,7 @@ public class PathRedactionCliTests
     [InlineData(@"C:\a\Mods|C:\a\Mods\", "Mods")]
     [InlineData(@"C:\a\Mods|c:\A\mods\", "Mods|mods#2")]
     [InlineData(@"C:\Users\al|c:\users\AL\", "%USERPROFILE%|%USERPROFILE%#2")]
-    [InlineData(@"C:\a\x.package|C:\b\X.PACKAGE", "x.package|X.PACKAGE#2")]
+    [InlineData(@"C:\a\x.package|C:\b\X.PACKAGE", "x.package|X#2.PACKAGE")]
     public void NameRoots_Windows(string roots, string expected)
     {
         var named = Named(new PathRedactor(@"C:\Users\al", null, PathRules.Windows), roots);
@@ -537,15 +538,15 @@ public class PathRedactionCliTests
     }
 
     [Fact]
-    public void WithRoots_SuffixedRootThatIsTheProfile_MessagesShowItsOwnName()
+    public void WithRoots_FolderNamedLikeTheProfileToken_MessagesShowItsOwnName()
     {
-        // The profile root is named "~#2" because "/tmp/~" took "~". A message must show "~#2", not the profile token.
+        // GitHub issue 195: the profile root keeps "~" in any order, and the real folder "/tmp/~" gets "~#2".
         var redactor = new PathRedactor("/home/al", null, PathRules.Unix);
         var roots = Named(redactor, "/tmp/~|/home/al");
-        roots.Select(r => r.Name).Should().Equal("~", "~#2");
+        roots.Select(r => r.Name).Should().Equal("~#2", "~");
         var messages = ScanPaths.WithRoots(redactor, roots);
         messages.Redact("'/home/al/Mods/a.package' and '/tmp/~/b.package'")
-            .Should().Be("'~#2/Mods/a.package' and '~/b.package'");
+            .Should().Be("'~/Mods/a.package' and '~#2/b.package'");
     }
 
     [Fact]

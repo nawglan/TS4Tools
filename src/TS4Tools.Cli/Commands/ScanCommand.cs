@@ -38,7 +38,12 @@ internal static class ScanCommand
         The output and the reports do not show the user profile folder: it is shown as '~' (on
         Windows '%USERPROFILE%'), and messages show each scanned path as the folder name that
         'roots' in the report has. When two scanned paths have the same folder name, the
-        second one shows as 'Mods#2' (for the name 'Mods'), a third one as 'Mods#3'.
+        second one shows as 'Mods#2' (for the name 'Mods'), a third one as 'Mods#3'. A package
+        file keeps its extension at the end: 'x#2.package'. A folder whose name is '~',
+        '%USERPROFILE%' or '{Documents}' gets a number too ('~#2'), because these names stand
+        for the hidden folders. 'rootDetails' in the JSON report gives, for each root, the
+        positions of its paths on the command line and whether its name has a number. A path
+        that names the same root as an earlier path is scanned one time, with a warning.
 
         Options:
           --json <file>       Write the full report as JSON.
@@ -73,6 +78,10 @@ internal static class ScanCommand
 
         var report = await ScanEngine.ScanAsync(args.Positionals, options, registry, context.Redactor, Progress, context.CancellationToken)
             .ConfigureAwait(false);
+
+        // Not progress: --quiet does not hide it, because the report has fewer roots than the command line has paths.
+        foreach (var dropped in report.DroppedRoots)
+            context.Warn($"scan: '{dropped.Given}' is the same path as '{dropped.SameAs}' and is scanned one time");
 
         ScanOutput.WriteConsole(report, context.Out, args.Has("--all"));
         if (args.Get("--json") is { } json)

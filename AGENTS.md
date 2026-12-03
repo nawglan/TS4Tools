@@ -149,7 +149,10 @@ Error and warning lines of every command, and the output and reports of `scan`, 
 (on Windows `%USERPROFILE%`, also for the short form `C:\Users\JOHNSM~1`), so you can paste them into an issue. The
 application does the same for its error text, and for a path in a status line or dialog that reports a failure. In
 `scan` messages, a scanned path shows as its folder name. When two roots have the same name, for example `Mods`, the
-second one shows as `Mods#2`.
+second one shows as `Mods#2` (for a package file `x#2.package`). A folder that is named `~`, `%USERPROFILE%` or
+`{Documents}` gets a number too (`~#2`): these names stand only for the hidden folders. `rootDetails` in the JSON report
+gives the command-line positions of each root and says whether its name has a number. A path that names the same root as
+an earlier path is scanned one time, and `scan` writes a warning line for it.
 
 ### Typed edits (library script)
 
