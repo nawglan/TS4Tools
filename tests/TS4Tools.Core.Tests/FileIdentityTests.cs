@@ -905,7 +905,8 @@ public sealed class FileIdentityTests : IDisposable
         string result = canonicalizer.Resolve(Path.Combine(folder, "FOO.package"));
 
         result.Should().Be(Path.Join(canonicalFolder, spelling));
-        canonicalizer.IsUndecided(result).Should().Be(!decided);
+        // The walk marks the candidate, the name as given.
+        canonicalizer.IsUndecided(Path.Join(canonicalFolder, "FOO.package")).Should().Be(!decided);
     }
 
     [Fact]

@@ -28,9 +28,11 @@ public enum FileMatch
     /// The method cannot decide. There are three causes. The paths differ only in letter case, and a folder that holds
     /// a name that differs could not be listed. Or the paths differ only in letter case, and the listing of that
     /// folder does not prove the spelling of the name: two listed names fold to it, or none does by the .NET rule. Or
-    /// a path passes through more symbolic links than the limit of <see cref="PathCanonicalizer.Resolve"/>. On Linux
-    /// and macOS that needs links in several of its names, each of which opens on its own. On Windows one chain of
-    /// links that is longer than the limit is enough. Callers about to write should refuse rather than guess.
+    /// the links that the walk follows on one path add up to more than the limit of
+    /// <see cref="PathCanonicalizer.Resolve"/> (40 links, 32 on macOS). On Linux and macOS that needs links in several
+    /// names of the path, because a single link whose own chain is longer than the limit is a broken link. On Windows
+    /// the walk counts each link of a chain, so one chain of more than 40 links that Windows opens is enough. Callers
+    /// about to write should refuse rather than guess.
     /// </summary>
     Unknown,
 }
@@ -64,13 +66,16 @@ public static class FileIdentity
     /// if a name that differs stayed as given without proof: its folder could not be listed, or the listing showed two
     /// names that fold to it, or none by the .NET rule. A folder that cannot be listed elsewhere in the paths does not
     /// change the result.</para>
-    /// <para>When the links on a path add up to more than the limit of <see cref="PathCanonicalizer.Resolve"/>, and
-    /// the two paths do not resolve to the same text, the method returns <see cref="FileMatch.Unknown"/>. On Linux and
-    /// macOS this needs links in several names of the path, each of which opens on its own. There a single link whose
-    /// own chain is longer than the limit is a broken link, which the system cannot open either, so it gives
-    /// <see cref="FileMatch.Different"/>. On Windows the method follows a chain one link at a time and counts each
-    /// link, so one chain that is longer than the limit also gives <see cref="FileMatch.Unknown"/>. Windows opens a
-    /// longer chain than the limit.</para>
+    /// <para>When the links that the method follows on one path add up to more than the limit of
+    /// <see cref="PathCanonicalizer.Resolve"/> (40 links, 32 on macOS), and the two paths do not resolve to the same
+    /// text, the method returns <see cref="FileMatch.Unknown"/>. On Linux and macOS this needs links in several names
+    /// of the path, each of which opens on its own. On Windows the method counts each link of a chain, so one chain of
+    /// more than 40 links that Windows opens also gives <see cref="FileMatch.Unknown"/>. Microsoft documents a limit
+    /// of 63 reparse points on a path, or 31 when the targets are fully qualified paths.</para>
+    /// <para>A broken link stays as given, so it gives <see cref="FileMatch.Different"/> against its target. On Linux
+    /// and macOS a link whose own chain is longer than the limit is a broken link, and the system cannot open it
+    /// either. On Windows a link is broken when <see cref="FileSystemInfo.ResolveLinkTarget(bool)"/> fails for its
+    /// chain or gives a final target that does not exist.</para>
     /// <para>Hard links are not detected. The limits of <see cref="PathCanonicalizer.Resolve"/> apply.</para>
     /// </remarks>
     /// <param name="first">The first path. It may be relative, and it need not exist.</param>
@@ -279,11 +284,13 @@ public sealed class PathCanonicalizer
     /// target as text, as Windows does. A <c>..</c> in <paramref name="path"/> itself is always removed as text,
     /// because .NET does the same before it opens a path.</para>
     /// <para>A broken link and a link in a loop are not followed. Such a component stays as given, and the walk goes
-    /// on with the next component. The method follows at most 40 links on Linux and Windows and 32 on macOS. These
-    /// are the limits of Linux and macOS. On Linux and macOS a link whose target needs more links than the limit is
-    /// not followed either. When the path holds more links to follow than the limit, the method returns the absolute
-    /// path as given, without a separator at the end. On Windows each link of a chain counts as one link to follow.
-    /// It never returns a path that is resolved only in part.</para>
+    /// on with the next component. The method follows at most 40 links on one path on Linux and Windows and 32 on
+    /// macOS. These are the limits of Linux and macOS. On Linux and macOS a link whose own chain needs more links than
+    /// the limit is a broken link and is not followed. On Windows the method does not follow a link when
+    /// <see cref="FileSystemInfo.ResolveLinkTarget(bool)"/> fails for its chain or gives a final target that does not
+    /// exist, and it counts each link of a chain as one link to follow. When the path holds more links to follow than
+    /// the limit, the method returns the absolute path as given, without a separator at the end. It never returns a
+    /// path that is resolved only in part.</para>
     /// <para>The method never throws for a file-system error. When a folder cannot be listed, a name in it stays as
     /// given if the path exists. It throws <see cref="ArgumentException"/> for a path that
     /// <see cref="Path.GetFullPath(string)"/> rejects.</para>

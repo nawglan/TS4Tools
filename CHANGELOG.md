@@ -129,12 +129,22 @@ Same-file check (`FileIdentity.Compare` in `TS4Tools.Core`):
   the spelling of a name that differs: two listed names fold to it (`Foo.package` and `foo.package` against
   `FOO.package`, for example on a share that keeps case apart, mounted so that it ignores case), or no listed name
   folds to it by the .NET rule. 0.5.0 returned `Same` then.
-- `Compare` returns `Unknown` when the links on a path add up to more than the limit (40, or 32 on macOS) and the
-  two paths do not resolve to the same text. 0.5.0 did not follow links in parent folders and returned `Different`.
-  On Linux and macOS this needs links in several names of the path that each open on their own. There a single link
-  whose own chain is longer than the limit is a broken link, and the result is `Different`. On Windows one chain of
-  more than 40 links also gives `Unknown`, because `Compare` counts each link of the chain. Windows opens a longer
-  chain.
+- `Compare` returns `Unknown` when the links that it follows on one path add up to more than its limit, and the two
+  paths do not resolve to the same text. The limit is 40 links, or 32 on macOS. On Linux and macOS this needs links
+  in several names of the path that each open on their own. On Windows `Compare` counts each link of a chain, so one
+  chain of more than 40 links that Windows opens also gives `Unknown`. Microsoft documents a limit of 63 reparse
+  points on a path, or 31 when the targets are fully qualified paths. For links in parent folders 0.5.0 returned
+  `Different`, because it did not follow them.
+- A link whose own chain the system cannot open is a broken link. It stays as given, and the result against its
+  final target is `Different`. On Linux and macOS that is a chain longer than the limit above. On Windows it is a
+  chain for which `ResolveLinkTarget(returnFinalTarget: true)` fails or gives a final target that does not exist.
+- For a chain of links in the last name of a path, 0.5.0 let .NET follow the chain with
+  `ResolveLinkTarget(returnFinalTarget: true)`. .NET follows up to 40 links on Linux and macOS, and as far as Windows
+  opens the chain on Windows. Two results change. On Windows, a chain of more than 40 links that Windows opens gave
+  `Same` against the path of its final target and now gives `Unknown`. So `SaveAsAsync` to such a path throws
+  `IOException` where 0.5.0 saved in place, or threw `InvalidOperationException` for a package open read-only. On
+  macOS, a chain of 33 to 40 links gave `Same` and now gives `Different`, because macOS cannot open such a chain and
+  a write replaces the link. On Linux the result does not change.
 - For `Unknown`, `DbpfPackage.SaveAsAsync` throws `IOException` with the text `Cannot tell whether <path> is this
   package's own file; not saving.` 0.5.0 added `(a folder could not be listed)` before `; not saving`.
 - A broken link is compared as the link itself. `Compare("dir/dangling.package", "dir/missing.package")`, where

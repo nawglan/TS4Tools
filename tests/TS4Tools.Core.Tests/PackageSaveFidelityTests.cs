@@ -277,6 +277,9 @@ public sealed class PackageSaveFidelityTests : IDisposable
         {
             File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
+
+        // No temporary file is left in the folder.
+        Directory.GetFiles(folder).Should().BeEquivalentTo([upper, lower]);
     }
 
     [Fact]
