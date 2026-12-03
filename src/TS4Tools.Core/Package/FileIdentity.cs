@@ -1,19 +1,25 @@
 // No legacy equivalent: s4pe compared paths as strings (legacy_references/Sims4Tools/s4pe/MainForm.cs FileSaveAs).
 // Saving "as" the open file must be detected reliably, because writing a new file over the open one either truncates
 // the file being read or, on Linux/macOS, leaves the package attached to the replaced (unlinked) file.
-// CanonicalPath gives one spelling per existing path. In production, scan uses one PathCanonicalizer for all its roots,
-// so that roots given under two spellings are scanned once. CanonicalPath is the call for a single path (GitHub
-// issue 194).
+// CanonicalPath gives one spelling per existing path, and Compare is built on it, so the write guards and scan use one
+// rule for "the same file" (GitHub issue 208). In production, scan uses one PathCanonicalizer for all its roots, so
+// that roots given under two spellings are scanned once. CanonicalPath is the call for a single path (GitHub issue 194).
 
 namespace TS4Tools.Package;
 
 /// <summary>The result of comparing two paths with <see cref="FileIdentity.Compare"/>.</summary>
 public enum FileMatch
 {
-    /// <summary>The paths name different files (or at least one of them does not exist).</summary>
+    /// <summary>
+    /// The paths name different files. A path that does not exist is different from every path that names another
+    /// place.
+    /// </summary>
     Different,
 
-    /// <summary>The paths name the same file.</summary>
+    /// <summary>
+    /// The paths name the same file, or the same place for a file that does not exist yet. A write to one path
+    /// reaches the other.
+    /// </summary>
     Same,
 
     /// <summary>
@@ -27,13 +33,10 @@ public enum FileMatch
 /// Decides whether two paths name the same file.
 /// </summary>
 /// <remarks>
-/// <para>The class has two rules for "the same file". <see cref="Compare"/> guards a write, such as save-as. It does
-/// not follow links in parent folders. It returns <see cref="FileMatch.Unknown"/> when a folder that decides the result
-/// cannot be listed. <see cref="CanonicalPath"/> and <see cref="PathCanonicalizer"/> group paths, as <c>scan</c> does
-/// for its roots. They follow links in parent folders. They keep a name as given when its folder cannot be
-/// listed.</para>
-/// <para>For a link in a parent folder the two rules give different results: <see cref="Compare"/> can return
-/// <see cref="FileMatch.Different"/> for two paths that have the same canonical path.</para>
+/// The class has one rule for "the same file": two paths are the same when they have the same canonical path
+/// (<see cref="CanonicalPath"/>). <see cref="Compare"/> guards a write, such as save-as. It also returns
+/// <see cref="FileMatch.Unknown"/> when only a folder that cannot be listed can decide the result.
+/// <see cref="CanonicalPath"/> and <see cref="PathCanonicalizer"/> group paths, as <c>scan</c> does for its roots.
 /// </remarks>
 public static class FileIdentity
 {
@@ -41,83 +44,57 @@ public static class FileIdentity
     /// Compares <paramref name="first"/> and <paramref name="second"/>.
     /// </summary>
     /// <remarks>
-    /// <para>Symbolic links to files are followed. Paths that differ only in letter case (in the file name or in any
-    /// folder name) name the same file when the file system folds case: both spellings exist, but the folder lists
-    /// only one of them. This is decided per path component, whatever the operating system, so case-sensitive
-    /// macOS/Windows folders and case-insensitive Linux mounts are both handled.</para>
-    /// <para>Hard links and symbolic links in parent folders are not detected.</para>
+    /// <para>The method resolves both paths with one <see cref="PathCanonicalizer"/> and compares the results
+    /// (ordinal). So it follows symbolic links and junctions, also in parent folders, and it matches another letter
+    /// case of a name when the file system folds case. This is decided per path component, whatever the operating
+    /// system, so case-sensitive macOS/Windows folders and case-insensitive Linux mounts are both handled. When the
+    /// two full paths are the same text, the method returns <see cref="FileMatch.Same"/> and does not read the file
+    /// system.</para>
+    /// <para>Two spellings of a file that does not exist are the same when their folders are the same and the missing
+    /// names are equal. A missing name that differs only in letter case gives <see cref="FileMatch.Different"/>.</para>
+    /// <para>When the canonical paths differ only in letter case, the method returns <see cref="FileMatch.Unknown"/>
+    /// if a name that differs is in a folder that it could not list. A folder that cannot be listed elsewhere in the
+    /// paths does not change the result.</para>
+    /// <para>Hard links are not detected. The limits of <see cref="PathCanonicalizer.Resolve"/> apply.</para>
     /// </remarks>
+    /// <param name="first">The first path. It may be relative, and it need not exist.</param>
+    /// <param name="second">The second path. It may be relative, and it need not exist.</param>
+    /// <returns>Whether the two paths name the same file.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="first"/> or <paramref name="second"/> is null.</exception>
+    /// <exception cref="ArgumentException">A path is not a valid path, for example an empty string or a string with a
+    /// null character.</exception>
     public static FileMatch Compare(string first, string second)
     {
         ArgumentNullException.ThrowIfNull(first);
         ArgumentNullException.ThrowIfNull(second);
 
-        string a = Resolve(first);
-        string b = Resolve(second);
+        // The same text names the same place.
+        if (string.Equals(Path.GetFullPath(first), Path.GetFullPath(second), StringComparison.Ordinal))
+            return FileMatch.Same;
+
+        var canonicalizer = new PathCanonicalizer();
+        string a = canonicalizer.Resolve(first);
+        string b = canonicalizer.Resolve(second);
         if (string.Equals(a, b, StringComparison.Ordinal))
             return FileMatch.Same;
-        if (!string.Equals(a, b, StringComparison.OrdinalIgnoreCase))
+        if (a.Length != b.Length || !string.Equals(a, b, StringComparison.OrdinalIgnoreCase))
             return FileMatch.Different;
 
-        // Only the letter case differs. On a case-sensitive file system at most one of the two may exist, or the
-        // differing names are separate entries of their folder.
-        if (!File.Exists(a) || !File.Exists(b))
-            return FileMatch.Different;
-        return CompareIgnoringCase(a, b);
-    }
-
-    /// <summary>
-    /// For two existing paths equal except for letter case, decides from the folder listings whether every component
-    /// that differs in case names the same entry (the file system folds case) or two separate entries.
-    /// </summary>
-    private static FileMatch CompareIgnoringCase(string a, string b)
-    {
-        while (!string.Equals(a, b, StringComparison.Ordinal))
+        // Only the letter case differs. Each name that differs is either a separate entry of its folder or missing,
+        // unless the walk could not list the folder that holds it.
+        bool differs = false;
+        for (int i = 0; i <= a.Length; i++)
         {
-            string? parentA = Path.GetDirectoryName(a);
-            string? parentB = Path.GetDirectoryName(b);
-            string nameA = Path.GetFileName(a);
-            string nameB = Path.GetFileName(b);
-
-            // Roots (e.g. "C:\" vs "c:\") differing only in case are the same volume.
-            if (parentA is null || parentB is null || nameA.Length == 0)
-                return FileMatch.Same;
-
-            if (!string.Equals(nameA, nameB, StringComparison.Ordinal))
+            if (i < a.Length && a[i] != Path.DirectorySeparatorChar && a[i] != Path.AltDirectorySeparatorChar)
             {
-                bool? both = BothNamesListed(parentA, nameA, nameB);
-                if (both is null)
-                    return FileMatch.Unknown;
-                if (both.Value)
-                    return FileMatch.Different;
+                differs |= a[i] != b[i];
+                continue;
             }
-
-            a = parentA;
-            b = parentB;
+            if (differs && (canonicalizer.IsUndecided(a[..i]) || canonicalizer.IsUndecided(b[..i])))
+                return FileMatch.Unknown;
+            differs = false;
         }
-        return FileMatch.Same;
-    }
-
-    /// <summary>
-    /// Whether <paramref name="folder"/> lists both spellings as separate entries; null when it cannot be listed.
-    /// </summary>
-    private static bool? BothNamesListed(string folder, string nameA, string nameB)
-    {
-        bool sawA = false, sawB = false;
-        try
-        {
-            foreach (var entry in Directory.EnumerateFileSystemEntries(folder))
-            {
-                string name = Path.GetFileName(entry);
-                if (string.Equals(name, nameA, StringComparison.Ordinal)) sawA = true;
-                if (string.Equals(name, nameB, StringComparison.Ordinal)) sawB = true;
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-        return sawA && sawB;
+        return FileMatch.Different;
     }
 
     /// <summary>
@@ -135,22 +112,6 @@ public static class FileIdentity
     /// <exception cref="ArgumentException"><paramref name="path"/> is not a valid path, for example an empty string or
     /// a string with a null character.</exception>
     public static string CanonicalPath(string path) => new PathCanonicalizer().Resolve(path);
-
-    private static string Resolve(string path)
-    {
-        string full = Path.GetFullPath(path);
-        try
-        {
-            var info = new FileInfo(full);
-            if (info.LinkTarget != null && info.ResolveLinkTarget(returnFinalTarget: true) is { } target)
-                return Path.GetFullPath(target.FullName);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Broken or unreadable link: compare the link path itself.
-        }
-        return full;
-    }
 }
 
 /// <summary>
@@ -173,6 +134,19 @@ public sealed class PathCanonicalizer
 
     /// <summary>The folders that the batch tried to list, for tests.</summary>
     internal int ListingCount { get; private set; }
+
+    /// <summary>
+    /// The existing paths (canonical text up to and including the name) whose last name stayed as given because only
+    /// a listing could decide its spelling and the folder could not be listed.
+    /// </summary>
+    private readonly HashSet<string> _undecided = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// True when the batch kept the last name of <paramref name="path"/> as given because its folder could not be
+    /// listed. <paramref name="path"/> is a result of <see cref="Resolve"/>, or a part of one that ends at a name.
+    /// <see cref="FileIdentity.Compare"/> uses it to return <see cref="FileMatch.Unknown"/>.
+    /// </summary>
+    internal bool IsUndecided(string path) => _undecided.Contains(path);
 
     /// <summary>What the walk knows about each candidate path that it checked for a link.</summary>
     private readonly Dictionary<string, Link> _links = new(StringComparer.Ordinal);
@@ -480,7 +454,12 @@ public sealed class PathCanonicalizer
 
         FolderListing? listing = Listing(folder);
         if (listing is null)
-            return Path.Exists(candidate) ? name : null;
+        {
+            if (!Path.Exists(candidate))
+                return null;
+            _undecided.Add(candidate);
+            return name;
+        }
         if (listing.Names.Contains(name))
             return name;
         if (!Path.Exists(candidate))

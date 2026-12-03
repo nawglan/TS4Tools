@@ -177,6 +177,32 @@ public sealed class PackageSaveFidelityTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveAsAsync_OntoOwnFileThroughLinkedFolder_ReadOnly_Throws()
+    {
+        // GitHub issue 208: a symbolic link in a parent folder reaches the same file.
+        var (path, _) = await CreatePackageFileAsync();
+        var before = await File.ReadAllBytesAsync(path);
+        string linkedFolder = Path.Combine(_tempDir, "linked");
+        try
+        {
+            Directory.CreateSymbolicLink(linkedFolder, _tempDir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
+        }
+        string throughLink = Path.Combine(linkedFolder, Path.GetFileName(path));
+
+        await using (var package = await DbpfPackage.OpenAsync(path))
+        {
+            var act = async () => await package.SaveAsAsync(throughLink);
+            await act.Should().ThrowAsync<InvalidOperationException>();
+        }
+
+        (await File.ReadAllBytesAsync(path)).Should().Equal(before);
+    }
+
+    [Fact]
     public async Task SaveAsync_Twice_ProducesValidPackage()
     {
         var (path, data) = await CreatePackageFileAsync();

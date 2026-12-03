@@ -178,6 +178,96 @@ public sealed class FileIdentityTests : IDisposable
         }
     }
 
+    // Compare is built on the canonical path, so a symbolic link in a parent folder is followed (issue 208).
+
+    [Fact]
+    public void Compare_LinkInParentFolder_IsSame()
+    {
+        string real = CreateFolder("real");
+        string file = Path.Combine(real, "p.package");
+        File.WriteAllText(file, "x");
+        string link = Path.Combine(_dir, "link");
+        CreateFolderLink(link, real);
+
+        FileIdentity.Compare(Path.Combine(link, "p.package"), file).Should().Be(FileMatch.Same);
+        FileIdentity.Compare(file, Path.Combine(link, "p.package")).Should().Be(FileMatch.Same);
+    }
+
+    [Fact]
+    public void Compare_OtherFileThroughLinkInParentFolder_IsDifferent()
+    {
+        string real = CreateFolder("real");
+        File.WriteAllText(Path.Combine(real, "p.package"), "p");
+        string other = CreateFolder("other");
+        File.WriteAllText(Path.Combine(other, "p.package"), "other");
+        string link = Path.Combine(_dir, "link");
+        CreateFolderLink(link, other);
+
+        FileIdentity.Compare(Path.Combine(link, "p.package"), Path.Combine(real, "p.package"))
+            .Should().Be(FileMatch.Different);
+    }
+
+    [Fact]
+    public void Compare_MissingFileUnderFolderSpelledInAnotherCase_FollowsTheFileSystem()
+    {
+        CreateFolder("Mods");
+        string a = Path.Combine(_dir, "Mods", "missing.package");
+        string b = Path.Combine(_dir, "mods", "missing.package");
+
+        // On a file system that folds case, both paths name one place in one folder, so a write to one reaches the
+        // other. Otherwise "mods" does not exist.
+        FileMatch expected = Directory.Exists(Path.Combine(_dir, "mods")) ? FileMatch.Same : FileMatch.Different;
+        FileIdentity.Compare(a, b).Should().Be(expected);
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void UnlistableFolderAboveTheDifference_CaseOnlyDifference_IsDecided()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
+        string folder = CreateFolder("locked", "sub");
+        string upper = Path.Combine(folder, "A.package");
+        string lower = Path.Combine(folder, "a.package");
+        File.WriteAllText(upper, "upper");
+        File.WriteAllText(lower, "lower");
+        Assert.SkipWhen(File.ReadAllText(upper) == "lower", "temp directory is on a case-insensitive file system");
+        string locked = Path.Combine(_dir, "locked");
+        // "Sub" next to "sub" makes the walk try to list "locked" to decide the spelling of "sub".
+        CreateFolder("locked", "Sub");
+        File.WriteAllText(Path.Combine(locked, "Sub", "A.package"), "other");
+        // Two names whose probes ("ab.package", "AB.package") do not exist: the folder keeps case apart for them.
+        File.WriteAllText(Path.Combine(locked, "Ab.package"), "Ab");
+        File.WriteAllText(Path.Combine(locked, "aB.package"), "aB");
+
+        // "locked" cannot be listed, so "sub" stays undecided. But the names that differ are in "sub", which can be
+        // listed.
+        File.SetUnixFileMode(locked, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try
+        {
+            bool canList;
+            try { _ = Directory.EnumerateFileSystemEntries(locked).Any(); canList = true; }
+            catch (UnauthorizedAccessException) { canList = false; }
+            Assert.SkipWhen(canList, "the folder can still be listed (running as root?)");
+
+            FileIdentity.Compare(upper, lower).Should().Be(FileMatch.Different);
+
+            // A name that differs in the folder that cannot be listed is Unknown.
+            FileIdentity.Compare(Path.Combine(locked, "sub", "A.package"), Path.Combine(locked, "Sub", "A.package"))
+                .Should().Be(FileMatch.Unknown);
+            // Also when the file under one spelling does not exist: the folders above it still differ only in case.
+            FileIdentity.Compare(Path.Combine(locked, "sub", "new.package"), Path.Combine(locked, "Sub", "new.package"))
+                .Should().Be(FileMatch.Unknown);
+
+            // The probes show that the folder keeps case apart for these names, so no listing is needed.
+            FileIdentity.Compare(Path.Combine(locked, "Ab.package"), Path.Combine(locked, "aB.package"))
+                .Should().Be(FileMatch.Different);
+        }
+        finally
+        {
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
     // CanonicalPath gives one spelling per existing folder, so scan roots given twice are scanned once (issue 194).
     // The temp folder itself can sit behind a link (macOS /var -> /private/var), so expectations start from
     // CanonicalPath(_dir) and never from the raw text.
