@@ -147,7 +147,9 @@ which is normal for game data: read its per-class counts (`parse-error` and `rou
 them with a scan of the original.
 Every line on stderr (errors, warnings and progress) of every command, and the output and reports of `scan`, show the
 user profile folder as `~` (on Windows `%USERPROFILE%`, also for the short form `C:\Users\JOHNSM~1`), so you can
-paste them into an issue. Other output on stdout shows paths as they are, because scripts read it. The
+paste them into an issue. Other output on stdout shows paths as they are, because scripts read it. When the tool has
+no folder to hide although the system has a profile folder, it writes one `warning:` line on stderr. That run does not
+hide the profile folder. The
 application does the same for its error text, and for a path in a status line or dialog that reports a failure. In
 `scan` messages, a scanned path shows as its folder name. When two roots have the same name, for example `Mods`, the
 second one shows as `Mods#2` (for a root name that ends in `.package`, `x#2.package`). A folder whose name is the token

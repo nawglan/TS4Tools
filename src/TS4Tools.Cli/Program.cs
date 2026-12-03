@@ -22,6 +22,17 @@ internal static class Program
         var redactor = PathRedactor.Default;
         var stderr = new RedactingTextWriter(
             new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false)) { AutoFlush = true }, redactor, ownsInner: true);
+        // A redactor that hides nothing shows the account name in every path. Say so once (issue 218). This
+        // must never stop the tool: a failed read means no profile folder, a failed write has nowhere to go.
+        string? profileFolder = null;
+        try { profileFolder = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); }
+        catch (Exception) { /* treat as no profile folder */ }
+        var nothingHidden = CliApp.NothingHiddenWarning(redactor, profileFolder);
+        if (nothingHidden != null)
+        {
+            try { await stderr.WriteLineAsync("warning: " + nothingHidden).ConfigureAwait(false); }
+            catch (IOException) { /* nowhere left to report it */ }
+        }
         IOException? stdoutError = null;
         int exitCode;
         try

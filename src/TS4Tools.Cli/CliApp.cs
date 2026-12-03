@@ -31,6 +31,22 @@ internal sealed record CliContext(TextWriter Out, RedactingTextWriter Err, Cance
 /// <summary>Entry point logic: parses the command name, dispatches and maps errors to exit codes.</summary>
 internal static class CliApp
 {
+    /// <summary>
+    /// The text of the warning for a run that hides no folder although the system has a profile folder, or null
+    /// (GitHub issue 218). <see cref="PathRedactor.Default"/> is in that state when it cannot build its list of folders.
+    /// The output then shows the account name. The text holds no folder name, because nothing hides it. The caller
+    /// adds the <c>warning: </c> prefix. No legacy equivalent (s4pe has no CLI).
+    /// </summary>
+    /// <param name="redactor">The redactor of this run.</param>
+    /// <param name="profileFolder">The profile folder that the system reports; null, empty or a root gives no warning.</param>
+    internal static string? NothingHiddenWarning(PathRedactor redactor, string? profileFolder)
+    {
+        ArgumentNullException.ThrowIfNull(redactor);
+        if (redactor.Replacements.Count != 0 || redactor.Rules.IsRootOrEmpty(profileFolder)) return null;
+        return "this run does not hide the user profile folder in its output. "
+            + "Remove the folder name by hand before you paste output into an issue.";
+    }
+
     private delegate Task<int> CommandHandler(ParsedArgs args, CliContext context);
 
     private static readonly (CommandSpec Spec, CommandHandler Handler)[] Commands =

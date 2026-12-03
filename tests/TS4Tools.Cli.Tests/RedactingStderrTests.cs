@@ -317,4 +317,54 @@ public class RedactingStderrTests
         run.Err.Should().Be($"error: unknown command '~/a.package'{Environment.NewLine}Run 'ts4tools --help' for usage.{Environment.NewLine}");
         run.Out.Should().BeEmpty();
     }
+
+    [Fact]
+    public void NothingHiddenWarning_RedactorHidesNothing_GivesTextWithoutTheProfileFolder()
+    {
+        var none = new PathRedactor(null, null, PathRules.Unix);
+
+        var text = CliApp.NothingHiddenWarning(none, "/home/al");
+
+        text.Should().NotBeNullOrWhiteSpace();
+        text.Should().NotContain("/home/al").And.NotContain("al/");
+        text.Should().NotContain("\n");
+    }
+
+    [Fact]
+    public void NothingHiddenWarning_WindowsRules_GivesTextWithoutTheProfileFolder()
+    {
+        var none = new PathRedactor(null, null, PathRules.Windows);
+
+        var text = CliApp.NothingHiddenWarning(none, @"C:\Users\John Smith");
+
+        text.Should().NotBeNullOrWhiteSpace();
+        text.Should().NotContain("John").And.NotContain("Users");
+    }
+
+    [Fact]
+    public void NothingHiddenWarning_RedactorHidesAFolder_GivesNull()
+    {
+        CliApp.NothingHiddenWarning(Redactor, "/home/al").Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("/")]
+    public void NothingHiddenWarning_NoProfileFolderOrARoot_GivesNull(string? profileFolder)
+    {
+        var none = new PathRedactor(null, null, PathRules.Unix);
+
+        CliApp.NothingHiddenWarning(none, profileFolder).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("C:\\")]
+    [InlineData("")]
+    public void NothingHiddenWarning_WindowsRoot_GivesNull(string profileFolder)
+    {
+        var none = new PathRedactor(null, null, PathRules.Windows);
+
+        CliApp.NothingHiddenWarning(none, profileFolder).Should().BeNull();
+    }
 }
