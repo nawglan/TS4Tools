@@ -786,8 +786,8 @@ public sealed class ExportFolderFailureTests : IDisposable
 
     /// <summary>
     /// The outcome of an export of <paramref name="total"/> files into <paramref name="folder"/> that ended as
-    /// <paramref name="end"/> with the failures in <paramref name="log"/>, and <paramref name="notTried"/> files not
-    /// tried, of which <paramref name="exported"/> were written. Only the status text reads the count of written
+    /// <paramref name="end"/> with the failures in <paramref name="log"/>: <paramref name="exported"/> of the files
+    /// were written and <paramref name="notTried"/> were not tried. Only the status text reads the count of written
     /// files; the texts of the failure dialog and of its list do not, so those tests leave it at 0.
     /// </summary>
     private static ExportFailureReport.ExportOutcome OutcomeOf(
