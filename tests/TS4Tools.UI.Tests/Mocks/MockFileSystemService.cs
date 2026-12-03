@@ -78,6 +78,18 @@ public sealed class MockFileSystemService : IFileSystemService
     public Func<string, bool>? FailWriteBytes { get; set; }
 
     /// <summary>
+    /// Makes a write of file bytes fail with the exception that it returns for the path; null lets the write succeed.
+    /// It is called once per write, so a test can choose the outcome of each write in order.
+    /// </summary>
+    public Func<string, Exception?>? WriteBytesError { get; set; }
+
+    /// <summary>
+    /// With <see cref="WriteBytesError"/>: a failed write first puts the first half of the bytes in the file, as a
+    /// write that fails in the middle (full disk, dropped share) leaves it.
+    /// </summary>
+    public bool FailedWriteLeavesPartialFile { get; set; }
+
+    /// <summary>
     /// The path of the single written file that holds <paramref name="data"/>; throws if no file or more than one
     /// file holds it.
     /// </summary>
@@ -102,6 +114,15 @@ public sealed class MockFileSystemService : IFileSystemService
         if (FailWriteBytes?.Invoke(path) == true)
         {
             throw new IOException($"Mock write failure: {path}");
+        }
+        if (WriteBytesError?.Invoke(path) is { } error)
+        {
+            if (FailedWriteLeavesPartialFile)
+            {
+                _files[path] = bytes[..(bytes.Length / 2)];
+                _lastWriteTimes[path] = DateTime.UtcNow;
+            }
+            throw error;
         }
         _files[path] = bytes;
         _lastWriteTimes[path] = DateTime.UtcNow;
