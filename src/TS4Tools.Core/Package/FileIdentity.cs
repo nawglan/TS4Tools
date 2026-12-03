@@ -25,6 +25,15 @@ public enum FileMatch
 /// <summary>
 /// Decides whether two paths name the same file.
 /// </summary>
+/// <remarks>
+/// <para>The class has two rules for "the same file". <see cref="Compare"/> guards a write, such as save-as. It does
+/// not follow links in parent folders. It returns <see cref="FileMatch.Unknown"/> when a folder that decides the result
+/// cannot be listed. <see cref="CanonicalPath"/> and <see cref="PathCanonicalizer"/> group paths, as <c>scan</c> does
+/// for its roots. They follow links in parent folders. They keep a name as given when its folder cannot be
+/// listed.</para>
+/// <para>For a link in a parent folder the two rules give different results: <see cref="Compare"/> can return
+/// <see cref="FileMatch.Different"/> for two paths that have the same canonical path.</para>
+/// </remarks>
 public static class FileIdentity
 {
     /// <summary>
@@ -110,8 +119,54 @@ public static class FileIdentity
         return sawA && sawB;
     }
 
-    /// <summary>The most symbolic links that <see cref="CanonicalPath"/> follows, like ELOOP on Linux.</summary>
+    /// <summary>
+    /// Returns one fixed spelling of <paramref name="path"/>. The file system decides it, not the text, so two
+    /// spellings of one existing file or folder give the same string (compared ordinal).
+    /// </summary>
+    /// <remarks>
+    /// The method calls <see cref="PathCanonicalizer.Resolve"/> on a new <see cref="PathCanonicalizer"/>, which
+    /// describes the rules. For a batch of paths, use one <see cref="PathCanonicalizer"/>: it lists each folder one
+    /// time.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="path"/> is null.</exception>
+    internal static string CanonicalPath(string path) => new PathCanonicalizer().Resolve(path);
+
+    private static string Resolve(string path)
+    {
+        string full = Path.GetFullPath(path);
+        try
+        {
+            var info = new FileInfo(full);
+            if (info.LinkTarget != null && info.ResolveLinkTarget(returnFinalTarget: true) is { } target)
+                return Path.GetFullPath(target.FullName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Broken or unreadable link: compare the link path itself.
+        }
+        return full;
+    }
+}
+
+/// <summary>
+/// Gives one fixed spelling for each path of a batch. The file system decides it, not the text, so two spellings of
+/// one existing file or folder give the same string (compared ordinal).
+/// </summary>
+/// <remarks>
+/// An instance is for one batch of paths. It keeps the listing of each folder and the target of each link that it
+/// reads, so it lists a folder that many paths share one time. It assumes that the file system does not change during
+/// the batch. An instance is not thread-safe.
+/// </remarks>
+internal sealed class PathCanonicalizer
+{
+    /// <summary>The most symbolic links that <see cref="Resolve"/> follows for one path, like ELOOP on Linux.</summary>
     private const int MaxLinks = 40;
+
+    /// <summary>The listing of each folder (canonical text), or null when the folder cannot be listed.</summary>
+    private readonly Dictionary<string, FolderListing?> _listings = new(StringComparer.Ordinal);
+
+    /// <summary>The absolute target of each candidate path, or null when the walk does not follow it.</summary>
+    private readonly Dictionary<string, string?> _links = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Returns one fixed spelling of <paramref name="path"/>. The file system decides it, not the text, so two
@@ -119,28 +174,39 @@ public static class FileIdentity
     /// </summary>
     /// <remarks>
     /// <para>The method makes the path absolute and removes a separator at the end. On Windows it writes the root in
-    /// upper case. It then walks the components from the root down. It follows symbolic links and junctions (at most
-    /// 40). For each other component it takes the spelling that the parent folder lists, when the file system folds
-    /// case. A component that does not exist and all later components stay as given.</para>
-    /// <para>The method never throws for a file-system error. A component that it cannot read, a broken link and a
-    /// link loop stay as given.</para>
+    /// upper case. It then walks the components from the root down. It follows a symbolic link or junction only when
+    /// the whole chain of links ends at an existing entry. It follows one link at a time and then walks the target
+    /// from its root, so it also follows links in the folders of the target. For each other component it takes the
+    /// spelling that the parent folder lists, when the file system folds case. A component that does not exist and
+    /// all later components stay as given.</para>
+    /// <para>A broken link and a link in a loop are not followed. Such a component stays as given, and the walk goes
+    /// on with the next component. When the path holds more than 40 links to follow, the method returns the absolute
+    /// path as given, without a separator at the end. It never returns a path that is resolved only in part.</para>
+    /// <para>The method never throws for a file-system error. When a folder cannot be listed, a name in it stays as
+    /// given if the path exists.</para>
     /// <para>Limits: Windows 8.3 short names (<c>JOHNSM~1</c>) are not expanded. Hard links are not detected.
     /// Another Unicode form of a name on macOS (NFC or NFD) is not matched. <c>subst</c> drives and mount points are
-    /// not resolved.</para>
+    /// not resolved. When a parent folder cannot be listed, another letter case of a name is not matched, so two
+    /// spellings stay two paths.</para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="path"/> is null.</exception>
-    internal static string CanonicalPath(string path)
+    public string Resolve(string path)
     {
         ArgumentNullException.ThrowIfNull(path);
 
+        string full = Path.GetFullPath(path);
         var pending = new Stack<string>();
-        string current = StartWalk(Path.GetFullPath(path), pending);
+        string current = StartWalk(full, pending);
         int links = 0;
         while (pending.TryPop(out string? name))
         {
-            string candidate = Path.Combine(current, name);
-            if (links < MaxLinks && FollowLink(current, candidate) is { } target)
+            string candidate = Path.Join(current, name);
+            if (LinkTarget(current, candidate) is { } target)
             {
+                // Too many links: give the path as given, never a path that is resolved only in part.
+                if (links == MaxLinks)
+                    return Path.TrimEndingDirectorySeparator(full);
+
                 // Walk the target from its root, then the components after the link.
                 links++;
                 current = StartWalk(target, pending);
@@ -153,10 +219,10 @@ public static class FileIdentity
                 // The component does not exist: keep it and the rest as given.
                 current = candidate;
                 while (pending.TryPop(out string? rest))
-                    current = Path.Combine(current, rest);
+                    current = Path.Join(current, rest);
                 break;
             }
-            current = Path.Combine(current, listed);
+            current = Path.Join(current, listed);
         }
         return current;
     }
@@ -176,20 +242,39 @@ public static class FileIdentity
         return OperatingSystem.IsWindows() ? root.ToUpperInvariant() : root;
     }
 
+    /// <summary>The result of <see cref="FollowLink"/> for <paramref name="candidate"/>, read one time per batch.</summary>
+    private string? LinkTarget(string folder, string candidate)
+    {
+        if (!_links.TryGetValue(candidate, out string? target))
+        {
+            target = FollowLink(folder, candidate);
+            _links[candidate] = target;
+        }
+        return target;
+    }
+
     /// <summary>
-    /// The absolute target of <paramref name="candidate"/> when it is a link to an existing entry; null when it is no
-    /// link, or a broken, looping or unreadable one.
+    /// The absolute direct target of <paramref name="candidate"/> when it is a link whose whole chain ends at an
+    /// existing entry. Null when it is no link, or a broken, looping or unreadable one.
     /// </summary>
     private static string? FollowLink(string folder, string candidate)
     {
         try
         {
-            string? target = new DirectoryInfo(candidate).LinkTarget ?? new FileInfo(candidate).LinkTarget;
+            // LinkTarget does not depend on the info type: a FileInfo also reads a link to a folder.
+            var info = new FileInfo(candidate);
+            string? target = info.LinkTarget;
             if (target is null)
                 return null;
-            // A relative target is relative to the folder that holds the link.
-            string full = Path.GetFullPath(target, folder);
-            return Path.Exists(full) ? full : null;
+
+            // The whole chain must end at an existing entry that is no link. A loop throws IOException. A broken
+            // chain gives an entry that does not exist.
+            FileSystemInfo? final = info.ResolveLinkTarget(returnFinalTarget: true);
+            if (final is null || final.LinkTarget is not null || !Path.Exists(final.FullName))
+                return null;
+
+            // Follow one step only. A relative target is relative to the folder that holds the link.
+            return Path.GetFullPath(target, folder);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
             or NotSupportedException)
@@ -203,49 +288,65 @@ public static class FileIdentity
     /// when the folder lists it, when no single other spelling matches, or when the folder cannot be listed. It is
     /// null when <paramref name="candidate"/> does not exist.
     /// </summary>
-    private static string? ListedName(string folder, string name, string candidate)
+    private string? ListedName(string folder, string name, string candidate)
     {
-        string? folded = null;
-        int foldedCount = 0;
-        try
-        {
-            // Compare listed names: a Unix name can hold '*' and '?', so the name is never a search pattern.
-            foreach (string entry in Directory.EnumerateFileSystemEntries(folder))
-            {
-                string listed = Path.GetFileName(entry);
-                if (string.Equals(listed, name, StringComparison.Ordinal))
-                    return name;
-                if (string.Equals(listed, name, StringComparison.OrdinalIgnoreCase))
-                {
-                    folded = listed;
-                    foldedCount++;
-                }
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
+        FolderListing? listing = Listing(folder);
+        if (listing is null)
             return Path.Exists(candidate) ? name : null;
-        }
-
+        if (listing.Names.Contains(name))
+            return name;
         if (!Path.Exists(candidate))
             return null;
+
         // The path exists under a spelling the folder does not list: the file system folds case.
-        return foldedCount == 1 ? folded : name;
+        return listing.Folded.TryGetValue(name, out string? single) && single is not null ? single : name;
     }
 
-    private static string Resolve(string path)
+    /// <summary>The listing of <paramref name="folder"/>, read one time per batch. Null when it cannot be listed.</summary>
+    private FolderListing? Listing(string folder)
     {
-        string full = Path.GetFullPath(path);
-        try
+        if (!_listings.TryGetValue(folder, out FolderListing? listing))
         {
-            var info = new FileInfo(full);
-            if (info.LinkTarget != null && info.ResolveLinkTarget(returnFinalTarget: true) is { } target)
-                return Path.GetFullPath(target.FullName);
+            listing = FolderListing.Read(folder);
+            _listings[folder] = listing;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        return listing;
+    }
+
+    /// <summary>The names that one folder lists.</summary>
+    private sealed class FolderListing
+    {
+        /// <summary>The listed names, compared ordinal.</summary>
+        public HashSet<string> Names { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// For each name without letter case, the single listed spelling. Null when more than one listed name is
+        /// equal to it without letter case.
+        /// </summary>
+        public Dictionary<string, string?> Folded { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Lists <paramref name="folder"/>. Returns null when the folder cannot be listed.</summary>
+        public static FolderListing? Read(string folder)
         {
-            // Broken or unreadable link: compare the link path itself.
+            var listing = new FolderListing();
+            try
+            {
+                // Compare listed names: a Unix name can hold '*' and '?', so a name is never a search pattern.
+                foreach (string entry in Directory.EnumerateFileSystemEntries(folder))
+                {
+                    string name = Path.GetFileName(entry);
+                    if (!listing.Names.Add(name))
+                        continue;
+                    // A second spelling that differs only in letter case makes the name ambiguous.
+                    listing.Folded[name] = listing.Folded.ContainsKey(name) ? null : name;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+                or NotSupportedException)
+            {
+                return null;
+            }
+            return listing;
         }
-        return full;
     }
 }

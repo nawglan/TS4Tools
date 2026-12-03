@@ -55,7 +55,7 @@ public class RepairedReadCliTests
         using var scratch = new Scratch();
         string path = await CreateAsync(scratch);
 
-        var report = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), ScanEngine.CreateRegistry(), PathRedactor.None, null, CancellationToken.None);
+        var report = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), ScanEngine.CreateRegistry(), PathRedactor.None, null, null, CancellationToken.None);
 
         var stats = report.Types[StblType];
         stats.Counts[(int)ScanClass.RepairedRead].Should().Be(1);
@@ -107,7 +107,7 @@ public class RepairedReadCliTests
         bytes[end - 1] ^= 0x5A;
         await File.WriteAllBytesAsync(path, bytes);
 
-        var report = await ScanEngine.ScanAsync([path], new ScanOptions(false, 1, null), ScanEngine.CreateRegistry(), PathRedactor.None, null, CancellationToken.None);
+        var report = await ScanEngine.ScanAsync([path], new ScanOptions(false, 1, null), ScanEngine.CreateRegistry(), PathRedactor.None, null, null, CancellationToken.None);
 
         var stats = report.Types[StblType];
         stats.Counts[(int)ScanClass.ParseError].Should().Be(1);

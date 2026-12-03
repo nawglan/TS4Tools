@@ -1,7 +1,6 @@
 using AwesomeAssertions;
 using TS4Tools.Cli.Scan;
 using TS4Tools.Privacy;
-using TS4Tools.Resources;
 using Xunit;
 
 namespace TS4Tools.Cli.Tests;
@@ -13,20 +12,9 @@ namespace TS4Tools.Cli.Tests;
 /// </summary>
 public class ScanRootIdentityTests
 {
-    private const uint StblType = 0x220557DA;
-
-    private static byte[] ValidStbl() =>
-        ScanEngine.CreateRegistry().CreateNewResource(new ResourceKey(StblType, 0, 1)).Data.ToArray();
-
-    private static async Task<string> PackageAsync(string path, ulong instance)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        return await TestPackages.CreateAsync(path, [new(new ResourceKey(StblType, 0, instance), ValidStbl())]);
-    }
-
     private static Task<ScanReport> ScanAsync(params string[] roots) =>
         ScanEngine.ScanAsync(roots, new ScanOptions(false, 1, null), ScanEngine.CreateRegistry(), PathRedactor.None, null,
-            CancellationToken.None);
+            null, CancellationToken.None);
 
     /// <summary>Whether the folder <paramref name="path"/> (which exists) is also found under another letter case.</summary>
     private static bool FoldsCase(string path) =>
@@ -53,9 +41,11 @@ public class ScanRootIdentityTests
         }
     }
 
-    private static async Task<List<string>> WarningsAsync(params string[] roots)
+    private static Task<List<string>> WarningsAsync(params string[] roots) => WarningsAsync(PathRedactor.None, roots);
+
+    private static async Task<List<string>> WarningsAsync(PathRedactor redactor, params string[] roots)
     {
-        var run = await CliRunner.RunAsync(["scan", .. roots, "--quiet"]);
+        var run = await CliRunner.RunAsync(redactor, ["scan", .. roots, "--quiet"]);
         run.ExitCode.Should().Be(0, run.Out + run.Err);
         return run.Err.Split(Environment.NewLine).Where(l => l.StartsWith("warning: ", StringComparison.Ordinal)).ToList();
     }
@@ -65,15 +55,15 @@ public class ScanRootIdentityTests
     {
         using var scratch = new Scratch();
         string games = scratch.PathOf("Games");
-        await PackageAsync(Path.Combine(games, "one.package"), 1);
-        await PackageAsync(Path.Combine(games, "sub", "two.package"), 2);
+        await TestPackages.StblPackageAsync(Path.Combine(games, "one.package"), 1);
+        await TestPackages.StblPackageAsync(Path.Combine(games, "sub", "two.package"), 2);
         SkipUnlessFolding(games);
 
         var report = await ScanAsync(games, scratch.PathOf("gAMES"));
 
         report.PackagesScanned.Should().Be(2);
         report.Roots.Should().ContainSingle();
-        report.RootDetails[0].Arguments.Should().Equal(1, 2);
+        report.RootDetails[0].PathArguments.Should().Equal(1, 2);
         report.DroppedRoots.Should().ContainSingle();
     }
 
@@ -82,8 +72,8 @@ public class ScanRootIdentityTests
     {
         using var scratch = new Scratch();
         string games = scratch.PathOf("Games");
-        await PackageAsync(Path.Combine(games, "top.package"), 1);
-        await PackageAsync(Path.Combine(games, "Mods", "mod.package"), 2);
+        await TestPackages.StblPackageAsync(Path.Combine(games, "top.package"), 1);
+        await TestPackages.StblPackageAsync(Path.Combine(games, "Mods", "mod.package"), 2);
         SkipUnlessFolding(games);
 
         var report = await ScanAsync(games, scratch.PathOf("games", "Mods"));
@@ -97,9 +87,9 @@ public class ScanRootIdentityTests
     {
         using var scratch = new Scratch();
         string upper = scratch.PathOf("Mods"), lower = scratch.PathOf("mods");
-        await PackageAsync(Path.Combine(upper, "one.package"), 1);
+        await TestPackages.StblPackageAsync(Path.Combine(upper, "one.package"), 1);
         SkipWhenFolding(upper);
-        await PackageAsync(Path.Combine(lower, "two.package"), 2);
+        await TestPackages.StblPackageAsync(Path.Combine(lower, "two.package"), 2);
 
         var report = await ScanAsync(upper, lower);
 
@@ -113,8 +103,8 @@ public class ScanRootIdentityTests
     {
         using var scratch = new Scratch();
         string folder = scratch.PathOf("Mods"), link = scratch.PathOf("Link");
-        await PackageAsync(Path.Combine(folder, "one.package"), 1);
-        await PackageAsync(Path.Combine(folder, "sub", "two.package"), 2);
+        await TestPackages.StblPackageAsync(Path.Combine(folder, "one.package"), 1);
+        await TestPackages.StblPackageAsync(Path.Combine(folder, "sub", "two.package"), 2);
         CreateLink(link, folder, isFolder: true);
 
         var report = await ScanAsync(folder, link);
@@ -122,8 +112,8 @@ public class ScanRootIdentityTests
 
         report.PackagesScanned.Should().Be(2);
         report.Roots.Should().Equal("Mods");
-        report.RootDetails[0].Arguments.Should().Equal(1, 2);
-        warnings.Should().Equal($"warning: scan: '{link}' is the same folder as '{folder}' and is scanned one time");
+        report.RootDetails[0].PathArguments.Should().Equal(1, 2);
+        warnings.Should().Equal("warning: scan: path 2 is the same folder as path 1 (root 'Mods') and is scanned one time");
     }
 
     [Fact]
@@ -131,7 +121,7 @@ public class ScanRootIdentityTests
     {
         using var scratch = new Scratch();
         string folder = scratch.PathOf("Target"), link = scratch.PathOf("Link");
-        await PackageAsync(Path.Combine(folder, "one.package"), 1);
+        await TestPackages.StblPackageAsync(Path.Combine(folder, "one.package"), 1);
         CreateLink(link, folder, isFolder: true);
 
         var alone = await ScanAsync(link);
@@ -153,7 +143,7 @@ public class ScanRootIdentityTests
         using var scratch = new Scratch();
         string root = scratch.PathOf("Root");
         string sub = Path.Combine(root, "sub");
-        await PackageAsync(Path.Combine(sub, "one.package"), 1);
+        await TestPackages.StblPackageAsync(Path.Combine(sub, "one.package"), 1);
         string outside = scratch.PathOf("Outside");
         Directory.CreateDirectory(outside);
         string link = Path.Combine(outside, "Link");
@@ -169,7 +159,7 @@ public class ScanRootIdentityTests
     public async Task ScanAsync_PackageFileAndSymbolicLinkToIt_AreScannedOneTimeWithAWarning()
     {
         using var scratch = new Scratch();
-        string file = await PackageAsync(scratch.PathOf("a", "one.package"), 1);
+        string file = await TestPackages.StblPackageAsync(scratch.PathOf("a", "one.package"), 1);
         string link = scratch.PathOf("b", "link.package");
         Directory.CreateDirectory(Path.GetDirectoryName(link)!);
         CreateLink(link, file, isFolder: false);
@@ -179,7 +169,82 @@ public class ScanRootIdentityTests
 
         report.PackagesScanned.Should().Be(1);
         report.Roots.Should().Equal("one.package");
-        report.RootDetails[0].Arguments.Should().Equal(1, 2);
-        warnings.Should().Equal($"warning: scan: '{link}' is the same file as '{file}' and is scanned one time");
+        report.RootDetails[0].PathArguments.Should().Equal(1, 2);
+        warnings.Should().Equal("warning: scan: path 2 is the same file as path 1 (root 'one.package') and is scanned one time");
+    }
+
+    [Fact]
+    public async Task Scan_ProfileGivenThroughALinkToItsParent_WarningDoesNotShowTheAccountName()
+    {
+        // The redactor knows the profile only under its own spelling. Before, the warning printed the link spelling.
+        using var scratch = new Scratch();
+        string profile = scratch.PathOf("home", "MARKER_ACCOUNT");
+        string mods = Path.Combine(profile, "Mods");
+        await TestPackages.StblPackageAsync(Path.Combine(mods, "one.package"), 1);
+        string alias = scratch.PathOf("alias");
+        CreateLink(alias, scratch.PathOf("home"), isFolder: true);
+        string viaLink = Path.Combine(alias, "MARKER_ACCOUNT", "Mods");
+        var redactor = new PathRedactor(profile, null, PathRules.Current);
+
+        var run = await CliRunner.RunAsync(redactor, "scan", mods, viaLink, "--quiet");
+
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Err.Should().Contain("warning: scan: path 2 is the same folder as path 1 (root 'Mods') and is scanned one time");
+        run.Err.Should().NotContain("MARKER_ACCOUNT").And.NotContain("alias");
+        run.Out.Should().NotContain("MARKER_ACCOUNT");
+    }
+
+    [Fact]
+    public async Task Scan_LinkToTheProfileBeforeTheProfile_RootIsTheToken()
+    {
+        // GitHub issue 195: the profile takes its token in any order, also when another spelling of it comes first.
+        using var scratch = new Scratch();
+        string profile = scratch.PathOf("MARKER_ACCOUNT");
+        await TestPackages.StblPackageAsync(Path.Combine(profile, "Mods", "one.package"), 1);
+        string link = scratch.PathOf("home-link");
+        CreateLink(link, profile, isFolder: true);
+        var redactor = new PathRedactor(profile, null, PathRules.Current);
+        string token = PathRules.Current.ProfileToken;
+
+        var report = await ScanEngine.ScanAsync([link, profile], new ScanOptions(false, 1, null), ScanEngine.CreateRegistry(),
+            redactor, null, null, CancellationToken.None);
+        var warnings = await WarningsAsync(redactor, link, profile);
+
+        report.PackagesScanned.Should().Be(1);
+        report.Roots.Should().Equal(token);
+        report.RootDetails[0].PathArguments.Should().Equal(1, 2);
+        report.RootDetails[0].GeneratedName.Should().BeFalse();
+        warnings.Should().Equal($"warning: scan: path 1 is the same folder as path 2 (root '{token}') and is scanned one time");
+    }
+
+    [Fact]
+    public async Task ScanAsync_PackageFileInAFolderRootGivenThroughALink_IsScannedOneTime()
+    {
+        // FindPackages keys the package file root by its identity, so the folder root does not find it again.
+        using var scratch = new Scratch();
+        string folder = scratch.PathOf("Mods");
+        await TestPackages.StblPackageAsync(Path.Combine(folder, "x.package"), 1);
+        await TestPackages.StblPackageAsync(Path.Combine(folder, "y.package"), 2);
+        string link = scratch.PathOf("Link");
+        CreateLink(link, folder, isFolder: true);
+
+        var report = await ScanAsync(folder, Path.Combine(link, "x.package"));
+
+        report.PackagesScanned.Should().Be(2);
+        report.Roots.Should().Equal("Mods", "x.package");
+        report.DroppedRoots.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ScanAsync_Cancelled_StopsBeforeTheRootsAreRead()
+    {
+        using var scratch = new Scratch();
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        var scan = () => ScanEngine.ScanAsync([scratch.PathOf("nope")], new ScanOptions(false, 1, null),
+            ScanEngine.CreateRegistry(), PathRedactor.None, null, null, cancelled.Token);
+
+        await scan.Should().ThrowAsync<OperationCanceledException>();
     }
 }

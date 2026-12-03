@@ -38,15 +38,18 @@ internal static class ScanCommand
         The output and the reports do not show the user profile folder: it is shown as '~' (on
         Windows '%USERPROFILE%'), and messages show each scanned path as the folder name that
         'roots' in the report has. When two scanned paths have the same folder name, the
-        second one shows as 'Mods#2' (for the name 'Mods'), a third one as 'Mods#3'. A package
-        file keeps its extension at the end: 'x#2.package'. A folder whose name is '~',
-        '%USERPROFILE%' or '{Documents}' gets a number too ('~#2'), because these names stand
-        for the hidden folders. 'rootDetails' in the JSON report gives, for each root, the
-        positions of its paths on the command line and whether its name has a number. A path
-        that names the same folder or file as an earlier path is scanned one time, with a
-        warning. The file system decides it: a symbolic link, the letter case on a file system
-        that ignores case, and 'Mods' and './Mods' are one root. A Windows short name and a
-        hard link count as another folder.
+        second one shows as 'Mods#2' (for the name 'Mods'), a third one as 'Mods#3'. For a
+        root name that ends in '.package', the number goes before the extension: 'x#2.package'.
+        A folder whose name is '~', '%USERPROFILE%' or '{Documents}' gets a number too ('~#2'),
+        because these names stand for the hidden folders. 'rootDetails' in the JSON report
+        gives, for each root, its 'pathArguments' and whether its name has a number. A position
+        is 1-based among the path arguments, and options do not count. Paths that name the same
+        folder or file are one root, scanned one time, with a warning for each other path. The
+        file system decides it: a symbolic link, the letter case on a file system that ignores
+        case, and 'Mods' and './Mods' are one root. A Windows short name ('C:\Users\JOHNSM~1')
+        still counts as another folder, and a hard link to a package file as another file. When
+        scan cannot list the parent folder of a path, it does not match another letter case of
+        the path's name.
 
         Options:
           --json <file>       Write the full report as JSON.
@@ -79,12 +82,15 @@ internal static class ScanCommand
             }
         }
 
-        var report = await ScanEngine.ScanAsync(args.Positionals, options, registry, context.Redactor, Progress, context.CancellationToken)
-            .ConfigureAwait(false);
-
         // Not progress: --quiet does not hide it, because the report has fewer roots than the command line has paths.
-        foreach (var dropped in report.DroppedRoots)
-            context.Warn($"scan: '{dropped.Given}' is the same {(dropped.IsFile ? "file" : "folder")} as '{dropped.SameAs}' and is scanned one time");
+        // It names positions and the root name, not a typed path: the redactor cannot hide every spelling of the profile.
+        void DroppedRoot(ScanDroppedRoot dropped) =>
+            context.Warn($"scan: path {dropped.PathArgument} is the same {(dropped.IsFile ? "file" : "folder")} as path " +
+                         $"{dropped.KeptPathArgument} (root '{dropped.Name}') and is scanned one time");
+
+        var report = await ScanEngine.ScanAsync(
+                args.Positionals, options, registry, context.Redactor, Progress, DroppedRoot, context.CancellationToken)
+            .ConfigureAwait(false);
 
         ScanOutput.WriteConsole(report, context.Out, args.Has("--all"));
         if (args.Get("--json") is { } json)

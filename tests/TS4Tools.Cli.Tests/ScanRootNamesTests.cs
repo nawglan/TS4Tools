@@ -1,7 +1,6 @@
 using AwesomeAssertions;
 using TS4Tools.Cli.Scan;
 using TS4Tools.Privacy;
-using TS4Tools.Resources;
 using Xunit;
 
 namespace TS4Tools.Cli.Tests;
@@ -12,20 +11,11 @@ namespace TS4Tools.Cli.Tests;
 /// </summary>
 public class ScanRootNamesTests
 {
-    private const uint StblType = 0x220557DA;
-
     private static readonly PathRedactor Unix = new("/home/al", null, PathRules.Unix);
     private static readonly PathRedactor Windows = new(@"C:\Users\al", @"D:\Docs\al", PathRules.Windows);
 
-    private static byte[] ValidStbl() =>
-        ScanEngine.CreateRegistry().CreateNewResource(new ResourceKey(StblType, 0, 1)).Data.ToArray();
-
-    /// <summary>The roots in <paramref name="roots"/> (full paths separated by <c>|</c>), named as the scan names them.</summary>
-    private static List<ScanRoot> Named(PathRedactor redactor, string roots) =>
-        ScanPaths.NameRoots(redactor, roots.Split('|').Select(r => (r, r, redactor.Rules.IsRootOrEmpty(r) ? r : redactor.Rules.TrimSeparators(r))));
-
     private static string Names(PathRedactor redactor, string roots) =>
-        string.Join("|", Named(redactor, roots).Select(r => r.Name));
+        string.Join("|", ScanRoots.Named(redactor, roots).Select(r => r.Name));
 
     [Theory]
     // The three examples of GitHub issue 195 (profile /home/al).
@@ -68,7 +58,7 @@ public class ScanRootNamesTests
     [InlineData("/tmp/~|/home/al", "True|False")]
     [InlineData("/home/al|/home/al/", "False")]
     public void NameRoots_GeneratedName(string roots, string expected) =>
-        string.Join("|", Named(Unix, roots).Select(r => r.GeneratedName)).Should().Be(expected);
+        string.Join("|", ScanRoots.Named(Unix, roots).Select(r => r.GeneratedName)).Should().Be(expected);
 
     [Fact]
     public void NameRoots_SameIdentity_KeepsTheFirstSpellingWithBothArguments()
@@ -80,9 +70,63 @@ public class ScanRootNamesTests
         named[0].Given.Should().Be("a/Mods");
         named[0].FullPath.Should().Be("/x/a/Mods");
         named[0].Name.Should().Be("Mods");
-        named[0].Arguments.Should().Equal(1, 3);
+        named[0].GivenPosition.Should().Be(1);
+        named[0].PathArguments.Should().Equal(1, 3);
         named[1].Name.Should().Be("c");
-        named[1].Arguments.Should().Equal(2);
+        named[1].PathArguments.Should().Equal(2);
+        ScanEngine.DroppedRoots(named).Should().Equal(new ScanDroppedRoot(3, 1, "Mods", false));
+    }
+
+    [Fact]
+    public void NameRoots_ProfileGivenAfterAnotherSpelling_KeepsTheProfileSpellingAndTheToken()
+    {
+        // GitHub issue 195: a link to the profile comes first, and the root still takes "~", not the name of the link.
+        var named = ScanPaths.NameRoots(Unix, [("/tmp/home-link", "/tmp/home-link", "id"), ("/home/al", "/home/al", "id")]);
+
+        var root = named.Should().ContainSingle().Subject;
+        root.Name.Should().Be("~");
+        root.GeneratedName.Should().BeFalse();
+        root.Given.Should().Be("/home/al");
+        root.GivenPosition.Should().Be(2);
+        root.PathArguments.Should().Equal(1, 2);
+        ScanEngine.DroppedRoots(named).Should().Equal(new ScanDroppedRoot(1, 2, "~", false));
+    }
+
+    [Fact]
+    public void NameRoots_ProfileGivenBeforeAnotherSpelling_KeepsTheProfileSpellingAndTheToken()
+    {
+        var named = ScanPaths.NameRoots(Unix, [("/home/al", "/home/al", "id"), ("/tmp/home-link", "/tmp/home-link", "id")]);
+
+        var root = named.Should().ContainSingle().Subject;
+        root.Name.Should().Be("~");
+        root.Given.Should().Be("/home/al");
+        root.GivenPosition.Should().Be(1);
+        root.PathArguments.Should().Equal(1, 2);
+        ScanEngine.DroppedRoots(named).Should().Equal(new ScanDroppedRoot(2, 1, "~", false));
+    }
+
+    [Fact]
+    public void NameRoots_ProfileUnderTwoSpellingsAfterAFolderNamedTilde_TokenStaysWithTheProfile()
+    {
+        // The account name "al" never becomes a root name, and the real folder "~" gets a number.
+        var named = ScanPaths.NameRoots(Unix,
+            [("/tmp/~", "/tmp/~", "id1"), ("/var/home/al", "/var/home/al", "id2"), ("/home/al", "/home/al", "id2")]);
+
+        named.Select(r => r.Name).Should().Equal("~#2", "~");
+        named[1].GivenPosition.Should().Be(3);
+        named[1].PathArguments.Should().Equal(2, 3);
+    }
+
+    [Fact]
+    public void ScanRootAndDetail_PathArguments_IsACopy()
+    {
+        var positions = new List<int> { 1, 2 };
+        var root = new ScanRoot("a", 1, "/a", "id", "a", false, positions);
+        var detail = new ScanRootDetail("a", positions, false);
+        positions.Add(3);
+
+        root.PathArguments.Should().Equal(1, 2);
+        detail.PathArguments.Should().Equal(1, 2);
     }
 
     [Fact]
@@ -96,7 +140,7 @@ public class ScanRootNamesTests
     /// </summary>
     private static void PathsAndMessagesAgree(PathRedactor redactor, string roots, char separator, params string[] files)
     {
-        var named = Named(redactor, roots);
+        var named = ScanRoots.Named(redactor, roots);
         var rules = redactor.Rules;
         // Each name stands for one folder: a root name for its root, a token for its hidden folder.
         var folders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -148,7 +192,7 @@ public class ScanRootNamesTests
     [Fact]
     public void PackageDisplayPathAndWithRoots_IssueExampleThree_ExactText()
     {
-        var named = Named(Unix, "/home|/tmp/~|/home/al");
+        var named = ScanRoots.Named(Unix, "/home|/tmp/~|/home/al");
         var messages = ScanPaths.WithRoots(Unix, named);
 
         ScanPaths.PackageDisplayPath(Unix, "/home", "/home/al/Mods/a.package", ScanPaths.Prefix(Unix, named[0].Name))
@@ -163,22 +207,18 @@ public class ScanRootNamesTests
     public async Task Markdown_NoGeneratedName_IsTheSameAsBefore()
     {
         using var scratch = new Scratch();
-        var before = new ScanReport();
-        before.Roots.AddRange(["Mods", "Other"]);
-        var after = new ScanReport();
-        after.Roots.AddRange(["Mods", "Other"]);
-        after.RootDetails.AddRange([new ScanRootDetail("Mods", [1], false), new ScanRootDetail("Other", [2], false)]);
+        var report = new ScanReport();
+        report.RootDetails.AddRange([new ScanRootDetail("Mods", [1], false), new ScanRootDetail("Other", [2], false)]);
+        string path = scratch.PathOf("report.md");
 
-        await ScanOutput.WriteMarkdownAsync(before, scratch.PathOf("before.md"), CancellationToken.None);
-        await ScanOutput.WriteMarkdownAsync(after, scratch.PathOf("after.md"), CancellationToken.None);
+        await ScanOutput.WriteMarkdownAsync(report, path, CancellationToken.None);
 
-        (await File.ReadAllBytesAsync(scratch.PathOf("after.md"))).Should().Equal(await File.ReadAllBytesAsync(scratch.PathOf("before.md")));
-    }
-
-    private static async Task<string> PackageAsync(string path, ulong instance)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        return await TestPackages.CreateAsync(path, [new(new ResourceKey(StblType, 0, instance), ValidStbl())]);
+        // The text of 0.5.0 for these roots, without the line that holds the date.
+        string[] lines = await File.ReadAllLinesAsync(path);
+        lines[2].Should().StartWith("Generated by `ts4tools scan` on ").And.EndWith(" (UTC) over: `Mods`, `Other`.");
+        lines[3].Should().Be("Package paths are relative to the scanned folder. Regenerate with `scripts/scan-unsupported.sh`.");
+        lines[4].Should().BeEmpty();
+        lines[5].Should().StartWith("Classes: ");
     }
 
     private static async Task<(CliRun Run, JsonElement Json, string Markdown)> ScanAsync(
@@ -190,10 +230,10 @@ public class ScanRootNamesTests
         return (run, doc.RootElement.Clone(), await File.ReadAllTextAsync(md));
     }
 
-    private static List<(string Name, int[] Arguments, bool Generated)> RootDetails(JsonElement json) =>
+    private static List<(string Name, int[] PathArguments, bool Generated)> RootDetails(JsonElement json) =>
         json.GetProperty("rootDetails").EnumerateArray()
             .Select(d => (d.GetProperty("name").GetString()!,
-                d.GetProperty("arguments").EnumerateArray().Select(a => a.GetInt32()).ToArray(),
+                d.GetProperty("pathArguments").EnumerateArray().Select(a => a.GetInt32()).ToArray(),
                 d.GetProperty("generatedName").GetBoolean()))
             .ToList();
 
@@ -205,8 +245,8 @@ public class ScanRootNamesTests
     {
         using var scratch = new Scratch();
         string a = scratch.PathOf("a", "Mods"), b = scratch.PathOf("b", "Mods");
-        await PackageAsync(Path.Combine(a, "one.package"), 1);
-        await PackageAsync(Path.Combine(b, "two.package"), 2);
+        await TestPackages.StblPackageAsync(Path.Combine(a, "one.package"), 1);
+        await TestPackages.StblPackageAsync(Path.Combine(b, "two.package"), 2);
 
         var (run, json, md) = await ScanAsync(scratch, PathRedactor.None, a, b, "--quiet");
 
@@ -215,8 +255,8 @@ public class ScanRootNamesTests
         Roots(json).Should().Equal("Mods", "Mods#2");
         var details = RootDetails(json);
         details.Select(d => (d.Name, d.Generated)).Should().Equal(("Mods", false), ("Mods#2", true));
-        details[0].Arguments.Should().Equal(1);
-        details[1].Arguments.Should().Equal(2);
+        details[0].PathArguments.Should().Equal(1);
+        details[1].PathArguments.Should().Equal(2);
         md.Should().Contain("Package paths are relative to the scanned folder. Regenerate with `scripts/scan-unsupported.sh`."
             + Environment.NewLine + ScanOutput.GeneratedNamesSentence + Environment.NewLine);
     }
@@ -226,8 +266,8 @@ public class ScanRootNamesTests
     {
         using var scratch = new Scratch();
         string a = scratch.PathOf("a", "Mods"), b = scratch.PathOf("b", "Other");
-        await PackageAsync(Path.Combine(a, "one.package"), 1);
-        await PackageAsync(Path.Combine(b, "two.package"), 2);
+        await TestPackages.StblPackageAsync(Path.Combine(a, "one.package"), 1);
+        await TestPackages.StblPackageAsync(Path.Combine(b, "two.package"), 2);
 
         var (run, json, md) = await ScanAsync(scratch, PathRedactor.None, a, b, "--quiet");
 
@@ -241,7 +281,7 @@ public class ScanRootNamesTests
     {
         using var scratch = new Scratch();
         string a = scratch.PathOf("a", "Mods");
-        await PackageAsync(Path.Combine(a, "one.package"), 1);
+        await TestPackages.StblPackageAsync(Path.Combine(a, "one.package"), 1);
 
         var (run, json, md) = await ScanAsync(scratch, PathRedactor.None, a, "--quiet");
 
@@ -249,7 +289,7 @@ public class ScanRootNamesTests
         var detail = RootDetails(json).Should().ContainSingle().Subject;
         detail.Name.Should().Be("Mods");
         detail.Generated.Should().BeFalse();
-        detail.Arguments.Should().Equal(1);
+        detail.PathArguments.Should().Equal(1);
         md.Should().NotContain(ScanOutput.GeneratedNamesSentence);
     }
 
@@ -261,7 +301,7 @@ public class ScanRootNamesTests
         using var scratch = new Scratch();
         char sep = Path.DirectorySeparatorChar;
         string mods = scratch.PathOf("Mods");
-        await PackageAsync(Path.Combine(mods, "one.package"), 1);
+        await TestPackages.StblPackageAsync(Path.Combine(mods, "one.package"), 1);
         string dotted = scratch.Root + sep + "." + sep + "Mods";
         string trailing = mods + sep;
         string[] extra = quiet ? ["--quiet"] : [];
@@ -272,13 +312,13 @@ public class ScanRootNamesTests
         json.GetProperty("packagesScanned").GetInt32().Should().Be(1);
         Roots(json).Should().Equal("Mods");
         var detail = RootDetails(json).Should().ContainSingle().Subject;
-        detail.Arguments.Should().Equal(1, 2, 3);
+        detail.PathArguments.Should().Equal(1, 2, 3);
         detail.Generated.Should().BeFalse();
         md.Should().NotContain(ScanOutput.GeneratedNamesSentence);
         var warnings = run.Err.Split(Environment.NewLine).Where(l => l.StartsWith("warning: ", StringComparison.Ordinal)).ToList();
         warnings.Should().Equal(
-            $"warning: scan: '{dotted}' is the same folder as '{mods}' and is scanned one time",
-            $"warning: scan: '{trailing}' is the same folder as '{mods}' and is scanned one time");
+            "warning: scan: path 2 is the same folder as path 1 (root 'Mods') and is scanned one time",
+            "warning: scan: path 3 is the same folder as path 1 (root 'Mods') and is scanned one time");
         if (quiet) run.Err.Should().NotContain("packages");
     }
 
@@ -288,23 +328,40 @@ public class ScanRootNamesTests
         using var scratch = new Scratch();
         string profile = scratch.PathOf("MARKER_ACCOUNT");
         string mods = Path.Combine(profile, "Mods");
-        await PackageAsync(Path.Combine(mods, "one.package"), 1);
+        await TestPackages.StblPackageAsync(Path.Combine(mods, "one.package"), 1);
         var redactor = new PathRedactor(profile, null, PathRules.Current);
         char sep = Path.DirectorySeparatorChar;
         string token = PathRules.Current.ProfileToken;
 
         var (run, _, _) = await ScanAsync(scratch, redactor, mods, mods + sep, "--quiet");
 
-        run.Err.Should().Contain($"warning: scan: '{token}{sep}Mods{sep}' is the same folder as '{token}{sep}Mods' and is scanned one time");
-        run.Err.Should().NotContain("MARKER_ACCOUNT");
+        run.Err.Should().Contain("warning: scan: path 2 is the same folder as path 1 (root 'Mods') and is scanned one time");
+        run.Err.Should().NotContain("MARKER_ACCOUNT").And.NotContain(token + sep);
+    }
+
+    [Fact]
+    public async Task Scan_RootGivenTwoTimesThenAPathThatDoesNotExist_WarnsBeforeTheError()
+    {
+        using var scratch = new Scratch();
+        string mods = scratch.PathOf("Mods");
+        await TestPackages.StblPackageAsync(Path.Combine(mods, "one.package"), 1);
+
+        var run = await CliRunner.RunAsync("scan", "--types", "0x220557DA", mods, mods + Path.DirectorySeparatorChar,
+            scratch.PathOf("nope"), "--quiet");
+
+        run.ExitCode.Should().Be(1, run.Out + run.Err);
+        var lines = run.Err.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        // The positions count the path arguments only: the option and its value do not count.
+        lines[0].Should().Be("warning: scan: path 2 is the same folder as path 1 (root 'Mods') and is scanned one time");
+        lines[1].Should().StartWith("error: path not found: ").And.EndWith("nope");
     }
 
     [Fact]
     public async Task Scan_TwoPackageFilesWithTheSameName_SecondKeepsItsExtension()
     {
         using var scratch = new Scratch();
-        string a = await PackageAsync(scratch.PathOf("a", "x.package"), 1);
-        string b = await PackageAsync(scratch.PathOf("b", "x.package"), 2);
+        string a = await TestPackages.StblPackageAsync(scratch.PathOf("a", "x.package"), 1);
+        string b = await TestPackages.StblPackageAsync(scratch.PathOf("b", "x.package"), 2);
 
         var (run, json, md) = await ScanAsync(scratch, PathRedactor.None, a, b, "--quiet", "--roundtrip");
 
@@ -320,7 +377,7 @@ public class ScanRootNamesTests
         using var scratch = new Scratch();
         string token = PathRules.Current.ProfileToken;
         string folder = scratch.PathOf(token);
-        await PackageAsync(Path.Combine(folder, "one.package"), 1);
+        await TestPackages.StblPackageAsync(Path.Combine(folder, "one.package"), 1);
         var redactor = new PathRedactor(scratch.PathOf("profile"), null, PathRules.Current);
 
         var (run, json, md) = await ScanAsync(scratch, redactor, folder, "--quiet");
@@ -329,7 +386,7 @@ public class ScanRootNamesTests
         Roots(json).Should().Equal(token + "#2");
         var detail = RootDetails(json).Should().ContainSingle().Subject;
         detail.Generated.Should().BeTrue();
-        detail.Arguments.Should().Equal(1);
+        detail.PathArguments.Should().Equal(1);
         md.Should().Contain(ScanOutput.GeneratedNamesSentence);
     }
 }

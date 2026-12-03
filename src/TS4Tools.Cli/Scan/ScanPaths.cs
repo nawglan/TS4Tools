@@ -14,14 +14,6 @@ internal static class ScanPaths
     /// <summary>The extension that stays at the end of a generated name (<c>x#2.package</c>).</summary>
     private const string PackageExtension = ".package";
 
-    /// <summary>
-    /// The name a root has in the report: the token of a hidden folder when the root is that folder (<c>~</c> for the
-    /// profile, <c>%USERPROFILE%</c> under the Windows rules), else its last folder name or file name, else (a file
-    /// system root) the root itself.
-    /// </summary>
-    public static string RootDisplayName(PathRedactor redactor, string fullPath) =>
-        HiddenFolderToken(redactor, fullPath) ?? LastName(redactor.Rules, fullPath);
-
     /// <summary>The token of the hidden folder that <paramref name="fullPath"/> is, or null when it is no hidden folder.</summary>
     private static string? HiddenFolderToken(PathRedactor redactor, string fullPath)
     {
@@ -45,11 +37,17 @@ internal static class ScanPaths
     /// <summary>
     /// The key that tells which folder or file a root is: two roots with the same key (ordinal) are one root, and
     /// <see cref="ScanEngine.FindPackages"/> keys the packages it finds by it. This is the one place that decides it.
-    /// The file system decides the key (<see cref="FileIdentity.CanonicalPath"/>): a symbolic link, the letter case on a
+    /// The file system decides the key (<see cref="PathCanonicalizer.Resolve"/>): a symbolic link, the letter case on a
     /// file system that ignores case, <c>Mods</c> and <c>./Mods</c> give one key. Limits: a Windows short name such as
-    /// <c>C:\Users\JOHNSM~1</c> and a hard link still count as another folder or file.
+    /// <c>C:\Users\JOHNSM~1</c> still counts as another folder, and a hard link to a package file counts as another
+    /// file. When the parent folder of a path cannot be listed, another letter case of its name gives another key.
     /// </summary>
-    public static string Identity(string fullPath) => FileIdentity.CanonicalPath(fullPath);
+    /// <param name="canonicalizer">
+    /// One instance for all roots of a scan. It lists each folder one time, so many roots in one folder
+    /// (<c>scan Mods/*.package</c>) do not list that folder once for each root.
+    /// </param>
+    /// <param name="fullPath">The full path of the root.</param>
+    public static string Identity(PathCanonicalizer canonicalizer, string fullPath) => canonicalizer.Resolve(fullPath);
 
     /// <summary>
     /// The roots of a scan, each with the name it has in the report, in command-line order. This is the one place that
@@ -58,9 +56,11 @@ internal static class ScanPaths
     /// </summary>
     /// <remarks>
     /// <para>
-    /// A root is dropped when its <c>Identity</c> is the same key (ordinal) as the identity of an earlier root. The
-    /// first spelling is kept, also when it is a symbolic link: the root name, the package paths and the messages use
-    /// the link's own name. <see cref="ScanRoot.Arguments"/> of the kept root holds the positions of both.
+    /// Paths with the same <c>Identity</c> (ordinal) are one root. The root keeps one spelling (the kept spelling): the
+    /// first one that is a hidden folder, else the first one. So a root that is the profile takes the token in any
+    /// order, also when another spelling of it comes first. The kept spelling can be a symbolic link: the root name,
+    /// the package paths and the messages then use the link's own name. <see cref="ScanRoot.PathArguments"/> holds the
+    /// positions of all spellings. The roots are in the order of their first spelling.
     /// </para>
     /// <para>
     /// A token of the redactor (<c>~</c>, <c>%USERPROFILE%</c>, <c>{Documents}</c>) always stands for its hidden folder
@@ -80,20 +80,37 @@ internal static class ScanPaths
     public static List<ScanRoot> NameRoots(
         PathRedactor redactor, IEnumerable<(string Given, string FullPath, string Identity)> roots)
     {
+        // The spellings of each identity, in the order of their first spelling.
         var identities = new Dictionary<string, int>(StringComparer.Ordinal);
-        var unique = new List<(string Given, string FullPath, string Identity, string Name, bool Hidden, List<int> Arguments)>();
-        int argument = 0;
+        var groups = new List<(string Identity, List<(string Given, string FullPath, int Position)> Spellings)>();
+        int position = 0;
         foreach (var (given, full, identity) in roots)
         {
-            argument++;
-            if (identities.TryGetValue(identity, out int at))
+            position++;
+            if (!identities.TryGetValue(identity, out int at))
             {
-                unique[at].Arguments.Add(argument);
-                continue;
+                at = groups.Count;
+                identities.Add(identity, at);
+                groups.Add((identity, []));
             }
-            identities.Add(identity, unique.Count);
-            string? token = HiddenFolderToken(redactor, full);
-            unique.Add((given, full, identity, token ?? LastName(redactor.Rules, full), token is not null, [argument]));
+            groups[at].Spellings.Add((given, full, position));
+        }
+
+        var unique = new List<(string Given, int Position, string FullPath, string Identity, string Name, bool Hidden, int[] Positions)>();
+        foreach (var (identity, spellings) in groups)
+        {
+            // The kept spelling: the first one that is a hidden folder, else the first one.
+            var kept = spellings[0];
+            string? token = null;
+            foreach (var spelling in spellings)
+            {
+                token = HiddenFolderToken(redactor, spelling.FullPath);
+                if (token is null) continue;
+                kept = spelling;
+                break;
+            }
+            unique.Add((kept.Given, kept.Position, kept.FullPath, identity, token ?? LastName(redactor.Rules, kept.FullPath),
+                token is not null, [.. spellings.Select(s => s.Position)]));
         }
 
         // The tokens and the names of the roots are reserved first, so a generated name never takes a token or the
@@ -111,7 +128,7 @@ internal static class ScanPaths
         var result = new List<ScanRoot>(unique.Count);
         for (int i = 0; i < unique.Count; i++)
         {
-            var (given, full, identity, name, _, arguments) = unique[i];
+            var (given, keptPosition, full, identity, name, _, positions) = unique[i];
             bool generated = !(owners.TryGetValue(name, out int owner) && owner == i);
             string distinct = name;
             if (generated)
@@ -121,7 +138,7 @@ internal static class ScanPaths
                 while (!used.Add(distinct));
                 next[name] = n;
             }
-            result.Add(new ScanRoot(given, full, identity, distinct, generated, arguments));
+            result.Add(new ScanRoot(given, keptPosition, full, identity, distinct, generated, positions));
         }
         return result;
     }
@@ -166,10 +183,12 @@ internal static class ScanPaths
 }
 
 /// <summary>
-/// A root of a scan. <see cref="ScanPaths.NameRoots"/> drops a root whose <paramref name="Identity"/> is the same key as
-/// the key of an earlier root. <paramref name="FullPath"/> stays as given, so a symbolic link keeps its own name.
+/// A root of a scan. <see cref="ScanPaths.NameRoots"/> joins the paths with one <paramref name="Identity"/> into one
+/// root. <paramref name="FullPath"/> stays as given, so a symbolic link keeps its own name. Record equality compares
+/// <see cref="PathArguments"/> by reference.
 /// </summary>
-/// <param name="Given">The path as given on the command line (the first spelling when the root was given more than once).</param>
+/// <param name="Given">The kept spelling as given on the command line (see <see cref="ScanPaths.NameRoots"/>).</param>
+/// <param name="GivenPosition">The 1-based position of <paramref name="Given"/> among the path arguments.</param>
 /// <param name="FullPath">The full path of <paramref name="Given"/> (<see cref="Path.GetFullPath(string)"/>).</param>
 /// <param name="Identity">The key that the file system gives to the folder or file of the root (<see cref="ScanPaths.Identity"/>).</param>
 /// <param name="Name">The name of the root in the report, distinct from the names of the other roots.</param>
@@ -177,6 +196,13 @@ internal static class ScanPaths
 /// True when <paramref name="Name"/> has a number (<c>Mods#2</c>), so it is neither the token of a hidden folder nor the
 /// real last name of the root.
 /// </param>
-/// <param name="Arguments">The 1-based positions of the path arguments that name this root, in command-line order.</param>
+/// <param name="PathArguments">
+/// The 1-based positions among the path arguments of every spelling of this root, in command-line order.
+/// </param>
 internal sealed record ScanRoot(
-    string Given, string FullPath, string Identity, string Name, bool GeneratedName, IReadOnlyList<int> Arguments);
+    string Given, int GivenPosition, string FullPath, string Identity, string Name, bool GeneratedName,
+    IReadOnlyList<int> PathArguments)
+{
+    /// <summary>An immutable copy of the positions that the constructor got.</summary>
+    public IReadOnlyList<int> PathArguments { get; } = [.. PathArguments];
+}

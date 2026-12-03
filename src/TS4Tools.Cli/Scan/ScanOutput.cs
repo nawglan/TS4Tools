@@ -98,8 +98,8 @@ internal static class ScanOutput
         {
             w.WriteStartObject();
             w.WriteString("name", r.Name);
-            w.WriteStartArray("arguments");
-            foreach (int a in r.Arguments) w.WriteNumberValue(a);
+            w.WriteStartArray("pathArguments");
+            foreach (int a in r.PathArguments) w.WriteNumberValue(a);
             w.WriteEndArray();
             w.WriteBoolean("generatedName", r.GeneratedName);
             w.WriteEndObject();

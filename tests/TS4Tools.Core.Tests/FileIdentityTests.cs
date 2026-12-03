@@ -338,7 +338,7 @@ public sealed class FileIdentityTests : IDisposable
     }
 
     [Fact]
-    public void CanonicalPath_LinkLoop_Returns()
+    public void CanonicalPath_LinkLoop_KeepsTheLinkAsGiven()
     {
         string a = Path.Combine(_dir, "a");
         string b = Path.Combine(_dir, "b");
@@ -347,8 +347,121 @@ public sealed class FileIdentityTests : IDisposable
 
         string result = FileIdentity.CanonicalPath(Path.Combine(a, "x"));
 
-        result.Should().EndWith(Path.DirectorySeparatorChar + "x");
-        result.Should().StartWith(FileIdentity.CanonicalPath(_dir));
+        // The part before the loop is canonical (macOS: /private/var), the loop and the rest stay as given.
+        result.Should().Be(Path.Join(FileIdentity.CanonicalPath(_dir), "a", "x"));
+    }
+
+    [Fact]
+    public void CanonicalPath_BrokenLink_KeepsTheLinkAsGiven()
+    {
+        string link = Path.Combine(_dir, "Broken");
+        CreateFolderLink(link, Path.Combine(_dir, "NoSuchTarget"));
+        string root = FileIdentity.CanonicalPath(_dir);
+
+        FileIdentity.CanonicalPath(link).Should().Be(Path.Join(root, "Broken"));
+        FileIdentity.CanonicalPath(Path.Combine(link, "x")).Should().Be(Path.Join(root, "Broken", "x"));
+    }
+
+    [Fact]
+    public void CanonicalPath_TooManyLinks_GivesThePathAsGiven()
+    {
+        // "Self" points to the canonical test folder, so each "Self" component is one link to follow.
+        string root = FileIdentity.CanonicalPath(_dir);
+        CreateFolderLink(Path.Combine(_dir, "Self"), root);
+        CreateFolder("Target");
+
+        string under = Path.Join([_dir, .. Enumerable.Repeat("Self", 30), "Target"]);
+        FileIdentity.CanonicalPath(under).Should().Be(Path.Join(root, "Target"));
+
+        string over = Path.Join([_dir, .. Enumerable.Repeat("Self", 41), "Target"]);
+        FileIdentity.CanonicalPath(over + Path.DirectorySeparatorChar).Should().Be(Path.GetFullPath(over));
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void CanonicalPath_UnlistableFolder_KeepsExistingNameAsGiven()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
+        string folder = CreateFolder("locked");
+        File.WriteAllText(Path.Combine(folder, "A.package"), "x");
+        string root = FileIdentity.CanonicalPath(_dir);
+
+        // Search (execute) but no read permission: files can be opened, the folder cannot be listed.
+        File.SetUnixFileMode(folder, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try
+        {
+            bool canList;
+            try { _ = Directory.EnumerateFileSystemEntries(folder).Any(); canList = true; }
+            catch (UnauthorizedAccessException) { canList = false; }
+            Assert.SkipWhen(canList, "the folder can still be listed (running as root?)");
+
+            FileIdentity.CanonicalPath(Path.Combine(folder, "A.package"))
+                .Should().Be(Path.Join(root, "locked", "A.package"));
+            FileIdentity.CanonicalPath(Path.Combine(folder, "missing", "x.package"))
+                .Should().Be(Path.Join(root, "locked", "missing", "x.package"));
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
+    [Fact]
+    public void PathCanonicalizer_Batch_GivesTheSameResultsAsCanonicalPath()
+    {
+        string mods = CreateFolder("Mods");
+        CreateFolder("Mods", "Sub");
+        File.WriteAllText(Path.Combine(mods, "a.package"), "x");
+        File.WriteAllText(Path.Combine(mods, "b.package"), "x");
+        string link = Path.Combine(_dir, "Link");
+        bool hasLink = true;
+        try
+        {
+            Directory.CreateSymbolicLink(link, mods);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            hasLink = false;
+        }
+
+        List<string> paths =
+        [
+            mods,
+            Path.Combine(mods, "a.package"),
+            Path.Combine(mods, "b.package"),
+            Path.Combine(mods, "Sub"),
+            Path.Combine(mods, "missing", "x.package"),
+            Path.Combine(_dir, "MODS", "a.package"),
+        ];
+        if (hasLink)
+            paths.AddRange([link, Path.Combine(link, "a.package"), Path.Combine(link, "missing")]);
+        // A second call for a path that the batch has already resolved.
+        paths.Add(Path.Combine(mods, "a.package"));
+
+        var canonicalizer = new PathCanonicalizer();
+        foreach (string path in paths)
+            canonicalizer.Resolve(path).Should().Be(FileIdentity.CanonicalPath(path), path);
+    }
+
+    [Fact]
+    public void PathCanonicalizer_ManyFilesInOneFolder_AreResolved()
+    {
+        string mods = CreateFolder("Mods");
+        string root = FileIdentity.CanonicalPath(mods);
+        var canonicalizer = new PathCanonicalizer();
+        for (int i = 0; i < 300; i++)
+            File.WriteAllText(Path.Combine(mods, $"{i:D3}.package"), "x");
+
+        for (int i = 0; i < 300; i++)
+            canonicalizer.Resolve(Path.Combine(mods, $"{i:D3}.package")).Should().Be(Path.Join(root, $"{i:D3}.package"));
+    }
+
+    [Fact]
+    public void PathCanonicalizer_Null_Throws()
+    {
+        var act = () => new PathCanonicalizer().Resolve(null!);
+
+        act.Should().Throw<ArgumentNullException>();
     }
 
     [Fact]

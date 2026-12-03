@@ -27,7 +27,6 @@ public class ScanTests
         return data;
     }
 
-    private static byte[] ValidStbl() => ScanEngine.CreateRegistry().CreateNewResource(new ResourceKey(StblType, 0, 1)).Data.ToArray();
 
     private static async Task<string> CorpusAsync(Scratch scratch)
     {
@@ -40,7 +39,7 @@ public class ScanTests
             new(new ResourceKey(CaspType, 0, 1), CaspWithVersion(0x36)),
             new(new ResourceKey(CaspType, 0, 2), CaspWithVersion(0x36)),
             new(new ResourceKey(CaspType, 0, 3), CaspWithVersion(0x35)),
-            new(new ResourceKey(StblType, 0, 1), ValidStbl()),
+            new(new ResourceKey(StblType, 0, 1), TestPackages.ValidStbl()),
             new(new ResourceKey(StblType, 0, 2), Encoding.ASCII.GetBytes("XXXXnot a string table at all")),
             new(new ResourceKey(StblType, 0, 3), [], Compression: 0xFFE0),
         ]);
@@ -55,7 +54,7 @@ public class ScanTests
         string corpus = await CorpusAsync(scratch);
 
         var report = await ScanEngine.ScanAsync([corpus], new ScanOptions(Roundtrip: true, Parallelism: 2, Types: null),
-            ScanEngine.CreateRegistry(), PathRedactor.None, null, CancellationToken.None);
+            ScanEngine.CreateRegistry(), PathRedactor.None, null, null, CancellationToken.None);
 
         report.PackagesScanned.Should().Be(2);
         report.FailedPackages.Should().ContainSingle().Which.Package.Should().Be("sub/broken.package");
@@ -93,7 +92,7 @@ public class ScanTests
         string corpus = await CorpusAsync(scratch);
 
         var report = await ScanEngine.ScanAsync([corpus], new ScanOptions(false, 1, new HashSet<uint> { CaspType }),
-            ScanEngine.CreateRegistry(), PathRedactor.None, null, CancellationToken.None);
+            ScanEngine.CreateRegistry(), PathRedactor.None, null, null, CancellationToken.None);
 
         report.Types.Keys.Should().Equal(CaspType);
     }
@@ -107,13 +106,13 @@ public class ScanTests
         var registry = new ResourceHandlerRegistry();
         registry.Register(0x11112222, new AppendingFactory());
 
-        var withRoundtrip = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), registry, PathRedactor.None, null, CancellationToken.None);
+        var withRoundtrip = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), registry, PathRedactor.None, null, null, CancellationToken.None);
         var stats = withRoundtrip.Types[0x11112222];
         stats.Counts[(int)ScanClass.RoundtripMismatch].Should().Be(1);
         stats.Samples[(int)ScanClass.RoundtripMismatch].Single().Detail.Should().Contain("first difference at 0x4");
         stats.Wrapper.Should().Be("Appending");
 
-        var without = await ScanEngine.ScanAsync([path], new ScanOptions(false, 1, null), registry, PathRedactor.None, null, CancellationToken.None);
+        var without = await ScanEngine.ScanAsync([path], new ScanOptions(false, 1, null), registry, PathRedactor.None, null, null, CancellationToken.None);
         without.Types[0x11112222].Counts[(int)ScanClass.Ok].Should().Be(1);
         without.HasProblems.Should().BeFalse();
     }
@@ -153,7 +152,7 @@ public class ScanTests
     public async Task ScanCommand_AllOk_ExitsZero()
     {
         using var scratch = new Scratch();
-        string path = await TestPackages.CreateAsync(scratch.PathOf("ok.package"), [new(new ResourceKey(StblType, 0, 1), ValidStbl())]);
+        string path = await TestPackages.CreateAsync(scratch.PathOf("ok.package"), [new(new ResourceKey(StblType, 0, 1), TestPackages.ValidStbl())]);
         var run = await CliRunner.RunAsync("scan", path, "--quiet", "--roundtrip", "--all");
         run.ExitCode.Should().Be(0, run.Out);
         run.Out.Should().Contain("0x220557DA");
@@ -162,7 +161,7 @@ public class ScanTests
     /// <summary>A one-entry STBL whose header stores 172 as the string data length (legacy writes the real sum).</summary>
     private static byte[] StblWithWrongLength(bool trailingByte = false)
     {
-        var data = ValidStbl();
+        var data = TestPackages.ValidStbl();
         using var ms = new MemoryStream();
         using var w = new BinaryWriter(ms);
         w.Write(data.AsSpan(0, 0x11));
@@ -236,7 +235,7 @@ public class ScanTests
         using var scratch = new Scratch();
         string path = await TestPackages.CreateAsync(scratch.PathOf("legacy.package"), [new(new ResourceKey(type, 0, 1), data)]);
 
-        var report = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), ScanEngine.CreateRegistry(), PathRedactor.None, null, CancellationToken.None);
+        var report = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), ScanEngine.CreateRegistry(), PathRedactor.None, null, null, CancellationToken.None);
 
         var stats = report.Types[type];
         stats.Counts[(int)ScanClass.LegacyNormalized].Should().Be(1, name);
@@ -252,7 +251,7 @@ public class ScanTests
         using var scratch = new Scratch();
         string dir = scratch.PathOf("corpus");
         Directory.CreateDirectory(dir);
-        await TestPackages.CreateAsync(Path.Combine(dir, "ok.package"), [new(new ResourceKey(StblType, 0, 1), ValidStbl())]);
+        await TestPackages.CreateAsync(Path.Combine(dir, "ok.package"), [new(new ResourceKey(StblType, 0, 1), TestPackages.ValidStbl())]);
         await File.WriteAllTextAsync(Path.Combine(dir, "broken.package"), "not a package");
         string json = scratch.PathOf("out", "report.json");
 
@@ -279,7 +278,7 @@ public class ScanTests
         string path = await TestPackages.CreateAsync(scratch.PathOf("legacy.package"),
             [new(new ResourceKey(StblType, 0, 1), StblWithWrongLength())]);
 
-        var report = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), ScanEngine.CreateRegistry(), PathRedactor.None, null, CancellationToken.None);
+        var report = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), ScanEngine.CreateRegistry(), PathRedactor.None, null, null, CancellationToken.None);
 
         var stats = report.Types[StblType];
         stats.Counts[(int)ScanClass.LegacyNormalized].Should().Be(1);
@@ -295,7 +294,7 @@ public class ScanTests
         string path = await TestPackages.CreateAsync(scratch.PathOf("real.package"),
             [new(new ResourceKey(StblType, 0, 1), StblWithWrongLength(trailingByte: true))]);
 
-        var report = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), ScanEngine.CreateRegistry(), PathRedactor.None, null, CancellationToken.None);
+        var report = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), ScanEngine.CreateRegistry(), PathRedactor.None, null, null, CancellationToken.None);
 
         var stats = report.Types[StblType];
         stats.Counts[(int)ScanClass.RoundtripMismatch].Should().Be(1);
