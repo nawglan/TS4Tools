@@ -251,7 +251,7 @@ public sealed class ExportFolderFailureTests : IDisposable
 
         Exported().Keys.Should().Equal([OutFile(1)], "the partial file of the failed write was deleted");
         _fileSystem.OperationLog.Should().Contain($"DeleteFile: {OutFile(0)}");
-        _ops.Messages.Should().ContainSingle().Which.Should().NotContain("was there before");
+        _ops.Messages.Should().ContainSingle().Which.Should().NotContain("was there before").And.NotContain("still in the folder");
         await vm.DisposeAsync();
     }
 

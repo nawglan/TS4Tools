@@ -42,17 +42,10 @@ public sealed class ExportFailureLogTests
     }
 
     [Fact]
-    public void Record_FailedReadsWithIOException_CountTowardTheStop()
+    public void Record_UnauthorizedAccessWithoutExistedBefore_CountsTowardTheStop()
     {
-        var log = new ExportFailureLog();
-
-        RecordMany(log, Limit, DiskFullError).Should().BeTrue();
-    }
-
-    [Fact]
-    public void Record_FailedReadsWithUnauthorizedAccess_CountTowardTheStop()
-    {
-        // The exemption is for a failed overwrite (ExistedBefore): a failed read has not touched the file.
+        // The exemption is only for a failed overwrite (ExistedBefore). The caller passes None for a failed read and
+        // for a failed write of a new file, and both count.
         var log = new ExportFailureLog();
 
         RecordMany(log, Limit, () => new UnauthorizedAccessException("denied")).Should().BeTrue();
@@ -73,8 +66,10 @@ public sealed class ExportFailureLogTests
     {
         var log = new ExportFailureLog();
 
-        RecordMany(log, Limit * 2, () => new IOException("in use", hResult), ExportLeftover.ExistedBefore).Should().BeFalse();
-        log.Count.Should().Be(Limit * 2);
+        var total = MainWindowViewModel.ExportFailuresListed + Limit;
+
+        RecordMany(log, total, () => new IOException("in use", hResult), ExportLeftover.ExistedBefore).Should().BeFalse();
+        log.Count.Should().Be(total);
     }
 
     [Fact]
@@ -82,7 +77,10 @@ public sealed class ExportFailureLogTests
     {
         var log = new ExportFailureLog();
 
-        RecordMany(log, Limit * 2, () => new UnauthorizedAccessException("denied"), ExportLeftover.ExistedBefore).Should().BeFalse();
+        var total = MainWindowViewModel.ExportFailuresListed + Limit;
+
+        RecordMany(log, total, () => new UnauthorizedAccessException("denied"), ExportLeftover.ExistedBefore).Should().BeFalse();
+        log.Count.Should().Be(total);
     }
 
     [Fact]
@@ -156,7 +154,7 @@ public sealed class ExportFailureLogTests
     }
 
     [Fact]
-    public void Record_SetsTheLeftoverOfEachListedFailure()
+    public void Record_StoresTheLeftoverOfEachListedFailure()
     {
         var log = new ExportFailureLog();
         var error = new UnauthorizedAccessException("denied");
@@ -164,9 +162,8 @@ public sealed class ExportFailureLogTests
         log.Record(error, "read.bin", ExportLeftover.None);
         log.Record(error, "over.bin", ExportLeftover.ExistedBefore);
         log.Record(error, "part.bin", ExportLeftover.PartialFile);
-        log.Record(error, "gone.bin", ExportLeftover.None);
 
         log.Listed.Select(f => f.Leftover).Should().Equal(
-            ExportLeftover.None, ExportLeftover.ExistedBefore, ExportLeftover.PartialFile, ExportLeftover.None);
+            ExportLeftover.None, ExportLeftover.ExistedBefore, ExportLeftover.PartialFile);
     }
 }

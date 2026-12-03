@@ -2558,6 +2558,9 @@ public partial class MainWindowViewModel
         /// <param name="fileName">The file name, without the folder.</param>
         /// <param name="leftover">
         /// What the failed write left in the folder. <see cref="ExportLeftover.None"/> for a failed read of the resource.
+        /// Pass <see cref="ExportLeftover.ExistedBefore"/> for every failed overwrite of a file that was there before,
+        /// also past the listed ones, because the stop rule reads it. Only <see cref="ExportLeftover.PartialFile"/>
+        /// may be left out for a failure past the list.
         /// </param>
         public bool Record(Exception ex, string fileName, ExportLeftover leftover)
         {
