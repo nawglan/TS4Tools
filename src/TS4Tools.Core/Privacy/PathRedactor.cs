@@ -362,6 +362,12 @@ public sealed class PathRedactor
     }
 
     /// <summary><paramref name="text"/> with every hidden folder replaced. Null gives an empty string.</summary>
+    /// <remarks>
+    /// Text that was redacted before can go through Redact again, for example through the stderr writer of the CLI.
+    /// The second pass changes the text in one case only: a hidden path that comes right after another hidden path
+    /// (<c>/home/al/home/al/x</c>). The first pass gives <c>~/home/al/x</c>, and the second pass gives <c>~~/x</c>.
+    /// A second pass can hide more text. It never shows text that the first pass hid.
+    /// </remarks>
     public string Redact(string? text)
     {
         if (string.IsNullOrEmpty(text) || _replacements.Length == 0) return text ?? string.Empty;
