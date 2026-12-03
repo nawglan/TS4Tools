@@ -790,6 +790,18 @@ public sealed class ResourceOpsTests : IDisposable
     }
 
     [Fact]
+    public void Tgin_XmlTypeWithoutLegacyTag_ExportsAsXml_AndStillReadsTheOldName()
+    {
+        // 0x053A3E7B (LocomotionBuilder XML) has no legacy tag. TS4ToolsExtensions.txt gives it _XML and .xml, and
+        // the export name takes both from the same list.
+        var tgin = new Tgin(0x053A3E7B, 0, 0x1234);
+        tgin.ToFileName().Should().Be("S4_053A3E7B_00000000_0000000000001234%%+_XML.xml");
+
+        // A file that an older build exported has the UNKN name. The key comes from the name, not from the tag.
+        Tgin.Parse("S4_053A3E7B_00000000_0000000000001234%%+UNKN.bnry").Should().Be(tgin);
+    }
+
+    [Fact]
     public void ClipboardFormat_RoundTripsAndRejectsGarbage()
     {
         IReadOnlyList<CopiedResource> resources =

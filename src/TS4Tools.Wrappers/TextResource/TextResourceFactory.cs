@@ -20,9 +20,10 @@ namespace TS4Tools.Wrappers;
 /// tagged _XML in legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt but are not in the legacy
 /// TextResources.txt, so they are claimed here instead of editing the verbatim embedded list.</para>
 /// <para>0x053A3E7B, 0x27C01D95, 0x669499DC, 0x73CB32C2 and 0x9AFE47F5 are absent from legacy (no wrapper, not in
-/// TextResources.txt, not in Extensions.txt; tag UNKN). Every resource of these types in the full game install is
-/// XML text (UTF-8, optional BOM; some 0x9AFE47F5 start with an XML comment) or empty, none non-text, so they are
-/// claimed here instead of editing the legacy-verbatim embedded TextResources.txt. Resource counts:
+/// TextResources.txt, not in Extensions.txt). Every resource of these types in the full game install is XML text
+/// (UTF-8, optional BOM; some 0x9AFE47F5 start with an XML comment) or empty, none non-text, so they are claimed
+/// here instead of editing the legacy-verbatim embedded TextResources.txt. Their tag _XML and extension .xml come
+/// from TS4ToolsExtensions.txt (TS4Tools.Core), for the same reason. Resource counts:
 /// docs/unsupported-resources.md.</para>
 /// <para>The legacy TextResources.txt stopped growing years ago, but the game added instance tuning types with each
 /// pack. The game defines them in the Types enum of sims4/resources.py (Data/Simulation/Gameplay/core.zip). The tuning

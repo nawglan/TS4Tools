@@ -66,7 +66,7 @@ None.
 | `0x0355E0A6` | BOND | RcolResource | 2,036 |
 | `0x03B4C61D` | LITE | RcolResource | 34,751 |
 | `0x0418FE2A` | CFEN | CfenResource | 5,632 |
-| `0x053A3E7B` | UNKN | TextResource | 4,390 |
+| `0x053A3E7B` | _XML | TextResource | 4,390 |
 | `0x067CAA11` | BGEO | BlendGeometryResource | 4,778 |
 | `0x06AC244F` | UNKN | TimelineEventsResource | 4,205 |
 | `0x07576A17` | UNKN | CutoutPolyResource | 1,091 |
@@ -91,7 +91,7 @@ None.
 | `0x26978421` | _CUR | CursorResource | 68 |
 | `0x26AF8338` | UNKN | PeltLayerResource | 2,545 |
 | `0x276CA4B9` | _TTF | FontResource | 9 |
-| `0x27C01D95` | UNKN | TextResource | 1,914 |
+| `0x27C01D95` | _XML | TextResource | 1,914 |
 | `0x2A8A5E22` | TRAY | TrayItemResource | 101 |
 | `0x2BC04EDF` | LRLE | LrleResource | 8,974 |
 | `0x2D277213` | UNKN | SyncPointSchemaResource | 34 |
@@ -119,13 +119,13 @@ None.
 | `0x62E94D38` | _XML | CombinedTuningResource | 278 |
 | `0x62ECC59A` | _GFX | ScaleformResource | 258 |
 | `0x656322B7` | UNKN | CameraManifestResource | 90 |
-| `0x669499DC` | UNKN | TextResource | 234 |
+| `0x669499DC` | _XML | TextResource | 234 |
 | `0x6B20C4F3` | CLIP | ClipResource | 87,394 |
 | `0x6DFF1A66` | UNKN | MtxCatalogResource | 883 |
 | `0x6F40796A` | WRPR | WorldRoadPolysResource | 9,474 |
 | `0x71BDB8A2` | STLK | StyleLookResource | 13,758 |
 | `0x729F6C4F` | UNKN | HouseholdDescriptionResource | 2,583 |
-| `0x73CB32C2` | UNKN | TextResource | 61 |
+| `0x73CB32C2` | _XML | TextResource | 61 |
 | `0x74050B1F` | STRM | StrmResource | 4,247 |
 | `0x76BCF80C` | TRIM | TrimResource | 388 |
 | `0x78C8BCE4` | WRMF | WorldManifestResource | 340 |
@@ -140,7 +140,7 @@ None.
 | `0x99C07284` | UNKN | PlatformTrimResource | 1,002 |
 | `0x99D98089` | _XML | TextResource | 4 |
 | `0x9A20CD1C` | CSTR | CstrResource | 2,044 |
-| `0x9AFE47F5` | UNKN | TextResource | 6 |
+| `0x9AFE47F5` | _XML | TextResource | 6 |
 | `0x9C925813` | THUM | ImageResource | 360 |
 | `0x9D1AB874` | UNKN | RcolResource | 3,542 |
 | `0x9D7E7558` | UNKN | PeltBrushResource | 646 |
