@@ -39,6 +39,12 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
 
     public int ChoiceAnswer { get; set; }
 
+    /// <summary>The answers to the next choice prompts, in order; when it is empty, <see cref="ChoiceAnswer"/>.</summary>
+    public Queue<int> ChoiceAnswers { get; } = new();
+
+    /// <summary>The errors that the next calls of SetClipboardTextAsync throw, in order; when it is empty, none.</summary>
+    public Queue<Exception> ClipboardTextErrors { get; } = new();
+
     public bool DbcWarningAnswer { get; set; } = true;
 
     public int DbcWarningsShown { get; private set; }
@@ -179,7 +185,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
         Calls.Add(nameof(AskChoiceAsync));
         Choices.Add((message, title, options));
         Messages.Add(message);
-        return Task.FromResult(ChoiceAnswer);
+        return Task.FromResult(ChoiceAnswers.Count > 0 ? ChoiceAnswers.Dequeue() : ChoiceAnswer);
     }
 
     /// <summary>Awaited while the DBC warning is shown: what the user does in the window meanwhile.</summary>
@@ -210,6 +216,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     public Task SetClipboardTextAsync(string text)
     {
         Calls.Add(nameof(SetClipboardTextAsync));
+        if (ClipboardTextErrors.Count > 0) return Task.FromException(ClipboardTextErrors.Dequeue());
         ClipboardText = text;
         ClipboardPayload = null;
         return Task.CompletedTask;

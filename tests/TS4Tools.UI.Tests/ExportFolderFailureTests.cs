@@ -571,7 +571,7 @@ public sealed class ExportFolderFailureTests : IDisposable
                 "The file was there before and may now hold part of the new data.");
         }
         clipboard.Should().NotContain("more.");
-        vm.StatusMessage.Should().Be("Copied the list of 12 failed files to the clipboard. 0 of 12 files written.");
+        vm.StatusMessage.Should().Be("Copied the list of 12 failed files to the clipboard. Exported 0 resources (12 errors)");
         await vm.DisposeAsync();
     }
 
@@ -605,6 +605,7 @@ public sealed class ExportFolderFailureTests : IDisposable
         _fileSystem.WriteBytesError = p => writes++ % 2 == 0 ? DiskFullAt(p) : NetworkGoneAt(p);
         _fileSystem.FailedWriteLeavesPartialFile = true;
         _fileSystem.FailDelete = p => p == OutFile(11);
+        _ops.ChoiceAnswer = 0;
 
         await vm.ExportToFolderCommand.ExecuteAsync(null);
 
@@ -614,6 +615,132 @@ public sealed class ExportFolderFailureTests : IDisposable
             $"{Path.GetFileName(OutFile(11))}: The network name is no longer available: '{OutFile(11)}' " +
             "A file with part of the data is still in the folder.");
         _ops.ClipboardText.Should().NotContain($"'{OutFile(10)}' A file with part of the data", "the partial file was deleted");
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>Makes every write fail, with two causes in turn, so that the export does not stop.</summary>
+    private void FailEveryWriteWithTwoCauses()
+    {
+        var writes = 0;
+        _fileSystem.WriteBytesError = p => writes++ % 2 == 0 ? DiskFullAt(p) : NetworkGoneAt(p);
+    }
+
+    [Fact]
+    public async Task ExportToFolder_CopyListFails_TheDialogComesBackWithTheCause_AndASecondCopyWorks()
+    {
+        var path = await CreatePackageFileAsync(12);
+        var vm = await OpenSelectedAsync(path);
+        _ops.ExportFolders.Enqueue(OutDir);
+        FailEveryWriteWithTwoCauses();
+        _ops.ClipboardTextErrors.Enqueue(new TimeoutException("The clipboard is busy."));
+        _ops.ChoiceAnswers.Enqueue(0);
+        _ops.ChoiceAnswers.Enqueue(0);
+
+        await vm.ExportToFolderCommand.ExecuteAsync(null);
+
+        _ops.Choices.Should().HaveCount(2);
+        _ops.Choices[1].Message.Should().Be(
+            "The list could not be copied to the clipboard: The clipboard is busy.\n\n" + _ops.Choices[0].Message);
+        _ops.Choices[1].Options.Should().Equal("_Copy List", "Close");
+        _ops.ClipboardText.Should().StartWith($"12 of 12 files could not be written to {OutDir}.")
+            .And.Contain(Path.GetFileName(OutFile(11)));
+        vm.StatusMessage.Should().Be("Copied the list of 12 failed files to the clipboard. Exported 0 resources (12 errors)");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ExportToFolder_CopyListFails_ThenClose_TheStatusSaysTheListWasNotCopied()
+    {
+        var path = await CreatePackageFileAsync(12);
+        var vm = await OpenSelectedAsync(path);
+        _ops.ExportFolders.Enqueue(OutDir);
+        FailEveryWriteWithTwoCauses();
+        _ops.ClipboardTextErrors.Enqueue(new TimeoutException("The clipboard is busy."));
+        _ops.ChoiceAnswers.Enqueue(0);
+        _ops.ChoiceAnswers.Enqueue(1);
+
+        await vm.ExportToFolderCommand.ExecuteAsync(null);
+
+        _ops.Choices.Should().HaveCount(2);
+        _ops.ClipboardText.Should().BeNull();
+        vm.StatusMessage.Should().Be(
+            "The list of failed files could not be copied to the clipboard. Exported 0 resources (12 errors)");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ExportToFolder_CopyListAfterTheStopAfterFailures_KeepsTheStopInTheStatus()
+    {
+        var path = await CreatePackageFileAsync(20);
+        var vm = await OpenSelectedAsync(path);
+        _ops.ExportFolders.Enqueue(OutDir);
+        // Two causes in turn for files 0 to 11 (file 11 fails on the network), then a full disk: files 12 to 16 make
+        // 5 failures in a row with the same cause, and the export stops after file 16.
+        var writes = 0;
+        _fileSystem.WriteBytesError = p =>
+        {
+            var n = writes++;
+            return n < 12 && n % 2 == 1 ? NetworkGoneAt(p) : DiskFullAt(p);
+        };
+        _ops.ChoiceAnswer = 0;
+
+        await vm.ExportToFolderCommand.ExecuteAsync(null);
+
+        WriteAttempts().Should().HaveCount(17);
+        _ops.ClipboardText.Should().NotBeNull();
+        vm.StatusMessage.Should().Be(
+            "Copied the list of 17 failed files to the clipboard. " +
+            "Export stopped after 5 failures in a row with the same cause. 0 of 20 files written; 3 not tried.");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ExportToFolder_CopyListAfterAUserStop_KeepsTheStopInTheStatus()
+    {
+        var path = await CreatePackageFileAsync(14);
+        var vm = await OpenSelectedAsync(path);
+        _ops.ExportFolders.Enqueue(OutDir);
+        FailEveryWriteWithTwoCauses();
+        vm.BetweenItemsForTesting = busy =>
+        {
+            if (busy.Completed == 12) vm.StopBusyCommand.Execute(null);
+            return Task.CompletedTask;
+        };
+        _ops.ChoiceAnswer = 0;
+
+        await vm.ExportToFolderCommand.ExecuteAsync(null);
+
+        WriteAttempts().Should().HaveCount(12);
+        _ops.ClipboardText.Should().NotBeNull();
+        vm.StatusMessage.Should().Be(
+            $"Copied the list of 12 failed files to the clipboard. Stopped. 0 of 14 files written to {OutDir} (12 errors).");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ExportToFolder_MoreFailuresThanKept_CopiesTheFirst_AndCountsAPartialFilePastThem()
+    {
+        var kept = MainWindowViewModel.ExportFailuresKept;
+        var count = kept + 2;
+        var path = await CreatePackageFileAsync(count);
+        var vm = await OpenSelectedAsync(path);
+        _ops.ExportFolders.Enqueue(OutDir);
+        FailEveryWriteWithTwoCauses();
+        _fileSystem.FailedWriteLeavesPartialFile = true;
+        _fileSystem.FailDelete = p => p == OutFile(count - 1);
+        _ops.ChoiceAnswer = 0;
+
+        await vm.ExportToFolderCommand.ExecuteAsync(null);
+
+        WriteAttempts().Should().HaveCount(count);
+        var message = _ops.Choices.Should().ContainSingle().Which.Message;
+        message.Should().Contain(
+            $"...and {count - MainWindowViewModel.ExportFailuresListed:N0} more. " +
+            "1 of them can have left a file with part of the data in the folder.");
+        _ops.ClipboardText!.TrimEnd().Should().EndWith("...and 2 more.");
+        vm.StatusMessage.Should().Be(
+            $"Copied the list of the first {kept:N0} of {count:N0} failed files to the clipboard. " +
+            $"Exported 0 resources ({count:N0} errors)");
         await vm.DisposeAsync();
     }
 

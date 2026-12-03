@@ -162,16 +162,29 @@ public sealed class ExportFailureLogTests
 
         for (var i = 0; i < kept + 1; i++)
         {
-            log.KeepsNextFailure.Should().Be(i < kept);
             log.Record(new PackageFormatException($"cause {i}"), $"f{i}.bin", ExportLeftover.None);
         }
 
-        log.KeepsNextFailure.Should().BeFalse();
         log.Count.Should().Be(kept + 1, "the failure past the kept ones is counted");
         log.Kept.Should().HaveCount(kept);
         log.Kept[^1].FileName.Should().Be($"f{kept - 1}.bin");
         log.Listed.Select(f => f.FileName).Should().Equal(
             Enumerable.Range(0, MainWindowViewModel.ExportFailuresListed).Select(i => $"f{i}.bin"));
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(10, 0)]
+    [InlineData(11, 1)]
+    [InlineData(1003, 993)]
+    public void NotListed_IsTheFailuresPastTheListed(int failures, int notListed)
+    {
+        var log = new ExportFailureLog();
+
+        RecordMany(log, failures, () => new PackageFormatException("damaged"));
+
+        log.NotListed.Should().Be(notListed);
+        log.NotListed.Should().Be(log.Count - log.Listed.Count);
     }
 
     [Fact]
@@ -191,16 +204,17 @@ public sealed class ExportFailureLogTests
     }
 
     [Fact]
-    public void Record_CountsFailedOverwritesPastTheKeptFailures()
+    public void Record_CountsLeftoversPastTheKeptFailures()
     {
         var log = new ExportFailureLog();
         var kept = MainWindowViewModel.ExportFailuresKept;
 
         RecordMany(log, kept, () => new PackageFormatException("damaged"));
-        log.Record(new UnauthorizedAccessException("denied"), "over1.bin", ExportLeftover.ExistedBefore);
-        log.Record(new UnauthorizedAccessException("denied"), "over2.bin", ExportLeftover.ExistedBefore);
+        log.Record(new UnauthorizedAccessException("denied"), "over.bin", ExportLeftover.ExistedBefore);
+        log.Record(new IOException("disk full", DiskFull), "part.bin", ExportLeftover.PartialFile);
+        log.Record(new IOException("disk full", DiskFull), "gone.bin", ExportLeftover.None);
 
-        log.Count.Should().Be(kept + 2);
+        log.Count.Should().Be(kept + 3);
         log.Kept.Should().HaveCount(kept);
         log.LeftoversNotListed.Should().Be(2);
     }
