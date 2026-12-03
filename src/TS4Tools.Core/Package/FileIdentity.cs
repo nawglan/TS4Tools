@@ -1,6 +1,8 @@
 // No legacy equivalent: s4pe compared paths as strings (legacy_references/Sims4Tools/s4pe/MainForm.cs FileSaveAs).
 // Saving "as" the open file must be detected reliably, because writing a new file over the open one either truncates
 // the file being read or, on Linux/macOS, leaves the package attached to the replaced (unlinked) file.
+// CanonicalPath gives one spelling per existing folder, so that scan roots given under two spellings are scanned once
+// (GitHub issue 194).
 
 namespace TS4Tools.Package;
 
@@ -106,6 +108,129 @@ public static class FileIdentity
             return null;
         }
         return sawA && sawB;
+    }
+
+    /// <summary>The most symbolic links that <see cref="CanonicalPath"/> follows, like ELOOP on Linux.</summary>
+    private const int MaxLinks = 40;
+
+    /// <summary>
+    /// Returns one fixed spelling of <paramref name="path"/>. The file system decides it, not the text, so two
+    /// spellings of one existing file or folder give the same string (compared ordinal).
+    /// </summary>
+    /// <remarks>
+    /// <para>The method makes the path absolute and removes a separator at the end. On Windows it writes the root in
+    /// upper case. It then walks the components from the root down. It follows symbolic links and junctions (at most
+    /// 40). For each other component it takes the spelling that the parent folder lists, when the file system folds
+    /// case. A component that does not exist and all later components stay as given.</para>
+    /// <para>The method never throws for a file-system error. A component that it cannot read, a broken link and a
+    /// link loop stay as given.</para>
+    /// <para>Limits: Windows 8.3 short names (<c>JOHNSM~1</c>) are not expanded. Hard links are not detected.
+    /// Another Unicode form of a name on macOS (NFC or NFD) is not matched. <c>subst</c> drives and mount points are
+    /// not resolved.</para>
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="path"/> is null.</exception>
+    internal static string CanonicalPath(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+
+        var pending = new Stack<string>();
+        string current = StartWalk(Path.GetFullPath(path), pending);
+        int links = 0;
+        while (pending.TryPop(out string? name))
+        {
+            string candidate = Path.Combine(current, name);
+            if (links < MaxLinks && FollowLink(current, candidate) is { } target)
+            {
+                // Walk the target from its root, then the components after the link.
+                links++;
+                current = StartWalk(target, pending);
+                continue;
+            }
+
+            string? listed = ListedName(current, name, candidate);
+            if (listed is null)
+            {
+                // The component does not exist: keep it and the rest as given.
+                current = candidate;
+                while (pending.TryPop(out string? rest))
+                    current = Path.Combine(current, rest);
+                break;
+            }
+            current = Path.Combine(current, listed);
+        }
+        return current;
+    }
+
+    /// <summary>
+    /// Pushes the components of the absolute path <paramref name="full"/> on <paramref name="pending"/>, the first
+    /// component on top, and returns the root to start from.
+    /// </summary>
+    private static string StartWalk(string full, Stack<string> pending)
+    {
+        full = Path.TrimEndingDirectorySeparator(full);
+        string root = Path.GetPathRoot(full) ?? string.Empty;
+        string[] names = full[root.Length..].Split(
+            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        for (int i = names.Length - 1; i >= 0; i--)
+            pending.Push(names[i]);
+        return OperatingSystem.IsWindows() ? root.ToUpperInvariant() : root;
+    }
+
+    /// <summary>
+    /// The absolute target of <paramref name="candidate"/> when it is a link to an existing entry; null when it is no
+    /// link, or a broken, looping or unreadable one.
+    /// </summary>
+    private static string? FollowLink(string folder, string candidate)
+    {
+        try
+        {
+            string? target = new DirectoryInfo(candidate).LinkTarget ?? new FileInfo(candidate).LinkTarget;
+            if (target is null)
+                return null;
+            // A relative target is relative to the folder that holds the link.
+            string full = Path.GetFullPath(target, folder);
+            return Path.Exists(full) ? full : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+            or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The spelling of <paramref name="name"/> that <paramref name="folder"/> lists. It is <paramref name="name"/>
+    /// when the folder lists it, when no single other spelling matches, or when the folder cannot be listed. It is
+    /// null when <paramref name="candidate"/> does not exist.
+    /// </summary>
+    private static string? ListedName(string folder, string name, string candidate)
+    {
+        string? folded = null;
+        int foldedCount = 0;
+        try
+        {
+            // Compare listed names: a Unix name can hold '*' and '?', so the name is never a search pattern.
+            foreach (string entry in Directory.EnumerateFileSystemEntries(folder))
+            {
+                string listed = Path.GetFileName(entry);
+                if (string.Equals(listed, name, StringComparison.Ordinal))
+                    return name;
+                if (string.Equals(listed, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    folded = listed;
+                    foldedCount++;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Path.Exists(candidate) ? name : null;
+        }
+
+        if (!Path.Exists(candidate))
+            return null;
+        // The path exists under a spelling the folder does not list: the file system folds case.
+        return foldedCount == 1 ? folded : name;
     }
 
     private static string Resolve(string path)

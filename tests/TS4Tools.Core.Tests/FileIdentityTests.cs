@@ -177,4 +177,233 @@ public sealed class FileIdentityTests : IDisposable
             File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
     }
+
+    // CanonicalPath gives one spelling per existing folder, so scan roots given twice are scanned once (issue 194).
+    // The temp folder itself can sit behind a link (macOS /var -> /private/var), so expectations start from
+    // CanonicalPath(_dir) and never from the raw text.
+
+    private string CreateFolder(params string[] names)
+    {
+        string path = Path.Combine([_dir, .. names]);
+        Directory.CreateDirectory(path);
+        return path;
+    }
+
+    private static void CreateFolderLink(string link, string target)
+    {
+        try
+        {
+            Directory.CreateSymbolicLink(link, target);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
+        }
+    }
+
+    [Fact]
+    public void CanonicalPath_Null_Throws()
+    {
+        var act = () => FileIdentity.CanonicalPath(null!);
+
+        act.Should().Throw<ArgumentNullException>();
+    }
+
+    [Fact]
+    public void CanonicalPath_SameSpelling_ComesBack()
+    {
+        string folder = CreateFolder("Mods");
+        string canonical = FileIdentity.CanonicalPath(folder);
+
+        FileIdentity.CanonicalPath(canonical).Should().Be(canonical);
+        canonical.Should().Be(Path.Combine(FileIdentity.CanonicalPath(_dir), "Mods"));
+    }
+
+    [Fact]
+    public void CanonicalPath_DotsAndEndSeparator_AreRemoved()
+    {
+        string folder = CreateFolder("Mods");
+        string expected = FileIdentity.CanonicalPath(folder);
+
+        FileIdentity.CanonicalPath(folder + Path.DirectorySeparatorChar).Should().Be(expected);
+        FileIdentity.CanonicalPath(Path.Combine(_dir, ".", "Mods")).Should().Be(expected);
+        FileIdentity.CanonicalPath(Path.Combine(_dir, "Mods", "..", "Mods", ".")).Should().Be(expected);
+    }
+
+    [Fact]
+    public void CanonicalPath_RelativePath_IsResolved()
+    {
+        string folder = CreateFolder("Mods");
+
+        // Only on the same volume (Windows CI: checkout on D:, temp folder on C:).
+        string relative = Path.GetRelativePath(Environment.CurrentDirectory, folder);
+        Assert.SkipWhen(Path.IsPathRooted(relative), "temp folder is on another volume than the working directory");
+
+        FileIdentity.CanonicalPath(relative).Should().Be(FileIdentity.CanonicalPath(folder));
+    }
+
+    [Fact]
+    public void CanonicalPath_FileSystemRoot_StaysRoot()
+    {
+        string root = Path.GetPathRoot(Path.GetFullPath(_dir))!;
+
+        string canonical = FileIdentity.CanonicalPath(root);
+
+        canonical.Should().BeEquivalentTo(root);
+        Path.GetPathRoot(canonical).Should().Be(canonical);
+    }
+
+    [Fact]
+    public void CanonicalPath_MissingTail_IsKeptAsGiven()
+    {
+        string folder = CreateFolder("Mods");
+
+        string result = FileIdentity.CanonicalPath(Path.Combine(folder, "NoSuch", "deeper", "x.package"));
+
+        result.Should().Be(Path.Combine(FileIdentity.CanonicalPath(folder), "NoSuch", "deeper", "x.package"));
+    }
+
+    [Fact]
+    public void CanonicalPath_NameWithPatternCharacters_IsNotAPattern()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows names cannot hold '*' or '?'");
+        CreateFolder("abc");
+        CreateFolder("a?c");
+        string root = FileIdentity.CanonicalPath(_dir);
+
+        FileIdentity.CanonicalPath(Path.Combine(_dir, "a*c")).Should().Be(Path.Combine(root, "a*c"));
+        FileIdentity.CanonicalPath(Path.Combine(_dir, "a?c")).Should().Be(Path.Combine(root, "a?c"));
+    }
+
+    [Fact]
+    public void CanonicalPath_FolderLinkAtEnd_GivesTarget()
+    {
+        string target = CreateFolder("Target");
+        string link = Path.Combine(_dir, "Link");
+        CreateFolderLink(link, target);
+
+        FileIdentity.CanonicalPath(link).Should().Be(FileIdentity.CanonicalPath(target));
+    }
+
+    [Fact]
+    public void CanonicalPath_FolderLinkInParent_GivesTarget()
+    {
+        string target = CreateFolder("Target", "Sub");
+        string link = Path.Combine(_dir, "Link");
+        CreateFolderLink(link, Path.Combine(_dir, "Target"));
+
+        FileIdentity.CanonicalPath(Path.Combine(link, "Sub")).Should().Be(FileIdentity.CanonicalPath(target));
+        FileIdentity.CanonicalPath(Path.Combine(link, "Sub", "missing"))
+            .Should().Be(Path.Combine(FileIdentity.CanonicalPath(target), "missing"));
+    }
+
+    [Fact]
+    public void CanonicalPath_RelativeLinkTarget_IsRelativeToTheLinkFolder()
+    {
+        string target = CreateFolder("Target");
+        string holder = CreateFolder("Holder");
+        string link = Path.Combine(holder, "Link");
+        CreateFolderLink(link, Path.Combine("..", "Target"));
+
+        FileIdentity.CanonicalPath(link).Should().Be(FileIdentity.CanonicalPath(target));
+    }
+
+    [Fact]
+    public void CanonicalPath_LinkToLink_GivesFinalTarget()
+    {
+        string target = CreateFolder("Target");
+        string first = Path.Combine(_dir, "First");
+        string second = Path.Combine(_dir, "Second");
+        CreateFolderLink(first, target);
+        CreateFolderLink(second, first);
+
+        FileIdentity.CanonicalPath(second).Should().Be(FileIdentity.CanonicalPath(target));
+    }
+
+    [Fact]
+    public void CanonicalPath_FileLink_GivesTarget()
+    {
+        string target = CreateFile("target.package");
+        string link = Path.Combine(_dir, "link.package");
+        try
+        {
+            File.CreateSymbolicLink(link, target);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
+        }
+
+        FileIdentity.CanonicalPath(link).Should().Be(FileIdentity.CanonicalPath(target));
+    }
+
+    [Fact]
+    public void CanonicalPath_LinkLoop_Returns()
+    {
+        string a = Path.Combine(_dir, "a");
+        string b = Path.Combine(_dir, "b");
+        CreateFolderLink(a, b);
+        CreateFolderLink(b, a);
+
+        string result = FileIdentity.CanonicalPath(Path.Combine(a, "x"));
+
+        result.Should().EndWith(Path.DirectorySeparatorChar + "x");
+        result.Should().StartWith(FileIdentity.CanonicalPath(_dir));
+    }
+
+    [Fact]
+    public void CaseInsensitiveFileSystem_CanonicalPath_GivesListedSpelling()
+    {
+        string folder = CreateFolder("Mods");
+        Assert.SkipUnless(Directory.Exists(Path.Combine(_dir, "mODS")), "temp directory is on a case-sensitive file system");
+        string expected = FileIdentity.CanonicalPath(folder);
+        expected.Should().Be(Path.Combine(FileIdentity.CanonicalPath(_dir), "Mods"));
+
+        FileIdentity.CanonicalPath(Path.Combine(_dir, "mODS")).Should().Be(expected);
+        FileIdentity.CanonicalPath(Path.Combine(_dir, "mods")).Should().Be(expected);
+
+        // Another letter case of a parent folder (the test folder's own name) also gives the listed spelling.
+        string parent = Path.GetDirectoryName(_dir)!;
+        string upperDir = Path.Combine(parent, Path.GetFileName(_dir).ToUpperInvariant());
+        FileIdentity.CanonicalPath(Path.Combine(upperDir, "MODS")).Should().Be(expected);
+        FileIdentity.CanonicalPath(upperDir).Should().Be(FileIdentity.CanonicalPath(_dir));
+    }
+
+    [Fact]
+    public void CaseInsensitiveFileSystem_CanonicalPath_OfFileGivesListedSpelling()
+    {
+        CreateFolder("Mods");
+        string file = Path.Combine(_dir, "Mods", "A.package");
+        File.WriteAllText(file, "x");
+        string otherSpelling = Path.Combine(_dir, "MODS", "a.PACKAGE");
+        Assert.SkipUnless(File.Exists(otherSpelling), "temp directory is on a case-sensitive file system");
+
+        FileIdentity.CanonicalPath(otherSpelling).Should().Be(FileIdentity.CanonicalPath(file));
+    }
+
+    [Fact]
+    public void CaseSensitiveFileSystem_CanonicalPath_KeepsFoldersDifferingOnlyByCaseApart()
+    {
+        string upper = CreateFolder("Mods");
+        File.WriteAllText(Path.Combine(upper, "marker"), "upper");
+        string lower = CreateFolder("mods");
+        Assert.SkipWhen(File.Exists(Path.Combine(lower, "marker")), "temp directory is on a case-insensitive file system");
+
+        string a = FileIdentity.CanonicalPath(upper);
+        string b = FileIdentity.CanonicalPath(lower);
+
+        a.Should().NotBe(b);
+        a.Should().Be(Path.Combine(FileIdentity.CanonicalPath(_dir), "Mods"));
+        b.Should().Be(Path.Combine(FileIdentity.CanonicalPath(_dir), "mods"));
+    }
+
+    [Fact]
+    public void CaseSensitiveFileSystem_CanonicalPath_MissingOtherCaseIsKeptAsGiven()
+    {
+        CreateFolder("Mods");
+        Assert.SkipWhen(Directory.Exists(Path.Combine(_dir, "mods")), "temp directory is on a case-insensitive file system");
+
+        FileIdentity.CanonicalPath(Path.Combine(_dir, "mods"))
+            .Should().Be(Path.Combine(FileIdentity.CanonicalPath(_dir), "mods"));
+    }
 }
