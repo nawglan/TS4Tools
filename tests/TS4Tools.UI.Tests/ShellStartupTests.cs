@@ -145,7 +145,10 @@ public sealed class ShellStartupTests : IDisposable
 
     private static UpdateCheckResult NewVersion() => new()
     {
-        Success = true, UpdateAvailable = true, LatestVersion = "9.9.9", DownloadUrl = "https://example.test/download"
+        Success = true,
+        UpdateAvailable = true,
+        LatestVersion = "9.9.9",
+        DownloadUrl = "https://example.test/download"
     };
 
     [Fact]

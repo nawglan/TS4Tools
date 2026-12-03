@@ -118,7 +118,7 @@ public partial class SettingsWindow : Window
         _settings.TextEditorWantsQuotes = TextEditorQuotesCheckBox.IsChecked == true;
 
         // Bookmarks
-        _settings.Bookmarks = [.._bookmarks];
+        _settings.Bookmarks = [.. _bookmarks];
 
         // Helpers
         SaveHelperSettings();

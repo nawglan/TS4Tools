@@ -40,7 +40,11 @@ dotnet build                                 # must finish with 0 warnings
 dotnet test                                  # all test projects
 dotnet test tests/TS4Tools.Wrappers.Tests    # or one project
 dotnet run --project src/TS4Tools.UI         # the app
+scripts/check-format.sh                      # formatting check that CI runs; --fix rewrites the files
 ```
+
+`scripts/check-format.sh` runs `dotnet format` on the solution with the rules in `.editorconfig`. It skips files that
+`.gitignore` excludes. It exits 1 and prints the file and line of each problem. Run it before you commit.
 
 ### Setup requirement on Linux: use Microsoft's .NET build
 
@@ -199,6 +203,7 @@ Notes:
 
 - Legacy first: find the legacy implementation, port its algorithm faithfully, cite it in a `// Source: file lines N-M` comment (required for every file in `src/TS4Tools.Wrappers`). If your output differs from legacy for the same input, you are wrong.
 - Never add `using System.*` to `.cs` files. Add a `<Using Include="..."/>` to the `.csproj`.
+- Run `scripts/check-format.sh` before you commit (`--fix` corrects the files). CI fails on a formatting problem.
 - Validate every count, offset and size read from a package before using it.
 - Unsubscribe event handlers you subscribe (track them; no lambdas in loops).
 - Never write to the game install or to a user's Mods folder from tests or tools. Use temp directories.

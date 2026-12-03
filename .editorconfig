@@ -1,0 +1,13 @@
+# Formatting rules for editors and for `dotnet format` (scripts/check-format.sh, which CI runs).
+# These rules write down the style that the code already has. There is no end_of_line rule, because a
+# Windows checkout can have CRLF line endings.
+root = true
+
+[*.cs]
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+# The braces of a `case X: { ... }` block are at the level of `case`, not one level deeper.
+csharp_indent_case_contents_when_block = false
