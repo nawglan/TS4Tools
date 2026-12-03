@@ -2348,12 +2348,9 @@ public partial class MainWindowViewModel
         // Not in legacy (an exception ends its ExportBatch): each file that cannot be written is counted, the first
         // few are kept for one dialog at the end, and the export stops after several failures in a row with the same
         // cause, such as a full disk or a dropped share (GitHub issue 169).
-        var errors = 0;
-        var listed = new List<ExportFailure>(ExportFailuresListed);
+        var log = new ExportFailureLog();
         var end = ExportEnd.Completed;
         var notTried = 0;
-        (Type Type, int HResult)? streakCause = null;
-        var streak = 0;
         try
         {
             // Inside the try: an exception here must release the busy state too.
@@ -2408,37 +2405,19 @@ public partial class MainWindowViewModel
                         writing = true;
                         await WriteExportFileAsync(file, data, exists);
                         exported++;
-                        streakCause = null;
-                        streak = 0;
+                        log.Succeeded();
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PackageFormatException)
                     {
-                        errors++;
-                        if (listed.Count < ExportFailuresListed)
+                        // A failed write of a new file deleted it; a file that is still there holds part of the data.
+                        // The check is made only when the failure will be listed.
+                        var partialFileLeft = writing && !exists && !log.ListIsFull && _fileSystem.FileExists(file);
+                        // A stop on the last file would stop nothing: every file was tried.
+                        if (log.Record(ex, Path.GetFileName(file), writing, exists, partialFileLeft) && i + 1 < rows.Count)
                         {
-                            // A failed write of a new file deleted it; a file that is still there holds part of the data.
-                            var leftover = !writing ? ExportLeftover.None
-                                : exists ? ExportLeftover.ExistedBefore
-                                : _fileSystem.FileExists(file) ? ExportLeftover.PartialFile
-                                : ExportLeftover.None;
-                            listed.Add(new ExportFailure(Path.GetFileName(file), ErrorText.Of(ex), leftover));
-                        }
-                        // Only a failure that says something about the folder counts toward the stop: a failed read
-                        // (the package's file) or a failed write of a new file (full disk, dropped share). A failure of
-                        // one item neither counts nor ends a streak: a damaged resource, or a failed overwrite of a file
-                        // that was there before (read-only or locked), after which new files can still be written.
-                        // The cause is compared by type and HResult, not by message: the message names the file.
-                        if (ex is not PackageFormatException && !(writing && exists))
-                        {
-                            var cause = (ex.GetType(), ex.HResult);
-                            streak = cause == streakCause ? streak + 1 : 1;
-                            streakCause = cause;
-                            if (streak >= ExportFailureStreakLimit)
-                            {
-                                end = ExportEnd.StoppedAfterFailures;
-                                notTried = rows.Count - (i + 1);
-                                break;
-                            }
+                            end = ExportEnd.StoppedAfterFailures;
+                            notTried = rows.Count - (i + 1);
+                            break;
                         }
                     }
                 }
@@ -2455,24 +2434,25 @@ public partial class MainWindowViewModel
             case ExportEnd.Stopped:
                 // The package is not changed, so the stop needs no dialog of its own (packageState null): it goes to
                 // the status bar, and the failure dialog below follows when files failed.
-                var summary = $"Stopped. {exported:N0} of {total:N0} files written to {folder}.";
-                await ReportBatchStoppedAsync("Export",
-                    errors > 0 ? ErrorText.Redact($"{summary[..^1]} ({errors:N0} errors).") : summary, null);
+                var stopped = log.Count > 0
+                    ? ErrorText.Redact($"Stopped. {exported:N0} of {total:N0} files written to {folder} ({log.Count:N0} errors).")
+                    : $"Stopped. {exported:N0} of {total:N0} files written to {folder}.";
+                await ReportBatchStoppedAsync("Export", stopped, null);
                 break;
             case ExportEnd.StoppedAfterFailures:
                 StatusMessage = $"Export stopped after {ExportFailureStreakLimit} failures in a row with the same cause. " +
                     $"{exported:N0} of {total:N0} files written; {notTried:N0} not tried.";
                 break;
             default:
-                StatusMessage = errors > 0
-                    ? $"Exported {exported:N0} resources ({errors:N0} errors)"
+                StatusMessage = log.Count > 0
+                    ? $"Exported {exported:N0} resources ({log.Count:N0} errors)"
                     : $"Exported {exported:N0} resources to folder";
                 break;
         }
 
-        if (errors > 0)
+        if (log.Count > 0)
         {
-            await ResourceOpsDialogs.ShowMessageAsync(ExportFailuresMessage(folder, total, errors, listed, end, notTried), "Export");
+            await ResourceOpsDialogs.ShowMessageAsync(ExportFailuresMessage(folder, total, log.Count, log.Listed, end, notTried), "Export");
         }
     }
 
@@ -2530,6 +2510,81 @@ public partial class MainWindowViewModel
     /// <param name="Leftover">What the failed write left in the folder.</param>
     internal readonly record struct ExportFailure(string FileName, string Cause, ExportLeftover Leftover);
 
+    /// <summary>
+    /// The files that Export to Folder could not write: how many, the first <see cref="ExportFailuresListed"/> with
+    /// their cause, and the run of failures in a row with the same cause that stops the export (GitHub issue 169).
+    /// </summary>
+    /// <remarks>Not in legacy: an exception ends ExportBatch (legacy_references/Sims4Tools/s4pe/MainForm.cs lines
+    /// 1796-1864). The type does no file-system access.</remarks>
+    internal sealed class ExportFailureLog
+    {
+        /// <summary>Windows ERROR_SHARING_VIOLATION as an HResult: another program holds the file open.</summary>
+        private const int SharingViolation = unchecked((int)0x80070020);
+
+        /// <summary>Windows ERROR_LOCK_VIOLATION as an HResult: another program has locked part of the file.</summary>
+        private const int LockViolation = unchecked((int)0x80070021);
+
+        private readonly List<ExportFailure> _listed = new(ExportFailuresListed);
+        private (Type Type, int HResult)? _streakCause;
+        private int _streak;
+
+        /// <summary>The number of failed files.</summary>
+        public int Count { get; private set; }
+
+        /// <summary>The first <see cref="ExportFailuresListed"/> failed files, in order.</summary>
+        public IReadOnlyList<ExportFailure> Listed => _listed;
+
+        /// <summary>True when the next failure is counted but not listed.</summary>
+        public bool ListIsFull => _listed.Count >= ExportFailuresListed;
+
+        /// <summary>A file was written: the run of failures in a row ends.</summary>
+        public void Succeeded()
+        {
+            _streakCause = null;
+            _streak = 0;
+        }
+
+        /// <summary>
+        /// Records a failed file and returns true when it makes <see cref="ExportFailureStreakLimit"/> failures in a
+        /// row with the same cause.
+        /// </summary>
+        /// <param name="ex">The failure.</param>
+        /// <param name="fileName">The file name, without the folder.</param>
+        /// <param name="writing">True when the write failed; false when the read of the resource failed.</param>
+        /// <param name="existed">True when the file was there before the export.</param>
+        /// <param name="partialFileLeft">True when the failed write created a file that is still there.</param>
+        public bool Record(Exception ex, string fileName, bool writing, bool existed, bool partialFileLeft)
+        {
+            Count++;
+            if (!ListIsFull)
+            {
+                var leftover = !writing ? ExportLeftover.None
+                    : existed ? ExportLeftover.ExistedBefore
+                    : partialFileLeft ? ExportLeftover.PartialFile
+                    : ExportLeftover.None;
+                _listed.Add(new ExportFailure(fileName, ErrorText.Of(ex), leftover));
+            }
+
+            // Only a failure that says something about the folder or the package counts toward the stop: a failed
+            // read, or a failed write whose cause is the folder (full disk, dropped share, missing folder), also when
+            // it overwrote a file that was there before. A failure of one item neither counts nor ends a run: a
+            // damaged resource, or a failed overwrite of a file that was there before whose cause is that file
+            // (read-only, or held open or locked by another program), after which other files can still be written.
+            // On Linux and macOS a sharing violation comes only from another .NET process and carries a raw errno as
+            // its HResult (IOException 0x0000000B on Linux), so it counts: accepted.
+            if (ex is PackageFormatException || (writing && existed && IsCauseOfOneFile(ex))) return false;
+
+            // The cause is compared by type and HResult, not by message: the message names the file.
+            var cause = (ex.GetType(), ex.HResult);
+            _streak = cause == _streakCause ? _streak + 1 : 1;
+            _streakCause = cause;
+            return _streak >= ExportFailureStreakLimit;
+        }
+
+        private static bool IsCauseOfOneFile(Exception ex) =>
+            ex is UnauthorizedAccessException or IOException { HResult: SharingViolation or LockViolation };
+    }
+
     /// <summary>How Export to Folder ended.</summary>
     internal enum ExportEnd
     {
@@ -2549,7 +2604,8 @@ public partial class MainWindowViewModel
     /// <summary>
     /// The text of the dialog that reports the files that Export to Folder could not write: how many
     /// (<paramref name="failureCount"/>) out of how many, the folder (redacted), why the export ended early if it did,
-    /// and the files in <paramref name="listed"/> (the first <see cref="ExportFailuresListed"/>) with their cause.
+    /// the files in <paramref name="listed"/> with their cause, and how many failed files the list leaves out.
+    /// The export passes <see cref="ExportFailureLog.Count"/> and <see cref="ExportFailureLog.Listed"/>.
     /// </summary>
     internal static string ExportFailuresMessage(
         string folder, int total, int failureCount, IReadOnlyList<ExportFailure> listed, ExportEnd end, int notTried)
@@ -2567,16 +2623,16 @@ public partial class MainWindowViewModel
             text.Append(CultureInfo.CurrentCulture, $"The export was stopped. {notTriedText}\n\n");
         }
 
-        var lines = listed.Take(ExportFailuresListed).Select(f => f.Leftover switch
+        var lines = listed.Select(f => f.Leftover switch
         {
             ExportLeftover.ExistedBefore => $"{f.FileName}: {f.Cause} The file was there before and may now hold part of the new data.",
             ExportLeftover.PartialFile => $"{f.FileName}: {f.Cause} A file with part of the data is still in the folder.",
             _ => $"{f.FileName}: {f.Cause}",
         });
         text.AppendJoin('\n', lines);
-        if (failureCount > ExportFailuresListed)
+        if (failureCount > listed.Count)
         {
-            text.Append(CultureInfo.CurrentCulture, $"\n...and {failureCount - ExportFailuresListed:N0} more.");
+            text.Append(CultureInfo.CurrentCulture, $"\n...and {failureCount - listed.Count:N0} more.");
         }
         return text.ToString();
     }

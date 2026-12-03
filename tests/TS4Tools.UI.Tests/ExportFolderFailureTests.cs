@@ -21,6 +21,7 @@ public sealed class ExportFolderFailureTests : IDisposable
     private const uint ResourceType = 0x00B2D882;
     private const int DiskFull = unchecked((int)0x80070070);
     private const int NetworkGone = unchecked((int)0x80070040);
+    private const int SharingViolation = unchecked((int)0x80070020);
 
     private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "ts4tools-ui-exportfail-" + Guid.NewGuid().ToString("N"));
     private readonly FakeDialogService _dialogs = new();
@@ -328,14 +329,77 @@ public sealed class ExportFolderFailureTests : IDisposable
         _ops.ExportFolders.Enqueue(OutDir);
         _fileSystem.SetupFile(OutFile(2), [1]);
         _ops.OverwriteAnswers.Enqueue(OverwritePromptResult.Yes);
-        _fileSystem.WriteBytesError = DiskFullAt;
+        _fileSystem.WriteBytesError = p => p == OutFile(2) ? new UnauthorizedAccessException($"Access to the path '{p}' is denied.") : DiskFullAt(p);
 
         await vm.ExportToFolderCommand.ExecuteAsync(null);
 
         WriteAttempts().Should().Equal(Enumerable.Range(0, 6).Select(i => OutFile(i)),
-            "files 0, 1, 3, 4 and 5 count; the overwrite of file 2 neither counts nor resets the count");
+            "files 0, 1, 3, 4 and 5 count; the refused overwrite of file 2 neither counts nor resets the count");
         _ops.Messages.Should().ContainSingle().Which.Should().StartWith("6 of 7 files could not be written")
             .And.Contain("The export stopped after 5 failures in a row with the same cause. 1 file was not tried.");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ExportToFolder_YesToAll_FiveOverwritesInARowOnAFullDisk_StopTheExport()
+    {
+        // Each overwrite empties the old file and then fails: the cause is the folder, not the file.
+        var path = await CreatePackageFileAsync(8);
+        var vm = await OpenSelectedAsync(path);
+        _ops.ExportFolders.Enqueue(OutDir);
+        for (var i = 0; i < 8; i++) _fileSystem.SetupFile(OutFile(i), [1]);
+        _ops.OverwriteAnswers.Enqueue(OverwritePromptResult.YesToAll);
+        _fileSystem.WriteBytesError = DiskFullAt;
+
+        await vm.ExportToFolderCommand.ExecuteAsync(null);
+
+        WriteAttempts().Should().Equal(Enumerable.Range(0, 5).Select(i => OutFile(i)));
+        _ops.Messages.Should().ContainSingle().Which.Should().StartWith("5 of 8 files could not be written")
+            .And.Contain("The export stopped after 5 failures in a row with the same cause. 3 files were not tried.");
+        vm.StatusMessage.Should().Be(
+            "Export stopped after 5 failures in a row with the same cause. 0 of 8 files written; 3 not tried.");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ExportToFolder_YesToAll_FiveSharingViolationsOnFilesThatWereThere_DoNotStopTheExport()
+    {
+        // A file that another program holds open fails on its own (Windows sharing violation 0x80070020).
+        var path = await CreatePackageFileAsync(7);
+        var vm = await OpenSelectedAsync(path);
+        _ops.ExportFolders.Enqueue(OutDir);
+        for (var i = 0; i < 6; i++) _fileSystem.SetupFile(OutFile(i), [1]);
+        _ops.OverwriteAnswers.Enqueue(OverwritePromptResult.YesToAll);
+        var existing = Enumerable.Range(0, 6).Select(i => OutFile(i)).ToHashSet();
+        _fileSystem.WriteBytesError = p => existing.Contains(p)
+            ? new IOException($"The process cannot access the file '{p}' because it is being used by another process.", SharingViolation)
+            : null;
+
+        await vm.ExportToFolderCommand.ExecuteAsync(null);
+
+        WriteAttempts().Should().HaveCount(7);
+        Exported()[OutFile(6)].Should().HaveCount(400);
+        _ops.Messages.Should().ContainSingle().Which.Should().StartWith("6 of 7 files could not be written")
+            .And.NotContain("stopped");
+        vm.StatusMessage.Should().Be("Exported 1 resources (6 errors)");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ExportToFolder_TheFifthFailureInARowIsTheLastFile_TheExportCompletes()
+    {
+        // Every file was tried, so the export did not stop.
+        var path = await CreatePackageFileAsync(5);
+        var vm = await OpenSelectedAsync(path);
+        _ops.ExportFolders.Enqueue(OutDir);
+        _fileSystem.WriteBytesError = DiskFullAt;
+
+        await vm.ExportToFolderCommand.ExecuteAsync(null);
+
+        WriteAttempts().Should().HaveCount(5);
+        _ops.Messages.Should().ContainSingle().Which.Should().StartWith($"5 of 5 files could not be written to {OutDir}.")
+            .And.NotContain("stopped").And.NotContain("not tried");
+        vm.StatusMessage.Should().Be("Exported 0 resources (5 errors)");
         await vm.DisposeAsync();
     }
 
@@ -486,6 +550,30 @@ public sealed class ExportFolderFailureTests : IDisposable
             "13 of 20 files could not be written to /out.\n\n" +
             string.Join("\n", Enumerable.Range(0, 10).Select(i => $"f{i}.bin: cause {i}")) +
             "\n...and 3 more.");
+    }
+
+    [Fact]
+    public void ExportFailuresMessage_HowManyMore_ComesFromTheList()
+    {
+        var listed = Enumerable.Range(0, 3)
+            .Select(i => new MainWindowViewModel.ExportFailure($"f{i}.bin", $"cause {i}", MainWindowViewModel.ExportLeftover.None))
+            .ToList();
+
+        var message = MainWindowViewModel.ExportFailuresMessage(
+            "/out", 20, 5, listed, MainWindowViewModel.ExportEnd.Completed, 0);
+
+        message.Should().EndWith("f2.bin: cause 2\n...and 2 more.");
+    }
+
+    [Fact]
+    public void ExportFailuresMessage_EveryFailureListed_SaysNoMore()
+    {
+        var listed = Enumerable.Range(0, 3)
+            .Select(i => new MainWindowViewModel.ExportFailure($"f{i}.bin", $"cause {i}", MainWindowViewModel.ExportLeftover.None))
+            .ToList();
+
+        MainWindowViewModel.ExportFailuresMessage("/out", 20, 3, listed, MainWindowViewModel.ExportEnd.Completed, 0)
+            .Should().NotContain("more");
     }
 
     [Fact]
