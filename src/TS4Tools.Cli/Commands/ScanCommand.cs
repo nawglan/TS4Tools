@@ -37,7 +37,8 @@ internal static class ScanCommand
         (empty, legacy-normalized and repaired-read resources do not count).
         The output and the reports do not show the user profile folder: it is shown as '~' (on
         Windows '%USERPROFILE%'), and messages show each scanned path as the folder name that
-        'roots' in the report has.
+        'roots' in the report has. When two scanned paths have the same folder name, the
+        second one shows as 'Mods#2' (for the name 'Mods'), a third one as 'Mods#3'.
 
         Options:
           --json <file>       Write the full report as JSON.

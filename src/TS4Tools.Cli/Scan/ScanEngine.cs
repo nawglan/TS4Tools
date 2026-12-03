@@ -161,21 +161,22 @@ internal static partial class ScanEngine
     /// hold the folders that <paramref name="redactor"/> hides (see <see cref="ScanPaths.PackageDisplayPath"/>).
     /// </summary>
     /// <exception cref="CliException">A root does not exist.</exception>
-    public static List<(string FullPath, string Display)> FindPackages(IReadOnlyList<string> roots, PathRedactor redactor)
+    public static List<(string FullPath, string Display)> FindPackages(IReadOnlyList<ScanRoot> roots, PathRedactor redactor)
     {
         var result = new List<(string, string)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var root in roots)
+        bool several = roots.Count > 1;
+        foreach (var (root, full, name) in roots)
         {
-            string full = Path.GetFullPath(root);
-            string prefix = roots.Count > 1 ? ScanPaths.Prefix(redactor, full) : string.Empty;
             if (File.Exists(full))
             {
-                if (seen.Add(full)) result.Add((full, prefix.Length > 0 ? prefix.TrimEnd('/') : Path.GetFileName(full)));
+                // A package file given as a root shows as the root's name.
+                if (seen.Add(full)) result.Add((full, name));
                 continue;
             }
             if (!Directory.Exists(full))
                 throw new CliException($"path not found: {redactor.Redact(root)}");
+            string prefix = several ? ScanPaths.Prefix(redactor, name) : string.Empty;
             var options = new EnumerationOptions
             {
                 RecurseSubdirectories = true,
@@ -196,7 +197,7 @@ internal static partial class ScanEngine
     /// <summary>
     /// Scans every package under <paramref name="roots"/>. Every text in the report (root names, package paths,
     /// messages) hides the folders of <paramref name="redactor"/>, and in messages each root's full path is replaced
-    /// with its display name.
+    /// with its name. <see cref="ScanPaths.NameRoots"/> gives each root a distinct name.
     /// </summary>
     public static async Task<ScanReport> ScanAsync(
         IReadOnlyList<string> roots,
@@ -207,11 +208,11 @@ internal static partial class ScanEngine
         CancellationToken cancellationToken)
     {
         var sw = Stopwatch.StartNew();
-        var packages = FindPackages(roots, redactor);
+        var named = ScanPaths.NameRoots(redactor, roots.Select(r => (r, Path.GetFullPath(r))));
+        var packages = FindPackages(named, redactor);
         var report = new ScanReport { Roundtrip = options.Roundtrip, TypeFilter = options.Types };
-        var fullRoots = roots.Select(Path.GetFullPath).ToList();
-        report.Roots.AddRange(fullRoots.Select(r => ScanPaths.RootDisplayName(redactor, r)));
-        var messages = ScanPaths.WithRoots(redactor, fullRoots);
+        report.Roots.AddRange(named.Select(r => r.Name));
+        var messages = ScanPaths.WithRoots(redactor, named);
 
         // Largest first, so the big packages do not form a long single-threaded tail.
         var order = packages

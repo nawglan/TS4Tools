@@ -112,6 +112,16 @@ public class PathRedactorTests
     }
 
     [Fact]
+    public void With_ExtraEntryForAHiddenFolder_WinsOverTheHiddenFolder()
+    {
+        // A scan root that is the profile folder can have a name such as "~#2" (GitHub issue 188).
+        var r = Unix().With([new("/home/al", "~#2")]);
+        r.Redact("'/home/al/Mods/a.package'").Should().Be("'~#2/Mods/a.package'");
+        var w = Windows().With([new(@"C:\Users\al\", "%USERPROFILE%#2")]);
+        w.Redact(@"'C:\Users\al\Mods\a.package'").Should().Be(@"'%USERPROFILE%#2\Mods\a.package'");
+    }
+
+    [Fact]
     public void Redact_DoesNotRewriteAReplacement()
     {
         // The replacement of one folder must not be matched again by another one.

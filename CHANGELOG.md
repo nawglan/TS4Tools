@@ -42,6 +42,25 @@ Command-line tool (`ts4tools`), paths in error text:
   in the same way.
 - In the Markdown report, a `~` in a message outside a code span is written as `\~`, so that GitHub does not show
   text between two paths as struck through.
+- When two `scan` roots have the same name, for example `scan /a/Mods /b/Mods`, the second root is named `Mods#2`.
+  A third root is named `Mods#3`, and so on, in command-line order. Before, both roots were named `Mods`, so the
+  report did not show which root a package was in. The new name is used in `roots`, in the package paths and in the
+  messages.
+- `scan` compares root names without letter case on every system. Two roots in folders named `Mods` and `mods`
+  show as `Mods` and `mods#2`. This rule is about names only. It does not decide which roots are the same folder.
+- A root that is a package file gets the same rule. For `scan /a/x.package /b/x.package`, the path of the second
+  package in the report is `x.package#2`.
+- The report lists the packages in the ordinal order of their paths, so the packages of `Mods#2` come before the
+  packages of `Mods`.
+- A `scan` root that is given two times is scanned one time and is in `roots` one time. Two arguments are the same
+  root when their full paths are the same text, apart from a separator at the end. For example, `Mods` and `./Mods`
+  are one root. When it is the only root, the package paths have no prefix. Before, `roots` listed it two times, and
+  the package paths started with the root name as for two roots. Two spellings of one folder whose full paths
+  differ, for example in letter case on Windows, count as two roots, and `scan` scans both.
+- On Windows, a `scan` root on a network share, for example `\\nas\mods`, shows as the share name `mods`. Before, it
+  showed as the full `\\server\share` path.
+- No other root name changes. A scan of one root, or of roots with different names, gives the output that the items
+  above describe.
 
 Application (`TS4Tools.UI`), paths in error text:
 
