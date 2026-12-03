@@ -6,8 +6,8 @@ namespace TS4Tools.Extensions;
 /// <remarks>
 /// Source: legacy_references/Sims4Tools/s4pi Extras/Extensions/ExtList.cs lines 32-82
 /// Data:   legacy_references/Sims4Tools/s4pi Extras/Extensions/Extensions.txt (embedded verbatim), followed by
-///         TS4ToolsExtensions.txt (types legacy does not name, e.g. 0x2BC04EDF LRLE); a type both files name keeps
-///         its legacy entry.
+///         TS4ToolsExtensions.txt (types legacy does not name: 0x2BC04EDF LRLE and the XML types that TextResource
+///         wraps); a type both files name keeps its legacy entry.
 ///
 /// Legacy format: one entry per line, "0xTTTTTTTT TAG .ext", whitespace separated;
 /// lines starting with ';' are comments; lines with fewer than two fields are skipped;

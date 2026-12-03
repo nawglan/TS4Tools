@@ -78,7 +78,8 @@ public class ExtListTests
         }
 
         // The other direction: a type that the additions tag _XML must be a type that TextResource wraps (through a
-        // list or an attribute), so a type dropped from the TextResource list loses its tag too.
+        // list or an attribute), so a type dropped from the TextResource list loses its tag too. The additions tag
+        // more than the tuning types: XmlTypesWithoutLegacyTag_AreTaggedXml_AndKnown covers the others.
         var registry = new TS4Tools.Resources.ResourceHandlerRegistry();
         registry.DiscoverHandlers(typeof(TS4Tools.Wrappers.TextResourceFactory).Assembly);
         var xmlAdditions = ExtList.LoadAdditions().Where(e => e.Value[0] == "_XML")
@@ -89,6 +90,31 @@ public class ExtListTests
         {
             registry.GetFactory(type).Should().BeOfType<TS4Tools.Wrappers.TextResourceFactory>(
                 $"0x{type:X8} is tagged _XML in TS4ToolsExtensions.txt, so TextResource must wrap it");
+        }
+    }
+
+    [Fact]
+    public void XmlTypesWithoutLegacyTag_AreTaggedXml_AndKnown()
+    {
+        // TextResource wraps five XML types that neither legacy list names (locomotion builder, walkstyle, credits,
+        // effects, locomotion config). Without a line in TS4ToolsExtensions.txt they would be UNKN and ".bnry".
+        uint[] types =
+        [
+            TS4Tools.Wrappers.TextResourceFactory.LocomotionBuilderXmlType,
+            TS4Tools.Wrappers.TextResourceFactory.WalkstyleXmlType,
+            TS4Tools.Wrappers.TextResourceFactory.CreditsXmlType,
+            TS4Tools.Wrappers.TextResourceFactory.EffectXmlType,
+            TS4Tools.Wrappers.TextResourceFactory.LocomotionConfigXmlType,
+        ];
+        var legacy = ExtList.LoadLegacy();
+
+        foreach (var type in types)
+        {
+            legacy.Should().NotContainKey($"0x{type:X8}");
+            ExtList.GetTag(type).Should().Be("_XML", $"0x{type:X8} is XML text");
+            ExtList.GetExtension(type).Should().Be(".xml", $"0x{type:X8} is XML text");
+            ExtList.IsKnown(type).Should().BeTrue($"0x{type:X8} has an entry");
+            ExtList.KnownTypes.Should().Contain((type, "_XML"));
         }
     }
 

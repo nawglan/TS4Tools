@@ -65,3 +65,12 @@
 0xF537B2E0  _XML   .xml
 0xF6E4CB00  _XML   .xml
 0xFE2DB1AB  _XML   .xml
+;
+; XML types that neither legacy list names. TextResource claims them through [ResourceHandler] attributes on
+; TextResourceFactory. The root element of each: 0x053A3E7B <LocomotionBuilder>, 0x27C01D95 <Walkstyle>,
+; 0x669499DC <credits>, 0x73CB32C2 <effect> or <effects>, 0x9AFE47F5 <LocomotionConfig>.
+0x053A3E7B  _XML   .xml
+0x27C01D95  _XML   .xml
+0x669499DC  _XML   .xml
+0x73CB32C2  _XML   .xml
+0x9AFE47F5  _XML   .xml

@@ -187,6 +187,25 @@ public class UnpackPackTests
     }
 
     [Fact]
+    public async Task Unpack_And_List_XmlRootType_UseXmlTagAndExtension()
+    {
+        // 0x053A3E7B (LocomotionBuilder XML) is wrapped by TextResource, but legacy names no tag for it. The TS4Tools
+        // additions give it _XML and .xml, so unpack writes a .xml file and list shows _XML.
+        using var scratch = new Scratch();
+        var key = new ResourceKey(0x053A3E7B, 0, 0x1234);
+        string package = await TestPackages.CreateAsync(scratch.PathOf("xml.package"),
+            [new(key, Encoding.UTF8.GetBytes("<LocomotionBuilder />"))]);
+        string dir = scratch.PathOf("unpacked");
+
+        (await CliRunner.RunAsync("unpack", package, dir)).ExitCode.Should().Be(0);
+        File.Exists(Path.Combine(dir, "resources", "053A3E7B_00000000_0000000000001234.xml")).Should().BeTrue();
+
+        var list = await CliRunner.RunAsync("list", package);
+        list.ExitCode.Should().Be(0, list.Err);
+        list.Out.Should().Contain("053A3E7B 00000000 0000000000001234 _XML");
+    }
+
+    [Fact]
     public async Task Pack_NoCompressNew_StoresAddedFilesUncompressed()
     {
         using var scratch = new Scratch();
