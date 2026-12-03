@@ -2361,7 +2361,8 @@ public partial class MainWindowViewModel
             busy.Report(0, rows.Count);
             for (var i = 0; i < rows.Count; i++)
             {
-                // Stop takes effect here, before a file starts: a file that was started is finished.
+                // Stop takes effect here, before a file starts, and after the existence check of the file (below):
+                // a file whose read or write was started is finished.
                 if (!await busy.ContinueAsync(i))
                 {
                     end = ExportEnd.Stopped;

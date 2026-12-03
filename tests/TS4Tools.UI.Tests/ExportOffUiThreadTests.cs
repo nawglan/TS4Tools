@@ -367,6 +367,32 @@ public sealed class ExportOffUiThreadTests : IDisposable
     }
 
     [Fact]
+    public async Task ExportToFolder_StopWhileACheckBlocks_AfterAFailure_CountsThatFileAsNotTried()
+    {
+        // The count of files that were not tried shows only in the failure dialog, so file 0 fails. The file whose
+        // check was stopped was not started: it counts as not tried, with the two files after it.
+        var vm = await OpenSelectedAsync(4);
+        _ops.ExportFolders.Enqueue(OutDir);
+        _fileSystem.WriteBytesError = p => p == OutFile(0) ? DiskFullAt(p) : null;
+        using var gate = new Gate();
+        var before = _fileSystem.OnFileExists;
+        _fileSystem.OnFileExists = p =>
+        {
+            before?.Invoke(p);
+            if (p == OutFile(1)) gate.Block();
+        };
+
+        await RunWithBlockedCallAsync(gate, "FileExists", () => vm.ExportToFolderCommand.ExecuteAsync(null),
+            whileBlocked: () => vm.StopBusyCommand.Execute(null));
+
+        vm.IsBusy.Should().BeFalse();
+        OperationsOn(OutFile(1)).Should().Equal(["FileExists"], "nothing is done for the file after its check");
+        _ops.Messages.Should().ContainSingle().Which.Should().Contain("The export was stopped. 3 files were not tried.");
+        vm.StatusMessage.Should().Be($"Stopped. 0 of 4 files written to {OutDir} (1 errors).");
+        await DisposeOnUiAsync(vm);
+    }
+
+    [Fact]
     public async Task ExportToFolder_StopWhileTheStartOfAWriteBlocks_FinishesThatFile_AndStartsNoOther()
     {
         // A file whose write started is finished; Stop takes effect before the next file.

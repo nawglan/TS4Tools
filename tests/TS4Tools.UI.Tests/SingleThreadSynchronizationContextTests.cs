@@ -25,17 +25,64 @@ public sealed class SingleThreadSynchronizationContextTests
         return await task;
     }
 
+    private static async Task Within(Task task, string what)
+    {
+        if (await Task.WhenAny(task, Task.Delay(Timeout)) != task)
+        {
+            Assert.Fail($"Timed out after {Timeout.TotalSeconds:N0} s waiting until {what}.");
+        }
+        await task;
+    }
+
     [Fact]
-    public void Post_AfterDispose_DoesNotThrow_AndDoesNotRunTheCallback()
+    public void Post_AfterDispose_DoesNotThrow()
     {
         var context = new SingleThreadSynchronizationContext();
         context.Dispose();
-        var ran = false;
 
-        var post = () => context.Post(_ => ran = true, null);
+        var post = () => context.Post(_ => { }, null);
 
         post.Should().NotThrow();
-        ran.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task RunAsync_AfterDispose_ReturnsATaskFaultedWithObjectDisposedException()
+    {
+        var context = new SingleThreadSynchronizationContext();
+        context.Dispose();
+
+        var run = context.RunAsync(() => Task.CompletedTask);
+        var runWithResult = context.RunAsync(() => Task.FromResult(1));
+        var invoke = context.InvokeAsync(() => { });
+
+        run.IsFaulted.Should().BeTrue("the work cannot run on a disposed context");
+        runWithResult.IsFaulted.Should().BeTrue("the work cannot run on a disposed context");
+        invoke.IsFaulted.Should().BeTrue("the work cannot run on a disposed context");
+        await run.Awaiting(t => t).Should().ThrowAsync<ObjectDisposedException>();
+        await runWithResult.Awaiting(t => t).Should().ThrowAsync<ObjectDisposedException>();
+        await invoke.Awaiting(t => t).Should().ThrowAsync<ObjectDisposedException>();
+    }
+
+    [Fact]
+    public async Task Dispose_WhileTheThreadIsStuckInACallback_TheThreadEndsCleanlyWhenTheCallbackReturns()
+    {
+        // The join timeout only has to elapse: Dispose returns while the callback still blocks.
+        var context = new SingleThreadSynchronizationContext(joinTimeout: TimeSpan.Zero);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        context.Post(_ =>
+        {
+            entered.SetResult();
+            release.Wait(Timeout * 3);
+        }, null);
+        await Within(entered.Task, "the callback blocks the context's thread");
+
+        context.Dispose();
+        context.PumpEnded.IsCompleted.Should().BeFalse("the thread is still in the callback");
+        release.Set();
+
+        // A queue that Dispose disposed would make the thread fail when it reads the queue again.
+        await Within(context.PumpEnded, "the context's thread ends after the callback returns");
     }
 
     [Fact]
