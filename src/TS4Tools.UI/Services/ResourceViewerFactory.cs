@@ -353,7 +353,7 @@ public static class ResourceViewerFactory
         }
         catch (ResourceFormatException ex)
         {
-            return ValueView(combined, $"XML preview not available: {ex.Message}", valueOf: valueOf);
+            return ValueView(combined, $"XML preview not available: {ErrorText.Of(ex)}", valueOf: valueOf);
         }
 
         // On a refusal TryPrettyPrint returns the text unchanged and says why.

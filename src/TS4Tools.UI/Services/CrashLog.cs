@@ -73,7 +73,7 @@ public static class CrashLog
             $"Memory: working set {ToMb(Environment.WorkingSet)} MB; managed heap {ToMb(GC.GetTotalMemory(false))} MB; " +
             $"available to process {ToMb(gc.TotalAvailableMemoryBytes)} MB; system load {ToMb(gc.MemoryLoadBytes)} MB");
 
-        sb.AppendLine(exception?.ToString() ?? "(no exception object)");
+        sb.AppendLine(exception is null ? "(no exception object)" : ErrorText.Full(exception));
         sb.AppendLine();
         return sb.ToString();
     }

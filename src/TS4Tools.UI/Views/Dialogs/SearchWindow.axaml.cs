@@ -167,7 +167,7 @@ public partial class SearchWindow : Window, IDisposable
         }
         catch (Exception ex)
         {
-            StatusText.Text = $"Error: {ex.Message}";
+            StatusText.Text = $"Error: {ErrorText.Of(ex)}";
         }
         finally
         {

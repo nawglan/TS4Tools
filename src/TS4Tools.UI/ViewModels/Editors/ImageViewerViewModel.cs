@@ -270,7 +270,7 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
         }
         catch (Exception ex) when (ex is ResourceFormatException or NotSupportedException)
         {
-            StatusMessage = $"Failed to decode LRLE: {ex.Message}";
+            StatusMessage = $"Failed to decode LRLE: {ErrorText.Of(ex)}";
             return;
         }
 
@@ -322,7 +322,7 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
         {
             Image = null;
             IsPreviewAvailable = false;
-            StatusMessage = $"Failed to load thumbnail: {ex.Message}";
+            StatusMessage = $"Failed to load thumbnail: {ErrorText.Of(ex)}";
         }
 
         OnToolAvailabilityChanged();
@@ -341,7 +341,7 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
         {
             // Show the colour image alone, like a thumbnail without ALFA
             _decodedPixels = null;
-            Debug.WriteLine($"[TS4Tools] Thumbnail alpha not applied: {ex.Message}");
+            Debug.WriteLine($"[TS4Tools] Thumbnail alpha not applied: {ErrorText.Of(ex)}");
             return false;
         }
 
@@ -353,7 +353,7 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
         {
             // No rendering platform to create the bitmap (the decoded pixels are still available)
             Image = null;
-            StatusMessage = $"Failed to create thumbnail bitmap: {ex.Message}";
+            StatusMessage = $"Failed to create thumbnail bitmap: {ErrorText.Of(ex)}";
             return true;
         }
 
@@ -424,7 +424,7 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
             Image = null;
             _decodedPixels = null;
             IsPreviewAvailable = false;
-            StatusMessage = $"Failed to decode RLE: {ex.Message}";
+            StatusMessage = $"Failed to decode RLE: {ErrorText.Of(ex)}";
         }
     }
 
@@ -483,7 +483,7 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
         {
             Image = null;
             IsPreviewAvailable = false;
-            StatusMessage = $"Failed to load PNG: {ex.Message}";
+            StatusMessage = $"Failed to load PNG: {ErrorText.Of(ex)}";
         }
     }
 
@@ -523,7 +523,7 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
             Image = null;
             _decodedPixels = null;
             IsPreviewAvailable = false;
-            StatusMessage = $"Failed to decode {resource.Format}: {ex.Message}";
+            StatusMessage = $"Failed to decode {resource.Format}: {ErrorText.Of(ex)}";
         }
     }
 

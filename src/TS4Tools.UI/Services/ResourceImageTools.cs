@@ -166,7 +166,7 @@ public static class ResourceImageTools
             catch (ResourceFormatException ex)
             {
                 // The RLE and DDS decoders report bad data as InvalidDataException, which the callers handle.
-                throw new InvalidDataException(ex.Message, ex);
+                throw new InvalidDataException(ErrorText.Of(ex), ex);
             }
             return DdsImage.FromRgba32(rgba, lrleResource.Width, lrleResource.Height);
         }

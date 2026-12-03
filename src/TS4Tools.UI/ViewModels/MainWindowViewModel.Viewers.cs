@@ -94,7 +94,7 @@ public partial class MainWindowViewModel
     public void ReportUnhandledError(Exception exception)
     {
         ArgumentNullException.ThrowIfNull(exception);
-        StatusMessage = $"Error: {exception.Message}";
+        StatusMessage = $"Error: {ErrorText.Of(exception)}";
     }
 
     #region Tool availability
@@ -258,7 +258,7 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            StatusMessage = $"Export error: {ex.Message}";
+            StatusMessage = $"Export error: {ErrorText.Of(ex)}";
             return false;
         }
     }
@@ -277,7 +277,7 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
         {
-            StatusMessage = $"Import error: {ex.Message}";
+            StatusMessage = $"Import error: {ErrorText.Of(ex)}";
             return false;
         }
 
@@ -318,7 +318,7 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or NotSupportedException or ArgumentException)
         {
-            StatusMessage = $"Import error: {ex.Message}";
+            StatusMessage = $"Import error: {ErrorText.Of(ex)}";
             return false;
         }
 
@@ -349,7 +349,7 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            StatusMessage = $"Import error: {ex.Message}";
+            StatusMessage = $"Import error: {ErrorText.Of(ex)}";
             return null;
         }
 
@@ -375,7 +375,7 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or NotSupportedException or ArgumentException)
         {
-            StatusMessage = $"Image edit error: {ex.Message}";
+            StatusMessage = $"Image edit error: {ErrorText.Of(ex)}";
             return false;
         }
 

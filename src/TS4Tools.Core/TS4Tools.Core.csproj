@@ -9,6 +9,7 @@
     <Using Include="System.Buffers.Binary" />
     <Using Include="System.Collections.Concurrent" />
     <Using Include="System.IO.Compression" />
+    <Using Include="System.Diagnostics" />
     <Using Include="System.Diagnostics.CodeAnalysis" />
     <Using Include="System.Globalization" />
     <Using Include="System.Reflection" />
@@ -34,6 +35,12 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="TS4Tools.Core.Tests" />
+    <!-- The CLI (assembly name ts4tools) is the reference user of the public API of this library. It may use
+         internal members of TS4Tools.Privacy only (PathRedactor.Replacements, Rules, With, DescribeShort,
+         PathReplacement and the PathRules helpers that its scan report needs), and no other internals.
+         Its tests use the same members. -->
+    <InternalsVisibleTo Include="ts4tools" />
+    <InternalsVisibleTo Include="TS4Tools.Cli.Tests" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using TS4Tools.Cli.Scan;
+using TS4Tools.Privacy;
 using TS4Tools.Resources;
 using Xunit;
 
@@ -54,7 +55,7 @@ public class ScanTests
         string corpus = await CorpusAsync(scratch);
 
         var report = await ScanEngine.ScanAsync([corpus], new ScanOptions(Roundtrip: true, Parallelism: 2, Types: null),
-            ScanEngine.CreateRegistry(), null, CancellationToken.None);
+            ScanEngine.CreateRegistry(), PathRedactor.None, null, CancellationToken.None);
 
         report.PackagesScanned.Should().Be(2);
         report.FailedPackages.Should().ContainSingle().Which.Package.Should().Be("sub/broken.package");
@@ -92,7 +93,7 @@ public class ScanTests
         string corpus = await CorpusAsync(scratch);
 
         var report = await ScanEngine.ScanAsync([corpus], new ScanOptions(false, 1, new HashSet<uint> { CaspType }),
-            ScanEngine.CreateRegistry(), null, CancellationToken.None);
+            ScanEngine.CreateRegistry(), PathRedactor.None, null, CancellationToken.None);
 
         report.Types.Keys.Should().Equal(CaspType);
     }
@@ -106,13 +107,13 @@ public class ScanTests
         var registry = new ResourceHandlerRegistry();
         registry.Register(0x11112222, new AppendingFactory());
 
-        var withRoundtrip = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), registry, null, CancellationToken.None);
+        var withRoundtrip = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), registry, PathRedactor.None, null, CancellationToken.None);
         var stats = withRoundtrip.Types[0x11112222];
         stats.Counts[(int)ScanClass.RoundtripMismatch].Should().Be(1);
         stats.Samples[(int)ScanClass.RoundtripMismatch].Single().Detail.Should().Contain("first difference at 0x4");
         stats.Wrapper.Should().Be("Appending");
 
-        var without = await ScanEngine.ScanAsync([path], new ScanOptions(false, 1, null), registry, null, CancellationToken.None);
+        var without = await ScanEngine.ScanAsync([path], new ScanOptions(false, 1, null), registry, PathRedactor.None, null, CancellationToken.None);
         without.Types[0x11112222].Counts[(int)ScanClass.Ok].Should().Be(1);
         without.HasProblems.Should().BeFalse();
     }
@@ -235,7 +236,7 @@ public class ScanTests
         using var scratch = new Scratch();
         string path = await TestPackages.CreateAsync(scratch.PathOf("legacy.package"), [new(new ResourceKey(type, 0, 1), data)]);
 
-        var report = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), ScanEngine.CreateRegistry(), null, CancellationToken.None);
+        var report = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), ScanEngine.CreateRegistry(), PathRedactor.None, null, CancellationToken.None);
 
         var stats = report.Types[type];
         stats.Counts[(int)ScanClass.LegacyNormalized].Should().Be(1, name);
@@ -278,7 +279,7 @@ public class ScanTests
         string path = await TestPackages.CreateAsync(scratch.PathOf("legacy.package"),
             [new(new ResourceKey(StblType, 0, 1), StblWithWrongLength())]);
 
-        var report = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), ScanEngine.CreateRegistry(), null, CancellationToken.None);
+        var report = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), ScanEngine.CreateRegistry(), PathRedactor.None, null, CancellationToken.None);
 
         var stats = report.Types[StblType];
         stats.Counts[(int)ScanClass.LegacyNormalized].Should().Be(1);
@@ -294,7 +295,7 @@ public class ScanTests
         string path = await TestPackages.CreateAsync(scratch.PathOf("real.package"),
             [new(new ResourceKey(StblType, 0, 1), StblWithWrongLength(trailingByte: true))]);
 
-        var report = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), ScanEngine.CreateRegistry(), null, CancellationToken.None);
+        var report = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), ScanEngine.CreateRegistry(), PathRedactor.None, null, CancellationToken.None);
 
         var stats = report.Types[StblType];
         stats.Counts[(int)ScanClass.RoundtripMismatch].Should().Be(1);

@@ -39,7 +39,7 @@ public sealed class ProcessLauncher : IProcessLauncher
         }
         catch (Exception ex)
         {
-            throw new InvalidOperationException($"Failed to start '{command}': {ex.Message}", ex);
+            throw new InvalidOperationException($"Failed to start '{command}': {ErrorText.Of(ex)}", ex);
         }
 
         await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);

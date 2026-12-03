@@ -108,7 +108,7 @@ public sealed class SettingsService
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Failed to load settings: {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Failed to load settings: {ErrorText.Of(ex)}");
         }
 
         return new AppSettings();
@@ -159,7 +159,7 @@ public sealed class SettingsService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Failed to save settings: {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Failed to save settings: {ErrorText.Of(ex)}");
             SaveFailed?.Invoke(this, ex);
         }
         finally

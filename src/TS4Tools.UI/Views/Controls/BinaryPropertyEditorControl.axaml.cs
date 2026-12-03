@@ -121,7 +121,7 @@ public partial class BinaryPropertyEditorControl : UserControl
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Import failed: {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Import failed: {ErrorText.Of(ex)}");
         }
     }
 
@@ -159,7 +159,7 @@ public partial class BinaryPropertyEditorControl : UserControl
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Export failed: {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Export failed: {ErrorText.Of(ex)}");
         }
     }
 
@@ -223,7 +223,7 @@ public partial class BinaryPropertyEditorControl : UserControl
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Edit failed: {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Edit failed: {ErrorText.Of(ex)}");
         }
     }
 
@@ -263,7 +263,7 @@ public partial class BinaryPropertyEditorControl : UserControl
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Hex view failed: {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Hex view failed: {ErrorText.Of(ex)}");
         }
     }
 }

@@ -99,8 +99,8 @@ public partial class ManageWrappersViewModel : ViewModelBase
         foreach (var error in _service.LoadErrors)
         {
             LoadErrors.Add(error.TypeName is null
-                ? $"{Path.GetFileName(error.Path)}: {error.Message}"
-                : $"{Path.GetFileName(error.Path)} ({error.TypeName}): {error.Message}");
+                ? $"{Path.GetFileName(error.Path)}: {ErrorText.Redact(error.Message)}"
+                : $"{Path.GetFileName(error.Path)} ({error.TypeName}): {ErrorText.Redact(error.Message)}");
         }
         foreach (var entry in _service.UnmatchedDisabledEntries)
         {

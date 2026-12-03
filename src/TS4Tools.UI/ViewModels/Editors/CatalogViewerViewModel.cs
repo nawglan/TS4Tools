@@ -334,7 +334,7 @@ internal sealed class FieldSubset(object source, string[] skip)
         {
             object? value;
             try { value = prop.GetValue(source); }
-            catch (TargetInvocationException ex) { value = $"(Exception: {ex.InnerException?.Message})"; }
+            catch (TargetInvocationException ex) { value = $"(Exception: {ErrorText.Of(ex.InnerException, string.Empty)})"; }
             sb.Append(prop.Name).Append(": ");
             sb.AppendLine(value is null ? "(null)"
                 : TS4Tools.UI.Services.ValueBuilder.TryFormatSimple(value, false, out var text) ? text : value.ToString());

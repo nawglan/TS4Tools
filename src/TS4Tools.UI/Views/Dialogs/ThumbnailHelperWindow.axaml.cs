@@ -75,7 +75,7 @@ public partial class ThumbnailHelperWindow : Window
         catch (Exception ex)
         {
             // Show error
-            await MessageBox.ShowAsync(this, $"Error converting files: {ex.Message}", "Error");
+            await MessageBox.ShowAsync(this, $"Error converting files: {ErrorText.Of(ex)}", "Error");
         }
     }
 

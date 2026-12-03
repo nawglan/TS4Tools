@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using TS4Tools.Cli.Commands;
 using TS4Tools.Cli.Scan;
+using TS4Tools.Privacy;
 using TS4Tools.Package;
 using TS4Tools.Wrappers;
 using Xunit;
@@ -26,7 +27,7 @@ public class RepairedReadCliTests
     /// Writes a package with one valid, ZLIB-compressed STBL, then flips bits in the last byte of its stored chunk
     /// (the Adler-32 trailer). The library never writes such a stream, so the file is patched.
     /// </summary>
-    private static async Task<string> CreateAsync(Scratch scratch)
+    internal static async Task<string> CreateAsync(Scratch scratch)
     {
         var stbl = new StblResource(Key, ReadOnlyMemory<byte>.Empty);
         stbl.Add(1, new string('A', 400));
@@ -54,7 +55,7 @@ public class RepairedReadCliTests
         using var scratch = new Scratch();
         string path = await CreateAsync(scratch);
 
-        var report = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), ScanEngine.CreateRegistry(), null, CancellationToken.None);
+        var report = await ScanEngine.ScanAsync([path], new ScanOptions(true, 1, null), ScanEngine.CreateRegistry(), PathRedactor.None, null, CancellationToken.None);
 
         var stats = report.Types[StblType];
         stats.Counts[(int)ScanClass.RepairedRead].Should().Be(1);
@@ -106,7 +107,7 @@ public class RepairedReadCliTests
         bytes[end - 1] ^= 0x5A;
         await File.WriteAllBytesAsync(path, bytes);
 
-        var report = await ScanEngine.ScanAsync([path], new ScanOptions(false, 1, null), ScanEngine.CreateRegistry(), null, CancellationToken.None);
+        var report = await ScanEngine.ScanAsync([path], new ScanOptions(false, 1, null), ScanEngine.CreateRegistry(), PathRedactor.None, null, CancellationToken.None);
 
         var stats = report.Types[StblType];
         stats.Counts[(int)ScanClass.ParseError].Should().Be(1);

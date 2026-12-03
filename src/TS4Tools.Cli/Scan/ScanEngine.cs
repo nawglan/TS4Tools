@@ -3,6 +3,7 @@
 // Source: legacy_references/Sims4Tools/s4pi/Package/Package.cs lines 649-673 (GetResource: decompressed bytes fed to the wrapper)
 
 using TS4Tools.Package;
+using TS4Tools.Privacy;
 using TS4Tools.Resources;
 using TS4Tools.Wrappers;
 
@@ -144,6 +145,9 @@ internal sealed class ScanReport
 /// </summary>
 internal static partial class ScanEngine
 {
+    /// <summary>The length at which a resource-level failure message is cut, after the redaction.</summary>
+    internal const int MaxMessageLength = 200;
+
     /// <summary>A registry with exactly the TS4Tools wrappers (no plugins), default factory for everything else.</summary>
     public static ResourceHandlerRegistry CreateRegistry()
     {
@@ -152,23 +156,26 @@ internal static partial class ScanEngine
         return registry;
     }
 
-    /// <summary>Finds *.package files under each root (a root may also be a single package file).</summary>
+    /// <summary>
+    /// Finds *.package files under each root (a root may also be a single package file). The display paths do not
+    /// hold the folders that <paramref name="redactor"/> hides (see <see cref="ScanPaths.PackageDisplayPath"/>).
+    /// </summary>
     /// <exception cref="CliException">A root does not exist.</exception>
-    public static List<(string FullPath, string Display)> FindPackages(IReadOnlyList<string> roots)
+    public static List<(string FullPath, string Display)> FindPackages(IReadOnlyList<string> roots, PathRedactor redactor)
     {
         var result = new List<(string, string)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var root in roots)
         {
             string full = Path.GetFullPath(root);
-            string prefix = roots.Count > 1 ? DisplayName(full) + "/" : string.Empty;
+            string prefix = roots.Count > 1 ? ScanPaths.Prefix(redactor, full) : string.Empty;
             if (File.Exists(full))
             {
                 if (seen.Add(full)) result.Add((full, prefix.Length > 0 ? prefix.TrimEnd('/') : Path.GetFileName(full)));
                 continue;
             }
             if (!Directory.Exists(full))
-                throw new CliException($"path not found: {root}");
+                throw new CliException($"path not found: {redactor.Redact(root)}");
             var options = new EnumerationOptions
             {
                 RecurseSubdirectories = true,
@@ -179,30 +186,32 @@ internal static partial class ScanEngine
             foreach (var file in Directory.EnumerateFiles(full, "*.package", options))
             {
                 if (!seen.Add(file)) continue;
-                result.Add((file, prefix + Path.GetRelativePath(full, file).Replace('\\', '/')));
+                result.Add((file, ScanPaths.PackageDisplayPath(redactor, full, file, prefix)));
             }
         }
         result.Sort((a, b) => string.CompareOrdinal(a.Item2, b.Item2));
         return result;
     }
 
-    private static string DisplayName(string fullPath)
-    {
-        string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(fullPath));
-        return string.IsNullOrEmpty(name) ? fullPath : name;
-    }
-
+    /// <summary>
+    /// Scans every package under <paramref name="roots"/>. Every text in the report (root names, package paths,
+    /// messages) hides the folders of <paramref name="redactor"/>, and in messages each root's full path is replaced
+    /// with its display name.
+    /// </summary>
     public static async Task<ScanReport> ScanAsync(
         IReadOnlyList<string> roots,
         ScanOptions options,
         IResourceHandlerRegistry registry,
+        PathRedactor redactor,
         Action<int, int>? progress,
         CancellationToken cancellationToken)
     {
         var sw = Stopwatch.StartNew();
-        var packages = FindPackages(roots);
+        var packages = FindPackages(roots, redactor);
         var report = new ScanReport { Roundtrip = options.Roundtrip, TypeFilter = options.Types };
-        report.Roots.AddRange(roots.Select(r => DisplayName(Path.GetFullPath(r))));
+        var fullRoots = roots.Select(Path.GetFullPath).ToList();
+        report.Roots.AddRange(fullRoots.Select(r => ScanPaths.RootDisplayName(redactor, r)));
+        var messages = ScanPaths.WithRoots(redactor, fullRoots);
 
         // Largest first, so the big packages do not form a long single-threaded tail.
         var order = packages
@@ -218,7 +227,7 @@ internal static partial class ScanEngine
             async (p, token) =>
             {
                 var local = new Dictionary<uint, TypeStats>();
-                string? failure = await ScanPackageAsync(p.FullPath, p.Display, options, registry, local, token)
+                string? failure = await ScanPackageAsync(p.FullPath, p.Display, options, registry, messages, local, token)
                     .ConfigureAwait(false);
                 lock (gate)
                 {
@@ -251,6 +260,7 @@ internal static partial class ScanEngine
         string display,
         ScanOptions options,
         IResourceHandlerRegistry registry,
+        PathRedactor redactor,
         Dictionary<uint, TypeStats> stats,
         CancellationToken cancellationToken)
     {
@@ -262,7 +272,7 @@ internal static partial class ScanEngine
         // One unreadable package is reported and the scan goes on, whatever it throws.
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
-            return $"{ex.GetType().Name}: {ex.Message}";
+            return redactor.Describe(ex);
         }
 
         await using (package.ConfigureAwait(false))
@@ -293,7 +303,7 @@ internal static partial class ScanEngine
                     continue;
                 }
 
-                var (cls, detail) = await ClassifyAsync(package, entry, factory, options.Roundtrip, ts, cancellationToken)
+                var (cls, detail) = await ClassifyAsync(package, entry, factory, options.Roundtrip, ts, redactor, cancellationToken)
                     .ConfigureAwait(false);
                 ts.Add(cls, display, entry.Key, detail);
             }
@@ -307,6 +317,7 @@ internal static partial class ScanEngine
         IResourceFactory factory,
         bool roundtrip,
         TypeStats stats,
+        PathRedactor redactor,
         CancellationToken cancellationToken)
     {
         ResourceReadResult read;
@@ -316,10 +327,10 @@ internal static partial class ScanEngine
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return ParseError(stats, "read: " + Describe(ex));
+            return ParseError(stats, "read: " + Describe(ex, redactor));
         }
 
-        var (cls, detail) = Classify(entry, factory, roundtrip, stats, read.Data);
+        var (cls, detail) = Classify(entry, factory, roundtrip, stats, redactor, read.Data);
         if (!read.Repair.IsRepaired) return (cls, detail);
 
         // The reader repaired the stream, so the wrapper saw data that the file does not hold as such. A result
@@ -335,6 +346,7 @@ internal static partial class ScanEngine
         IResourceFactory factory,
         bool roundtrip,
         TypeStats stats,
+        PathRedactor redactor,
         ReadOnlyMemory<byte> data)
     {
         IResource resource;
@@ -353,7 +365,7 @@ internal static partial class ScanEngine
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return ParseError(stats, Describe(ex));
+            return ParseError(stats, Describe(ex, redactor));
         }
 
         using (resource)
@@ -366,7 +378,7 @@ internal static partial class ScanEngine
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                return (ScanClass.RoundtripMismatch, "serialise threw " + Describe(ex));
+                return (ScanClass.RoundtripMismatch, "serialise threw " + Describe(ex, redactor));
             }
             if (written.Span.SequenceEqual(data.Span)) return (ScanClass.Ok, null);
             int at = written.Span.CommonPrefixLength(data.Span);
@@ -388,12 +400,8 @@ internal static partial class ScanEngine
         return (ScanClass.ParseError, message);
     }
 
-    private static string Describe(Exception ex)
-    {
-        string message = ex.Message.ReplaceLineEndings(" ");
-        if (message.Length > 200) message = message[..200] + "...";
-        return $"{ex.GetType().Name}: {message}";
-    }
+    /// <summary>One line for a resource-level failure: redacted first, then cut to <see cref="MaxMessageLength"/> characters.</summary>
+    internal static string Describe(Exception ex, PathRedactor redactor) => redactor.DescribeShort(ex, MaxMessageLength);
 
     /// <summary>Groups messages that differ only in numbers (offsets, counts, versions).</summary>
     internal static string Normalise(string message) => DigitsRegex().Replace(message, "#");

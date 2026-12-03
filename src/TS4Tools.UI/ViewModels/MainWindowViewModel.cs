@@ -317,7 +317,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            StatusMessage = $"Error: {ex.Message}";
+            StatusMessage = $"Error: {ErrorText.Of(ex)}";
         }
     }
 
@@ -741,7 +741,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         catch (Exception ex) when (ex is InvalidOperationException or ResourceFormatException)
         {
-            StatusMessage = $"Commit error: {ex.Message}";
+            StatusMessage = $"Commit error: {ErrorText.Of(ex)}";
             return false;
         }
 
@@ -1146,7 +1146,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            StatusMessage = $"Helper error: {ex.Message}";
+            StatusMessage = $"Helper error: {ErrorText.Of(ex)}";
         }
         finally
         {
@@ -1257,7 +1257,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            StatusMessage = $"Save error: {ex.Message}";
+            StatusMessage = $"Save error: {ErrorText.Of(ex)}";
             return SaveNotDone();
         }
         finally
@@ -1330,7 +1330,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             }
             catch (Exception ex)
             {
-                StatusMessage = $"Save error: {ex.Message}";
+                StatusMessage = $"Save error: {ErrorText.Of(ex)}";
                 return SaveNotDone();
             }
 
@@ -1351,9 +1351,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 // open, with its path and its unsaved state as they were.
                 StatusMessage = $"Saved {fileName}, but could not open it. The package from before the save is still open.";
                 await ResourceOpsDialogs.ShowMessageAsync(
-                    $"The package was saved to:\n{path}\n\nThe saved file could not be opened:\n{ex.Message}\n\n" +
+                    ErrorText.Redact($"The package was saved to:\n{path}\n\nThe saved file could not be opened:\n{ErrorText.Of(ex)}\n\n" +
                     "The package from before the save is still open. Later saves go to its own file, not to the new " +
-                    "file. To work in the new file, open it with File > Open.",
+                    "file. To work in the new file, open it with File > Open."),
                     "Save Package As");
                 return true;
             }
@@ -1372,10 +1372,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 // Like the branch above, this has no test: the new file opened, but a later step failed (for
                 // example the read of its name map). The old package is closed at this point.
                 if (!ReferenceEquals(_package, reopened)) await reopened.DisposeAsync();
-                StatusMessage = $"Saved {fileName}, but could not show it: {ex.Message}";
+                StatusMessage = $"Saved {fileName}, but could not show it: {ErrorText.Of(ex)}";
                 await ResourceOpsDialogs.ShowMessageAsync(
-                    $"The package was saved to:\n{path}\n\nThe saved file could not be shown completely:\n{ex.Message}\n\n" +
-                    "Close the package and open the saved file again with File > Open.",
+                    ErrorText.Redact($"The package was saved to:\n{path}\n\nThe saved file could not be shown completely:\n{ErrorText.Of(ex)}\n\n" +
+                    "Close the package and open the saved file again with File > Open."),
                     "Save Package As");
                 return true;
             }
@@ -1459,7 +1459,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            StatusMessage = $"Save error: {ex.Message}";
+            StatusMessage = $"Save error: {ErrorText.Of(ex)}";
         }
         finally
         {
@@ -1828,7 +1828,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            StatusMessage = $"Error: {ex.Message}";
+            StatusMessage = $"Error: {ErrorText.Of(ex)}";
         }
     }
 
@@ -1854,7 +1854,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            StatusMessage = $"Error: {ex.Message}";
+            StatusMessage = $"Error: {ErrorText.Of(ex)}";
         }
     }
 
@@ -1958,7 +1958,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            StatusMessage = $"Hex editor error: {ex.Message}";
+            StatusMessage = $"Hex editor error: {ErrorText.Of(ex)}";
         }
         finally
         {
@@ -2051,7 +2051,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            StatusMessage = $"Error opening floating preview: {ex.Message}";
+            StatusMessage = $"Error opening floating preview: {ErrorText.Of(ex)}";
         }
         finally
         {
@@ -2185,7 +2185,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         else
         {
-            StatusMessage = $"File not found: {path}";
+            StatusMessage = $"File not found: {ErrorText.Redact(path)}";
             // Remove from recent files
             var item = RecentFiles.FirstOrDefault(r => r.Path == path);
             if (item != null)
@@ -2218,7 +2218,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Failed to load recent files: {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Failed to load recent files: {ErrorText.Of(ex)}");
         }
     }
 
@@ -2238,7 +2238,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Failed to save recent files: {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Failed to save recent files: {ErrorText.Of(ex)}");
         }
     }
 
@@ -2304,7 +2304,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         if (!_fileSystem.FileExists(actualPath))
         {
-            StatusMessage = $"Bookmark not found: {actualPath}";
+            StatusMessage = $"Bookmark not found: {ErrorText.Redact(actualPath)}";
             return;
         }
 
@@ -2461,8 +2461,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"{errorPrefix}: {ex}");
-            StatusMessage = $"{errorPrefix}: {ex.Message}";
+            System.Diagnostics.Debug.WriteLine($"{errorPrefix}: {ErrorText.Full(ex)}");
+            StatusMessage = $"{errorPrefix}: {ErrorText.Of(ex)}";
         }
     }
 

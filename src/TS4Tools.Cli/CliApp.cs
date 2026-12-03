@@ -2,13 +2,21 @@
 // each command documents the legacy code its behaviour follows.
 
 using TS4Tools.Cli.Commands;
+using TS4Tools.Privacy;
 
 namespace TS4Tools.Cli;
 
-/// <summary>Output streams and cancellation shared by the commands.</summary>
-internal sealed record CliContext(TextWriter Out, TextWriter Err, CancellationToken CancellationToken)
+/// <summary>Output streams, the redactor and cancellation shared by the commands.</summary>
+/// <param name="Out">Normal output.</param>
+/// <param name="Err">Error and warning output.</param>
+/// <param name="Redactor">
+/// Hides the user profile folder in error and warning text, which users paste into issues (GitHub issue 176).
+/// Normal output (file lists, --json of info/list/compare, manifest.json) is not redacted: scripts read it.
+/// </param>
+/// <param name="CancellationToken">Cancels the command.</param>
+internal sealed record CliContext(TextWriter Out, TextWriter Err, PathRedactor Redactor, CancellationToken CancellationToken)
 {
-    public void Warn(string message) => Err.WriteLine("warning: " + message);
+    public void Warn(string message) => Err.WriteLine("warning: " + Redactor.Redact(message));
 }
 
 /// <summary>Entry point logic: parses the command name, dispatches and maps errors to exit codes.</summary>
@@ -28,10 +36,15 @@ internal static class CliApp
         (ResourceCommands.ReplaceSpec, ResourceCommands.ReplaceAsync),
     ];
 
+    /// <summary>
+    /// Runs a command; <paramref name="redactor"/> hides folders in error, warning and scan output. The tool passes
+    /// <see cref="PathRedactor.Default"/>, the redactor for the user that runs it.
+    /// </summary>
     public static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr,
-        CancellationToken cancellationToken = default)
+        PathRedactor redactor, CancellationToken cancellationToken = default)
     {
-        var context = new CliContext(stdout, stderr, cancellationToken);
+        ArgumentNullException.ThrowIfNull(redactor);
+        var context = new CliContext(stdout, stderr, redactor, cancellationToken);
         if (args.Count == 0)
         {
             stderr.Write(GeneralHelp());
@@ -45,7 +58,7 @@ internal static class CliApp
             {
                 var target = Find(args[1]);
                 if (target is null)
-                    return UsageError(stderr, $"unknown command '{args[1]}'");
+                    return UsageError(stderr, redactor, $"unknown command '{args[1]}'");
                 stdout.Write(CommandHelp(target.Value.Spec));
                 return ExitCodes.Success;
             }
@@ -60,7 +73,7 @@ internal static class CliApp
 
         var command = Find(name);
         if (command is null)
-            return UsageError(stderr, $"unknown command '{name}'");
+            return UsageError(stderr, redactor, $"unknown command '{name}'");
 
         var (spec, handler) = command.Value;
         try
@@ -75,7 +88,7 @@ internal static class CliApp
         }
         catch (UsageException ex)
         {
-            return UsageError(stderr, ex.Message);
+            return UsageError(stderr, redactor, ex.Message);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -85,13 +98,13 @@ internal static class CliApp
         catch (Exception ex) when (ex is CliException or IOException or UnauthorizedAccessException
                                        or PackageFormatException or ResourceFormatException)
         {
-            stderr.WriteLine("error: " + ex.Message);
+            stderr.WriteLine("error: " + redactor.Redact(ex.Message));
             return ExitCodes.Failure;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // Anything else (e.g. from a wrapper on malformed data) still honours the documented exit codes.
-            stderr.WriteLine($"error: {ex.GetType().Name}: {ex.Message}");
+            stderr.WriteLine("error: " + redactor.Describe(ex));
             return ExitCodes.Failure;
         }
     }
@@ -104,9 +117,13 @@ internal static class CliApp
         return null;
     }
 
-    private static int UsageError(TextWriter stderr, string message)
+    /// <summary>
+    /// Writes a usage error. The message is redacted here, so no caller can forget it: it often repeats an argument as
+    /// typed, and that can be a path below the profile (a package dragged onto the executable is the command name).
+    /// </summary>
+    private static int UsageError(TextWriter stderr, PathRedactor redactor, string message)
     {
-        stderr.WriteLine("error: " + message);
+        stderr.WriteLine("error: " + redactor.Redact(message));
         stderr.WriteLine("Run 'ts4tools --help' for usage.");
         return ExitCodes.Usage;
     }

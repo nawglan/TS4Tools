@@ -111,7 +111,7 @@ public sealed class UpdateCheckerService
             {
                 Success = false,
                 CurrentVersion = CurrentVersion,
-                ErrorMessage = $"Network error: {ex.Message}"
+                ErrorMessage = $"Network error: {ErrorText.Of(ex)}"
             };
         }
         catch (JsonException ex)
@@ -120,7 +120,7 @@ public sealed class UpdateCheckerService
             {
                 Success = false,
                 CurrentVersion = CurrentVersion,
-                ErrorMessage = $"Failed to parse response: {ex.Message}"
+                ErrorMessage = $"Failed to parse response: {ErrorText.Of(ex)}"
             };
         }
         catch (TaskCanceledException)

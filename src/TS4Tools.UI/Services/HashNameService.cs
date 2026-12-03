@@ -45,7 +45,7 @@ public sealed class HashNameService
                 catch (Exception ex)
                 {
                     // Log but don't fail - some NameMaps may be malformed
-                    System.Diagnostics.Debug.WriteLine($"[HashNameService] Failed to load NameMap: {ex.Message}");
+                    System.Diagnostics.Debug.WriteLine($"[HashNameService] Failed to load NameMap: {ErrorText.Of(ex)}");
                 }
             }
         }

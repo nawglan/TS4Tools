@@ -46,7 +46,7 @@ public partial class App : Application
         // Running out of memory leaves the process in an unknown state; let it terminate (the process-wide
         // handler in Program records it in the crash log).
         if (e.Exception is OutOfMemoryException) return;
-        Trace.TraceError("Unhandled exception: {0}", e.Exception);
+        Trace.TraceError("Unhandled exception: {0}", ErrorText.Full(e.Exception));
         CrashLog.Write("Dispatcher.UnhandledException", e.Exception, terminating: false);
         e.Handled = true;
         ReportError(e.Exception);
@@ -54,7 +54,7 @@ public partial class App : Application
 
     private void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
     {
-        Trace.TraceError("Unobserved task exception: {0}", e.Exception);
+        Trace.TraceError("Unobserved task exception: {0}", ErrorText.Full(e.Exception));
         CrashLog.Write("TaskScheduler.UnobservedTaskException", e.Exception, terminating: false);
         e.SetObserved();
         var error = e.Exception.InnerExceptions.Count == 1 ? e.Exception.InnerExceptions[0] : e.Exception;
@@ -62,7 +62,7 @@ public partial class App : Application
     }
 
     private void OnSettingsSaveFailed(object? sender, Exception e) =>
-        Dispatcher.UIThread.Post(() => ReportError(new IOException($"Could not save settings: {e.Message}", e)));
+        Dispatcher.UIThread.Post(() => ReportError(new IOException($"Could not save settings: {ErrorText.Of(e)}", e)));
 
     private void ReportError(Exception error)
     {

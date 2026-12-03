@@ -292,7 +292,7 @@ public static class XmlLayout
         }
         catch (XmlException ex)
         {
-            return ex.Message;
+            return ErrorText.Of(ex);
         }
     }
 
