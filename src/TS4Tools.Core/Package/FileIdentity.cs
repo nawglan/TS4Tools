@@ -118,28 +118,37 @@ public static class FileIdentity
     private static FileMatch CompareInPasses(
         string first, string second, PathCanonicalizer linksOnly, PathCanonicalizer full)
     {
-        PathCanonicalizer.Resolution firstResult = linksOnly.ResolveNames(first);
-        PathCanonicalizer.Resolution secondResult = linksOnly.ResolveNames(second);
-        string a = firstResult.Path.Text;
-        string b = secondResult.Path.Text;
-        if (string.Equals(a, b, StringComparison.Ordinal))
-            return FileMatch.Same;
-
-        // A path with more links than the limit stays as given, so its text tells nothing. Windows opens more links
-        // than the limit of the walk. A write guard must not guess.
-        if (firstResult.GaveUp || secondResult.GaveUp)
-            return FileMatch.Unknown;
-
         // The walk checks for a link with the name as given, before it decides the spelling, and both spellings of an
         // existing name open the same entry. So both passes follow the same links (also a relative target, which
         // starts in a folder whose text differs only in letter case), and they stop at the same missing name and at
         // the same link limit. The full pass only puts another letter case of the same name in place of a name. So
         // when the results of this pass differ in more than letter case, the results of the full pass differ too.
-        if (a.Length != b.Length || !string.Equals(a, b, StringComparison.OrdinalIgnoreCase))
-            return FileMatch.Different;
+        FileMatch? match = MatchByText(linksOnly.ResolveNames(first), linksOnly.ResolveNames(second));
 
         // Only the letter case differs: decide it with the full pass.
-        return CompareCaseOnly(first, second, full);
+        return match ?? CompareCaseOnly(first, second, full);
+    }
+
+    /// <summary>
+    /// The tests that both passes of <see cref="Compare"/> make first, on the text of the two results. Null when the
+    /// texts differ only in letter case.
+    /// </summary>
+    private static FileMatch? MatchByText(PathCanonicalizer.Resolution first, PathCanonicalizer.Resolution second)
+    {
+        string a = first.Path.Text;
+        string b = second.Path.Text;
+        if (string.Equals(a, b, StringComparison.Ordinal))
+            return FileMatch.Same;
+
+        // A path with more links than the limit stays as given, so its text tells nothing. Windows opens more links
+        // than the limit of the walk. A write guard must not guess. This test comes before the test of letter case:
+        // two results that gave up have no names, so the full pass cannot pair their names.
+        if (first.GaveUp || second.GaveUp)
+            return FileMatch.Unknown;
+
+        if (a.Length != b.Length || !string.Equals(a, b, StringComparison.OrdinalIgnoreCase))
+            return FileMatch.Different;
+        return null;
     }
 
     /// <summary>
@@ -150,16 +159,11 @@ public static class FileIdentity
     {
         PathCanonicalizer.Resolution firstResult = canonicalizer.ResolveNames(first);
         PathCanonicalizer.Resolution secondResult = canonicalizer.ResolveNames(second);
-        string a = firstResult.Path.Text;
-        string b = secondResult.Path.Text;
-        if (string.Equals(a, b, StringComparison.Ordinal))
-            return FileMatch.Same;
+
         // The first pass returns before this pass when a path has more links than the limit. A caller that calls
         // this pass on its own gets the same answer as from Compare.
-        if (firstResult.GaveUp || secondResult.GaveUp)
-            return FileMatch.Unknown;
-        if (a.Length != b.Length || !string.Equals(a, b, StringComparison.OrdinalIgnoreCase))
-            return FileMatch.Different;
+        if (MatchByText(firstResult, secondResult) is { } match)
+            return match;
 
         // Only the letter case differs. Each name that differs is either a separate entry of its folder or missing,
         // unless the walk kept it as given without proof. The walk marks such a name in the result itself, so this
@@ -279,8 +283,9 @@ public sealed class PathCanonicalizer
     /// follows a link in the target before it applies a later <c>..</c>, so <c>x/..</c> is the parent of the folder
     /// that <c>x</c> names. A target that names a missing entry before <c>..</c>, or that uses <c>..</c> after a file,
     /// is a broken link. A <c>..</c> at the root stays at the root. On Windows the method removes <c>x\..</c> from the
-    /// target as text, as Windows does. A <c>..</c> in <paramref name="path"/> itself is always removed as text,
-    /// because .NET does the same before it opens a path.</para>
+    /// target as text, as Windows does. A <c>..</c> in <paramref name="path"/> itself is removed as text,
+    /// because .NET does the same before it opens a path. A Windows <c>\\?\</c> path is the exception: .NET and
+    /// Windows keep its <c>..</c>, so the method keeps it as a plain name.</para>
     /// <para>A broken link and a link in a loop are not followed. Such a component stays as given, and the walk goes
     /// on with the next component. The method follows at most 40 links on one path on Linux and Windows and 32 on
     /// macOS. These are the limits of Linux and macOS. On Linux and macOS a link whose own chain needs more links than
@@ -326,9 +331,18 @@ public sealed class PathCanonicalizer
         var pending = new Stack<string>();
         Walk walk = WalkNames(StartWalk(full, pending), pending, depth: 0, count: 0);
 
-        // Too many links: give the path as given, never a path that is resolved only in part.
-        if (walk.End == WalkEnd.TooManyLinks)
-            return new Resolution(ResolvedPath.AsGiven(Path.TrimEndingDirectorySeparator(full)), GaveUp: true);
+        switch (walk.End)
+        {
+            case WalkEnd.Done:
+            case WalkEnd.Missing:
+                break;
+            case WalkEnd.TooManyLinks:
+                // Too many links: give the path as given, never a path that is resolved only in part.
+                return new Resolution(ResolvedPath.AsGiven(Path.TrimEndingDirectorySeparator(full)), GaveUp: true);
+            default:
+                // BrokenLink ends only the walk of a link target (depth more than 0).
+                throw new UnreachableException($"Unexpected end of the walk of a path: {walk.End}.");
+        }
 
         // A name does not exist: keep it and the rest as given. Such a name is not undecided.
         ResolvedPath current = walk.Current;
@@ -444,15 +458,18 @@ public sealed class PathCanonicalizer
     /// itself, more than 0 in a link target. A link that the walk does not follow stays as a plain name of the path at
     /// depth 0, and it ends the walk of a link target (<see cref="WalkEnd.BrokenLink"/>), because then the system
     /// cannot open that target. The callers decide what a missing name and the link limit mean.</para>
-    /// <para>A <c>.</c> or <c>..</c> comes only from a link target on Linux and macOS, because
-    /// <see cref="Path.GetFullPath(string)"/> removes them from a path. A link in the target is followed before a later
-    /// <c>..</c>, so <c>..</c> goes to the parent of a resolved folder. At the root it stays at the root.</para>
+    /// <para>In a link target on Linux and macOS (depth more than 0), the walk resolves <c>.</c> and <c>..</c>. A link
+    /// in the target is followed before a later <c>..</c>, so <c>..</c> goes to the parent of a resolved folder. At the
+    /// root it stays at the root. At depth 0 a <c>.</c> or <c>..</c> can come only from a Windows <c>\\?\</c> path,
+    /// because <see cref="Path.GetFullPath(string)"/> removes them from other paths and does not normalize such a
+    /// path. Windows does not resolve <c>.</c> or <c>..</c> in such a path, so the walk keeps the name there as a plain
+    /// name.</para>
     /// </remarks>
     private Walk WalkNames(ResolvedPath current, Stack<string> pending, int depth, int count)
     {
         while (pending.TryPop(out string? name))
         {
-            if (name is "." or "..")
+            if (depth > 0 && name is ("." or ".."))
             {
                 // Only a folder has the entries "." and "..".
                 FileSystemCalls++;
@@ -476,7 +493,12 @@ public sealed class PathCanonicalizer
 
                 // Windows: walk the target text from its root, then the components after the link. Linux and macOS:
                 // the target is resolved already, with its marks, so go on with the components after the link.
-                current = OperatingSystem.IsWindows() ? StartWalk(link.Target!, pending) : link.Resolved!;
+                current = link switch
+                {
+                    { Target: { } target } => StartWalk(target, pending),
+                    { Resolved: { } resolved } => resolved,
+                    _ => throw new UnreachableException("A followed link carries a target or a resolved path."),
+                };
                 continue;
             }
             if (link.Kind != LinkKind.NotALink && depth > 0)
@@ -576,8 +598,9 @@ public sealed class PathCanonicalizer
     /// <para>The method walks the target text name by name and does not normalize it. Linux and macOS follow a link in
     /// the target before they apply a later <c>..</c>, so <c>x/..</c> is the parent of the folder that <c>x</c> names
     /// (path_resolution(7) on Linux). A relative target starts in <paramref name="folder"/>, an absolute target at the
-    /// root. The walk only ever stands in a resolved folder that holds no link, so the parent of its text is its real
-    /// parent. <c>..</c> at the root stays at the root, as on Linux and macOS.</para>
+    /// root. <c>..</c> moves to the <see cref="ResolvedPath.Parent"/> of the resolved chain. That is the real parent,
+    /// because each name of the chain is a resolved name that is no link, and the chain keeps the marks. <c>..</c> at
+    /// the root stays at the root, as on Linux and macOS.</para>
     /// <para>A name that does not exist, or <c>.</c> or <c>..</c> after a file, makes the link broken, because the
     /// system looks up every name of the target.</para>
     /// <para>.NET does not help here: <see cref="FileSystemInfo.ResolveLinkTarget"/> removes <c>x/..</c> as text,
@@ -631,11 +654,15 @@ public sealed class PathCanonicalizer
         Walk walk = WalkNames(root.Length > 0 ? ResolvedPath.Root(root) : folder, pending, depth + 1, count: 1);
         switch (walk.End)
         {
+            case WalkEnd.Done:
+                break;
             case WalkEnd.BrokenLink:
-                return new Link(walk.Link);
+                return walk.Link == LinkKind.TooDeep ? Link.TooDeep : Link.Broken;
             case WalkEnd.Missing:
             case WalkEnd.TooManyLinks:
                 return Link.Broken;
+            default:
+                throw new UnreachableException($"Unknown end of a walk: {walk.End}.");
         }
 
         // "dir/" names a folder only.

@@ -302,6 +302,22 @@ public sealed class FileIdentityTests : IDisposable
     }
 
     [Fact]
+    public void CompareCaseOnly_PathOverTheLinkLimit_IsUnknown()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the system limit of links in one lookup is the one of Linux and macOS");
+        string root = FileIdentity.CanonicalPath(_dir);
+        CreateFolderLink(Path.Combine(_dir, "Self"), root);
+
+        // The walk gives up on both paths, so both results are the paths as given. Their texts differ only in the
+        // letter case of the missing last name, and the results hold no names to pair.
+        string over = Path.Join([_dir, .. Enumerable.Repeat("Self", 41)]);
+        string upper = Path.Join(over, "File");
+        string lower = Path.Join(over, "file");
+
+        FileIdentity.CompareCaseOnly(upper, lower, new PathCanonicalizer()).Should().Be(FileMatch.Unknown);
+    }
+
+    [Fact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void CanonicalPath_FolderWithoutSearchPermission_NameCountsAsMissing()
     {

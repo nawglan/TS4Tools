@@ -466,16 +466,20 @@ public sealed class BusyStateTests : IDisposable
     {
         var path = await CreatePackageFileAsync(2);
         var bytes = await File.ReadAllBytesAsync(path);
-        var vm = await OpenAsync(path);
-        // Another spelling of the same file: the guard compares files, not text.
-        _dialogs.SavePaths.Enqueue(Path.Combine(_tempDir, ".", Path.GetFileName(path)));
+        await using (var vm = await OpenAsync(path))
+        {
+            // This spelling has the same full path as the open file, so the test holds the text for Same. The tests
+            // of FileIdentity cover how Compare decides.
+            _dialogs.SavePaths.Enqueue(Path.Combine(_tempDir, ".", Path.GetFileName(path)));
 
-        await vm.SaveCopyAsCommand.ExecuteAsync(null);
+            await vm.SaveCopyAsCommand.ExecuteAsync(null);
 
-        vm.StatusMessage.Should().Be("A copy cannot replace the open package; use Save to save it in place.");
+            vm.StatusMessage.Should().Be("A copy cannot replace the open package; use Save to save it in place.");
+        }
+
+        // Read the file after the package is closed: Windows does not share a file that the package holds open.
         (await File.ReadAllBytesAsync(path)).Should().Equal(bytes);
         Directory.GetFiles(_tempDir).Should().HaveCount(1, "no temporary file is left");
-        await vm.DisposeAsync();
     }
 
     [Fact]
@@ -491,7 +495,8 @@ public sealed class BusyStateTests : IDisposable
         await File.WriteAllBytesAsync(lower, [1, 2, 3]);
         var upperBytes = await File.ReadAllBytesAsync(upper);
         Assert.SkipWhen(upperBytes.Length == 3, "temp directory is on a case-insensitive file system");
-        var vm = await OpenAsync(upper);
+        // Disposed at the end of the method, after the finally block below gives the folder its mode back.
+        await using var vm = await OpenAsync(upper);
         _dialogs.SavePaths.Enqueue(lower);
 
         // Search (execute) but no read permission: the folder that decides the two spellings cannot be listed.
@@ -516,7 +521,6 @@ public sealed class BusyStateTests : IDisposable
 
         // No temporary file is left in the folder.
         Directory.GetFiles(folder).Should().BeEquivalentTo([upper, lower]);
-        await vm.DisposeAsync();
     }
 
     [Fact]
