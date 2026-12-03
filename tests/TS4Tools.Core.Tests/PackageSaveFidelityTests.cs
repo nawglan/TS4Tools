@@ -177,6 +177,112 @@ public sealed class PackageSaveFidelityTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveAsAsync_OntoOwnFileThroughLinkedFolder_ReadOnly_Throws()
+    {
+        // GitHub issue 208: a symbolic link in a parent folder reaches the same file.
+        var (path, _) = await CreatePackageFileAsync();
+        var before = await File.ReadAllBytesAsync(path);
+        string linkedFolder = Path.Combine(_tempDir, "linked");
+        try
+        {
+            Directory.CreateSymbolicLink(linkedFolder, _tempDir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
+        }
+        string throughLink = Path.Combine(linkedFolder, Path.GetFileName(path));
+
+        await using (var package = await DbpfPackage.OpenAsync(path))
+        {
+            var act = async () => await package.SaveAsAsync(throughLink);
+            await act.Should().ThrowAsync<InvalidOperationException>();
+        }
+
+        (await File.ReadAllBytesAsync(path)).Should().Equal(before);
+    }
+
+    [Fact]
+    public async Task SaveAsAsync_OntoOwnFileThroughLinkedFolder_ReadWrite_SavesInPlace()
+    {
+        var (path, data) = await CreatePackageFileAsync();
+        string linkedFolder = Path.Combine(_tempDir, "linked");
+        try
+        {
+            Directory.CreateSymbolicLink(linkedFolder, _tempDir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
+        }
+        string throughLink = Path.Combine(linkedFolder, Path.GetFileName(path));
+        var key1 = new ResourceKey(TypeA, 0, 1);
+        var changed = Compressible(9, 5000);
+        var added = new ResourceKey(TypeA, 0, 12);
+
+        await using (var package = await DbpfPackage.OpenAsync(path, readWrite: true))
+        {
+            package.ReplaceResource(package.Find(key1)!, changed);
+            await package.SaveAsAsync(throughLink);
+
+            // The package is still attached to its file: a later edit and save reach it.
+            (await package.GetResourceDataAsync(package.Find(key1)!)).ToArray().Should().Equal(changed);
+            package.AddResource(added, Compressible(10, 300));
+            await package.SaveAsync();
+        }
+
+        await using var reloaded = await DbpfPackage.OpenAsync(path);
+        reloaded.ResourceCount.Should().Be(data.Count + 1);
+        (await reloaded.GetResourceDataAsync(reloaded.Find(key1)!)).ToArray().Should().Equal(changed);
+        reloaded.Find(added).Should().NotBeNull();
+        Directory.GetFiles(_tempDir).Should().BeEquivalentTo([path]);
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task SaveAsAsync_CannotTellWhetherOwnFile_ThrowsAndWritesNothing()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
+        var (source, _) = await CreatePackageFileAsync();
+        string folder = Path.Combine(_tempDir, "locked");
+        Directory.CreateDirectory(folder);
+        string upper = Path.Combine(folder, "A.package");
+        string lower = Path.Combine(folder, "a.package");
+        File.Copy(source, upper);
+        await File.WriteAllBytesAsync(lower, [1, 2, 3]);
+        byte[] upperBytes = await File.ReadAllBytesAsync(upper);
+        Assert.SkipWhen(upperBytes.Length == 3, "temp directory is on a case-insensitive file system");
+
+        // Search (execute) but no read permission: the folder that decides the two spellings cannot be listed.
+        File.SetUnixFileMode(folder, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try
+        {
+            bool canList;
+            try { _ = Directory.EnumerateFileSystemEntries(folder).Any(); canList = true; }
+            catch (UnauthorizedAccessException) { canList = false; }
+            Assert.SkipWhen(canList, "the folder can still be listed (running as root?)");
+            FileIdentity.Compare(lower, upper).Should().Be(FileMatch.Unknown);
+
+            await using (var package = await DbpfPackage.OpenAsync(upper, readWrite: true))
+            {
+                var act = async () => await package.SaveAsAsync(lower);
+                (await act.Should().ThrowAsync<IOException>()).Which.Message
+                    .Should().Contain("is this package's own file; not saving.");
+            }
+
+            (await File.ReadAllBytesAsync(upper)).Should().Equal(upperBytes);
+            (await File.ReadAllBytesAsync(lower)).Should().Equal(1, 2, 3);
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        // No temporary file is left in the folder.
+        Directory.GetFiles(folder).Should().BeEquivalentTo([upper, lower]);
+    }
+
+    [Fact]
     public async Task SaveAsync_Twice_ProducesValidPackage()
     {
         var (path, data) = await CreatePackageFileAsync();

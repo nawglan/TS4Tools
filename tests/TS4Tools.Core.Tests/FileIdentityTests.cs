@@ -178,6 +178,207 @@ public sealed class FileIdentityTests : IDisposable
         }
     }
 
+    // Compare is built on the canonical path, so a symbolic link in a parent folder is followed (issue 208).
+
+    [Fact]
+    public void Compare_LinkInParentFolder_IsSame()
+    {
+        string real = CreateFolder("real");
+        string file = Path.Combine(real, "p.package");
+        File.WriteAllText(file, "x");
+        string link = Path.Combine(_dir, "link");
+        CreateFolderLink(link, real);
+
+        FileIdentity.Compare(Path.Combine(link, "p.package"), file).Should().Be(FileMatch.Same);
+        FileIdentity.Compare(file, Path.Combine(link, "p.package")).Should().Be(FileMatch.Same);
+    }
+
+    [Fact]
+    public void Compare_OtherFileThroughLinkInParentFolder_IsDifferent()
+    {
+        string real = CreateFolder("real");
+        File.WriteAllText(Path.Combine(real, "p.package"), "p");
+        string other = CreateFolder("other");
+        File.WriteAllText(Path.Combine(other, "p.package"), "other");
+        string link = Path.Combine(_dir, "link");
+        CreateFolderLink(link, other);
+
+        FileIdentity.Compare(Path.Combine(link, "p.package"), Path.Combine(real, "p.package"))
+            .Should().Be(FileMatch.Different);
+    }
+
+    [Fact]
+    public void Compare_MissingFileUnderFolderSpelledInAnotherCase_FollowsTheFileSystem()
+    {
+        CreateFolder("Mods");
+        string a = Path.Combine(_dir, "Mods", "missing.package");
+        string b = Path.Combine(_dir, "mods", "missing.package");
+
+        // On a file system that folds case, both paths name one place in one folder, so a write to one reaches the
+        // other. Otherwise "mods" does not exist.
+        FileMatch expected = Directory.Exists(Path.Combine(_dir, "mods")) ? FileMatch.Same : FileMatch.Different;
+        FileIdentity.Compare(a, b).Should().Be(expected);
+    }
+
+    [Fact]
+    public void Compare_BrokenLinkAndItsMissingTarget_AreDifferent()
+    {
+        // 0.5.0 compared the missing final target of a broken link and returned Same. A broken link stays as given:
+        // a write to it replaces the link and does not create the target.
+        string missing = Path.Combine(_dir, "missing.package");
+        string dangling = Path.Combine(_dir, "dangling.package");
+        try
+        {
+            File.CreateSymbolicLink(dangling, missing);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
+        }
+
+        FileIdentity.Compare(dangling, missing).Should().Be(FileMatch.Different);
+    }
+
+    [Fact]
+    public void CaseInsensitiveFileSystem_Compare_LinkUnderAnotherCase_FollowsTheSameLink()
+    {
+        CreateFolder("Mods");
+        string real = CreateFolder("real");
+        string file = Path.Combine(real, "p.package");
+        File.WriteAllText(file, "p");
+        File.WriteAllText(Path.Combine(real, "other.package"), "other");
+        Assert.SkipUnless(Directory.Exists(Path.Combine(_dir, "MODS")), "temp directory is on a case-sensitive file system");
+        CreateFolderLink(Path.Combine(_dir, "Mods", "Link"), Path.Combine("..", "real"));
+        string upper = Path.Combine(_dir, "MODS", "LINK", "p.package");
+
+        FileIdentity.Compare(Path.Combine(_dir, "Mods", "Link", "p.package"), upper).Should().Be(FileMatch.Same);
+        FileIdentity.Compare(upper, file).Should().Be(FileMatch.Same);
+        FileIdentity.Compare(upper, Path.Combine(real, "other.package")).Should().Be(FileMatch.Different);
+    }
+
+    [Fact]
+    public void Compare_DifferentFileNames_ListsNoFolder()
+    {
+        // A pass that decides the letter case would list the parent of "\u00C9\u00E9" on every file system. Compare
+        // must not run such a pass for paths that differ in more than letter case (review of PR 211).
+        string folder = CreateFolder("\u00C9\u00E9");
+        string a = Path.Combine(folder, "a.package");
+        string b = Path.Combine(folder, "b.package");
+        File.WriteAllText(a, "a");
+        File.WriteAllText(b, "b");
+
+        FileIdentity.CompareCounting(a, b, out int listings).Should().Be(FileMatch.Different);
+        listings.Should().Be(0);
+    }
+
+    [Fact]
+    public void Compare_CaseOnlyDifference_RunsTheFullPass()
+    {
+        SkipUnlessCaseSensitive();
+        string folder = CreateFolder("Mix");
+        File.WriteAllText(Path.Combine(folder, "File"), "upper");
+        File.WriteAllText(Path.Combine(folder, "file"), "lower");
+
+        // The probe of each name exists as a second entry, so the full pass lists "Mix" to decide.
+        FileIdentity.CompareCounting(Path.Combine(folder, "File"), Path.Combine(folder, "file"), out int listings)
+            .Should().Be(FileMatch.Different);
+        listings.Should().Be(1);
+    }
+
+    [Fact]
+    public void Compare_PathOverTheLinkLimit_IsUnknown()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the system limit of links in one lookup is the one of Linux and macOS");
+        string root = FileIdentity.CanonicalPath(_dir);
+        CreateFolderLink(Path.Combine(_dir, "Self"), root);
+        string target = CreateFolder("Target");
+        File.WriteAllText(Path.Combine(target, "p.package"), "x");
+
+        // Each "Self" opens on its own, but 41 of them are more links than one lookup may follow.
+        string over = Path.Join([_dir, .. Enumerable.Repeat("Self", 41), "Target", "p.package"]);
+        File.Exists(over).Should().BeFalse("the system also refuses more than its limit of links");
+
+        FileIdentity.Compare(over, Path.Combine(target, "p.package")).Should().Be(FileMatch.Unknown);
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void CanonicalPath_FolderWithoutSearchPermission_NameCountsAsMissing()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
+        string folder = CreateFolder("noexec");
+        File.WriteAllText(Path.Combine(folder, "A.package"), "x");
+        string link = Path.Combine(_dir, "Link");
+        CreateFolderLink(link, Path.Combine("noexec", "A.package"));
+        string root = FileIdentity.CanonicalPath(_dir);
+
+        // Read but no search (execute) permission: the folder can be listed, but no name in it can be opened.
+        File.SetUnixFileMode(folder, UnixFileMode.UserRead);
+        try
+        {
+            bool canOpen = File.Exists(Path.Combine(folder, "A.package"));
+            Assert.SkipWhen(canOpen, "the file can still be opened (running as root?)");
+
+            // The name counts as missing, so it and the rest stay as given.
+            FileIdentity.CanonicalPath(Path.Combine(folder, "A.package", "x"))
+                .Should().Be(Path.Join(root, "noexec", "A.package", "x"));
+            // A link whose target is in that folder is broken, as the system says.
+            FileIdentity.CanonicalPath(link).Should().Be(Path.Join(root, "Link"));
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void UnlistableFolderAboveTheDifference_CaseOnlyDifference_IsDecided()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
+        string folder = CreateFolder("locked", "sub");
+        string upper = Path.Combine(folder, "A.package");
+        string lower = Path.Combine(folder, "a.package");
+        File.WriteAllText(upper, "upper");
+        File.WriteAllText(lower, "lower");
+        Assert.SkipWhen(File.ReadAllText(upper) == "lower", "temp directory is on a case-insensitive file system");
+        string locked = Path.Combine(_dir, "locked");
+        // "Sub" next to "sub" makes the walk try to list "locked" to decide the spelling of "sub".
+        CreateFolder("locked", "Sub");
+        File.WriteAllText(Path.Combine(locked, "Sub", "A.package"), "other");
+        // Two names whose probes ("ab.package", "AB.package") do not exist: the folder keeps case apart for them.
+        File.WriteAllText(Path.Combine(locked, "Ab.package"), "Ab");
+        File.WriteAllText(Path.Combine(locked, "aB.package"), "aB");
+
+        // "locked" cannot be listed, so "sub" stays undecided. But the names that differ are in "sub", which can be
+        // listed.
+        File.SetUnixFileMode(locked, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try
+        {
+            bool canList;
+            try { _ = Directory.EnumerateFileSystemEntries(locked).Any(); canList = true; }
+            catch (UnauthorizedAccessException) { canList = false; }
+            Assert.SkipWhen(canList, "the folder can still be listed (running as root?)");
+
+            FileIdentity.Compare(upper, lower).Should().Be(FileMatch.Different);
+
+            // A name that differs in the folder that cannot be listed is Unknown.
+            FileIdentity.Compare(Path.Combine(locked, "sub", "A.package"), Path.Combine(locked, "Sub", "A.package"))
+                .Should().Be(FileMatch.Unknown);
+            // Also when the file under one spelling does not exist: the folders above it still differ only in case.
+            FileIdentity.Compare(Path.Combine(locked, "sub", "new.package"), Path.Combine(locked, "Sub", "new.package"))
+                .Should().Be(FileMatch.Unknown);
+
+            // The probes show that the folder keeps case apart for these names, so no listing is needed.
+            FileIdentity.Compare(Path.Combine(locked, "Ab.package"), Path.Combine(locked, "aB.package"))
+                .Should().Be(FileMatch.Different);
+        }
+        finally
+        {
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
     // CanonicalPath gives one spelling per existing folder, so scan roots given twice are scanned once (issue 194).
     // The temp folder itself can sit behind a link (macOS /var -> /private/var), so expectations start from
     // CanonicalPath(_dir) and never from the raw text.
@@ -377,6 +578,156 @@ public sealed class FileIdentityTests : IDisposable
         FileIdentity.CanonicalPath(over + Path.DirectorySeparatorChar).Should().Be(Path.GetFullPath(over));
     }
 
+    // A link target that holds ".." (GitHub issue 209). Linux and macOS follow a link in the target before they take
+    // the parent with "..". Windows removes "x\.." from a relative target as text (Microsoft Learn, "Creating Symbolic
+    // Links"). The tests prove which folder the system opens with a marker file, not with the algorithm under test.
+
+    /// <summary>Writes a marker file with a unique text into <paramref name="folder"/> and returns the text.</summary>
+    private static string PutMarker(string folder)
+    {
+        string text = Guid.NewGuid().ToString("N");
+        File.WriteAllText(Path.Combine(folder, "marker"), text);
+        return text;
+    }
+
+    [Fact]
+    public void CanonicalPath_LinkTargetWithDotDotAfterLink_GivesTheFolderThatTheSystemOpens()
+    {
+        // Issue 209: Mods -> sub/inner/../Mods2, and sub/inner -> elsewhere/x.
+        string physical = CreateFolder("elsewhere", "Mods2");
+        CreateFolder("elsewhere", "x");
+        string text = CreateFolder("sub", "Mods2");
+        string physicalMarker = PutMarker(physical);
+        string textMarker = PutMarker(text);
+        CreateFolderLink(Path.Combine(_dir, "sub", "inner"), Path.Combine(_dir, "elsewhere", "x"));
+        string link = Path.Combine(_dir, "Mods");
+        CreateFolderLink(link, Path.Combine("sub", "inner", "..", "Mods2"));
+
+        string canonical = FileIdentity.CanonicalPath(link);
+
+        // The marker read through the link is the marker in the folder that CanonicalPath names.
+        string opened = File.ReadAllText(Path.Combine(link, "marker"));
+        File.ReadAllText(Path.Combine(canonical, "marker")).Should().Be(opened);
+        FileIdentity.CanonicalPath(Path.Combine(link, "marker")).Should().Be(Path.Join(canonical, "marker"));
+        new PathCanonicalizer().Resolve(link).Should().Be(canonical);
+        if (!OperatingSystem.IsWindows())
+        {
+            opened.Should().Be(physicalMarker, "Linux and macOS follow sub/inner before they apply ..");
+            canonical.Should().Be(FileIdentity.CanonicalPath(physical));
+        }
+        else
+        {
+            opened.Should().Be(textMarker, "Windows removes inner\\.. from a relative target as text");
+        }
+    }
+
+    [Fact]
+    public void CanonicalPath_LinkTargetWithDotDotAfterFolder_GivesTarget()
+    {
+        // No link in the target: the text rule and the system agree.
+        string target = CreateFolder("Target");
+        CreateFolder("Sub");
+        string marker = PutMarker(target);
+        string link = Path.Combine(_dir, "Link");
+        CreateFolderLink(link, Path.Combine("Sub", ".", "..", "Target"));
+
+        File.ReadAllText(Path.Combine(link, "marker")).Should().Be(marker);
+        FileIdentity.CanonicalPath(link).Should().Be(FileIdentity.CanonicalPath(target));
+    }
+
+    [Fact]
+    public void CanonicalPath_AbsoluteLinkTargetWithDotDotAfterLink_GivesTheFolderThatTheSystemOpens()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the rule for '..' after a link is the one of Linux and macOS");
+        string physical = CreateFolder("elsewhere", "Mods2");
+        CreateFolder("elsewhere", "x");
+        string text = CreateFolder("sub", "Mods2");
+        string physicalMarker = PutMarker(physical);
+        PutMarker(text);
+        CreateFolderLink(Path.Combine(_dir, "sub", "inner"), Path.Combine(_dir, "elsewhere", "x"));
+        string link = Path.Combine(_dir, "Mods");
+        CreateFolderLink(link, _dir + "/sub/inner/../Mods2");
+
+        File.ReadAllText(Path.Combine(link, "marker")).Should().Be(physicalMarker);
+        FileIdentity.CanonicalPath(link).Should().Be(FileIdentity.CanonicalPath(physical));
+    }
+
+    [Fact]
+    public void CanonicalPath_LinkTargetWithDotDotAfterMissingName_KeepsTheLinkAsGiven()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows removes 'missing\\..' as text");
+        CreateFolder("Target");
+        string link = Path.Combine(_dir, "Link");
+        CreateFolderLink(link, "missing/../Target");
+
+        // Linux and macOS look up "missing" first, so the link is broken.
+        Directory.Exists(link).Should().BeFalse();
+        FileIdentity.CanonicalPath(link).Should().Be(Path.Join(FileIdentity.CanonicalPath(_dir), "Link"));
+    }
+
+    [Fact]
+    public void CanonicalPath_LinkTargetWithDotDotAfterFile_KeepsTheLinkAsGiven()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows removes 'file\\..' as text");
+        CreateFolder("Target");
+        CreateFile("file");
+        string link = Path.Combine(_dir, "Link");
+        CreateFolderLink(link, "file/../Target");
+
+        // A file has no parent entry "..": the system cannot open the target.
+        Directory.Exists(link).Should().BeFalse();
+        FileIdentity.CanonicalPath(link).Should().Be(Path.Join(FileIdentity.CanonicalPath(_dir), "Link"));
+    }
+
+    [Fact]
+    public void CanonicalPath_LinkTargetWithDotDotAboveTheRoot_StaysAtTheRoot()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows fails a link target that climbs above the root");
+        string target = CreateFolder("Target");
+        string marker = PutMarker(target);
+        string root = FileIdentity.CanonicalPath(_dir);
+        int depth = root.Split('/', StringSplitOptions.RemoveEmptyEntries).Length;
+        string link = Path.Combine(_dir, "Link");
+        // More ".." than the link folder has parents, then the path of Target from the root.
+        CreateFolderLink(link, string.Concat(Enumerable.Repeat("../", depth + 3)) + root.TrimStart('/') + "/Target");
+
+        File.ReadAllText(Path.Combine(link, "marker")).Should().Be(marker);
+        FileIdentity.CanonicalPath(link).Should().Be(FileIdentity.CanonicalPath(target));
+    }
+
+    [Fact]
+    public void PathCanonicalizer_LongLinkChain_IsNotFollowedAndAShortPartOfItIs()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the limit of links in one lookup is the one of Linux and macOS");
+        string target = CreateFolder("Target");
+        CreateFolderLink(Path.Combine(_dir, "L44"), target);
+        for (int i = 43; i >= 0; i--)
+            CreateFolderLink(Path.Combine(_dir, $"L{i}"), $"L{i + 1}");
+        string root = FileIdentity.CanonicalPath(_dir);
+
+        // 45 links in one lookup are too many for Linux (40) and macOS (32). 15 links are not.
+        Directory.Exists(Path.Combine(_dir, "L0")).Should().BeFalse();
+        Directory.Exists(Path.Combine(_dir, "L30")).Should().BeTrue();
+
+        // In one batch: the failed chain of L0 must not mark the links after it as broken.
+        var canonicalizer = new PathCanonicalizer();
+        canonicalizer.Resolve(Path.Combine(_dir, "L0")).Should().Be(Path.Join(root, "L0"));
+        canonicalizer.Resolve(Path.Combine(_dir, "L30")).Should().Be(FileIdentity.CanonicalPath(target));
+    }
+
+    [Fact]
+    public void CanonicalPath_LoopThroughDotDot_KeepsTheLinkAsGiven()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the rule for '..' after a link is the one of Linux and macOS");
+        CreateFolder("Sub");
+        string link = Path.Combine(_dir, "Sub", "Link");
+        // Link -> Link/../Link: the system must follow Link to resolve Link.
+        CreateFolderLink(link, "Link/../Link");
+
+        Directory.Exists(link).Should().BeFalse();
+        FileIdentity.CanonicalPath(link).Should().Be(Path.Join(FileIdentity.CanonicalPath(_dir), "Sub", "Link"));
+    }
+
     [Fact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void CanonicalPath_UnlistableFolder_KeepsExistingNameAsGiven()
@@ -454,6 +805,164 @@ public sealed class FileIdentityTests : IDisposable
 
         for (int i = 0; i < 300; i++)
             canonicalizer.Resolve(Path.Combine(mods, $"{i:D3}.package")).Should().Be(Path.Join(root, $"{i:D3}.package"));
+    }
+
+    // PathCanonicalizer lists a folder only when the listing can change the result (GitHub issue 210).
+
+    /// <summary>Skips the test when the temp folder folds letter case.</summary>
+    private void SkipUnlessCaseSensitive()
+    {
+        CreateFile("case-probe", "lower");
+        Assert.SkipWhen(File.Exists(Path.Combine(_dir, "CASE-PROBE")), "temp directory is on a case-insensitive file system");
+    }
+
+    [Fact]
+    public void PathCanonicalizer_CaseSensitiveFileSystem_ListsNoFolder()
+    {
+        SkipUnlessCaseSensitive();
+        string folder = CreateFolder("Alpha", "Beta", "Gamma");
+        string file = Path.Combine(folder, "File.package");
+        File.WriteAllText(file, "x");
+        var canonicalizer = new PathCanonicalizer();
+
+        string result = canonicalizer.Resolve(file);
+
+        result.Should().Be(Path.Join(FileIdentity.CanonicalPath(_dir), "Alpha", "Beta", "Gamma", "File.package"));
+        canonicalizer.ListingCount.Should().Be(0, "no listing can change the spelling on a case-sensitive file system");
+    }
+
+    [Fact]
+    public void PathCanonicalizer_CaseSensitiveFileSystem_ListsAFolderThatHoldsAnotherCase()
+    {
+        SkipUnlessCaseSensitive();
+        string folder = CreateFolder("Mix");
+        File.WriteAllText(Path.Combine(folder, "File"), "upper");
+        File.WriteAllText(Path.Combine(folder, "file"), "lower");
+        var canonicalizer = new PathCanonicalizer();
+
+        // The probe "file" exists as a second entry, so the folder must decide.
+        string result = canonicalizer.Resolve(Path.Combine(folder, "File"));
+
+        result.Should().Be(Path.Join(FileIdentity.CanonicalPath(_dir), "Mix", "File"));
+        canonicalizer.ListingCount.Should().Be(1);
+        canonicalizer.Resolve(Path.Combine(folder, "file")).Should().Be(Path.Join(FileIdentity.CanonicalPath(_dir), "Mix", "file"));
+        canonicalizer.ListingCount.Should().Be(1, "the batch keeps the listing");
+    }
+
+    [Fact]
+    public void PathCanonicalizer_CaseSensitiveFileSystem_ListsOnlyForANonAsciiCasedName()
+    {
+        SkipUnlessCaseSensitive();
+        string digits = CreateFolder("123");
+        string accented = CreateFolder("123", "\u00C9\u00E9");
+        string root = FileIdentity.CanonicalPath(_dir);
+
+        // A name without a cased letter has one spelling.
+        var first = new PathCanonicalizer();
+        first.Resolve(digits).Should().Be(Path.Join(root, "123"));
+        first.ListingCount.Should().Be(0);
+
+        // A name with a cased letter but no ASCII letter: a probe could miss the fold of the file system.
+        var second = new PathCanonicalizer();
+        second.Resolve(accented).Should().Be(Path.Join(root, "123", "\u00C9\u00E9"));
+        second.ListingCount.Should().Be(1);
+    }
+
+    // An existing name that stays as given without proof from the listing is undecided (review of PR 211). No file
+    // system here gives such a listing, so the rule is tested on its own.
+
+    [Theory]
+    [InlineData(new[] { "Foo", "foo" }, "FOO", "FOO", false)] // two listed names fold to it: the server picks
+    [InlineData(new[] { "bar" }, "FOO", "FOO", false)] // no listed name folds to it by the .NET rule
+    [InlineData(new[] { "foo" }, "FOO", "foo", true)] // one listed name folds to it
+    [InlineData(new[] { "Foo" }, "Foo", "Foo", true)] // listed as given
+    [InlineData(new[] { "Foo", "foo" }, "Foo", "Foo", true)] // listed exactly: proof, also next to another case
+    public void FolderListing_SpellingOf_DecidesOnlyWithProof(string[] listed, string name, string spelling, bool decided)
+    {
+        var listing = PathCanonicalizer.FolderListing.FromNames(listed);
+
+        listing.SpellingOf(name).Should().Be((spelling, decided));
+    }
+
+    // The walk marks a name undecided when the listing does not prove its spelling. The seam UseListing gives the
+    // batch a listing that no file system here gives. The files exist under the given spellings, and a second entry
+    // makes the probe of each name exist, so the walk asks the listing.
+
+    [Theory]
+    [InlineData(new[] { "Foo.package", "foo.package" }, "FOO.package", false)]
+    [InlineData(new[] { "bar" }, "FOO.package", false)]
+    [InlineData(new[] { "foo.package" }, "foo.package", true)]
+    public void PathCanonicalizer_GivenListing_MarksAnUnprovedNameUndecided(string[] listed, string spelling, bool decided)
+    {
+        SkipUnlessCaseSensitive();
+        string folder = CreateFolder("d");
+        File.WriteAllText(Path.Combine(folder, "FOO.package"), "x");
+        File.WriteAllText(Path.Combine(folder, "fOO.package"), "probe");
+        var canonicalizer = new PathCanonicalizer();
+        string canonicalFolder = FileIdentity.CanonicalPath(folder);
+        canonicalizer.UseListing(canonicalFolder, PathCanonicalizer.FolderListing.FromNames(listed));
+
+        string result = canonicalizer.Resolve(Path.Combine(folder, "FOO.package"));
+
+        result.Should().Be(Path.Join(canonicalFolder, spelling));
+        // The walk marks the candidate, the name as given.
+        canonicalizer.IsUndecided(Path.Join(canonicalFolder, "FOO.package")).Should().Be(!decided);
+    }
+
+    [Fact]
+    public void CompareCaseOnly_GivenListingThatProvesNothing_IsUnknown()
+    {
+        SkipUnlessCaseSensitive();
+        string folder = CreateFolder("d");
+        File.WriteAllText(Path.Combine(folder, "FOO.package"), "upper");
+        File.WriteAllText(Path.Combine(folder, "fOO.package"), "probe");
+        File.WriteAllText(Path.Combine(folder, "Foo.package"), "open");
+        var canonicalizer = new PathCanonicalizer();
+        canonicalizer.UseListing(FileIdentity.CanonicalPath(folder),
+            PathCanonicalizer.FolderListing.FromNames(["Foo.package", "foo.package"]));
+
+        // A mount that ignores case over a share that keeps case apart: the server picks which entry FOO.package
+        // opens, so a write can reach the open Foo.package.
+        FileIdentity.CompareCaseOnly(Path.Combine(folder, "FOO.package"), Path.Combine(folder, "Foo.package"), canonicalizer)
+            .Should().Be(FileMatch.Unknown);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void PathCanonicalizer_UnlistableFolder_UndecidedDoesNotDependOnOrder(bool digitsFirst)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
+        SkipUnlessCaseSensitive();
+        string folder = CreateFolder("locked");
+        File.WriteAllText(Path.Combine(folder, "A.package"), "upper");
+        File.WriteAllText(Path.Combine(folder, "a.package"), "lower");
+        File.WriteAllText(Path.Combine(folder, "123"), "digits");
+        string root = FileIdentity.CanonicalPath(_dir);
+        string letters = Path.Join(root, "locked", "A.package");
+        string digits = Path.Join(root, "locked", "123");
+
+        File.SetUnixFileMode(folder, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try
+        {
+            bool canList;
+            try { _ = Directory.EnumerateFileSystemEntries(folder).Any(); canList = true; }
+            catch (UnauthorizedAccessException) { canList = false; }
+            Assert.SkipWhen(canList, "the folder can still be listed (running as root?)");
+
+            var canonicalizer = new PathCanonicalizer();
+            foreach (string path in digitsFirst ? new[] { digits, letters } : [letters, digits])
+                canonicalizer.Resolve(path).Should().Be(path);
+
+            // "A.package" needs the listing, which fails. "123" has one spelling, whatever the batch saw before.
+            canonicalizer.IsUndecided(letters).Should().BeTrue();
+            canonicalizer.IsUndecided(digits).Should().BeFalse();
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
     }
 
     [Fact]

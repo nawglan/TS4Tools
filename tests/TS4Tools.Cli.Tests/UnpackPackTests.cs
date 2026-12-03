@@ -494,6 +494,50 @@ public class UnpackPackTests
         }
     }
 
+    [Fact]
+    public async Task Replace_Output_SameFileAsSource_IsRefused()
+    {
+        using var scratch = new Scratch();
+        string original = await TestPackages.CreateAsync(scratch.PathOf("p.package"), SampleResources());
+        byte[] sourceBytes = await File.ReadAllBytesAsync(original);
+        string file = scratch.PathOf("r.bin");
+        await File.WriteAllBytesAsync(file, [9]);
+
+        var run = await CliRunner.RunAsync("replace", original, "220557DA:80000000:0123456789ABCDEF", file,
+            "--output", original, "--force");
+
+        run.ExitCode.Should().Be(2);
+        run.Err.Should().Contain("same file as <package>");
+        (await File.ReadAllBytesAsync(original)).Should().Equal(sourceBytes);
+    }
+
+    [Fact]
+    public async Task Replace_Output_SameFileThroughLinkedFolder_IsRefused()
+    {
+        // GitHub issue 208: a symbolic link in a parent folder reaches the source file.
+        using var scratch = new Scratch();
+        string original = await TestPackages.CreateAsync(scratch.PathOf("p.package"), SampleResources());
+        byte[] sourceBytes = await File.ReadAllBytesAsync(original);
+        string file = scratch.PathOf("r.bin");
+        await File.WriteAllBytesAsync(file, [9]);
+        string linkedFolder = scratch.PathOf("linked");
+        try
+        {
+            Directory.CreateSymbolicLink(linkedFolder, scratch.Root);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
+        }
+
+        var run = await CliRunner.RunAsync("replace", original, "220557DA:80000000:0123456789ABCDEF", file,
+            "--output", Path.Combine(linkedFolder, "p.package"), "--force");
+
+        run.ExitCode.Should().Be(2, run.Err);
+        run.Err.Should().Contain("same file as <package>");
+        (await File.ReadAllBytesAsync(original)).Should().Equal(sourceBytes);
+    }
+
     private static void MakeReadOnly(string path)
     {
         if (OperatingSystem.IsWindows())

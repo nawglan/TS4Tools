@@ -104,6 +104,58 @@ Command-line tool (`ts4tools`), paths in error text:
 - No other root name changes. A scan of one root, or of roots with different names, gives the output that the items
   above describe.
 
+Same-file check (`FileIdentity.Compare` in `TS4Tools.Core`):
+
+- `Compare` follows a symbolic link or junction in a parent folder. When `/x/link` is a link to `/x/real`,
+  `Compare("/x/link/p.package", "/x/real/p.package")` returns `Same`. 0.5.0 returned `Different`, so a write to the
+  first path went over the second file. `Compare` returns `Same` at least when `CanonicalPath` gives the same path
+  for both.
+- So the guards that use `Compare` refuse or redirect such a write. `DbpfPackage.SaveAsAsync` to the package's own
+  file through a linked folder saves in place, or throws `InvalidOperationException` when the package is open
+  read-only. `ts4tools replace --output` exits 2 with `--output is the same file as <package>`. In the application,
+  Save As saves in place, and Save Copy As refuses with its status message. 0.5.0 wrote a new file over the open
+  package in each case.
+- Two spellings of a file that does not exist give `Same` when their folders are one folder and the missing names
+  are equal, for example `Mods/new.package` and `mods/new.package` on a file system that ignores case. 0.5.0 returned
+  `Different` for every pair that differs in letter case where one file does not exist.
+- Folders compare the same way as files. `Compare("/x/Mods", "/x/mods")` returns `Same` on a file system that
+  ignores case. 0.5.0 returned `Different`, because it compared another letter case only for two existing files.
+- `Unknown` keeps its meaning: the paths differ only in letter case, and a folder that holds a name that differs
+  could not be listed. It can now also come back when the file under one spelling does not exist, because the
+  folder names above it still differ only in case. 0.5.0 returned `Different` then. When the file system shows that
+  a folder keeps case apart for a name, `Compare` returns `Different` without a listing, where 0.5.0 could return
+  `Unknown`.
+- `Unknown` also comes back when the paths differ only in letter case and the listing of the folder does not prove
+  the spelling of a name that differs: two listed names fold to it (`Foo.package` and `foo.package` against
+  `FOO.package`, for example on a share that keeps case apart, mounted so that it ignores case), or no listed name
+  folds to it by the .NET rule. 0.5.0 returned `Same` then.
+- `Compare` returns `Unknown` when the links that it follows on one path add up to more than its limit, and the two
+  paths do not resolve to the same text. The limit is 40 links, or 32 on macOS. On Linux and macOS this needs links
+  in several names of the path that each open on their own. On Windows `Compare` counts each link of a chain, so one
+  chain of more than 40 links that Windows opens also gives `Unknown`. Microsoft documents a limit of 63 reparse
+  points on a path, or 31 when the targets are fully qualified paths. For links in parent folders 0.5.0 returned
+  `Different`, because it did not follow them.
+- A link whose own chain the system cannot open is a broken link. It stays as given, and the result against its
+  final target is `Different`. On Linux and macOS that is a chain longer than the limit above. On Windows it is a
+  chain for which `ResolveLinkTarget(returnFinalTarget: true)` fails or gives a final target that does not exist.
+- For a chain of links in the last name of a path, 0.5.0 let .NET follow the chain with
+  `ResolveLinkTarget(returnFinalTarget: true)`. .NET follows up to 40 links on Linux and macOS, and as far as Windows
+  opens the chain on Windows. Two results change. On Windows, a chain of more than 40 links that Windows opens gave
+  `Same` against the path of its final target and now gives `Unknown`. So `SaveAsAsync` to such a path throws
+  `IOException` where 0.5.0 saved in place, or threw `InvalidOperationException` for a package open read-only. On
+  macOS, a chain of 33 to 40 links gave `Same` and now gives `Different`, because macOS cannot open such a chain and
+  a write replaces the link. On Linux the result does not change.
+- For `Unknown`, `DbpfPackage.SaveAsAsync` throws `IOException` with the text `Cannot tell whether <path> is this
+  package's own file; not saving.` 0.5.0 added `(a folder could not be listed)` before `; not saving`.
+- A broken link is compared as the link itself. `Compare("dir/dangling.package", "dir/missing.package")`, where
+  `dangling.package` is a link to the missing `missing.package`, returns `Different`. 0.5.0 compared the missing
+  target and returned `Same`. A write to the broken link replaces the link and does not create the target.
+- A link as the last name whose target holds `x/..`, where `x` is itself a link, now names the file that Linux and
+  macOS open: they follow `x` first and then take the parent. 0.5.0 removed `x/..` from the target as text, so it
+  could return `Same` for the file that the text names and `Different` for the file that the system opens. On Windows
+  `Compare` still removes `x\..` as text, as Windows does.
+- Hard links are still not detected.
+
 Application (`TS4Tools.UI`), paths in error text:
 
 - Error text in the status bar, in dialogs and in viewer panes shows the user profile folder as `~` (on Windows
