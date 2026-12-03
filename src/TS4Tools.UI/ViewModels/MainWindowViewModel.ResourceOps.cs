@@ -2344,9 +2344,16 @@ public partial class MainWindowViewModel
         var overwriteAll = false;
         var skipAll = false;
         var exported = 0;
-        var errors = 0;
         var stopped = false;
         var total = 0;
+        // Not in legacy (an exception ends its ExportBatch): each file that cannot be written is recorded and shown
+        // in one dialog at the end, and the export stops after several failures in a row with the same cause, such
+        // as a full disk or a dropped share (GitHub issue 169).
+        var failures = new List<ExportFailure>();
+        var end = ExportEnd.Completed;
+        var notTried = 0;
+        (Type Type, int HResult)? streakCause = null;
+        var streak = 0;
         try
         {
             // Inside the try: an exception here must release the busy state too.
@@ -2359,13 +2366,16 @@ public partial class MainWindowViewModel
                 if (!await busy.ContinueAsync(i))
                 {
                     stopped = true;
+                    end = ExportEnd.Stopped;
+                    notTried = rows.Count - i;
                     break;
                 }
 
                 var (item, entry) = rows[i];
                 var file = Path.Combine(folder, Tgin.From(entry.Key, item.InstanceName).ToFileName());
                 var write = true;
-                if (_fileSystem.FileExists(file))
+                var exists = _fileSystem.FileExists(file);
+                if (exists)
                 {
                     if (skipAll)
                     {
@@ -2381,21 +2391,45 @@ public partial class MainWindowViewModel
                             write = false;
                         }
                         if (choice == OverwritePromptResult.YesToAll) overwriteAll = true;
-                        if (choice == OverwritePromptResult.Abandon) break;
+                        if (choice == OverwritePromptResult.Abandon)
+                        {
+                            end = ExportEnd.Stopped;
+                            notTried = rows.Count - i;
+                            break;
+                        }
                     }
                 }
 
                 if (write)
                 {
+                    var writing = false;
                     try
                     {
-                        await ExportFileAsync(entry, file);
+                        var data = await _package!.GetResourceDataAsync(entry);
+                        writing = true;
+                        await WriteExportFileAsync(file, data);
                         exported++;
+                        streakCause = null;
+                        streak = 0;
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PackageFormatException)
                     {
-                        Debug.WriteLine($"Export of {file} failed: {ErrorText.Of(ex)}");
-                        errors++;
+                        failures.Add(new ExportFailure(Path.GetFileName(file), ErrorText.Of(ex), writing && exists));
+                        // A damaged resource is a failure of that resource only: it neither counts toward the stop
+                        // nor ends a streak, as it says nothing about the folder. The cause is compared by type and
+                        // HResult, not by message: the message names the file.
+                        if (ex is not PackageFormatException)
+                        {
+                            var cause = (ex.GetType(), ex.HResult);
+                            streak = cause == streakCause ? streak + 1 : 1;
+                            streakCause = cause;
+                            if (streak >= ExportFailureStreakLimit)
+                            {
+                                end = ExportEnd.StoppedAfterFailures;
+                                notTried = rows.Count - (i + 1);
+                                break;
+                            }
+                        }
                     }
                 }
                 busy.Report(i + 1, rows.Count);
@@ -2406,25 +2440,123 @@ public partial class MainWindowViewModel
             busy.Dispose();
         }
 
+        var errors = failures.Count;
         if (stopped)
         {
             // The package is not changed, so the message goes to the status bar only.
             var summary = $"Stopped. {exported:N0} of {total:N0} files written to {folder}.";
-            await ReportBatchStoppedAsync("Export", errors > 0 ? $"{summary[..^1]} ({errors:N0} errors)." : summary, null);
-            return;
+            await ReportBatchStoppedAsync("Export",
+                errors > 0 ? ErrorText.Redact($"{summary[..^1]} ({errors:N0} errors).") : summary, null);
+        }
+        else if (end == ExportEnd.StoppedAfterFailures)
+        {
+            StatusMessage = $"Export stopped after {ExportFailureStreakLimit} failures in a row with the same cause. " +
+                $"{exported:N0} of {total:N0} files written; {notTried:N0} not tried.";
+        }
+        else
+        {
+            StatusMessage = errors > 0
+                ? $"Exported {exported} resources ({errors} errors)"
+                : $"Exported {exported} resources to folder";
         }
 
-        StatusMessage = errors > 0
-            ? $"Exported {exported} resources ({errors} errors)"
-            : $"Exported {exported} resources to folder";
+        if (errors > 0)
+        {
+            await ResourceOpsDialogs.ShowMessageAsync(ExportFailuresMessage(folder, total, failures, end, notTried), "Export");
+        }
     }
 
     // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1866-1880 (ExportFile writes the uncompressed data)
     private async Task<int> ExportFileAsync(IResourceIndexEntry entry, string path)
     {
         var data = await _package!.GetResourceDataAsync(entry);
-        await _fileSystem.WriteAllBytesAsync(path, data.ToArray());
+        await WriteExportFileAsync(path, data);
         return data.Length;
+    }
+
+    /// <summary>
+    /// Writes one exported file. When the write fails and the file was not there before it, the file (which can hold
+    /// part of the data) is deleted. A file that was there before is never deleted: a failed overwrite (for example of
+    /// a read-only file) can leave the old data intact.
+    /// </summary>
+    /// <remarks>Not in legacy: ExportFile (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1866-1880) does no
+    /// clean-up. Added for GitHub issue 169.</remarks>
+    private async Task WriteExportFileAsync(string path, ReadOnlyMemory<byte> data)
+    {
+        var existed = _fileSystem.FileExists(path);
+        try
+        {
+            await _fileSystem.WriteAllBytesAsync(path, data.ToArray());
+        }
+        catch (Exception ex) when (!existed && (ex is IOException or UnauthorizedAccessException))
+        {
+            try
+            {
+                if (_fileSystem.FileExists(path)) _fileSystem.DeleteFile(path);
+            }
+            catch (Exception deleteEx) when (deleteEx is IOException or UnauthorizedAccessException)
+            {
+                // The write failure is reported; a partial file that cannot be deleted adds nothing to it.
+            }
+            throw;
+        }
+    }
+
+    /// <summary>Export to Folder stops after this many failures in a row with the same cause (GitHub issue 169).</summary>
+    internal const int ExportFailureStreakLimit = 5;
+
+    /// <summary>The number of failed files that the failure dialog of Export to Folder lists by name.</summary>
+    internal const int ExportFailuresListed = 10;
+
+    /// <summary>One file that Export to Folder could not write.</summary>
+    /// <param name="FileName">The file name, without the folder.</param>
+    /// <param name="Cause">The error text, redacted.</param>
+    /// <param name="ExistedBefore">The write failed on a file that was there before, which may now be partial.</param>
+    internal readonly record struct ExportFailure(string FileName, string Cause, bool ExistedBefore);
+
+    /// <summary>How Export to Folder ended.</summary>
+    internal enum ExportEnd
+    {
+        /// <summary>Every file was tried.</summary>
+        Completed,
+
+        /// <summary>The user pressed Stop, or Abandon in the overwrite prompt.</summary>
+        Stopped,
+
+        /// <summary>The export stopped after <see cref="ExportFailureStreakLimit"/> failures in a row with the same cause.</summary>
+        StoppedAfterFailures,
+    }
+
+    /// <summary>
+    /// The text of the dialog that reports the files that Export to Folder could not write: how many out of how many,
+    /// the folder (redacted), why the export ended early if it did, and the first <see cref="ExportFailuresListed"/>
+    /// files with their cause.
+    /// </summary>
+    internal static string ExportFailuresMessage(
+        string folder, int total, IReadOnlyList<ExportFailure> failures, ExportEnd end, int notTried)
+    {
+        var text = new StringBuilder();
+        text.Append(CultureInfo.CurrentCulture, $"{failures.Count:N0} of {total:N0} files could not be written to {ErrorText.Redact(folder)}.\n\n");
+        var notTriedText = notTried == 1 ? "1 file was not tried." : $"{notTried:N0} files were not tried.";
+        if (end == ExportEnd.StoppedAfterFailures)
+        {
+            text.Append(CultureInfo.CurrentCulture,
+                $"The export stopped after {ExportFailureStreakLimit} failures in a row with the same cause. {notTriedText}\n\n");
+        }
+        else if (end == ExportEnd.Stopped)
+        {
+            text.Append(CultureInfo.CurrentCulture, $"The export was stopped. {notTriedText}\n\n");
+        }
+
+        var lines = failures.Take(ExportFailuresListed).Select(f => f.ExistedBefore
+            ? $"{f.FileName}: {f.Cause} The file was there before and may now hold part of the new data."
+            : $"{f.FileName}: {f.Cause}");
+        text.AppendJoin('\n', lines);
+        if (failures.Count > ExportFailuresListed)
+        {
+            text.Append(CultureInfo.CurrentCulture, $"\n...and {failures.Count - ExportFailuresListed:N0} more.");
+        }
+        return text.ToString();
     }
 
     /// <summary>
