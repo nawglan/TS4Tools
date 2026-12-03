@@ -191,8 +191,12 @@ public sealed class PathCanonicalizer
     /// given if the path exists. It throws <see cref="ArgumentException"/> for a path that
     /// <see cref="Path.GetFullPath(string)"/> rejects.</para>
     /// <para>Limits: A Windows 8.3 short name (<c>JOHNSM~1</c>) of an existing path gives the long name, because
-    /// <see cref="Path.GetFullPath(string)"/> expands it. A short name that Windows cannot expand stays as given. That
-    /// holds when the path does not exist or the volume has no short names. Hard links are not detected. Another
+    /// <see cref="Path.GetFullPath(string)"/> expands it. For a path that does not exist, Windows expands the short names in the longest part that exists, so
+    /// <c>C:\Users\JOHNSM~1\missing\x</c> gives <c>C:\Users\John Smith\missing\x</c>. A short name stays as given
+    /// only when no folder at or above it exists, or when the volume has no short names. A link target that holds
+    /// <c>..</c> after a folder that is itself a link is resolved as text, and the operating system resolves it another
+    /// way. The method computes <c>Path.GetFullPath(target, folder)</c> and follows the link only when that path
+    /// exists. So it does not follow such a link when the path as text does not exist (GitHub issue 209). Hard links are not detected. Another
     /// Unicode form of a name on macOS (NFC or NFD) is not matched. <c>subst</c> drives and mount points are not
     /// resolved, so a folder where a volume is mounted keeps its own name. When a parent folder cannot be listed,
     /// another letter case of a name is not matched, so two spellings stay two paths.</para>

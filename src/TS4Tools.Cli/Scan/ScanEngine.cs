@@ -147,6 +147,19 @@ internal sealed record ScanRootDetail(string Name, IReadOnlyList<int> PathArgume
 /// <param name="IsFile">True when the root is a file (a package), false when it is a folder.</param>
 internal sealed record ScanDroppedRoot(int PathArgument, int KeptPathArgument, string Name, bool IsFile);
 
+/// <summary>What a scan root is on the disk.</summary>
+internal enum ScanRootKind
+{
+    /// <summary>The path does not exist.</summary>
+    Missing,
+
+    /// <summary>The path is a file (a package).</summary>
+    File,
+
+    /// <summary>The path is a folder.</summary>
+    Folder,
+}
+
 /// <summary>Aggregated scan result.</summary>
 internal sealed class ScanReport
 {
@@ -263,7 +276,7 @@ internal static partial class ScanEngine
         report.RootDetails.AddRange(named.Select(r => new ScanRootDetail(r.Name, r.PathArguments, r.GeneratedName)));
         // Before FindPackages, so the caller can tell it also when a later root does not exist.
         if (droppedRoot != null)
-            foreach (var dropped in DroppedRoots(named)) droppedRoot(dropped);
+            foreach (var dropped in DroppedRoots(named, PathKind)) droppedRoot(dropped);
         var packages = FindPackages(named, redactor);
         var messages = ScanPaths.WithRoots(redactor, named);
 
@@ -306,28 +319,32 @@ internal static partial class ScanEngine
     /// Every path argument of <paramref name="named"/> that is not the kept spelling of its root, in command-line order.
     /// A root that is neither a file nor a folder gives none: <see cref="FindPackages"/> reports that it does not exist.
     /// </summary>
-    internal static List<ScanDroppedRoot> DroppedRoots(IEnumerable<ScanRoot> named) => DroppedRoots(named, PathKind);
-
-    /// <inheritdoc cref="DroppedRoots(IEnumerable{ScanRoot})"/>
     /// <param name="named">The roots.</param>
-    /// <param name="kind">For a full path: true for a file, false for a folder, null when it does not exist.</param>
-    internal static List<ScanDroppedRoot> DroppedRoots(IEnumerable<ScanRoot> named, Func<string, bool?> kind)
+    /// <param name="kind">
+    /// Tells what a full path is. The method calls it only for a root with two or more path arguments.
+    /// <see cref="ScanAsync"/> passes <see cref="PathKind"/>, the one reader of the disk.
+    /// </param>
+    internal static List<ScanDroppedRoot> DroppedRoots(IEnumerable<ScanRoot> named, Func<string, ScanRootKind> kind)
     {
         var dropped = new List<ScanDroppedRoot>();
         foreach (var root in named)
         {
-            if (root.PathArguments.Count < 2 || kind(root.FullPath) is not { } isFile) continue;
+            if (root.PathArguments.Count < 2) continue;
+            var rootKind = kind(root.FullPath);
+            if (rootKind == ScanRootKind.Missing) continue;
             foreach (int position in root.PathArguments)
                 if (position != root.GivenPosition)
-                    dropped.Add(new ScanDroppedRoot(position, root.GivenPosition, root.Name, isFile));
+                    dropped.Add(new ScanDroppedRoot(position, root.GivenPosition, root.Name, rootKind == ScanRootKind.File));
         }
         dropped.Sort((a, b) => a.PathArgument.CompareTo(b.PathArgument));
         return dropped;
     }
 
-    /// <summary>True for a file, false for a folder, null when <paramref name="fullPath"/> does not exist.</summary>
-    private static bool? PathKind(string fullPath) =>
-        File.Exists(fullPath) ? true : Directory.Exists(fullPath) ? false : null;
+    /// <summary>What <paramref name="fullPath"/> is on the disk.</summary>
+    private static ScanRootKind PathKind(string fullPath) =>
+        File.Exists(fullPath) ? ScanRootKind.File
+        : Directory.Exists(fullPath) ? ScanRootKind.Folder
+        : ScanRootKind.Missing;
 
     private static long SafeLength(string path)
     {

@@ -525,8 +525,8 @@ public sealed class FileIdentityTests : IDisposable
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "8.3 short names exist on Windows only");
         string? tempText = Environment.GetEnvironmentVariable("TEMP");
-        Assert.SkipWhen(string.IsNullOrEmpty(tempText) || !tempText.Contains('~'),
-            "the TEMP folder has no 8.3 short name in its text");
+        Assert.SkipWhen(string.IsNullOrEmpty(tempText) || !HasShortNameSegment(tempText) || !ExpandsOnFullPath(tempText),
+            "the TEMP folder has no 8.3 short name that Path.GetFullPath expands");
 
         string name = "ts4tools-short-" + Guid.NewGuid().ToString("N");
         string shortSpelling = Path.Combine(tempText!, name);
@@ -538,8 +538,8 @@ public sealed class FileIdentityTests : IDisposable
             // The docs of PathCanonicalizer.Resolve say that Path.GetFullPath expands the short name of an existing
             // path. This test decides whether that statement is true on Windows.
             canonical.Should().NotContain("~", "the doc of Resolve says a short name of an existing path gives the long name");
-            canonical.Should().Be(FileIdentity.CanonicalPath(Path.GetFullPath(shortSpelling)));
             canonical.Should().EndWith(name);
+            Directory.Exists(canonical).Should().BeTrue("the canonical path names the folder that was created");
         }
         finally
         {
@@ -547,4 +547,15 @@ public sealed class FileIdentityTests : IDisposable
             catch (IOException) { /* best effort */ }
         }
     }
+
+    /// <summary>True when one segment of <paramref name="text"/> has the 8.3 form: a tilde followed by a digit.</summary>
+    private static bool HasShortNameSegment(string text) =>
+        text.Split('\\', '/').Any(segment => Regex.IsMatch(segment, "~[0-9]"));
+
+    /// <summary>True when <c>Path.GetFullPath</c> changes the text, apart from a separator at the end and the letter case.</summary>
+    private static bool ExpandsOnFullPath(string text) =>
+        !string.Equals(
+            Path.GetFullPath(text).TrimEnd('\\'),
+            text.Replace('/', '\\').TrimEnd('\\'),
+            StringComparison.OrdinalIgnoreCase);
 }

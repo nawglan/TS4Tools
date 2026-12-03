@@ -15,7 +15,7 @@ public class ScanRootNamesTests
     private static readonly PathRedactor Windows = new(@"C:\Users\al", @"D:\Docs\al", PathRules.Windows);
 
     /// <summary>Every fake path is a folder, so <c>ScanEngine.DroppedRoots</c> does not read the disk.</summary>
-    private static bool? Folder(string fullPath) => false;
+    private static ScanRootKind Folder(string fullPath) => ScanRootKind.Folder;
 
     private static string Names(PathRedactor redactor, string roots) =>
         string.Join("|", ScanRoots.Named(redactor, roots).Select(r => r.Name));
