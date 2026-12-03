@@ -118,16 +118,16 @@ public static class FileIdentity
     private static FileMatch CompareInPasses(
         string first, string second, PathCanonicalizer linksOnly, PathCanonicalizer full)
     {
-        string a = linksOnly.Resolve(first);
-        bool gaveUp = linksOnly.LastResolveGaveUp;
-        string b = linksOnly.Resolve(second);
-        gaveUp |= linksOnly.LastResolveGaveUp;
+        PathCanonicalizer.Resolution firstResult = linksOnly.ResolveNames(first);
+        PathCanonicalizer.Resolution secondResult = linksOnly.ResolveNames(second);
+        string a = firstResult.Path.Text;
+        string b = secondResult.Path.Text;
         if (string.Equals(a, b, StringComparison.Ordinal))
             return FileMatch.Same;
 
         // A path with more links than the limit stays as given, so its text tells nothing. Windows opens more links
         // than the limit of the walk. A write guard must not guess.
-        if (gaveUp)
+        if (firstResult.GaveUp || secondResult.GaveUp)
             return FileMatch.Unknown;
 
         // The walk checks for a link with the name as given, before it decides the spelling, and both spellings of an
@@ -148,28 +148,35 @@ public static class FileIdentity
     /// </summary>
     internal static FileMatch CompareCaseOnly(string first, string second, PathCanonicalizer canonicalizer)
     {
-        string a = canonicalizer.Resolve(first);
-        string b = canonicalizer.Resolve(second);
+        PathCanonicalizer.Resolution firstResult = canonicalizer.ResolveNames(first);
+        PathCanonicalizer.Resolution secondResult = canonicalizer.ResolveNames(second);
+        string a = firstResult.Path.Text;
+        string b = secondResult.Path.Text;
         if (string.Equals(a, b, StringComparison.Ordinal))
             return FileMatch.Same;
+        // The first pass returns before this pass when a path has more links than the limit. A caller that calls
+        // this pass on its own gets the same answer as from Compare.
+        if (firstResult.GaveUp || secondResult.GaveUp)
+            return FileMatch.Unknown;
         if (a.Length != b.Length || !string.Equals(a, b, StringComparison.OrdinalIgnoreCase))
             return FileMatch.Different;
 
         // Only the letter case differs. Each name that differs is either a separate entry of its folder or missing,
-        // unless the walk could not list the folder that holds it.
-        bool differs = false;
-        for (int i = 0; i <= a.Length; i++)
+        // unless the walk kept it as given without proof. The walk marks such a name in the result itself, so this
+        // loop does not depend on the text of the result.
+        PathCanonicalizer.ResolvedPath x = firstResult.Path;
+        PathCanonicalizer.ResolvedPath y = secondResult.Path;
+        while (x.Parent is { } xParent && y.Parent is { } yParent)
         {
-            if (i < a.Length && a[i] != Path.DirectorySeparatorChar && a[i] != Path.AltDirectorySeparatorChar)
-            {
-                differs |= a[i] != b[i];
-                continue;
-            }
-            if (differs && (canonicalizer.IsUndecided(a[..i]) || canonicalizer.IsUndecided(b[..i])))
+            if ((x.Undecided || y.Undecided) && !string.Equals(x.Name, y.Name, StringComparison.Ordinal))
                 return FileMatch.Unknown;
-            differs = false;
+            x = xParent;
+            y = yParent;
         }
-        return FileMatch.Different;
+
+        // Two texts that are equal without letter case hold the same number of names. If they do not, the names
+        // cannot be paired, and a write guard must not guess.
+        return x.Parent is null && y.Parent is null ? FileMatch.Different : FileMatch.Unknown;
     }
 
     /// <summary>
@@ -194,8 +201,9 @@ public static class FileIdentity
 /// one existing file or folder give the same string (compared ordinal).
 /// </summary>
 /// <remarks>
-/// An instance is for one batch of paths. It keeps the listing of each folder and the target of each link that it
-/// reads, so it lists a folder that many paths share one time. It lists a folder only when the listing can change the
+/// An instance is for one batch of paths. It keeps the listing of each folder, the target of each link and the
+/// spelling of each name that it reads. So it lists a folder that many paths share one time, and it asks the file
+/// system about a shared name one time. It lists a folder only when the listing can change the
 /// spelling of a name (see <see cref="Resolve"/>). It assumes that the file system does not change during the batch.
 /// An instance is not thread-safe. Release it when the batch is done, because it keeps the listings in memory.
 /// </remarks>
@@ -225,11 +233,6 @@ public sealed class PathCanonicalizer
     /// </summary>
     internal PathCanonicalizer(bool decideCase) => _decideCase = decideCase;
 
-    /// <summary>
-    /// True when the last call of <see cref="Resolve"/> met more links than the limit and returned the path as given.
-    /// </summary>
-    internal bool LastResolveGaveUp { get; private set; }
-
     /// <summary>The listing of each folder (canonical text), or null when the folder cannot be listed.</summary>
     private readonly Dictionary<string, FolderListing?> _listings = new(StringComparer.Ordinal);
 
@@ -237,18 +240,13 @@ public sealed class PathCanonicalizer
     internal int ListingCount { get; private set; }
 
     /// <summary>
-    /// The existing paths (canonical text up to and including the name) whose last name stayed as given without proof:
-    /// only a listing could decide its spelling, and the folder could not be listed or its listing did not prove the
-    /// spelling.
+    /// The calls to the file system that the batch made, for tests: each read of a link, each test if a path or a
+    /// folder exists, and each listing of a folder. A listing given with <see cref="UseListing"/> is no call.
     /// </summary>
-    private readonly HashSet<string> _undecided = new(StringComparer.Ordinal);
+    internal int FileSystemCalls { get; private set; }
 
-    /// <summary>
-    /// True when the batch kept the last name of <paramref name="path"/> as given without proof from a listing.
-    /// <paramref name="path"/> is a result of <see cref="Resolve"/>, or a part of one that ends at a name.
-    /// <see cref="FileIdentity.Compare"/> uses it to return <see cref="FileMatch.Unknown"/>.
-    /// </summary>
-    internal bool IsUndecided(string path) => _undecided.Contains(path);
+    /// <summary>The result of <see cref="ListedName"/> for each candidate path that the walk asked for.</summary>
+    private readonly Dictionary<string, Name> _names = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Gives the batch the listing of <paramref name="folder"/> (canonical text), for tests. A test can then build a
@@ -314,59 +312,88 @@ public sealed class PathCanonicalizer
     /// <exception cref="ArgumentNullException"><paramref name="path"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="path"/> is not a valid path, for example an empty string or
     /// a string with a null character.</exception>
-    public string Resolve(string path)
+    public string Resolve(string path) => ResolveNames(path).Path.Text;
+
+    /// <summary>
+    /// <see cref="Resolve"/>, with the names of the result and the mark of each name that stayed as given without
+    /// proof. <see cref="FileIdentity.Compare"/> reads the marks from the result, not from the text.
+    /// </summary>
+    internal Resolution ResolveNames(string path)
     {
         ArgumentNullException.ThrowIfNull(path);
 
         string full = Path.GetFullPath(path);
-        LastResolveGaveUp = false;
         var pending = new Stack<string>();
-        string current = StartWalk(full, pending);
-        int links = 0;
-        while (pending.TryPop(out string? name))
+        Walk walk = WalkNames(StartWalk(full, pending), pending, depth: 0, count: 0);
+
+        // Too many links: give the path as given, never a path that is resolved only in part.
+        if (walk.End == WalkEnd.TooManyLinks)
+            return new Resolution(ResolvedPath.AsGiven(Path.TrimEndingDirectorySeparator(full)), GaveUp: true);
+
+        // A name does not exist: keep it and the rest as given. Such a name is not undecided.
+        ResolvedPath current = walk.Current;
+        while (pending.TryPop(out string? rest))
+            current = current.Child(rest, undecided: false);
+        return new Resolution(current, GaveUp: false);
+    }
+
+    /// <summary>The result of <see cref="ResolveNames"/>.</summary>
+    /// <param name="Path">The result. Its text is the result of <see cref="Resolve"/>.</param>
+    /// <param name="GaveUp">True when the path holds more links to follow than the limit. <paramref name="Path"/> is
+    /// then the absolute path as given, without a separator at the end, as one part without names and without
+    /// marks.</param>
+    internal readonly record struct Resolution(ResolvedPath Path, bool GaveUp);
+
+    /// <summary>
+    /// A path that the walk resolved: a root, or a name in a resolved folder (<see cref="Parent"/>). The walk keeps the
+    /// mark of each name in the path, so the mark goes with the path also when a link target replaces the folder of
+    /// the walk.
+    /// </summary>
+    internal sealed class ResolvedPath
+    {
+        private ResolvedPath(string text, string name, ResolvedPath? parent, bool undecided)
         {
-            string candidate = Path.Join(current, name);
-            Link link = LinkTarget(current, candidate, depth: 0);
-            if (link.Kind == LinkKind.Followed && link.Target is { } target)
-            {
-                // Too many links: give the path as given, never a path that is resolved only in part.
-                links += link.Count;
-                if (links > MaxLinks)
-                {
-                    LastResolveGaveUp = true;
-                    return Path.TrimEndingDirectorySeparator(full);
-                }
-
-                // Windows: walk the target text from its root, then the components after the link. Linux and macOS:
-                // the target is resolved already, so go on with the components after the link.
-                current = OperatingSystem.IsWindows() ? StartWalk(target, pending) : target;
-                continue;
-            }
-
-            string? listed = ListedName(current, name, candidate);
-            if (listed is null)
-            {
-                // The component does not exist: keep it and the rest as given.
-                current = candidate;
-                while (pending.TryPop(out string? rest))
-                    current = Path.Join(current, rest);
-                break;
-            }
-            current = Path.Join(current, listed);
+            Text = text;
+            Name = name;
+            Parent = parent;
+            Undecided = undecided;
         }
-        return current;
+
+        /// <summary>The whole path.</summary>
+        public string Text { get; }
+
+        /// <summary>The last name. Empty for a root.</summary>
+        public string Name { get; }
+
+        /// <summary>The folder that holds <see cref="Name"/>. Null for a root.</summary>
+        public ResolvedPath? Parent { get; }
+
+        /// <summary>
+        /// True when <see cref="Name"/> exists and stayed as given without proof: only a listing could decide its
+        /// spelling, and the folder could not be listed or its listing did not prove the spelling.
+        /// </summary>
+        public bool Undecided { get; }
+
+        /// <summary>The root <paramref name="root"/> of a path.</summary>
+        public static ResolvedPath Root(string root) => new(root, string.Empty, null, undecided: false);
+
+        /// <summary>The path <paramref name="text"/>, not resolved. It has no names and no marks.</summary>
+        public static ResolvedPath AsGiven(string text) => Root(text);
+
+        /// <summary>The name <paramref name="name"/> in this folder.</summary>
+        public ResolvedPath Child(string name, bool undecided) => new(Path.Join(Text, name), name, this, undecided);
     }
 
     /// <summary>
     /// Pushes the components of the absolute path <paramref name="full"/> on <paramref name="pending"/>, the first
     /// component on top, and returns the root to start from.
     /// </summary>
-    private static string StartWalk(string full, Stack<string> pending)
+    private static ResolvedPath StartWalk(string full, Stack<string> pending)
     {
         full = Path.TrimEndingDirectorySeparator(full);
         string root = Path.GetPathRoot(full) ?? string.Empty;
         PushNames(full[root.Length..], pending);
-        return OperatingSystem.IsWindows() ? root.ToUpperInvariant() : root;
+        return ResolvedPath.Root(OperatingSystem.IsWindows() ? root.ToUpperInvariant() : root);
     }
 
     /// <summary>
@@ -381,13 +408,101 @@ public sealed class PathCanonicalizer
             pending.Push(parts[i]);
     }
 
+    /// <summary>How <see cref="WalkNames"/> stopped.</summary>
+    private enum WalkEnd
+    {
+        /// <summary>The walk resolved all names.</summary>
+        Done,
+
+        /// <summary>
+        /// A name does not exist, or a <c>.</c> or <c>..</c> follows a file. The name is on top of the stack again.
+        /// </summary>
+        Missing,
+
+        /// <summary>The links that the walk followed add up to more than the limit.</summary>
+        TooManyLinks,
+
+        /// <summary>In a link target only: a link in the target is not followed (<see cref="Walk.Link"/>).</summary>
+        BrokenLink,
+    }
+
+    /// <summary>Where <see cref="WalkNames"/> stopped.</summary>
+    /// <param name="End">Why the walk stopped.</param>
+    /// <param name="Current">The resolved part of the path.</param>
+    /// <param name="Count">The links that the walk followed, the start count included.</param>
+    /// <param name="Link">For <see cref="WalkEnd.BrokenLink"/> only: the kind of the link that the walk did not
+    /// follow.</param>
+    private readonly record struct Walk(WalkEnd End, ResolvedPath Current, int Count, LinkKind Link = default);
+
+    /// <summary>
+    /// The one walk of <see cref="Resolve"/> and of a link target (<see cref="WalkUnixTarget"/>). It resolves the names
+    /// on <paramref name="pending"/> from <paramref name="current"/>, follows links, counts them from
+    /// <paramref name="count"/> against the limit, and takes the listed spelling of each other name.
+    /// </summary>
+    /// <remarks>
+    /// <para><paramref name="depth"/> is the depth of the links that the walk tests: 0 for the names of the path
+    /// itself, more than 0 in a link target. A link that the walk does not follow stays as a plain name of the path at
+    /// depth 0, and it ends the walk of a link target (<see cref="WalkEnd.BrokenLink"/>), because then the system
+    /// cannot open that target. The callers decide what a missing name and the link limit mean.</para>
+    /// <para>A <c>.</c> or <c>..</c> comes only from a link target on Linux and macOS, because
+    /// <see cref="Path.GetFullPath(string)"/> removes them from a path. A link in the target is followed before a later
+    /// <c>..</c>, so <c>..</c> goes to the parent of a resolved folder. At the root it stays at the root.</para>
+    /// </remarks>
+    private Walk WalkNames(ResolvedPath current, Stack<string> pending, int depth, int count)
+    {
+        while (pending.TryPop(out string? name))
+        {
+            if (name is "." or "..")
+            {
+                // Only a folder has the entries "." and "..".
+                FileSystemCalls++;
+                if (!Directory.Exists(current.Text))
+                {
+                    pending.Push(name);
+                    return new Walk(WalkEnd.Missing, current, count);
+                }
+                if (name == "..")
+                    current = current.Parent ?? current;
+                continue;
+            }
+
+            string candidate = Path.Join(current.Text, name);
+            Link link = LinkTarget(current, candidate, depth);
+            if (link.Kind == LinkKind.Followed)
+            {
+                count += link.Count;
+                if (count > MaxLinks)
+                    return new Walk(WalkEnd.TooManyLinks, current, count);
+
+                // Windows: walk the target text from its root, then the components after the link. Linux and macOS:
+                // the target is resolved already, with its marks, so go on with the components after the link.
+                current = OperatingSystem.IsWindows() ? StartWalk(link.Target!, pending) : link.Resolved!;
+                continue;
+            }
+            if (link.Kind != LinkKind.NotALink && depth > 0)
+                return new Walk(WalkEnd.BrokenLink, current, count, link.Kind);
+
+            Name listed = ListedName(current.Text, name, candidate);
+            if (listed.Spelling is null)
+            {
+                pending.Push(name);
+                return new Walk(WalkEnd.Missing, current, count);
+            }
+            current = current.Child(listed.Spelling, listed.Undecided);
+        }
+        return new Walk(WalkEnd.Done, current, count);
+    }
+
     /// <summary>What the walk knows about one candidate path.</summary>
     private enum LinkKind
     {
         /// <summary>The candidate is no symbolic link or junction, or it does not exist.</summary>
         NotALink,
 
-        /// <summary>The candidate is a link, and the walk follows it to <see cref="Link.Target"/>.</summary>
+        /// <summary>
+        /// The candidate is a link, and the walk follows it to <see cref="Link.Target"/> (Windows) or
+        /// <see cref="Link.Resolved"/> (Linux and macOS).
+        /// </summary>
         Followed,
 
         /// <summary>
@@ -397,8 +512,10 @@ public sealed class PathCanonicalizer
         Broken,
 
         /// <summary>
-        /// The candidate is a link at a depth past the link limit. The answer depends on the depth, so the batch does
-        /// not keep it.
+        /// Linux and macOS: the candidate is a link at a depth past the link limit, or a link whose target walk met
+        /// such a link. The answer depends on the depth of the candidate, so the batch does not keep it. For a name of
+        /// the path itself (depth 0) the chain is longer than the limit at every depth, so
+        /// <see cref="LinkTarget"/> keeps that link as <see cref="Broken"/>.
         /// </summary>
         TooDeep,
     }
@@ -407,11 +524,14 @@ public sealed class PathCanonicalizer
     /// What the walk knows about one candidate path.
     /// </summary>
     /// <param name="Kind">The kind of the candidate.</param>
-    /// <param name="Target">For <see cref="LinkKind.Followed"/> only: where the walk goes on. On Windows it is the
-    /// absolute direct target. On Linux and macOS it is the resolved path of the whole chain.</param>
-    /// <param name="Count">For <see cref="LinkKind.Followed"/> only: the links that the system follows to reach
-    /// <paramref name="Target"/>, this one included.</param>
-    private readonly record struct Link(LinkKind Kind, string? Target = null, int Count = 0)
+    /// <param name="Target">Windows, <see cref="LinkKind.Followed"/> only: the absolute direct target, where the walk
+    /// goes on.</param>
+    /// <param name="Resolved">Linux and macOS, <see cref="LinkKind.Followed"/> only: the resolved path of the whole
+    /// chain, with the marks of its names, where the walk goes on.</param>
+    /// <param name="Count">For <see cref="LinkKind.Followed"/> only: the links that the system follows to reach the
+    /// target, this one included.</param>
+    private readonly record struct Link(
+        LinkKind Kind, string? Target = null, ResolvedPath? Resolved = null, int Count = 0)
     {
         public static Link NotALink => new(LinkKind.NotALink);
 
@@ -419,19 +539,31 @@ public sealed class PathCanonicalizer
 
         public static Link TooDeep => new(LinkKind.TooDeep);
 
-        public static Link Followed(string target, int count) => new(LinkKind.Followed, target, count);
+        public static Link FollowedTo(string target, int count) => new(LinkKind.Followed, Target: target, Count: count);
+
+        public static Link FollowedTo(ResolvedPath resolved, int count) =>
+            new(LinkKind.Followed, Resolved: resolved, Count: count);
     }
 
-    /// <summary>The <see cref="Link"/> of <paramref name="candidate"/>, read one time per batch.</summary>
-    private Link LinkTarget(string folder, string candidate, int depth)
+    /// <summary>
+    /// The <see cref="Link"/> of <paramref name="candidate"/> in <paramref name="folder"/>, read one time per batch.
+    /// </summary>
+    private Link LinkTarget(ResolvedPath folder, string candidate, int depth)
     {
         if (_links.TryGetValue(candidate, out Link link))
             return link;
         link = OperatingSystem.IsWindows()
-            ? FollowWindowsLink(folder, candidate)
+            ? FollowWindowsLink(folder.Text, candidate)
             : FollowUnixLink(folder, candidate, depth);
-        if (link.Kind != LinkKind.TooDeep)
-            _links[candidate] = link;
+        if (link.Kind == LinkKind.TooDeep)
+        {
+            // Deep in a chain, the rest of the chain can be short enough from another link. A name of the path itself
+            // has the whole chain behind it, so the system cannot open it (ELOOP), whatever the batch did before.
+            if (depth > 0)
+                return link;
+            link = Link.Broken;
+        }
+        _links[candidate] = link;
         return link;
     }
 
@@ -451,11 +583,12 @@ public sealed class PathCanonicalizer
     /// <para>.NET does not help here: <see cref="FileSystemInfo.ResolveLinkTarget"/> removes <c>x/..</c> as text,
     /// and <see cref="Path.Exists"/> is true for a broken link or a loop.</para>
     /// </remarks>
-    private Link FollowUnixLink(string folder, string candidate, int depth)
+    private Link FollowUnixLink(ResolvedPath folder, string candidate, int depth)
     {
         string? text;
         try
         {
+            FileSystemCalls++;
             text = new FileInfo(candidate).LinkTarget;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
@@ -486,49 +619,33 @@ public sealed class PathCanonicalizer
         }
     }
 
-    /// <summary>Walks the raw link target <paramref name="text"/>. See <see cref="FollowUnixLink"/>.</summary>
-    private Link WalkUnixTarget(string folder, string text, int depth)
+    /// <summary>
+    /// Walks the raw link target <paramref name="text"/> with <see cref="WalkNames"/>. See
+    /// <see cref="FollowUnixLink"/>. Each way in which the walk stops early makes the link broken.
+    /// </summary>
+    private Link WalkUnixTarget(ResolvedPath folder, string text, int depth)
     {
         var pending = new Stack<string>();
         string root = Path.GetPathRoot(text) ?? string.Empty;
         PushNames(text[root.Length..], pending);
-        string current = root.Length > 0 ? root : folder;
-        int count = 1;
-        while (pending.TryPop(out string? name))
+        Walk walk = WalkNames(root.Length > 0 ? ResolvedPath.Root(root) : folder, pending, depth + 1, count: 1);
+        switch (walk.End)
         {
-            if (name is "." or "..")
-            {
-                // Only a folder has the entries "." and "..".
-                if (!Directory.Exists(current))
-                    return Link.Broken;
-                if (name == "..")
-                    current = Path.GetDirectoryName(current) ?? current;
-                continue;
-            }
-
-            string candidate = Path.Join(current, name);
-            Link inner = LinkTarget(current, candidate, depth + 1);
-            if (inner.Kind is LinkKind.Broken or LinkKind.TooDeep)
-                return inner;
-            if (inner.Kind == LinkKind.Followed && inner.Target is { } target)
-            {
-                count += inner.Count;
-                if (count > MaxLinks)
-                    return Link.Broken;
-                current = target;
-                continue;
-            }
-
-            string? listed = ListedName(current, name, candidate);
-            if (listed is null)
+            case WalkEnd.BrokenLink:
+                return new Link(walk.Link);
+            case WalkEnd.Missing:
+            case WalkEnd.TooManyLinks:
                 return Link.Broken;
-            current = Path.Join(current, listed);
         }
 
         // "dir/" names a folder only.
-        if (Path.EndsInDirectorySeparator(text) && !Directory.Exists(current))
-            return Link.Broken;
-        return Link.Followed(current, count);
+        if (Path.EndsInDirectorySeparator(text))
+        {
+            FileSystemCalls++;
+            if (!Directory.Exists(walk.Current.Text))
+                return Link.Broken;
+        }
+        return Link.FollowedTo(walk.Current, walk.Count);
     }
 
     /// <summary>
@@ -543,27 +660,36 @@ public sealed class PathCanonicalizer
     /// target replaces the link in the path, and "any dots (..) in this new path replace components that appear
     /// before the dots". So this method keeps the text rule of <see cref="Path.GetFullPath(string, string)"/>.
     /// </remarks>
-    private static Link FollowWindowsLink(string folder, string candidate)
+    private Link FollowWindowsLink(string folder, string candidate)
     {
         try
         {
             // LinkTarget does not depend on the info type: a FileInfo also reads a link to a folder.
             var info = new FileInfo(candidate);
+            FileSystemCalls++;
             string? target = info.LinkTarget;
             if (target is null)
                 return Link.NotALink;
 
             // The whole chain must end at an existing entry that is no link. A loop throws IOException. A broken
             // chain gives an entry that does not exist.
+            FileSystemCalls++;
             FileSystemInfo? final = info.ResolveLinkTarget(returnFinalTarget: true);
-            if (final is null || final.LinkTarget is not null || !Path.Exists(final.FullName))
+            if (final is null)
+                return Link.Broken;
+            FileSystemCalls++;
+            if (final.LinkTarget is not null)
+                return Link.Broken;
+            FileSystemCalls++;
+            if (!Path.Exists(final.FullName))
                 return Link.Broken;
 
             // Follow one step only. A relative target is relative to the folder that holds the link.
             string direct = Path.GetFullPath(target, folder);
 
             // A mounted volume reports a target such as Volume{GUID}\ that is no path. Do not follow it.
-            return Path.Exists(direct) ? Link.Followed(direct, 1) : Link.Broken;
+            FileSystemCalls++;
+            return Path.Exists(direct) ? Link.FollowedTo(direct, 1) : Link.Broken;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
             or NotSupportedException)
@@ -572,31 +698,49 @@ public sealed class PathCanonicalizer
         }
     }
 
+    /// <summary>The result of <see cref="ListedName"/> for one candidate path.</summary>
+    /// <param name="Spelling">The spelling of the name, or null when the candidate does not exist.</param>
+    /// <param name="Undecided">True when the candidate exists and its name stayed as given without proof from a
+    /// listing.</param>
+    private readonly record struct Name(string? Spelling, bool Undecided);
+
     /// <summary>
-    /// The spelling of <paramref name="name"/> that <paramref name="folder"/> lists. It is null when
+    /// The spelling of <paramref name="name"/> that <paramref name="folder"/> lists. The spelling is null when
     /// <paramref name="candidate"/> does not exist. For an existing candidate it is <paramref name="name"/> in the
     /// links-only mode (<c>decideCase: false</c>), when no listing can change the spelling, when the folder cannot be
     /// listed, and when the listing does not prove another spelling. Otherwise it is the spelling that the listing
-    /// proves.
+    /// proves. The name is undecided when only a listing can decide its spelling and the listing does not prove it.
     /// </summary>
     /// <remarks>
     /// The method lists the folder only when the listing can change the result (GitHub issue 210). The steps are the
     /// same for every name, whatever the batch has listed before, so the result and the undecided mark do not depend
-    /// on the order of the batch. A listing that the batch keeps only saves reading the folder again.
+    /// on the order of the batch. The batch keeps the result of each candidate. In one batch the result depends only
+    /// on the candidate, because <paramref name="folder"/> and <paramref name="name"/> make up the candidate and an
+    /// instance has one mode. So a kept result and a listing that the batch keeps only save asking the file system
+    /// again.
     /// </remarks>
-    private string? ListedName(string folder, string name, string candidate)
+    private Name ListedName(string folder, string name, string candidate)
     {
+        if (_names.TryGetValue(candidate, out Name known))
+            return known;
+        known = ReadListedName(folder, name, candidate);
+        _names[candidate] = known;
+        return known;
+    }
+
+    /// <summary>Asks the file system for <see cref="ListedName"/>.</summary>
+    private Name ReadListedName(string folder, string name, string candidate)
+    {
+        FileSystemCalls++;
         if (!Path.Exists(candidate))
-            return null;
+            return new Name(null, Undecided: false);
         if (!_decideCase || !CanHaveOtherCase(folder, name))
-            return name;
+            return new Name(name, Undecided: false);
 
         // An existing name that stays as given without proof from the listing is undecided.
         FolderListing? listing = Listing(folder);
         (string spelling, bool decided) = listing is null ? (name, false) : listing.SpellingOf(name);
-        if (!decided)
-            _undecided.Add(candidate);
-        return spelling;
+        return new Name(spelling, Undecided: !decided);
     }
 
     /// <summary>
@@ -613,7 +757,7 @@ public sealed class PathCanonicalizer
     /// own tables (the NTFS upcase table, APFS, ext4 casefold), and a probe made with .NET casing can miss that fold.
     /// Every file system that folds case folds ASCII letters. A surrogate counts as such a letter.</para>
     /// </remarks>
-    private static bool CanHaveOtherCase(string folder, string name)
+    private bool CanHaveOtherCase(string folder, string name)
     {
         int ascii = -1;
         bool cased = false;
@@ -634,6 +778,7 @@ public sealed class PathCanonicalizer
         char[] probe = name.ToCharArray();
         char letter = probe[ascii];
         probe[ascii] = char.IsAsciiLetterUpper(letter) ? char.ToLowerInvariant(letter) : char.ToUpperInvariant(letter);
+        FileSystemCalls++;
         return Path.Exists(Path.Join(folder, new string(probe)));
     }
 
@@ -645,6 +790,7 @@ public sealed class PathCanonicalizer
         if (!_listings.TryGetValue(folder, out FolderListing? listing))
         {
             ListingCount++;
+            FileSystemCalls++;
             listing = FolderListing.Read(folder);
             _listings[folder] = listing;
         }
