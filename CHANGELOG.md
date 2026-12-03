@@ -99,6 +99,14 @@ Command-line tool (`ts4tools`), paths in error text:
   that is a symbolic link keeps its own name.
 - Limits: a hard link to a package file counts as another file. When `scan` cannot list the parent folder of a root,
   it does not match another letter case of the root's name.
+- When one `scan` root is below another root, a package goes to the deepest root that holds it, in any command-line
+  order. For `scan /a /a/Mods`, the path of `/a/Mods/x.package` is now `Mods/x.package`. Before, the package went to
+  the first root in command-line order, so its path was `a/Mods/x.package`, but a message about it showed
+  `Mods/x.package`. The package paths of a scan with nested roots change, so a script that compares them with an
+  older report sees other paths.
+- The same rule holds for a package file below a folder root: `scan /a /a/x.package` gives the path `x.package`, not
+  `a/x.package`. For a root inside the profile folder and a root above it, the package path starts with the inner
+  root: `scan /home ~/Mods` gives `Mods/x.package`, not `~/Mods/x.package`.
 - On Windows, a `scan` root on a network share, for example `\\nas\mods`, shows as the share name `mods`. Before, it
   showed as the full `\\server\share` path.
 - No other root name changes. A scan of one root, or of roots with different names, gives the output that the items

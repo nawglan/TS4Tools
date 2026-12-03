@@ -183,7 +183,7 @@ public class ScanRootNamesTests
             .Select(r => r.Name).Should().Equal("Mods", "Mods#2");
 
     /// <summary>
-    /// For each package, as <see cref="ScanEngine.FindPackages"/> finds it (below the first root that holds it): the
+    /// For each package, as <see cref="ScanEngine.FindPackages"/> finds it (below the deepest root that holds it): the
     /// package path and the message start with the same name, and each name stands for one folder only.
     /// </summary>
     private static void PathsAndMessagesAgree(PathRedactor redactor, string roots, char separator, params string[] files)
@@ -204,7 +204,8 @@ public class ScanRootNamesTests
         var messages = ScanPaths.WithRoots(redactor, named);
         foreach (string file in files)
         {
-            var root = named.First(r => rules.TryGetRelativePath(file, r.FullPath, out _));
+            // The identities of these roots are their path text, so the longest one is the deepest root.
+            var root = named.Where(r => rules.TryGetRelativePath(file, r.FullPath, out _)).MaxBy(r => r.Identity.Length)!;
             string prefix = named.Count > 1 ? ScanPaths.Prefix(redactor, root.Name) : string.Empty;
             string display = ScanPaths.PackageDisplayPath(redactor, root.FullPath, file, prefix);
             string message = messages.Redact(file);
@@ -236,6 +237,23 @@ public class ScanRootNamesTests
     [InlineData(@"D:\|E:\{Documents}|D:\Docs\al")]
     public void PackageDisplayPathAndWithRoots_Windows_DocumentsToken_ShowTheSameRootName(string roots) =>
         PathsAndMessagesAgree(Windows, roots, '\\', @"D:\Docs\al\Mods\a.package", @"E:\{Documents}\Mods\b.package");
+
+    [Theory]
+    // GitHub issue 206: one root below another root, in both orders.
+    [InlineData("/a|/a/Mods", "/a/Mods/x.package")]
+    [InlineData("/a/Mods|/a", "/a/Mods/x.package")]
+    [InlineData("/home|/home/al/Mods", "/home/al/Mods/x.package")]
+    [InlineData("/home/al/Mods|/home", "/home/al/Mods/x.package")]
+    [InlineData("/home|/home/al|/home/al/Mods", "/home/al/Mods/x.package")]
+    public void PackageDisplayPathAndWithRoots_Unix_NestedRoots_ShowTheSameRootName(string roots, string file) =>
+        PathsAndMessagesAgree(Unix, roots, '/', file);
+
+    [Theory]
+    [InlineData(@"C:\Users|C:\Users\al\Mods", @"C:\Users\al\Mods\x.package")]
+    [InlineData(@"C:\Users\al\Mods|C:\Users", @"C:\Users\al\Mods\x.package")]
+    [InlineData(@"D:\|D:\Docs\al\Mods", @"D:\Docs\al\Mods\x.package")]
+    public void PackageDisplayPathAndWithRoots_Windows_NestedRoots_ShowTheSameRootName(string roots, string file) =>
+        PathsAndMessagesAgree(Windows, roots, '\\', file);
 
     [Fact]
     public void PackageDisplayPathAndWithRoots_IssueExampleThree_ExactText()

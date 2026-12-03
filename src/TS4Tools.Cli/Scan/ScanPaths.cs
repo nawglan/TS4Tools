@@ -212,7 +212,11 @@ internal static class ScanPaths
         return prefix + fromRoot.Replace('\\', '/');
     }
 
-    /// <summary><paramref name="redactor"/> plus each root, replaced with its name.</summary>
+    /// <summary>
+    /// <paramref name="redactor"/> plus each root, replaced with its name. The longest path wins, so a message about a
+    /// package shows the deepest root that holds it. <see cref="ScanEngine.FindPackages"/> gives the package to that
+    /// root too, so the package path starts with the same name (GitHub issue 206).
+    /// </summary>
     public static PathRedactor WithRoots(PathRedactor redactor, IEnumerable<ScanRoot> roots) =>
         redactor.With(roots.Select(r => new PathReplacement(r.FullPath, r.Name)));
 }

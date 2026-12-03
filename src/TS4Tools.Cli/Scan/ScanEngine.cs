@@ -203,23 +203,36 @@ internal static partial class ScanEngine
     /// Finds *.package files under each root (a root may also be a single package file). The display paths do not
     /// hold the folders that <paramref name="redactor"/> hides (see <see cref="ScanPaths.PackageDisplayPath"/>).
     /// </summary>
+    /// <remarks>
+    /// A package that two roots hold goes to the deepest of them, in any command-line order (GitHub issue 206). So for
+    /// <c>scan /a /a/Mods</c> the path of <c>/a/Mods/x.package</c> is <c>Mods/x.package</c>. The messages
+    /// (<see cref="ScanPaths.WithRoots"/>) replace the longest root path, so they show the same root.
+    /// </remarks>
     /// <exception cref="CliException">A root does not exist.</exception>
     public static List<(string FullPath, string Display)> FindPackages(IReadOnlyList<ScanRoot> roots, PathRedactor redactor)
     {
-        var result = new List<(string, string)>();
         // Keyed by identity (the root's identity plus the path below the root), so a package that two roots hold is
         // scanned one time, also when one root reaches it through a symbolic link or another letter case. The files are
         // still opened under the path as given, so messages keep the user's spelling. The identity has the limits of
         // ScanPaths.Identity: a hard link counts as another file.
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        // Each key starts with the identity of the root that finds it, so of two roots with one key the deeper root has
+        // the longer identity. Two such identities of the same length are one root, and NameRoots joins them. The first
+        // root in command-line order still wins a tie, so the result does not depend on chance.
+        var found = new Dictionary<string, (int Depth, string FullPath, string Display)>(StringComparer.Ordinal);
+        void Offer(string key, int depth, string fullPath, string display)
+        {
+            if (!found.TryGetValue(key, out var other) || depth > other.Depth) found[key] = (depth, fullPath, display);
+        }
+
         bool several = roots.Count > 1;
         foreach (var root in roots)
         {
             string full = root.FullPath, name = root.Name;
+            int depth = root.Identity.Length;
             if (File.Exists(full))
             {
                 // A package file given as a root shows as the root's name.
-                if (seen.Add(root.Identity)) result.Add((full, name));
+                Offer(root.Identity, depth, full, name);
                 continue;
             }
             if (!Directory.Exists(full))
@@ -233,12 +246,11 @@ internal static partial class ScanEngine
                 AttributesToSkip = FileAttributes.ReparsePoint,
             };
             foreach (var file in Directory.EnumerateFiles(full, "*.package", options))
-            {
-                if (!seen.Add(Path.Join(root.Identity, Path.GetRelativePath(full, file)))) continue;
-                result.Add((file, ScanPaths.PackageDisplayPath(redactor, full, file, prefix)));
-            }
+                Offer(Path.Join(root.Identity, Path.GetRelativePath(full, file)), depth, file,
+                    ScanPaths.PackageDisplayPath(redactor, full, file, prefix));
         }
-        result.Sort((a, b) => string.CompareOrdinal(a.Item2, b.Item2));
+        var result = found.Values.Select(p => (p.FullPath, p.Display)).ToList();
+        result.Sort((a, b) => string.CompareOrdinal(a.Display, b.Display));
         return result;
     }
 

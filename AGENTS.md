@@ -156,7 +156,9 @@ Documents folder outside the profile) gets a number (`~#2`). `rootDetails` in th
 of each root and says whether its name has a number. A position is 1-based among the path arguments, and options do not
 count. Paths that name the same folder or file are one root, scanned one time, and `scan` writes a warning line for
 each other path. The file system decides it (a symbolic link, letter case on a file system that ignores case, `Mods` and
-`./Mods`, a Windows short name of an existing folder). A hard link to a package file counts as another file.
+`./Mods`, a Windows short name of an existing folder). A hard link to a package file counts as another file. When one
+root is below another root, a package goes to the deepest root that holds it, in any order: `scan /a /a/Mods` shows
+`/a/Mods/x.package` as `Mods/x.package`, in its package path and in its messages.
 
 ### Typed edits (library script)
 
