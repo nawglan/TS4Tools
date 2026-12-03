@@ -2479,13 +2479,15 @@ public partial class MainWindowViewModel
             return;
         }
 
+        // Built outside the try below, so that a bug in the text is not reported as a clipboard failure.
+        var list = NormaliseLines(ExportFailuresListText(folder, total, log, end, notTried));
         var prompt = message;
         while (await ResourceOpsDialogs.AskChoiceAsync(prompt, "Export", ["_Copy List", "Close"],
             defaultIndex: 1, cancelIndex: 1) == 0)
         {
             try
             {
-                await ResourceOpsDialogs.SetClipboardTextAsync(NormaliseLines(ExportFailuresListText(folder, total, log, end, notTried)));
+                await ResourceOpsDialogs.SetClipboardTextAsync(list);
             }
             // Broad on purpose: what the clipboard throws depends on the platform (on Windows a TimeoutException when
             // another program holds it, or a COM error), and the list must not be lost to the crash handler.

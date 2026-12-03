@@ -546,7 +546,8 @@ public sealed class ExportFolderFailureTests : IDisposable
         for (var i = 0; i < 12; i++) _fileSystem.SetupFile(OutFile(i), [1]);
         _ops.OverwriteAnswers.Enqueue(OverwritePromptResult.YesToAll);
         _fileSystem.WriteBytesError = p => new UnauthorizedAccessException($"Access to the path '{p}' is denied.");
-        _ops.ChoiceAnswer = 0;
+        _ops.ChoiceAnswers.Enqueue(0);
+        _ops.ChoiceAnswer = 1;
 
         await vm.ExportToFolderCommand.ExecuteAsync(null);
 
@@ -597,7 +598,7 @@ public sealed class ExportFolderFailureTests : IDisposable
     [Fact]
     public async Task ExportToFolder_PartialFilesPastTheTenth_AreCountedAndListedOnTheClipboard()
     {
-        // The check for a partial file that could not be deleted is made for every kept failure, not only the listed.
+        // The check for a partial file that could not be deleted is made for every failure, not only the listed ones.
         var path = await CreatePackageFileAsync(12);
         var vm = await OpenSelectedAsync(path);
         _ops.ExportFolders.Enqueue(OutDir);
@@ -605,7 +606,8 @@ public sealed class ExportFolderFailureTests : IDisposable
         _fileSystem.WriteBytesError = p => writes++ % 2 == 0 ? DiskFullAt(p) : NetworkGoneAt(p);
         _fileSystem.FailedWriteLeavesPartialFile = true;
         _fileSystem.FailDelete = p => p == OutFile(11);
-        _ops.ChoiceAnswer = 0;
+        _ops.ChoiceAnswers.Enqueue(0);
+        _ops.ChoiceAnswer = 1;
 
         await vm.ExportToFolderCommand.ExecuteAsync(null);
 
@@ -635,6 +637,7 @@ public sealed class ExportFolderFailureTests : IDisposable
         _ops.ClipboardTextErrors.Enqueue(new TimeoutException("The clipboard is busy."));
         _ops.ChoiceAnswers.Enqueue(0);
         _ops.ChoiceAnswers.Enqueue(0);
+        _ops.ChoiceAnswer = 1;
 
         await vm.ExportToFolderCommand.ExecuteAsync(null);
 
@@ -657,7 +660,7 @@ public sealed class ExportFolderFailureTests : IDisposable
         FailEveryWriteWithTwoCauses();
         _ops.ClipboardTextErrors.Enqueue(new TimeoutException("The clipboard is busy."));
         _ops.ChoiceAnswers.Enqueue(0);
-        _ops.ChoiceAnswers.Enqueue(1);
+        _ops.ChoiceAnswer = 1;
 
         await vm.ExportToFolderCommand.ExecuteAsync(null);
 
@@ -682,11 +685,13 @@ public sealed class ExportFolderFailureTests : IDisposable
             var n = writes++;
             return n < 12 && n % 2 == 1 ? NetworkGoneAt(p) : DiskFullAt(p);
         };
-        _ops.ChoiceAnswer = 0;
+        _ops.ChoiceAnswers.Enqueue(0);
+        _ops.ChoiceAnswer = 1;
 
         await vm.ExportToFolderCommand.ExecuteAsync(null);
 
         WriteAttempts().Should().HaveCount(17);
+        _ops.Choices.Should().ContainSingle();
         _ops.ClipboardText.Should().NotBeNull();
         vm.StatusMessage.Should().Be(
             "Copied the list of 17 failed files to the clipboard. " +
@@ -706,11 +711,13 @@ public sealed class ExportFolderFailureTests : IDisposable
             if (busy.Completed == 12) vm.StopBusyCommand.Execute(null);
             return Task.CompletedTask;
         };
-        _ops.ChoiceAnswer = 0;
+        _ops.ChoiceAnswers.Enqueue(0);
+        _ops.ChoiceAnswer = 1;
 
         await vm.ExportToFolderCommand.ExecuteAsync(null);
 
         WriteAttempts().Should().HaveCount(12);
+        _ops.Choices.Should().ContainSingle();
         _ops.ClipboardText.Should().NotBeNull();
         vm.StatusMessage.Should().Be(
             $"Copied the list of 12 failed files to the clipboard. Stopped. 0 of 14 files written to {OutDir} (12 errors).");
@@ -728,7 +735,8 @@ public sealed class ExportFolderFailureTests : IDisposable
         FailEveryWriteWithTwoCauses();
         _fileSystem.FailedWriteLeavesPartialFile = true;
         _fileSystem.FailDelete = p => p == OutFile(count - 1);
-        _ops.ChoiceAnswer = 0;
+        _ops.ChoiceAnswers.Enqueue(0);
+        _ops.ChoiceAnswer = 1;
 
         await vm.ExportToFolderCommand.ExecuteAsync(null);
 
