@@ -139,12 +139,15 @@ public class ExtListTests
         // The legacy TextResources.txt names these three types ("Audio controllers", "Audio Submix", "Various
         // configuration bits"), and the legacy Extensions.txt does not. Legacy shows them as UNKN, and no resource
         // of these types is in the game install to show what they hold, so they keep the legacy result.
+        // If one of them gets a line in TS4ToolsExtensions.txt, or another wrapper takes it, remove it from here.
         string[] legacyTextTypesWithoutTag = ["0x029E333B", "0x02C9EFF2", "0x1F886EAD"];
 
         // Compared as text, so that a failure names the type in the form that the list files use.
         wrapped.Where(type => !ExtList.IsKnown(type)).Select(type => $"0x{type:X8}").Should().BeEquivalentTo(
             legacyTextTypesWithoutTag,
-            "a type that TextResource wraps needs a line '0xTTTTTTTT  _XML   .xml' in TS4ToolsExtensions.txt");
+            "a type that TextResource wraps needs a line in TS4ToolsExtensions.txt ('0xTTTTTTTT  _XML   .xml' for " +
+            "XML text), and a type of legacyTextTypesWithoutTag that has a line now, or that TextResource does " +
+            "not wrap now, must leave that list");
     }
 
     [Fact]

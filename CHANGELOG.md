@@ -31,7 +31,8 @@ XML types without a legacy tag (`ExtList`):
 - Five more types that `TextResource` already wraps get the tag `_XML` and the extension `.xml` from `ExtList`
   (`TS4Tools.Core`): `0x053A3E7B` (locomotion builder), `0x27C01D95` (walkstyle), `0x669499DC` (credits),
   `0x73CB32C2` (effects) and `0x9AFE47F5` (locomotion config). 0.5.0 gave `UNKN` and `.bnry`.
-- `ExtList.IsKnown` is true for them, and `ExtList.KnownTypes` lists them.
+- `ExtList.IsKnown` is true for them, and `ExtList.KnownTypes` lists them. `SpecificResource.LongName` starts with
+  `_XML-` for them. 0.5.0 gave `UNKN-`.
 - `ts4tools unpack` writes `.xml` files for them, and `ts4tools list` shows `_XML`. `ts4tools pack` still packs a
   directory that an older build unpacked with `.bnry` names, because it takes the file names from `manifest.json`.
 - The reports of `ts4tools scan` show the tag `_XML` for them. The counts do not change.

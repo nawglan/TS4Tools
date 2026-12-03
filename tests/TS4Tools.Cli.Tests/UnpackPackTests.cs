@@ -197,7 +197,8 @@ public class UnpackPackTests
             [new(key, Encoding.UTF8.GetBytes("<LocomotionBuilder />"))]);
         string dir = scratch.PathOf("unpacked");
 
-        (await CliRunner.RunAsync("unpack", package, dir)).ExitCode.Should().Be(0);
+        var unpack = await CliRunner.RunAsync("unpack", package, dir);
+        unpack.ExitCode.Should().Be(0, unpack.Err);
         File.Exists(Path.Combine(dir, "resources", "053A3E7B_00000000_0000000000001234.xml")).Should().BeTrue();
 
         var list = await CliRunner.RunAsync("list", package);
