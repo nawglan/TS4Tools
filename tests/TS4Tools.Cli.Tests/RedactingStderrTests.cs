@@ -319,52 +319,54 @@ public class RedactingStderrTests
     }
 
     [Fact]
-    public void NothingHiddenWarning_RedactorHidesNothing_GivesTextWithoutTheProfileFolder()
+    public void RedactorFallbackWarning_None_GivesNullAndWritesNothing()
     {
-        var none = new PathRedactor(null, null, PathRules.Unix);
+        CliApp.RedactorFallbackWarning(PathRedactorFallback.None).Should().BeNull();
+        var writer = new StringWriter();
 
-        var text = CliApp.NothingHiddenWarning(none, "/home/al");
+        CliApp.WriteRedactorFallbackWarning(writer, PathRedactorFallback.None);
 
-        text.Should().NotBeNullOrWhiteSpace();
-        text.Should().NotContain("/home/al").And.NotContain("al/");
-        text.Should().NotContain("\n");
+        writer.ToString().Should().BeEmpty();
     }
 
     [Fact]
-    public void NothingHiddenWarning_WindowsRules_GivesTextWithoutTheProfileFolder()
+    public void WriteRedactorFallbackWarning_HidesNothing_WritesOneWarningLine() =>
+        AssertOneWarningLine(PathRedactorFallback.HidesNothing);
+
+    [Fact]
+    public void WriteRedactorFallbackWarning_ProfileOnly_WritesOneWarningLine() =>
+        AssertOneWarningLine(PathRedactorFallback.ProfileOnly);
+
+    private static void AssertOneWarningLine(PathRedactorFallback fallback)
     {
-        var none = new PathRedactor(null, null, PathRules.Windows);
+        var writer = new StringWriter();
 
-        var text = CliApp.NothingHiddenWarning(none, @"C:\Users\John Smith");
+        CliApp.WriteRedactorFallbackWarning(writer, fallback);
 
-        text.Should().NotBeNullOrWhiteSpace();
-        text.Should().NotContain("John").And.NotContain("Users");
+        var text = writer.ToString();
+        text.Should().StartWith("warning: ").And.EndWith(Environment.NewLine);
+        text.TrimEnd().Should().NotContain("\n");
+        text.Should().Contain("issue");
     }
 
     [Fact]
-    public void NothingHiddenWarning_RedactorHidesAFolder_GivesNull()
+    public void RedactorFallbackWarning_TheTwoLevelsHaveDifferentText() =>
+        CliApp.RedactorFallbackWarning(PathRedactorFallback.HidesNothing)
+            .Should().NotBe(CliApp.RedactorFallbackWarning(PathRedactorFallback.ProfileOnly));
+
+    [Fact]
+    public void WriteRedactorFallbackWarning_WriterThrowsIOException_DoesNotThrow() =>
+        FluentActions.Invoking(() => CliApp.WriteRedactorFallbackWarning(new ThrowingWriter(), PathRedactorFallback.HidesNothing))
+            .Should().NotThrow();
+
+    private sealed class ThrowingWriter : TextWriter
     {
-        CliApp.NothingHiddenWarning(Redactor, "/home/al").Should().BeNull();
-    }
+        public override Encoding Encoding => Encoding.UTF8;
 
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("/")]
-    public void NothingHiddenWarning_NoProfileFolderOrARoot_GivesNull(string? profileFolder)
-    {
-        var none = new PathRedactor(null, null, PathRules.Unix);
+        public override void Write(char value) => throw new IOException("closed");
 
-        CliApp.NothingHiddenWarning(none, profileFolder).Should().BeNull();
-    }
+        public override void Write(string? value) => throw new IOException("closed");
 
-    [Theory]
-    [InlineData("C:\\")]
-    [InlineData("")]
-    public void NothingHiddenWarning_WindowsRoot_GivesNull(string profileFolder)
-    {
-        var none = new PathRedactor(null, null, PathRules.Windows);
-
-        CliApp.NothingHiddenWarning(none, profileFolder).Should().BeNull();
+        public override void WriteLine(string? value) => throw new IOException("closed");
     }
 }

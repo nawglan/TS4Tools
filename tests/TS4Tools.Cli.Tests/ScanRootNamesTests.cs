@@ -183,8 +183,10 @@ public class ScanRootNamesTests
             .Select(r => r.Name).Should().Equal("Mods", "Mods#2");
 
     /// <summary>
-    /// For each package, as <see cref="ScanEngine.FindPackages"/> finds it (below the deepest root that holds it): the
-    /// package path and the message start with the same name, and each name stands for one folder only.
+    /// For each package, given to the deepest root that holds it: the package path and the message start with the same
+    /// name, and each name stands for one folder only. These cases test <see cref="ScanPaths.WithRoots"/> and
+    /// <see cref="ScanPaths.PackageDisplayPath"/> under the path rules of other systems. The helper picks the root
+    /// itself. <see cref="ScanNestedRootsTests"/> tests how <see cref="ScanEngine.FindPackages"/> picks it.
     /// </summary>
     private static void PathsAndMessagesAgree(PathRedactor redactor, string roots, char separator, params string[] files)
     {
@@ -205,7 +207,9 @@ public class ScanRootNamesTests
         foreach (string file in files)
         {
             // The identities of these roots are their path text, so the longest one is the deepest root.
-            var root = named.Where(r => rules.TryGetRelativePath(file, r.FullPath, out _)).MaxBy(r => r.Identity.Length)!;
+            var holders = named.Where(r => rules.TryGetRelativePath(file, r.FullPath, out _)).ToList();
+            holders.Should().NotBeEmpty($"a root must hold {file}");
+            var root = holders.MaxBy(r => r.Identity.Length)!;
             string prefix = named.Count > 1 ? ScanPaths.Prefix(redactor, root.Name) : string.Empty;
             string display = ScanPaths.PackageDisplayPath(redactor, root.FullPath, file, prefix);
             string message = messages.Redact(file);

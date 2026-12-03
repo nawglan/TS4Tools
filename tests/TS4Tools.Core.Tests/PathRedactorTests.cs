@@ -230,6 +230,31 @@ public class PathRedactorTests
             .Should().BeSameAs(PathRedactor.None);
 
     [Fact]
+    public void CreateCounted_FirstFactoryWorks_ReportsNoFailure()
+    {
+        var (redactor, failures) = PathRedactor.CreateCounted(() => Unix(), () => throw new InvalidOperationException("alias"));
+        failures.Should().Be(0);
+        redactor.Redact("'/home/al/x'").Should().Be("'~/x'");
+    }
+
+    [Fact]
+    public void CreateCounted_FirstFactoryThrows_ReportsOneFailure()
+    {
+        var (redactor, failures) = PathRedactor.CreateCounted(() => throw new InvalidOperationException("alias"), () => Unix());
+        failures.Should().Be(1);
+        redactor.Redact("'/home/al/x'").Should().Be("'~/x'");
+    }
+
+    [Fact]
+    public void CreateCounted_AllFactoriesThrow_ReportsAllFailuresAndNone()
+    {
+        var (redactor, failures) = PathRedactor.CreateCounted(
+            () => throw new InvalidOperationException("alias"), () => throw new PlatformNotSupportedException());
+        failures.Should().Be(2);
+        redactor.Should().BeSameAs(PathRedactor.None);
+    }
+
+    [Fact]
     public void Redact_TextWithoutASeparator_IsTheSameInstance()
     {
         string text = "IOException: the file is locked";

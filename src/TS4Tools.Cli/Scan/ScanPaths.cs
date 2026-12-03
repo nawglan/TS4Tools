@@ -217,8 +217,57 @@ internal static class ScanPaths
     /// package shows the deepest root that holds it. <see cref="ScanEngine.FindPackages"/> gives the package to that
     /// root too, so the package path starts with the same name (GitHub issue 206).
     /// </summary>
+    /// <remarks>
+    /// <see cref="ScanEngine.FindPackages"/> picks the root with the longest identity, and this redactor picks the
+    /// longest path text. The two rules pick the same root only because the search does not follow a link below a
+    /// root. A change of that search needs a new rule.
+    /// </remarks>
     public static PathRedactor WithRoots(PathRedactor redactor, IEnumerable<ScanRoot> roots) =>
         redactor.With(roots.Select(r => new PathReplacement(r.FullPath, r.Name)));
+
+    /// <summary>
+    /// <paramref name="redactor"/> plus each hidden folder as a root reaches it through its identity. An example is a
+    /// root <c>/tmp/alias</c> that is a symbolic link to <c>/home</c>: <c>/tmp/alias/al</c> then shows as <c>~</c>,
+    /// as <c>/home/al</c> does. The redactor knows a hidden folder only by its path text, so without this the account
+    /// name shows in the package paths and messages below such a root.
+    /// </summary>
+    /// <remarks>
+    /// The method adds a path only for a hidden folder strictly below the identity of a root. A root whose identity is
+    /// the hidden folder keeps its own name (<see cref="NameRoots"/>). The method adds no path that is the same text as
+    /// a hidden folder, for example a root <c>/var/x</c> whose identity is <c>/private/var/x</c> on macOS. It skips a
+    /// hidden folder that is not a full path on this system, or that the canonicalizer cannot resolve.
+    /// </remarks>
+    /// <param name="redactor">The redactor that hides folders in the report.</param>
+    /// <param name="roots">The roots of the scan (<see cref="NameRoots"/>).</param>
+    /// <param name="canonicalizer">The instance that gave the identities of <paramref name="roots"/>.</param>
+    public static PathRedactor WithHiddenFolderAliases(
+        PathRedactor redactor, IReadOnlyList<ScanRoot> roots, PathCanonicalizer canonicalizer)
+    {
+        var rules = redactor.Rules;
+        var aliases = new List<PathReplacement>();
+        foreach (var hidden in redactor.Replacements)
+        {
+            if (!Path.IsPathFullyQualified(hidden.Path)) continue;
+            string identity;
+            try
+            {
+                identity = canonicalizer.Resolve(hidden.Path);
+            }
+            // The path text is not valid on this system, for example a fake redactor of a test.
+            catch (ArgumentException)
+            {
+                continue;
+            }
+            foreach (var root in roots)
+            {
+                if (!rules.TryGetRelativePath(identity, root.Identity, out string below) || below.Length == 0) continue;
+                string alias = rules.TrimSeparators(root.FullPath) + Path.DirectorySeparatorChar + below;
+                if (!redactor.Replacements.Any(r => rules.PathEquals(r.Path, alias)))
+                    aliases.Add(new PathReplacement(alias, hidden.Replacement));
+            }
+        }
+        return aliases.Count == 0 ? redactor : redactor.With(aliases);
+    }
 }
 
 /// <summary>

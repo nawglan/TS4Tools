@@ -204,9 +204,16 @@ internal static partial class ScanEngine
     /// hold the folders that <paramref name="redactor"/> hides (see <see cref="ScanPaths.PackageDisplayPath"/>).
     /// </summary>
     /// <remarks>
+    /// <para>
     /// A package that two roots hold goes to the deepest of them, in any command-line order (GitHub issue 206). So for
     /// <c>scan /a /a/Mods</c> the path of <c>/a/Mods/x.package</c> is <c>Mods/x.package</c>. The messages
     /// (<see cref="ScanPaths.WithRoots"/>) replace the longest root path, so they show the same root.
+    /// </para>
+    /// <para>
+    /// The package rule (the longest identity) and the message rule (the longest path text) pick the same root only
+    /// because the search does not follow a link below a root (<see cref="FileAttributes.ReparsePoint"/>). A change of
+    /// that option needs a new rule.
+    /// </para>
     /// </remarks>
     /// <exception cref="CliException">A root does not exist.</exception>
     public static List<(string FullPath, string Display)> FindPackages(IReadOnlyList<ScanRoot> roots, PathRedactor redactor)
@@ -218,38 +225,43 @@ internal static partial class ScanEngine
         // Each key starts with the identity of the root that finds it, so of two roots with one key the deeper root has
         // the longer identity. Two such identities of the same length are one root, and NameRoots joins them. The first
         // root in command-line order still wins a tie, so the result does not depend on chance.
-        var found = new Dictionary<string, (int Depth, string FullPath, string Display)>(StringComparer.Ordinal);
-        void Offer(string key, int depth, string fullPath, string display)
+        var found = new Dictionary<string, (ScanRoot Root, string FullPath)>(StringComparer.Ordinal);
+        void Offer(string key, ScanRoot root, string fullPath)
         {
-            if (!found.TryGetValue(key, out var other) || depth > other.Depth) found[key] = (depth, fullPath, display);
+            if (!found.TryGetValue(key, out var other) || root.Identity.Length > other.Root.Identity.Length)
+                found[key] = (root, fullPath);
         }
 
         bool several = roots.Count > 1;
         foreach (var root in roots)
         {
-            string full = root.FullPath, name = root.Name;
-            int depth = root.Identity.Length;
+            string full = root.FullPath;
             if (File.Exists(full))
             {
-                // A package file given as a root shows as the root's name.
-                Offer(root.Identity, depth, full, name);
+                Offer(root.Identity, root, full);
                 continue;
             }
             if (!Directory.Exists(full))
                 throw new CliException($"path not found: {redactor.Redact(root.Given)}");
-            string prefix = several ? ScanPaths.Prefix(redactor, name) : string.Empty;
             var options = new EnumerationOptions
             {
                 RecurseSubdirectories = true,
                 IgnoreInaccessible = true,
                 MatchCasing = MatchCasing.CaseInsensitive,
+                // Do not follow a link below a root. The package rule (the longest identity) and the message rule of
+                // ScanPaths.WithRoots (the longest path text) pick the same root only because of this. A change of this
+                // option needs a new rule.
                 AttributesToSkip = FileAttributes.ReparsePoint,
             };
             foreach (var file in Directory.EnumerateFiles(full, "*.package", options))
-                Offer(Path.Join(root.Identity, Path.GetRelativePath(full, file)), depth, file,
-                    ScanPaths.PackageDisplayPath(redactor, full, file, prefix));
+                Offer(Path.Join(root.Identity, Path.GetRelativePath(full, file)), root, file);
         }
-        var result = found.Values.Select(p => (p.FullPath, p.Display)).ToList();
+        // The display path only for the root that wins each package. A package file given as a root (its path is the
+        // root's path) shows as the root's name.
+        var result = found.Values.Select(p => (p.FullPath, Display: p.FullPath == p.Root.FullPath
+            ? p.Root.Name
+            : ScanPaths.PackageDisplayPath(redactor, p.Root.FullPath, p.FullPath,
+                several ? ScanPaths.Prefix(redactor, p.Root.Name) : string.Empty))).ToList();
         result.Sort((a, b) => string.CompareOrdinal(a.Display, b.Display));
         return result;
     }
@@ -257,7 +269,8 @@ internal static partial class ScanEngine
     /// <summary>
     /// Scans every package under <paramref name="roots"/>. Every text in the report (root names, package paths,
     /// messages) hides the folders of <paramref name="redactor"/>, and in messages each root's full path is replaced
-    /// with its name. <see cref="ScanPaths.NameRoots"/> gives each root a distinct name.
+    /// with its name. <see cref="ScanPaths.NameRoots"/> gives each root a distinct name. A hidden folder below a root
+    /// that is a symbolic link is hidden too (<see cref="ScanPaths.WithHiddenFolderAliases"/>).
     /// </summary>
     /// <param name="droppedRoot">
     /// Called for each path argument that names the same root as another argument, in command-line order, before any
@@ -273,14 +286,14 @@ internal static partial class ScanEngine
         CancellationToken cancellationToken)
     {
         var sw = Stopwatch.StartNew();
-        var named = ScanPaths.NameRoots(redactor, Spellings(roots, cancellationToken));
+        var (named, aliased) = NamedRoots(roots, redactor, cancellationToken);
         var report = new ScanReport { Roundtrip = options.Roundtrip, TypeFilter = options.Types };
         report.RootDetails.AddRange(named.Select(r => new ScanRootDetail(r.Name, r.PathArguments, r.GeneratedName)));
         // Before FindPackages, so the caller can tell it also when a later root does not exist.
         if (droppedRoot != null)
             foreach (var dropped in DroppedRoots(named, PathKind)) droppedRoot(dropped);
-        var packages = FindPackages(named, redactor);
-        var messages = ScanPaths.WithRoots(redactor, named);
+        var packages = FindPackages(named, aliased);
+        var messages = ScanPaths.WithRoots(aliased, named);
 
         // Largest first, so the big packages do not form a long single-threaded tail.
         var order = packages
@@ -318,7 +331,9 @@ internal static partial class ScanEngine
     }
 
     /// <summary>
-    /// The given spelling, the full path and the identity of each root, in command-line order.
+    /// The named roots (<see cref="ScanPaths.NameRoots"/>), and <paramref name="redactor"/> plus each hidden folder as
+    /// a root reaches it (<see cref="ScanPaths.WithHiddenFolderAliases"/>). The root names come from
+    /// <paramref name="redactor"/> itself.
     /// </summary>
     /// <remarks>
     /// The <see cref="PathCanonicalizer"/> is a local of this method and not of the async <see cref="ScanAsync"/>. In
@@ -326,12 +341,20 @@ internal static partial class ScanEngine
     /// folder listings that the canonicalizer keeps are released before the packages are read, in every build (GitHub
     /// issue 210).
     /// </remarks>
+    private static (List<ScanRoot> Named, PathRedactor Aliased) NamedRoots(
+        IReadOnlyList<string> roots, PathRedactor redactor, CancellationToken cancellationToken)
+    {
+        // One instance for all roots and hidden folders: it lists each folder one time.
+        var canonicalizer = new PathCanonicalizer();
+        var named = ScanPaths.NameRoots(redactor, Spellings(roots, canonicalizer, cancellationToken));
+        return (named, ScanPaths.WithHiddenFolderAliases(redactor, named, canonicalizer));
+    }
+
+    /// <summary>The given spelling, the full path and the identity of each root, in command-line order.</summary>
     private static List<(string Given, string FullPath, string Identity)> Spellings(
-        IReadOnlyList<string> roots, CancellationToken cancellationToken)
+        IReadOnlyList<string> roots, PathCanonicalizer canonicalizer, CancellationToken cancellationToken)
     {
         var spellings = new List<(string Given, string FullPath, string Identity)>(roots.Count);
-        // One instance for all roots: it lists each folder one time.
-        var canonicalizer = new PathCanonicalizer();
         foreach (string r in roots)
         {
             // The identity reads the file system, so a long list of roots stops when the user cancels.

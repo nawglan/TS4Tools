@@ -97,18 +97,25 @@ Command-line tool (`ts4tools`), paths in error text:
   first spelling. So `scan /tmp/home-link ~` names the root `~`. For `scan /tmp/alias /home`, where `/tmp/alias` is a
   link to `/home`, the root keeps `/home`, and a package in the profile folder has a path that starts with `~/`. A root
   that is a symbolic link keeps its own name.
+- A hidden folder below a `scan` root that is a symbolic link shows as its token too. With `/tmp/alias` a link to
+  `/home`, `scan /tmp/alias` gives `~/Mods/x.package`, in the package path and in its messages. Before, the path
+  showed the account name: `al/Mods/x.package`.
 - Limits: a hard link to a package file counts as another file. When `scan` cannot list the parent folder of a root,
   it does not match another letter case of the root's name.
 - When one `scan` root is below another root, a package goes to the deepest root that holds it, in any command-line
   order. For `scan /a /a/Mods`, the path of `/a/Mods/x.package` is now `Mods/x.package`. Before, the package went to
   the first root in command-line order, so its path was `a/Mods/x.package`, but a message about it showed
   `Mods/x.package`. The package paths of a scan with nested roots change, so a script that compares them with an
-  older report sees other paths.
+  older report sees other paths. `formatVersion` does not change.
 - The same rule holds for a package file below a folder root: `scan /a /a/x.package` gives the path `x.package`, not
   `a/x.package`. For a root inside the profile folder and a root above it, the package path starts with the inner
   root: `scan /home ~/Mods` gives `Mods/x.package`, not `~/Mods/x.package`.
 - On Windows, a `scan` root on a network share, for example `\\nas\mods`, shows as the share name `mods`. Before, it
   showed as the full `\\server\share` path.
+- When the tool cannot build its full list of folders to hide, each command writes one more line on stderr at the
+  start of the run, also with `scan --quiet`. The line starts with `warning: this run` and says if the run hides only
+  the plain form of the profile folder, or no folder. Before, only a trace listener got a sign of this state. No known
+  input causes it. stdout does not change.
 - No other root name changes. A scan of one root, or of roots with different names, gives the output that the items
   above describe.
 

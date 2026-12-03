@@ -35,7 +35,7 @@ public class ScanRootIdentityTests
         Assert.SkipWhen(FoldsCase(folder), "temp directory is on a case-insensitive file system");
 
     /// <summary>Creates a symbolic link, or skips the test when the system does not allow it.</summary>
-    private static void CreateLink(string link, string target, bool isFolder)
+    internal static void CreateLink(string link, string target, bool isFolder)
     {
         try
         {

@@ -53,7 +53,9 @@ internal static class ScanCommand
         package file counts as another file. When scan cannot list the parent folder of a path,
         it does not match another letter case of the path's name. When one root is below another
         root, a package goes to the deepest root that holds it, in any command-line order: for
-        'scan /a /a/Mods', the path of '/a/Mods/x.package' is 'Mods/x.package'.
+        'scan /a /a/Mods', the path of '/a/Mods/x.package' is 'Mods/x.package'. A hidden folder
+        below a root that is a symbolic link shows as its token too: when '/tmp/alias' is a link
+        to '/home', 'scan /tmp/alias' gives '~/Mods/x.package'.
 
         Options:
           --json <file>       Write the full report as JSON.

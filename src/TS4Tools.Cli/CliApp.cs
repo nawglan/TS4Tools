@@ -32,19 +32,40 @@ internal sealed record CliContext(TextWriter Out, RedactingTextWriter Err, Cance
 internal static class CliApp
 {
     /// <summary>
-    /// The text of the warning for a run that hides no folder although the system has a profile folder, or null
-    /// (GitHub issue 218). <see cref="PathRedactor.Default"/> is in that state when it cannot build its list of folders.
-    /// The output then shows the account name. The text holds no folder name, because nothing hides it. The caller
-    /// adds the <c>warning: </c> prefix. No legacy equivalent (s4pe has no CLI).
+    /// The text of the warning for a run whose <see cref="PathRedactor.Default"/> lost part of its work (GitHub issue
+    /// 218), or null when it lost none. The text holds no folder name, because the output can show it. The caller adds
+    /// the <c>warning: </c> prefix. No legacy equivalent (s4pe has no CLI).
     /// </summary>
-    /// <param name="redactor">The redactor of this run.</param>
-    /// <param name="profileFolder">The profile folder that the system reports; null, empty or a root gives no warning.</param>
-    internal static string? NothingHiddenWarning(PathRedactor redactor, string? profileFolder)
+    internal static string? RedactorFallbackWarning(PathRedactorFallback fallback) => fallback switch
     {
-        ArgumentNullException.ThrowIfNull(redactor);
-        if (redactor.Replacements.Count != 0 || redactor.Rules.IsRootOrEmpty(profileFolder)) return null;
-        return "this run does not hide the user profile folder in its output. "
-            + "Remove the folder name by hand before you paste output into an issue.";
+        PathRedactorFallback.HidesNothing =>
+            "this run does not hide the user profile folder in its output, because the tool could not build its list of folders. "
+            + "Remove the account name by hand before you paste output into an issue. "
+            + "Report this warning in an issue of the project, because it shows a defect in the tool.",
+        PathRedactorFallback.ProfileOnly =>
+            "this run hides the user profile folder in its output, but not its other forms, such as a Documents folder outside the profile or a Windows short name like JOHNSM~1. "
+            + "Look for the account name before you paste output into an issue. "
+            + "Report this warning in an issue of the project, because it shows a defect in the tool.",
+        _ => null,
+    };
+
+    /// <summary>
+    /// Writes the <c>warning: </c> line of <see cref="RedactorFallbackWarning"/> to <paramref name="stderr"/> when the
+    /// level has a text. A closed stderr does not stop the tool.
+    /// </summary>
+    internal static void WriteRedactorFallbackWarning(TextWriter stderr, PathRedactorFallback fallback)
+    {
+        ArgumentNullException.ThrowIfNull(stderr);
+        var text = RedactorFallbackWarning(fallback);
+        if (text is null) return;
+        try
+        {
+            stderr.WriteLine("warning: " + text);
+        }
+        catch (IOException)
+        {
+            // stderr is gone: nowhere left to report it.
+        }
     }
 
     private delegate Task<int> CommandHandler(ParsedArgs args, CliContext context);
