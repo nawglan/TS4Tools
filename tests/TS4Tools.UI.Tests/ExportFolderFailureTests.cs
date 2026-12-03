@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using TS4Tools.Package;
+using TS4Tools.Privacy;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.Tests.Mocks;
 using TS4Tools.UI.ViewModels;
@@ -37,8 +38,20 @@ public sealed class ExportFolderFailureTests : IDisposable
 
     private static ResourceKey KeyOf(int index) => new(ResourceType, 0, (ulong)(0x1000 + index));
 
-    /// <summary>The export file name of resource <paramref name="index"/> in the folder "/out".</summary>
-    private static string OutFile(int index) => "/out/" + Tgin.From(KeyOf(index)).ToFileName();
+    /// <summary>The folder that the tests export to. The mock file system never touches it.</summary>
+    private const string OutDir = "/out";
+
+    /// <summary>
+    /// The export path of resource <paramref name="index"/> in <paramref name="folder"/> (default <see cref="OutDir"/>),
+    /// built as the product builds it: with <see cref="Path.Combine(string, string)"/>, which gives <c>/out\name</c>
+    /// on Windows.
+    /// </summary>
+    private static string OutFile(int index, string folder = OutDir) =>
+        Path.Combine(folder, Tgin.From(KeyOf(index)).ToFileName());
+
+    /// <summary>True when <paramref name="path"/> is a file directly in <see cref="OutDir"/>, with either separator.</summary>
+    private static bool InOutDir(string path) =>
+        Path.GetDirectoryName(path) == Path.GetDirectoryName(OutFile(0));
 
     /// <summary>
     /// A package with <paramref name="resources"/> resources; those in <paramref name="damaged"/> have a stored
@@ -90,14 +103,17 @@ public sealed class ExportFolderFailureTests : IDisposable
         return vm;
     }
 
-    /// <summary>The paths that the export tried to write in the folder "/out", in order.</summary>
-    private List<string> WriteAttempts() =>
-        _fileSystem.OperationLog.Where(o => o.StartsWith("WriteAllBytesAsync: /out/", StringComparison.Ordinal))
-            .Select(o => o["WriteAllBytesAsync: ".Length..]).ToList();
+    /// <summary>The paths that the export tried to write in <see cref="OutDir"/>, in order.</summary>
+    private List<string> WriteAttempts()
+    {
+        const string prefix = "WriteAllBytesAsync: ";
+        return _fileSystem.OperationLog.Where(o => o.StartsWith(prefix, StringComparison.Ordinal))
+            .Select(o => o[prefix.Length..]).Where(InOutDir).ToList();
+    }
 
+    /// <summary>The files in <see cref="OutDir"/>: those set up by the test and those the export wrote.</summary>
     private Dictionary<string, byte[]> Exported() =>
-        _fileSystem.WrittenFiles.Where(f => f.Key.StartsWith("/out", StringComparison.Ordinal))
-            .ToDictionary(f => f.Key, f => f.Value);
+        _fileSystem.WrittenFiles.Where(f => InOutDir(f.Key)).ToDictionary(f => f.Key, f => f.Value);
 
     private static IOException DiskFullAt(string path) => new($"There is not enough space on the disk: '{path}'", DiskFull);
 
@@ -108,7 +124,7 @@ public sealed class ExportFolderFailureTests : IDisposable
     {
         var path = await CreatePackageFileAsync(3);
         var vm = await OpenSelectedAsync(path);
-        _ops.ExportFolders.Enqueue("/out");
+        _ops.ExportFolders.Enqueue(OutDir);
         _fileSystem.WriteBytesError = p => new UnauthorizedAccessException($"Access to the path '{p}' is denied.");
 
         await vm.ExportToFolderCommand.ExecuteAsync(null);
@@ -119,7 +135,7 @@ public sealed class ExportFolderFailureTests : IDisposable
         _ops.Messages.Should().ContainSingle();
         _ops.MessageTitles.Should().Equal("Export");
         var message = _ops.Messages[0];
-        message.Should().StartWith("3 of 3 files could not be written to /out.");
+        message.Should().StartWith($"3 of 3 files could not be written to {OutDir}.");
         var name = Path.GetFileName(OutFile(0));
         message.Should().Contain($"{name}: Access to the path '{OutFile(0)}' is denied.");
         message.Should().NotContain("stopped");
@@ -132,17 +148,17 @@ public sealed class ExportFolderFailureTests : IDisposable
     {
         var path = await CreatePackageFileAsync(8);
         var vm = await OpenSelectedAsync(path);
-        _ops.ExportFolders.Enqueue("/out");
+        _ops.ExportFolders.Enqueue(OutDir);
         // The message of each failure names its file, so the messages differ; the cause (type and HResult) does not.
         _fileSystem.WriteBytesError = DiskFullAt;
 
         await vm.ExportToFolderCommand.ExecuteAsync(null);
 
         vm.IsBusy.Should().BeFalse();
-        WriteAttempts().Should().Equal(Enumerable.Range(0, 5).Select(OutFile), "the last three files are not tried");
+        WriteAttempts().Should().Equal(Enumerable.Range(0, 5).Select(i => OutFile(i)), "the last three files are not tried");
         _ops.Messages.Should().ContainSingle();
         var message = _ops.Messages[0];
-        message.Should().StartWith("5 of 8 files could not be written to /out.");
+        message.Should().StartWith($"5 of 8 files could not be written to {OutDir}.");
         message.Should().Contain("The export stopped after 5 failures in a row with the same cause. 3 files were not tried.");
         message.Should().Contain($"{Path.GetFileName(OutFile(4))}: There is not enough space on the disk");
         vm.StatusMessage.Should().Be(
@@ -155,7 +171,7 @@ public sealed class ExportFolderFailureTests : IDisposable
     {
         var path = await CreatePackageFileAsync(8);
         var vm = await OpenSelectedAsync(path);
-        _ops.ExportFolders.Enqueue("/out");
+        _ops.ExportFolders.Enqueue(OutDir);
         var writes = 0;
         _fileSystem.WriteBytesError = p => writes++ % 2 == 0 ? DiskFullAt(p) : NetworkGoneAt(p);
 
@@ -172,7 +188,7 @@ public sealed class ExportFolderFailureTests : IDisposable
     {
         var path = await CreatePackageFileAsync(9);
         var vm = await OpenSelectedAsync(path);
-        _ops.ExportFolders.Enqueue("/out");
+        _ops.ExportFolders.Enqueue(OutDir);
         var writes = 0;
         _fileSystem.WriteBytesError = p => writes++ == 4 ? null : DiskFullAt(p);
 
@@ -191,13 +207,13 @@ public sealed class ExportFolderFailureTests : IDisposable
     {
         var path = await CreatePackageFileAsync(7, 0, 1, 2, 3, 4, 5);
         var vm = await OpenSelectedAsync(path);
-        _ops.ExportFolders.Enqueue("/out");
+        _ops.ExportFolders.Enqueue(OutDir);
 
         await vm.ExportToFolderCommand.ExecuteAsync(null);
 
         Exported().Keys.Should().Equal(OutFile(6));
         var message = _ops.Messages.Should().ContainSingle().Which;
-        message.Should().StartWith("6 of 7 files could not be written to /out.");
+        message.Should().StartWith($"6 of 7 files could not be written to {OutDir}.");
         message.Should().Contain($"{Path.GetFileName(OutFile(0))}: Unknown compression format");
         message.Should().NotContain("stopped");
         vm.StatusMessage.Should().Be("Exported 1 resources (6 errors)");
@@ -210,7 +226,7 @@ public sealed class ExportFolderFailureTests : IDisposable
         // The damaged resource is never written, so it says nothing about the folder: the disk is still full.
         var path = await CreatePackageFileAsync(8, 2);
         var vm = await OpenSelectedAsync(path);
-        _ops.ExportFolders.Enqueue("/out");
+        _ops.ExportFolders.Enqueue(OutDir);
         _fileSystem.WriteBytesError = DiskFullAt;
 
         await vm.ExportToFolderCommand.ExecuteAsync(null);
@@ -226,7 +242,7 @@ public sealed class ExportFolderFailureTests : IDisposable
     {
         var path = await CreatePackageFileAsync(2);
         var vm = await OpenSelectedAsync(path);
-        _ops.ExportFolders.Enqueue("/out");
+        _ops.ExportFolders.Enqueue(OutDir);
         _fileSystem.FailedWriteLeavesPartialFile = true;
         _fileSystem.WriteBytesError = p => p == OutFile(0) ? DiskFullAt(p) : null;
 
@@ -243,7 +259,7 @@ public sealed class ExportFolderFailureTests : IDisposable
     {
         var path = await CreatePackageFileAsync(2);
         var vm = await OpenSelectedAsync(path);
-        _ops.ExportFolders.Enqueue("/out");
+        _ops.ExportFolders.Enqueue(OutDir);
         _fileSystem.SetupFile(OutFile(0), [1, 2, 3]);
         _ops.OverwriteAnswers.Enqueue(OverwritePromptResult.Yes);
         _fileSystem.FailedWriteLeavesPartialFile = true;
@@ -257,6 +273,123 @@ public sealed class ExportFolderFailureTests : IDisposable
         _ops.Messages.Should().ContainSingle().Which.Should().Contain(
             $"{Path.GetFileName(OutFile(0))}: There is not enough space on the disk: '{OutFile(0)}' " +
             "The file was there before and may now hold part of the new data.");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ExportToFolder_APartialFileThatCannotBeDeleted_TheDialogSaysItIsStillInTheFolder()
+    {
+        var path = await CreatePackageFileAsync(2);
+        var vm = await OpenSelectedAsync(path);
+        _ops.ExportFolders.Enqueue(OutDir);
+        _fileSystem.FailedWriteLeavesPartialFile = true;
+        _fileSystem.WriteBytesError = p => p == OutFile(0) ? DiskFullAt(p) : null;
+        _fileSystem.FailDelete = p => p == OutFile(0);
+
+        await vm.ExportToFolderCommand.ExecuteAsync(null);
+
+        _fileSystem.OperationLog.Should().Contain($"DeleteFile: {OutFile(0)}");
+        Exported().Should().ContainKey(OutFile(0), "the delete failed");
+        var message = _ops.Messages.Should().ContainSingle().Which;
+        message.Should().Contain(
+            $"{Path.GetFileName(OutFile(0))}: There is not enough space on the disk: '{OutFile(0)}' " +
+            "A file with part of the data is still in the folder.");
+        message.Should().NotContain("was there before");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ExportToFolder_FiveFailedOverwritesInARow_DoNotStopTheExport()
+    {
+        // A read-only or locked file fails on its own: the files after it can still be written.
+        var path = await CreatePackageFileAsync(7);
+        var vm = await OpenSelectedAsync(path);
+        _ops.ExportFolders.Enqueue(OutDir);
+        for (var i = 0; i < 6; i++) _fileSystem.SetupFile(OutFile(i), [1]);
+        _ops.OverwriteAnswers.Enqueue(OverwritePromptResult.YesToAll);
+        var existing = Enumerable.Range(0, 6).Select(i => OutFile(i)).ToHashSet();
+        _fileSystem.WriteBytesError = p => existing.Contains(p) ? new UnauthorizedAccessException($"Access to the path '{p}' is denied.") : null;
+
+        await vm.ExportToFolderCommand.ExecuteAsync(null);
+
+        WriteAttempts().Should().HaveCount(7);
+        Exported()[OutFile(6)].Should().HaveCount(400, "the new file after the failed overwrites is written");
+        _ops.Messages.Should().ContainSingle().Which.Should().StartWith("6 of 7 files could not be written")
+            .And.NotContain("stopped");
+        vm.StatusMessage.Should().Be("Exported 1 resources (6 errors)");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ExportToFolder_AFailedOverwriteBetweenWriteFailures_DoesNotResetTheCount()
+    {
+        var path = await CreatePackageFileAsync(7);
+        var vm = await OpenSelectedAsync(path);
+        _ops.ExportFolders.Enqueue(OutDir);
+        _fileSystem.SetupFile(OutFile(2), [1]);
+        _ops.OverwriteAnswers.Enqueue(OverwritePromptResult.Yes);
+        _fileSystem.WriteBytesError = DiskFullAt;
+
+        await vm.ExportToFolderCommand.ExecuteAsync(null);
+
+        WriteAttempts().Should().Equal(Enumerable.Range(0, 6).Select(i => OutFile(i)),
+            "files 0, 1, 3, 4 and 5 count; the overwrite of file 2 neither counts nor resets the count");
+        _ops.Messages.Should().ContainSingle().Which.Should().StartWith("6 of 7 files could not be written")
+            .And.Contain("The export stopped after 5 failures in a row with the same cause. 1 file was not tried.");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ExportToFolder_ADamagedResourceWhoseFileWasThere_HasNoNoteAboutTheFile()
+    {
+        // The read fails before the write, so the file that was there is not touched.
+        var path = await CreatePackageFileAsync(2, 0);
+        var vm = await OpenSelectedAsync(path);
+        _ops.ExportFolders.Enqueue(OutDir);
+        _fileSystem.SetupFile(OutFile(0), [1, 2, 3]);
+        _ops.OverwriteAnswers.Enqueue(OverwritePromptResult.Yes);
+
+        await vm.ExportToFolderCommand.ExecuteAsync(null);
+
+        _ops.Calls.Should().Contain(nameof(_ops.AskOverwriteAsync));
+        Exported()[OutFile(0)].Should().Equal([1, 2, 3]);
+        var message = _ops.Messages.Should().ContainSingle().Which;
+        message.Should().Contain($"{Path.GetFileName(OutFile(0))}: Unknown compression format");
+        message.Should().NotContain("was there before").And.NotContain("part of the data");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ExportToFolder_FailuresInAFolderBelowTheProfile_DialogAndStoppedStatusHideTheProfile()
+    {
+        var marker = "ts4t-profile-" + Guid.NewGuid().ToString("N")[..12];
+        var profile = Path.Combine(_tempDir, marker);
+        Directory.CreateDirectory(profile);
+        var redactor = new PathRedactor(profile, null, PathRules.Current);
+        var folder = Path.Combine(profile, "Documents", "out");
+        var shown = redactor.Redact(profile) + Path.DirectorySeparatorChar + "Documents" + Path.DirectorySeparatorChar + "out";
+
+        var path = await CreatePackageFileAsync(4);
+        var vm = await OpenSelectedAsync(path);
+        _ops.ExportFolders.Enqueue(folder);
+        _fileSystem.WriteBytesError = DiskFullAt;
+        vm.BetweenItemsForTesting = busy =>
+        {
+            if (busy.Completed == 2) vm.StopBusyCommand.Execute(null);
+            return Task.CompletedTask;
+        };
+
+        using (ErrorText.UseRedactor(redactor))
+        {
+            await vm.ExportToFolderCommand.ExecuteAsync(null);
+        }
+
+        _fileSystem.OperationLog.Should().Contain($"WriteAllBytesAsync: {OutFile(0, folder)}", "the export used the folder");
+        var message = _ops.Messages.Should().ContainSingle().Which;
+        message.Should().StartWith($"2 of 4 files could not be written to {shown}.");
+        message.Should().Contain($"'{shown}{Path.DirectorySeparatorChar}{Path.GetFileName(OutFile(0))}'", "the cause is redacted too");
+        message.Should().NotContain(marker);
+        vm.StatusMessage.Should().Be($"Stopped. 0 of 4 files written to {shown} (2 errors).");
         await vm.DisposeAsync();
     }
 
@@ -302,7 +435,7 @@ public sealed class ExportFolderFailureTests : IDisposable
     {
         var path = await CreatePackageFileAsync(4);
         var vm = await OpenSelectedAsync(path);
-        _ops.ExportFolders.Enqueue("/out");
+        _ops.ExportFolders.Enqueue(OutDir);
         _fileSystem.WriteBytesError = DiskFullAt;
         vm.BetweenItemsForTesting = busy =>
         {
@@ -314,8 +447,8 @@ public sealed class ExportFolderFailureTests : IDisposable
 
         vm.IsBusy.Should().BeFalse();
         WriteAttempts().Should().HaveCount(2);
-        vm.StatusMessage.Should().Be("Stopped. 0 of 4 files written to /out (2 errors).");
-        _ops.Messages.Should().ContainSingle().Which.Should().StartWith("2 of 4 files could not be written to /out.")
+        vm.StatusMessage.Should().Be($"Stopped. 0 of 4 files written to {OutDir} (2 errors).");
+        _ops.Messages.Should().ContainSingle().Which.Should().StartWith($"2 of 4 files could not be written to {OutDir}.")
             .And.Contain("The export was stopped. 2 files were not tried.");
         await vm.DisposeAsync();
     }
@@ -325,7 +458,7 @@ public sealed class ExportFolderFailureTests : IDisposable
     {
         var path = await CreatePackageFileAsync(4);
         var vm = await OpenSelectedAsync(path);
-        _ops.ExportFolders.Enqueue("/out");
+        _ops.ExportFolders.Enqueue(OutDir);
         _fileSystem.SetupFile(OutFile(1), [1]);
         _ops.OverwriteAnswers.Enqueue(OverwritePromptResult.Abandon);
         _fileSystem.WriteBytesError = DiskFullAt;
@@ -334,7 +467,7 @@ public sealed class ExportFolderFailureTests : IDisposable
 
         vm.IsBusy.Should().BeFalse();
         WriteAttempts().Should().Equal(OutFile(0));
-        _ops.Messages.Should().ContainSingle().Which.Should().StartWith("1 of 4 files could not be written to /out.")
+        _ops.Messages.Should().ContainSingle().Which.Should().StartWith($"1 of 4 files could not be written to {OutDir}.")
             .And.Contain("The export was stopped. 3 files were not tried.");
         await vm.DisposeAsync();
     }
@@ -342,10 +475,12 @@ public sealed class ExportFolderFailureTests : IDisposable
     [Fact]
     public void ExportFailuresMessage_ListsTenFiles_ThenSaysHowManyMore()
     {
-        var failures = Enumerable.Range(0, 13)
-            .Select(i => new MainWindowViewModel.ExportFailure($"f{i}.bin", $"cause {i}", ExistedBefore: false)).ToList();
+        var listed = Enumerable.Range(0, MainWindowViewModel.ExportFailuresListed)
+            .Select(i => new MainWindowViewModel.ExportFailure($"f{i}.bin", $"cause {i}", MainWindowViewModel.ExportLeftover.None))
+            .ToList();
 
-        var message = MainWindowViewModel.ExportFailuresMessage("/out", 20, failures, MainWindowViewModel.ExportEnd.Completed, 0);
+        var message = MainWindowViewModel.ExportFailuresMessage(
+            "/out", 20, 13, listed, MainWindowViewModel.ExportEnd.Completed, 0);
 
         message.Should().Be(
             "13 of 20 files could not be written to /out.\n\n" +
@@ -356,9 +491,9 @@ public sealed class ExportFolderFailureTests : IDisposable
     [Fact]
     public void ExportFailuresMessage_OneFileNotTried_IsSingular()
     {
-        var failures = new[] { new MainWindowViewModel.ExportFailure("a.bin", "cause", ExistedBefore: false) };
+        var failures = new[] { new MainWindowViewModel.ExportFailure("a.bin", "cause", MainWindowViewModel.ExportLeftover.None) };
 
-        MainWindowViewModel.ExportFailuresMessage("/out", 2, failures, MainWindowViewModel.ExportEnd.Stopped, 1)
+        MainWindowViewModel.ExportFailuresMessage("/out", 2, 1, failures, MainWindowViewModel.ExportEnd.Stopped, 1)
             .Should().Be("1 of 2 files could not be written to /out.\n\nThe export was stopped. 1 file was not tried.\n\na.bin: cause");
     }
 }
