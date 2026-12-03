@@ -79,7 +79,8 @@ public class ExtListTests
 
         // The other direction: a type that the additions tag _XML must be a type that TextResource wraps (through a
         // list or an attribute), so a type dropped from the TextResource list loses its tag too. The additions tag
-        // more than the tuning types: XmlTypesWithoutLegacyTag_AreTaggedXml_AndKnown covers the others.
+        // more than the tuning types: XmlTypesWithoutLegacyTag_AreTaggedXml_AndKnown covers the others, and
+        // EveryTypeThatTextResourceWraps_HasATag requires an entry for each type that TextResource wraps.
         var registry = new TS4Tools.Resources.ResourceHandlerRegistry();
         registry.DiscoverHandlers(typeof(TS4Tools.Wrappers.TextResourceFactory).Assembly);
         var xmlAdditions = ExtList.LoadAdditions().Where(e => e.Value[0] == "_XML")
@@ -116,6 +117,34 @@ public class ExtListTests
             ExtList.IsKnown(type).Should().BeTrue($"0x{type:X8} has an entry");
             ExtList.KnownTypes.Should().Contain((type, "_XML"));
         }
+    }
+
+    [Fact]
+    public void EveryTypeThatTextResourceWraps_HasATag()
+    {
+        // A type that TextResource wraps holds text. Without an ExtList entry it is UNKN, and unpack writes the text
+        // into a ".bnry" file (issue #182). The types come from the registry, so a type that a later
+        // [ResourceHandler] attribute or list line claims fails here until it has a line in TS4ToolsExtensions.txt.
+        var registry = new TS4Tools.Resources.ResourceHandlerRegistry();
+        registry.DiscoverHandlers(typeof(TS4Tools.Wrappers.TextResourceFactory).Assembly);
+        var wrapped = registry.TypeMap.Select(claim => claim.Key).Distinct()
+            .Where(type => registry.GetFactory(type) is TS4Tools.Wrappers.TextResourceFactory)
+            .ToList();
+
+        // The discovery found the attribute claims and both lists, so the check below is not empty.
+        wrapped.Should().Contain(TS4Tools.Wrappers.TextResourceFactory.LocomotionBuilderXmlType);
+        wrapped.Should().Contain(TS4Tools.Wrappers.TextResourceFactory.GameTuningTypes);
+        wrapped.Should().Contain(TS4Tools.Wrappers.TextResourceFactory.LegacyTypes);
+
+        // The legacy TextResources.txt names these three types ("Audio controllers", "Audio Submix", "Various
+        // configuration bits"), and the legacy Extensions.txt does not. Legacy shows them as UNKN, and no resource
+        // of these types is in the game install to show what they hold, so they keep the legacy result.
+        string[] legacyTextTypesWithoutTag = ["0x029E333B", "0x02C9EFF2", "0x1F886EAD"];
+
+        // Compared as text, so that a failure names the type in the form that the list files use.
+        wrapped.Where(type => !ExtList.IsKnown(type)).Select(type => $"0x{type:X8}").Should().BeEquivalentTo(
+            legacyTextTypesWithoutTag,
+            "a type that TextResource wraps needs a line '0xTTTTTTTT  _XML   .xml' in TS4ToolsExtensions.txt");
     }
 
     [Fact]
