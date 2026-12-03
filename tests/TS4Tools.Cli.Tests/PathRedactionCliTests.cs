@@ -126,6 +126,86 @@ public class PathRedactionCliTests
     }
 
     [Fact]
+    public async Task Scan_TwoRootsWithTheSameFolderName_EachRootHasItsOwnName()
+    {
+        // GitHub issue 188: before, both roots showed as "Mods" in roots, in the package paths and in the messages.
+        using var scratch = new Scratch();
+        string a = scratch.PathOf("a", "Mods"), b = scratch.PathOf("b", "Mods");
+        Directory.CreateDirectory(a);
+        Directory.CreateDirectory(b);
+        string lockedA = await TestPackages.CreateAsync(Path.Combine(a, "one.package"), [new(new ResourceKey(StblType, 0, 1), ValidStbl())]);
+        string lockedB = await TestPackages.CreateAsync(Path.Combine(b, "two.package"), [new(new ResourceKey(StblType, 0, 2), ValidStbl())]);
+        string json = scratch.PathOf("report.json");
+        char sep = Path.DirectorySeparatorChar;
+
+        CliRun run;
+        await using (new FileStream(lockedA, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        await using (new FileStream(lockedB, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            run = await CliRunner.RunAsync("scan", a, b, "--json", json);
+
+        run.ExitCode.Should().Be(1, run.Out + run.Err);
+        run.Out.Should().Contain($"  Mods/one.package: IOException: ").And.Contain($"'Mods{sep}one.package'");
+        run.Out.Should().Contain($"  Mods#2/two.package: IOException: ").And.Contain($"'Mods#2{sep}two.package'");
+        run.Out.Should().NotContain(scratch.PathOf("a")).And.NotContain(scratch.PathOf("b"));
+        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(json));
+        doc.RootElement.GetProperty("roots").EnumerateArray().Select(r => r.GetString()).Should().Equal("Mods", "Mods#2");
+        var failed = doc.RootElement.GetProperty("failedPackages").EnumerateArray()
+            .Select(f => (f.GetProperty("package").GetString(), f.GetProperty("message").GetString())).ToList();
+        failed.Should().HaveCount(2);
+        failed[0].Item1.Should().Be("Mods#2/two.package");
+        failed[0].Item2.Should().Contain($"'Mods#2{sep}two.package'").And.NotContain($"'Mods{sep}");
+        failed[1].Item1.Should().Be("Mods/one.package");
+        failed[1].Item2.Should().Contain($"'Mods{sep}one.package'");
+    }
+
+    [Fact]
+    public async Task Scan_TwoPackageFilesWithTheSameName_EachRootHasItsOwnName()
+    {
+        using var scratch = new Scratch();
+        Directory.CreateDirectory(scratch.PathOf("a"));
+        Directory.CreateDirectory(scratch.PathOf("b"));
+        string lockedA = await TestPackages.CreateAsync(scratch.PathOf("a", "x.package"), [new(new ResourceKey(StblType, 0, 1), ValidStbl())]);
+        string lockedB = await TestPackages.CreateAsync(scratch.PathOf("b", "x.package"), [new(new ResourceKey(StblType, 0, 2), ValidStbl())]);
+        string json = scratch.PathOf("report.json");
+
+        CliRun run;
+        await using (new FileStream(lockedA, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        await using (new FileStream(lockedB, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            run = await CliRunner.RunAsync("scan", lockedA, lockedB, "--json", json);
+
+        run.ExitCode.Should().Be(1, run.Out + run.Err);
+        run.Out.Should().NotContain(scratch.PathOf("a")).And.NotContain(scratch.PathOf("b"));
+        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(json));
+        doc.RootElement.GetProperty("roots").EnumerateArray().Select(r => r.GetString()).Should().Equal("x.package", "x.package#2");
+        var failed = doc.RootElement.GetProperty("failedPackages").EnumerateArray()
+            .Select(f => (f.GetProperty("package").GetString(), f.GetProperty("message").GetString())).ToList();
+        failed.Select(f => f.Item1).Should().BeEquivalentTo("x.package", "x.package#2");
+        failed.Single(f => f.Item1 == "x.package").Item2.Should().Contain("'x.package'");
+        failed.Single(f => f.Item1 == "x.package#2").Item2.Should().Contain("'x.package#2'");
+    }
+
+    [Fact]
+    public async Task Scan_SameRootTwice_IsOneRoot()
+    {
+        using var scratch = new Scratch();
+        var (profile, _) = FakeProfile(scratch);
+        var (_, locked) = await ModsAsync(profile);
+        string mods = Path.Combine(profile, "Mods");
+        string json = scratch.PathOf("report.json");
+
+        CliRun run;
+        await using (new FileStream(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            run = await CliRunner.RunAsync("scan", mods, mods + Path.DirectorySeparatorChar, "--json", json);
+
+        run.ExitCode.Should().Be(1, run.Out + run.Err);
+        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(json));
+        doc.RootElement.GetProperty("roots").EnumerateArray().Select(r => r.GetString()).Should().Equal("Mods");
+        doc.RootElement.GetProperty("packagesScanned").GetInt32().Should().Be(2);
+        // The same output as a scan of the root given once: no prefix on the package paths.
+        doc.RootElement.GetProperty("failedPackages")[0].GetProperty("package").GetString().Should().Be("locked.package");
+    }
+
+    [Fact]
     public async Task Scan_PathNotFound_HidesTheAccountName()
     {
         using var scratch = new Scratch();
@@ -326,6 +406,8 @@ public class PathRedactionCliTests
     [InlineData(@"C:\", @"C:\")]
     [InlineData(@"c:\users\AL", "%USERPROFILE%")]
     [InlineData(@"D:\Docs\al", "{Documents}")]
+    [InlineData(@"D:\Games\Mods\", "Mods")]
+    [InlineData(@"D:/Games/x.package", "x.package")]
     public void RootDisplayName_Windows(string root, string expected) =>
         ScanPaths.RootDisplayName(new PathRedactor(@"C:\Users\al", @"D:\Docs\al", PathRules.Windows), root).Should().Be(expected);
 
@@ -350,11 +432,70 @@ public class PathRedactionCliTests
     public void RootsAndMessages_Windows_ProfileRootShowsAsUserProfileVariable()
     {
         var redactor = new PathRedactor(@"C:\Users\al", null, PathRules.Windows);
-        ScanPaths.Prefix(redactor, @"C:\Users\al\").Should().Be("%USERPROFILE%/");
+        var roots = Named(redactor, @"C:\Users\al\");
+        ScanPaths.Prefix(redactor, roots[0].Name).Should().Be("%USERPROFILE%/");
         ScanPaths.RootDisplayName(redactor, @"C:\Users\al").Should().Be("%USERPROFILE%");
-        var messages = ScanPaths.WithRoots(redactor, [@"C:\Users\al"]);
+        var messages = ScanPaths.WithRoots(redactor, Named(redactor, @"C:\Users\al"));
         messages.Redact(@"Access to the path 'C:\Users\al\Mods\a.package' is denied.")
             .Should().Be(@"Access to the path '%USERPROFILE%\Mods\a.package' is denied.");
+    }
+
+    /// <summary>The roots in <paramref name="roots"/> (full paths separated by <c>|</c>), named as the scan names them.</summary>
+    private static List<ScanRoot> Named(PathRedactor redactor, string roots) =>
+        ScanPaths.NameRoots(redactor, roots.Split('|').Select(r => (r, r)));
+
+    // GitHub issue 188: roots with the same name get a suffix, in command-line order, so they can be told apart.
+    [Theory]
+    [InlineData("/a/Mods", "Mods")]
+    [InlineData("/a/Mods|/b/Other", "Mods|Other")]
+    [InlineData("/a/Mods|/b/Mods", "Mods|Mods#2")]
+    [InlineData("/a/Mods|/b/Mods|/c/Mods", "Mods|Mods#2|Mods#3")]
+    // A real root name is never changed: the generated name skips it.
+    [InlineData("/a/Mods|/b/Mods|/c/Mods#2", "Mods|Mods#3|Mods#2")]
+    [InlineData("/a/Mods#2|/b/Mods|/c/Mods", "Mods#2|Mods|Mods#3")]
+    // Names that differ only in case get a suffix too (different folders under the Unix rules).
+    [InlineData("/a/Mods|/a/mods", "Mods|mods#2")]
+    [InlineData("/a/x.package|/b/x.package", "x.package|x.package#2")]
+    [InlineData("/home/al|/a/Mods", "~|Mods")]
+    [InlineData("/a|/a/Mods", "a|Mods")]
+    [InlineData("/|/home", "/|home")]
+    // The same root given more than once is one root, not a name clash.
+    [InlineData("/a/Mods|/a/Mods", "Mods")]
+    [InlineData("/a/Mods|/a/Mods/|/b/Mods", "Mods|Mods#2")]
+    [InlineData("/home/al|/home/al/", "~")]
+    public void NameRoots_Unix(string roots, string expected)
+    {
+        var named = Named(new PathRedactor("/home/al", null, PathRules.Unix), roots);
+        string.Join("|", named.Select(r => r.Name)).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(@"C:\a\Mods|D:\b\Mods", "Mods|Mods#2")]
+    [InlineData(@"C:\a\Mods|D:\b\mods", "Mods|mods#2")]
+    // The same folder under the Windows rules: one root.
+    [InlineData(@"C:\a\Mods|c:\A\mods\", "Mods")]
+    [InlineData(@"C:\Users\al|c:\users\AL\", "%USERPROFILE%")]
+    [InlineData(@"C:\a\x.package|C:\b\X.PACKAGE", "x.package|X.PACKAGE#2")]
+    public void NameRoots_Windows(string roots, string expected)
+    {
+        var named = Named(new PathRedactor(@"C:\Users\al", null, PathRules.Windows), roots);
+        string.Join("|", named.Select(r => r.Name)).Should().Be(expected);
+    }
+
+    [Fact]
+    public void NameRoots_KeepsTheFirstSpellingOfARoot()
+    {
+        var named = Named(new PathRedactor("/home/al", null, PathRules.Unix), "/a/Mods/|/a/Mods");
+        named.Should().ContainSingle().Which.FullPath.Should().Be("/a/Mods/");
+    }
+
+    [Fact]
+    public void WithRoots_TwoRootsWithTheSameName_EachMessageShowsItsOwnRoot()
+    {
+        var redactor = new PathRedactor("/home/al", null, PathRules.Unix);
+        var messages = ScanPaths.WithRoots(redactor, Named(redactor, "/a/Mods|/b/Mods"));
+        messages.Redact("'/a/Mods/x.package' and '/b/Mods/y.package'")
+            .Should().Be("'Mods/x.package' and 'Mods#2/y.package'");
     }
 
     [Fact]

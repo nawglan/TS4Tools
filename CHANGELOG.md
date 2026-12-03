@@ -38,6 +38,13 @@ Command-line tool (`ts4tools`), paths in error text:
   as the name that `roots` in the report has. A root that is the profile folder shows as `~` (on Windows
   `%USERPROFILE%`) in `roots`. When a root is above the profile folder, a package in the profile folder has a path
   that starts with `~/` (on Windows `%USERPROFILE%/`).
+- When two `scan` roots have the same name, for example `scan /a/Mods /b/Mods`, the second root is named `Mods#2`.
+  A third root is named `Mods#3`, and so on, in command-line order. Before, both roots were named `Mods`, so the
+  report did not show which root a package was in. The name is used in `roots`, in the package paths and in the
+  messages. Names that differ only in letter case count as the same name. A scan of one root, or of roots with
+  different names, gives the same output as before.
+- A `scan` root that is given two times (the same full path) is scanned once and is in `roots` one time. Before,
+  `roots` listed it two times, and the package paths started with the root name as for two roots.
 - The `JSON report:` and `Markdown report:` lines of `scan`, and its `path not found:` error, show the profile folder
   in the same way.
 - In the Markdown report, a `~` in a message outside a code span is written as `\~`, so that GitHub does not show

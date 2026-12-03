@@ -17,13 +17,58 @@ internal static class ScanPaths
         foreach (var hidden in redactor.Replacements)
             if (redactor.Rules.TryGetRelativePath(fullPath, hidden.Path, out string rest) && rest.Length == 0)
                 return hidden.Replacement;
-        string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(fullPath));
-        return string.IsNullOrEmpty(name) ? fullPath : name;
+        // Split by the redactor's rules rather than Path.GetFileName, so the Windows rules can be tested on any system.
+        var rules = redactor.Rules;
+        if (rules.IsRootOrEmpty(fullPath)) return fullPath;
+        string trimmed = rules.TrimSeparators(fullPath);
+        int last = trimmed.Length - 1;
+        while (last >= 0 && !rules.IsSeparator(trimmed[last])) last--;
+        string name = trimmed[(last + 1)..];
+        return name.Length == 0 ? fullPath : name;
     }
 
-    /// <summary>The prefix of package paths when several roots are scanned.</summary>
-    public static string Prefix(PathRedactor redactor, string fullRoot) =>
-        redactor.Rules.TrimSeparators(RootDisplayName(redactor, fullRoot)) + "/";
+    /// <summary>
+    /// The roots of a scan, each with the name it has in the report, in command-line order. This is the one place that
+    /// names the roots: <c>roots</c> in the report, the package paths and the messages all use it (GitHub issue 188).
+    /// </summary>
+    /// <remarks>
+    /// A root given more than once (the same full path under <see cref="PathRedactor.Rules"/>) is one root: only its
+    /// first spelling is kept. The first root with a name keeps it (<see cref="RootDisplayName"/>). A later root with
+    /// the same name gets <c>name#2</c>, <c>name#3</c> and so on, with the lowest number that no other root uses as its
+    /// name. Names are compared without case on every system, so the report is the same everywhere and no two roots
+    /// differ only in case.
+    /// </remarks>
+    /// <param name="redactor">The redactor that hides folders in the report.</param>
+    /// <param name="roots">Each root as given on the command line and as a full path.</param>
+    public static List<ScanRoot> NameRoots(PathRedactor redactor, IEnumerable<(string Given, string FullPath)> roots)
+    {
+        var rules = redactor.Rules;
+        var unique = new List<(string Given, string FullPath, string Name)>();
+        foreach (var (given, full) in roots)
+            if (!unique.Exists(u => rules.PathEquals(u.FullPath, full)))
+                unique.Add((given, full, RootDisplayName(redactor, full)));
+
+        // The names of the roots are reserved first, so a generated name never takes the name of a later root.
+        var used = new HashSet<string>(unique.Select(u => u.Name), StringComparer.OrdinalIgnoreCase);
+        var named = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<ScanRoot>(unique.Count);
+        foreach (var (given, full, name) in unique)
+        {
+            string distinct = name;
+            if (!named.Add(name))
+            {
+                int n = 2;
+                while (used.Contains(distinct = name + "#" + n.ToString(CultureInfo.InvariantCulture))) n++;
+                used.Add(distinct);
+            }
+            result.Add(new ScanRoot(given, full, distinct));
+        }
+        return result;
+    }
+
+    /// <summary>The prefix of package paths when several roots are scanned: <paramref name="rootName"/> plus <c>/</c>.</summary>
+    public static string Prefix(PathRedactor redactor, string rootName) =>
+        redactor.Rules.TrimSeparators(rootName) + "/";
 
     /// <summary>
     /// The path a package has in the report: <paramref name="prefix"/> plus its path relative to the root, with
@@ -45,7 +90,13 @@ internal static class ScanPaths
         return prefix + fromRoot.Replace('\\', '/');
     }
 
-    /// <summary><paramref name="redactor"/> plus each root, replaced with its display name.</summary>
-    public static PathRedactor WithRoots(PathRedactor redactor, IEnumerable<string> fullRoots) =>
-        redactor.With(fullRoots.Select(r => new PathReplacement(r, RootDisplayName(redactor, r))));
+    /// <summary><paramref name="redactor"/> plus each root, replaced with its name.</summary>
+    public static PathRedactor WithRoots(PathRedactor redactor, IEnumerable<ScanRoot> roots) =>
+        redactor.With(roots.Select(r => new PathReplacement(r.FullPath, r.Name)));
 }
+
+/// <summary>A root of a scan.</summary>
+/// <param name="Given">The path as given on the command line.</param>
+/// <param name="FullPath">The full path (<see cref="Path.GetFullPath(string)"/>).</param>
+/// <param name="Name">The name of the root in the report, distinct from the names of the other roots.</param>
+internal readonly record struct ScanRoot(string Given, string FullPath, string Name);
