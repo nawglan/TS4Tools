@@ -519,4 +519,32 @@ public sealed class FileIdentityTests : IDisposable
         FileIdentity.CanonicalPath(Path.Combine(_dir, "mods"))
             .Should().Be(Path.Combine(FileIdentity.CanonicalPath(_dir), "mods"));
     }
+
+    [Fact]
+    public void Windows_CanonicalPath_ExpandsShortNameOfExistingPath_IfThisFailsTheDocStatementIsWrong()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "8.3 short names exist on Windows only");
+        string? tempText = Environment.GetEnvironmentVariable("TEMP");
+        Assert.SkipWhen(string.IsNullOrEmpty(tempText) || !tempText.Contains('~'),
+            "the TEMP folder has no 8.3 short name in its text");
+
+        string name = "ts4tools-short-" + Guid.NewGuid().ToString("N");
+        string shortSpelling = Path.Combine(tempText!, name);
+        Directory.CreateDirectory(shortSpelling);
+        try
+        {
+            string canonical = FileIdentity.CanonicalPath(shortSpelling);
+
+            // The docs of PathCanonicalizer.Resolve say that Path.GetFullPath expands the short name of an existing
+            // path. This test decides whether that statement is true on Windows.
+            canonical.Should().NotContain("~", "the doc of Resolve says a short name of an existing path gives the long name");
+            canonical.Should().Be(FileIdentity.CanonicalPath(Path.GetFullPath(shortSpelling)));
+            canonical.Should().EndWith(name);
+        }
+        finally
+        {
+            try { Directory.Delete(shortSpelling, recursive: true); }
+            catch (IOException) { /* best effort */ }
+        }
+    }
 }

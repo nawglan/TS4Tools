@@ -202,7 +202,8 @@ internal static class ScanOutput
     internal const string GeneratedNamesSentence =
         "The roots are in command-line order. When two roots have the same folder name, the second one gets the number " +
         "`#2`, a third one `#3` (`Mods#2`, `x#2.package`). A root whose folder name is a name that the report uses for " +
-        "a hidden folder (`~`, `%USERPROFILE%` or `{Documents}`) gets a number too.";
+        "a hidden folder (`~` on Linux and macOS, `%USERPROFILE%` on Windows, `{Documents}` for a Documents folder " +
+        "outside the profile) gets a number too.";
 
     private static string N(long n) => n.ToString("N0", CultureInfo.InvariantCulture);
 

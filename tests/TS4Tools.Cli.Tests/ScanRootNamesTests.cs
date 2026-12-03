@@ -14,6 +14,9 @@ public class ScanRootNamesTests
     private static readonly PathRedactor Unix = new("/home/al", null, PathRules.Unix);
     private static readonly PathRedactor Windows = new(@"C:\Users\al", @"D:\Docs\al", PathRules.Windows);
 
+    /// <summary>Every fake path is a folder, so <c>ScanEngine.DroppedRoots</c> does not read the disk.</summary>
+    private static bool? Folder(string fullPath) => false;
+
     private static string Names(PathRedactor redactor, string roots) =>
         string.Join("|", ScanRoots.Named(redactor, roots).Select(r => r.Name));
 
@@ -74,7 +77,7 @@ public class ScanRootNamesTests
         named[0].PathArguments.Should().Equal(1, 3);
         named[1].Name.Should().Be("c");
         named[1].PathArguments.Should().Equal(2);
-        ScanEngine.DroppedRoots(named).Should().Equal(new ScanDroppedRoot(3, 1, "Mods", false));
+        ScanEngine.DroppedRoots(named, Folder).Should().Equal(new ScanDroppedRoot(3, 1, "Mods", false));
     }
 
     [Fact]
@@ -89,7 +92,7 @@ public class ScanRootNamesTests
         root.Given.Should().Be("/home/al");
         root.GivenPosition.Should().Be(2);
         root.PathArguments.Should().Equal(1, 2);
-        ScanEngine.DroppedRoots(named).Should().Equal(new ScanDroppedRoot(1, 2, "~", false));
+        ScanEngine.DroppedRoots(named, Folder).Should().Equal(new ScanDroppedRoot(1, 2, "~", false));
     }
 
     [Fact]
@@ -102,7 +105,7 @@ public class ScanRootNamesTests
         root.Given.Should().Be("/home/al");
         root.GivenPosition.Should().Be(1);
         root.PathArguments.Should().Equal(1, 2);
-        ScanEngine.DroppedRoots(named).Should().Equal(new ScanDroppedRoot(2, 1, "~", false));
+        ScanEngine.DroppedRoots(named, Folder).Should().Equal(new ScanDroppedRoot(2, 1, "~", false));
     }
 
     [Fact]
@@ -115,6 +118,51 @@ public class ScanRootNamesTests
         named.Select(r => r.Name).Should().Equal("~#2", "~");
         named[1].GivenPosition.Should().Be(3);
         named[1].PathArguments.Should().Equal(2, 3);
+    }
+
+    [Theory]
+    // A link to /home comes first or second: the root keeps /home, so the package paths start with "~", not "al".
+    [InlineData("/tmp/alias", "/home", 2, 1)]
+    [InlineData("/home", "/tmp/alias", 1, 2)]
+    public void NameRoots_SpellingAboveTheProfile_IsKeptOverALink(string first, string second, int kept, int dropped)
+    {
+        var named = ScanPaths.NameRoots(Unix, [(first, first, "id"), (second, second, "id")]);
+
+        var root = named.Should().ContainSingle().Subject;
+        root.Given.Should().Be("/home");
+        root.FullPath.Should().Be("/home");
+        root.Name.Should().Be("home");
+        root.GeneratedName.Should().BeFalse();
+        root.GivenPosition.Should().Be(kept);
+        root.PathArguments.Should().Equal(1, 2);
+        ScanEngine.DroppedRoots(named, Folder).Should().Equal(new ScanDroppedRoot(dropped, kept, "home", false));
+        ScanPaths.PackageDisplayPath(Unix, root.FullPath, "/home/al/Mods/a.package", string.Empty)
+            .Should().Be("~/Mods/a.package");
+    }
+
+    [Fact]
+    public void NameRoots_Windows_SpellingAboveTheProfile_IsKeptOverALink()
+    {
+        var named = ScanPaths.NameRoots(Windows, [(@"D:\link", @"D:\link", "id"), (@"C:\Users", @"C:\Users", "id")]);
+
+        var root = named.Should().ContainSingle().Subject;
+        root.Given.Should().Be(@"C:\Users");
+        root.Name.Should().Be("Users");
+        root.GivenPosition.Should().Be(2);
+        root.PathArguments.Should().Equal(1, 2);
+        ScanPaths.PackageDisplayPath(Windows, root.FullPath, @"C:\Users\al\Mods\a.package", string.Empty)
+            .Should().Be("%USERPROFILE%/Mods/a.package");
+    }
+
+    [Fact]
+    public void NameRoots_HiddenFolderComesBeforeASpellingAboveAHiddenFolder()
+    {
+        // One identity cannot hold both in practice, but the test fixes the order of the rules.
+        var named = ScanPaths.NameRoots(Unix, [("/home", "/home", "id"), ("/home/al", "/home/al", "id")]);
+
+        var root = named.Should().ContainSingle().Subject;
+        root.Name.Should().Be("~");
+        root.GivenPosition.Should().Be(2);
     }
 
     [Fact]
@@ -354,6 +402,20 @@ public class ScanRootNamesTests
         // The positions count the path arguments only: the option and its value do not count.
         lines[0].Should().Be("warning: scan: path 2 is the same folder as path 1 (root 'Mods') and is scanned one time");
         lines[1].Should().StartWith("error: path not found: ").And.EndWith("nope");
+    }
+
+    [Fact]
+    public async Task Scan_PathThatDoesNotExistGivenTwoTimes_NoWarningOnlyTheError()
+    {
+        using var scratch = new Scratch();
+        char sep = Path.DirectorySeparatorChar;
+        string nope = scratch.PathOf("nope");
+
+        var run = await CliRunner.RunAsync("scan", nope, scratch.Root + sep + "." + sep + "nope", "--quiet");
+
+        run.ExitCode.Should().Be(1, run.Out + run.Err);
+        var lines = run.Err.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        lines.Should().ContainSingle().Which.Should().StartWith("error: path not found: ").And.EndWith("nope");
     }
 
     [Fact]

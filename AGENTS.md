@@ -149,13 +149,13 @@ Error and warning lines of every command, and the output and reports of `scan`, 
 (on Windows `%USERPROFILE%`, also for the short form `C:\Users\JOHNSM~1`), so you can paste them into an issue. The
 application does the same for its error text, and for a path in a status line or dialog that reports a failure. In
 `scan` messages, a scanned path shows as its folder name. When two roots have the same name, for example `Mods`, the
-second one shows as `Mods#2` (for a root name that ends in `.package`, `x#2.package`). A folder that is named `~`,
-`%USERPROFILE%` or `{Documents}` gets a number too (`~#2`): these names stand only for the hidden folders. `rootDetails`
-in the JSON report gives the `pathArguments` of each root and says whether its name has a number. A position is 1-based
-among the path arguments, and options do not count. Paths that name the same folder or file are one root, scanned one
-time, and `scan` writes a warning line for each other path. The file system decides it (a symbolic link, letter case on
-a file system that ignores case, `Mods` and `./Mods`). A Windows short name still counts as another folder, and a hard
-link to a package file as another file.
+second one shows as `Mods#2` (for a root name that ends in `.package`, `x#2.package`). A folder whose name is the token
+that the report uses for a hidden folder (`~` on Linux and macOS, `%USERPROFILE%` on Windows, `{Documents}` for a
+Documents folder outside the profile) gets a number (`~#2`). `rootDetails` in the JSON report gives the `pathArguments`
+of each root and says whether its name has a number. A position is 1-based among the path arguments, and options do not
+count. Paths that name the same folder or file are one root, scanned one time, and `scan` writes a warning line for
+each other path. The file system decides it (a symbolic link, letter case on a file system that ignores case, `Mods` and
+`./Mods`, a Windows short name of an existing folder). A hard link to a package file counts as another file.
 
 ### Typed edits (library script)
 

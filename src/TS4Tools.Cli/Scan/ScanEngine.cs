@@ -156,9 +156,6 @@ internal sealed class ScanReport
     /// <summary>The root names, in the order of <see cref="RootDetails"/>.</summary>
     public IReadOnlyList<string> Roots => [.. RootDetails.Select(d => d.Name)];
 
-    /// <summary>The path arguments that were not scanned again, in command-line order.</summary>
-    public List<ScanDroppedRoot> DroppedRoots { get; } = [];
-
     public bool Roundtrip { get; init; }
     public IReadOnlySet<uint>? TypeFilter { get; init; }
     public int PackagesScanned { get; set; }
@@ -200,7 +197,7 @@ internal static partial class ScanEngine
         // Keyed by identity (the root's identity plus the path below the root), so a package that two roots hold is
         // scanned one time, also when one root reaches it through a symbolic link or another letter case. The files are
         // still opened under the path as given, so messages keep the user's spelling. The identity has the limits of
-        // ScanPaths.Identity: a Windows short name counts as another folder, and a hard link as another file.
+        // ScanPaths.Identity: a hard link counts as another file.
         var seen = new HashSet<string>(StringComparer.Ordinal);
         bool several = roots.Count > 1;
         foreach (var root in roots)
@@ -239,7 +236,7 @@ internal static partial class ScanEngine
     /// </summary>
     /// <param name="droppedRoot">
     /// Called for each path argument that names the same root as another argument, in command-line order, before any
-    /// package is found or read. The same entries are in <see cref="ScanReport.DroppedRoots"/>.
+    /// package is found or read (<see cref="DroppedRoots"/>).
     /// </param>
     public static async Task<ScanReport> ScanAsync(
         IReadOnlyList<string> roots,
@@ -264,10 +261,9 @@ internal static partial class ScanEngine
         var named = ScanPaths.NameRoots(redactor, spellings);
         var report = new ScanReport { Roundtrip = options.Roundtrip, TypeFilter = options.Types };
         report.RootDetails.AddRange(named.Select(r => new ScanRootDetail(r.Name, r.PathArguments, r.GeneratedName)));
-        report.DroppedRoots.AddRange(DroppedRoots(named));
         // Before FindPackages, so the caller can tell it also when a later root does not exist.
         if (droppedRoot != null)
-            foreach (var dropped in report.DroppedRoots) droppedRoot(dropped);
+            foreach (var dropped in DroppedRoots(named)) droppedRoot(dropped);
         var packages = FindPackages(named, redactor);
         var messages = ScanPaths.WithRoots(redactor, named);
 
@@ -308,14 +304,19 @@ internal static partial class ScanEngine
 
     /// <summary>
     /// Every path argument of <paramref name="named"/> that is not the kept spelling of its root, in command-line order.
+    /// A root that is neither a file nor a folder gives none: <see cref="FindPackages"/> reports that it does not exist.
     /// </summary>
-    internal static List<ScanDroppedRoot> DroppedRoots(IEnumerable<ScanRoot> named)
+    internal static List<ScanDroppedRoot> DroppedRoots(IEnumerable<ScanRoot> named) => DroppedRoots(named, PathKind);
+
+    /// <inheritdoc cref="DroppedRoots(IEnumerable{ScanRoot})"/>
+    /// <param name="named">The roots.</param>
+    /// <param name="kind">For a full path: true for a file, false for a folder, null when it does not exist.</param>
+    internal static List<ScanDroppedRoot> DroppedRoots(IEnumerable<ScanRoot> named, Func<string, bool?> kind)
     {
         var dropped = new List<ScanDroppedRoot>();
         foreach (var root in named)
         {
-            if (root.PathArguments.Count < 2) continue;
-            bool isFile = File.Exists(root.FullPath);
+            if (root.PathArguments.Count < 2 || kind(root.FullPath) is not { } isFile) continue;
             foreach (int position in root.PathArguments)
                 if (position != root.GivenPosition)
                     dropped.Add(new ScanDroppedRoot(position, root.GivenPosition, root.Name, isFile));
@@ -323,6 +324,10 @@ internal static partial class ScanEngine
         dropped.Sort((a, b) => a.PathArgument.CompareTo(b.PathArgument));
         return dropped;
     }
+
+    /// <summary>True for a file, false for a folder, null when <paramref name="fullPath"/> does not exist.</summary>
+    private static bool? PathKind(string fullPath) =>
+        File.Exists(fullPath) ? true : Directory.Exists(fullPath) ? false : null;
 
     private static long SafeLength(string path)
     {

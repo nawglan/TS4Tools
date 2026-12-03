@@ -12,9 +12,16 @@ namespace TS4Tools.Cli.Tests;
 /// </summary>
 public class ScanRootIdentityTests
 {
-    private static Task<ScanReport> ScanAsync(params string[] roots) =>
-        ScanEngine.ScanAsync(roots, new ScanOptions(false, 1, null), ScanEngine.CreateRegistry(), PathRedactor.None, null,
-            null, CancellationToken.None);
+    private static async Task<ScanReport> ScanAsync(params string[] roots) => (await ScanWithDroppedAsync(roots)).Report;
+
+    /// <summary>Scans <paramref name="roots"/> and collects the dropped paths that the scan reports.</summary>
+    private static async Task<(ScanReport Report, List<ScanDroppedRoot> Dropped)> ScanWithDroppedAsync(params string[] roots)
+    {
+        var dropped = new List<ScanDroppedRoot>();
+        var report = await ScanEngine.ScanAsync(roots, new ScanOptions(false, 1, null), ScanEngine.CreateRegistry(),
+            PathRedactor.None, null, dropped.Add, CancellationToken.None);
+        return (report, dropped);
+    }
 
     /// <summary>Whether the folder <paramref name="path"/> (which exists) is also found under another letter case.</summary>
     private static bool FoldsCase(string path) =>
@@ -59,12 +66,12 @@ public class ScanRootIdentityTests
         await TestPackages.StblPackageAsync(Path.Combine(games, "sub", "two.package"), 2);
         SkipUnlessFolding(games);
 
-        var report = await ScanAsync(games, scratch.PathOf("gAMES"));
+        var (report, dropped) = await ScanWithDroppedAsync(games, scratch.PathOf("gAMES"));
 
         report.PackagesScanned.Should().Be(2);
         report.Roots.Should().ContainSingle();
         report.RootDetails[0].PathArguments.Should().Equal(1, 2);
-        report.DroppedRoots.Should().ContainSingle();
+        dropped.Should().ContainSingle();
     }
 
     [Fact]
@@ -91,11 +98,11 @@ public class ScanRootIdentityTests
         SkipWhenFolding(upper);
         await TestPackages.StblPackageAsync(Path.Combine(lower, "two.package"), 2);
 
-        var report = await ScanAsync(upper, lower);
+        var (report, dropped) = await ScanWithDroppedAsync(upper, lower);
 
         report.PackagesScanned.Should().Be(2);
         report.Roots.Should().HaveCount(2);
-        report.DroppedRoots.Should().BeEmpty();
+        dropped.Should().BeEmpty();
     }
 
     [Fact]
@@ -195,6 +202,36 @@ public class ScanRootIdentityTests
     }
 
     [Fact]
+    public async Task Scan_LinkToTheParentOfTheProfileBeforeTheParent_NoOutputShowsTheAccountName()
+    {
+        // The root keeps the spelling above the profile, not the link, so the package paths start with the token.
+        using var scratch = new Scratch();
+        string parent = scratch.PathOf("home");
+        string profile = Path.Combine(parent, "MARKER_ACCOUNT");
+        string mods = Path.Combine(profile, "Mods");
+        await TestPackages.StblPackageAsync(Path.Combine(mods, "one.package"), 1);
+        await File.WriteAllBytesAsync(Path.Combine(mods, "bad.package"), [1, 2, 3]);
+        string alias = scratch.PathOf("alias");
+        CreateLink(alias, parent, isFolder: true);
+        var redactor = new PathRedactor(profile, null, PathRules.Current);
+        string token = PathRules.Current.ProfileToken;
+        string json = scratch.PathOf("out", "report.json"), md = scratch.PathOf("out", "report.md");
+
+        var run = await CliRunner.RunAsync(redactor, "scan", alias, parent, "--quiet", "--json", json, "--markdown", md);
+
+        run.ExitCode.Should().Be(1, run.Out + run.Err);
+        string jsonText = await File.ReadAllTextAsync(json), mdText = await File.ReadAllTextAsync(md);
+        foreach (string text in new[] { run.Out, run.Err, jsonText, mdText })
+            text.Should().NotContain("MARKER_ACCOUNT");
+        run.Err.Should().Contain("warning: scan: path 1 is the same folder as path 2 (root 'home') and is scanned one time");
+        using var doc = JsonDocument.Parse(jsonText);
+        doc.RootElement.GetProperty("packagesScanned").GetInt32().Should().Be(2);
+        doc.RootElement.GetProperty("roots").EnumerateArray().Select(r => r.GetString()).Should().Equal("home");
+        doc.RootElement.GetProperty("failedPackages").EnumerateArray().Should().ContainSingle()
+            .Which.GetProperty("package").GetString().Should().Be(token + "/Mods/bad.package");
+    }
+
+    [Fact]
     public async Task Scan_LinkToTheProfileBeforeTheProfile_RootIsTheToken()
     {
         // GitHub issue 195: the profile takes its token in any order, also when another spelling of it comes first.
@@ -228,11 +265,11 @@ public class ScanRootIdentityTests
         string link = scratch.PathOf("Link");
         CreateLink(link, folder, isFolder: true);
 
-        var report = await ScanAsync(folder, Path.Combine(link, "x.package"));
+        var (report, dropped) = await ScanWithDroppedAsync(folder, Path.Combine(link, "x.package"));
 
         report.PackagesScanned.Should().Be(2);
         report.Roots.Should().Equal("Mods", "x.package");
-        report.DroppedRoots.Should().BeEmpty();
+        dropped.Should().BeEmpty();
     }
 
     [Fact]

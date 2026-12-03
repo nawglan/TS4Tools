@@ -14,7 +14,6 @@ namespace TS4Tools.Cli.Tests;
 public class PathRedactionCliTests
 {
     private const string Marker = "MARKER_ACCOUNT";
-    private const uint StblType = 0x220557DA;
 
     private static (string Profile, PathRedactor Redactor) FakeProfile(Scratch scratch)
     {
@@ -28,8 +27,8 @@ public class PathRedactionCliTests
     {
         string mods = Path.Combine(profile, "Mods");
         Directory.CreateDirectory(mods);
-        string ok = await TestPackages.CreateAsync(Path.Combine(mods, "ok.package"), [new(new ResourceKey(StblType, 0, 1), TestPackages.ValidStbl())]);
-        string locked = await TestPackages.CreateAsync(Path.Combine(mods, "locked.package"), [new(new ResourceKey(StblType, 0, 2), TestPackages.ValidStbl())]);
+        string ok = await TestPackages.CreateAsync(Path.Combine(mods, "ok.package"), [new(new ResourceKey(TestPackages.StblType, 0, 1), TestPackages.ValidStbl())]);
+        string locked = await TestPackages.CreateAsync(Path.Combine(mods, "locked.package"), [new(new ResourceKey(TestPackages.StblType, 0, 2), TestPackages.ValidStbl())]);
         return (ok, locked);
     }
 
@@ -130,8 +129,8 @@ public class PathRedactionCliTests
         string a = scratch.PathOf("a", "Mods"), b = scratch.PathOf("b", "Mods");
         Directory.CreateDirectory(a);
         Directory.CreateDirectory(b);
-        string lockedA = await TestPackages.CreateAsync(Path.Combine(a, "one.package"), [new(new ResourceKey(StblType, 0, 1), TestPackages.ValidStbl())]);
-        string lockedB = await TestPackages.CreateAsync(Path.Combine(b, "two.package"), [new(new ResourceKey(StblType, 0, 2), TestPackages.ValidStbl())]);
+        string lockedA = await TestPackages.CreateAsync(Path.Combine(a, "one.package"), [new(new ResourceKey(TestPackages.StblType, 0, 1), TestPackages.ValidStbl())]);
+        string lockedB = await TestPackages.CreateAsync(Path.Combine(b, "two.package"), [new(new ResourceKey(TestPackages.StblType, 0, 2), TestPackages.ValidStbl())]);
         string json = scratch.PathOf("report.json");
         char sep = Path.DirectorySeparatorChar;
 
@@ -161,8 +160,8 @@ public class PathRedactionCliTests
         using var scratch = new Scratch();
         Directory.CreateDirectory(scratch.PathOf("a"));
         Directory.CreateDirectory(scratch.PathOf("b"));
-        string lockedA = await TestPackages.CreateAsync(scratch.PathOf("a", "x.package"), [new(new ResourceKey(StblType, 0, 1), TestPackages.ValidStbl())]);
-        string lockedB = await TestPackages.CreateAsync(scratch.PathOf("b", "x.package"), [new(new ResourceKey(StblType, 0, 2), TestPackages.ValidStbl())]);
+        string lockedA = await TestPackages.CreateAsync(scratch.PathOf("a", "x.package"), [new(new ResourceKey(TestPackages.StblType, 0, 1), TestPackages.ValidStbl())]);
+        string lockedB = await TestPackages.CreateAsync(scratch.PathOf("b", "x.package"), [new(new ResourceKey(TestPackages.StblType, 0, 2), TestPackages.ValidStbl())]);
         string json = scratch.PathOf("report.json");
 
         CliRun run;
@@ -503,10 +502,10 @@ public class PathRedactionCliTests
         string upper = scratch.PathOf("Mods"), lower = scratch.PathOf("mods");
         Directory.CreateDirectory(upper);
         Directory.CreateDirectory(lower);
-        await TestPackages.CreateAsync(Path.Combine(upper, "one.package"), [new(new ResourceKey(StblType, 0, 1), TestPackages.ValidStbl())]);
+        await TestPackages.CreateAsync(Path.Combine(upper, "one.package"), [new(new ResourceKey(TestPackages.StblType, 0, 1), TestPackages.ValidStbl())]);
         // On a file system that folds case, "mods" is "Mods", and the folder now holds both packages.
         Assert.SkipWhen(File.Exists(Path.Combine(lower, "one.package")), "temp directory is on a case-insensitive file system");
-        await TestPackages.CreateAsync(Path.Combine(lower, "two.package"), [new(new ResourceKey(StblType, 0, 2), TestPackages.ValidStbl())]);
+        await TestPackages.CreateAsync(Path.Combine(lower, "two.package"), [new(new ResourceKey(TestPackages.StblType, 0, 2), TestPackages.ValidStbl())]);
         var redactor = new PathRedactor(scratch.PathOf("profile"), null, PathRules.MacOS);
 
         var report = await ScanEngine.ScanAsync([upper, lower], new ScanOptions(false, 1, null), ScanEngine.CreateRegistry(),

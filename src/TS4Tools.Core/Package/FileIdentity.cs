@@ -1,8 +1,9 @@
 // No legacy equivalent: s4pe compared paths as strings (legacy_references/Sims4Tools/s4pe/MainForm.cs FileSaveAs).
 // Saving "as" the open file must be detected reliably, because writing a new file over the open one either truncates
 // the file being read or, on Linux/macOS, leaves the package attached to the replaced (unlinked) file.
-// CanonicalPath gives one spelling per existing folder, so that scan roots given under two spellings are scanned once
-// (GitHub issue 194).
+// CanonicalPath gives one spelling per existing path. In production, scan uses one PathCanonicalizer for all its roots,
+// so that roots given under two spellings are scanned once. CanonicalPath is the call for a single path (GitHub
+// issue 194).
 
 namespace TS4Tools.Package;
 
@@ -126,10 +127,14 @@ public static class FileIdentity
     /// <remarks>
     /// The method calls <see cref="PathCanonicalizer.Resolve"/> on a new <see cref="PathCanonicalizer"/>, which
     /// describes the rules. For a batch of paths, use one <see cref="PathCanonicalizer"/>: it lists each folder one
-    /// time.
+    /// time. The limits of <see cref="PathCanonicalizer.Resolve"/> apply.
     /// </remarks>
+    /// <param name="path">The path to resolve. It may be relative, and it need not exist.</param>
+    /// <returns>The absolute path in its one fixed spelling.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="path"/> is null.</exception>
-    internal static string CanonicalPath(string path) => new PathCanonicalizer().Resolve(path);
+    /// <exception cref="ArgumentException"><paramref name="path"/> is not a valid path, for example an empty string or
+    /// a string with a null character.</exception>
+    public static string CanonicalPath(string path) => new PathCanonicalizer().Resolve(path);
 
     private static string Resolve(string path)
     {
@@ -157,7 +162,7 @@ public static class FileIdentity
 /// reads, so it lists a folder that many paths share one time. It assumes that the file system does not change during
 /// the batch. An instance is not thread-safe.
 /// </remarks>
-internal sealed class PathCanonicalizer
+public sealed class PathCanonicalizer
 {
     /// <summary>The most symbolic links that <see cref="Resolve"/> follows for one path, like ELOOP on Linux.</summary>
     private const int MaxLinks = 40;
@@ -183,13 +188,20 @@ internal sealed class PathCanonicalizer
     /// on with the next component. When the path holds more than 40 links to follow, the method returns the absolute
     /// path as given, without a separator at the end. It never returns a path that is resolved only in part.</para>
     /// <para>The method never throws for a file-system error. When a folder cannot be listed, a name in it stays as
-    /// given if the path exists.</para>
-    /// <para>Limits: Windows 8.3 short names (<c>JOHNSM~1</c>) are not expanded. Hard links are not detected.
-    /// Another Unicode form of a name on macOS (NFC or NFD) is not matched. <c>subst</c> drives and mount points are
-    /// not resolved. When a parent folder cannot be listed, another letter case of a name is not matched, so two
-    /// spellings stay two paths.</para>
+    /// given if the path exists. It throws <see cref="ArgumentException"/> for a path that
+    /// <see cref="Path.GetFullPath(string)"/> rejects.</para>
+    /// <para>Limits: A Windows 8.3 short name (<c>JOHNSM~1</c>) of an existing path gives the long name, because
+    /// <see cref="Path.GetFullPath(string)"/> expands it. A short name that Windows cannot expand stays as given. That
+    /// holds when the path does not exist or the volume has no short names. Hard links are not detected. Another
+    /// Unicode form of a name on macOS (NFC or NFD) is not matched. <c>subst</c> drives and mount points are not
+    /// resolved, so a folder where a volume is mounted keeps its own name. When a parent folder cannot be listed,
+    /// another letter case of a name is not matched, so two spellings stay two paths.</para>
     /// </remarks>
+    /// <param name="path">The path to resolve. It may be relative, and it need not exist.</param>
+    /// <returns>The absolute path in its one fixed spelling.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="path"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="path"/> is not a valid path, for example an empty string or
+    /// a string with a null character.</exception>
     public string Resolve(string path)
     {
         ArgumentNullException.ThrowIfNull(path);
@@ -255,7 +267,9 @@ internal sealed class PathCanonicalizer
 
     /// <summary>
     /// The absolute direct target of <paramref name="candidate"/> when it is a link whose whole chain ends at an
-    /// existing entry. Null when it is no link, or a broken, looping or unreadable one.
+    /// existing entry. Null when it is no link, or a broken, looping or unreadable one. Also null when the direct
+    /// target path does not exist, as for a folder where a Windows volume is mounted. Such a link stays as given,
+    /// like a broken link.
     /// </summary>
     private static string? FollowLink(string folder, string candidate)
     {
@@ -274,7 +288,10 @@ internal sealed class PathCanonicalizer
                 return null;
 
             // Follow one step only. A relative target is relative to the folder that holds the link.
-            return Path.GetFullPath(target, folder);
+            string direct = Path.GetFullPath(target, folder);
+
+            // On Windows a mounted volume reports a target such as Volume{GUID}\ that is no path. Do not follow it.
+            return Path.Exists(direct) ? direct : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
             or NotSupportedException)
