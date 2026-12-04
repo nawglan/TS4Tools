@@ -293,7 +293,7 @@ public partial class MainWindowViewModel
         int LoadVersion);
 
     /// <summary>
-    /// Tells the user that the operation <paramref name="operation"/> dropped uncommitted edits (see
+    /// Tells the user that an operation dropped uncommitted edits (<paramref name="drop"/>, see
     /// <see cref="SupersedeEntry"/>), and loads the replaced row again if it is still selected. Called by
     /// <see cref="EndBusy"/>, which every operation passes, also when it is stopped or fails.
     /// </summary>
@@ -316,8 +316,11 @@ public partial class MainWindowViewModel
         if (drop.SelectedRow is { } row)
         {
             // The checks of RestoreEditorAfterStop are the right ones here: the package, the selection and the load
-            // version must be as the drop left them. The status of the operation is set after this, so a load that
-            // fails adds its text to that status.
+            // version must be as the drop left them. If the load fails, its text goes to the status
+            // (LoadAgainAfterStopAsync). An operation that sets its end status after the busy state ends (a stop
+            // report, the DBC commands) gets the text added to that status. An operation that set it before (Import
+            // of a batch of files) has that status replaced by the text: the status passed here is then the end status,
+            // which that method takes for the status from before the command.
             // The row stays selected, as every row that is marked deleted does, and it shows the data of the replaced
             // resource. Edits there never become committable (OnResourceEdited, CommitCurrentResource), and the message
             // says to edit the new resource. A planned difference from legacy: legacy controlPanel1_CommitClick

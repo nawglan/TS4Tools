@@ -209,7 +209,7 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
   resource has new edits. Cancel still stops the change.
 - The question about the data of the text editor or a helper has a new text: "An external program changed ....
   Commit its changes?". 0.5.0 asked "Commit changes to ...?", the same text as the question about the edits in the
-  built-in editor, which can follow it. The buttons and the default button do not change.
+  built-in editor, which can follow it. The buttons do not change.
 - Cancel at the question about the data of the text editor or a helper now keeps that data in a file, and the status
   bar says where. 0.5.0 dropped it, as for No.
 - The default button of that question is now Cancel, as for the question about unsaved changes. Enter keeps the data
@@ -248,7 +248,8 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
   says "A new resource replaced this one, and the next save drops it. Changes to it cannot be committed: edit the new
   resource." 0.5.0 committed them into the resource that the next save drops, and the changes were lost with no
   message. A resource that the user marked deleted can still be edited and committed, as before. If the user removes
-  the deleted mark of a replaced resource, the changes made after that can be committed.
+  the deleted mark of a replaced resource, the next change makes the editor committable again. That commit writes
+  everything in the editor, also the text that the user typed before the mark was removed.
 - Closing the window, or the package (Close Package, New, Open), is now refused if the user edited a resource while the
   close was in progress, for example while the save prompt or the save was open. The status bar says "A resource was
   edited while the close was in progress. Try again: the new edits are not committed." The edits stay in the editor,
