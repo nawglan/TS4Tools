@@ -607,21 +607,15 @@ public partial class MainWindowViewModel
                 if (last != null)
                 {
                     SetPackageDirty(true);
-                    if (end != DuplicateEnd.Faulted)
+                    try
                     {
                         ApplyFilter();
                     }
-                    else
+                    catch (Exception filterEx) when (end == DuplicateEnd.Faulted)
                     {
-                        // An exception leaves the method: a failure of the list must not replace it.
-                        try
-                        {
-                            ApplyFilter();
-                        }
-                        catch (Exception filterEx)
-                        {
-                            Debug.WriteLine($"ApplyFilter after a failed duplicate: {ErrorText.Full(filterEx)}");
-                        }
+                        // Only when another exception leaves the method: a failure of the list must not replace it, so
+                        // it is only written. Otherwise the failure of the list goes to the caller as before.
+                        Debug.WriteLine($"ApplyFilter after a failed duplicate: {ErrorText.Full(filterEx)}");
                     }
                 }
             }

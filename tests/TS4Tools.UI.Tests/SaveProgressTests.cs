@@ -699,7 +699,7 @@ public sealed class SaveProgressTests : IDisposable
     [InlineData(true, true)]
     [InlineData(false, false)]
     [InlineData(true, false)]
-    public async Task PackageClosedWhileSavePickerIsOpen_PickerResultIsRefused(bool copy, bool closeOnly)
+    public async Task PackageClosedOrReplacedWhileSavePickerIsOpen_PickerResultIsRefused(bool copy, bool closeOnly)
     {
         var path = await CreatePackageFileAsync();
         var otherPath = await CreatePackageFileAsync("other.package");
@@ -896,6 +896,57 @@ public sealed class SaveProgressTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Close_ThePackageIsClosedWhileTheSavePromptIsOpen_SaveIsAnswered_TheCloseSucceedsWithNoSave(
+        bool windowClose)
+    {
+        // The answer Save is for a package that another command closed meanwhile. Nothing is open, so nothing can be
+        // lost: the close succeeds. Without the check for "no package is open", the close went into Save As with no
+        // package, which returned false, and the close was refused with no status.
+        var path = await CreatePackageFileAsync();
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, StblKey);
+        vm.ToggleCompressedCommand.Execute(null);
+        vm.IsPackageDirty.Should().BeTrue();
+        var savesStarted = 0;
+        vm.SaveStartingForTesting = _ =>
+        {
+            savesStarted++;
+            return Task.CompletedTask;
+        };
+
+        // FakeDialogService takes the answer before it runs WhileSavePromptIsShown: the first answer is for the outer
+        // close, the second for the close that runs while its prompt is open.
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.Save);
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+        _dialogs.WhileSavePromptIsShown = async () =>
+        {
+            await vm.ClosePackageCommand.ExecuteAsync(null);
+            vm.HasOpenPackage.Should().BeFalse();
+
+            // The inner close set "Ready"; only an outer close that ends as a close sets it again.
+            vm.StatusMessage = "the inner close ended";
+        };
+
+        if (windowClose)
+        {
+            (await vm.PrepareWindowCloseAsync()).Should().BeTrue("nothing is open, so nothing can be lost");
+        }
+        else
+        {
+            await vm.ClosePackageCommand.ExecuteAsync(null);
+            vm.StatusMessage.Should().Be("Ready", "the close ended as a close does");
+        }
+
+        _dialogs.SaveAnswers.Should().BeEmpty();
+        _dialogs.SavePathRequests.Should().BeEmpty("there is no package to save");
+        savesStarted.Should().Be(0);
+        vm.HasOpenPackage.Should().BeFalse();
+        await vm.DisposeAsync();
+    }
+
+    [Theory]
     [InlineData(SavePromptResult.DontSave)]
     [InlineData(SavePromptResult.Save)]
     public async Task Close_AnotherPackageIsOpenedWhileTheSavePromptIsOpen_TheCloseLeavesItOpen(SavePromptResult answer)
@@ -974,6 +1025,43 @@ public sealed class SaveProgressTests : IDisposable
         vm.StatusMessage.Should().Be(AnotherPackageOpenedDuringClose);
         await vm.DisposeAsync();
     }
+
+    [Fact]
+    public async Task Close_ThePackageIsClosedWhileTheCommitPromptIsOpen_CommitIsAnswered_TheStatusIsNotAboutAReplace()
+    {
+        // Before the fix the answer Commit set "Changes not committed: the data of the resource was replaced while the
+        // prompt was open": no replace happened, and the text hid the status of the command that closed the package.
+        var path = await CreatePackageFileAsync();
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, StblKey);
+        var editor = vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>().Subject;
+        editor.Entries.Single().Value = "edited";
+        vm.IsResourceDirty.Should().BeTrue();
+
+        // FakeDialogService takes the answer before it runs WhileCommitPromptIsShown: the first answer is for the outer
+        // close, the second for the close that runs while its prompt is open. The package has no unsaved changes, so
+        // the inner close shows no save prompt.
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            await vm.ClosePackageCommand.ExecuteAsync(null);
+            vm.HasOpenPackage.Should().BeFalse();
+        };
+
+        // The outer close stops here, and the user repeats the command. That is known and tracked: the close cannot
+        // tell a Cancel of the user from a Commit that could not be done. This test does not pin it.
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+
+        _dialogs.CommitAnswers.Should().BeEmpty();
+        _dialogs.SavePromptCount.Should().Be(0);
+        vm.HasOpenPackage.Should().BeFalse();
+        vm.StatusMessage.Should().NotBe(EditsDroppedByReplace);
+        await vm.DisposeAsync();
+    }
+
+    private const string EditsDroppedByReplace =
+        "Changes not committed: the data of the resource was replaced while the prompt was open";
 
     private static readonly ResourceKey DuplicatedKey = new(0x00B2D882, 0, 0x5555);
 

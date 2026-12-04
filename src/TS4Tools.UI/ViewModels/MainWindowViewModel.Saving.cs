@@ -51,10 +51,13 @@ namespace TS4Tools.UI.ViewModels;
 /// As whose saved file could not be opened is open: it is shown after the busy state was released), or one applied
 /// while the window close saved the settings. The close of the package also stops if another command opened another
 /// package during its prompts or its save (<see cref="_packageSession"/>): its answers and its save are not for the
-/// package that is open then. If another command only closed the package, the close has nothing left to do and
-/// succeeds, unless one of the checks above refuses. After each of its awaits, the close checks the session whatever
-/// the await returned, and the busy state and a pending external edit before it goes on (EndCloseAfterAwait in
-/// MainWindowViewModel.cs).</item>
+/// package that is open then. If another command only closed the package and the awaited step let the close go on,
+/// the close has nothing left to do and succeeds, unless one of the checks above refuses. If the step did not let it
+/// go on (a Commit of edits that went with the package, the Save As of the close that found the package gone after
+/// its picker), the close stops and the user repeats the command: a Cancel of the user must stop the close, and the
+/// awaited steps return only a bool, so a Cancel cannot be told from a step that could not be done. After each of its
+/// awaits, the close checks the session whatever the await returned, and the busy state and a pending external edit
+/// before it goes on (TryEndCloseAfterAwait in MainWindowViewModel.cs).</item>
 /// <item>An external edit that is not applied for a reason other than the user's answer is kept, and the status bar
 /// gives the path. For the text and the hex editor, the file of the editor is kept itself, also when the edit
 /// could not be read from it (FinishEditorEditAsync); every run therefore has its own file name

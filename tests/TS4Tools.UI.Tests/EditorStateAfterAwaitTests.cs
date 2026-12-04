@@ -379,6 +379,39 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
     }
 
     [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task Select_TheHelperLookupFails_TheEditorIsShown_AndTheStatusSaysWhy()
+    {
+        // The helpers are looked up after the editor of the resource is on screen. Before the fix a failure of the
+        // lookup cleared that editor, and a Helpers folder that cannot be listed made every resource impossible to
+        // view.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
+        ResourceKey good = new(0x12345678, 0, 0x1000);
+        var path = await CreateDamagedPackageFileAsync([good]);
+        var vm = await OpenAsync(path);
+        var folder = Path.Combine(_tempDir, "unlistable-helpers");
+        Directory.CreateDirectory(folder);
+        vm.HelperPrograms = new HelperManager(folder);
+
+        // Search (execute) but no read permission: the folder exists and cannot be listed.
+        File.SetUnixFileMode(folder, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try
+        {
+            FileSystemTestSetups.SkipUnlessUnlistable(folder);
+
+            await SelectAsync(vm, good);
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        vm.StatusMessage.Should().StartWith("Error loading resource: ");
+        vm.EditorContent.Should().NotBeNull("the editor of the resource loaded correctly");
+        vm.CurrentEditorViewModel.Should().NotBeNull();
+    }
+
+    [Fact]
     public async Task Select_Nothing_TheEditorAreaIsEmpty_AndNoHelperIsOffered()
     {
         ResourceKey good = new(0x12345678, 0, 0x1000);
