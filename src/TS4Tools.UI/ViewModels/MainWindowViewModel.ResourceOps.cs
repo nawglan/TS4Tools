@@ -340,13 +340,6 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// The holder of the busy state for which <see cref="MergeNameMapAsync"/> showed its failure dialog, or null. A
-    /// batch merges names for each row or each source name map; the dialog is shown once per holder (compared by
-    /// reference), and the status bar gets each failure.
-    /// </summary>
-    private BusyOperation? _nameMapFailureShownFor;
-
-    /// <summary>
     /// Adds names to the package's name map (creating one if needed) and refreshes displayed names.
     /// </summary>
     /// <param name="names">Instance/name pairs.</param>
@@ -431,10 +424,13 @@ public partial class MainWindowViewModel
             // reads it again and writes the names into it; this port adds no second name map and reports that the
             // names cannot be added. A failure does not end the work that adds the names: it goes on without them.
             // The caller overwrites the status with its own end message, so the dialog is what tells the user.
+            // Legacy shows the dialog for each failed merge; with nmOK (Import.cs lines 709-714) that is every second
+            // file of a batch. This port shows it once per batch (BusyOperation.NameMapFailureShown), because a
+            // batch can fail on every row.
             StatusMessage = $"Resource names cannot be added: {ErrorText.Of(ex)}";
-            if (owner == null || !ReferenceEquals(_nameMapFailureShownFor, owner))
+            if (owner is null || !owner.NameMapFailureShown)
             {
-                _nameMapFailureShownFor = owner;
+                if (owner != null) owner.NameMapFailureShown = true;
                 await ResourceOpsDialogs.ShowMessageAsync(
                     $"Resource names cannot be added. Everything else goes on as normal.\n\n{ErrorText.Of(ex)}",
                     "Resource Names");
@@ -749,7 +745,7 @@ public partial class MainWindowViewModel
         // The picker does not block the window, so another resource may be loaded in the editor now: its uncommitted
         // edits and their dirty flag stay. The edits of the replaced resource are dropped with the data they were
         // made on, and the status says so.
-        await ReloadDetailsAfterReplaceAsync(item, current,
+        await EndOutsideChangeAsync(item, current,
             $"Replaced with {data.Length:N0} bytes" + MarkedDeletedNote(markedDeleted));
     }
 

@@ -307,7 +307,7 @@ public partial class MainWindowViewModel
 
             // The data is in the package before the details are loaded again, so a load that fails does not make
             // the edit count as not applied (as in the hex editor).
-            await ReloadDetailsAfterReplaceAsync(item, changedInPlace, status);
+            await EndOutsideChangeAsync(item, changedInPlace, status);
         }
         catch (Exception ex)
         {
@@ -335,7 +335,7 @@ public partial class MainWindowViewModel
     /// <see cref="EditCommitResult.Committed"/> or <see cref="EditCommitResult.CommittedToMarkedDeleted"/> if the
     /// resource was replaced, else why it was not. For <see cref="EditCommitResult.CommittedToMarkedDeleted"/>, also
     /// the entry whose data was replaced: the caller loads the details again with
-    /// <see cref="ReloadDetailsAfterReplaceAsync"/> after it has recorded that the edit is applied, so a load that
+    /// <see cref="EndOutsideChangeAsync"/> after it has recorded that the edit is applied, so a load that
     /// fails does not make the edit count as not applied.
     /// </returns>
     /// <remarks>

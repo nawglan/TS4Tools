@@ -415,7 +415,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
             // The prompt does not block the hex editor or a file picker that was open before it. If the data of the
             // resource was replaced from there meanwhile, its edits are gone with the data they were made on
-            // (ReloadDetailsAfterReplaceAsync), and the editor no longer holds what the prompt asked about.
+            // (EndOutsideChangeAsync), and the editor no longer holds what the prompt asked about.
             var editsAreLoaded = _editState == asked;
 
             // A batch can start while the prompt is open (see ResolvePendingResourceEditsAsync). A commit is refused
@@ -503,8 +503,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <param name="status">The status of the change, such as "Resource updated from hex editor".</param>
     /// <remarks>
     /// The status is set before the load: the data is in the package and the package is marked changed, so a load
-    /// that fails must not make the change look failed. A failed load is reported after the status of the change,
-    /// and the editor area is then empty.
+    /// that fails must not make the change look failed. A failed load is reported after the status of the change;
+    /// the load itself empties the editor area (<see cref="UpdateSelectedResourceDetailsAsync"/>).
     /// <para>
     /// If the load drops uncommitted edits of the resource (the first case below), the status says that they were
     /// dropped. A commit prompt of a save or a close (<see cref="ResolvePendingResourceEditsAsync"/>) keeps the
@@ -539,7 +539,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </list>
     /// </para>
     /// </remarks>
-    private async Task ReloadDetailsAfterReplaceAsync(ResourceItemViewModel item, IResourceIndexEntry? current,
+    private async Task EndOutsideChangeAsync(ResourceItemViewModel item, IResourceIndexEntry? current,
         string status)
     {
         if (current == null)
@@ -553,8 +553,6 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (loaded && selected && IsResourceDirty) status += EditsDroppedNote;
         StatusMessage = status;
 
-        // Each load below starts with ++_detailsLoadVersion before its first await.
-        var loadVersion = _detailsLoadVersion + 1;
         try
         {
             if (loaded)
@@ -565,11 +563,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 }
                 else
                 {
-                    // The view of the editor that was just disposed must not stay on screen. A load follows when the
-                    // prompt is answered.
-                    ClearResourceEditState();
-                    EditorContent = null;
-                    PropertyGridContent = null;
+                    // The view of the editor that is disposed here must not stay on screen. A load follows when the
+                    // prompt is answered. The info pane is left as it is: the selection change replaces it.
+                    ClearEditorArea();
                 }
             }
             else if (selected && !IsResourceDirty)
@@ -579,24 +575,14 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            // The load disposed the editor of the old data before it failed (its read, or the view of the new
-            // editor). Its view must not stay on screen: edits typed into it would never mark the resource dirty
-            // and would be lost. The info pane may still describe the data from before the replace. A newer load
-            // (the selection changed during the read) owns the editor area and is left alone.
-            if (_detailsLoadVersion == loadVersion)
-            {
-                ClearResourceEditState();
-                EditorContent = null;
-                PropertyGridContent = null;
-                SelectedResourceInfo = string.Empty;
-            }
+            // The load emptied the editor area before it rethrew (unless a newer load owns it).
             StatusMessage = $"{status}. The editor could not load the new data: {ErrorText.Of(ex)}";
         }
     }
 
     /// <summary>
     /// The end of the status of a change from outside the editor that dropped the uncommitted edits of the resource
-    /// it replaced (see <see cref="ReloadDetailsAfterReplaceAsync"/>).
+    /// it replaced (see <see cref="EndOutsideChangeAsync"/>).
     /// </summary>
     private const string EditsDroppedNote = ". The uncommitted changes in the editor were dropped";
 
@@ -634,69 +620,102 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (!value) _editState++;
     }
 
+    /// <summary>
+    /// Loads the selected resource into the editor area: the info pane, the editor and its view, the property grid
+    /// and the helpers. With no selection, the editor area is cleared.
+    /// </summary>
+    /// <remarks>
+    /// The load disposes the editor of the resource before it first. If the load then fails (the read, the wrapper,
+    /// the view), the editor area is cleared before the exception goes to the caller: the view of the disposed
+    /// editor must not stay on screen, because edits typed into it would never mark the resource dirty and would be
+    /// lost. A newer load (the selection changed during the read) owns the editor area then and is left alone. The
+    /// caller reports the exception (for a selection change, "Error loading resource: ...").
+    /// </remarks>
     private async Task UpdateSelectedResourceDetailsAsync()
     {
         var version = ++_detailsLoadVersion;
-
-        // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2615-2616, 2669
-        // (unsubscribe from the old resource, reset resourceIsDirty for the new one)
-        ClearResourceEditState();
-
-        if (SelectedResource == null || _package == null)
+        try
         {
-            SelectedResourceTypeName = string.Empty;
-            SelectedResourceKey = string.Empty;
-            SelectedResourceInfo = string.Empty;
-            EditorContent = null;
-            PropertyGridContent = null;
-            return;
-        }
+            // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2615-2616, 2669
+            // (unsubscribe from the old resource, reset resourceIsDirty for the new one)
+            ClearResourceEditState();
 
-        var item = SelectedResource;
-        var key = item.Key;
-        SelectedResourceTypeName = item.TypeName;
-        SelectedResourceKey = item.DisplayKey;
-
-        var entry = ResolveEntry(item);
-        if (entry != null)
-        {
-            // With the repair value: data from a damaged zlib stream looks like clean data, and a commit
-            // would store it with a correct checksum, so the info pane must say so.
-            var read = await _package.GetResourceDataWithRepairAsync(entry);
-            var data = read.Data;
-
-            // Selection changed again while reading - the newer change will load its own resource. Also when a
-            // newer load of the same resource started: it has, or will have, the current data.
-            if (version != _detailsLoadVersion || !ReferenceEquals(SelectedResource, item)) return;
-
-            var info = $"Type: 0x{key.ResourceType:X8}\n";
-            info += $"Group: 0x{key.ResourceGroup:X8}\n";
-            info += $"Instance: 0x{key.Instance:X16}\n";
-            info += $"\nData Size: {data.Length:N0} bytes\n";
-            info += $"Compressed: {entry.IsCompressed}";
-            if (read.Repair.IsRepaired)
-                info += $"\nDamaged zlib stream: {read.Repair.Describe()}";
-
-            SelectedResourceInfo = info;
-
-            // Wrapper resolved through the package's registry, view chosen by wrapper type.
-            // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2651-2654 (GetResource(..., HexOnly))
-            var selection = CreateViewerSelection(key, data, ForceHexForSelection);
-            var editorViewModel = selection.EditorViewModel;
-            object? wrapper = selection.Wrapper;
-
-            SetResourceEditState(item, editorViewModel, wrapper);
-            EditorContent = ApplyAutoChoice(_currentEditorView, data);
-
-            // Update property grid if visible
-            if (ShowPropertyGrid)
+            if (SelectedResource == null || _package == null)
             {
-                UpdatePropertyGrid(_currentResourceWrapper);
+                SelectedResourceTypeName = string.Empty;
+                SelectedResourceKey = string.Empty;
+                SelectedResourceInfo = string.Empty;
+                ClearEditorArea();
+                return;
             }
 
-            // Update available helpers
-            UpdateAvailableHelpers(key);
+            var item = SelectedResource;
+            var key = item.Key;
+            SelectedResourceTypeName = item.TypeName;
+            SelectedResourceKey = item.DisplayKey;
+
+            var entry = ResolveEntry(item);
+            if (entry != null)
+            {
+                // With the repair value: data from a damaged zlib stream looks like clean data, and a commit
+                // would store it with a correct checksum, so the info pane must say so.
+                var read = await _package.GetResourceDataWithRepairAsync(entry);
+                var data = read.Data;
+
+                // Selection changed again while reading - the newer change will load its own resource. Also when a
+                // newer load of the same resource started: it has, or will have, the current data.
+                if (version != _detailsLoadVersion || !ReferenceEquals(SelectedResource, item)) return;
+
+                var info = $"Type: 0x{key.ResourceType:X8}\n";
+                info += $"Group: 0x{key.ResourceGroup:X8}\n";
+                info += $"Instance: 0x{key.Instance:X16}\n";
+                info += $"\nData Size: {data.Length:N0} bytes\n";
+                info += $"Compressed: {entry.IsCompressed}";
+                if (read.Repair.IsRepaired)
+                    info += $"\nDamaged zlib stream: {read.Repair.Describe()}";
+
+                SelectedResourceInfo = info;
+
+                // Wrapper resolved through the package's registry, view chosen by wrapper type.
+                // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2651-2654 (GetResource(..., HexOnly))
+                var selection = CreateViewerSelection(key, data, ForceHexForSelection);
+                var editorViewModel = selection.EditorViewModel;
+                object? wrapper = selection.Wrapper;
+
+                SetResourceEditState(item, editorViewModel, wrapper);
+                EditorContent = ApplyAutoChoice(_currentEditorView, data);
+
+                // Update property grid if visible
+                if (ShowPropertyGrid)
+                {
+                    UpdatePropertyGrid(_currentResourceWrapper);
+                }
+
+                // Update available helpers
+                UpdateAvailableHelpers(key);
+            }
         }
+        catch when (version == _detailsLoadVersion)
+        {
+            // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2644-2661 (browserWidget1_SelectedResourceChanged
+            // sets resource = null before GetResource and keeps the exception, so a failed load shows no editor of
+            // the resource before). The info pane may describe the data of this load, which the editor does not show.
+            ClearEditorArea();
+            SelectedResourceInfo = string.Empty;
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Empties the editor area: disposes and unsubscribes the loaded editor (<see cref="ClearResourceEditState"/>) and
+    /// removes its view and the property grid from the screen. The info pane and the type and key of the selection
+    /// are left to the caller.
+    /// </summary>
+    private void ClearEditorArea()
+    {
+        ClearResourceEditState();
+        EditorContent = null;
+        PropertyGridContent = null;
     }
 
     /// <summary>
@@ -909,7 +928,15 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (RefusePackageClose()) return false;
         if (_package == null) return true;
 
+        // The prompts and the save below are for this package. Another command can close it or open another
+        // package while they await: a file picker that was open before them does not block the window, and a Save
+        // As whose saved file could not be opened shows its dialog after it released the busy state. The answers
+        // and the save are then not for the package that is open, so the close stops (see the class remarks of
+        // MainWindowViewModel.Saving.cs).
+        var session = _packageSession;
+
         if (!await ResolvePendingResourceEditsAsync(reloadOnDiscard: false)) return false;
+        if (RefuseClosingAnotherPackage(session)) return false;
 
         if (_isPackageDirty)
         {
@@ -919,6 +946,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             var changesAnswered = _packageChanges;
             var choice = await _dialogs.AskSaveChangesAsync();
             if (choice == SavePromptResult.Cancel) return false;
+            if (RefuseClosingAnotherPackage(session)) return false;
 
             // The check at the top does not hold across the prompts: a batch can take the busy state while one is
             // open (see ResolvePendingResourceEditsAsync). The package must not be closed under that batch, and
@@ -935,6 +963,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                     : await SavePackageAsAsync();
                 if (!saved) return false;
                 if (PackageSavedByCloseForTesting is { } hold) await hold();
+                if (RefuseClosingAnotherPackage(session)) return false;
 
                 // The save has every change that was counted before it started (TryBeginSave). A change cannot be
                 // applied during the save (it waits for the busy state), so one counted since then came after the
@@ -943,17 +972,19 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 if (_savesStarted != savesBefore) changesAnswered = _packageChangesAtSaveStart;
             }
 
-            // A change that the answer does not cover would be lost with the package: one that was applied while
-            // the prompt was open and before "Don't save" was chosen, or one that was applied after the save
-            // started. The package stays open with its flag, and the next close asks again. After most saves, this
-            // method continues right after the save, before work that waited for the busy state. An external edit
-            // that waited is pending, so the check below refuses for it first. Other work that waited (Replace
-            // Resource, the name map merge) holds no such scope: the close goes on, and that work then finds the
-            // package gone and says so. A Save As whose saved file could not be opened or shown is different: it
-            // shows its dialog after it released the busy state, so work that waited runs while that dialog is
-            // open, before this method continues. A change that such work applies came after the save started, so
-            // this check refuses the close. No legacy counterpart: the legacy window is disabled while a dialog or a
-            // program runs.
+            // The session checks above cover a package that was closed or replaced during the awaits. The count
+            // below covers the same package, changed during them: a change that the answer does not cover would be
+            // lost with the package, one that was applied while the prompt was open and before "Don't save" was
+            // chosen, or one that was applied after the save started. The package stays open with its flag, and
+            // the next close asks again. After most saves, this method continues right after the save, before work
+            // that waited for the busy state. An external edit that waited is pending, so the check below refuses
+            // for it first. Other work that waited (Replace Resource, the name map merge) holds no such scope: the
+            // close goes on, and that work then finds the package gone and says so. A Save As whose saved file could
+            // not be opened or shown is different: it shows its dialog after it released the busy state, so other
+            // commands run while that dialog is open, before this method continues. A change that one of them
+            // applies to this package came after the save started, so the count refuses the close; one that closes
+            // the package or opens another changes the session. No legacy counterpart: the legacy window is
+            // disabled while a dialog or a program runs.
             if (_packageChanges != changesAnswered)
             {
                 MarkPackageDirty();
@@ -994,6 +1025,23 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <summary>The status of a close that is refused because the package got a change that its save does not have.</summary>
     private const string PackageChangedDuringCloseMessage =
         "The package changed while it was being closed. Try again: the new changes are not saved.";
+
+    /// <summary>
+    /// If the package of <paramref name="session"/> is no longer the open package (another command closed it or
+    /// opened another one while <see cref="ConfirmClosePackageAsync"/> awaited), says so in the status bar and
+    /// returns true: the close must not go on in a package that it did not ask about.
+    /// </summary>
+    /// <returns>True if the caller must not continue.</returns>
+    private bool RefuseClosingAnotherPackage(int session)
+    {
+        if (!IsPackageGone(session)) return false;
+        StatusMessage = PackageReplacedDuringCloseMessage;
+        return true;
+    }
+
+    /// <summary>The status of a close that is refused because another command closed or replaced the package.</summary>
+    private const string PackageReplacedDuringCloseMessage =
+        "Another command closed or replaced the package while it was being closed. Try again.";
 
     /// <summary>
     /// Test hook: awaited by <see cref="ConfirmClosePackageAsync"/> right after its save, so a test can apply a
@@ -1230,7 +1278,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
                 // The data is in the package before the details are loaded again, so a load that fails does not
                 // make the edit count as not applied (as in the hex editor).
-                await ReloadDetailsAfterReplaceAsync(item, changedInPlace, status);
+                await EndOutsideChangeAsync(item, changedInPlace, status);
             }
             else
             {
@@ -2095,7 +2143,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // says so, because the next save drops it. The mark is read before the await: the status is about the
             // state at the time of the change.
             var markedDeleted = current.IsDeleted;
-            await ReloadDetailsAfterReplaceAsync(item, current,
+            await EndOutsideChangeAsync(item, current,
                 "Resource updated from hex editor" + MarkedDeletedNote(markedDeleted));
         }
         catch (Exception ex)

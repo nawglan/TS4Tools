@@ -812,6 +812,42 @@ public sealed class SaveProgressTests : IDisposable
         await vm.DisposeAsync();
     }
 
+    [Fact]
+    public async Task Close_SaveAsCannotOpenTheSavedFile_AnotherPackageIsOpenedDuringTheDialog_TheCloseLeavesItOpen()
+    {
+        // The dialog of a Save As whose saved file cannot be opened is shown after the busy state was released, so
+        // another command can open a package while it is open. Before the fix the close went on when the dialog was
+        // closed, cleared the dirty flag of the package that was open then and closed it, although it never asked
+        // about that package.
+        var otherPath = await CreatePackageFileAsync("other.package");
+        var savedPath = Path.Combine(_tempDir, "saved.package");
+        var ops = new FakeResourceOpsDialogService();
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = ops };
+        await vm.NewPackageCommand.ExecuteAsync(null);
+        vm.IsPackageDirty.Should().BeTrue("a new package has no file");
+        vm.ReopeningSavedPackageForTesting = _ => throw new IOException("simulated reopen failure");
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.Save);
+        _dialogs.SavePaths.Enqueue(savedPath);
+
+        // The open asks about the package from before the Save As, which is still open and unsaved.
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+        ops.WhileMessageIsShown = async () =>
+        {
+            await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+            vm.PackagePath.Should().Be(otherPath);
+        };
+
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+
+        ops.Messages.Should().ContainSingle().Which.Should().Contain("The saved file could not be opened");
+        _dialogs.SaveAnswers.Should().BeEmpty();
+        vm.HasOpenPackage.Should().BeTrue("the close did not ask about the package that was opened meanwhile");
+        vm.PackagePath.Should().Be(otherPath);
+        vm.StatusMessage.Should().Be("Another command closed or replaced the package while it was being closed. Try again.");
+        File.Exists(savedPath).Should().BeTrue();
+        await vm.DisposeAsync();
+    }
+
     private static readonly ResourceKey DuplicatedKey = new(0x00B2D882, 0, 0x5555);
 
     /// <summary>A package file with two resources that have the same key, with data { 1 } and { 2 }.</summary>

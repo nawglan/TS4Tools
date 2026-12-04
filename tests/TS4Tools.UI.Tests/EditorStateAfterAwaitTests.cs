@@ -340,6 +340,37 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
         vm.SelectedResourceInfo.Should().BeEmpty();
     }
 
+    // A plain selection change whose load fails: the load itself empties the editor area, for every caller.
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Select_LoadFails_TheEditorAreaIsEmpty_AndTheStatusSaysWhy(bool viewFails)
+    {
+        // Before the fix only the end of a change from outside the editor emptied the editor area. After a failed
+        // selection change the view of the disposed editor of the resource before stayed on screen, and edits typed
+        // into it never marked the resource dirty.
+        ResourceKey good = new(0x12345678, 0, 0x1000);
+        ResourceKey other = new(0x12345678, 0, 0x1001);
+        var path = await CreateDamagedPackageFileAsync([good, other], viewFails ? [] : [1]);
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, good);
+        vm.EditorContent.Should().NotBeNull("the editor of the good resource is shown");
+        vm.CurrentEditorViewModel.Should().NotBeNull();
+        vm.SelectedResourceInfo.Should().NotBeEmpty();
+
+        if (viewFails) _viewFactoryFailure = new InvalidOperationException("the view cannot be made");
+        await SelectAsync(vm, other);
+        _viewFactoryFailure = null;
+
+        vm.StatusMessage.Should().StartWith("Error loading resource: ");
+        if (viewFails) vm.StatusMessage.Should().Be("Error loading resource: the view cannot be made");
+        vm.EditorContent.Should().BeNull("the view of the disposed editor must not stay on screen");
+        vm.CurrentEditorViewModel.Should().BeNull();
+        vm.SelectedResourceInfo.Should().BeEmpty();
+        vm.IsResourceDirty.Should().BeFalse();
+    }
+
     // Point 6: a read of the package that fails with a PackageFormatException ends a batch with its message.
 
     [Fact]
@@ -400,7 +431,7 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
         // Legacy shows "Resource names cannot be added" in a dialog and goes on
         // (legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs lines 212-219, the catch around the
         // merge; lines 742-771, CreateNameMap, skip a name map that cannot be read). After a failed name, the next
-        // thumbnail is imported without its name (nmOK, s4pe/Import/Import.cs lines 709-714), so with three
+        // thumbnail is imported without its name (nmOK, s4pe/Import/Import.cs lines 709-714), so with four
         // thumbnails the third tries again: the dialog is still shown only once for the batch.
         var path = await CreateDamagedPackageFileAsync([new(NameMapType, 0, 0)], 0);
         var vm = await OpenAsync(path);
@@ -410,12 +441,24 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
             return true;
         };
 
-        await vm.ImportThumbnailsAsync(
-            [("one.png", new byte[] { 1 }), ("two.png", new byte[] { 2 }), ("three.png", new byte[] { 3 })]);
+        // A failed merge sets "Resource names cannot be added: ..." in the status bar; a row that does not try to
+        // merge leaves the marker that is set before it. Read before rows 2, 3 and 4: the rows before them.
+        const string marker = "(no merge)";
+        var mergeFailed = new List<bool>();
+        vm.BetweenItemsForTesting = _ =>
+        {
+            mergeFailed.Add(vm.StatusMessage.StartsWith("Resource names cannot be added: ", StringComparison.Ordinal));
+            vm.StatusMessage = marker;
+            return Task.CompletedTask;
+        };
 
+        await vm.ImportThumbnailsAsync([("one.png", new byte[] { 1 }), ("two.png", new byte[] { 2 }),
+            ("three.png", new byte[] { 3 }), ("four.png", new byte[] { 4 })]);
+
+        mergeFailed.Should().Equal([true, false, true], "after a failed name the next row does not try (nmOK)");
         vm.IsBusy.Should().BeFalse();
-        vm.StatusMessage.Should().Be("Imported 3 thumbnails");
-        vm.Resources.Should().HaveCount(4);
+        vm.StatusMessage.Should().Be("Imported 4 thumbnails");
+        vm.Resources.Should().HaveCount(5);
         _ops.Messages.Should().ContainSingle()
             .Which.Should().StartWith("Resource names cannot be added. Everything else goes on as normal.\n\n");
     }
