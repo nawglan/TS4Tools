@@ -53,11 +53,13 @@ namespace TS4Tools.UI.ViewModels;
 /// package during its prompts or its save (<see cref="_packageSession"/>): its answers and its save are not for the
 /// package that is open then. If another command only closed the package and the awaited step let the close go on,
 /// the close has nothing left to do and succeeds, unless one of the checks above refuses. This holds also when the
-/// step could not be done only because the package was gone (a Commit of edits that went with the package, the Save
-/// As of the close that found the package gone after its picker): the awaited steps return PackageGone then
-/// (AwaitedStepResult in MainWindowViewModel.cs). A Cancel of the user still stops the close. After each of its
-/// awaits, the close checks the session whatever the await returned, and the busy state and a pending external edit
-/// before it goes on (TryEndCloseAfterAwait in MainWindowViewModel.cs).</item>
+/// step could not be done only because the package was gone (a Commit or a Discard of edits that went with the
+/// package, the Save As of the close that found the package gone after its picker): the awaited steps return
+/// PackageGone then (AwaitedStepResult in MainWindowViewModel.cs). A Cancel of the user still stops the close. After
+/// each of its awaits, the close checks the session whatever the await returned, and the busy state and a pending
+/// external edit before it goes on (TryEndCloseAfterAwait in MainWindowViewModel.cs). Save and Save As stop after
+/// their commit prompt if the package of the prompt is gone, whatever the answer: a package that another command
+/// opened meanwhile is not the one the user was asked about (ResolvePendingResourceEditsAsync).</item>
 /// <item>An external edit that is not applied for a reason other than the user's answer is kept, and the status bar
 /// gives the path. For the text and the hex editor, the file of the editor is kept itself, also when the edit
 /// could not be read from it (FinishEditorEditAsync); every run therefore has its own file name

@@ -372,4 +372,37 @@ public sealed class EditorAreaAfterLoadTests : IAsyncDisposable
         vm.StatusMessage.Should().Be($"Replaced with {replacement.Length:N0} bytes");
         ShouldShowTheEditorOf(vm, Third);
     }
+
+    [Fact]
+    public async Task ReplaceResource_ANewerLoadOfTheSameResourceWorks_ThenTheReloadFails_TheStatusOfTheReplaceStays()
+    {
+        // Issue #228, first comment: the newer load showed the same row, so the reload after the replace found that
+        // row loaded and said "The editor shows the new data, but its property grid or helpers could not be loaded"
+        // with the error of a read. The reload is out of date, so its failure is dropped.
+        var path = await CreatePackageFileAsync();
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, First);
+        var replacement = new TextResource(First, ReadOnlyMemory<byte>.Empty) { Text = "<I n=\"replaced\"/>" }.Data;
+        _ops.ReplaceFiles.Enqueue("/replacement.xml");
+        _fileSystem.SetupFile("/replacement.xml", replacement.ToArray());
+        var gate = HoldTheNextRead(vm);
+
+        var replace = vm.ReplaceResourceCommand.ExecuteAsync(null);
+        replace.IsCompleted.Should().BeFalse("the reload is held");
+
+        // The user selects another resource and the replaced one again. The second load of the replaced resource is
+        // newer than the reload, and it reads the new data.
+        await SelectAsync(vm, Second);
+        await SelectAsync(vm, First);
+        vm.CurrentEditorViewModel.Should().BeOfType<TextEditorViewModel>().Which.Text.Should().Be("<I n=\"replaced\"/>");
+
+        gate.SetException(new IOException("the network share went away"));
+        await replace;
+
+        vm.StatusMessage.Should().Be($"Replaced with {replacement.Length:N0} bytes");
+        vm.SelectedResource.Should().BeSameAs(Row(vm, First));
+        vm.CurrentEditorViewModel.Should().BeOfType<TextEditorViewModel>().Which.Text.Should().Be("<I n=\"replaced\"/>");
+        vm.EditorContent.Should().NotBeNull();
+        vm.HasHelpers.Should().BeTrue();
+    }
 }

@@ -1050,11 +1050,12 @@ public sealed class SaveProgressTests : IDisposable
     }
 
     [Fact]
-    public async Task Close_ThePackageIsClosedWhileTheCommitPromptIsOpen_CommitIsAnswered_TheStatusOfTheOtherCloseStays()
+    public async Task Close_ThePackageIsClosedWhileTheCommitPromptIsOpen_CommitIsAnswered_TheCloseEnds_AndNoReplaceIsReported()
     {
         // The edits that the prompt asked about went with the package. "Changes not committed: the data of the
-        // resource was replaced while the prompt was open" would name a replace that did not happen and hide the
-        // status of the command that closed the package.
+        // resource was replaced while the prompt was open" would name a replace that did not happen. The close has
+        // nothing left to do and ends as a close does: its status "Ready" replaces the status of the other close,
+        // which is true, because the package is closed.
         var path = await CreatePackageFileAsync();
         var vm = await OpenAsync(path);
         await SelectAsync(vm, StblKey);

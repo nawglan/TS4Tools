@@ -1,4 +1,3 @@
-using System.Reflection;
 using AwesomeAssertions;
 using TS4Tools.Package;
 using TS4Tools.UI.Services;

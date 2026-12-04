@@ -542,7 +542,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// that fails must not make the change look failed. A failed load is reported after the status of the change.
     /// If it failed before the editor of the new data was on screen, the load itself emptied the editor area
     /// (<see cref="UpdateSelectedResourceDetailsAsync"/>); if only its property grid or helper lookup failed, the
-    /// editor of the new data stays, and the status says that.
+    /// editor of the new data stays, and the status says that. A load that is out of date (a newer load started, or
+    /// the selection moved, during its read) does not throw: its failure is dropped (issue #228 point 3), so the
+    /// status of the change stays, and the newer load or the selection change owns the editor area and its own
+    /// status. This holds also when the newer load is of the same resource and shows the new data.
     /// <para>
     /// If the load drops uncommitted edits of the resource (the first case below), the status says that they were
     /// dropped. A commit prompt of a save or a close (<see cref="ResolvePendingResourceEditsAsync"/>) keeps the
@@ -616,10 +619,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            // A load that fails before its editor is on screen empties the editor area before it rethrows (unless a
-            // newer load owns it); the edit state is then cleared, so the row is not loaded. A failure of the last
-            // steps of the load (the property grid, the helper lookup) leaves the editor of the new data on screen:
-            // the status must not say that the new data could not be loaded.
+            // Only the newest load throws: a load that is out of date drops its failure and returns (issue #228
+            // point 3). A load that fails before its editor is on screen empties the editor area before it rethrows,
+            // and the edit state is then cleared, so the row is not loaded. A failure of the last steps of the load
+            // (the property grid, the helper lookup) leaves the editor of the new data on screen: the status must not
+            // say that the new data could not be loaded.
             StatusMessage = IsRowOf(_loadedResourceItem, item, current)
                 ? $"{status}. The editor shows the new data, but its property grid or helpers could not be loaded: {ErrorText.Of(ex)}"
                 : $"{status}. The editor could not load the new data: {ErrorText.Of(ex)}";
@@ -1064,7 +1068,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <see cref="AwaitedStepResult.Stopped"/> after Cancel, or if the answer could not be carried out (a failed
     /// commit, a failed reload, an operation that holds the busy state, edits that a replace dropped). The edits
     /// stay, and the status says why unless the user cancelled. <see cref="AwaitedStepResult.PackageGone"/> after
-    /// Commit, if the edits went with a package that another command closed while the prompt was open.
+    /// Commit or Discard, if another command closed the package, or opened another one, while the prompt was open:
+    /// the edits went with that package. Nothing is committed, loaded or cleared then, and the status is not changed
+    /// (issue #229 point 8).
     /// </returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2609-2642 (browserWidget1_SelectedResourceChanging:
@@ -1095,6 +1101,18 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         var packageSession = _packageSession;
         var choice = await _dialogs.AskCommitChangesAsync(GetResourceDisplayName(_loadedResourceItem));
 
+        // Another command can close the package, or open another one, while the prompt is open (a file picker that
+        // was open before the prompt does not block the window). The edits went with that package, so Commit and
+        // Discard have nothing left to do, and the caller must not go on with the open package: the prompt was not
+        // about it (issue #229 point 8). They return PackageGone. A save then stops with no status, so the status of
+        // the other command stays, and it does not load or clear anything in the open package. A close has nothing
+        // left to do, or stops with its own status if another package is open (TryEndCloseAfterAwait). Cancel stops
+        // the caller, as always. This is checked before the busy state: a batch that runs on the other package is
+        // not a reason to report anything about this prompt. No legacy counterpart: the legacy prompt blocks the UI
+        // thread.
+        if (IsPackageGone(packageSession))
+            return choice == CommitPromptResult.Cancel ? AwaitedStepResult.Stopped : AwaitedStepResult.PackageGone;
+
         // A batch can start while the prompt is open: an import takes the busy state only after its file picker,
         // and a picker that was open before the prompt does not block the window on every platform. A commit is
         // refused under the busy state, so the caller (a save, a close) must stop, and the edits stay.
@@ -1104,16 +1122,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // editor or Replace Resource while the prompt was open. The edits the prompt asked about are gone, and the
         // answer is not used for anything else. After Commit the caller stops, so that the message stays in the
         // status bar: the user asked for a commit that did not happen, and a save or a close that goes on would hide
-        // that. The edits can also be gone because another command closed the package, or opened another one: they
-        // went with that package, and Commit then returns PackageGone, so that a close has nothing left to do. The
-        // editor can hold new edits, made on the data that was loaded again before the answer: the prompt did not
-        // show them, so after Discard they are asked about again (if there are none, that returns Done).
+        // that. The editor can hold new edits, made on the data that was loaded again before the answer: the prompt
+        // did not show them, so after Discard they are asked about again (if there are none, that returns Done).
         if (_editState != asked)
         {
             if (choice == CommitPromptResult.Cancel) return AwaitedStepResult.Stopped;
             if (choice == CommitPromptResult.Commit)
             {
-                if (IsPackageGone(packageSession)) return AwaitedStepResult.PackageGone;
                 ReportEditsDroppedByReplace(packageSession);
                 return AwaitedStepResult.Stopped;
             }
@@ -1148,11 +1163,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 {
                     // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 636-640 and 2644-2661 (the close
                     // sets SelectedResource = null, and SelectedResourceChanged then drops the resource).
+                    // The view binds SelectedResource to the grid: when it becomes null, the grid clears its whole
+                    // selection, and BrowserSelectionSync empties SelectedResources with it.
                     SetSelectedResourceSilently(null);
                     ClearEditorArea();
-                    SelectedResourceTypeName = string.Empty;
-                    SelectedResourceKey = string.Empty;
-                    SelectedResourceInfo = string.Empty;
+                    ClearSelectionDetails();
                 }
                 return AwaitedStepResult.Done;
         }
@@ -1183,8 +1198,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         var packageSession = _packageSession;
 
         // Checked whatever the prompt returned: if another package was opened while it was open, that is why the
-        // close stops, also when the prompt itself could not do what it was asked (a Commit of edits that went with
-        // the package). If the package was only closed, that Commit returns PackageGone and the close succeeds.
+        // close stops, also when the prompt itself could not do what it was asked (a Commit or a Discard of edits that
+        // went with the package). If the package was only closed, that answer returns PackageGone and the close
+        // succeeds.
         var editsResolved = await ResolvePendingResourceEditsAsync(reloadOnDiscard: false);
         if (TryEndCloseAfterAwait(packageSession, editsResolved, out var resultAfterCommitPrompt))
             return resultAfterCommitPrompt;
@@ -1292,8 +1308,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// a commit or a save that failed or was refused). The close stops. The status is the one the await set, if
     /// any. A Cancel of the user stops the close also when another command closed the package meanwhile.</item>
     /// <item>The step could not be done because another command closed the package during the await
-    /// (<see cref="AwaitedStepResult.PackageGone"/>: a Commit of edits that went with the package, the Save As of the
-    /// close that found the package gone after its picker), or the step was done
+    /// (<see cref="AwaitedStepResult.PackageGone"/>: a Commit or a Discard of edits that went with the package, the
+    /// Save As of the close that found the package gone after its picker), or the step was done
     /// (<see cref="AwaitedStepResult.Done"/>). If no package is open, the close has nothing left to do: it ends
     /// without a change to the dirty flag, and succeeds unless <see cref="RefusePackageClose"/> refuses.</item>
     /// <item>The same package is open: <see cref="RefusePackageClose"/>, because a batch or an external edit can
@@ -1656,7 +1672,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         if (_package == null || RefuseWhileBusy()) return;
 
-        // Stopped: Cancel, or the answer could not be carried out (its status says so). PackageGone: nothing to save.
+        // Stopped: Cancel, or the answer could not be carried out (its status says so). PackageGone: the package of the
+        // prompt is no longer open, and a package that is open now is not the one the user was asked about.
         if (await ResolvePendingResourceEditsAsync(reloadOnDiscard: true) != AwaitedStepResult.Done) return;
 
         if (IsReadOnly || string.IsNullOrEmpty(PackagePath))

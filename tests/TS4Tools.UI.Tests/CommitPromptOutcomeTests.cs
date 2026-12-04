@@ -12,17 +12,17 @@ using Xunit;
 namespace TS4Tools.UI.Tests;
 
 /// <summary>
-/// What a commit prompt does when its answer cannot be carried out (issue #229 points 1, 2, 4 and 7, issue #228
+/// What a commit prompt does when its answer cannot be carried out (issue #229 points 1, 2, 4, 7 and 8, issue #228
 /// point 2): a commit that fails, a Discard of a close that then stops, a Cancel after the package was replaced, a
-/// step of a close that could not be done because another command closed the package, and a reload after Discard
-/// that fails.
+/// step of a close that could not be done because another command closed the package, a save whose package is gone
+/// when its prompt is answered, and a reload after Discard that fails.
 /// </summary>
 /// <remarks>
 /// Legacy behaviour: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3060-3073 (controlPanel1_CommitClick has no
 /// catch, so an exception of the wrapper leaves the prompt that called it and stops the selection change or the
 /// close), lines 2609-2642 (browserWidget1_SelectedResourceChanging) and lines 628-683 (the close clears the
 /// selection before it asks to save). Legacy prompts block the UI thread, so the package cannot be closed while they
-/// are open: points 4 and 7 have no legacy counterpart.
+/// are open: points 4, 7 and 8 have no legacy counterpart.
 /// </remarks>
 public sealed class CommitPromptOutcomeTests : IAsyncDisposable
 {
@@ -273,14 +273,19 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
 
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the close of the open
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the close of the other command
+        var closedDuringPrompt = false;
         _dialogs.WhileCommitPromptIsShown = async () =>
         {
             await vm.ClosePackageCommand.ExecuteAsync(null);
-            vm.HasOpenPackage.Should().BeFalse();
+
+            // Recorded here and checked after the command: an assertion that fails in the prompt would end in the
+            // status of the open, not in the test.
+            closedDuringPrompt = !vm.HasOpenPackage;
         };
 
         await vm.OpenRecentFileCommand.ExecuteAsync(other);
 
+        closedDuringPrompt.Should().BeTrue("the other command closed the package while the prompt was open");
         vm.HasOpenPackage.Should().BeTrue();
         vm.PackagePath.Should().Be(other);
         vm.StatusMessage.Should().StartWith("Loaded 2 resources");
@@ -344,6 +349,113 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         vm.HasOpenPackage.Should().BeTrue();
         vm.PackagePath.Should().BeEmpty("the new package stays open");
         vm.IsPackageDirty.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Open_DiscardAfterAnotherCommandClosedThePackage_TheOpenGoesOn()
+    {
+        // The edits went with the closed package, so there is nothing left to discard, as after Commit.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        var other = await CreatePackageFileAsync("other.package");
+        await SelectAsync(vm, StblKey);
+        EditStringTable(vm, "edited");
+
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the close of the open
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the close of the other command
+        _dialogs.WhileCommitPromptIsShown = async () => await vm.ClosePackageCommand.ExecuteAsync(null);
+
+        await vm.OpenRecentFileCommand.ExecuteAsync(other);
+
+        _dialogs.CommitAnswers.Should().BeEmpty("the other command closed the package while the prompt was open");
+        vm.PackagePath.Should().Be(other);
+        vm.StatusMessage.Should().StartWith("Loaded 2 resources");
+    }
+
+    [Fact]
+    public async Task Close_CancelAfterAnotherPackageWasOpened_TheCloseStops_AndSaysWhy()
+    {
+        // The close stops after Cancel in any case. The status says why the other package is still open.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        var other = await CreatePackageFileAsync("other.package");
+        await SelectAsync(vm, StblKey);
+        EditStringTable(vm, "edited");
+
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel); // the close
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the close of the open
+        _dialogs.WhileCommitPromptIsShown = async () => await vm.OpenRecentFileCommand.ExecuteAsync(other);
+
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+
+        _dialogs.CommitAnswers.Should().BeEmpty("the open ran while the prompt was open");
+        vm.HasOpenPackage.Should().BeTrue("the close did not close the package that was opened meanwhile");
+        vm.PackagePath.Should().Be(other);
+        vm.StatusMessage.Should().Be(
+            "Another package was opened while the package was being closed, so the close stopped. Try again.");
+    }
+
+    // Issue #229 point 8: the commit prompt of a save, answered after another command closed the package or opened
+    // another one.
+
+    /// <summary>The status that the test sets at the end of the command that runs while the prompt is open.</summary>
+    private const string OtherCommandEnded = "the other command ended";
+
+    [Theory]
+    [InlineData(CommitPromptResult.Commit, false, false)]
+    [InlineData(CommitPromptResult.Discard, false, false)]
+    [InlineData(CommitPromptResult.Cancel, false, false)]
+    [InlineData(CommitPromptResult.Commit, true, false)]
+    [InlineData(CommitPromptResult.Discard, true, false)]
+    [InlineData(CommitPromptResult.Cancel, true, false)]
+    [InlineData(CommitPromptResult.Commit, false, true)]
+    [InlineData(CommitPromptResult.Discard, false, true)]
+    [InlineData(CommitPromptResult.Cancel, false, true)]
+    [InlineData(CommitPromptResult.Commit, true, true)]
+    [InlineData(CommitPromptResult.Discard, true, true)]
+    [InlineData(CommitPromptResult.Cancel, true, true)]
+    public async Task Save_ThePackageIsGoneWhenThePromptIsAnswered_NothingIsSaved_AndTheOtherPackageIsLeftAsItIs(
+        CommitPromptResult answer, bool saveAs, bool openAnother)
+    {
+        // Before the fix Discard went on: Save wrote the package that was opened meanwhile, and Save As opened its
+        // picker for it. The prompt was not about that package. Commit and Cancel already stopped.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        var other = await CreatePackageFileAsync("other.package");
+        var otherBefore = await File.ReadAllBytesAsync(other);
+        await SelectAsync(vm, StblKey);
+        EditStringTable(vm, "edited");
+        var savesStarted = 0;
+        vm.SaveStartingForTesting = _ =>
+        {
+            savesStarted++;
+            return Task.CompletedTask;
+        };
+
+        _dialogs.CommitAnswers.Enqueue(answer); // the save
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the close of the other command
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            if (openAnother) await vm.OpenRecentFileCommand.ExecuteAsync(other);
+            else await vm.ClosePackageCommand.ExecuteAsync(null);
+
+            // Set last: the final check of the status also shows that nothing above threw. An exception here would
+            // end in the status of the save (RunGuardedAsync), not in the test.
+            vm.StatusMessage = OtherCommandEnded;
+        };
+
+        await (saveAs ? vm.SaveAsCommand : vm.SaveCommand).ExecuteAsync(null);
+
+        _dialogs.CommitAnswers.Should().BeEmpty("the other command ran while the prompt was open");
+        savesStarted.Should().Be(0, "the prompt was about a package that is no longer open");
+        _dialogs.SavePathRequests.Should().BeEmpty("Save As must not ask where to save a package it was not asked for");
+        vm.StatusMessage.Should().Be(OtherCommandEnded, "the save has nothing true to add");
+        vm.HasOpenPackage.Should().Be(openAnother);
+        if (openAnother)
+        {
+            vm.PackagePath.Should().Be(other);
+            vm.SelectedResource.Should().BeNull("the save does not load anything in the other package");
+            vm.CurrentEditorViewModel.Should().BeNull();
+            vm.IsPackageDirty.Should().BeFalse();
+            (await File.ReadAllBytesAsync(other)).Should().Equal(otherBefore);
+        }
     }
 
     // Issue #228 point 2: Save after Discard, with a reload that fails.
