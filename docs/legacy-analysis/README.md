@@ -16,8 +16,6 @@ This directory contains comprehensive documentation of the legacy s4pi/s4pe code
 
 6. **[06-extras-and-helpers.md](06-extras-and-helpers.md)** - s4pi extras libraries and helper applications
 
-7. **[07-rewrite-plan.md](07-rewrite-plan.md)** - TS4Tools rewrite plan with phases and milestones
-
 ## Legacy Code Location
 
 All legacy reference code is in:
