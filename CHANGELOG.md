@@ -212,6 +212,10 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
   built-in editor, which can follow it. The buttons and the default button do not change.
 - Cancel at the question about the data of the text editor or a helper now keeps that data in a file, and the status
   bar says where. 0.5.0 dropped it, as for No.
+- The default button of that question is now Cancel, as for the question about unsaved changes. Enter keeps the data
+  in a file. 0.5.0 had No as the default, which dropped the data. The text now ends with "No drops the changes. Cancel
+  keeps them in a file." After No, the status bar ends with "The changes were dropped." (for example "Text editor
+  changes not committed. The changes were dropped.").
 - The status bar can say "Nothing committed: the changes were already committed or dropped while the prompt was
   open" when the edits of a commit prompt ended while it was open: after Commit at the prompt of a selection change,
   a save or a close, and after Cancel at the prompt of a selection change that loads the resource again.

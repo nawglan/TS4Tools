@@ -41,15 +41,25 @@ public sealed class DialogService : IDialogService
     {
         // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3221-3225 (AfterEdit: "Resource has been
         // updated.  Commit changes?"). The port names the resource, because the question about the edits in the
-        // built-in editor ("Commit changes to ...?") can follow it.
+        // built-in editor ("Commit changes to ...?") can follow it, and it says what No and Cancel do.
         // A planned difference from legacy: legacy shows the buttons Yes and No, and the default button is Yes
-        // (the last argument, 0). The port shows Yes, No and Cancel, and the default button is No (index 1), as in
-        // AskCommitChangesAsync. The default No never commits the data of the program by an accidental Enter. Cancel
-        // keeps the data in a file, and No drops it (MainWindowViewModel.AfterEditAsync).
+        // (the last argument, 0). The port shows Yes, No and Cancel, and the default button is Cancel (index 2), as in
+        // AskSaveChangesAsync. Enter must neither commit the data by accident (Yes) nor destroy the work that the user
+        // did in the external program (No drops the data). Cancel keeps the data in a file
+        // (MainWindowViewModel.AfterEditAsync). Issue #239.
         var choice = await ShowYesNoCancelAsync(
-            $"An external program changed {resourceName}.\nCommit its changes?", defaultIndex: 1);
+            ExternalChangesQuestion(resourceName), ExternalChangesDefaultIndex);
         return ToCommitPromptResult(choice);
     }
+
+    /// <summary>The index of the default button of the question about the data of an external program: Cancel.</summary>
+    internal const int ExternalChangesDefaultIndex = 2;
+
+    /// <summary>The text of the question about the data of an external program (<see cref="AskCommitExternalChangesAsync"/>).</summary>
+    /// <param name="resourceName">Display name of the resource.</param>
+    internal static string ExternalChangesQuestion(string resourceName) =>
+        $"An external program changed {resourceName}.\nCommit its changes?\n\n"
+        + "No drops the changes. Cancel keeps them in a file.";
 
     /// <summary>The answer to a commit question, from the index of the button that the user clicked.</summary>
     /// <param name="choice">The index of the button: 0 Yes, 1 No, any other value Cancel.</param>

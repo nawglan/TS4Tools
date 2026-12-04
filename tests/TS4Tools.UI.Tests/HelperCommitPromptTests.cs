@@ -76,7 +76,7 @@ public sealed class HelperCommitPromptTests
         dialogs.CommitPrompts.Should().ContainSingle();
         package.Resources.Should().ContainSingle();
         (await package.GetResourceDataAsync(package.Resources[0])).ToArray().Should().Equal(1, 2, 3);
-        vm.StatusMessage.Should().Contain("not committed");
+        vm.StatusMessage.Should().Be("Test helper changes not committed. The changes were dropped.");
     }
 
     [Fact]

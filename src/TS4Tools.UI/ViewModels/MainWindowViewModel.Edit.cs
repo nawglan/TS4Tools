@@ -358,7 +358,9 @@ public partial class MainWindowViewModel
     /// (<see cref="IDialogService.AskCommitExternalChangesAsync"/>). Legacy has only Yes and No, and every answer that
     /// is not Yes drops the data (lines 3227-3230). Here No drops the data, and Cancel stops the commit and keeps the
     /// data, as every other stop does: the caller keeps it in a file and adds the path to the status. Cancel at the
-    /// question about the edits in the built-in editor, which can follow, means the same.</item>
+    /// question about the edits in the built-in editor, which can follow, means the same. The default button is
+    /// Cancel (legacy: Yes), the text says what No and Cancel do, and the status after No says that the changes were
+    /// dropped (issue #239).</item>
     /// </list>
     /// </remarks>
     /// <param name="item">The row of the resource that was edited.</param>
@@ -765,8 +767,11 @@ public partial class MainWindowViewModel
         public static EditCommit CommittedToMarkedDeleted(IResourceIndexEntry entry) =>
             new(EditCommitResult.CommittedToMarkedDeleted, entry, string.Empty, false);
 
-        /// <summary>The user answered No at the question about the data of the program. The status adds no reason.</summary>
-        public static EditCommit Declined() => new(EditCommitResult.Declined, null, string.Empty, false);
+        /// <summary>
+        /// The user answered No at the question about the data of the program. The status says that the changes are
+        /// gone (<see cref="ChangesDroppedSuffix"/>), because the default answer used to drop them with no word.
+        /// </summary>
+        public static EditCommit Declined() => new(EditCommitResult.Declined, null, ChangesDroppedSuffix, false);
 
         /// <summary>The user answered Cancel at the question about the data of the program. The data is kept.</summary>
         public static EditCommit Cancelled() =>
@@ -794,6 +799,9 @@ public partial class MainWindowViewModel
                 + (_editsInEditorDropped ? EditsDroppedNote : string.Empty)
             : notCommitted + _notCommittedReason;
     }
+
+    /// <summary>The end of the status after No at the question about the data of an external program.</summary>
+    private const string ChangesDroppedSuffix = ". The changes were dropped.";
 
     private static string NormaliseLines(string text)
     {

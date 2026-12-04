@@ -44,7 +44,8 @@ public interface IDialogService
     /// Asks whether the data that an external program (the text editor, a helper) changed should be committed to a
     /// resource. It has the same answers as <see cref="AskCommitChangesAsync"/>, and a text of its own: a question
     /// about the uncommitted edits in the built-in editor can follow it, and the user must not take the second
-    /// question for a repeat of the first.
+    /// question for a repeat of the first. The text says what No (drops the changes) and Cancel (keeps them in a
+    /// file) do, and the default button is Cancel, so that Enter neither commits nor destroys the data.
     /// </summary>
     /// <param name="resourceName">Display name of the resource (name or TGI).</param>
     Task<CommitPromptResult> AskCommitExternalChangesAsync(string resourceName);
