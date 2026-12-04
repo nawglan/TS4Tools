@@ -397,8 +397,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // No resource is loaded while an operation holds the busy state (the list and the editor are disabled then;
         // this also holds for a selection changed from code). A save rewrites the package, and the commit prompt
         // below could change the package during a batch. The one exception is a selection that the holder itself
-        // makes (an import selects the resource it added; legacy ImportSingle does the same, and its commit prompt
-        // is then a step of the import). No legacy counterpart: legacy batches and saves block the UI thread.
+        // makes (an import selects the resource it added, as legacy ImportSingle does): it opens the commit prompt
+        // of the resource before it. The prompt is not a step of the import, which does not wait for the answer:
+        // the answer is used only if no operation holds the state then (see below). Every holder today releases the
+        // state right after its selection, with no await in between, so the state is released before the user can
+        // answer. No legacy counterpart: legacy batches and saves block the UI thread.
         if (_busy is { } busy && (_activeSave != null || !ReferenceEquals(_selectingHolder, busy)))
         {
             if (!ReferenceEquals(target, previous)) SetSelectedResourceSilently(previous);
@@ -407,16 +410,19 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         if (IsResourceDirty && previous != null && !ReferenceEquals(previous, target))
         {
+            var asked = _editState;
             var choice = await _dialogs.AskCommitChangesAsync(GetResourceDisplayName(previous));
 
             // The prompt does not block the hex editor or a file picker that was open before it. If the data of the
             // resource was replaced from there meanwhile, its edits are gone with the data they were made on
             // (ReloadDetailsAfterReplaceAsync), and the editor no longer holds what the prompt asked about.
-            var editsAreLoaded = ReferenceEquals(_loadedResourceItem, previous) && IsResourceDirty;
+            var editsAreLoaded = _editState == asked;
 
             // A batch can start while the prompt is open (see ResolvePendingResourceEditsAsync). A commit is refused
             // then, and no resource is loaded while an operation holds the state: keep the selection and the edits,
-            // as after Cancel.
+            // as after Cancel. This holds also for the holder that made the selection, if it still holds the state
+            // when the user answers: the selection goes back to the resource before it. (_selectingHolder is set
+            // here only if the prompt was answered before it returned, which a real dialog never is.)
             if (_busy is { } startedMeanwhile && !ReferenceEquals(_selectingHolder, startedMeanwhile))
             {
                 SetSelectedResourceSilently(previous);
@@ -487,10 +493,19 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         => row != null && (ReferenceEquals(row, item) || ReferenceEquals(row.Entry, current));
 
     /// <summary>
-    /// Brings the editor up to date after the data of a resource was replaced from outside the editor (the hex
-    /// editor, Replace Resource).
+    /// Ends a change that replaced the data of a resource from outside the editor (the hex editor, Replace Resource,
+    /// and the text editor or a helper on a resource that is marked deleted): sets the status of the change, then
+    /// brings the editor up to date.
     /// </summary>
+    /// <param name="item">The row of the resource, captured before the await of the change.</param>
+    /// <param name="current">The entry whose data was replaced.</param>
+    /// <param name="status">The status of the change, such as "Resource updated from hex editor".</param>
     /// <remarks>
+    /// The status is set before the load: the data is in the package and the package is marked changed, so a load
+    /// that fails must not make the change look failed. A failed load is reported after the status of the change.
+    /// If the load drops uncommitted edits of the resource and no commit prompt is open to say so (the first case
+    /// below), the status says that they were dropped.
+    /// <para>
     /// The window is not blocked while the hex editor or the file picker is open, so the selection can be anything
     /// by now. No legacy counterpart (legacy blocks). The cases:
     /// <list type="bullet">
@@ -510,30 +525,49 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// after the prompt, and reads the new data then.</item>
     /// <item>Another resource is loaded and selected, or nothing is: nothing to do, and edits stay.</item>
     /// </list>
+    /// </para>
     /// </remarks>
-    private async Task ReloadDetailsAfterReplaceAsync(ResourceItemViewModel item, IResourceIndexEntry current)
+    private async Task ReloadDetailsAfterReplaceAsync(ResourceItemViewModel item, IResourceIndexEntry current,
+        string status)
     {
         var selected = IsRowOf(SelectedResource, item, current);
-        if (IsRowOf(_loadedResourceItem, item, current))
+        var loaded = IsRowOf(_loadedResourceItem, item, current);
+        if (loaded && selected && IsResourceDirty) status += EditsDroppedNote;
+        StatusMessage = status;
+
+        try
         {
-            if (selected)
+            if (loaded)
+            {
+                if (selected)
+                {
+                    await UpdateSelectedResourceDetailsAsync();
+                }
+                else
+                {
+                    // The view of the editor that was just disposed must not stay on screen. A load follows when the
+                    // prompt is answered.
+                    ClearResourceEditState();
+                    EditorContent = null;
+                    PropertyGridContent = null;
+                }
+            }
+            else if (selected && !IsResourceDirty)
             {
                 await UpdateSelectedResourceDetailsAsync();
             }
-            else
-            {
-                // The view of the editor that was just disposed must not stay on screen. A load follows when the
-                // prompt is answered.
-                ClearResourceEditState();
-                EditorContent = null;
-                PropertyGridContent = null;
-            }
         }
-        else if (selected && !IsResourceDirty)
+        catch (Exception ex)
         {
-            await UpdateSelectedResourceDetailsAsync();
+            StatusMessage = $"{status}. The editor could not load the new data: {ErrorText.Of(ex)}";
         }
     }
+
+    /// <summary>
+    /// The end of the status of a change from outside the editor that dropped the uncommitted edits of the resource
+    /// it replaced (see <see cref="ReloadDetailsAfterReplaceAsync"/>).
+    /// </summary>
+    private const string EditsDroppedNote = ". The uncommitted changes in the editor were dropped";
 
     /// <summary>
     /// Gets the display name used in commit prompts: the resource name, else its TGI.
@@ -553,6 +587,21 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// subscribed.
     /// </summary>
     private int _detailsLoadVersion;
+
+    /// <summary>
+    /// Identifies the uncommitted edits in the editor. It changes each time the editor gets other content (a load,
+    /// a reload after a replace from outside, a clear: <see cref="SetResourceEditState"/> and
+    /// <see cref="ClearResourceEditState"/>, the only methods that change the loaded resource) and each time the
+    /// edits end (<see cref="IsResourceDirty"/> becomes false: a commit, a discard). Code that awaits with edits
+    /// pending (a commit prompt) takes it before the await: if it is the same after the await, the editor holds
+    /// exactly the edits it had then, and they are still uncommitted. No legacy counterpart (legacy prompts block).
+    /// </summary>
+    private int _editState;
+
+    partial void OnIsResourceDirtyChanged(bool value)
+    {
+        if (!value) _editState++;
+    }
 
     private async Task UpdateSelectedResourceDetailsAsync()
     {
@@ -628,6 +677,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </remarks>
     private void SetResourceEditState(ResourceItemViewModel item, object editorViewModel, object? wrapper)
     {
+        _editState++;
         _loadedResourceItem = item;
         _currentEditorViewModel = editorViewModel;
         _currentResourceWrapper = wrapper;
@@ -654,6 +704,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </summary>
     private void ClearResourceEditState()
     {
+        _editState++;
         if (_currentEditor != null)
         {
             _currentEditor.ContentChanged -= _resourceEditedHandler;
@@ -764,8 +815,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         if (!IsResourceDirty || _loadedResourceItem == null) return true;
 
-        var asked = _loadedResourceItem;
-        var choice = await _dialogs.AskCommitChangesAsync(GetResourceDisplayName(asked));
+        var asked = _editState;
+        var choice = await _dialogs.AskCommitChangesAsync(GetResourceDisplayName(_loadedResourceItem));
 
         // A batch can start while the prompt is open: an import takes the busy state only after its file picker,
         // and a picker that was open before the prompt does not block the window on every platform. A commit is
@@ -773,14 +824,21 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (RefuseWhileBusy()) return false;
 
         // As in HandleSelectedResourceChangedAsync: the data of the resource may have been replaced from the hex
-        // editor or Replace Resource while the prompt was open. There is then nothing left to commit or discard.
-        // After Commit the caller stops, so that the message stays in the status bar: the user asked for a commit
-        // that did not happen, and a save or a close that goes on would hide that.
-        if (!ReferenceEquals(_loadedResourceItem, asked) || !IsResourceDirty)
+        // editor or Replace Resource while the prompt was open. The edits the prompt asked about are gone, and the
+        // answer is not used for anything else. After Commit the caller stops, so that the message stays in the
+        // status bar: the user asked for a commit that did not happen, and a save or a close that goes on would hide
+        // that. The editor can hold new edits, made on the data that was loaded again before the answer: the prompt
+        // did not show them, so after Discard they are asked about again (if there are none, that returns true).
+        if (_editState != asked)
         {
-            if (choice != CommitPromptResult.Commit) return choice != CommitPromptResult.Cancel;
-            StatusMessage = EditsDroppedByReplace;
-            return false;
+            if (choice == CommitPromptResult.Cancel) return false;
+            if (choice == CommitPromptResult.Commit)
+            {
+                StatusMessage = EditsDroppedByReplace;
+                return false;
+            }
+
+            return await ResolvePendingResourceEditsAsync(reloadOnDiscard);
         }
 
         switch (choice)
@@ -1131,13 +1189,21 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                     modified = null;
                 }
 
-                // The data is in the package before the details are loaded again, so a load that fails does not
-                // make the edit count as not applied (as in the hex editor).
-                if (changedInPlace != null) await ReloadDetailsAfterReplaceAsync(item, changedInPlace);
-                StatusMessage = commit is EditCommitResult.Committed or EditCommitResult.CommittedToMarkedDeleted
+                var status = commit is EditCommitResult.Committed or EditCommitResult.CommittedToMarkedDeleted
                     ? $"Resource updated by {helper.Label}"
                         + MarkedDeletedNote(commit == EditCommitResult.CommittedToMarkedDeleted)
                     : $"{helper.Label} changes not committed{NotCommittedReason(commit)}";
+
+                // The data is in the package before the details are loaded again, so a load that fails does not
+                // make the edit count as not applied (as in the hex editor).
+                if (changedInPlace != null)
+                {
+                    await ReloadDetailsAfterReplaceAsync(item, changedInPlace, status);
+                }
+                else
+                {
+                    StatusMessage = status;
+                }
             }
             else
             {
@@ -1988,8 +2054,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // says so, because the next save drops it. The mark is read before the await: the status is about the
             // state at the time of the change.
             var markedDeleted = current.IsDeleted;
-            await ReloadDetailsAfterReplaceAsync(item, current);
-            StatusMessage = "Resource updated from hex editor" + MarkedDeletedNote(markedDeleted);
+            await ReloadDetailsAfterReplaceAsync(item, current,
+                "Resource updated from hex editor" + MarkedDeletedNote(markedDeleted));
         }
         catch (Exception ex)
         {

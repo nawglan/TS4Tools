@@ -414,9 +414,12 @@ public partial class MainWindowViewModel
 
             _package.ReplaceResource(entry, nameMap.Data);
         }
-        catch (Exception ex) when (ex is InvalidDataException or ResourceFormatException or ArgumentException or InvalidOperationException)
+        catch (Exception ex) when (ex is InvalidDataException or ResourceFormatException or ArgumentException
+            or InvalidOperationException or IOException or PackageFormatException)
         {
-            // Source: BrowserWidget.cs lines 212-219 ("Resource names cannot be added...")
+            // Source: BrowserWidget.cs lines 212-219 ("Resource names cannot be added...": legacy catches every
+            // exception, also from the read of the name map). A read that fails (a name map beyond the end of the
+            // file) does not end the import that adds the names: the import goes on without them.
             StatusMessage = $"Resource names cannot be added: {ErrorText.Of(ex)}";
             return false;
         }
@@ -533,6 +536,11 @@ public partial class MainWindowViewModel
         var done = 0;
         var stopped = false;
         ResourceItemViewModel? last = null;
+
+        // The read failure that ended the loop, if any. loopEnded tells the finally block whether another exception
+        // leaves the method, so that a failure there does not hide it.
+        Exception? readFailure = null;
+        var loopEnded = false;
         try
         {
             busy.Report(0, items.Count);
@@ -560,6 +568,14 @@ public partial class MainWindowViewModel
                 }
                 busy.Report(i + 1, items.Count);
             }
+            loopEnded = true;
+        }
+        catch (Exception ex) when (ex is IOException or PackageFormatException)
+        {
+            // A read of the package failed (a resource beyond the end of the file, a damaged file): the batch ends
+            // there and keeps the copies made before.
+            readFailure = ex;
+            loopEnded = true;
         }
         finally
         {
@@ -570,13 +586,36 @@ public partial class MainWindowViewModel
                 if (last != null)
                 {
                     SetPackageDirty(true);
-                    ApplyFilter();
+                    if (loopEnded)
+                    {
+                        ApplyFilter();
+                    }
+                    else
+                    {
+                        // An exception leaves the method: a failure of the list must not replace it.
+                        try
+                        {
+                            ApplyFilter();
+                        }
+                        catch (Exception filterEx)
+                        {
+                            Debug.WriteLine($"ApplyFilter after a failed duplicate: {ErrorText.Full(filterEx)}");
+                        }
+                    }
                 }
             }
             finally
             {
                 busy.Dispose();
             }
+        }
+
+        if (readFailure != null)
+        {
+            await ReportBatchStoppedAsync(title,
+                $"Duplicate stopped after {done:N0} of {items.Count:N0} resources: {ErrorText.Of(readFailure)}",
+                done > 0 ? UnsavedNothingWritten : null);
+            return;
         }
 
         if (stopped)
@@ -669,10 +708,9 @@ public partial class MainWindowViewModel
 
         // The picker does not block the window, so another resource may be loaded in the editor now: its uncommitted
         // edits and their dirty flag stay. The edits of the replaced resource are dropped with the data they were
-        // made on.
-        await ReloadDetailsAfterReplaceAsync(item, current);
-
-        StatusMessage = $"Replaced with {data.Length:N0} bytes" + MarkedDeletedNote(markedDeleted);
+        // made on, and the status says so.
+        await ReloadDetailsAfterReplaceAsync(item, current,
+            $"Replaced with {data.Length:N0} bytes" + MarkedDeletedNote(markedDeleted));
     }
 
     /// <summary>
@@ -1428,7 +1466,8 @@ public partial class MainWindowViewModel
                 await ResourceOpsDialogs.ShowMessageAsync("Manual merge of XML files required.", title);
             }
         }
-        catch (Exception ex) when (ex is InvalidDataException or ResourceFormatException or IOException or ArgumentException)
+        catch (Exception ex) when (ex is InvalidDataException or ResourceFormatException or IOException or ArgumentException
+            or PackageFormatException)
         {
             failed = true;
             ApplyFilter();
