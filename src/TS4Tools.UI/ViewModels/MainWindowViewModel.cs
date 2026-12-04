@@ -411,6 +411,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (IsResourceDirty && previous != null && !ReferenceEquals(previous, target))
         {
             var asked = _editState;
+            var packageSession = _packageSession;
             var choice = await _dialogs.AskCommitChangesAsync(GetResourceDisplayName(previous));
 
             // The prompt does not block the hex editor or a file picker that was open before it. If the data of the
@@ -449,11 +450,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 {
                     CommitCurrentResource();
                 }
-                else if (_package != null)
+                else
                 {
-                    // With no package open, another command closed it while the prompt was open (the edits went with
-                    // it): the text would name a replace that did not happen and hide the status of that command.
-                    StatusMessage = EditsDroppedByReplace;
+                    ReportEditsDroppedByReplace(packageSession);
                 }
             }
         }
@@ -467,6 +466,21 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <summary>The status after a commit prompt whose edits were dropped while it was open.</summary>
     private const string EditsDroppedByReplace =
         "Changes not committed: the data of the resource was replaced while the prompt was open";
+
+    /// <summary>
+    /// Sets <see cref="EditsDroppedByReplace"/> after the answer Commit to a commit prompt whose edits are gone, but
+    /// only if the package of the prompt is still open.
+    /// </summary>
+    /// <param name="packageSession"><see cref="_packageSession"/> when the prompt was shown.</param>
+    /// <remarks>
+    /// The edits can also be gone because another command closed the package, or opened another one, while the
+    /// prompt was open: the edits went with the package. The text would then name a replace that did not happen and
+    /// hide the status of that command. No legacy counterpart: the legacy prompt blocks the UI thread.
+    /// </remarks>
+    private void ReportEditsDroppedByReplace(int packageSession)
+    {
+        if (!IsPackageGone(packageSession)) StatusMessage = EditsDroppedByReplace;
+    }
 
     private void SetSelectedResourceSilently(ResourceItemViewModel? item)
     {
@@ -505,8 +519,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <param name="status">The status of the change, such as "Resource updated from hex editor".</param>
     /// <remarks>
     /// The status is set before the load: the data is in the package and the package is marked changed, so a load
-    /// that fails must not make the change look failed. A failed load is reported after the status of the change;
-    /// the load itself empties the editor area (<see cref="UpdateSelectedResourceDetailsAsync"/>).
+    /// that fails must not make the change look failed. A failed load is reported after the status of the change.
+    /// If it failed before the editor of the new data was on screen, the load itself emptied the editor area
+    /// (<see cref="UpdateSelectedResourceDetailsAsync"/>); if only its property grid or helper lookup failed, the
+    /// editor of the new data stays, and the status says that.
     /// <para>
     /// If the load drops uncommitted edits of the resource (the first case below), the status says that they were
     /// dropped. A commit prompt of a save or a close (<see cref="ResolvePendingResourceEditsAsync"/>) keeps the
@@ -580,8 +596,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            // The load emptied the editor area before it rethrew (unless a newer load owns it).
-            StatusMessage = $"{status}. The editor could not load the new data: {ErrorText.Of(ex)}";
+            // A load that fails before its editor is on screen empties the editor area before it rethrows (unless a
+            // newer load owns it); the edit state is then cleared, so the row is not loaded. A failure of the last
+            // steps of the load (the property grid, the helper lookup) leaves the editor of the new data on screen:
+            // the status must not say that the new data could not be loaded.
+            StatusMessage = IsRowOf(_loadedResourceItem, item, current)
+                ? $"{status}. The editor shows the new data, but its property grid or helpers could not be loaded: {ErrorText.Of(ex)}"
+                : $"{status}. The editor could not load the new data: {ErrorText.Of(ex)}";
         }
     }
 
@@ -901,6 +922,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (!IsResourceDirty || _loadedResourceItem == null) return true;
 
         var asked = _editState;
+        var packageSession = _packageSession;
         var choice = await _dialogs.AskCommitChangesAsync(GetResourceDisplayName(_loadedResourceItem));
 
         // A batch can start while the prompt is open: an import takes the busy state only after its file picker,
@@ -919,9 +941,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             if (choice == CommitPromptResult.Cancel) return false;
             if (choice == CommitPromptResult.Commit)
             {
-                // With no package open, another command closed it while the prompt was open (the edits went with it).
-                // The text would name a replace that did not happen and hide the status of that command.
-                if (_package != null) StatusMessage = EditsDroppedByReplace;
+                ReportEditsDroppedByReplace(packageSession);
                 return false;
             }
 

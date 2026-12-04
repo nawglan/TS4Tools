@@ -347,9 +347,9 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
     [InlineData(true)]
     public async Task Select_LoadFails_TheEditorAreaIsEmpty_AndTheStatusSaysWhy(bool viewFails)
     {
-        // Before the fix only the end of a change from outside the editor emptied the editor area. After a failed
-        // selection change the view of the disposed editor of the resource before stayed on screen, and edits typed
-        // into it never marked the resource dirty.
+        // A failed load empties the editor area for every caller, also for a plain selection change. Otherwise the
+        // view of the disposed editor of the resource before stays on screen, and edits typed into it never mark the
+        // resource dirty.
         ResourceKey good = new(0x12345678, 0, 0x1000);
         ResourceKey other = new(0x12345678, 0, 0x1001);
         var path = await CreateDamagedPackageFileAsync([good, other], viewFails ? [] : [1]);
@@ -382,9 +382,9 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task Select_TheHelperLookupFails_TheEditorIsShown_AndTheStatusSaysWhy()
     {
-        // The helpers are looked up after the editor of the resource is on screen. Before the fix a failure of the
-        // lookup cleared that editor, and a Helpers folder that cannot be listed made every resource impossible to
-        // view.
+        // The helpers are looked up after the editor of the resource is on screen, and a failure of the lookup must
+        // leave that editor. If it cleared the editor, a Helpers folder that cannot be listed would make every
+        // resource impossible to view.
         Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
         ResourceKey good = new(0x12345678, 0, 0x1000);
         var path = await CreateDamagedPackageFileAsync([good]);
@@ -409,6 +409,47 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
         vm.StatusMessage.Should().StartWith("Error loading resource: ");
         vm.EditorContent.Should().NotBeNull("the editor of the resource loaded correctly");
         vm.CurrentEditorViewModel.Should().NotBeNull();
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task ReplaceResource_TheHelperLookupFails_TheEditorShowsTheNewData_AndTheStatusSaysSo()
+    {
+        // The helpers are looked up after the editor of the new data is on screen, and a failure of the lookup leaves
+        // that editor. The status must say so: "The editor could not load the new data" would be false, and with a
+        // Helpers folder that cannot be listed it would follow every change of the selected resource.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
+        ResourceKey good = new(0x12345678, 0, 0x1000);
+        var path = await CreateDamagedPackageFileAsync([good]);
+        var vm = await OpenAsync(path);
+        vm.HelperPrograms = HelperProgramsFor(0x0BADF00D);
+        await SelectAsync(vm, good);
+        vm.EditorContent.Should().NotBeNull();
+        var folder = Path.Combine(_tempDir, "unlistable-helpers");
+        Directory.CreateDirectory(folder);
+        vm.HelperPrograms = new HelperManager(folder);
+        _ops.ReplaceFiles.Enqueue("/replacement.bin");
+        _fileSystem.SetupFile("/replacement.bin", [5, 6, 7]);
+
+        // Search (execute) but no read permission: the folder exists and cannot be listed.
+        File.SetUnixFileMode(folder, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try
+        {
+            FileSystemTestSetups.SkipUnlessUnlistable(folder);
+
+            await vm.ReplaceResourceCommand.ExecuteAsync(null);
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        vm.StatusMessage.Should().StartWith(
+            "Replaced with 3 bytes. The editor shows the new data, but its property grid or helpers could not be loaded: ");
+        vm.IsPackageDirty.Should().BeTrue();
+        vm.EditorContent.Should().NotBeNull("the editor of the new data loaded correctly");
+        vm.CurrentEditorViewModel.Should().NotBeNull();
+        vm.SelectedResourceInfo.Should().Contain("Data Size: 3 bytes");
     }
 
     [Fact]
@@ -459,9 +500,9 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
     public async Task ResourceDetails_NameMapCannotBeRead_ThePackageIsMarkedChangedBeforeTheDialog_AndAnOpenAsksToSaveIt()
     {
         // The dialog of the failed merge does not block the window: an Open whose file picker was open before it can
-        // run meanwhile. Before the fix the package was marked changed only after the dialog, so the Open closed it
-        // with no save prompt and the key change was lost; then the newly opened package was marked changed and the
-        // status said "Resource details updated".
+        // run meanwhile. The package must be marked changed before the dialog. Otherwise the Open closes it with no
+        // save prompt and the key change is lost; then the newly opened package is marked changed and the status says
+        // "Resource details updated".
         ResourceKey resource = new(0x12345678, 0, 0x1000);
         ResourceKey newKey = new(0x12345678, 0, 0x2000);
         var otherPath = await CreatePackageFileAsync();

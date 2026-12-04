@@ -67,9 +67,15 @@ public sealed class SaveProgressTests : IDisposable
         return path;
     }
 
+    // A window close saves the settings. Without NoSettingsSave, a test whose close is accepted saves the settings
+    // of the test process (TestAssemblySetup points them at a temp file, so that a missed case cannot write the
+    // user's real settings file).
     private async Task<MainWindowViewModel> OpenAsync(string path)
     {
-        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null);
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null)
+        {
+            SaveSettingsAsync = MainWindowViewModel.NoSettingsSave
+        };
         await vm.OpenRecentFileCommand.ExecuteAsync(path);
         vm.HasOpenPackage.Should().BeTrue();
         return vm;
@@ -77,7 +83,11 @@ public sealed class SaveProgressTests : IDisposable
 
     private async Task<MainWindowViewModel> OpenAsync(string path, FakeResourceOpsDialogService ops)
     {
-        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = ops };
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null)
+        {
+            ResourceOpsDialogs = ops,
+            SaveSettingsAsync = MainWindowViewModel.NoSettingsSave
+        };
         await vm.OpenRecentFileCommand.ExecuteAsync(path);
         vm.HasOpenPackage.Should().BeTrue();
         return vm;
@@ -816,9 +826,9 @@ public sealed class SaveProgressTests : IDisposable
     public async Task Close_SaveAsCannotOpenTheSavedFile_AnotherPackageIsOpenedDuringTheDialog_TheCloseLeavesItOpen()
     {
         // The dialog of a Save As whose saved file cannot be opened is shown after the busy state was released, so
-        // another command can open a package while it is open. Before the fix the close went on when the dialog was
-        // closed, cleared the dirty flag of the package that was open then and closed it, although it never asked
-        // about that package.
+        // another command can open a package while it is open. The close must stop when the dialog is closed: if it
+        // went on, it would clear the dirty flag of the package that is open then and close it, although it never
+        // asked about that package.
         var otherPath = await CreatePackageFileAsync("other.package");
         var savedPath = Path.Combine(_tempDir, "saved.package");
         var ops = new FakeResourceOpsDialogService();
@@ -857,8 +867,8 @@ public sealed class SaveProgressTests : IDisposable
     public async Task Close_SaveAsCannotOpenTheSavedFile_ThePackageIsClosedDuringTheDialog_TheCloseEnds(bool windowClose)
     {
         // Another command only closed the package: nothing is open, so nothing can be lost and there is nothing to
-        // try again. Before the fix the close was refused with "Another command closed or replaced the package
-        // while it was being closed. Try again.", and so was the close of the window.
+        // try again. The close, and the close of the window, must end as a close does: a refusal would ask the user
+        // to repeat a command that has nothing left to do.
         var savedPath = Path.Combine(_tempDir, "saved.package");
         var ops = new FakeResourceOpsDialogService();
         var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null)
@@ -902,8 +912,8 @@ public sealed class SaveProgressTests : IDisposable
         bool windowClose)
     {
         // The answer Save is for a package that another command closed meanwhile. Nothing is open, so nothing can be
-        // lost: the close succeeds. Without the check for "no package is open", the close went into Save As with no
-        // package, which returned false, and the close was refused with no status.
+        // lost: the close succeeds. Without the check for "no package is open", the close would go into Save As with
+        // no package, which returns false, and the close would be refused with no status.
         var path = await CreatePackageFileAsync();
         var vm = await OpenAsync(path);
         await SelectAsync(vm, StblKey);
@@ -1027,10 +1037,11 @@ public sealed class SaveProgressTests : IDisposable
     }
 
     [Fact]
-    public async Task Close_ThePackageIsClosedWhileTheCommitPromptIsOpen_CommitIsAnswered_TheStatusIsNotAboutAReplace()
+    public async Task Close_ThePackageIsClosedWhileTheCommitPromptIsOpen_CommitIsAnswered_TheStatusOfTheOtherCloseStays()
     {
-        // Before the fix the answer Commit set "Changes not committed: the data of the resource was replaced while the
-        // prompt was open": no replace happened, and the text hid the status of the command that closed the package.
+        // The edits that the prompt asked about went with the package. "Changes not committed: the data of the
+        // resource was replaced while the prompt was open" would name a replace that did not happen and hide the
+        // status of the command that closed the package.
         var path = await CreatePackageFileAsync();
         var vm = await OpenAsync(path);
         await SelectAsync(vm, StblKey);
@@ -1047,6 +1058,7 @@ public sealed class SaveProgressTests : IDisposable
         {
             await vm.ClosePackageCommand.ExecuteAsync(null);
             vm.HasOpenPackage.Should().BeFalse();
+            vm.StatusMessage = OtherCommandEnded;
         };
 
         // The outer close stops here, and the user repeats the command. That is known and tracked: the close cannot
@@ -1056,12 +1068,97 @@ public sealed class SaveProgressTests : IDisposable
         _dialogs.CommitAnswers.Should().BeEmpty();
         _dialogs.SavePromptCount.Should().Be(0);
         vm.HasOpenPackage.Should().BeFalse();
-        vm.StatusMessage.Should().NotBe(EditsDroppedByReplace);
+        vm.StatusMessage.Should().Be(OtherCommandEnded);
         await vm.DisposeAsync();
     }
 
-    private const string EditsDroppedByReplace =
-        "Changes not committed: the data of the resource was replaced while the prompt was open";
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Select_ThePackageIsClosedOrReplacedWhileTheCommitPromptIsOpen_CommitIsAnswered_TheStatusOfTheOtherCommandStays(
+        bool openAnother)
+    {
+        // The selection change keeps the selection while its commit prompt is open, and a file picker that was open
+        // before the prompt can close the package or open another one. The edits that the prompt asked about went
+        // with the package: "Changes not committed: the data of the resource was replaced while the prompt was open"
+        // would name a replace that did not happen and hide the status of that command.
+        var path = await CreatePackageFileAsync();
+        var otherPath = await CreatePackageFileAsync("other.package");
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, StblKey);
+        var editor = vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>().Subject;
+        editor.Entries.Single().Value = "edited";
+        vm.IsResourceDirty.Should().BeTrue();
+
+        // The first answer is for the selection change, the second for the close or the open in the hook, which asks
+        // about the same edits.
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            if (openAnother)
+            {
+                await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+                vm.PackagePath.Should().Be(otherPath);
+            }
+            else
+            {
+                await vm.ClosePackageCommand.ExecuteAsync(null);
+                vm.HasOpenPackage.Should().BeFalse();
+            }
+            vm.StatusMessage = OtherCommandEnded;
+        };
+
+        vm.SelectedResource = vm.Resources.Single(r => r.Key == TextKey);
+        var selection = vm.PendingSelectionTask;
+        await selection;
+        await vm.PendingSelectionTask;
+
+        _dialogs.CommitAnswers.Should().BeEmpty();
+        vm.StatusMessage.Should().Be(OtherCommandEnded);
+        if (openAnother) vm.PackagePath.Should().Be(otherPath);
+        else vm.HasOpenPackage.Should().BeFalse();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Save_AnotherPackageIsOpenedWhileTheCommitPromptIsOpen_CommitIsAnswered_TheStatusOfTheOpenStays()
+    {
+        // The edits that the prompt asked about went with the package that was open before. Nothing was replaced, and
+        // nothing sets the status after the save stops, so the text "the data of the resource was replaced while
+        // the prompt was open" would stay in the status bar.
+        var path = await CreatePackageFileAsync();
+        var otherPath = await CreatePackageFileAsync("other.package");
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, StblKey);
+        var editor = vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>().Subject;
+        editor.Entries.Single().Value = "edited";
+        vm.IsResourceDirty.Should().BeTrue();
+        var fileBefore = await File.ReadAllBytesAsync(path);
+        var otherBefore = await File.ReadAllBytesAsync(otherPath);
+
+        // The first answer is for the save, the second for the open, which asks about the same edits.
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+            vm.PackagePath.Should().Be(otherPath);
+            vm.StatusMessage = OtherCommandEnded;
+        };
+
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        _dialogs.CommitAnswers.Should().BeEmpty();
+        vm.PackagePath.Should().Be(otherPath);
+        vm.StatusMessage.Should().Be(OtherCommandEnded);
+        (await File.ReadAllBytesAsync(path)).Should().Equal(fileBefore);
+        (await File.ReadAllBytesAsync(otherPath)).Should().Equal(otherBefore);
+        await vm.DisposeAsync();
+    }
+
+    /// <summary>A status that a test sets at the end of a command that ran while a prompt was open.</summary>
+    private const string OtherCommandEnded = "the other command ended";
 
     private static readonly ResourceKey DuplicatedKey = new(0x00B2D882, 0, 0x5555);
 
