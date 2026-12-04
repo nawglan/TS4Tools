@@ -99,6 +99,12 @@ public partial class MainWindowViewModel
     /// </summary>
     private int _packageSession;
 
+    /// <summary>
+    /// Test seam: <see cref="_packageSession"/>, for a test that passes it to a command or compares it after another
+    /// package was opened. No legacy counterpart: the legacy window has no session, because its dialogs block it.
+    /// </summary>
+    internal int PackageSessionForTesting => _packageSession;
+
     /// <summary>Test seam: called each time <see cref="WaitUntilIdleAsync"/> has to wait for an operation.</summary>
     internal Action? WaitingForBusyForTesting { get; set; }
 

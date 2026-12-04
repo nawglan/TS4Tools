@@ -365,28 +365,50 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// Adds names to the package's name map (creating one if needed) and refreshes displayed names.
+    /// Adds names to the package's name map (creating one if needed) and refreshes displayed names. For an import
+    /// that holds the busy state.
     /// </summary>
     /// <param name="names">Instance/name pairs.</param>
     /// <param name="create">Create a name map if the package has none.</param>
     /// <param name="replace">Replace existing names for the same instance.</param>
+    /// <param name="owner">The holder of the import that calls this while it holds the busy state. Nothing else can
+    /// then save, close or replace the package, so the merge neither waits nor reads again.</param>
+    /// <returns>False if the names could not be written.</returns>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs lines 176-225
+    /// (MergeNamemap / ResourceName: the first name map is updated; a new one is 0x0166038C-0-0).
+    /// </remarks>
+    internal Task<bool> MergeNameMapAsync(IEnumerable<KeyValuePair<ulong, string>> names, bool create, bool replace,
+        BusyOperation owner) =>
+        MergeNameMapCoreAsync(names, create, replace, owner, packageSession: 0);
+
+    /// <summary>
+    /// Adds names to the package's name map (creating one if needed) and refreshes displayed names. For a command
+    /// that does not hold the busy state (Add Resource, Resource Details after their dialog): it waits until no
+    /// operation holds the state.
+    /// </summary>
+    /// <param name="names">Instance/name pairs.</param>
+    /// <param name="create">Create a name map if the package has none.</param>
+    /// <param name="replace">Replace existing names for the same instance.</param>
+    /// <param name="packageSession"><see cref="_packageSession"/> as the caller captured it before its dialog. It has
+    /// no default: a default of "the session now" would be the session after the dialog, which is the defect that
+    /// this parameter prevents. If another package was opened or the package was closed while the merge waited, the
+    /// merge writes nothing and returns false.</param>
     /// <returns>False if the names could not be written, or if another package is open after the wait.</returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs lines 176-225
     /// (MergeNamemap / ResourceName: the first name map is updated; a new one is 0x0166038C-0-0).
-    /// No legacy counterpart for the session test: the legacy dialogs block the window, so no other package can be
-    /// opened while a dialog is open or while the merge waits.
+    /// No legacy counterpart for the wait and the session test: the legacy dialogs block the window, so no other
+    /// package can be opened while a dialog is open or while the merge waits.
     /// </remarks>
-    /// <param name="owner">The holder of the import that calls this while it holds the busy state. Nothing else can
-    /// then save, close or replace the package, so the merge neither waits nor reads again. Null for a command that
-    /// does not hold the state (Add Resource, Resource Details after their dialog): it waits until no operation holds
-    /// the state.</param>
-    /// <param name="packageSession">For a caller with no <paramref name="owner"/>: <see cref="_packageSession"/> as
-    /// the caller captured it before its dialog. If another package was opened or the package was closed while the
-    /// merge waited, the merge writes nothing and returns false. Null: the session at the time of the call. Not used with an
-    /// owner: the package cannot change under the holder of the busy state.</param>
-    internal async Task<bool> MergeNameMapAsync(IEnumerable<KeyValuePair<ulong, string>> names, bool create, bool replace,
-        BusyOperation? owner = null, int? packageSession = null)
+    internal Task<bool> MergeNameMapAsync(IEnumerable<KeyValuePair<ulong, string>> names, bool create, bool replace,
+        int packageSession) =>
+        MergeNameMapCoreAsync(names, create, replace, owner: null, packageSession);
+
+    /// <summary>The body of both overloads of <c>MergeNameMapAsync</c>. <paramref name="packageSession"/> is used
+    /// only when <paramref name="owner"/> is null.</summary>
+    private async Task<bool> MergeNameMapCoreAsync(IEnumerable<KeyValuePair<ulong, string>> names, bool create,
+        bool replace, BusyOperation? owner, int packageSession)
     {
         if (owner != null)
         {
@@ -399,9 +421,10 @@ public partial class MainWindowViewModel
             // released. A refusal would drop the names without a message.
             // The wait is also when another package can be opened, so the session is compared after it (and not
             // later: the names must not go into a package that the caller did not mean).
-            var callerSession = packageSession ?? _packageSession;
-            await WaitUntilIdleAsync();
-            if (_package == null || _package.IsReadOnly || IsPackageGone(callerSession)) return false;
+            if (!await WaitUntilIdleInSamePackageAsync(packageSession) || _package == null || _package.IsReadOnly)
+            {
+                return false;
+            }
         }
 
         var readSession = _packageSession;
@@ -563,7 +586,7 @@ public partial class MainWindowViewModel
                 // below would then be about a package that is no longer open. The session from before the dialog
                 // goes to the merge, which compares it after its wait.
                 await MergeNameMapAsync([new(key.Instance, details.ResourceName)], create: true,
-                    replace: details.Settings.AllowRename, packageSession: packageSession);
+                    replace: details.Settings.AllowRename, packageSession);
                 if (IsPackageGone(packageSession)) return;
             }
 
@@ -924,8 +947,11 @@ public partial class MainWindowViewModel
             }
             _package.SetCompression(current, details.Settings.Compress ? ZlibCompression : (ushort)0);
 
-            item.InstanceName = _hashNameService.TryGetName(key.Instance);
-            item.Refresh();
+            // The listed row of the resource: Save As builds the list again with new rows, so the row captured before
+            // the dialog can be one that is not listed, and the grid binds to the listed one.
+            var row = Resources.FirstOrDefault(r => IsRowOf(r, item, current)) ?? item;
+            row.InstanceName = _hashNameService.TryGetName(key.Instance);
+            row.Refresh();
 
             // Marked changed with the change, before the merge: the merge can show a dialog (a name map that cannot
             // be read), and the window is not blocked then. A command that runs meanwhile (an Open whose file picker
@@ -939,16 +965,16 @@ public partial class MainWindowViewModel
                 // is no longer open. The session from before the dialog goes to the merge, which compares it after
                 // its wait. The status stays as it is then: the change was made, and the package is not open now.
                 await MergeNameMapAsync([new(key.Instance, details.ResourceName)], create: true,
-                    replace: details.Settings.AllowRename, packageSession: packageSession);
+                    replace: details.Settings.AllowRename, packageSession);
                 if (IsPackageGone(packageSession)) return;
             }
 
             OnSelectionStateChanged();
 
-            if (ReferenceEquals(SelectedResource, item))
+            if (IsRowOf(SelectedResource, row, current))
             {
-                SelectedResourceTypeName = item.TypeName;
-                SelectedResourceKey = item.DisplayKey;
+                SelectedResourceTypeName = row.TypeName;
+                SelectedResourceKey = row.DisplayKey;
             }
 
             StatusMessage = "Resource details updated";

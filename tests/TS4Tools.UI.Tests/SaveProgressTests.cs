@@ -383,7 +383,7 @@ public sealed class SaveProgressTests : IDisposable
 
         // A name map merge with no owner (Add Resource, Resource Details after their dialog) waits until the busy
         // state is released instead of dropping the names.
-        var merge = vm.MergeNameMapAsync([new KeyValuePair<ulong, string>(0x42, "name")], create: true, replace: true);
+        var merge = vm.MergeNameMapAsync([new KeyValuePair<ulong, string>(0x42, "name")], create: true, replace: true, vm.PackageSessionForTesting);
         merge.IsCompleted.Should().BeFalse("the merge waits for the save");
 
         // Selecting another resource does not load it while the package is written.
@@ -805,7 +805,7 @@ public sealed class SaveProgressTests : IDisposable
 
         var save = vm.SaveAsCommand.ExecuteAsync(null);
         await gate.Started;
-        var merge = vm.MergeNameMapAsync([new KeyValuePair<ulong, string>(0x42, "name")], create: true, replace: true);
+        var merge = vm.MergeNameMapAsync([new KeyValuePair<ulong, string>(0x42, "name")], create: true, replace: true, vm.PackageSessionForTesting);
         merge.IsCompleted.Should().BeFalse("the merge waits for the save");
 
         bool? savingWhileShown = null;

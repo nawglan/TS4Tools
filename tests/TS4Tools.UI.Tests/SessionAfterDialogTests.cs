@@ -113,11 +113,6 @@ public sealed class SessionAfterDialogTests : IAsyncDisposable
         return package.Resources.Select(e => e.Key).ToList();
     }
 
-    /// <summary>The package session of the view model (private: the tests compare it with the session of a caller).</summary>
-    private static int SessionOf(MainWindowViewModel vm) =>
-        (int)typeof(MainWindowViewModel).GetField("_packageSession", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .GetValue(vm)!;
-
     // Point 3: Resource Details uses the entry from before its dialog.
 
     [Fact]
@@ -149,6 +144,129 @@ public sealed class SessionAfterDialogTests : IAsyncDisposable
         var keys = await KeysInFileAsync(newPath);
         keys.Should().Contain(newKey, "the change went to the entry that the open package holds");
         keys.Should().NotContain(TextKey);
+    }
+
+    [Fact]
+    public async Task ResourceDetails_SaveAsRanWhileTheDialogWasOpen_TheListedRowShowsTheNewKey()
+    {
+        // Save As builds the list again with new rows: the row captured before the dialog is not listed any more.
+        // The listed row must raise the change, because the grid binds to it.
+        var path = await CreatePackageFileAsync("test.package");
+        var newPath = Path.Combine(_tempDir, "new.package");
+        var newKey = new ResourceKey(0x03B33DDF, 0, 0x7777);
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, TextKey);
+        var captured = vm.SelectedResource;
+        var dialog = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ops.DetailsGate = dialog.Task;
+        _ops.Inner.OnResourceDetails = d =>
+        {
+            d.SetKey(newKey);
+            return true;
+        };
+        _dialogs.SavePaths.Enqueue(newPath);
+
+        var details = vm.ResourceDetailsCommand.ExecuteAsync(null);
+        await vm.SaveAsCommand.ExecuteAsync(null);
+        var row = vm.Resources.Single(r => r.Key == TextKey);
+        row.Should().NotBeSameAs(captured, "Save As built the list again with new rows");
+        vm.SelectedResource.Should().BeNull("Save As cleared the selection");
+        await SelectAsync(vm, TextKey);
+        vm.SelectedResource.Should().BeSameAs(row);
+        var changed = new List<string?>();
+        PropertyChangedEventHandler handler = (_, e) => changed.Add(e.PropertyName);
+        row.PropertyChanged += handler;
+        try
+        {
+            dialog.SetResult();
+            await details;
+        }
+        finally
+        {
+            row.PropertyChanged -= handler;
+        }
+
+        vm.StatusMessage.Should().Be("Resource details updated");
+        row.Key.Should().Be(newKey);
+        changed.Should().Contain(nameof(ResourceItemViewModel.Key), "the grid binds to it");
+        changed.Should().Contain(nameof(ResourceItemViewModel.DisplayKey));
+        vm.SelectedResourceKey.Should().Be(row.DisplayKey);
+        vm.SelectedResourceTypeName.Should().Be(row.TypeName);
+    }
+
+    [Fact]
+    public async Task ResourceDetails_SaveRanWhileTheDialogWasOpen_TheChangeReachesTheFileAndTheRowShowsIt()
+    {
+        // A plain Save rebinds the rows to new entries. The entry from before the dialog is not part of the package.
+        var path = await CreatePackageFileAsync("test.package");
+        var newKey = new ResourceKey(0x03B33DDF, 0, 0x7777);
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, TextKey);
+        var row = vm.SelectedResource!;
+        var dialog = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ops.DetailsGate = dialog.Task;
+        _ops.Inner.OnResourceDetails = d =>
+        {
+            d.SetKey(newKey);
+            return true;
+        };
+
+        var details = vm.ResourceDetailsCommand.ExecuteAsync(null);
+        await vm.SaveCommand.ExecuteAsync(null);
+        vm.StatusMessage.Should().Be("Package saved");
+        dialog.SetResult();
+        await details;
+
+        vm.StatusMessage.Should().Be("Resource details updated");
+        vm.IsPackageDirty.Should().BeTrue();
+        vm.Resources.Single(r => r.Key == newKey).Should().BeSameAs(row);
+        vm.SelectedResourceKey.Should().Be(row.DisplayKey);
+        await vm.SaveCommand.ExecuteAsync(null);
+        var keys = await KeysInFileAsync(path);
+        keys.Should().Contain(newKey);
+        keys.Should().NotContain(TextKey);
+    }
+
+    [Fact]
+    public async Task ResourceDetails_SaveAsRanAndTwoResourcesHaveTheKey_NothingChangesAndTheStatusSaysWhy()
+    {
+        // KeyNotUnique: the row is gone after Save As, the entry is not in the new package, and the key does not tell
+        // which of the two resources with it was meant.
+        var path = Path.Combine(_tempDir, "dup.package");
+        await using (var package = DbpfPackage.CreateNew())
+        {
+            package.AddResource(TextKey, new TextResource(TextKey, ReadOnlyMemory<byte>.Empty) { Text = "<I n=\"a\"/>" }.Data,
+                rejectDuplicates: false);
+            package.AddResource(TextKey, new TextResource(TextKey, ReadOnlyMemory<byte>.Empty) { Text = "<I n=\"b\"/>" }.Data,
+                rejectDuplicates: false);
+            await package.SaveAsAsync(path);
+        }
+        _fileSystem.SetupFile(path, []);
+        var newPath = Path.Combine(_tempDir, "new.package");
+        var newKey = new ResourceKey(0x03B33DDF, 0, 0x7777);
+        var vm = await OpenAsync(path);
+        vm.Resources.Should().HaveCount(2);
+        vm.SelectedResource = vm.Resources[0];
+        await vm.PendingSelectionTask;
+        var dialog = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ops.DetailsGate = dialog.Task;
+        _ops.Inner.OnResourceDetails = d =>
+        {
+            d.SetKey(newKey);
+            return true;
+        };
+        _dialogs.SavePaths.Enqueue(newPath);
+
+        var details = vm.ResourceDetailsCommand.ExecuteAsync(null);
+        await vm.SaveAsCommand.ExecuteAsync(null);
+        vm.PackagePath.Should().Be(newPath);
+        dialog.SetResult();
+        await details;
+
+        vm.StatusMessage.Should().Be(
+            "Resource details not changed: more than one resource has its key, and it cannot be found after the save");
+        vm.Resources.Should().AllSatisfy(r => r.Key.Should().Be(TextKey));
+        vm.IsPackageDirty.Should().BeFalse();
     }
 
     [Fact]
@@ -210,19 +328,107 @@ public sealed class SessionAfterDialogTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task MergeNameMap_AnotherPackageIsOpenAfterTheWait_WritesNothing()
+    public async Task MergeNameMap_AnotherPackageIsOpenAtTheCall_WritesNothing()
     {
+        // Nothing holds the busy state, so there is no wait. This covers the session test itself, not its place
+        // after the wait: the next test covers that.
         var path = await CreatePackageFileAsync("test.package");
         var otherPath = await CreatePackageFileAsync("other.package");
         var vm = await OpenAsync(path);
-        var session = SessionOf(vm);
+        var session = vm.PackageSessionForTesting;
         await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
-        SessionOf(vm).Should().NotBe(session);
+        vm.PackageSessionForTesting.Should().NotBe(session);
 
         var merged = await vm.MergeNameMapAsync([new KeyValuePair<ulong, string>(0x42, "name")], create: true,
-            replace: true, packageSession: session);
+            replace: true, session);
 
         merged.Should().BeFalse();
+        vm.Resources.Should().HaveCount(2, "no name map was added to the other package");
+        vm.Resources.Should().NotContain(r => r.Key.ResourceType == NameMapType);
+        vm.IsPackageDirty.Should().BeFalse();
+    }
+
+    /// <summary>
+    /// A synchronization context that queues what is posted to it, so that a test decides when the continuation of
+    /// an await runs (see <see cref="MergeNameMap_AnotherPackageIsOpenedWhenTheWaitEnds_WritesNothing"/>).
+    /// </summary>
+    private sealed class QueueContext : SynchronizationContext
+    {
+        private readonly ConcurrentQueue<(SendOrPostCallback Callback, object? State)> _queue = new();
+
+        public int Queued => _queue.Count;
+
+        public override void Post(SendOrPostCallback d, object? state) => _queue.Enqueue((d, state));
+
+        public void RunQueued()
+        {
+            while (_queue.TryDequeue(out var work))
+            {
+                var previous = Current;
+                SetSynchronizationContext(this);
+                try { work.Callback(work.State); }
+                finally { SetSynchronizationContext(previous); }
+            }
+        }
+    }
+
+    [Fact]
+    public async Task MergeNameMap_AnotherPackageIsOpenedWhenTheWaitEnds_WritesNothing()
+    {
+        // The only moment at which another package can become the open package while the merge waits is between the
+        // release of the busy state and the continuation of the merge: Open refuses while a save holds the state. The
+        // test makes that moment long. The merge starts on a queueing context, so its continuation does not run
+        // when the save ends. The test opens the other package first, then lets the merge go on.
+        var path = await CreatePackageFileAsync("test.package");
+        var otherPath = await CreatePackageFileAsync("other.package");
+        var vm = await OpenAsync(path);
+        var session = vm.PackageSessionForTesting;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.SaveStartingForTesting = _ =>
+        {
+            started.TrySetResult();
+            return release.Task;
+        };
+        var waiting = false;
+        vm.WaitingForBusyForTesting = () => waiting = true;
+        _dialogs.SavePaths.Enqueue(Path.Combine(_tempDir, "copy.package"));
+        var save = vm.SaveCopyAsCommand.ExecuteAsync(null);
+        await started.Task;
+
+        var queue = new QueueContext();
+        var previous = SynchronizationContext.Current;
+        Task<bool> merge;
+        SynchronizationContext.SetSynchronizationContext(queue);
+        try
+        {
+            merge = vm.MergeNameMapAsync([new KeyValuePair<ulong, string>(0x42, "name")], create: true,
+                replace: true, session);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+        waiting.Should().BeTrue("the merge waits for the save");
+        merge.IsCompleted.Should().BeFalse();
+
+        release.SetResult();
+        await save;
+        queue.Queued.Should().BeGreaterThan(0, "the merge is released, and its continuation waits in the queue");
+        merge.IsCompleted.Should().BeFalse();
+        await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+        vm.PackagePath.Should().Be(otherPath);
+        vm.PackageSessionForTesting.Should().NotBe(session);
+
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (!merge.IsCompleted && DateTime.UtcNow < deadline)
+        {
+            queue.RunQueued();
+            await Task.Delay(5);
+        }
+
+        merge.IsCompleted.Should().BeTrue();
+        (await merge).Should().BeFalse("the session is compared after the wait");
         vm.Resources.Should().HaveCount(2, "no name map was added to the other package");
         vm.Resources.Should().NotContain(r => r.Key.ResourceType == NameMapType);
         vm.IsPackageDirty.Should().BeFalse();
@@ -235,7 +441,7 @@ public sealed class SessionAfterDialogTests : IAsyncDisposable
         var vm = await OpenAsync(path);
 
         var merged = await vm.MergeNameMapAsync([new KeyValuePair<ulong, string>(0x42, "name")], create: true,
-            replace: true, packageSession: SessionOf(vm));
+            replace: true, vm.PackageSessionForTesting);
 
         merged.Should().BeTrue();
         vm.Resources.Should().Contain(r => r.Key.ResourceType == NameMapType);
