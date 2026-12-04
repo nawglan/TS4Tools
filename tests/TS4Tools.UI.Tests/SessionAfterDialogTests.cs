@@ -76,6 +76,34 @@ public sealed class SessionAfterDialogTests : IAsyncDisposable
         return package.Resources.Select(e => e.Key).ToList();
     }
 
+    /// <summary>A save that holds the busy state until <see cref="Release"/> is set.</summary>
+    /// <param name="Save">The task of the Save a Copy command.</param>
+    /// <param name="Release">Set it to let the save go on.</param>
+    /// <param name="Waiting">Completes when a command starts to wait for the busy state.</param>
+    private sealed record HeldSave(Task Save, TaskCompletionSource Release, Task Waiting);
+
+    /// <summary>
+    /// Starts Save a Copy and holds it in its hook, so that it holds the busy state. Returns when the save is in
+    /// the hook. If the save never gets there (it is refused or it returns early), the test fails after 30 seconds
+    /// and does not hang.
+    /// </summary>
+    private async Task<HeldSave> HoldSaveAsync(MainWindowViewModel vm)
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.SaveStartingForTesting = _ =>
+        {
+            started.TrySetResult();
+            return release.Task;
+        };
+        vm.WaitingForBusyForTesting = () => waiting.TrySetResult();
+        _dialogs.SavePaths.Enqueue(Path.Combine(_tempDir, "copy.package"));
+        var save = vm.SaveCopyAsCommand.ExecuteAsync(null);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        return new HeldSave(save, release, waiting.Task);
+    }
+
     // Point 3: Resource Details uses the entry from before its dialog.
 
     [Fact]
@@ -285,7 +313,7 @@ public sealed class SessionAfterDialogTests : IAsyncDisposable
         dialog.SetResult();
         await add;
 
-        vm.StatusMessage.Should().Be("Resource not added: the package was closed or another package was opened while the dialog was open");
+        vm.StatusMessage.Should().Be("Resource not added: the package was closed or another package was opened before the resource could be added");
         vm.Resources.Select(r => r.Key).Should().BeEquivalentTo([StblKey, TextKey]);
         vm.IsPackageDirty.Should().BeFalse();
     }
@@ -305,30 +333,18 @@ public sealed class SessionAfterDialogTests : IAsyncDisposable
             d.SetKey(newKey);
             return true;
         };
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        vm.SaveStartingForTesting = _ =>
-        {
-            started.TrySetResult();
-            return release.Task;
-        };
-        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        vm.WaitingForBusyForTesting = () => waiting.TrySetResult();
-        _dialogs.SavePaths.Enqueue(Path.Combine(_tempDir, "copy.package"));
-
         var add = vm.AddResourceCommand.ExecuteAsync(null);
-        var save = vm.SaveCopyAsCommand.ExecuteAsync(null);
-        await started.Task;
+        var held = await HoldSaveAsync(vm);
         dialog.SetResult();
 
         // The command continues after the dialog on its own schedule: wait for the moment that it starts to wait.
-        (await Task.WhenAny(waiting.Task, add, Task.Delay(TimeSpan.FromSeconds(10)))).Should().BeSameAs(waiting.Task,
+        (await Task.WhenAny(held.Waiting, add, Task.Delay(TimeSpan.FromSeconds(10)))).Should().BeSameAs(held.Waiting,
             "the command waits for the save");
         add.IsCompleted.Should().BeFalse();
         vm.Resources.Should().HaveCount(2);
 
-        release.SetResult();
-        await save;
+        held.Release.SetResult();
+        await held.Save;
         await add;
 
         vm.StatusMessage.Should().StartWith("Added resource");
@@ -392,18 +408,7 @@ public sealed class SessionAfterDialogTests : IAsyncDisposable
         var otherPath = await CreatePackageFileAsync("other.package");
         var vm = await OpenAsync(path);
         var session = vm.PackageSessionForTesting;
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        vm.SaveStartingForTesting = _ =>
-        {
-            started.TrySetResult();
-            return release.Task;
-        };
-        var waiting = false;
-        vm.WaitingForBusyForTesting = () => waiting = true;
-        _dialogs.SavePaths.Enqueue(Path.Combine(_tempDir, "copy.package"));
-        var save = vm.SaveCopyAsCommand.ExecuteAsync(null);
-        await started.Task;
+        var held = await HoldSaveAsync(vm);
 
         var queue = new QueueContext();
         var previous = SynchronizationContext.Current;
@@ -418,11 +423,11 @@ public sealed class SessionAfterDialogTests : IAsyncDisposable
         {
             SynchronizationContext.SetSynchronizationContext(previous);
         }
-        waiting.Should().BeTrue("the merge waits for the save");
+        held.Waiting.IsCompleted.Should().BeTrue("the merge waits for the save");
         merge.IsCompleted.Should().BeFalse();
 
-        release.SetResult();
-        await save;
+        held.Release.SetResult();
+        await held.Save;
         queue.Queued.Should().BeGreaterThan(0, "the merge is released, and its continuation waits in the queue");
         merge.IsCompleted.Should().BeFalse();
         await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
@@ -448,27 +453,16 @@ public sealed class SessionAfterDialogTests : IAsyncDisposable
     {
         var path = await CreatePackageFileAsync("test.package");
         var vm = await OpenAsync(path);
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        vm.SaveStartingForTesting = _ =>
-        {
-            started.TrySetResult();
-            return release.Task;
-        };
-        var waiting = false;
-        vm.WaitingForBusyForTesting = () => waiting = true;
-        _dialogs.SavePaths.Enqueue(Path.Combine(_tempDir, "copy.package"));
-        var save = vm.SaveCopyAsCommand.ExecuteAsync(null);
-        await started.Task;
+        var held = await HoldSaveAsync(vm);
 
         var merge = vm.MergeNameMapAsync([new KeyValuePair<ulong, string>(0x42, "name")], create: true,
             replace: true, vm.PackageSessionForTesting);
-        waiting.Should().BeTrue("the merge waits for the save");
+        held.Waiting.IsCompleted.Should().BeTrue("the merge waits for the save");
         merge.IsCompleted.Should().BeFalse();
         vm.Resources.Should().NotContain(r => r.Key.ResourceType == NameMapType, "nothing is written during the wait");
 
-        release.SetResult();
-        await save;
+        held.Release.SetResult();
+        await held.Save;
         var merged = await merge;
 
         merged.Should().BeTrue();

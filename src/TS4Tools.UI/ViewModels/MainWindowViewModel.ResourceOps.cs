@@ -567,7 +567,7 @@ public partial class MainWindowViewModel
             // released, as Resource Details and Replace Resource do, so what the user entered is not dropped.
             if (!await WaitUntilIdleInSamePackageAsync(packageSession))
             {
-                StatusMessage = "Resource not added: the package was closed or another package was opened while the dialog was open";
+                StatusMessage = "Resource not added: the package was closed or another package was opened before the resource could be added";
                 return;
             }
 

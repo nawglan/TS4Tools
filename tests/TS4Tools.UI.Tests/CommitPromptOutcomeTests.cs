@@ -753,4 +753,64 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         details.Should().Be((string.Empty, string.Empty));
         vm.CurrentEditorViewModel.Should().BeNull();
     }
+
+    [Theory]
+    [InlineData(CommitPromptResult.Commit)]
+    [InlineData(CommitPromptResult.Discard)]
+    [InlineData(CommitPromptResult.Cancel)]
+    public async Task SelectionChange_AReplaceThenABatchRunWhileThePromptIsOpen_NothingIsSelectedAndTheDetailsAreEmpty(
+        CommitPromptResult answer)
+    {
+        // A replace of the loaded resource while the prompt is open empties the editor area and leaves the details
+        // pane on that resource (EndOutsideChangeAsync): the selection change sets it when the prompt is answered.
+        // A batch then holds the state, so the selection change loads nothing. It selects nothing, and it must also
+        // empty the details pane, or the pane names a resource that is neither selected nor loaded. Save As empties
+        // the details itself, so only a replace shows this.
+        var path = await CreatePackageFileAsync();
+        var source = await CreatePackageFileAsync("source.package");
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, StblKey);
+        var replacedRow = vm.SelectedResource!;
+        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ops.ReplaceFileGate = picker.Task;
+        _ops.ReplaceFiles.Enqueue("/replacement.stbl");
+        _fileSystem.SetupFile("/replacement.stbl", StringTable("replaced"));
+        var replace = vm.ReplaceResourceCommand.ExecuteAsync(null);
+        EditStringTable(vm, "edited");
+
+        var batchDialog = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ops.Packages.Enqueue([source]);
+        _ops.WhileImportBatchIsShown = () => batchDialog.Task;
+        _ops.OnImportBatch = _ => false;
+        _dialogs.CommitAnswers.Enqueue(answer);
+        Task? merge = null;
+        var detailsStayedOnTheReplacedResource = false;
+        var batchHoldsTheState = false;
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            picker.SetResult();
+            await replace.WaitAsync(TimeSpan.FromSeconds(30));
+            var editorEmptied = vm.CurrentEditorViewModel == null;
+            var detailsOnReplaced = vm.SelectedResourceKey == replacedRow.DisplayKey;
+            merge = vm.MergePackagesCommand.ExecuteAsync(null);
+
+            // Set last: an exception above would end in the status of the selection change, not in the test.
+            detailsStayedOnTheReplacedResource = editorEmptied && detailsOnReplaced;
+            batchHoldsTheState = vm.IsBusy;
+        };
+
+        await SelectAsync(vm, TrimKey);
+        var selected = vm.SelectedResource;
+        var details = (vm.SelectedResourceKey, vm.SelectedResourceTypeName, vm.SelectedResourceInfo);
+        batchDialog.SetResult();
+        await merge!.WaitAsync(TimeSpan.FromSeconds(30));
+
+        detailsStayedOnTheReplacedResource.Should().BeTrue(
+            "the replace emptied the editor area and left the details pane on the replaced resource");
+        batchHoldsTheState.Should().BeTrue("the batch held the state when the prompt was answered");
+        selected.Should().BeNull("nothing is loaded, so nothing is selected: the selection and the editor agree");
+        details.Should().Be((string.Empty, string.Empty, string.Empty),
+            "the details pane must not name a resource that is neither selected nor loaded");
+        vm.CurrentEditorViewModel.Should().BeNull();
+    }
 }

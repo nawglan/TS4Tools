@@ -1142,11 +1142,14 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <see cref="AwaitedStepResult.Done"/> if there were no edits, or they were committed or discarded.
     /// <see cref="AwaitedStepResult.Stopped"/> after Cancel, or if the answer could not be carried out (a failed
     /// commit, a failed reload, an operation that holds the busy state, edits that a replace dropped). The edits
-    /// stay, and the status says why unless the user cancelled. <see cref="AwaitedStepResult.PackageGone"/> after
-    /// Commit or Discard, if another command closed the package, or opened another one, while the prompt was open:
-    /// the edits went with that package. Nothing is committed, loaded or cleared then, and the status is not changed
-    /// (issue #229 point 8). Also PackageGone after Discard for a save, if another command closed the package, or
-    /// opened another one, during the read of the reload: the status is not changed then either.
+    /// that a replace dropped while the prompt was open are gone, for every answer. Other edits stay after Cancel,
+    /// after a failed commit and when an operation holds the busy state, and after a failed reload they are
+    /// discarded. The status says which, unless the user cancelled and no operation holds the busy state.
+    /// <see cref="AwaitedStepResult.PackageGone"/> after Commit or Discard, if another command closed the package,
+    /// or opened another one, while the prompt was open: the edits went with that package. Nothing is committed,
+    /// loaded or cleared then, and the status is not changed (issue #229 point 8). Also PackageGone after Discard
+    /// for a save, if another command closed the package, or opened another one, during the read of the reload: the
+    /// status is not changed then either.
     /// </returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2609-2642 (browserWidget1_SelectedResourceChanging:
@@ -1164,13 +1167,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </para>
     /// <para>
     /// Discard for a save (<see cref="ActionAfterDiscard.ReloadResource"/>) loads the resource again. If that load
-    /// fails, the save stops and the status names the failure (issue #228 point 2), with the two texts of
-    /// <see cref="EndOutsideChangeAsync"/>. If the load failed before its editor was on screen (a damaged zlib
-    /// stream, a view that cannot be made), it emptied the editor area, and the status says that the resource could
-    /// not be loaded again. If only its last steps failed (the property grid, the helper lookup), the editor shows
-    /// the resource, and the status says that. Both texts also say that the changes were discarded and that the
-    /// package can be saved again: the next save does not ask, because no edits are left. No legacy counterpart:
-    /// legacy FileSave (lines 841-865) does not ask about uncommitted edits.
+    /// fails, the save stops and the status names the failure (issue #228 point 2). It tells apart the same two cases
+    /// as <see cref="EndOutsideChangeAsync"/>, with its own texts. If the load failed before its editor was on
+    /// screen (a damaged zlib stream, a view that cannot be made), it emptied the editor area, and the status says
+    /// that the resource could not be loaded again. If only its last steps failed (the property grid, the helper
+    /// lookup), the editor shows the resource, and the status says that. Both texts also say that the changes were
+    /// discarded and that the package can be saved again: the next save does not ask, because no edits are left. No
+    /// legacy counterpart: legacy FileSave (lines 841-865) does not ask about uncommitted edits.
     /// </para>
     /// <para>
     /// The read of the reload awaits, and the window is not blocked meanwhile. If another command closes the package
