@@ -535,6 +535,46 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task MergePackages_WithAutoSaveThatFails_ShowsTheSaveReportOnlyAfterTheMessageIsClosed()
+    {
+        // The report of a failed auto-save (ReportPackageImportSaveFailedAsync) waits for the message about the dropped
+        // edits, as the stop report does.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await EditTheFirstStringTableAsync(vm);
+        var source = await CreatePackageFileAsync(name: "source.package", first: "from the source");
+        _ops.Packages.Enqueue([source]);
+        _ops.YesNoCancelAnswer = YesNoCancelResult.Yes; // auto-save after each package
+        vm.SaveStartingForTesting = _ => throw new IOException("disk full");
+        // The save runs on a thread pool thread, so the end of the import continues there. The message completes
+        // `shown` from that thread: its continuation must not run inline, or the test would check the state before the
+        // import went on to its report.
+        var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var close = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ops.WhileMessageIsShown = () =>
+        {
+            shown.SetResult();
+            return close.Task;
+        };
+
+        var merge = vm.MergePackagesCommand.ExecuteAsync(null);
+        await shown.Task;
+
+        // Without the wait, the import goes on to its report at once and completes. With it, the import stays open
+        // until the message is closed, so a wait that ends early shows that the import is held, not that it is slow.
+        await Task.WhenAny(merge, Task.Delay(TimeSpan.FromMilliseconds(300)));
+        _ops.Messages.Should().Equal([ReplacedEditsDroppedMessage], "the save report waits for the open message");
+        merge.IsCompleted.Should().BeFalse();
+        vm.StatusMessage.Should().Be("Save error: disk full");
+
+        close.SetResult();
+        await merge;
+
+        _ops.Messages.Should().HaveCount(2);
+        _ops.Messages[0].Should().Be(ReplacedEditsDroppedMessage);
+        _ops.Messages[1].Should().Contain("the auto-save did not save the package").And.Contain("Save error: disk full");
+    }
+
+    [Fact]
     public async Task ImportBatchFiles_TheMessageFailsAfterItOpened_TheTextIsAddedToTheStatusOfTheImport()
     {
         var vm = await OpenAsync(await CreatePackageFileAsync());
