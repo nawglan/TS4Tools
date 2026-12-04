@@ -43,6 +43,15 @@ public sealed class SettingsService
     internal static SettingsService CreateForTesting(string settingsPath, AppSettings? settings = null) =>
         new(settingsPath, settings ?? new AppSettings());
 
+    /// <summary>
+    /// Makes <paramref name="service"/> the process-wide <see cref="Instance"/>. The UI tests install one over a
+    /// file in a temp folder before any test runs, so that no test can write the user's settings file.
+    /// </summary>
+    internal static void UseInstanceForTesting(SettingsService service) => _instance = service;
+
+    /// <summary>The settings file this instance reads and writes.</summary>
+    internal string SettingsPath => _settingsPath;
+
     /// <summary>Loads the settings file of a test instance (see <see cref="CreateForTesting"/>).</summary>
     internal async Task LoadForTestingAsync(CancellationToken cancellationToken = default)
     {
@@ -58,11 +67,13 @@ public sealed class SettingsService
     /// </remarks>
     public static async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
-        RemoveStaleTempFiles(DefaultSettingsPath);
-        var settings = await LoadSettingsAsync(DefaultSettingsPath, cancellationToken).ConfigureAwait(false);
+        // The file of the instance, if there is one: a test instance (UseInstanceForTesting) keeps its own file.
+        var settingsPath = _instance?._settingsPath ?? DefaultSettingsPath;
+        RemoveStaleTempFiles(settingsPath);
+        var settings = await LoadSettingsAsync(settingsPath, cancellationToken).ConfigureAwait(false);
         if (_instance == null)
         {
-            _instance = new SettingsService(DefaultSettingsPath, settings);
+            _instance = new SettingsService(settingsPath, settings);
         }
         else
         {

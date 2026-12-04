@@ -414,10 +414,27 @@ public partial class MainWindowViewModel
 
             _package.ReplaceResource(entry, nameMap.Data);
         }
-        catch (Exception ex) when (ex is InvalidDataException or ResourceFormatException or ArgumentException or InvalidOperationException)
+        catch (Exception ex) when (ex is InvalidDataException or ResourceFormatException or ArgumentException
+            or InvalidOperationException or IOException or PackageFormatException)
         {
-            // Source: BrowserWidget.cs lines 212-219 ("Resource names cannot be added...")
+            // Source: BrowserWidget.cs lines 212-219 (the catch around the merge and ReplaceResource: "Resource
+            // names cannot be added.  Other than that, you should be fine.  Carry on." in a dialog) and lines
+            // 742-771 (CreateNameMap reads the name maps; it warns "Some resource names may not be displayed" and
+            // skips a map that it cannot read). With create = true, legacy then adds an empty name map (line 181),
+            // reads it again and writes the names into it; this port adds no second name map and reports that the
+            // names cannot be added. A failure does not end the work that adds the names: it goes on without them.
+            // The caller overwrites the status with its own end message, so the dialog is what tells the user.
+            // Legacy shows the dialog for each failed merge; with nmOK (Import.cs lines 709-714) that is every second
+            // file of a batch. This port shows it once per batch (BusyOperation.NameMapFailureShown), because a
+            // batch can fail on every row.
             StatusMessage = $"Resource names cannot be added: {ErrorText.Of(ex)}";
+            if (owner is null || !owner.NameMapFailureShown)
+            {
+                if (owner != null) owner.NameMapFailureShown = true;
+                await ResourceOpsDialogs.ShowMessageAsync(
+                    $"Resource names cannot be added. Everything else goes on as normal.\n\n{ErrorText.Of(ex)}",
+                    "Resource Names");
+            }
             return false;
         }
 
@@ -497,7 +514,13 @@ public partial class MainWindowViewModel
 
             if (details.Settings.UseName && !string.IsNullOrEmpty(details.ResourceName))
             {
+                // The merge can show a dialog (a name map that cannot be read), and the window is not blocked then:
+                // another command can close the package or open another one. The resource is added and the package
+                // is marked changed already (NewResource), so the close of the package asks to save it; the status
+                // below would then be about a package that is no longer open.
+                var packageSession = _packageSession;
                 await MergeNameMapAsync([new(key.Instance, details.ResourceName)], create: true, replace: details.Settings.AllowRename);
+                if (IsPackageGone(packageSession)) return;
             }
 
             StatusMessage = $"Added resource: {item.TypeName}";
@@ -531,8 +554,14 @@ public partial class MainWindowViewModel
         if (TryBeginBusy("Duplicating", "resources") is not { } busy) return;
         var package = _package;
         var done = 0;
-        var stopped = false;
+
+        // The last copy made; not null if copies were made.
         ResourceItemViewModel? last = null;
+
+        // How the loop ended. It stays Faulted while an exception that is not a read failure leaves the method, so
+        // that the finally block does not hide that exception with one of its own.
+        var end = DuplicateEnd.Faulted;
+        Exception? readFailure = null;
         try
         {
             busy.Report(0, items.Count);
@@ -540,7 +569,7 @@ public partial class MainWindowViewModel
             {
                 if (!await busy.ContinueAsync(i))
                 {
-                    stopped = true;
+                    end = DuplicateEnd.Stopped;
                     break;
                 }
 
@@ -560,6 +589,14 @@ public partial class MainWindowViewModel
                 }
                 busy.Report(i + 1, items.Count);
             }
+            if (end != DuplicateEnd.Stopped) end = DuplicateEnd.Completed;
+        }
+        catch (Exception ex) when (ex is IOException or PackageFormatException)
+        {
+            // A read of the package failed (a resource beyond the end of the file, a damaged file): the batch ends
+            // there and keeps the copies made before.
+            readFailure = ex;
+            end = DuplicateEnd.ReadFailed;
         }
         finally
         {
@@ -570,7 +607,16 @@ public partial class MainWindowViewModel
                 if (last != null)
                 {
                     SetPackageDirty(true);
-                    ApplyFilter();
+                    try
+                    {
+                        ApplyFilter();
+                    }
+                    catch (Exception filterEx) when (end == DuplicateEnd.Faulted)
+                    {
+                        // Only when another exception leaves the method: a failure of the list must not replace it, so
+                        // it is only written. Otherwise the failure of the list goes to the caller as before.
+                        Debug.WriteLine($"ApplyFilter after a failed duplicate: {ErrorText.Full(filterEx)}");
+                    }
                 }
             }
             finally
@@ -579,19 +625,62 @@ public partial class MainWindowViewModel
             }
         }
 
-        if (stopped)
+        var packageState = last != null ? UnsavedNothingWritten : null;
+        switch (end)
         {
-            await ReportBatchStoppedAsync(title, StoppedSummary(done, items.Count, "resources", "duplicated"),
-                done > 0 ? UnsavedNothingWritten : null);
-            return;
+            case DuplicateEnd.ReadFailed:
+                var reason = ErrorText.Of(readFailure!);
+                await ReportBatchStoppedAsync(title, items.Count == 1
+                    ? $"Resource not duplicated: {reason}"
+                    : $"{StoppedSummary(done, items.Count, "resources", "duplicated")} A resource could not be read: {reason}",
+                    packageState);
+                return;
+            case DuplicateEnd.Stopped:
+                await ReportBatchStoppedAsync(title, StoppedSummary(done, items.Count, "resources", "duplicated"),
+                    packageState);
+                return;
         }
 
-        if (last == null) return;
+        // A row whose resource is not found is skipped, so the count is of the copies made, not of the rows
+        // (issue #163). Legacy duplicates one resource that it always has, so it has no such message.
+        if (last == null)
+        {
+            StatusMessage = items.Count == 1
+                ? "Resource not duplicated: it is no longer in the open package"
+                : "No resources duplicated: they are no longer in the open package";
+            return;
+        }
         if (items.Count == 1)
         {
             SelectedResource = last;
+            StatusMessage = $"Duplicated resource: {last.TypeName}";
         }
-        StatusMessage = items.Count == 1 ? $"Duplicated resource: {last.TypeName}" : $"Duplicated {items.Count} resources";
+        else
+        {
+            var missing = items.Count - done;
+            StatusMessage = missing switch
+            {
+                0 => $"Duplicated {done:N0} resources",
+                1 => $"Duplicated {done:N0} of {items.Count:N0} resources: 1 is no longer in the open package",
+                _ => $"Duplicated {done:N0} of {items.Count:N0} resources: {missing:N0} are no longer in the open package",
+            };
+        }
+    }
+
+    /// <summary>How the loop of <see cref="DuplicateResourceAsync"/> ended.</summary>
+    private enum DuplicateEnd
+    {
+        /// <summary>An exception that is not a read failure leaves the method.</summary>
+        Faulted,
+
+        /// <summary>Every row was handled.</summary>
+        Completed,
+
+        /// <summary>The user pressed Stop.</summary>
+        Stopped,
+
+        /// <summary>A read of the package failed; the copies made before stay.</summary>
+        ReadFailed,
     }
 
     /// <summary>
@@ -655,10 +744,9 @@ public partial class MainWindowViewModel
 
         // The picker does not block the window, so another resource may be loaded in the editor now: its uncommitted
         // edits and their dirty flag stay. The edits of the replaced resource are dropped with the data they were
-        // made on.
-        await ReloadDetailsAfterReplaceAsync(item, current);
-
-        StatusMessage = $"Replaced with {data.Length:N0} bytes" + MarkedDeletedNote(markedDeleted);
+        // made on, and the status says so.
+        await EndOutsideChangeAsync(item, current,
+            $"Replaced with {data.Length:N0} bytes" + MarkedDeletedNote(markedDeleted));
     }
 
     /// <summary>
@@ -768,12 +856,21 @@ public partial class MainWindowViewModel
             item.InstanceName = _hashNameService.TryGetName(key.Instance);
             item.Refresh();
 
+            // Marked changed with the change, before the merge: the merge can show a dialog (a name map that cannot
+            // be read), and the window is not blocked then. A command that runs meanwhile (an Open whose file picker
+            // was open) must see the change, or it closes the package without asking to save it (as NewResource does
+            // for Add Resource).
+            SetPackageDirty(true);
+
             if (details.Settings.UseName && !string.IsNullOrEmpty(details.ResourceName))
             {
+                // If the package was closed or another one opened during the merge, the rest is about a package that
+                // is no longer open.
+                var packageSession = _packageSession;
                 await MergeNameMapAsync([new(key.Instance, details.ResourceName)], create: true, replace: details.Settings.AllowRename);
+                if (IsPackageGone(packageSession)) return;
             }
 
-            SetPackageDirty(true);
             OnSelectionStateChanged();
 
             if (ReferenceEquals(SelectedResource, item))
@@ -1414,7 +1511,8 @@ public partial class MainWindowViewModel
                 await ResourceOpsDialogs.ShowMessageAsync("Manual merge of XML files required.", title);
             }
         }
-        catch (Exception ex) when (ex is InvalidDataException or ResourceFormatException or IOException or ArgumentException)
+        catch (Exception ex) when (ex is InvalidDataException or ResourceFormatException or IOException or ArgumentException
+            or PackageFormatException)
         {
             failed = true;
             ApplyFilter();
@@ -1560,6 +1658,10 @@ public partial class MainWindowViewModel
                 .ToList();
             total = items.Count;
             busy.Report(0, total);
+
+            // Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 709-714 (nmOK: after a name that
+            // could not be added, the next file is imported without its name)
+            var nmOk = true;
             for (var i = 0; i < items.Count; i++)
             {
                 if (!await busy.ContinueAsync(i))
@@ -1571,8 +1673,9 @@ public partial class MainWindowViewModel
                 var match = items[i];
                 var baseName = Path.GetFileNameWithoutExtension(match.FileName);
                 var tgin = new Tgin(ThumbnailTypeId, 0, Wrappers.Hashing.FnvHash.Fnv64(baseName), baseName);
-                var one = await ImportStreamAsync(match.Data, tgin, s.UseName, s.AllowRename, s.Compress,
+                var one = await ImportStreamAsync(match.Data, tgin, nmOk && s.UseName, s.AllowRename, s.Compress,
                     s.DuplicateHandling, select: false, busy);
+                nmOk = !one.NamesFailed;
                 if (one.Added) imported++;
                 changed |= one.Changed;
                 busy.Report(i + 1, total);

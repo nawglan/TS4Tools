@@ -348,6 +348,47 @@ public sealed class BusyStateTests : IDisposable
         await vm.DisposeAsync();
     }
 
+    /// <summary>A selected row whose resource the package does not have: Duplicate skips it.</summary>
+    private static ResourceItemViewModel RowNotInThePackage(ulong instance) =>
+        new(new ResourceKey(0x00B2D882, 0, instance), 0);
+
+    [Theory]
+    [InlineData(1, "Duplicated 2 of 3 resources: 1 is no longer in the open package")]
+    [InlineData(2, "Duplicated 2 of 4 resources: 2 are no longer in the open package")]
+    public async Task Duplicate_ARowIsNotFound_ReportsTheCopiesMade(int missing, string expected)
+    {
+        // Issue #163: before the fix the message gave the number of selected rows ("Duplicated 3 resources").
+        var path = await CreatePackageFileAsync(2);
+        var vm = await OpenAsync(path);
+        foreach (var row in vm.Resources.ToList()) vm.SelectedResources.Add(row);
+        for (var i = 0; i < missing; i++) vm.SelectedResources.Add(RowNotInThePackage(0x9999UL + (ulong)i));
+
+        await vm.DuplicateResourceCommand.ExecuteAsync(null);
+
+        vm.Resources.Should().HaveCount(4);
+        vm.StatusMessage.Should().Be(expected);
+        vm.IsPackageDirty.Should().BeTrue();
+        await vm.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData(1, "Resource not duplicated: it is no longer in the open package")]
+    [InlineData(2, "No resources duplicated: they are no longer in the open package")]
+    public async Task Duplicate_NoRowIsFound_SaysSo(int rows, string expected)
+    {
+        // Issue #163: before the fix nothing was said, and the status bar kept "Duplicating...".
+        var path = await CreatePackageFileAsync(1);
+        var vm = await OpenAsync(path);
+        for (var i = 0; i < rows; i++) vm.SelectedResources.Add(RowNotInThePackage(0x9990UL + (ulong)i));
+
+        await vm.DuplicateResourceCommand.ExecuteAsync(null);
+
+        vm.StatusMessage.Should().Be(expected);
+        vm.Resources.Should().ContainSingle();
+        vm.IsPackageDirty.Should().BeFalse();
+        await vm.DisposeAsync();
+    }
+
     [Fact]
     public async Task Save_StopInTheFirstPhase_LeavesTheFileUnchanged_AndClearsTheState()
     {

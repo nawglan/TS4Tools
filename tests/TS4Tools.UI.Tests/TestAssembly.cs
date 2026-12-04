@@ -1,4 +1,5 @@
 using TS4Tools.Privacy;
+using TS4Tools.UI.Services;
 using Xunit;
 
 // The UI tests share one process-wide Avalonia dispatcher. BitmapLifetimeTests starts a headless session that
@@ -21,6 +22,39 @@ namespace TS4Tools.UI.Tests
         /// </summary>
         // The scope is never disposed, on purpose: the fallback is None for the whole test process.
         [ModuleInitializer]
-        internal static void Initialize() => _ = ErrorText.UseFallback(PathRedactor.None);
+        internal static void Initialize()
+        {
+            _ = ErrorText.UseFallback(PathRedactor.None);
+            UseTempSettingsFile();
+        }
+
+        /// <summary>
+        /// The folder of the settings file of <see cref="SettingsService.Instance"/> in this process.
+        /// </summary>
+        internal static readonly string SettingsFolder =
+            Path.Combine(Path.GetTempPath(), "ts4tools-ui-tests-settings-" + Guid.NewGuid().ToString("N"));
+
+        /// <summary>
+        /// Points the process-wide <see cref="SettingsService.Instance"/> at a file in a temp folder before any test
+        /// runs. Code of the application saves that instance (the close of the window, the settings dialogs, the
+        /// bookmarks), and its default file is the user's real settings file. A test once wrote the defaults of the
+        /// test process over that file: its view model had no settings of its own, and its close saved them. With
+        /// this, a test that forgets to replace the save writes only to the temp folder.
+        /// </summary>
+        private static void UseTempSettingsFile()
+        {
+            SettingsService.UseInstanceForTesting(
+                SettingsService.CreateForTesting(Path.Combine(SettingsFolder, "settings.json")));
+
+            // Process lifetime: the handler is never removed, on purpose.
+            AppDomain.CurrentDomain.ProcessExit += DeleteSettingsFolder;
+        }
+
+        private static void DeleteSettingsFolder(object? sender, EventArgs e)
+        {
+            try { Directory.Delete(SettingsFolder, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
     }
 }

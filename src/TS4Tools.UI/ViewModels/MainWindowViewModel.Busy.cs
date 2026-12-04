@@ -347,6 +347,13 @@ public partial class MainWindowViewModel
         public int Total { get; private set; }
 
         /// <summary>
+        /// Whether MergeNameMapAsync showed its failure dialog for this operation. A batch merges names for each row
+        /// or each source name map and can fail on every one: the dialog is shown once per batch, and the status bar
+        /// gets each failure.
+        /// </summary>
+        internal bool NameMapFailureShown { get; set; }
+
+        /// <summary>
         /// Whether Stop is available. An operation sets it to false for a step that must not be interrupted.
         /// </summary>
         public bool CanStop

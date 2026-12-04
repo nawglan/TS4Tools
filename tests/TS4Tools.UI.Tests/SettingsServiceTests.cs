@@ -106,4 +106,22 @@ public sealed class SettingsServiceTests : IDisposable
         File.Exists(unrelated).Should().BeTrue("only this settings file's temp files are removed");
         reloaded.Settings.Bookmarks.Should().Equal("saved");
     }
+
+    [Fact]
+    public async Task Instance_InTheTestProcess_SavesToATempFolder_NotToTheUsersSettingsFile()
+    {
+        // TestAssemblySetup installs the instance before any test runs. Without it, a test whose code saves the
+        // instance (the close of the window, a settings dialog) writes the user's real settings file.
+        var path = Path.GetFullPath(SettingsService.Instance.SettingsPath);
+        var temp = Path.GetFullPath(Path.GetTempPath());
+        var appData = Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
+
+        path.Should().StartWith(Path.TrimEndingDirectorySeparator(temp) + Path.DirectorySeparatorChar);
+        path.Should().NotStartWith(Path.TrimEndingDirectorySeparator(appData) + Path.DirectorySeparatorChar);
+        Path.GetDirectoryName(path).Should().Be(Path.GetFullPath(TestAssemblySetup.SettingsFolder));
+
+        await SettingsService.Instance.SaveAsync();
+
+        File.Exists(path).Should().BeTrue("the save writes the file of the instance");
+    }
 }

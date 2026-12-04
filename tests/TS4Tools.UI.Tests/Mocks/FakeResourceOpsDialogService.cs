@@ -205,12 +205,21 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
         return Task.FromResult(ThumbnailFiles);
     }
 
-    public Task ShowMessageAsync(string message, string title)
+    /// <summary>
+    /// Awaited while the next message (ShowMessageAsync) is shown: what the user does in the window meanwhile. It
+    /// runs once: the message clears it before it awaits it, so that a message shown from inside it does not run it
+    /// again and wait for itself.
+    /// </summary>
+    public Func<Task>? WhileMessageIsShown { get; set; }
+
+    public async Task ShowMessageAsync(string message, string title)
     {
         Calls.Add(nameof(ShowMessageAsync));
         Messages.Add(message);
         MessageTitles.Add(title);
-        return Task.CompletedTask;
+        var action = WhileMessageIsShown;
+        WhileMessageIsShown = null;
+        if (action != null) await action();
     }
 
     public Task SetClipboardTextAsync(string text)

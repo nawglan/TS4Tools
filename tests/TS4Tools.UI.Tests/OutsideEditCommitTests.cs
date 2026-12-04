@@ -78,11 +78,13 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
     }
 
     /// <summary>
-    /// When set, the view factory of the view model throws: a load of the resource details then fails.
+    /// When set, the view factory of the view model throws: a load of the resource details then fails. Otherwise it
+    /// makes a view, so that a test can see whether the editor area shows one.
     /// </summary>
     private Exception? _viewFactoryFailure;
 
-    private Control? CreateView(object model) => _viewFactoryFailure is { } failure ? throw failure : null;
+    private Border? CreateView(object model) =>
+        _viewFactoryFailure is { } failure ? throw failure : new Border { DataContext = model };
 
     private async Task<MainWindowViewModel> OpenAsync(string path, AppSettings? settings = null,
         IProcessLauncher? launcher = null)
@@ -700,7 +702,8 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
     public async Task HelperCommit_ResourceMarkedDeleted_ReloadFails_TheEditCountsAsApplied()
     {
         // The data is in the package before the details are loaded again. A load that fails must not make the edit
-        // count as not applied: no copy is kept, as in the hex editor.
+        // count as not applied: no copy is kept, as in the hex editor. The status says that the resource was
+        // updated, and that the load failed (issue #174; before, it said only "Helper error").
         var path = await CreatePackageFileAsync(1);
         var vm = await OpenAsync(path);
         await SelectAsync(vm, 0);
@@ -714,11 +717,14 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
         await helper.WaitAsync(TimeSpan.FromSeconds(30));
         _viewFactoryFailure = null;
 
-        vm.StatusMessage.Should().Be("Helper error: the view cannot be made");
+        vm.StatusMessage.Should().Be("Resource updated by Test helper" + MarkedDeletedNote
+            + ". The editor could not load the new data: the view cannot be made");
         _fileSystem.WrittenFiles.Values.Where(f => f.AsSpan().SequenceEqual(new byte[] { 9, 9 }))
             .Should().BeEmpty("the edit is in the package, so no copy is kept");
         vm.Resources.Should().ContainSingle().Which.IsDeleted.Should().BeTrue();
         vm.IsPackageDirty.Should().BeTrue();
+        vm.EditorContent.Should().BeNull("the view of the old data must not stay on screen");
+        vm.CurrentEditorViewModel.Should().BeNull();
 
         vm.ToggleDeletedCommand.Execute(null);
         await vm.SaveCommand.ExecuteAsync(null);

@@ -149,7 +149,7 @@ public partial class MainWindowViewModel
 
         // Read the Helpers folder on a worker thread now, rather than on the UI thread at the
         // first resource selection.
-        var helpersLoaded = HelperManager.Instance.PreloadAsync();
+        var helpersLoaded = HelperPrograms.PreloadAsync();
 
         var options = CommandLineOptions.Parse(args);
         await OpenFromCommandLineAsync(options);

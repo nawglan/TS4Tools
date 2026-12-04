@@ -312,10 +312,15 @@ public partial class MainWindowViewModel
         if (_package == null || SelectedResource == null || _currentEditorView == null) return;
         if (!ReferenceEquals(_loadedResourceItem, SelectedResource)) return;
 
-        var entry = ResolveEntry(SelectedResource);
+        var item = SelectedResource;
+        var entry = ResolveEntry(item);
         if (entry == null) return;
 
+        // A selection change or a reload can end during the read: the data is then that of a resource, or of a
+        // load, that the editor no longer shows (as in UpdateSelectedResourceDetailsAsync).
+        var version = _detailsLoadVersion;
         var data = await _package.GetResourceDataAsync(entry);
+        if (version != _detailsLoadVersion || !ReferenceEquals(SelectedResource, item)) return;
         EditorContent = ApplyAutoChoice(_currentEditorView, data);
     }
 
