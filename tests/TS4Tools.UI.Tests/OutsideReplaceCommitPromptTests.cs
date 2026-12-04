@@ -37,8 +37,8 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
 
     private const string EditsDroppedNote = ". The uncommitted changes in the editor were dropped";
 
-    private const string EditsDroppedByReplace =
-        "Changes not committed: the data of the resource was replaced while the prompt was open";
+    private const string EditsEndedWhilePromptOpen =
+        "Nothing committed: the changes were already committed or dropped while the prompt was open";
 
     private const string Cancelled = ": the commit prompt was cancelled";
 
@@ -608,7 +608,7 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         _dialogs.CommitPrompts.Should().HaveCount(2);
         statusOfTheReplace.Should().Be($"Replaced with {replacement.Length:N0} bytes");
         (await StringTableValueAsync(row.Entry!)).Should().Be("replaced");
-        vm.StatusMessage.Should().Be(EditsDroppedByReplace, "the edits that the selection prompt asked about are gone");
+        vm.StatusMessage.Should().Be(EditsEndedWhilePromptOpen, "the edits that the selection prompt asked about are gone");
         TheEditorShows(vm, vm.Resources.Single(r => r.Key == OtherKey), "Second");
     }
 
@@ -673,6 +673,8 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         await vm.PendingSelectionTask;
 
         _dialogs.CommitPrompts.Should().HaveCount(2);
+        _dialogs.CommitQuestions.Should().Equal([CommitQuestion.ExternalChanges, CommitQuestion.EditorEdits],
+            "the question about the data of the helper has its own text, and comes first");
         rowsAtTheSecondPrompt.Should().Be(4, "the user is asked before the data of the helper is added");
         markedDeletedAtTheSecondPrompt.Should().BeFalse("the edits must not go into an entry that is marked deleted");
         row.IsDeleted.Should().BeTrue("the data of the helper replaced the resource, as in legacy");
@@ -777,6 +779,8 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
 
         await vm.EditInTextEditorCommand.ExecuteAsync(null);
 
+        _dialogs.CommitQuestions.Should().Equal([CommitQuestion.ExternalChanges, CommitQuestion.EditorEdits],
+            "the question about the data of the text editor has its own text, and comes first");
         _fileSystem.SingleFileWith(edited).Should().Be(editorFile, "the file of the editor holds the edit and is kept");
         vm.StatusMessage.Should().Be(
             $"Text editor changes not committed{Cancelled}. The edited data was kept: {editorFile}");
@@ -931,6 +935,175 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
             TheEditorShows(vm, otherRow, "Second");
         }
 
-        if (answer != CommitPromptResult.Discard) vm.StatusMessage.Should().Be(EditsDroppedByReplace);
+        if (answer != CommitPromptResult.Discard) vm.StatusMessage.Should().Be(EditsEndedWhilePromptOpen);
+    }
+
+    [Fact]
+    public async Task AddResource_WithANameWhileTheNameMapHasEdits_TheSelectionPromptSaysThatNothingWasCommitted()
+    {
+        // Add Resource selects the new row before it merges the name. That selection opens the commit prompt of the
+        // name map, so the merge finds the name map loaded and not selected: it empties the editor area and shows no
+        // message. The answer to the prompt then says that its edits are gone.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await EditTheNameMapAsync(vm);
+        var addedKey = new ResourceKey(0x220557DA, 0, 0x3333);
+        _ops.OnResourceDetails = d =>
+        {
+            d.SetKey(addedKey);
+            d.ResourceName = "added";
+            d.Settings.UseName = true;
+            return true;
+        };
+        var prompt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.WhileCommitPromptIsShown = () => prompt.Task;
+
+        await vm.AddResourceCommand.ExecuteAsync(null);
+        var statusOfTheAdd = vm.StatusMessage;
+        prompt.SetResult();
+        await vm.PendingSelectionTask;
+
+        _dialogs.CommitPrompts.Should().ContainSingle("the selection of the new row asks about the name map");
+        statusOfTheAdd.Should().Be("Added resource: String Table (STBL)");
+        _ops.Messages.Should().BeEmpty("the prompt of the selection reports the dropped edits");
+        vm.StatusMessage.Should().Be(EditsEndedWhilePromptOpen);
+        vm.SelectedResource!.Key.Should().Be(addedKey);
+        vm.IsResourceDirty.Should().BeFalse();
+        var nameMap = new NameMapResource(NameMapKey, await _package!.GetResourceDataAsync(_package.Find(NameMapKey)!));
+        nameMap[0x42].Should().Be("original", "the edits of the name map were not committed");
+        nameMap[0x3333].Should().Be("added");
+    }
+
+    // An outside change asks only about the resource that it changes. The edits that its prompt asked about can end
+    // while the prompt is open; the answer then does nothing by itself, and the change decides again.
+
+    [Theory]
+    [InlineData(CommitPromptResult.Commit)]
+    [InlineData(CommitPromptResult.Discard)]
+    [InlineData(CommitPromptResult.Cancel)]
+    public async Task ReplaceResource_AnotherRowIsLoadedAndEditedWhileThePromptIsOpen_AsksNothingAboutIt(
+        CommitPromptResult answer)
+    {
+        // While the prompt of the replace is open, the user selects another row, answers Discard at the prompt of
+        // that selection change, and edits the other row. Before the fix the answer to the prompt of the replace asked
+        // about the edits of the other row, and Discard there dropped them.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, StblKey);
+        var replaced = vm.SelectedResource!;
+        EditStringTable(vm, "edited");
+        var replacement = StringTable("replaced");
+        SetUpReplaceFile(replacement);
+        _dialogs.CommitAnswers.Enqueue(answer); // the replace
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the selection change away from the resource
+        ResourceItemViewModel? other = null;
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            await SelectAsync(vm, OtherKey);
+            other = vm.SelectedResource;
+            EditStringTable(vm, "other edited");
+        };
+
+        await vm.ReplaceResourceCommand.ExecuteAsync(null);
+
+        _dialogs.CommitPrompts.Should().HaveCount(2).And.OnlyContain(name => name == _dialogs.CommitPrompts[0],
+            "both prompts are about the replaced resource");
+        TheEditsStay(vm, other!, "other edited");
+        if (answer == CommitPromptResult.Cancel)
+        {
+            vm.StatusMessage.Should().Be("Resource not replaced" + Cancelled);
+            (await StringTableValueAsync(replaced.Entry!)).Should().Be("Hello");
+        }
+        else
+        {
+            vm.StatusMessage.Should().Be($"Replaced with {replacement.Length:N0} bytes");
+            (await StringTableValueAsync(replaced.Entry!)).Should().Be("replaced");
+        }
+    }
+
+    [Fact]
+    public async Task HexEditor_AnotherRowIsLoadedAndEditedWhileThePromptIsOpen_AsksNothingAboutIt_AndApplies()
+    {
+        var edited = StringTable("from the hex editor");
+        var vm = await OpenWithHexEditorAsync(await CreatePackageFileAsync(), edited, _ => { });
+        await SelectAsync(vm, StblKey);
+        var changed = vm.SelectedResource!;
+        EditStringTable(vm, "edited");
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the hex editor
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the selection change away from the resource
+        ResourceItemViewModel? other = null;
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            await SelectAsync(vm, OtherKey);
+            other = vm.SelectedResource;
+            EditStringTable(vm, "other edited");
+        };
+
+        await vm.ExecuteHexEditorAsync();
+
+        _dialogs.CommitPrompts.Should().HaveCount(2).And.OnlyContain(name => name == _dialogs.CommitPrompts[0]);
+        vm.StatusMessage.Should().Be("Resource updated from hex editor");
+        (await StringTableValueAsync(changed.Entry!)).Should().Be("from the hex editor");
+        TheEditsStay(vm, other!, "other edited");
+        _fileSystem.WrittenFiles.Values.Where(f => f.AsSpan().SequenceEqual(edited))
+            .Should().BeEmpty("the edit is in the package, so no copy is kept");
+    }
+
+    [Fact]
+    public async Task ReplaceResource_ASaveCommitsTheEditsWhileThePromptIsOpen_CommitReplaces()
+    {
+        // The save asks about the same edits and commits them. The answer Commit to the prompt of the replace then
+        // finds nothing left that blocks the replace: before the fix the replace stopped with a status that said
+        // that the data of the resource was replaced, which did not happen.
+        var path = await CreatePackageFileAsync();
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, StblKey);
+        var row = vm.SelectedResource!;
+        EditStringTable(vm, "edited");
+        var replacement = StringTable("replaced");
+        SetUpReplaceFile(replacement);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the replace
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the save
+        _dialogs.WhileCommitPromptIsShown = () => vm.SaveCommand.ExecuteAsync(null);
+
+        await vm.ReplaceResourceCommand.ExecuteAsync(null);
+
+        _dialogs.CommitPrompts.Should().HaveCount(2);
+        vm.StatusMessage.Should().Be($"Replaced with {replacement.Length:N0} bytes");
+        (await StringTableValueAsync(row.Entry!)).Should().Be("replaced");
+        TheEditorShows(vm, row, "replaced");
+        vm.IsPackageDirty.Should().BeTrue("the replace came after the save");
+
+        await vm.DisposeAsync();
+        await using var saved = await DbpfPackage.OpenAsync(path);
+        new StblResource(StblKey, await saved.GetResourceDataAsync(saved.Find(StblKey)!)).Entries.Single().Value
+            .Should().Be("edited", "the save committed the edits");
+    }
+
+    [Fact]
+    public async Task ReplaceResource_TheEditsEndAndTheResourceGetsNewEditsWhileThePromptIsOpen_AsksAgainAboutTheNewEdits()
+    {
+        // A save asks about the same edits, and Discard loads the resource again. The user edits it again before the
+        // answer to the prompt of the replace. That answer is for edits that are gone, so the replace asks about the
+        // new edits, which the first prompt did not show.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, StblKey);
+        var row = vm.SelectedResource!;
+        EditStringTable(vm, "edited");
+        SetUpReplaceFile(StringTable("replaced"));
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the replace, about the first edits
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the save
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel); // the replace again, about the new edits
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            await vm.SaveCommand.ExecuteAsync(null);
+            EditStringTable(vm, "edited again");
+        };
+
+        await vm.ReplaceResourceCommand.ExecuteAsync(null);
+
+        _dialogs.CommitPrompts.Should().HaveCount(3).And.OnlyContain(name => name == _dialogs.CommitPrompts[0]);
+        vm.StatusMessage.Should().Be("Resource not replaced" + Cancelled);
+        (await StringTableValueAsync(row.Entry!)).Should().Be("Hello");
+        TheEditsStay(vm, row, "edited again");
     }
 }

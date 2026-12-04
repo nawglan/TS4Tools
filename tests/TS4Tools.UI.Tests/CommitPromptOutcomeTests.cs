@@ -33,8 +33,8 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
     /// <summary>A version of the platform trim that has no known layout: its wrapper refuses to write it.</summary>
     private const string UnwritableVersion = "0x00000006";
 
-    private const string EditsDroppedByReplace =
-        "Changes not committed: the data of the resource was replaced while the prompt was open";
+    private const string EditsEndedWhilePromptOpen =
+        "Nothing committed: the changes were already committed or dropped while the prompt was open";
 
     private readonly string _tempDir =
         Path.Combine(Path.GetTempPath(), "ts4tools-ui-commit-outcome-" + Guid.NewGuid().ToString("N"));
@@ -1028,7 +1028,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         vm.SelectedResource.Should().NotBeSameAs(oldRow);
         vm.SelectedResource.Should().BeNull("the open of the other package cleared the selection");
         vm.CurrentEditorViewModel.Should().BeNull();
-        vm.StatusMessage.Should().NotBe(EditsDroppedByReplace);
+        vm.StatusMessage.Should().NotBe(EditsEndedWhilePromptOpen);
         vm.StatusMessage.Should().StartWith("Loaded 2 resources");
     }
 

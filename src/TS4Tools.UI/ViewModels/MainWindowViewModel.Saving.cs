@@ -242,7 +242,10 @@ public partial class MainWindowViewModel
     /// replaced the resource, so its entry takes no change (<see cref="LookUpEntryToChange"/>). The entry can be one
     /// that is marked deleted: its row and its entry stay until the next save.
     /// </returns>
-    /// <remarks>No legacy counterpart: a legacy save blocks the UI thread, so nothing can await across it.</remarks>
+    /// <remarks>No legacy counterpart: a legacy save blocks the UI thread, so nothing can await across it. A command
+    /// that replaces the data of a resource from outside the built-in editor calls
+    /// <see cref="FindEntryAndResolveEditsAsync"/> instead, which also asks about uncommitted edits of the
+    /// resource.</remarks>
     internal async Task<EntryLookup> ResolveEntryAfterAwaitAsync(
         ResourceItemViewModel? item, IResourceIndexEntry entry, int packageSession)
     {

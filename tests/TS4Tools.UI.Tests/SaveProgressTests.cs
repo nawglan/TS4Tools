@@ -479,7 +479,7 @@ public sealed class SaveProgressTests : IDisposable
         await SelectAsync(vm, TextKey);
 
         _dialogs.CommitPrompts.Should().HaveCount(2, "the selection change and the replace ask");
-        vm.StatusMessage.Should().Be("Changes not committed: the data of the resource was replaced while the prompt was open");
+        vm.StatusMessage.Should().Be("Nothing committed: the changes were already committed or dropped while the prompt was open");
         vm.SelectedResource!.Key.Should().Be(TextKey);
         vm.SelectedResourceKey.Should().Be(vm.SelectedResource.DisplayKey, "the editor shows the selected resource");
         vm.IsResourceDirty.Should().BeFalse();
@@ -512,7 +512,7 @@ public sealed class SaveProgressTests : IDisposable
         vm.SelectedResourceKey.Should().Be(vm.SelectedResource.DisplayKey, "the editor shows the selected resource");
         vm.SelectedResourceInfo.Should().Contain("Data Size: 3 bytes", "the editor shows the replaced data");
         vm.IsResourceDirty.Should().BeFalse("the edits were committed at the prompt of the replace, which then wrote over them");
-        vm.StatusMessage.Should().Be("Changes not committed: the data of the resource was replaced while the prompt was open");
+        vm.StatusMessage.Should().Be("Nothing committed: the changes were already committed or dropped while the prompt was open");
         await vm.DisposeAsync();
     }
 
@@ -534,7 +534,7 @@ public sealed class SaveProgressTests : IDisposable
 
         await vm.SaveCommand.ExecuteAsync(null);
 
-        vm.StatusMessage.Should().Be("Changes not committed: the data of the resource was replaced while the prompt was open");
+        vm.StatusMessage.Should().Be("Nothing committed: the changes were already committed or dropped while the prompt was open");
         vm.IsPackageDirty.Should().BeTrue("the save did not run");
         vm.IsResourceDirty.Should().BeFalse();
         vm.SelectedResourceInfo.Should().Contain("Data Size: 3 bytes", "the editor shows the replaced data");
@@ -1022,8 +1022,8 @@ public sealed class SaveProgressTests : IDisposable
     [InlineData(CommitPromptResult.Commit)]
     public async Task Close_AnotherPackageIsOpenedWhileTheCommitPromptIsOpen_TheCloseLeavesItOpen(CommitPromptResult answer)
     {
-        // Before the fix Discard went on and closed the package that was opened meanwhile, and Commit stopped with
-        // "Changes not committed: the data of the resource was replaced while the prompt was open", which did not
+        // Before the fix Discard went on and closed the package that was opened meanwhile, and Commit stopped with a
+        // status that said that the data of the resource was replaced while the prompt was open, which did not
         // happen.
         var path = await CreatePackageFileAsync();
         var otherPath = await CreatePackageFileAsync("other.package");
@@ -1098,8 +1098,8 @@ public sealed class SaveProgressTests : IDisposable
     {
         // The selection change keeps the selection while its commit prompt is open, and a file picker that was open
         // before the prompt can close the package or open another one. The edits that the prompt asked about went
-        // with the package: "Changes not committed: the data of the resource was replaced while the prompt was open"
-        // would name a replace that did not happen and hide the status of that command.
+        // with the package. The status about edits that ended while the prompt was open would hide the status of that
+        // command.
         var path = await CreatePackageFileAsync();
         var otherPath = await CreatePackageFileAsync("other.package");
         var vm = await OpenAsync(path);
@@ -1143,8 +1143,8 @@ public sealed class SaveProgressTests : IDisposable
     public async Task Save_AnotherPackageIsOpenedWhileTheCommitPromptIsOpen_CommitIsAnswered_TheStatusOfTheOpenStays()
     {
         // The edits that the prompt asked about went with the package that was open before. Nothing was replaced, and
-        // nothing sets the status after the save stops, so the text "the data of the resource was replaced while
-        // the prompt was open" would stay in the status bar.
+        // nothing sets the status after the save stops, so the status about edits that ended while the prompt was
+        // open would stay in the status bar and hide the status of the open.
         var path = await CreatePackageFileAsync();
         var otherPath = await CreatePackageFileAsync("other.package");
         var vm = await OpenAsync(path);

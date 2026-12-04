@@ -524,14 +524,16 @@ public partial class MainWindowViewModel
         // the list and the editor showed different resources after the answer. The merge does not ask about edits
         // of the name map: an import holds the busy state, where no commit is possible, and Add Resource and
         // Resource Details have already changed the package when they merge, so a Cancel could not stop them. The
-        // edits are dropped, as in legacy, and the user is told. The row is looked up by its entry: the merge can
-        // have added the name map, and Save As builds the rows again. The status of the merge is the status that is
-        // shown now, so that the note goes after it.
+        // edits are dropped, as in legacy, and the user is told: by the message below if the name map is loaded and
+        // selected, or by the answer to the open commit prompt, which finds its edits gone. Add Resource is always in
+        // the second case: it selects the new row before it merges, and that selection opens the commit prompt of the
+        // name map. The row is looked up by its entry: the merge can have added the name map, and Save As builds the
+        // rows again. The status of the merge is the status that is shown now, so that the note goes after it.
         if (Resources.FirstOrDefault(r => ReferenceEquals(r.Entry, entry)) is { } row
             && await EndOutsideChangeAsync(row, entry, StatusMessage))
         {
-            // Every caller of the merge sets its own status after it (an import its count, Add Resource and Resource
-            // Details their result), and that status hides the note. So a message tells the user, as for a merge
+            // Every caller of the merge sets its own status after it (an import its count, Resource Details its
+            // result), and that status hides the note. So a message tells the user, as for a merge
             // that fails above. No legacy counterpart: legacy drops the edits with no word. It is shown at most once
             // for a batch: the editor is disabled while the batch runs, so after this load the name map has no
             // uncommitted edits for the next merge to drop.
@@ -543,11 +545,11 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// The message after a merge of names that dropped the uncommitted edits of the name map in the editor (see
-    /// <see cref="MergeNameMapCoreAsync"/>).
+    /// <see cref="MergeNameMapCoreAsync"/>). It does not say that the editor loaded the name map again: that load can
+    /// fail (<see cref="EndOutsideChangeAsync"/> writes the error to Debug).
     /// </summary>
     internal const string NameMapEditsDroppedMessage =
-        "Names were added to the name map, so the editor loaded it again. The uncommitted changes to the name map in "
-        + "the editor were dropped.";
+        "Names were added to the name map. The uncommitted changes to the name map in the editor were dropped.";
 
     private async Task ReloadResourceNamesAsync()
     {
@@ -856,21 +858,15 @@ public partial class MainWindowViewModel
         // a save may have run since the entry was captured, and the package may be a different one: wait until the
         // state is released, and find the entry again.
         var target = await FindEntryAndResolveEditsAsync(run, item, entry, packageSession);
-        if (target.EditsNotResolved is { } notResolved)
-        {
-            StatusMessage = "Resource not replaced" + notResolved;
-            return false;
-        }
-
         if (target.Entry is not { } current)
         {
-            StatusMessage = "Resource not replaced: " + target.Failure switch
+            StatusMessage = "Resource not replaced" + target.StopReason(static failure => failure switch
             {
                 EntryLookupFailure.KeyNotUnique =>
                     "more than one resource has its key, and it cannot be found after the save",
                 EntryLookupFailure.Superseded => "another change replaced it",
                 _ => "it is no longer in the open package",
-            };
+            });
             return false;
         }
         if (_package == null || !EnsureWritable()) return false;
@@ -887,8 +883,10 @@ public partial class MainWindowViewModel
         var markedDeleted = current.IsDeleted;
 
         // The picker does not block the window, so another resource may be loaded in the editor now: its uncommitted
-        // edits and their dirty flag stay. The replaced resource has no uncommitted edits here: the user committed or
-        // discarded them above, with no await since.
+        // edits and their dirty flag stay. The replaced resource normally has no uncommitted edits here: the user
+        // committed or discarded them above, with no await since. Edits that no command can write stay after the
+        // answer Commit (CommitResult.NothingToCommit): EndOutsideChangeAsync drops them with the data that they were
+        // made on, and the status says so.
         await EndOutsideChangeAsync(item, current,
             $"Replaced with {data.Length:N0} bytes" + MarkedDeletedNote(markedDeleted));
         return true;

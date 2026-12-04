@@ -27,8 +27,8 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
 
     private const string EditsDropped = ". The uncommitted changes in the editor were dropped";
 
-    private const string EditsDroppedByReplace =
-        "Changes not committed: the data of the resource was replaced while the prompt was open";
+    private const string EditsEndedWhilePromptOpen =
+        "Nothing committed: the changes were already committed or dropped while the prompt was open";
 
     private readonly string _tempDir =
         Path.Combine(Path.GetTempPath(), "ts4tools-ui-editstate-" + Guid.NewGuid().ToString("N"));
@@ -196,7 +196,7 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
         await vm.SaveCommand.ExecuteAsync(null);
 
         _dialogs.CommitPrompts.Should().HaveCount(2, "the save and the replace ask");
-        vm.StatusMessage.Should().Be(EditsDroppedByReplace);
+        vm.StatusMessage.Should().Be(EditsEndedWhilePromptOpen);
         vm.IsResourceDirty.Should().BeTrue("the new edits are neither committed nor dropped");
         vm.IsPackageDirty.Should().BeTrue("the save did not run");
         (await ReadFromFileAsync(path, StblKey)).Should().Equal(StringTable("Hello"));

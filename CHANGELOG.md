@@ -202,8 +202,18 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
   is kept in a file, as for any change that is not applied.
 - For the text editor and a helper, the question now comes before the old resource is marked deleted. 0.5.0 asked
   after it, and Commit wrote the edits into the resource that the next save drops.
-- When names are added to the name map while the name map has uncommitted edits in the editor (an import with
-  names, Add Resource or Resource Details with a name), the edits are dropped as before, and a message now says so.
+- The question asks only about the resource that the change writes. The prompt does not block the window, so the
+  edits can end while it is open (another prompt commits or discards them). Commit or Discard then does nothing by
+  itself: the change goes on, or asks again if the same resource has new edits. Cancel still stops the change.
+- The question about the data of the text editor or a helper has a new text: "An external program changed ....
+  Commit its changes?". 0.5.0 asked "Commit changes to ...?", the same text as the question about the edits in the
+  built-in editor, which can follow it. The buttons and the default button do not change.
+- After a commit prompt whose edits ended while it was open, the status bar says "Nothing committed: the changes
+  were already committed or dropped while the prompt was open".
+- When an import or Resource Details with a name adds names to the name map while the name map has uncommitted edits
+  in the editor, the edits are dropped as before, and a message now says so. Add Resource with a name selects the new
+  resource first, so the commit prompt of the name map is open during the merge: its answer says that nothing was
+  committed.
 
 ## 0.5.0
 

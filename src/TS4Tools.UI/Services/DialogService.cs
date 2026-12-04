@@ -42,6 +42,24 @@ public sealed class DialogService : IDialogService
     }
 
     /// <inheritdoc />
+    public async Task<CommitPromptResult> AskCommitExternalChangesAsync(string resourceName)
+    {
+        // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3217-3230 (AfterEdit: "Resource has been
+        // updated.  Commit changes?", Yes/No). The port names the resource, because the question about the edits in
+        // the built-in editor ("Commit changes to ...?") can follow it. It keeps the three buttons and the default
+        // button "No" of AskCommitChangesAsync, which this question used before it had its own text, so that the
+        // answers mean the same: only Yes commits.
+        var choice = await ShowYesNoCancelAsync(
+            $"An external program changed {resourceName}.\nCommit its changes?", defaultIndex: 1);
+        return choice switch
+        {
+            0 => CommitPromptResult.Commit,
+            1 => CommitPromptResult.Discard,
+            _ => CommitPromptResult.Cancel
+        };
+    }
+
+    /// <inheritdoc />
     public async Task<SavePromptResult> AskSaveChangesAsync()
     {
         // Source: MainForm.cs lines 645-649 - default button is "Cancel" (index 2)
