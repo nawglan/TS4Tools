@@ -1722,8 +1722,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <para>
     /// The save prompt and the save are awaits during which the window is usable. Legacy has no counterpart for the
     /// check of the edits that the user makes then: legacy prompts and saves block the UI thread (MainForm.cs lines
-    /// 231-247 and 643-672). Save As is not covered: it opens the saved package again and clears the editor, so it
-    /// drops edits that were made while its file picker was open.
+    /// 231-247 and 643-672). Save As opens the saved package again and clears the editor, so it asks about those
+    /// edits, and about edits made while its file picker was open, before it saves
+    /// (<see cref="SavePackageAsWithResultAsync"/>, issue #242).
     /// </para>
     /// </remarks>
     public Task<bool> ConfirmClosePackageAsync() => RunStoppableAsync(ConfirmClosePackageCoreAsync);
@@ -1958,10 +1959,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 var savesBefore = _savesStarted;
 
                 // Save As can find the package gone after its file picker (PackageGone): the close then has nothing
-                // left to do. A plain save has no await before it takes the busy state, so it cannot.
+                // left to do. A plain save has no await before it takes the busy state, so it cannot. Save As clears
+                // the editor, so it asks about the edits made since the commit prompt of this close (during the save
+                // prompt or its own picker) before it saves (issue #242). A plain save keeps them in the editor, and
+                // the check after the save below stops the close for them.
                 var saved = !IsReadOnly && !string.IsNullOrEmpty(PackagePath)
                     ? (await SavePackageAsync() ? AwaitedStepResult.Done : AwaitedStepResult.Stopped)
-                    : await SavePackageAsWithResultAsync();
+                    : await SavePackageAsWithResultAsync(owner: null, run.EditsAsked);
                 if (saved == AwaitedStepResult.Done && PackageSavedByCloseForTesting is { } hold) await hold();
                 if (TryEndCloseAfterAwait(packageSession, saved, out var resultAfterSave)) return resultAfterSave;
 
@@ -2565,13 +2569,16 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// before the new file is moved into place writes nothing, and the package from before the save stays open.
     /// </remarks>
     private async Task<bool> SavePackageAsAsync(BusyOperation? owner = null) =>
-        await SavePackageAsWithResultAsync(owner) == AwaitedStepResult.Done;
+        await SavePackageAsWithResultAsync(owner, CurrentEditToken()) == AwaitedStepResult.Done;
 
     /// <summary>
     /// <see cref="SavePackageAsAsync"/>, with a result that tells a Save As that did not save because the package
     /// was gone after the file picker from one that was cancelled, refused, failed or stopped.
     /// </summary>
     /// <param name="owner">See <see cref="SavePackageAsync"/>.</param>
+    /// <param name="editsAsked">The token of the uncommitted edits that the user was asked about before this Save As
+    /// (<see cref="CurrentEditToken"/> after the commit prompt of the caller), or null if none stayed in the editor.
+    /// Other uncommitted edits that the editor holds after the file picker are asked about again.</param>
     /// <returns>
     /// <see cref="AwaitedStepResult.Done"/> if the package was saved. <see cref="AwaitedStepResult.PackageGone"/> if
     /// the package was closed, or another one opened, while the picker was open: the status says that it was not
@@ -2581,8 +2588,17 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// The close of the package (<see cref="ConfirmClosePackageAsync"/>) needs the difference: after PackageGone it
     /// has nothing left to do, but after a cancelled picker it must stop (issue #229 point 7). No legacy counterpart:
     /// the legacy Save As dialog is modal, so the package cannot be closed while it is open.
+    /// <para>
+    /// A planned difference from legacy (issue #242): after the file picker, Save As asks about uncommitted edits that
+    /// are not the ones in <paramref name="editsAsked"/>, with the commit prompt of a save. The legacy dialog is modal
+    /// (MainForm.cs lines 643-672 and 867-901), so nothing can be edited while it is open. Here the picker does not
+    /// block the window on every platform, and the user can edit a resource while it is open, or while the save
+    /// prompt of a close is open before it. Save As opens the saved file again and clears the editor
+    /// (<see cref="ReplaceWithSavedPackageAsync"/>), so with no question those edits would be lost. Cancel saves
+    /// nothing and keeps the edits. A cancelled picker clears nothing, so it does not ask.
+    /// </para>
     /// </remarks>
-    private async Task<AwaitedStepResult> SavePackageAsWithResultAsync(BusyOperation? owner = null)
+    private async Task<AwaitedStepResult> SavePackageAsWithResultAsync(BusyOperation? owner, EditToken? editsAsked)
     {
         _lastSaveFailure = null;
         if (_package == null) return AwaitedStepResult.Stopped;
@@ -2597,6 +2613,24 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         {
             SaveNotDone();
             return AwaitedStepResult.PackageGone;
+        }
+
+        // Edits that the user made while the picker (or, in a close, the save prompt) was open: ask about them before
+        // the save clears the editor (see the remarks). Discard loads the resource again, as for a save from the menu.
+        // The prompt awaits, so the package is looked up again after it, as after the picker.
+        if (CurrentEditToken() is { } edits && edits != editsAsked)
+        {
+            var resolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadNowAndStopIfItFails);
+            if (resolved.Step == AwaitedStepResult.Stopped)
+            {
+                // Cancel sets no status and is no failure, as a cancelled picker. Any other stop set its status.
+                return resolved.StopStatus == null ? AwaitedStepResult.Stopped : Stopped();
+            }
+            if (!TryGetPackageAfterPicker(packageSession, out package))
+            {
+                SaveNotDone();
+                return AwaitedStepResult.PackageGone;
+            }
         }
 
         var match = string.IsNullOrEmpty(PackagePath) ? FileMatch.Different : FileIdentity.Compare(path, PackagePath);

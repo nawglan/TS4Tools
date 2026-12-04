@@ -253,9 +253,13 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
 - Closing the window, or the package (Close Package, New, Open), is now refused if the user edited a resource while the
   close was in progress, for example while the save prompt or the save was open. The status bar says "A resource was
   edited while the close was in progress. Try again: the new edits are not committed." The edits stay in the editor,
-  and the next close asks about them. 0.5.0 dropped those edits with no question. A close that runs Save As (a new
-  package, or one that is open read-only) is not covered yet: edits made while its file picker is open are still
-  dropped (#242).
+  and the next close asks about them. 0.5.0 dropped those edits with no question. A close that runs Save As works as
+  the next item says.
+- Save As (from the menu, from Save of a new package, and from the close of a new package after the answer Save) now
+  asks "Commit changes to ...?" after its file picker if the user edited a resource while the picker was open, or,
+  in a close, while the save prompt was open. Save As opens the saved file again and clears the editor, and 0.5.0
+  dropped those edits with no question. Commit and Discard work as for Save. Cancel saves nothing, keeps the edits in
+  the editor, and stops the close. A cancelled file picker asks nothing and keeps the edits (#242).
 
 ## 0.5.0
 

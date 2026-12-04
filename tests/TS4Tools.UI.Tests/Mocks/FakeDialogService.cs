@@ -73,10 +73,19 @@ public sealed class FakeDialogService : IDialogService
     /// <summary>If set, the save-path picker stays open until this task completes.</summary>
     public Task? SavePathGate { get; set; }
 
+    /// <summary>
+    /// Awaited while the next save-path picker is shown: what happens in the window before the user picks a file. It
+    /// runs for one picker only, as <see cref="WhileCommitPromptIsShown"/> does.
+    /// </summary>
+    public Func<Task>? WhileSavePathPickerIsShown { get; set; }
+
     public async Task<string?> PickSavePackagePathAsync(string title, string? suggestedFileName = null)
     {
         SavePathRequests.Add(title);
         if (SavePathGate is { } gate) await gate;
+        var action = WhileSavePathPickerIsShown;
+        WhileSavePathPickerIsShown = null;
+        if (action != null) await action();
         return SavePaths.Count > 0 ? SavePaths.Dequeue() : null;
     }
 }
