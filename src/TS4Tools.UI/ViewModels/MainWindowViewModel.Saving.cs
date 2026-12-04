@@ -52,10 +52,11 @@ namespace TS4Tools.UI.ViewModels;
 /// while the window close saved the settings. The close of the package also stops if another command opened another
 /// package during its prompts or its save (<see cref="_packageSession"/>): its answers and its save are not for the
 /// package that is open then. Discard at the commit prompt of a close does not await: it empties the editor area,
-/// and the close loads the selected resource again only when it stops, and does not wait for that load
-/// (ConfirmClosePackageAsync in MainWindowViewModel.cs). If another command only closed the package and the awaited
-/// step let the close go on, the close has nothing left to do and succeeds, unless one of the checks above refuses. This holds also when the
-/// step could not be done only because the package was gone (a Commit or a Discard of edits that went with the
+/// and the close loads the selected resource again only when it stops, and does not wait for that load. The close of
+/// the window can stop after the close of the package said yes, so it makes that decision at its own exit
+/// (EndClose, ConfirmClosePackageAsync and PrepareWindowCloseAsync in MainWindowViewModel.cs). If another command
+/// only closed the package and the awaited step let the close go on, the close has nothing left to do and succeeds,
+/// unless one of the checks above refuses. This holds also when the step could not be done only because the package was gone (a Commit or a Discard of edits that went with the
 /// package, the Save As of the close that found the package gone after its picker): the awaited steps return
 /// PackageGone then (AwaitedStepResult in MainWindowViewModel.cs). A Cancel of the user still stops the close. After
 /// each of its awaits, the close checks the session whatever the await returned, and the busy state and a pending
