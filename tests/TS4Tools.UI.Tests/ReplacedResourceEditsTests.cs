@@ -855,6 +855,43 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task EditOfASupersededRow_AfterAnotherStatusWroteOverTheText_SetsTheStatusAgain()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, StblKey);
+        await vm.ImportBatchFilesAsync([ImportFile()], "test");
+        EditTheLoadedStringTable(vm, "typed once");
+        vm.StatusMessage.Should().Be(SupersededEditStatus);
+
+        vm.StatusMessage = "Copied something";
+        EditTheLoadedStringTable(vm, "typed twice");
+
+        vm.StatusMessage.Should().Be(SupersededEditStatus, "the user types, Commit stays disabled, and the status says why");
+        vm.IsResourceDirty.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task EditOfASupersededRow_ReplacedRestoredAndReplacedAgainInOneLoad_SetsTheStatusTheSecondTimeToo()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, StblKey);
+        var row = vm.SelectedResource!;
+        await vm.ImportBatchFilesAsync([ImportFile()], "test");
+        EditTheLoadedStringTable(vm, "typed once");
+        vm.StatusMessage.Should().Be(SupersededEditStatus);
+        vm.ToggleDeletedCommand.Execute(null);
+        row.IsDeleted.Should().BeFalse();
+
+        await vm.ImportBatchFilesAsync([ImportFile()], "test");
+        row.IsDeleted.Should().BeTrue();
+        vm.StatusMessage.Should().Be("Imported 1 of 1 file(s)");
+        EditTheLoadedStringTable(vm, "typed twice");
+
+        vm.StatusMessage.Should().Be(SupersededEditStatus);
+        vm.IsResourceDirty.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task ImportBatchFiles_Replace_AResourceWithNoEdits_ShowsNoMessage()
     {
         var vm = await OpenAsync(await CreatePackageFileAsync());

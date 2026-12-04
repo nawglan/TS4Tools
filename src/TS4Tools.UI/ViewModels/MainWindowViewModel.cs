@@ -1108,26 +1108,19 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (_loadedResourceItem is not { } row || _package is not { IsReadOnly: false }) return;
 
         // The same for the edits of a resource that a new resource replaced: the next save drops its entry. The status
-        // is set once for each load, so that later edits do not hide another message.
+        // is set whenever it is not the current status, so that a later status (a copy, a mark on another row) does
+        // not leave the user with a disabled Commit and no reason, and a resource that is replaced, restored and
+        // replaced again in one load says why the second time too. A status that is current already is not set again,
+        // so that the edits that follow do not write the same text again.
         if (ResolveEntry(row) is { } entry && IsSuperseded(entry))
         {
-            if (_supersededEditReported != _editState)
-            {
-                _supersededEditReported = _editState;
-                StatusMessage = SupersededEditStatus;
-            }
+            if (StatusMessage != SupersededEditStatus) StatusMessage = SupersededEditStatus;
             return;
         }
 
         _editsReported++;
         IsResourceDirty = true;
     }
-
-    /// <summary>
-    /// The <see cref="_editState"/> of the load for which <see cref="OnResourceEdited"/> last said that the edits of a
-    /// replaced resource cannot be committed, or null.
-    /// </summary>
-    private int? _supersededEditReported;
 
     /// <summary>The status after an edit of a resource that a new resource replaced (<see cref="IsSuperseded"/>).</summary>
     private const string SupersededEditStatus =
