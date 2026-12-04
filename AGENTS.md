@@ -216,7 +216,7 @@ Notes:
 ## Rules in brief
 
 - Legacy first: find the legacy implementation, port its algorithm faithfully, cite it in a `// Source: file lines N-M` comment (required for every file in `src/TS4Tools.Wrappers`).
-- Legacy is the default, not a hard rule. The current game decides what is correct, and a difference from legacy is right when it is a material benefit to the product. State each planned difference from legacy in a comment, with the reason.
+- Legacy is the default, not a hard rule. The current game decides what is correct, and a difference from legacy is right when it is a material benefit to the product. State each planned difference from legacy in a comment, with the reason. Avoid breaking changes in `TS4Tools.Compatibility`, the legacy API for plugins, if possible.
 - Never add `using System.*` to `.cs` files. Add a `<Using Include="..."/>` to the `.csproj`.
 - Run `scripts/check-format.sh` before you commit (`--fix` corrects the files). CI fails on a formatting problem.
 - Validate every count, offset and size read from a package before using it.
@@ -261,8 +261,10 @@ So legacy is the default, not a hard rule:
 4. If the difference changes the API, the CLI or the documented behavior of a release, add an entry to `CHANGELOG.md`
    in the same pull request.
 
-`TS4Tools.Compatibility` is the exception: it keeps the legacy `s4pi.*` API for recompiled plugins, so its public
-signatures stay as legacy has them.
+The compatibility layer is different. `TS4Tools.Compatibility` gives recompiled plugins the legacy `s4pi.*` API, and
+those plugins belong to other people. Avoid a breaking change there if possible: keep its public signatures and its
+behavior as legacy has them, and put a difference from legacy in the other projects. If a break in this layer cannot
+be avoided, state it in `CHANGELOG.md`.
 
 ### Legacy analysis is mandatory
 
@@ -302,7 +304,8 @@ When the legacy file you port from carries a notice that is not the GPL header (
 - No copy-paste: understand the "why" and rewrite with modern patterns
 - Test-first from analysis: write tests from the behavior of s4pi/s4pe or from real game data, not from assumptions
 - Cross-platform: must work consistently on Windows, macOS, Linux
-- Plugin compatibility: preserve public API signatures for existing plugins
+- Plugin compatibility: avoid breaking changes in the legacy compatibility layer (`TS4Tools.Compatibility`) if
+  possible, so that existing plugins keep working
 - Format evolution: read all versions, write the latest format
 
 ### Forbidden practices
