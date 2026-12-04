@@ -461,6 +461,11 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
 
     // Issue #228 point 2: Save after Discard, with a reload that fails.
 
+    /// <summary>The status after Discard for a save, when the reload fails with "the view cannot be made".</summary>
+    private const string NotReloadedAfterDiscard =
+        "Not saved. The changes to the resource were discarded, but it could not be loaded again: the view cannot be "
+        + "made. Save again to save the package.";
+
     [Fact]
     public async Task Save_DiscardAndTheReloadFails_TheSaveStops_AndTheStatusSaysWhy()
     {
@@ -485,8 +490,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         _viewFactoryFailure = null;
 
         saveStarted.Should().BeFalse("the save stops when the reload after Discard fails");
-        vm.StatusMessage.Should().Be(
-            "Not saved: the resource could not be loaded again after Discard: the view cannot be made");
+        vm.StatusMessage.Should().Be(NotReloadedAfterDiscard);
         vm.IsResourceDirty.Should().BeFalse("the edits were discarded");
         vm.EditorContent.Should().BeNull("the load emptied the editor area");
         vm.CurrentEditorViewModel.Should().BeNull();
@@ -509,8 +513,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         _viewFactoryFailure = null;
 
         _dialogs.SavePathRequests.Should().BeEmpty("the save stops before its picker");
-        vm.StatusMessage.Should().Be(
-            "Not saved: the resource could not be loaded again after Discard: the view cannot be made");
+        vm.StatusMessage.Should().Be(NotReloadedAfterDiscard);
     }
 
     [Fact]
@@ -549,7 +552,9 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
 
         saveStarted.Should().BeFalse("a step of the commit prompt failed, so the save stops");
         vm.StatusMessage.Should().StartWith(
-            "Not saved: the resource was loaded again after Discard, but its property grid or helpers could not be loaded: ");
+            "Not saved. The changes to the resource were discarded and it was loaded again, but its property grid or "
+            + "helpers could not be loaded: ");
+        vm.StatusMessage.Should().EndWith(". Save again to save the package.");
         vm.IsResourceDirty.Should().BeFalse("the edits were discarded");
         vm.EditorContent.Should().NotBeNull("the editor of the resource is on screen");
         vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>()
@@ -652,11 +657,17 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
 
     // The branch of a selection change for a batch that started while its prompt was open.
 
-    [Fact]
-    public async Task SelectionChange_ABatchOnAnotherPackageHoldsTheStateWhenThePromptIsAnswered_TheOldRowIsNotSelectedAgain()
+    [Theory]
+    [InlineData(CommitPromptResult.Commit)]
+    [InlineData(CommitPromptResult.Discard)]
+    [InlineData(CommitPromptResult.Cancel)]
+    public async Task SelectionChange_ABatchOnAnotherPackageHoldsTheStateWhenThePromptIsAnswered_TheOldRowIsNotSelectedAgain(
+        CommitPromptResult answer)
     {
         // The row before the prompt belongs to the package that was closed. Selecting it again would show a row that
-        // is not in the open package, and a later load would read its entry from the wrong package.
+        // is not in the open package, and a later load would read its entry from the wrong package. The answer is
+        // about a package that is no longer open, so the selection change adds no status either: before the fix it
+        // said that the batch refused the answer ("... Wait, or press Stop."), but waiting would never carry it out.
         var vm = await OpenAsync(await CreatePackageFileAsync());
         var other = await CreatePackageFileAsync("other.package");
         var source = await CreatePackageFileAsync("source.package");
@@ -667,10 +678,11 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         _ops.Packages.Enqueue([source]);
         _ops.WhileImportBatchIsShown = () => batchDialog.Task;
         _ops.OnImportBatch = _ => false;
-        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the selection change
+        _dialogs.CommitAnswers.Enqueue(answer); // the selection change
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the close of the open
         Task? merge = null;
         var batchHoldsTheState = false;
+        string? statusOfTheOtherCommands = null;
         _dialogs.WhileCommitPromptIsShown = async () =>
         {
             await vm.OpenRecentFileCommand.ExecuteAsync(other);
@@ -678,6 +690,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
 
             // Set last: an exception above would end in the status of the selection change, not in the test.
             batchHoldsTheState = vm.PackagePath == other && vm.IsBusy;
+            statusOfTheOtherCommands = vm.StatusMessage;
         };
 
         await SelectAsync(vm, TrimKey);
@@ -687,9 +700,57 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         await merge!;
 
         batchHoldsTheState.Should().BeTrue("the batch on the other package held the state when the prompt was answered");
-        status.Should().EndWith("Wait, or press Stop.", "the answer was refused because a batch holds the state");
+        status.Should().Be(statusOfTheOtherCommands, "the answer is about a package that is no longer open");
         selected.Should().BeNull("the open of the other package cleared the selection, and the row before is not in it");
         vm.PackagePath.Should().Be(other);
+        vm.CurrentEditorViewModel.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(CommitPromptResult.Commit)]
+    [InlineData(CommitPromptResult.Discard)]
+    [InlineData(CommitPromptResult.Cancel)]
+    public async Task SelectionChange_SaveAsThenABatchRunWhileThePromptIsOpen_NoRowOfTheOldListIsSelected(
+        CommitPromptResult answer)
+    {
+        // Save As keeps the session of the package and builds the list again with new rows. Before the fix the
+        // branch for a batch that holds the state selected the old row of the loaded resource again: a row that is
+        // not in the list, whose entry belongs to the package object from before the Save As.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        var source = await CreatePackageFileAsync("source.package");
+        var savedPath = Path.Combine(_tempDir, "saved.package");
+        await SelectAsync(vm, StblKey);
+        var oldRows = vm.Resources.ToList();
+        EditStringTable(vm, "edited");
+
+        var batchDialog = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ops.Packages.Enqueue([source]);
+        _ops.WhileImportBatchIsShown = () => batchDialog.Task;
+        _ops.OnImportBatch = _ => false;
+        _dialogs.CommitAnswers.Enqueue(answer); // the selection change
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // Save As
+        _dialogs.SavePaths.Enqueue(savedPath);
+        Task? merge = null;
+        var batchHoldsTheState = false;
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            await vm.SaveAsCommand.ExecuteAsync(null);
+            merge = vm.MergePackagesCommand.ExecuteAsync(null);
+
+            // Set last: an exception above would end in the status of the selection change, not in the test.
+            batchHoldsTheState = vm.PackagePath == savedPath && vm.IsBusy;
+        };
+
+        await SelectAsync(vm, TrimKey);
+        var selected = vm.SelectedResource;
+        var details = (vm.SelectedResourceKey, vm.SelectedResourceInfo);
+        batchDialog.SetResult();
+        await merge!;
+
+        batchHoldsTheState.Should().BeTrue("the batch held the state when the prompt was answered");
+        oldRows.Should().NotContain(selected!, "no row of the list from before the Save As is selected");
+        selected.Should().BeNull("nothing is loaded, so nothing is selected: the selection and the editor agree");
+        details.Should().Be((string.Empty, string.Empty));
         vm.CurrentEditorViewModel.Should().BeNull();
     }
 }

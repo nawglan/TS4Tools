@@ -238,28 +238,36 @@ public partial class MainWindowViewModel
     /// If the loaded resource is removed, the editor area and the details of the selection are emptied
     /// (<see cref="ClearEditorArea"/>, <see cref="ClearSelectionDetails"/>) (issue #228 point 1). Before, only the
     /// editor was disposed: its view, the property grid, the helpers and the details of a resource that was gone
-    /// stayed on screen, and text typed into that view was lost. A removed selection is cleared. The two rows differ
-    /// only while the commit prompt of a selection change is open, because a save can run from there:
+    /// stayed on screen, and text typed into that view was lost. A removed selection goes to the loaded row if that row
+    /// stays, else it is cleared. The two rows differ only while the commit prompt of a selection change is open,
+    /// because a save can run from there (<see cref="HandleSelectedResourceChangedAsync"/>):
     /// <list type="bullet">
-    /// <item>The loaded resource is removed and another one is selected: the selection stays, and the selection
-    /// change loads it when the prompt is answered.</item>
-    /// <item>The selected resource is removed and another one is loaded: the selection is cleared, and the editor of
-    /// the loaded resource and its details stay. The details still describe the loaded resource: the selection change
-    /// sets them only when it loads, after the prompt. The prompt is about the edits in that editor, and not every
-    /// save asks about them first: the auto-save of an import saves with no commit prompt, and it can run while the
-    /// prompt is open (its file picker was open before the prompt). An import that replaced the selected resource
-    /// removes its row in that save. If the editor were emptied, the edits would be lost, and the answer Commit
-    /// would commit nothing. When the prompt is answered, Cancel selects the loaded resource again, Commit commits
-    /// its edits, and Discard leaves them in the editor, still marked as changed, because the selection change has
-    /// nothing to load (<see cref="HandleSelectedResourceChangedAsync"/>).</item>
-    /// <item>The selected resource is removed and no resource is loaded (its load is pending or failed): the details
-    /// describe the selected resource, so they are emptied with the editor area.</item>
+    /// <item>The loaded resource is removed and another one is selected: the selection stays. When the prompt is
+    /// answered, the selection change loads the selected resource for every answer: after Commit and Discard as
+    /// always, and after Cancel because the row before is no longer listed, so there is nothing to go back to.</item>
+    /// <item>The selected resource is removed and another one is loaded: the loaded row is selected again (silently),
+    /// and its editor and its details stay. The prompt is about the edits in that editor, and not every save asks
+    /// about them first: the auto-save of an import saves with no commit prompt, and it can run while the prompt is
+    /// open (its file picker was open before the prompt). An import that replaced the selected resource removes its
+    /// row in that save. If the editor were emptied, the edits would be lost, and the answer Commit would commit
+    /// nothing. If the selection were cleared instead, nothing would be selected while an editor with edits is on
+    /// screen: the Helpers menu would offer helpers that do nothing (a helper runs on the selected resource), and the
+    /// commands that act on the selection would do nothing. When the prompt is answered, the target of the selection
+    /// change is gone, so the selection change loads nothing: Commit commits the edits, Discard leaves them in the
+    /// editor, still marked as changed, and Cancel keeps them. The loaded resource stays selected after each
+    /// answer.</item>
+    /// <item>The selected resource is removed and no resource is loaded (its load is pending or failed): the selection
+    /// is cleared. The details describe the selected resource, so they are emptied with the editor area.</item>
+    /// <item>Both are removed: the selection is cleared, and the editor area and the details are emptied.</item>
     /// </list>
     /// A load whose read is pending is out of date if its row is removed (the selection is null then), so it does not
     /// show the removed resource. Source: legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs lines
-    /// 621-697 (UpdateList, which runs when the saved package invalidates its index: it sets the selection to null,
-    /// which unloads the resource and clears its preview and helpers, and selects the resource before again only if
-    /// it is still in the package).
+    /// 621-697 (UpdateList, which runs when the saved package invalidates its index: it keeps the selected resource
+    /// at line 626, sets the selection to null at line 640, which unloads the resource and clears its preview and
+    /// helpers, builds the list again, and at lines 696-697 selects the kept resource again if it is still in the
+    /// list). In legacy the selected resource is always the loaded one, because its commit prompt blocks the UI thread.
+    /// The port selects the loaded resource again for the same reason: the selection and the editor show one
+    /// resource. It does not clear the selection and load again, because a load would drop the edits.
     /// </remarks>
     private void ResyncResourceListAfterSave()
     {
@@ -288,19 +296,18 @@ public partial class MainWindowViewModel
         }
 
         var removed = Resources.Where(r => r.IsDeleted).ToList();
-        var shownResourceRemoved = false;
+        var loadedRemoved = _loadedResourceItem != null && removed.Contains(_loadedResourceItem);
+        var selectedRemoved = SelectedResource != null && removed.Contains(SelectedResource);
+
+        // The details describe the selected resource only if no other resource is loaded (see the remarks).
+        var shownResourceRemoved = loadedRemoved || (selectedRemoved && _loadedResourceItem == null);
+
+        // A removed selection goes to the loaded row if that row stays, else to nothing (see the remarks). It is set
+        // before the rows are removed, so that the selection never names a row that is not in the list.
+        if (selectedRemoved) SetSelectedResourceSilently(loadedRemoved ? null : _loadedResourceItem);
+
         foreach (var item in removed)
         {
-            if (ReferenceEquals(_loadedResourceItem, item))
-            {
-                shownResourceRemoved = true;
-            }
-            if (ReferenceEquals(SelectedResource, item))
-            {
-                // The details describe the selected resource only if no other resource is loaded (see the remarks).
-                if (_loadedResourceItem == null) shownResourceRemoved = true;
-                SetSelectedResourceSilently(null);
-            }
             SelectedResources.Remove(item);
             Resources.Remove(item);
             FilteredResources.Remove(item);

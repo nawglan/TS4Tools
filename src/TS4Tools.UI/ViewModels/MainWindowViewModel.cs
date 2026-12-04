@@ -388,9 +388,17 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2609-2642
     /// (browserWidget1_SelectedResourceChanging - Yes commits, No discards, Cancel keeps the
     /// old selection) and lines 2644-2670 (browserWidget1_SelectedResourceChanged). A commit that fails keeps the old
-    /// selection and its edits, as Cancel does (see <see cref="CommitCurrentResource"/>). The old selection is not
-    /// restored if its package was closed or replaced while the prompt was open. No legacy counterpart: the
-    /// legacy prompt blocks the UI thread.
+    /// selection and its edits, as Cancel does (see <see cref="CommitCurrentResource"/>).
+    /// <para>
+    /// The prompt does not block the window, so other commands can run while it is open. No legacy counterpart: the
+    /// legacy prompt blocks the UI thread. If the package of the prompt was closed, or another one was opened, the
+    /// method returns after the prompt for every answer and changes nothing: the command that did it set the
+    /// selection, the editor area and the status. The old row is selected again only if it is still in the list: a
+    /// save removes the rows of deleted resources, and Save As builds the list again with new rows. After Cancel with
+    /// no old row to go back to, the selection that the other command left stays, and the target of this change is
+    /// loaded if it is still selected. If a batch holds the busy state when the prompt is answered, the selection goes
+    /// back to the loaded resource, or to nothing if no resource is loaded.
+    /// </para>
     /// </remarks>
     private async Task HandleSelectedResourceChangedAsync()
     {
@@ -422,38 +430,76 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // (EndOutsideChangeAsync), and the editor no longer holds what the prompt asked about.
             var editsAreLoaded = _editState == asked;
 
+            // If another command closed the package of the prompt, or opened another one, while the prompt was open,
+            // the edits went with that package, and every answer is about a package that is no longer open. That
+            // command set the selection, the editor area and the status of the open package (or of no package), so
+            // they are left as they are, for every answer (issue #229 point 4). The row before the prompt is not in
+            // the open package: selecting it again would load its entry from the wrong package. This is checked
+            // before the busy state, as in ResolvePendingResourceEditsAsync: a batch that runs on the other package
+            // is not a reason to report anything about this prompt, and waiting for it would never carry the answer
+            // out. Without a batch, this return does what each answer did before it: Cancel returned at once, and
+            // Commit and Discard found the edits gone (the close emptied the editor area), set no status (the
+            // package is gone) and returned at the check of the target below, because the close cleared the
+            // selection and the row of the target is not in the open package.
+            if (IsPackageGone(packageSession)) return;
+
+            // A save can remove the row before the prompt while the prompt is open: a plain save removes the rows of
+            // deleted resources (ResyncResourceListAfterSave), and Save As builds the list again with new rows. Such
+            // a row is not selected again: its entry is not part of the open package, so a load would read an entry
+            // of a package object from before the save, and a commit would write into that entry and be lost. Every
+            // path that removes the loaded row also empties the editor area, so the row is then no longer loaded.
+            // A linear search costs little next to a prompt that the user answered.
+            var previousIsListed = Resources.Contains(previous);
+
             // A batch can start while the prompt is open (see ResolvePendingResourceEditsAsync). A commit is refused
-            // then, and no resource is loaded while an operation holds the state: keep the selection and the edits,
-            // as after Cancel. This holds also for the holder that made the selection, if it still holds the state
-            // when the user answers: the selection goes back to the resource before it. (_selectingHolder is set
-            // here only if the prompt was answered before it returned, which a real dialog never is.)
-            // The row before the prompt belongs to the package of the prompt. If another command closed that package,
-            // or opened another one, while the prompt was open, the row is not in the open package: selecting it
-            // again would load its entry from the wrong package. That command set the selection and the editor area
-            // of the open package, so they are left as they are (issue #229 point 4).
-            var packageGone = IsPackageGone(packageSession);
+            // then, and no resource is loaded while an operation holds the state: keep the edits, as after Cancel.
+            // This holds also for the holder that made the selection, if it still holds the state when the user
+            // answers. (_selectingHolder is set here only if the prompt was answered before it returned, which a
+            // real dialog never is.) The selection goes back to the loaded resource, so that the list and the editor
+            // show the same resource. The loaded row is always listed: every path that removes it empties the editor
+            // area. The loaded resource is the resource before the prompt, unless a command emptied the editor area
+            // or loaded another resource while the prompt was open: a save that removed the row before, a replace of
+            // its data, or Discard at the prompt of a save, which loads the selected resource again. If nothing is
+            // loaded, nothing is selected and the details are emptied. The user then sees an empty editor and no
+            // selection while the batch runs, and selects a resource after it to load it. This is acceptable: the
+            // list and the editor are disabled while the batch runs, and this answer loses nothing: the command that
+            // emptied the editor already committed, discarded or dropped its edits. A selected row with no editor
+            // would be worse: selecting the same row again does not load it. The editor cannot be loaded here,
+            // because the batch holds the state.
             if (_busy is { } startedMeanwhile && !ReferenceEquals(_selectingHolder, startedMeanwhile))
             {
-                if (!packageGone) SetSelectedResourceSilently(previous);
+                SetSelectedResourceSilently(_loadedResourceItem);
+                if (_loadedResourceItem == null) ClearSelectionDetails();
                 StatusMessage = startedMeanwhile.DescribeForRefusal();
                 return;
             }
 
             if (choice == CommitPromptResult.Cancel)
             {
-                if (packageGone) return;
-
-                // Restore the previous selection without re-triggering the prompt.
-                SetSelectedResourceSilently(previous);
-                if (!ReferenceEquals(_loadedResourceItem, previous))
+                if (previousIsListed)
                 {
-                    // The editor must show the resource that is selected again. The load reads, and another command
-                    // can close the package or open another one during the read: the text is then about a package
-                    // that is no longer open, and it would hide the status of that command.
-                    await UpdateSelectedResourceDetailsAsync();
-                    ReportEditsDroppedByReplace(packageSession);
+                    // Restore the previous selection without re-triggering the prompt.
+                    SetSelectedResourceSilently(previous);
+                    if (!ReferenceEquals(_loadedResourceItem, previous))
+                    {
+                        // The editor must show the resource that is selected again. The load reads, and another
+                        // command can close the package or open another one during the read: the text is then about a
+                        // package that is no longer open, and it would hide the status of that command.
+                        await UpdateSelectedResourceDetailsAsync();
+                        ReportEditsDroppedByReplace(packageSession);
+                    }
+                    return;
                 }
-                return;
+
+                // The row before is gone, so there is nothing to go back to. The editor must show what is selected.
+                // If the target of this selection change is still selected and listed and is not loaded, it is loaded
+                // at the end of the method, as after Discard. If the command that removed the row cleared or changed
+                // the selection (Save As clears it), the selection and the editor area stay as that command set them.
+                if (!ReferenceEquals(SelectedResource, target) || target == null || !Resources.Contains(target)
+                    || ReferenceEquals(_loadedResourceItem, target))
+                {
+                    return;
+                }
             }
 
             if (choice == CommitPromptResult.Commit)
@@ -465,7 +511,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                     // exception of controlPanel1_CommitClick leaves SelectedResourceChanging (MainForm.cs lines
                     // 2609-2642), so BrowserWidget.listView1_SelectedIndexChanged (BrowserWidget.cs lines 875-896)
                     // does not raise SelectedResourceChanged, and the old resource stays loaded (issue #229 point 1).
-                    // The edits are loaded, so the package of the prompt is still open.
+                    // The edits are loaded, so the package of the prompt is still open. The row before is still listed
+                    // and loaded too: every path that removes a row from the list (a save, Save As, a close, an open)
+                    // also empties the editor area if that row is loaded, and that changes _editState.
                     if (CommitCurrentResource() == CommitResult.Failed)
                     {
                         SetSelectedResourceSilently(previous);
@@ -1120,8 +1168,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <see cref="EndOutsideChangeAsync"/>. If the load failed before its editor was on screen (a damaged zlib
     /// stream, a view that cannot be made), it emptied the editor area, and the status says that the resource could
     /// not be loaded again. If only its last steps failed (the property grid, the helper lookup), the editor shows
-    /// the resource, and the status says that. No legacy counterpart: legacy FileSave (lines 841-865) does not ask
-    /// about uncommitted edits.
+    /// the resource, and the status says that. Both texts also say that the changes were discarded and that the
+    /// package can be saved again: the next save does not ask, because no edits are left. No legacy counterpart:
+    /// legacy FileSave (lines 841-865) does not ask about uncommitted edits.
     /// </para>
     /// <para>
     /// The read of the reload awaits, and the window is not blocked meanwhile. If another command closes the package
@@ -1200,9 +1249,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                         // The save stops in both cases: a step of the commit prompt failed. A load that fails before
                         // its editor is on screen clears the edit state, so the row is still loaded only if the
                         // property grid or the helper lookup failed (as in EndOutsideChangeAsync).
+                        // Each text says, in this order: the package was not saved, the edits are discarded, what
+                        // failed, and what to do. The next Save does not ask again, because no edits are left.
                         StatusMessage = reloaded != null && ReferenceEquals(_loadedResourceItem, reloaded)
-                            ? $"Not saved: the resource was loaded again after Discard, but its property grid or helpers could not be loaded: {ErrorText.Of(ex)}"
-                            : $"Not saved: the resource could not be loaded again after Discard: {ErrorText.Of(ex)}";
+                            ? $"Not saved. The changes to the resource were discarded and it was loaded again, but its property grid or helpers could not be loaded: {ErrorText.Of(ex)}. Save again to save the package."
+                            : $"Not saved. The changes to the resource were discarded, but it could not be loaded again: {ErrorText.Of(ex)}. Save again to save the package.";
                         return AwaitedStepResult.Stopped;
                     }
 
