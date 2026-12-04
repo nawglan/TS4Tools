@@ -200,7 +200,7 @@ public partial class MainWindowViewModel
     /// <summary>
     /// Marks an entry deleted because a new entry with its key replaces it, and records that
     /// (<see cref="_supersededEntries"/>): a change from outside the built-in editor that was started on the entry
-    /// is refused from here on (<see cref="LookUpEntryToChange"/>). Every operation that replaces a resource with a
+    /// is refused from here on (<see cref="ChangeFromOutsideEditorAsync"/>). Every operation that replaces a resource with a
     /// new entry marks the old one through this method (<see cref="NewResource"/>, the DBC clean up).
     /// </summary>
     /// <param name="package">The open package.</param>
@@ -831,68 +831,68 @@ public partial class MainWindowViewModel
             return;
         }
 
-        // The run ends at RunStoppableAsync, which loads the row again if the replace stops after a Discard at the
-        // commit prompt emptied the editor area.
-        await RunStoppableAsync(run => ReplaceWithFileDataAsync(run, item, entry, packageSession, data));
+        await ReplaceWithFileDataAsync(item, entry, packageSession, data);
     }
 
     /// <summary>
     /// The steps of <see cref="ReplaceResourceAsync"/> after the file was read: the question about uncommitted edits
     /// of the resource, and the replace.
     /// </summary>
-    /// <param name="run">The run record of the replace (<see cref="RunStoppableAsync"/>).</param>
     /// <param name="item">The row of the resource, captured before the file picker.</param>
     /// <param name="entry">The entry of the resource, captured with <paramref name="item"/>.</param>
     /// <param name="packageSession"><see cref="_packageSession"/>, captured with <paramref name="entry"/>.</param>
     /// <param name="data">The data of the file.</param>
-    /// <returns>True if the resource was replaced.</returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1680-1688 (ResourceReplace clears the selection,
     /// which asks "Commit changes to ...?" if the resource has uncommitted edits, then replaces it and selects it
-    /// again). Here the question comes from <see cref="FindEntryAndResolveEditsAsync"/>, at the same place: after the
+    /// again). Here the question comes from <see cref="ChangeFromOutsideEditorAsync"/>, at the same place: after the
     /// picker and the read of the file, before the data is written. Cancel stops the replace, a planned difference
     /// from legacy that that method explains. Nothing is lost then: the file is still on disk. The status says that
     /// the resource was not replaced and why, because the user chose a file and must see that it was not used.
     /// </remarks>
-    private async Task<bool> ReplaceWithFileDataAsync(StoppableRun run, ResourceItemViewModel item,
-        IResourceIndexEntry entry, int packageSession, byte[] data)
+    private async Task ReplaceWithFileDataAsync(ResourceItemViewModel item, IResourceIndexEntry entry,
+        int packageSession, byte[] data)
     {
         // The picker does not block the window on every platform, so a batch or a save may hold the busy state now,
         // a save may have run since the entry was captured, and the package may be a different one: wait until the
-        // state is released, and find the entry again.
-        var target = await FindEntryAndResolveEditsAsync(run, item, entry, packageSession);
-        if (target.Entry is not { } current)
-        {
-            StatusMessage = "Resource not replaced" + target.StopReason(static failure => failure switch
+        // state is released, and find the entry again. ChangeFromOutsideEditorAsync does this, asks about the edits,
+        // and loads the row again if the replace stops after a Discard at the commit prompt emptied the editor area.
+        var written = await ChangeFromOutsideEditorAsync(item, entry, packageSession,
+            stop =>
             {
-                EntryLookupFailure.KeyNotUnique =>
-                    "more than one resource has its key, and it cannot be found after the save",
-                EntryLookupFailure.Superseded => "another change replaced it",
-                _ => "it is no longer in the open package",
+                StatusMessage = "Resource not replaced" + stop.StopReason(static failure => failure switch
+                {
+                    EntryLookupFailure.KeyNotUnique =>
+                        "more than one resource has its key, and it cannot be found after the save",
+                    EntryLookupFailure.Superseded => "another change replaced it",
+                    _ => "it is no longer in the open package",
+                });
+                return EntryWrite.None;
+            },
+            current =>
+            {
+                if (_package == null || !EnsureWritable()) return EntryWrite.None;
+
+                _package.ReplaceResource(current, data);
+                if (item.Entry == null) item.FileSize = current.MemorySize;
+                RefreshItemsFor(current);
+
+                SetPackageDirty(true);
+
+                // A resource that is only marked deleted gets the data too and keeps its mark (issue #168). The status
+                // says so, because the next save drops it. The mark is read before the await: the status is about the
+                // state at the time of the change.
+                return new EntryWrite(current, current.IsDeleted);
             });
-            return false;
-        }
-        if (_package == null || !EnsureWritable()) return false;
-
-        _package.ReplaceResource(current, data);
-        if (item.Entry == null) item.FileSize = current.MemorySize;
-        RefreshItemsFor(current);
-
-        SetPackageDirty(true);
-
-        // A resource that is only marked deleted gets the data too and keeps its mark (issue #168). The status says
-        // so, because the next save drops it. The mark is read before the await: the status is about the state at
-        // the time of the change.
-        var markedDeleted = current.IsDeleted;
+        if (written.Entry is not { } replaced) return;
 
         // The picker does not block the window, so another resource may be loaded in the editor now: its uncommitted
         // edits and their dirty flag stay. The replaced resource normally has no uncommitted edits here: the user
         // committed or discarded them above, with no await since. Edits that no command can write stay after the
         // answer Commit (CommitResult.NothingToCommit): EndOutsideChangeAsync drops them with the data that they were
         // made on, and the status says so.
-        await EndOutsideChangeAsync(item, current,
-            $"Replaced with {data.Length:N0} bytes" + MarkedDeletedNote(markedDeleted));
-        return true;
+        await EndOutsideChangeAsync(item, replaced,
+            $"Replaced with {data.Length:N0} bytes" + MarkedDeletedNote(written.MarkedDeleted));
     }
 
     /// <summary>

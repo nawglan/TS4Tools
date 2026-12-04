@@ -351,7 +351,7 @@ public partial class MainWindowViewModel
     /// the resource deleted on purpose, and a commit must not undo that without a word. The caller says in the
     /// status that the mark stays.</item>
     /// <item>If the resource has uncommitted edits in the built-in editor, the user is asked about them before the
-    /// data is written, and Cancel stops the commit (issue #227, <see cref="FindEntryAndResolveEditsAsync"/>). Legacy
+    /// data is written, and Cancel stops the commit (issue #227, <see cref="ChangeFromOutsideEditorAsync"/>). Legacy
     /// asks only after the new entry was added and the old one marked deleted, and a Commit then writes the edits
     /// into the entry that the next save drops.</item>
     /// <item>The question about the data of the program has the answers Yes, No and Cancel
@@ -384,31 +384,29 @@ public partial class MainWindowViewModel
 
         // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3221-3230 (AfterEdit: "Resource has been
         // updated.  Commit changes?"). The port names the resource, and the text differs from the question about the
-        // edits in the built-in editor that can follow (FindEntryAndResolveEditsAsync), so that the user does not
+        // edits in the built-in editor that can follow (ChangeFromOutsideEditorAsync), so that the user does not
         // take the second question for a repeat of the first. No drops the data. Cancel keeps it: a planned
         // difference from legacy (see the remarks).
         var answer = await _dialogs.AskCommitExternalChangesAsync(GetResourceDisplayName(item));
         if (answer == CommitPromptResult.Cancel) return EditCommit.Cancelled();
         if (answer != CommitPromptResult.Commit) return EditCommit.Declined();
 
-        // The run ends at RunStoppableForResultAsync, which loads the row again if the commit stops after a Discard
-        // at the commit prompt of the built-in editor emptied the editor area.
-        return await RunStoppableForResultAsync(
-            run => CommitEditedDataAsync(run, item, entry, data, packageSession), static commit => commit.IsCommitted);
+        // ChangeFromOutsideEditorAsync (in CommitEditedDataAsync) loads the row again if the commit stops after a
+        // Discard at the commit prompt of the built-in editor emptied the editor area.
+        return await CommitEditedDataAsync(item, entry, data, packageSession);
     }
 
     /// <summary>
     /// The steps of <see cref="AfterEditAsync"/> after the user chose to commit the data of the program: the question
     /// about uncommitted edits of the resource in the built-in editor, and the commit.
     /// </summary>
-    /// <param name="run">The run record of the commit (<see cref="RunStoppableForResultAsync"/>).</param>
     /// <param name="item">The row of the resource that was edited.</param>
     /// <param name="entry">The entry of the resource when the program started.</param>
     /// <param name="data">The data that the program returned.</param>
     /// <param name="packageSession"><see cref="_packageSession"/> when the program started.</param>
     /// <returns>As <see cref="AfterEditAsync"/>.</returns>
-    private async Task<EditCommit> CommitEditedDataAsync(
-        StoppableRun run, ResourceItemViewModel item, IResourceIndexEntry entry, byte[] data, int packageSession)
+    private Task<EditCommit> CommitEditedDataAsync(
+        ResourceItemViewModel item, IResourceIndexEntry entry, byte[] data, int packageSession)
     {
         // The helper or editor may finish while a batch or a save holds the busy state (started after it was
         // launched): wait until the state is released instead of changing the package during that operation, then
@@ -419,15 +417,24 @@ public partial class MainWindowViewModel
         // entry, not the first one with its key. An entry that another change replaced meanwhile gets no commit.
         // If the resource has uncommitted edits in the built-in editor, the user is asked about them before the
         // data replaces it (issue #227): legacy asks only after the data was added as a new entry, so a Commit
-        // wrote the edits into the entry that the next save drops (see FindEntryAndResolveEditsAsync).
-        var target = await FindEntryAndResolveEditsAsync(run, item, entry, packageSession);
-        if (target.Entry is not { } current)
-        {
-            return IsPackageGone(packageSession)
+        // wrote the edits into the entry that the next save drops (see ChangeFromOutsideEditorAsync).
+        return ChangeFromOutsideEditorAsync(item, entry, packageSession,
+            stop => IsPackageGone(packageSession)
                 ? EditCommit.PackageGone()
-                : EditCommit.NotApplied(target.StopReason(EditLookupFailureReason));
-        }
+                : EditCommit.NotApplied(stop.StopReason(EditLookupFailureReason)),
+            current => WriteEditedData(item, current, data));
+    }
 
+    /// <summary>
+    /// The write of <see cref="CommitEditedDataAsync"/>: the data of the program goes into <paramref name="current"/>,
+    /// with no await since the lookup and the question (<see cref="ChangeFromOutsideEditorAsync"/>).
+    /// </summary>
+    /// <param name="item">The row of the resource that was edited.</param>
+    /// <param name="current">The entry that the package holds now for the resource.</param>
+    /// <param name="data">The data that the program returned.</param>
+    /// <returns>As <see cref="AfterEditAsync"/>.</returns>
+    private EditCommit WriteEditedData(ResourceItemViewModel item, IResourceIndexEntry current, byte[] data)
+    {
         if (current.IsDeleted)
         {
             // The resource is only marked deleted: the data goes into the marked entry, which keeps its mark (as in
@@ -726,7 +733,7 @@ public partial class MainWindowViewModel
     /// The result of <see cref="AfterEditAsync"/>. Only the factories make a value, so the reason of the status always
     /// matches the result.
     /// </summary>
-    private readonly record struct EditCommit
+    private readonly record struct EditCommit : IOutsideChangeResult
     {
         private readonly string _notCommittedReason;
         private readonly bool _editsInEditorDropped;
@@ -751,6 +758,9 @@ public partial class MainWindowViewModel
 
         /// <summary>The data of the program is in the package.</summary>
         public bool IsCommitted => Result is EditCommitResult.Committed or EditCommitResult.CommittedToMarkedDeleted;
+
+        /// <summary>The commit goes on only if the data of the program is in the package.</summary>
+        bool IOutsideChangeResult.GoesOn => IsCommitted;
 
         /// <summary>
         /// The data of the program was committed or declined: nothing of it is left to keep in a file.
@@ -787,7 +797,7 @@ public partial class MainWindowViewModel
         public static EditCommit PackageGone() =>
             new(EditCommitResult.NotCommitted, null, ": the package is no longer open", false);
 
-        /// <summary>The change stopped at <see cref="FindEntryAndResolveEditsAsync"/>.</summary>
+        /// <summary>The change stopped at <see cref="ChangeFromOutsideEditorAsync"/>.</summary>
         /// <param name="reason">The end of the status (<see cref="OutsideChangeTarget.StopReason"/>).</param>
         public static EditCommit NotApplied(string reason) => new(EditCommitResult.NotCommitted, null, reason, false);
 

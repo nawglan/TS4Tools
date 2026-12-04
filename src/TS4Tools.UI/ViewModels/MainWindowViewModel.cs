@@ -428,7 +428,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
             // The prompt does not block the hex editor or a file picker that was open before it. If the data of the
             // resource was replaced from there meanwhile, the change asked about the same edits first and they were
-            // committed or discarded then (FindEntryAndResolveEditsAsync), or a merge of names dropped them with the
+            // committed or discarded then (ChangeFromOutsideEditorAsync), or a merge of names dropped them with the
             // data they were made on (EndOutsideChangeAsync). A save or a close can also ask about them meanwhile.
             // Then the editor no longer holds what this prompt asked about.
             var editsAreLoaded = _editState == asked;
@@ -631,7 +631,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// that the status is true for every caller. The merge of names writes its own status over it and shows a
     /// message instead (MergeNameMapCoreAsync): every caller of the merge sets its own status after the merge. A
     /// commit prompt of a save, a close or another change from outside the editor
-    /// (<see cref="ResolvePendingResourceEditsAsync"/>, <see cref="FindEntryAndResolveEditsAsync"/>) keeps the
+    /// (<see cref="ResolvePendingResourceEditsAsync"/>, <see cref="ChangeFromOutsideEditorAsync"/>) keeps the
     /// selection, so it can be open in that case. When it is answered, it sees that the edits it asked about are
     /// gone: a save or a close sets its own status, and a change from outside the editor decides again.
     /// </para>
@@ -639,7 +639,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// Legacy Replace Resource (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1634-1690) clears the selection
     /// before it replaces. That raises SelectedResourceChanging (lines 2609-2642), which asks whether to commit
     /// dirty edits; the replace then writes the new data and loads the resource again. This port asks too, before
-    /// the data is written (<see cref="FindEntryAndResolveEditsAsync"/>, issue #227): Replace Resource, the hex
+    /// the data is written (<see cref="ChangeFromOutsideEditorAsync"/>, issue #227): Replace Resource, the hex
     /// editor and the commit of the text editor or a helper. They call this method with no await after the question,
     /// so the resource that they replaced normally has no uncommitted edits here, and the note is not added for them.
     /// Two cases add the note. The merge of names into the name map (MergeNameMapCoreAsync) does not ask: legacy does
@@ -734,121 +734,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private const string EditsDroppedNote = ". The uncommitted changes in the editor were dropped";
 
     /// <summary>
-    /// The one place where a change from outside the built-in editor (Replace Resource, the hex editor, the commit of
-    /// the text editor or a helper) finds the entry that it writes into. If the resource of that entry is loaded in
-    /// the built-in editor with uncommitted edits, it first asks whether to commit them (issue #227). Call it after the
-    /// last await of the command, and write into the entry that it returns with no await in between.
-    /// </summary>
-    /// <param name="run">The run record of the command (<see cref="RunStoppableAsync"/>). A Discard empties the editor
-    /// area and keeps the selection, and its record goes here, so that the exit of the command loads the row again if
-    /// the command stops after it.</param>
-    /// <param name="item">The row of the resource, captured before the await of the command.</param>
-    /// <param name="entry">The entry of the resource, captured with <paramref name="item"/>.</param>
-    /// <param name="packageSession"><see cref="_packageSession"/>, captured with <paramref name="entry"/>.</param>
-    /// <returns>The entry to write into (<see cref="OutsideChangeTarget.Found"/>), or why the command must stop: the
-    /// lookup found no entry or the package is gone (<see cref="OutsideChangeTarget.NotFound"/>), or the user answered
-    /// Cancel (<see cref="OutsideChangeTarget.PromptCancelled"/>) or the answer could not be carried out
-    /// (<see cref="OutsideChangeTarget.EditsNotResolved"/>).
-    /// <see cref="OutsideChangeTarget.StopReason"/> gives the reason for the status of the command.</returns>
-    /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1634-1690 (ResourceReplace: after the file
-    /// picker and the read of the file, browserWidget1.SelectedResource = null, then ReplaceResource), lines
-    /// 2609-2642 (browserWidget1_SelectedResourceChanging: "Commit changes to ...?" Yes commits, No discards, Cancel
-    /// sets e.Cancel) and legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs lines 501-517 and 876-898
-    /// (the setter raises SelectedResourceChanging; after Cancel the old row is selected again). Legacy AfterEdit
-    /// (MainForm.cs lines 3217-3241) adds the data of the text editor or a helper as a new entry and selects it (lines
-    /// 3232-3239), which asks the same question. Commit writes the edits, and the change then writes over them, as in legacy. A
-    /// commit that fails stops the change: legacy CommitClick has no catch (lines 3060-3073), so its exception leaves
-    /// ResourceReplace before the replace.
-    /// <para>
-    /// Cancel stops the change. This is a planned difference from legacy: legacy ResourceReplace ignores the Cancel
-    /// of SelectedResourceChanging and replaces the resource anyway (MainForm.cs lines 1680-1688), so the edits that
-    /// the user just chose to keep are lost. Here Cancel means "do not do this": the edits stay, and the command does
-    /// not write. If the edits ended while the prompt was open (another command committed or dropped them), Cancel
-    /// still stops the command, but no edits are left to stay.
-    /// </para>
-    /// <para>
-    /// A planned difference from legacy for the commit of the text editor or a helper: legacy asks after the new entry
-    /// is added and the old one is marked deleted (AfterEdit, then the selection change), so Commit writes the edits
-    /// into the entry that the next save drops, with no message. Here the question comes before the data is written,
-    /// so a Commit writes into the live entry.
-    /// </para>
-    /// <para>
-    /// The question is the prompt of a save and a close (<see cref="ResolvePendingResourceEditsCoreAsync"/>), with
-    /// <see cref="ActionAfterDiscard.EmptyEditorAndKeepSelection"/>: Discard does not await, so nothing can change
-    /// between the answer and the next lookup. The prompt does not block the window. While it is open, a batch can
-    /// take the busy state, a save can replace every entry, the package can be closed or another one opened, the
-    /// selection can move, and another command can ask about the same edits or replace the same resource. That
-    /// method handles these cases as it does for a save, with one difference
-    /// (<see cref="EndedEditsAnswer.DecideAgain"/>): if the edits that the prompt asked about ended while it was open,
-    /// the answer Commit or Discard does nothing and the method returns Done. It never asks about the edits of another
-    /// resource for this change. When it returns Done, this method waits until the busy state is released and looks
-    /// the entry up again, and it asks again only if this resource still has uncommitted edits (for example new edits
-    /// made on data that another command loaded while the prompt was open). Edits that ended, or edits of another
-    /// resource that is loaded now, let the change go on with no further question. It returns only when no question
-    /// is left. No legacy counterpart for the loop: the legacy prompt blocks the UI thread.
-    /// </para>
-    /// <para>
-    /// The resource is asked about also when another row is selected: that is the state while the commit prompt of a
-    /// selection change away from it is open (<see cref="HandleSelectedResourceChangedAsync"/>). A save and a close ask
-    /// in that state too (<see cref="ResolvePendingResourceEditsAsync"/> asks about the loaded resource, whatever is
-    /// selected). When the prompt of the selection change is answered later, it finds that its edits were committed or
-    /// discarded meanwhile, and it acts as it does after a save. Edits of another resource are never asked about here:
-    /// the change does not touch them. A package that is open read-only never has uncommitted edits
-    /// (<see cref="OnResourceEdited"/>), so it never gets the question.
-    /// </para>
-    /// </remarks>
-    private async Task<OutsideChangeTarget> FindEntryAndResolveEditsAsync(StoppableRun run,
-        ResourceItemViewModel item, IResourceIndexEntry entry, int packageSession)
-    {
-        // The edit state of an answer that left the edits as they were (see below), or null.
-        int? unchangedAfterAnswer = null;
-        while (true)
-        {
-            var lookup = await ResolveEntryAfterAwaitAsync(item, entry, packageSession);
-            if (lookup.Entry is not { } current) return OutsideChangeTarget.NotFound(lookup.Failure);
-            if (!IsResourceDirty || !IsRowOf(_loadedResourceItem, item, current) || _editState == unchangedAfterAnswer)
-            {
-                return OutsideChangeTarget.Found(current);
-            }
-
-            var asked = _editState;
-            var resolved = await ResolvePendingResourceEditsCoreAsync(ActionAfterDiscard.EmptyEditorAndKeepSelection,
-                EndedEditsAnswer.DecideAgain);
-
-            // Another command closed the package of the command, or opened another one, while the prompt was open.
-            // The command stops as if the resource were gone, for every answer: the reason of the status must be the
-            // same as after Commit or Discard, which return PackageGone then. Only Replace Resource gets here: the
-            // other changes hold a pending external edit, which refuses a close and an open. This test also covers
-            // the result ResolvedEdits.PackageGone: with EmptyEditorAndKeepSelection, the method returns it only when
-            // the package is gone, with no await after its test.
-            if (IsPackageGone(packageSession)) return OutsideChangeTarget.NotFound(EntryLookupFailure.Gone);
-
-            // Done with the edits as they were: Commit found nothing that can be written (CommitResult.NothingToCommit),
-            // and a save goes on then. The change goes on too, and does not ask the same question again. The edits
-            // that stay are dropped with the data that they were made on (EndOutsideChangeAsync, CommitEditedDataAsync).
-            if (resolved.Step == AwaitedStepResult.Done && _editState == asked) unchangedAfterAnswer = asked;
-
-            // The newest record counts: a later Discard can only follow a load of the row after the first one.
-            if (resolved.EditorEmptied is { } emptied) run.EditorEmptied = emptied;
-
-            switch (resolved.Step)
-            {
-                case AwaitedStepResult.Done:
-                    continue;
-                default:
-                    // Cancel sets no status. Every other stop set one that says why (a failed commit, the busy state),
-                    // and the result carries that text: the command shows it after its own text.
-                    return resolved.StopStatus is { } reported
-                        ? OutsideChangeTarget.EditsNotResolved(reported)
-                        : OutsideChangeTarget.PromptCancelled();
-            }
-        }
-    }
-
-    /// <summary>
     /// The reason in the status of a change from outside the editor that stopped because the user answered Cancel
-    /// at the commit prompt of the edits in the editor (<see cref="FindEntryAndResolveEditsAsync"/>).
+    /// at the commit prompt of the edits in the editor (<see cref="ChangeFromOutsideEditorAsync"/>).
     /// </summary>
     private const string CommitPromptCancelledReason = "the commit prompt was cancelled";
 
@@ -862,7 +749,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private static string StopStatusSuffix(string status) => ". " + status.TrimEnd('.');
 
     /// <summary>
-    /// The result of <see cref="FindEntryAndResolveEditsAsync"/>: the entry to write into, or why the command stops.
+    /// The result of <see cref="ChangeFromOutsideEditorAsync"/>: the entry to write into, or why the command stops.
     /// Only the factories make a value, so a value is always one of the four cases. A default value counts as an entry
     /// that was not found.
     /// </summary>
@@ -1322,7 +1209,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
     /// <summary>
     /// The result of a step that awaits, of a close, a save or a change from outside the editor: the commit prompt
-    /// (<see cref="ResolvePendingResourceEditsAsync"/>, <see cref="FindEntryAndResolveEditsAsync"/>) and Save As
+    /// (<see cref="ResolvePendingResourceEditsAsync"/>, <see cref="ChangeFromOutsideEditorAsync"/>) and Save As
     /// (<see cref="SavePackageAsWithResultAsync"/>).
     /// </summary>
     /// <remarks>
@@ -1375,7 +1262,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         /// <summary>
         /// Empty the editor area and keep the selection, with no await (a close, and a change from outside the editor
-        /// that asks first: <see cref="FindEntryAndResolveEditsAsync"/>). The method then returns the
+        /// that asks first: <see cref="ChangeFromOutsideEditorAsync"/>). The method then returns the
         /// emptied editor area (<see cref="ResolvedEdits.EditorEmptied"/>). A caller that passes this member and then
         /// stops must pass that record to <see cref="RestoreEditorAfterStop"/>, which loads the selected resource
         /// again. <see cref="RunStoppableAsync"/> does this for its core.
@@ -1411,7 +1298,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         StopAfterCommitAndAskAboutNewEdits,
 
         /// <summary>
-        /// A change from outside the editor (<see cref="FindEntryAndResolveEditsAsync"/>). Commit and Discard do
+        /// A change from outside the editor (<see cref="ChangeFromOutsideEditorAsync"/>). Commit and Discard do
         /// nothing, and the method returns Done, also when an operation holds the busy state. The caller waits for the
         /// busy state, looks at the state then and decides again: it must never ask about the edits of another
         /// resource, and edits that ended do not block it.
@@ -1421,7 +1308,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
     /// <summary>
     /// The result of <see cref="ResolvePendingResourceEditsAsync"/> and of
-    /// <see cref="ResolvePendingResourceEditsCoreAsync"/>, which <see cref="FindEntryAndResolveEditsAsync"/> calls.
+    /// <see cref="ResolvePendingResourceEditsCoreAsync"/>, which <see cref="ChangeFromOutsideEditorAsync"/> calls.
     /// Only the factories make a value, so a stop
     /// always says whether the user cancelled or which status it set, and only Done carries an emptied editor area.
     /// The default value is a stop with no status, as after Cancel.
@@ -1472,7 +1359,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <summary>
     /// If the current resource has uncommitted edits, asks whether to commit them. This is the prompt of a save and a
     /// close. A change from outside the editor asks with <see cref="ResolvePendingResourceEditsCoreAsync"/>
-    /// (<see cref="FindEntryAndResolveEditsAsync"/>).
+    /// (<see cref="ChangeFromOutsideEditorAsync"/>).
     /// </summary>
     /// <param name="afterDiscard">What to do after Discard:
     /// <see cref="ActionAfterDiscard.ReloadNowAndStopIfItFails"/> for a save,
@@ -1556,7 +1443,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <remarks>
     /// No legacy counterpart for the choice: the legacy prompt blocks the UI thread, so its edits cannot end while
     /// it is open. A change from outside the editor asks only about the resource that it changes
-    /// (<see cref="FindEntryAndResolveEditsAsync"/>). If its prompt asked again about whatever is loaded after the
+    /// (<see cref="ChangeFromOutsideEditorAsync"/>). If its prompt asked again about whatever is loaded after the
     /// answer, a Replace Resource of one resource could ask about the edits of another one, and Discard there would
     /// drop them.
     /// </remarks>
@@ -1586,7 +1473,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // A change from outside the editor does not use the answer to a prompt whose edits ended while it was open
         // (EndedEditsAnswer.DecideAgain, see below). No commit runs then, so the busy state is no reason to stop it:
         // this is checked before the busy state. The change waits for the busy state when it looks the entry up
-        // again (FindEntryAndResolveEditsAsync). Cancel stops it, as always. A save and a close keep the order below.
+        // again (ChangeFromOutsideEditorAsync). Cancel stops it, as always. A save and a close keep the order below.
         if (whenEditsEnded == EndedEditsAnswer.DecideAgain && _editState != asked)
         {
             return choice == CommitPromptResult.Cancel ? ResolvedEdits.Cancelled() : ResolvedEdits.Done();
@@ -1771,8 +1658,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// The one exit of a command that passes <see cref="ActionAfterDiscard.EmptyEditorAndKeepSelection"/> and can
     /// stop afterwards: today the close of the package (<see cref="ConfirmClosePackageAsync"/>) and of the window
     /// (<see cref="PrepareWindowCloseAsync"/>), and the changes from outside the editor that ask about the edits in
-    /// the editor first (<see cref="FindEntryAndResolveEditsAsync"/>: Replace Resource, the hex editor, the commit of
-    /// the text editor or a helper). It takes the status before <paramref name="core"/> starts, makes the
+    /// the editor first, which get it from <see cref="ChangeFromOutsideEditorAsync"/> and never make a run of their
+    /// own. It takes the status before <paramref name="core"/> starts, makes the
     /// run record of this call, runs <paramref name="core"/>, and ends the command. Only the caller that makes the
     /// last decision calls it: every stop of its core is a return false that comes here, and an exception of the core
     /// comes here as false. If the command stops and its Discard emptied the editor area, the row is loaded again
@@ -1791,8 +1678,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         RunStoppableForResultAsync(core, static goesOn => goesOn);
 
     /// <summary>
-    /// <see cref="RunStoppableAsync"/> for a core that returns more than whether the
-    /// command goes on (the commit of the text editor or a helper, <see cref="AfterEditAsync"/>).
+    /// <see cref="RunStoppableAsync"/> for a core that returns more than whether the command goes on: the changes from
+    /// outside the editor, which run only through <see cref="ChangeFromOutsideEditorAsync"/> (issue #238).
     /// </summary>
     /// <typeparam name="T">The result of the core.</typeparam>
     /// <param name="core">The steps of the command, as in the other overload.</param>
@@ -3292,32 +3179,34 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // replaces the entry captured above (it re-reads the index, and Save As reopens the package), so
             // find it again. The window is not blocked while the editor runs, so the package may also be a
             // different one now. No legacy counterpart. If the resource has uncommitted edits in the built-in
-            // editor, the user is asked about them first (issue #227). The run ends at RunStoppableAsync, which
-            // loads the row again if the change stops after a Discard emptied the editor area. If the change stops,
-            // modifiedData still holds the edit, and the finally block below keeps it.
-            await RunStoppableAsync(async run =>
-            {
-                var target = await FindEntryAndResolveEditsAsync(run, item, entry, packageSession);
-                if (_package == null || target.Entry is not { } current)
+            // editor, the user is asked about them first (issue #227). ChangeFromOutsideEditorAsync does these steps
+            // and loads the row again if the change stops after a Discard emptied the editor area. If the change
+            // stops, modifiedData still holds the edit, and the finally block below keeps it.
+            var written = await ChangeFromOutsideEditorAsync(item, entry, packageSession,
+                stop =>
                 {
-                    StatusMessage = "Hex editor changes not applied" + target.StopReason(EditLookupFailureReason);
-                    return false;
-                }
+                    StatusMessage = "Hex editor changes not applied" + stop.StopReason(EditLookupFailureReason);
+                    return EntryWrite.None;
+                },
+                current =>
+                {
+                    // The lookup found the entry in the package of the session, with no await since: it is open.
+                    _package!.ReplaceResource(current, edited);
+                    modifiedData = null;
+                    fileContent = EditorFileContent.Original;
+                    RefreshItemsFor(current);
+                    MarkPackageDirty();
 
-                _package.ReplaceResource(current, edited);
-                modifiedData = null;
-                fileContent = EditorFileContent.Original;
-                RefreshItemsFor(current);
-                MarkPackageDirty();
-
-                // A resource that is only marked deleted gets the data too and keeps its mark (issue #168). The
-                // status says so, because the next save drops it. The mark is read before the await: the status is
-                // about the state at the time of the change.
-                var markedDeleted = current.IsDeleted;
-                await EndOutsideChangeAsync(item, current,
-                    "Resource updated from hex editor" + MarkedDeletedNote(markedDeleted));
-                return true;
-            });
+                    // A resource that is only marked deleted gets the data too and keeps its mark (issue #168). The
+                    // status says so, because the next save drops it. The mark is read before the await: the status
+                    // is about the state at the time of the change.
+                    return new EntryWrite(current, current.IsDeleted);
+                });
+            if (written.Entry is { } changed)
+            {
+                await EndOutsideChangeAsync(item, changed,
+                    "Resource updated from hex editor" + MarkedDeletedNote(written.MarkedDeleted));
+            }
         }
         catch (Exception ex)
         {
