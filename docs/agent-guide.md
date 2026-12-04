@@ -5,7 +5,9 @@ Every C# block marked "Sample N" is copied from `tests/TS4Tools.Core.Tests/DocSa
 against in-memory packages, so these samples match the current API. If you change a sample here, change the test too.
 Samples omit the `using` lines. Add the namespaces listed in "Namespaces" below.
 
-Legacy behavior is the source of truth: the code under `legacy_references/Sims4Tools/` (s4pi/s4pe) defines what is correct.
+Legacy behavior is the default: the code under `legacy_references/Sims4Tools/` (s4pi/s4pe) is the starting point. The
+current game decides what is correct, and the libraries differ from legacy where that is a material benefit to the
+product (see "Development philosophy" in [AGENTS.md](../AGENTS.md)).
 
 ## 1. Project layout and what to reference
 

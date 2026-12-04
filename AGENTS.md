@@ -22,8 +22,8 @@ library plus Avalonia UI 12 app for reading and editing Sims 4 `.package` (DBPF)
   not a test project but the sample legacy plugin the Compatibility tests load
 - `tests/TS4Tools.Wrappers.Tests/RealData/`: real game-data round-trip harness (skips when the game is absent; see
   `docs/real-data-validation.md`)
-- `legacy_references/Sims4Tools/`: read-only s4pi/s4pe reference code, the **single source of truth**. Never modify it or
-  `git add` it.
+- `legacy_references/Sims4Tools/`: read-only s4pi/s4pe reference code, the starting point for every feature (see
+  "Development philosophy"). Never modify it or `git add` it.
 
 ### Technology stack
 
@@ -215,7 +215,8 @@ Notes:
 
 ## Rules in brief
 
-- Legacy first: find the legacy implementation, port its algorithm faithfully, cite it in a `// Source: file lines N-M` comment (required for every file in `src/TS4Tools.Wrappers`). If your output differs from legacy for the same input, you are wrong.
+- Legacy first: find the legacy implementation, port its algorithm faithfully, cite it in a `// Source: file lines N-M` comment (required for every file in `src/TS4Tools.Wrappers`).
+- Legacy is the default, not a hard rule. The current game decides what is correct, and a difference from legacy is right when it is a material benefit to the product. State each planned difference from legacy in a comment, with the reason.
 - Never add `using System.*` to `.cs` files. Add a `<Using Include="..."/>` to the `.csproj`.
 - Run `scripts/check-format.sh` before you commit (`--fix` corrects the files). CI fails on a formatting problem.
 - Validate every count, offset and size read from a package before using it.
@@ -229,51 +230,87 @@ The sections below give the full text of these rules.
 
 ## Development philosophy
 
-### Legacy code is the primary source of truth
+### Legacy code is the starting point
 
-The legacy s4pi/s4pe codebase in `legacy_references/Sims4Tools/` is a **working, battle-tested implementation**. It has been used by the Sims modding community for years and correctly handles real-world .package files. When implementing any feature:
+The legacy s4pi/s4pe code in `legacy_references/Sims4Tools/` is a working implementation. The Sims modding community
+used it for years on real `.package` files. It is also more than four years old, and it does not show the current
+state of The Sims 4. The game has resource types and versions that legacy does not know, and some legacy behavior is
+not the best for a user.
 
-- **Trust the legacy code** - It works. If something seems odd, investigate why before assuming it's wrong.
-- **Port algorithms faithfully** - The legacy code's algorithms are proven correct. Modernize the syntax, not the logic.
-- **Use legacy as test oracle** - If your implementation produces different results than legacy for the same input, your implementation is likely wrong.
+So legacy is the default, not a hard rule:
 
-### Legacy analysis is MANDATORY
+- Start from legacy. Find its implementation and understand it before you write code. If something in it looks odd,
+  find out why before you decide that it is wrong.
+- Port its algorithms faithfully where the game still reads and writes the data as legacy does. Modernize the syntax,
+  not the logic. For those formats, legacy is the test oracle: if your output differs from legacy for the same input,
+  your implementation is probably wrong.
+- The current game decides what is correct. When legacy and the game disagree, follow the game. The evidence is real
+  game data and mod data (see `docs/real-data-validation.md` and `docs/unsupported-resources.md`).
+- Break from legacy when the break is a material benefit to the product. Examples: a resource type or a version that
+  legacy cannot read, a legacy behavior that loses the edits of a user, a check that stops a damaged file. "Legacy does
+  the same" is not enough reason to keep a behavior that is worse for the user, and it is not enough reason to reject a
+  review finding.
 
-Before implementing ANY feature:
+### How to break from legacy
 
-1. **Find the legacy implementation** - Search `legacy_references/Sims4Tools/s4pi/`, `s4pi Wrappers/`, and `s4pe/` for the relevant code
-2. **Understand the algorithm** - Read and understand what the legacy code does and why
-3. **Document the source** - Add comments referencing the legacy file and line numbers (e.g., `// Source: DSTResource.cs lines 197-270`)
-4. **Port with modern patterns** - Rewrite using modern C#, Span<T>, async/await, but preserve the core logic
-5. **Validate against legacy** - Ensure equivalent behavior for the same inputs
+1. Read the legacy code first, as for every feature.
+2. Write a comment that says what legacy does (file and lines), what this code does, and why it differs. Use the words
+   "planned difference from legacy", so that a search finds every such place.
+3. Add a test for the new behavior. Where the reason is the current game, test against real game data if you can (see
+   `docs/real-data-validation.md`).
+4. If the difference changes the API, the CLI or the documented behavior of a release, add an entry to `CHANGELOG.md`
+   in the same pull request.
 
-### Source references apply to ALL files
+`TS4Tools.Compatibility` is the exception: it keeps the legacy `s4pi.*` API for recompiled plugins, so its public
+signatures stay as legacy has them.
 
-Every file in `src/TS4Tools.Wrappers/` must include a `// Source:` comment, including:
+### Legacy analysis is mandatory
 
-- **Resource classes** - Reference the legacy resource implementation
-- **Factory classes** - Reference the legacy `AResourceHandler` class (e.g., `// Source: legacy_references/Sims4Tools/s4pi Wrappers/StblResource/StblResource.cs lines 423-433`)
-- **Helper/Common classes** - Reference the legacy equivalent or parent resource file
+Before you implement a feature:
 
-This applies even when the modern pattern differs from legacy (e.g., factories vs. handlers). Document what legacy code the modern implementation replaces.
+1. Find the legacy implementation. Search `legacy_references/Sims4Tools/s4pi/`, `s4pi Wrappers/`, and `s4pe/` for the
+   relevant code.
+2. Understand the algorithm: what the legacy code does and why.
+3. Document the source. Add comments that give the legacy file and line numbers (for example
+   `// Source: DSTResource.cs lines 197-270`).
+4. Port with modern patterns. Rewrite with modern C#, `Span<T>` and async/await, but keep the core logic.
+5. Validate. For the same input, compare the result with legacy. Where the code differs from legacy on purpose,
+   validate the result against real game data.
+
+A feature that legacy does not have (a new resource type, a command of the `ts4tools` CLI) still starts with this
+analysis: find the nearest legacy code, and say in the comment that legacy has no counterpart and why.
+
+### Source references apply to all files
+
+Every file in `src/TS4Tools.Wrappers/` must include a `// Source:` comment:
+
+- Resource classes: the legacy resource implementation.
+- Factory classes: the legacy `AResourceHandler` class (for example
+  `// Source: legacy_references/Sims4Tools/s4pi Wrappers/StblResource/StblResource.cs lines 423-433`).
+- Helper and common classes: the legacy equivalent or the parent resource file.
+
+This applies also when the modern pattern differs from legacy (for example factories in place of handlers). Document
+what legacy code the modern implementation replaces.
 
 When the legacy file you port from carries a notice that is not the GPL header (for example the zlib-licensed
 `RLEResource.cs`), add that notice to `NOTICE`; see `docs/licensing.md`.
 
 ### Core principles
 
-- **Legacy-first**: When in doubt, do what the legacy code does
-- **No copy-paste**: Understand the "why" and rewrite with modern patterns
-- **Test-first from legacy analysis**: Write tests based on s4pi/s4pe behavior, not assumptions
-- **Cross-platform**: Must work consistently on Windows, macOS, Linux
-- **Plugin compatibility**: Preserve public API signatures for existing plugins
-- **Format evolution**: Read all versions, write latest format
+- Legacy first, and the game decides: start from what the legacy code does, follow the current game where the two
+  differ, and break from legacy for a material benefit to the product
+- No copy-paste: understand the "why" and rewrite with modern patterns
+- Test-first from analysis: write tests from the behavior of s4pi/s4pe or from real game data, not from assumptions
+- Cross-platform: must work consistently on Windows, macOS, Linux
+- Plugin compatibility: preserve public API signatures for existing plugins
+- Format evolution: read all versions, write the latest format
 
 ### Forbidden practices
 
 - Implementing features without first finding the legacy implementation
 - Assuming the legacy code is wrong without thorough investigation
-- Writing tests from assumptions instead of legacy analysis
+- Differing from legacy with no comment that states the difference and its reason
+- Writing tests from assumptions instead of legacy analysis or real game data
 - Using external libraries when legacy code provides a working algorithm
 - Referencing s4pi/s4pe code outside of `legacy_references/Sims4Tools/`
 - Adding `using System.*` directives to .cs files (use global usings in .csproj instead)
