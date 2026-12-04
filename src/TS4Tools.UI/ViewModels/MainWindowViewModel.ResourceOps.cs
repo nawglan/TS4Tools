@@ -586,12 +586,26 @@ public partial class MainWindowViewModel
             return;
         }
 
-        if (last == null) return;
+        // A row whose resource is not found is skipped, so the count is of the copies made, not of the rows
+        // (issue #163). Legacy duplicates one resource that it always has, so it has no such message.
+        if (last == null)
+        {
+            StatusMessage = items.Count == 1
+                ? "Resource not duplicated: it is no longer in the open package"
+                : "No resources duplicated: they are no longer in the open package";
+            return;
+        }
         if (items.Count == 1)
         {
             SelectedResource = last;
+            StatusMessage = $"Duplicated resource: {last.TypeName}";
         }
-        StatusMessage = items.Count == 1 ? $"Duplicated resource: {last.TypeName}" : $"Duplicated {items.Count} resources";
+        else
+        {
+            StatusMessage = done == items.Count
+                ? $"Duplicated {done:N0} resources"
+                : $"Duplicated {done:N0} of {items.Count:N0} resources. The others are no longer in the open package.";
+        }
     }
 
     /// <summary>

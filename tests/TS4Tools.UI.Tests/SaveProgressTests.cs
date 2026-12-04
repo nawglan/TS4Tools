@@ -695,11 +695,14 @@ public sealed class SaveProgressTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task PackageClosedWhileSavePickerIsOpen_PickerResultIsRefused(bool copy)
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public async Task PackageClosedWhileSavePickerIsOpen_PickerResultIsRefused(bool copy, bool closeOnly)
     {
         var path = await CreatePackageFileAsync();
+        var otherPath = await CreatePackageFileAsync("other.package");
         var newPath = Path.Combine(_tempDir, "second.package");
         var vm = await OpenAsync(path);
         var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -707,8 +710,16 @@ public sealed class SaveProgressTests : IDisposable
         _dialogs.SavePaths.Enqueue(newPath);
 
         var pickerSave = copy ? vm.SaveCopyAsCommand.ExecuteAsync(null) : vm.SaveAsCommand.ExecuteAsync(null);
-        await vm.ClosePackageCommand.ExecuteAsync(null);
-        vm.HasOpenPackage.Should().BeFalse();
+        if (closeOnly)
+        {
+            await vm.ClosePackageCommand.ExecuteAsync(null);
+            vm.HasOpenPackage.Should().BeFalse();
+        }
+        else
+        {
+            await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+            vm.PackagePath.Should().Be(otherPath);
+        }
 
         picker.SetResult();
         await pickerSave;
@@ -716,6 +727,88 @@ public sealed class SaveProgressTests : IDisposable
         vm.StatusMessage.Should().Be("Not saved: the open package changed while the file picker was open.");
         vm.IsSaving.Should().BeFalse();
         File.Exists(newPath).Should().BeFalse();
+        if (!closeOnly) vm.PackagePath.Should().Be(otherPath);
+        await vm.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SaveAsEndedWhileSavePickerIsOpen_PickerResultIsSaved(bool copy)
+    {
+        // Issue #165: Save As keeps the session of the package and replaces the package object. Before the fix the
+        // check after the picker compared the object, so the copy (or the second Save As) was refused although the
+        // same package was open.
+        var path = await CreatePackageFileAsync();
+        var savedPath = Path.Combine(_tempDir, "saved.package");
+        var secondPath = Path.Combine(_tempDir, "second.package");
+        var vm = await OpenAsync(path);
+        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _dialogs.SavePathGate = picker.Task;
+        var pickerSave = copy ? vm.SaveCopyAsCommand.ExecuteAsync(null) : vm.SaveAsCommand.ExecuteAsync(null);
+
+        // A Save As runs to its end while the first picker is open.
+        _dialogs.SavePathGate = null;
+        _dialogs.SavePaths.Enqueue(savedPath);
+        await vm.SaveAsCommand.ExecuteAsync(null);
+        vm.PackagePath.Should().Be(savedPath);
+        vm.StatusMessage.Should().Be("Package saved");
+
+        _dialogs.SavePaths.Enqueue(secondPath);
+        picker.SetResult();
+        await pickerSave;
+
+        vm.StatusMessage.Should().Be(copy ? "Copy saved to second.package" : "Package saved");
+        vm.IsSaving.Should().BeFalse();
+        vm.PackagePath.Should().Be(copy ? savedPath : secondPath);
+        (await ReadFromFileAsync(secondPath, TextKey)).Should().Equal(await ReadFromFileAsync(path, TextKey));
+        (await ReadAllFromFileAsync(secondPath)).Should().HaveCount(2);
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task SaveAs_SavedFileCannotBeOpened_TheDialogComesAfterTheSaveEnded_AndWorkThatWaitedGoesOn()
+    {
+        // Issue #165: before the fix the dialog was awaited before EndSave, so while it was open the progress bar
+        // and the wait cursor stayed on, and work that waited for the save (here a name map merge) did not go on.
+        var path = await CreatePackageFileAsync();
+        var newPath = Path.Combine(_tempDir, "new.package");
+        var ops = new FakeResourceOpsDialogService();
+        var vm = await OpenAsync(path, ops);
+        var gate = new SaveGate();
+        vm.SaveStartingForTesting = gate.Hook;
+        vm.ReopeningSavedPackageForTesting = _ => throw new IOException("simulated reopen failure");
+        _dialogs.SavePaths.Enqueue(newPath);
+
+        var save = vm.SaveAsCommand.ExecuteAsync(null);
+        await gate.Started;
+        var merge = vm.MergeNameMapAsync([new KeyValuePair<ulong, string>(0x42, "name")], create: true, replace: true);
+        merge.IsCompleted.Should().BeFalse("the merge waits for the save");
+
+        bool? savingWhileShown = null;
+        bool? busyWhileShown = null;
+        string? statusWhileShown = null;
+        bool? mergedWhileShown = null;
+        ops.WhileMessageIsShown = async () =>
+        {
+            savingWhileShown = vm.IsSaving;
+            busyWhileShown = vm.IsBusy;
+            statusWhileShown = vm.StatusMessage;
+            mergedWhileShown = await merge.WaitAsync(TimeSpan.FromSeconds(10));
+        };
+
+        gate.Release();
+        await save;
+
+        savingWhileShown.Should().BeFalse("the save state ended before the dialog");
+        busyWhileShown.Should().BeFalse();
+        statusWhileShown.Should().Be("Saved new.package, but could not open it. The package from before the save is still open.");
+        mergedWhileShown.Should().BeTrue("the work that waited for the save went on while the dialog was open");
+        ops.Messages.Should().ContainSingle().Which.Should().Contain("The saved file could not be opened:\nsimulated reopen failure");
+        ops.MessageTitles.Should().Equal("Save Package As");
+        vm.PackagePath.Should().Be(path, "the package from before the save stays open");
+        File.Exists(newPath).Should().BeTrue();
+        vm.Resources.Should().HaveCount(3, "the merge added a name map");
         await vm.DisposeAsync();
     }
 

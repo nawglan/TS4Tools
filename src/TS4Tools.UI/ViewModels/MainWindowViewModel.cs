@@ -1293,7 +1293,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 867-901 (FileSaveAs: same path
     /// falls back to FileSave; otherwise SaveAs, clear dirty and reopen the new file read-write, all under
     /// UseWaitCursor). The save state stays on until the new file has been reopened. If the new file cannot be
-    /// opened, a dialog says so and the package from before the save stays open (legacy closes it first). A stop
+    /// opened, a dialog says so and the package from before the save stays open (legacy closes it first); the dialog
+    /// is shown after the save state ended, so that work that waits for the save is not held by it. A stop
     /// before the new file is moved into place writes nothing, and the package from before the save stays open.
     /// </remarks>
     private async Task<bool> SavePackageAsAsync(BusyOperation? owner = null)
@@ -1302,12 +1303,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (_package == null) return false;
         if (RefuseWhileBusy(owner) || RefuseWhileSaving()) return SaveNotDone();
 
-        var package = _package;
+        var packageSession = _packageSession;
         var path = await _dialogs.PickSavePackagePathAsync("Save Package As");
 
         // No file chosen: no message (legacy FileSaveAs returns false), and no failure text either.
         if (string.IsNullOrEmpty(path)) return false;
-        if (RefuseIfPackageChanged(package)) return SaveNotDone();
+        if (RefuseIfPackageChanged(packageSession) || _package is not { } package) return SaveNotDone();
 
         var match = string.IsNullOrEmpty(PackagePath) ? FileMatch.Different : FileIdentity.Compare(path, PackagePath);
         if (match == FileMatch.Unknown)
@@ -1322,6 +1323,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         var fileName = _fileSystem.GetFileName(path);
         if (TryBeginSave(fileName, owner) is not { } session) return SaveNotDone();
+
+        // The text of the dialog that says the file was saved but cannot be used. The dialog is shown after
+        // EndSave: while it is open, the progress bar and the wait cursor must be off, and work that waits for the
+        // save must go on (issue #165).
+        string? savedButNotShown = null;
         try
         {
             try
@@ -1345,56 +1351,67 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // Legacy closes the package first. Here the new file is opened first, and the current package is closed
             // only after that worked, so that a failure does not leave the window with no package.
             ShowSaveBusyWithoutCount(session);
-            DbpfPackage reopened;
+            DbpfPackage? reopened = null;
             try
             {
+                if (ReopeningSavedPackageForTesting is { } reopening) await reopening(path);
                 reopened = await DbpfPackage.OpenAsync(path, readWrite: true);
             }
             catch (Exception ex)
             {
                 // The file was written, but it cannot be opened now. The causes are outside this program: a network
-                // mount that dropped, a full file system, another program that locks or changes the file. No test
-                // makes this happen reliably, so this branch has no test. The package from before the save stays
-                // open, with its path and its unsaved state as they were.
+                // mount that dropped, a full file system, another program that locks or changes the file. A test
+                // makes this branch fail with ReopeningSavedPackageForTesting. The package from before the save
+                // stays open, with its path and its unsaved state as they were.
                 StatusMessage = $"Saved {fileName}, but could not open it. The package from before the save is still open.";
-                await ResourceOpsDialogs.ShowMessageAsync(
-                    ErrorText.Redact($"The package was saved to:\n{path}\n\nThe saved file could not be opened:\n{ErrorText.Of(ex)}\n\n" +
+                savedButNotShown = ErrorText.Redact(
+                    $"The package was saved to:\n{path}\n\nThe saved file could not be opened:\n{ErrorText.Of(ex)}\n\n" +
                     "The package from before the save is still open. Later saves go to its own file, not to the new " +
-                    "file. To work in the new file, open it with File > Open."),
-                    "Save Package As");
-                return true;
+                    "file. To work in the new file, open it with File > Open.");
             }
 
-            try
+            if (reopened != null)
             {
-                // The reopened file is the same package to work that waits for this save (an external editor or
-                // helper, a command whose file picker was open), so it keeps the session, and there is no moment at
-                // which no package is open (see SetPackage). The package from before the save is closed after the
-                // swap.
-                await ReplaceWithSavedPackageAsync(reopened, path);
-                await AddToRecentFilesAsync(path);
+                try
+                {
+                    // The reopened file is the same package to work that waits for this save (an external editor or
+                    // helper, a command whose file picker was open), so it keeps the session, and there is no moment
+                    // at which no package is open (see SetPackage). The package from before the save is closed after
+                    // the swap.
+                    await ReplaceWithSavedPackageAsync(reopened, path);
+                    await AddToRecentFilesAsync(path);
+                    StatusMessage = "Package saved";
+                }
+                catch (Exception ex)
+                {
+                    // This branch has no test: the new file opened, but a later step failed (for example the read
+                    // of its name map), and nothing makes that happen reliably. The old package is closed at this
+                    // point.
+                    if (!ReferenceEquals(_package, reopened)) await reopened.DisposeAsync();
+                    StatusMessage = $"Saved {fileName}, but could not show it: {ErrorText.Of(ex)}";
+                    savedButNotShown = ErrorText.Redact(
+                        $"The package was saved to:\n{path}\n\nThe saved file could not be shown completely:\n{ErrorText.Of(ex)}\n\n" +
+                        "Close the package and open the saved file again with File > Open.");
+                }
             }
-            catch (Exception ex)
-            {
-                // Like the branch above, this has no test: the new file opened, but a later step failed (for
-                // example the read of its name map). The old package is closed at this point.
-                if (!ReferenceEquals(_package, reopened)) await reopened.DisposeAsync();
-                StatusMessage = $"Saved {fileName}, but could not show it: {ErrorText.Of(ex)}";
-                await ResourceOpsDialogs.ShowMessageAsync(
-                    ErrorText.Redact($"The package was saved to:\n{path}\n\nThe saved file could not be shown completely:\n{ErrorText.Of(ex)}\n\n" +
-                    "Close the package and open the saved file again with File > Open."),
-                    "Save Package As");
-                return true;
-            }
-
-            StatusMessage = "Package saved";
-            return true;
         }
         finally
         {
             EndSave(session);
         }
+
+        if (savedButNotShown != null)
+        {
+            await ResourceOpsDialogs.ShowMessageAsync(savedButNotShown, "Save Package As");
+        }
+        return true;
     }
+
+    /// <summary>
+    /// Test seam: awaited by Save As after the package was written and before the saved file is opened again. A
+    /// test can throw here to make the reopen fail, which nothing else makes happen reliably.
+    /// </summary>
+    internal Func<string, Task>? ReopeningSavedPackageForTesting { get; set; }
 
     /// <summary>
     /// Makes the file that Save As wrote the open package, in place of the package it was saved from, with the same
@@ -1432,7 +1449,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         if (_package == null || RefuseWhileBusy()) return;
 
-        var package = _package;
+        var packageSession = _packageSession;
         var copyPath = await _dialogs.PickSavePackagePathAsync(
             "Save Copy As",
             !string.IsNullOrEmpty(PackagePath)
@@ -1440,7 +1457,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 : "copy.package");
 
         if (string.IsNullOrEmpty(copyPath)) return;
-        if (RefuseIfPackageChanged(package)) return;
+
+        // Read after the picker: a Save As that ended while it was open replaced (and disposed) the package object.
+        if (RefuseIfPackageChanged(packageSession) || _package is not { } package) return;
 
         // A copy cannot replace the open file: the package would save in place behind the resource list's back
         // (its entries are re-read on save), so the list would show stale entries and later edits could be lost.

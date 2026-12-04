@@ -150,14 +150,18 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// After a file picker: if the open package is no longer <paramref name="package"/> (it was closed, or another
-    /// one was opened, while the picker was open), says so in the status bar and returns true. The picker does not
-    /// block the window on every platform, and its result belongs to the package that was open when it was shown.
+    /// After a file picker: if the package of <paramref name="packageSession"/> is no longer open (it was closed, or
+    /// another one was opened, while the picker was open), says so in the status bar and returns true. The picker
+    /// does not block the window on every platform, and its result belongs to the package that was open when it was
+    /// shown. A Save As that ended meanwhile keeps the session, so the picker's result still counts; the caller
+    /// reads <c>_package</c> again after this check, because Save As disposed the object from before the picker
+    /// (issue #165).
     /// </summary>
+    /// <param name="packageSession"><see cref="_packageSession"/> as it was before the picker.</param>
     /// <returns>True if the caller must not continue.</returns>
-    private bool RefuseIfPackageChanged(DbpfPackage package)
+    private bool RefuseIfPackageChanged(int packageSession)
     {
-        if (ReferenceEquals(_package, package)) return false;
+        if (!IsPackageGone(packageSession)) return false;
         StatusMessage = "Not saved: the open package changed while the file picker was open.";
         return true;
     }
