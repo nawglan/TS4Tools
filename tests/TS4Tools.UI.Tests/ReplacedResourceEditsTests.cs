@@ -18,23 +18,28 @@ namespace TS4Tools.UI.Tests;
 /// <item>Add Resource asks about the edits before it marks the resource deleted, with the question of every change from
 /// outside the editor. Commit writes the edits, and the new resource then replaces them, as Replace Resource does.
 /// Discard drops them. Cancel stops the command: nothing is added, and the edits stay.</item>
-/// <item>An import holds the busy state, where no commit is possible, so it drops the edits and a message says so, as
-/// the merge of names into the name map does.</item>
+/// <item>An import holds the busy state, where no commit is possible, so the edits are dropped when the resource is
+/// replaced, and one message names the resource after the operation, as the merge of names into the name map
+/// does.</item>
+/// <item>The drop is in SupersedeEntry, which every replace passes: a direct NewResource with Replace drops the edits
+/// with no help from its caller.</item>
 /// </list>
 /// </summary>
 /// <remarks>
 /// Legacy behaviour (the defect): legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1454-1482 (ResourceAdd) and
-/// lines 1710-1735 (NewResource deletes the resource with the key), then the new row is selected, which asks "Commit
+/// lines 1716-1742 (NewResource deletes the resource with the key), then the new row is selected, which asks "Commit
 /// changes to ...?" (lines 2609-2642) after the old entry is marked deleted. The imports
-/// (legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 763-826) do the same through NewResource.
+/// (legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 779-827, ImportFile and ImportStream, and lines 463-471,
+/// the package import) do the same through NewResource.
 /// </remarks>
 public sealed class ReplacedResourceEditsTests : IAsyncDisposable
 {
     private static readonly ResourceKey StblKey = new(0x220557DA, 0, 0x1111);
     private static readonly ResourceKey OtherKey = new(0x220557DA, 0, 0x2222);
 
+    /// <summary>The message after an operation dropped the edits of the first string table, which has no name.</summary>
     private const string ReplacedEditsDroppedMessage =
-        "A resource that had uncommitted changes in the editor was replaced. The changes were dropped.";
+        "A new resource replaced TGI 220557DA-00000000-0000000000001111. The uncommitted changes to it in the editor were dropped.";
 
     private readonly string _tempDir =
         Path.Combine(Path.GetTempPath(), "ts4tools-ui-replaced-edits-" + Guid.NewGuid().ToString("N"));
@@ -280,8 +285,76 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
         vm.IsResourceDirty.Should().BeTrue();
     }
 
-    // The imports hold the busy state: they drop the edits, and a message says so. The edits are never committed into
-    // the entry that is marked deleted.
+    [Theory]
+    [InlineData(CommitPromptResult.Commit)]
+    [InlineData(CommitPromptResult.Discard)]
+    public async Task AddResource_AnotherChangeReplacesTheResourceWhileTheQuestionIsOpen_StopsAndAddsNothing(
+        CommitPromptResult answer)
+    {
+        // The question does not block the window. An import replaces the resource while it is open: the import drops
+        // the edits, and the answer then finds the resource superseded. Add Resource stops, and nothing is added.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        var row = await EditTheFirstStringTableAsync(vm);
+        var file = ImportFile();
+        AddWithTheKeyOfTheFirstTable();
+        _dialogs.CommitAnswers.Enqueue(answer);
+        _dialogs.WhileCommitPromptIsShown = () => vm.ImportBatchFilesAsync([file], "test");
+
+        await vm.AddResourceCommand.ExecuteAsync(null);
+        await vm.PendingSelectionTask;
+        await vm.EditorRestoreTask;
+        await vm.ReplacedEditsNoticeTask;
+
+        _dialogs.CommitPrompts.Should().ContainSingle();
+        vm.StatusMessage.Should().Be("Resource not added: another change replaced the resource with that key");
+        vm.Resources.Should().HaveCount(3, "the import added one row, and Add Resource added none");
+        (await StringTableValueAsync(NewRow(vm).Entry!)).Should().Be("imported");
+        row.IsDeleted.Should().BeTrue();
+        (await StringTableValueAsync(row.Entry!)).Should().Be("Hello", "the edits are not committed into the deleted entry");
+        _ops.Messages.Should().ContainSingle().Which.Should().Be(ReplacedEditsDroppedMessage);
+        TheEditorShows(vm, row, "Hello");
+    }
+
+    // The drop is in SupersedeEntry, which every replace passes.
+
+    [Fact]
+    public async Task NewResource_ReplaceOfTheResourceWithEdits_WithNoOtherHelp_DropsTheEdits()
+    {
+        // A caller that does nothing but call NewResource with Replace: the edits are dropped all the same, so a later
+        // commit cannot write them into the entry that the next save drops.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        var row = await EditTheFirstStringTableAsync(vm);
+
+        var entry = vm.NewResource(StblKey, StringTable("new"), ImportDuplicateHandling.Replace, compress: false,
+            out var editsDroppedOf);
+
+        entry.Should().NotBeNull();
+        editsDroppedOf.Should().BeSameAs(row);
+        row.IsDeleted.Should().BeTrue();
+        vm.IsResourceDirty.Should().BeFalse("the edits were dropped");
+        vm.CurrentEditorViewModel.Should().BeNull("the editor of the dropped edits is gone");
+        vm.EditorContent.Should().BeNull();
+        vm.SelectedResource.Should().BeSameAs(row, "the selection stays");
+        vm.CommitCommand.CanExecute(null).Should().BeFalse("nothing is left to commit into the deleted entry");
+        (await StringTableValueAsync(row.Entry!)).Should().Be("Hello");
+        _ops.Messages.Should().BeEmpty("a caller with no busy state tells the user itself");
+    }
+
+    [Fact]
+    public async Task NewResource_ReplaceOfAResourceWithNoEdits_DropsNothing()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, StblKey);
+
+        vm.NewResource(StblKey, StringTable("new"), ImportDuplicateHandling.Replace, compress: false,
+            out var editsDroppedOf).Should().NotBeNull();
+
+        editsDroppedOf.Should().BeNull();
+        vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>("the editor stays as it was");
+    }
+
+    // The imports hold the busy state: they drop the edits when they replace the resource, and one message names the
+    // resource after the operation. The edits are never committed into the entry that is marked deleted.
 
     /// <summary>A file named with the key of the first string table, which holds "imported".</summary>
     private string ImportFile()
@@ -289,6 +362,29 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
         var file = "/import/" + Tgin.From(StblKey).ToFileName();
         _fileSystem.SetupFile(file, StringTable("imported"));
         return file;
+    }
+
+    /// <summary>A file named with the key of the second string table, which holds "imported too".</summary>
+    private string ImportOtherFile()
+    {
+        var file = "/import/" + Tgin.From(OtherKey).ToFileName();
+        _fileSystem.SetupFile(file, StringTable("imported too", OtherKey));
+        return file;
+    }
+
+    /// <summary>
+    /// Records, when the next message opens, whether the busy state is held and how many rows the list has, so that a
+    /// test sees that the message comes after the operation, with the rows complete.
+    /// </summary>
+    private List<(bool Busy, int Rows)> RecordTheStateAtTheMessage(MainWindowViewModel vm)
+    {
+        var states = new List<(bool Busy, int Rows)>();
+        _ops.WhileMessageIsShown = () =>
+        {
+            states.Add((vm.IsBusy, vm.Resources.Count));
+            return Task.CompletedTask;
+        };
+        return states;
     }
 
     [Theory]
@@ -306,35 +402,104 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
         var prompt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _dialogs.CommitAnswers.Enqueue(answerIfAsked);
         _dialogs.WhileCommitPromptIsShown = () => prompt.Task;
+        var states = RecordTheStateAtTheMessage(vm);
+        var reads = 0;
+        vm.ResourceReadStartingForTesting = () =>
+        {
+            reads++;
+            return Task.CompletedTask;
+        };
 
         await vm.ImportSingleFileAsync(file, "test");
         prompt.SetResult(); // a prompt, if one is open, is answered after the import released the busy state
         await vm.PendingSelectionTask;
+        await vm.EditorRestoreTask;
+        await vm.ReplacedEditsNoticeTask;
 
         row.IsDeleted.Should().BeTrue("the import replaced the resource, as in legacy");
         (await StringTableValueAsync(row.Entry!)).Should().Be("Hello", "the edits are not committed into the deleted entry");
         _dialogs.CommitPrompts.Should().BeEmpty("the edits were dropped before the selection moved");
         _ops.Messages.Should().ContainSingle().Which.Should().Be(ReplacedEditsDroppedMessage);
+        states.Should().Equal([(false, 3)], "the message comes after the import, with its row in the list");
         vm.StatusMessage.Should().Be($"Imported {StringTable("imported").Length:N0} bytes");
         TheEditorShows(vm, NewRow(vm), "imported");
+        reads.Should().Be(1, "only the new row is loaded, not the replaced one first");
     }
 
     [Fact]
     public async Task ImportBatchFiles_Replace_TheSelectedResourceWithEdits_DropsThem_WithAMessage_AndLoadsItAgain()
     {
-        // The batch does not select the new row: the replaced row stays selected and shows its data, with no edits.
+        // The batch does not select the new row. The edits are dropped at once, and the replaced row stays selected
+        // with an empty editor area while the batch runs. After the batch it is loaded again and shows its data.
         // Before the fix the edits stayed, and a later commit wrote them into the deleted entry.
         var vm = await OpenAsync(await CreatePackageFileAsync());
         var row = await EditTheFirstStringTableAsync(vm);
-        var file = ImportFile();
+        string[] files = [ImportFile(), ImportOtherFile()];
+        var states = RecordTheStateAtTheMessage(vm);
+        (bool Dirty, object? Editor)? betweenTheFiles = null;
+        vm.BetweenItemsForTesting = _ =>
+        {
+            betweenTheFiles = (vm.IsResourceDirty, vm.CurrentEditorViewModel);
+            return Task.CompletedTask;
+        };
 
-        await vm.ImportBatchFilesAsync([file], "test");
+        await vm.ImportBatchFilesAsync(files, "test");
+        await vm.EditorRestoreTask;
+        await vm.ReplacedEditsNoticeTask;
 
+        betweenTheFiles.Should().Be((false, (object?)null), "the edits are dropped when the resource is replaced");
         row.IsDeleted.Should().BeTrue();
         _ops.Messages.Should().ContainSingle().Which.Should().Be(ReplacedEditsDroppedMessage);
-        vm.StatusMessage.Should().Be("Imported 1 of 1 file(s)");
+        states.Should().Equal([(false, 4)], "one message after the batch, with every row in the list");
+        vm.StatusMessage.Should().Be("Imported 2 of 2 file(s)");
         TheEditorShows(vm, row, "Hello");
         (await StringTableValueAsync(NewRow(vm).Entry!)).Should().Be("imported");
+    }
+
+    [Fact]
+    public async Task ImportBatchFiles_StoppedAfterTheDrop_ShowsTheMessageOnce_AndLoadsTheRowAgain()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        var row = await EditTheFirstStringTableAsync(vm);
+        string[] files = [ImportFile(), ImportOtherFile()];
+        var states = RecordTheStateAtTheMessage(vm);
+        vm.BetweenItemsForTesting = _ =>
+        {
+            vm.StopBusyCommand.Execute(null);
+            return Task.CompletedTask;
+        };
+
+        await vm.ImportBatchFilesAsync(files, "test");
+        await vm.EditorRestoreTask;
+        await vm.ReplacedEditsNoticeTask;
+
+        row.IsDeleted.Should().BeTrue();
+        _ops.Messages.Should().ContainSingle(m => m == ReplacedEditsDroppedMessage);
+        _ops.Messages[0].Should().Be(ReplacedEditsDroppedMessage, "it is shown when the busy state ends");
+        states.Should().Equal([(false, 3)], "the message comes after the batch released the busy state");
+        vm.StatusMessage.Should().Be("Stopped. 1 of 2 files imported.");
+        TheEditorShows(vm, row, "Hello");
+    }
+
+    [Fact]
+    public async Task ImportBatchFiles_FailsAfterTheDrop_ShowsTheMessage_AndLoadsTheRowAgain()
+    {
+        // An error ends the batch after the edits were dropped: the end of the busy state still tells the user.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        var row = await EditTheFirstStringTableAsync(vm);
+        string[] files = [ImportFile(), ImportOtherFile()];
+        vm.BetweenItemsForTesting = _ => throw new InvalidOperationException("boom");
+
+        var act = () => vm.ImportBatchFilesAsync(files, "test");
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        await vm.EditorRestoreTask;
+        await vm.ReplacedEditsNoticeTask;
+
+        vm.IsBusy.Should().BeFalse();
+        row.IsDeleted.Should().BeTrue();
+        _ops.Messages.Should().ContainSingle().Which.Should().Be(ReplacedEditsDroppedMessage);
+        vm.Resources.Should().Contain(r => !r.IsDeleted && r.Key == StblKey, "the new entry has its row");
+        TheEditorShows(vm, row, "Hello");
     }
 
     [Fact]
@@ -346,6 +511,8 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
         _ops.Packages.Enqueue([source]);
 
         await vm.MergePackagesCommand.ExecuteAsync(null);
+        await vm.EditorRestoreTask;
+        await vm.ReplacedEditsNoticeTask;
 
         row.IsDeleted.Should().BeTrue();
         _ops.Messages.Should().ContainSingle().Which.Should().Be(ReplacedEditsDroppedMessage);
@@ -363,6 +530,8 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
         _ops.Packages.Enqueue([source]);
 
         await vm.ReplaceFromPackagesCommand.ExecuteAsync(null);
+        await vm.EditorRestoreTask;
+        await vm.ReplacedEditsNoticeTask;
 
         row.IsDeleted.Should().BeTrue();
         _ops.Messages.Should().ContainSingle().Which.Should().Be(ReplacedEditsDroppedMessage);
@@ -375,12 +544,17 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
     {
         var vm = await OpenAsync(await CreatePackageFileAsync(secondTableWithTheSameKey: true));
         var row = await EditTheFirstStringTableAsync(vm);
+        var states = RecordTheStateAtTheMessage(vm);
 
         await vm.CleanUpDbcCommand.ExecuteAsync(null);
+        await vm.EditorRestoreTask;
+        await vm.ReplacedEditsNoticeTask;
 
         row.IsDeleted.Should().BeTrue("the merged table replaced it");
         (await StringTableValueAsync(row.Entry!)).Should().Be("Hello");
-        _ops.Messages.Should().Contain(ReplacedEditsDroppedMessage);
+        _ops.Messages.Should().ContainSingle(m => m == ReplacedEditsDroppedMessage);
+        states.Should().Equal([(false, 3)], "one message after the clean up, with the merged table in the list");
+        vm.StatusMessage.Should().Be("DBC clean up finished");
         TheEditorShows(vm, row, "Hello");
     }
 
@@ -389,7 +563,7 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
     {
         // The resource is loaded with edits, and the commit prompt of a selection change away from it is open (the
         // import was started from a picker that was open before). The import empties the editor area and loads
-        // nothing under its busy state; the answer Commit then finds no edits.
+        // nothing; the answer Commit then finds no edits and loads the selected row.
         var vm = await OpenAsync(await CreatePackageFileAsync());
         var row = await EditTheFirstStringTableAsync(vm);
         var file = ImportFile();
@@ -397,6 +571,8 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
         _dialogs.WhileCommitPromptIsShown = () => vm.ImportBatchFilesAsync([file], "test");
 
         await SelectAsync(vm, OtherKey);
+        await vm.EditorRestoreTask;
+        await vm.ReplacedEditsNoticeTask;
 
         row.IsDeleted.Should().BeTrue();
         (await StringTableValueAsync(row.Entry!)).Should().Be("Hello", "the edits are not committed into the deleted entry");
@@ -404,6 +580,8 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
         vm.StatusMessage.Should().Be(
             "Nothing committed: the changes were already committed or dropped while the prompt was open");
         vm.SelectedResource!.Key.Should().Be(OtherKey);
+        vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>()
+            .Which.Entries.Single().Value.Should().Be("Second");
         vm.IsResourceDirty.Should().BeFalse();
     }
 
@@ -415,6 +593,7 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
         var row = vm.SelectedResource!;
 
         await vm.ImportBatchFilesAsync([ImportFile()], "test");
+        await vm.ReplacedEditsNoticeTask;
 
         row.IsDeleted.Should().BeTrue();
         _ops.Messages.Should().BeEmpty();

@@ -64,7 +64,8 @@ public partial class MainWindowViewModel
     /// gone (<see cref="OutsideChangeTarget.NotFound"/>), the user answered Cancel
     /// (<see cref="OutsideChangeTarget.PromptCancelled"/>), or the answer could not be carried out
     /// (<see cref="OutsideChangeTarget.EditsNotResolved"/>). <see cref="OutsideChangeTarget.StopReason"/> gives the
-    /// reason for the status of the command. Its result must not go on.</param>
+    /// reason for the status of the command. Its result must not go on. If it does, the run still counts as stopped
+    /// (see <see cref="OutsideChange.RunAsync"/>), so the restore of the editor area is never skipped.</param>
     /// <param name="write">Called with the entry to write into. It writes with no await (it is not async), and it can
     /// still refuse (a read-only package), with a result that does not go on.</param>
     /// <returns>The result of <paramref name="stop"/> or <paramref name="write"/>.</returns>
@@ -72,21 +73,42 @@ public partial class MainWindowViewModel
     /// What the compiler enforces: the lookup and the question (FindEntryAndResolveEditsAsync,
     /// ResolveEntryAfterAwaitAsync and LookUpEntryToChange) are private members of the nested class
     /// <see cref="OutsideChange"/>, whose only other member is the method that this one calls. No other member of the
-    /// view model can call them, so a command cannot find the entry to change without the question. The run record of
-    /// the question (<see cref="StoppableRun"/>) is made and ended here, so a command cannot drop the record of a
-    /// Discard. The write and the stop are synchronous delegates whose result implements
-    /// <see cref="IOutsideChangeResult"/>, so they cannot be async lambdas, and nothing can await between the lookup
-    /// and the write.
+    /// view model can call them, so a command that uses this method cannot find the entry to change without the
+    /// question. For such a command the run record of the question (<see cref="StoppableRun"/>) is made and ended
+    /// here, so it cannot drop the record of a Discard. The write and the stop are synchronous delegates whose result
+    /// implements <see cref="IOutsideChangeResult"/>, so they cannot be async lambdas, and nothing can await between
+    /// the lookup and the write.
     /// <para>
-    /// What it does not enforce, and why the convention is enough there: C# cannot stop a member of the view model from
-    /// calling <c>_package.ReplaceResource</c> directly, or from writing its own wait and lookup with
+    /// What it does not enforce, and why the convention is enough there. C# cannot stop a member of the view model from
+    /// going around this method:
+    /// <list type="bullet">
+    /// <item>It can call <c>_package.ReplaceResource</c> directly, or write its own wait and lookup with
     /// <see cref="WaitUntilIdleInSamePackageAsync"/> and <see cref="LookUpCurrentEntry"/>, which the batches and the
-    /// exports need for reads. The write delegate can also start a task and not await it. Every command that writes
-    /// the data of a resource after an await is listed in the summary, and a new one must use this method: the code
-    /// review checks that, as the tests of issues #227 and #238 check the commands that exist. A command that holds the
-    /// busy state (an import, the DBC clean up, a merge of names) cannot ask, because no commit is possible then: it
-    /// drops the edits with a message instead (<see cref="DropEditsOfReplacedResourceAsync"/>,
-    /// MergeNameMapCoreAsync).
+    /// exports need for reads. Such a lookup also misses the refusal of an entry that a replace superseded
+    /// (<see cref="EntryLookupFailure.Superseded"/>).</item>
+    /// <item>It can make its own run with <see cref="RunStoppableAsync"/> or <see cref="RunStoppableForResultAsync"/>,
+    /// and ask with <see cref="ResolvePendingResourceEditsCoreAsync"/> and
+    /// <see cref="EndedEditsAnswer.DecideAgain"/>. These members are private to the view model, not to this entry
+    /// point, because a save and a close use them too.</item>
+    /// <item>The write delegate can start a task and not await it.</item>
+    /// <item>The end step is not part of this method. After a write in place, every caller calls
+    /// <see cref="EndOutsideChangeAsync"/> itself (Replace Resource, the hex editor, the text editor, a helper), which
+    /// sets the status and loads the resource again. A command that forgets it leaves the editor on the old data, and
+    /// a commit from the editor then writes the old data over the new.</item>
+    /// </list>
+    /// Every command that writes the data of a resource after an await is listed in the summary, and a new one must use
+    /// this method and end with <see cref="EndOutsideChangeAsync"/>: the code review checks that, as the tests of
+    /// issues #227 and #238 check the commands that exist. This is enough for now, because the list is short and each
+    /// command has tests. A follow-up change moves the end step into this method.
+    /// </para>
+    /// <para>
+    /// A replace that adds a new entry and marks the old one deleted (Add Resource, the commit of the text editor or a
+    /// helper, an import, the DBC clean up) goes through <see cref="SupersedeEntry"/>, which drops uncommitted edits of
+    /// the old entry with no await. The compiler does not enforce it, but every replace of that kind goes through
+    /// <see cref="NewResource"/> or the DBC clean up, which call it. A command that asks here first keeps the question:
+    /// the drop only catches edits that are left after it. An operation that holds the busy state (an import, the DBC
+    /// clean up, a merge of names) cannot ask, because no commit is possible then: it drops the edits, and a message
+    /// says so (SupersedeEntry and EndReplacedEditsDrop, MergeNameMapCoreAsync).
     /// </para>
     /// <para>
     /// The source, the planned differences from legacy and the cases of the question are in the remarks of
@@ -157,15 +179,28 @@ public partial class MainWindowViewModel
         /// ends the command: it loads the row again if the command stops after a Discard at the question emptied the
         /// editor area.
         /// </summary>
-        public static Task<T> RunAsync<T>(MainWindowViewModel vm, ResourceItemViewModel item,
+        /// <remarks>
+        /// The run goes on only if <paramref name="write"/> was called and its result goes on. The result of
+        /// <paramref name="stop"/> never counts as going on, even if its <see cref="IOutsideChangeResult.GoesOn"/> is
+        /// true: else a stop after a Discard would leave the row selected with an empty editor area, which is the defect
+        /// of issue #238 point 2.
+        /// </remarks>
+        public static async Task<T> RunAsync<T>(MainWindowViewModel vm, ResourceItemViewModel item,
             IResourceIndexEntry entry, int packageSession, Func<OutsideChangeTarget, T> stop,
             Func<IResourceIndexEntry, T> write)
-            where T : IOutsideChangeResult =>
-            vm.RunStoppableForResultAsync(async run =>
+            where T : IOutsideChangeResult
+        {
+            var outcome = await vm.RunStoppableForResultAsync(async run =>
             {
                 var target = await FindEntryAndResolveEditsAsync(vm, run, item, entry, packageSession);
-                return target.Entry is { } current ? write(current) : stop(target);
-            }, static result => result.GoesOn);
+                if (target.Entry is { } current) return (Result: write(current), Wrote: true);
+
+                var stopped = stop(target);
+                Debug.Assert(!stopped.GoesOn, "the result of a stop must not go on");
+                return (Result: stopped, Wrote: false);
+            }, static result => result.Wrote && result.Result.GoesOn);
+            return outcome.Result;
+        }
 
         /// <summary>
         /// Finds the entry that a change from outside the built-in editor writes into. If the resource of that entry is

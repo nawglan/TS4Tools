@@ -642,10 +642,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// the data is written (<see cref="ChangeFromOutsideEditorAsync"/>, issue #227): Replace Resource, the hex
     /// editor and the commit of the text editor or a helper. They call this method with no await after the question,
     /// so the resource that they replaced normally has no uncommitted edits here, and the note is not added for them.
-    /// Three cases add the note. The merge of names into the name map (MergeNameMapCoreAsync) does not ask: legacy does
-    /// not ask there either (legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs lines 209-210). An
-    /// import or the DBC clean up that replaced the resource with a new entry cannot ask under its busy state
-    /// (<see cref="DropEditsOfReplacedResourceAsync"/>). And
+    /// Two cases add the note. The merge of names into the name map (MergeNameMapCoreAsync) does not ask: legacy does
+    /// not ask there either (legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs lines 209-210). And
     /// edits that no command can write stay after the answer Commit (<see cref="CommitResult.NothingToCommit"/>):
     /// they are dropped with the data that they were made on. The test stays here for every caller, so that a caller
     /// that has edits left at this point never drops them without a word.

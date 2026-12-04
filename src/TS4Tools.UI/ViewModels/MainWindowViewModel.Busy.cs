@@ -171,6 +171,10 @@ public partial class MainWindowViewModel
         ResetProgress();
         CanStopBusy = false;
         IsBusy = false;
+
+        // Every operation passes here, also when it is stopped or fails, so this is where a drop of uncommitted edits
+        // is reported (SupersedeEntry).
+        if (operation.ReplacedEditsDropped is { } drop) EndReplacedEditsDrop(drop);
     }
 
     /// <summary>
@@ -354,10 +358,22 @@ public partial class MainWindowViewModel
         internal bool NameMapFailureShown { get; set; }
 
         /// <summary>
-        /// Whether the operation showed the message that it dropped the uncommitted edits of a resource that it
-        /// replaced (DropEditsOfReplacedResourceAsync). It is shown once per operation.
+        /// The uncommitted edits that the operation dropped because it replaced their resource (SupersedeEntry), or
+        /// null. The end of the busy state tells the user, once per operation (EndReplacedEditsDrop).
         /// </summary>
-        internal bool ReplacedEditsDroppedShown { get; set; }
+        internal ReplacedEditsDrop? ReplacedEditsDropped { get; private set; }
+
+        /// <summary>Records a drop of uncommitted edits (see <see cref="ReplacedEditsDropped"/>).</summary>
+        /// <param name="drop">The drop.</param>
+        /// <remarks>
+        /// The first drop counts. A second one cannot happen today: after a drop no resource has uncommitted edits,
+        /// and the editor is disabled while the operation holds the state.
+        /// </remarks>
+        internal void RecordReplacedEditsDropped(ReplacedEditsDrop drop)
+        {
+            Debug.Assert(ReplacedEditsDropped == null, "an operation drops uncommitted edits at most once");
+            ReplacedEditsDropped ??= drop;
+        }
 
         /// <summary>
         /// Whether Stop is available. An operation sets it to false for a step that must not be interrupted.

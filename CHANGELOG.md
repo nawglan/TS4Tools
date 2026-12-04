@@ -226,12 +226,21 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
 - Add Resource with "Replace duplicates" now asks "Commit changes to ...?" before it replaces a resource that has
   uncommitted edits in the built-in editor. 0.5.0 asked after the old resource was marked deleted, and Commit wrote
   the edits into the resource that the next save drops. Commit and Discard work as for Replace Resource. Cancel adds
-  nothing, keeps the edits, and the status bar says "Resource not added: the commit prompt was cancelled".
+  nothing, keeps the edits, and the status bar says "Resource not added: the commit prompt was cancelled". The
+  question does not block the window. If another change replaces the resource, or the package is closed, while the
+  question is open, Add Resource now stops after Commit or Discard too, adds nothing, and the status bar says why
+  (for example "Resource not added: another change replaced the resource with that key"). 0.5.0 always added the
+  resource. Run the command again to add it.
 - An import with "Replace duplicates" (Import, Paste, a dropped file, Import DDS as DST, Import Thumbnails, Merge
   Packages, Import from Package, Replace Selected Resources from Package(s), Import DBC) and Clean Up DBC Import now
-  drop the uncommitted edits of a resource that they replace, and a message says so. They hold the busy state, so no
+  drop the uncommitted edits of a resource that they replace, when they replace it. They hold the busy state, so no
   commit is possible. 0.5.0 kept the edits, and a later commit wrote them into the resource that the next save drops.
-  If the replaced resource is selected, the editor shows its data again.
+  When the command ends, also when it is stopped or fails, one message names the resource: "A new resource replaced
+  .... The uncommitted changes to it in the editor were dropped." An import that selects the resource it adds (an
+  import of one resource, Import DDS as DST) shows the new resource. After a command that selects nothing (a batch,
+  Clean Up DBC Import), the replaced resource stays selected. Its editor is empty while the command runs. Then it
+  shows the data of the replaced resource again, which is marked deleted until the next save. If the import saves
+  the package (auto-save), the save removes the replaced resource, and nothing is selected.
 - Closing the window, or the package (Close Package, New, Open), is now refused if the user edited a resource while the
   close was in progress, for example while the save prompt or the save was open. The status bar says "A resource was
   edited while the close was in progress. Try again: the new edits are not committed." The edits stay in the editor,

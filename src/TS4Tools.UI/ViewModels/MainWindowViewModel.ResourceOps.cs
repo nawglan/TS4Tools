@@ -202,23 +202,153 @@ public partial class MainWindowViewModel
     /// (<see cref="_supersededEntries"/>): a change from outside the built-in editor that was started on the entry
     /// is refused from here on (<see cref="ChangeFromOutsideEditorAsync"/>). Every operation that replaces a resource with a
     /// new entry marks the old one through this method (<see cref="NewResource"/>, the DBC clean up). If the entry is
-    /// loaded with uncommitted edits, the caller must deal with them, or a later commit writes them into the entry that
-    /// the next save drops (issue #238 point 1): a command asks first (<see cref="ChangeFromOutsideEditorAsync"/>), and
-    /// an operation that holds the busy state drops them (<see cref="DropEditsOfReplacedResourceAsync"/>).
+    /// loaded with uncommitted edits, this method drops them, with no await (<see cref="DropEditsOfSupersededEntry"/>):
+    /// a later commit would write them into the entry that the next save drops (issue #238 point 1).
     /// </summary>
     /// <param name="package">The open package.</param>
     /// <param name="entry">The entry that is replaced.</param>
+    /// <param name="owner">The holder of the operation that replaces the entry, or null for a command that does not
+    /// hold the busy state.</param>
+    /// <returns>The row whose uncommitted edits were dropped, or null if none were.</returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1725-1728 (NewResource: DeleteResource of the
     /// replaced entry). The record has no legacy counterpart: the legacy window is blocked while a helper or an
     /// editor runs.
+    /// <para>
+    /// What a caller gets for free, and what it must do. The drop is here, so no caller can leave uncommitted edits on a
+    /// superseded entry. A caller that holds the busy state passes its holder: the drop is recorded on it, and the end of
+    /// the busy state tells the user and loads the replaced row again if it is still selected
+    /// (<see cref="EndReplacedEditsDrop"/>). Such a caller must do nothing more, also when it stops or fails later. A
+    /// caller with no holder gets the row back, from here or from the out value of <see cref="NewResource"/>. It must
+    /// say in its status that the edits were dropped (<see cref="EditsDroppedNote"/>), and it must load what the editor
+    /// shows next: Add Resource and the commit of an external program select the new row, which loads it. A command
+    /// that asks about the edits first (<see cref="ChangeFromOutsideEditorAsync"/>) still asks: the drop here only
+    /// catches the edits that are left after the question, and the edits of a replace that does not ask.
+    /// </para>
+    /// <para>
+    /// A planned difference from legacy. Legacy NewResource (legacy_references/Sims4Tools/s4pe/MainForm.cs lines
+    /// 1716-1742) marks the resource deleted and keeps its edits. It is called from Add Resource (lines 1454-1482),
+    /// from AfterEdit (lines 3232-3239), and from the imports (Import/Import.cs lines 779-808 ImportFile, 810-827
+    /// ImportStream, 463-471 the package import). A command that selects the new row then asks "Commit changes to
+    /// ...?" (MainForm.cs lines 2609-2642), and Commit writes the edits into the entry that the next save drops, with no
+    /// message. A batch does not select a row, and a later commit does the same. The port drops the edits instead, and
+    /// the user is told.
+    /// </para>
     /// </remarks>
-    private void SupersedeEntry(DbpfPackage package, IResourceIndexEntry entry)
+    private ResourceItemViewModel? SupersedeEntry(DbpfPackage package, IResourceIndexEntry entry, BusyOperation? owner)
     {
         package.DeleteResource(entry);
+        var dropped = DropEditsOfSupersededEntry(entry, owner);
         RefreshItemsFor(entry);
         _supersededEntries.AddOrUpdate(entry, SupersededMarker);
+        return dropped;
     }
+
+    /// <summary>
+    /// The drop of <see cref="SupersedeEntry"/>: if <paramref name="entry"/> is the entry of the row that is loaded with
+    /// uncommitted edits, empties the editor area and records the drop on <paramref name="owner"/>.
+    /// </summary>
+    /// <param name="entry">The entry that is superseded.</param>
+    /// <param name="owner">The holder of the operation, or null.</param>
+    /// <returns>The row whose edits were dropped, or null.</returns>
+    /// <remarks>
+    /// The edits are dropped with the data that they were made on, as EndOutsideChangeAsync drops them after a change
+    /// in place. No await: the package, the rows and the editor stay consistent at every await of the caller.
+    /// <para>
+    /// What the editor area shows. If the row is selected, the selection stays, and the details show the type and the
+    /// key of the row with no info, as while a load runs (as EmptyEditorAfterDiscard does). A caller with no holder
+    /// selects the new row next, and that loads it. A holder that selects the new row (an import of one resource)
+    /// loads it the same way, so the replaced row is never loaded first. A batch selects nothing, and it holds the busy
+    /// state, where no resource is loaded. So the row stays selected with an empty editor area until the batch ends,
+    /// and the end of the busy state loads it again (<see cref="EndReplacedEditsDrop"/>, which uses the checks of
+    /// <see cref="RestoreEditorAfterStop"/>). The list and the editor are disabled while the batch runs, so the user
+    /// cannot act on the empty editor area meanwhile. If another row is selected, the commit prompt of a selection
+    /// change away from the loaded row is open (<see cref="HandleSelectedResourceChangedAsync"/>): the editor area is
+    /// emptied, and the answer to that prompt loads the selected row and finds no edits.
+    /// </para>
+    /// </remarks>
+    private ResourceItemViewModel? DropEditsOfSupersededEntry(IResourceIndexEntry entry, BusyOperation? owner)
+    {
+        if (!IsResourceDirty || _loadedResourceItem is not { } row || !ReferenceEquals(row.Entry, entry)) return null;
+
+        var selected = ReferenceEquals(SelectedResource, row);
+        var name = GetResourceDisplayName(row);
+        ClearEditorArea();
+        if (selected) SelectedResourceInfo = string.Empty;
+        owner?.RecordReplacedEditsDropped(new ReplacedEditsDrop(name, selected ? row : null, _packageSession,
+            _detailsLoadVersion));
+        return row;
+    }
+
+    /// <summary>
+    /// The uncommitted edits that an operation that holds the busy state dropped, because it replaced their resource
+    /// (<see cref="DropEditsOfSupersededEntry"/>).
+    /// </summary>
+    /// <param name="ResourceName">The name of the resource at the drop (<see cref="GetResourceDisplayName"/>).</param>
+    /// <param name="SelectedRow">The row, if it was selected at the drop; else null. The end of the busy state loads
+    /// it again if nothing changed the selection or loaded a row since.</param>
+    /// <param name="PackageSession"><see cref="_packageSession"/> at the drop.</param>
+    /// <param name="LoadVersion"><see cref="_detailsLoadVersion"/> at the drop.</param>
+    internal sealed record ReplacedEditsDrop(string ResourceName, ResourceItemViewModel? SelectedRow, int PackageSession,
+        int LoadVersion);
+
+    /// <summary>
+    /// Tells the user that the operation <paramref name="operation"/> dropped uncommitted edits (see
+    /// <see cref="SupersedeEntry"/>), and loads the replaced row again if it is still selected. Called by
+    /// <see cref="EndBusy"/>, which every operation passes, also when it is stopped or fails.
+    /// </summary>
+    /// <param name="drop">The drop that the operation recorded.</param>
+    /// <remarks>
+    /// The message is shown once per operation, after the busy state is released, so the rows and the package are
+    /// consistent. An operation sets its own status at its end, which would hide a note in the status bar, so a message
+    /// tells the user, as the merge of names does for the name map (MergeNameMapCoreAsync). The message names the
+    /// resource: after a batch of many files the user must know which edits are gone. The message is started, not
+    /// awaited, because the end of the busy state is synchronous. The command can still show its own end dialog (a
+    /// stop report) after it, and then both dialogs are open until the user closes them.
+    /// <see cref="ReplacedEditsNoticeTask"/> completes when the message is closed. No legacy counterpart (see the
+    /// planned difference in <see cref="SupersedeEntry"/>).
+    /// </remarks>
+    private void EndReplacedEditsDrop(ReplacedEditsDrop drop)
+    {
+        if (drop.SelectedRow is { } row)
+        {
+            // The checks of RestoreEditorAfterStop are the right ones here: the package, the selection and the load
+            // version must be as the drop left them. The status of the operation is set after this, so a load that
+            // fails adds its text to that status.
+            RestoreEditorAfterStop(new EditorEmptiedByDiscard(row, drop.PackageSession, drop.LoadVersion), StatusMessage);
+        }
+
+        _replacedEditsNoticeTask = ShowReplacedEditsDroppedAsync(drop.ResourceName);
+    }
+
+    /// <summary>Shows <see cref="ReplacedResourceEditsDroppedMessage"/> for <paramref name="resourceName"/>.</summary>
+    private async Task ShowReplacedEditsDroppedAsync(string resourceName)
+    {
+        try
+        {
+            await ResourceOpsDialogs.ShowMessageAsync(ReplacedResourceEditsDroppedMessage(resourceName),
+                "Uncommitted Changes");
+        }
+        catch (Exception ex)
+        {
+            // The status belongs to the operation, so a failure of the message goes to Debug only.
+            Debug.WriteLine($"[TS4Tools] The message about the dropped edits failed: {ErrorText.Full(ex)}");
+        }
+    }
+
+    /// <summary>The message after an operation dropped the uncommitted edits of a resource that it replaced.</summary>
+    /// <param name="resourceName">The name of the resource (<see cref="GetResourceDisplayName"/>): a resource name
+    /// or a TGI key, never a path.</param>
+    internal static string ReplacedResourceEditsDroppedMessage(string resourceName) =>
+        $"A new resource replaced {resourceName}. The uncommitted changes to it in the editor were dropped.";
+
+    private Task _replacedEditsNoticeTask = Task.CompletedTask;
+
+    /// <summary>
+    /// Completes when the message of the most recent operation that dropped uncommitted edits is closed
+    /// (<see cref="EndReplacedEditsDrop"/>). Completed if no such message was shown.
+    /// </summary>
+    internal Task ReplacedEditsNoticeTask => _replacedEditsNoticeTask;
 
     private void RefreshItemsFor(IResourceIndexEntry entry)
     {
@@ -338,6 +468,9 @@ public partial class MainWindowViewModel
     /// <param name="data">Its data.</param>
     /// <param name="dups">What to do if a resource with the key exists.</param>
     /// <param name="compress">Whether to compress it (ZLIB) when the package is saved.</param>
+    /// <param name="editsDroppedOf">The row whose uncommitted edits in the editor were dropped because the new entry
+    /// replaced its resource (<see cref="SupersedeEntry"/>), or null. A caller with an <paramref name="owner"/> can
+    /// ignore it: the end of the busy state tells the user. A caller with none must tell the user.</param>
     /// <param name="owner">The holder of the batch that adds the resource; null for work that does not hold the busy
     /// state (Add Resource, the commit of an external editor), which waited until the state was released.</param>
     /// <param name="replacing">The live entry with <paramref name="key"/> that counts as the existing resource. If it
@@ -346,16 +479,20 @@ public partial class MainWindowViewModel
     /// <returns>The new entry, or null if a duplicate was rejected or another operation holds the busy state (the
     /// status bar then says so).</returns>
     /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1710-1735 (NewResource). A replaced
+    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1716-1742 (NewResource). A replaced
     /// duplicate is only marked deleted (Package.DeleteResource), so it stays listed until saved.
     /// <paramref name="replacing"/> is a planned difference from legacy (issue #168): legacy always finds the
-    /// existing resource by key, and in legacy the list cannot change while a helper runs.
+    /// existing resource by key, and in legacy the list cannot change while a helper runs. The drop of uncommitted
+    /// edits of the replaced resource is a planned difference from legacy too (issue #238 point 1, see
+    /// <see cref="SupersedeEntry"/>).
     /// </remarks>
     internal IResourceIndexEntry? NewResource(ResourceKey key, ReadOnlyMemory<byte> data, ImportDuplicateHandling dups,
-        bool compress, BusyOperation? owner = null, IResourceIndexEntry? replacing = null)
+        bool compress, out ResourceItemViewModel? editsDroppedOf, BusyOperation? owner = null,
+        IResourceIndexEntry? replacing = null)
     {
         Debug.Assert(replacing == null || (replacing.Key == key && !replacing.IsDeleted),
             "the entry to replace is a live entry with the key");
+        editsDroppedOf = null;
 
         // Only the holder of the busy state may add, and not while its own save writes the package.
         if (_package == null || RefuseWhileBusy(owner) || RefuseWhileSaving()) return null;
@@ -370,14 +507,14 @@ public partial class MainWindowViewModel
 
             if (dups == ImportDuplicateHandling.Replace)
             {
-                SupersedeEntry(_package, existing);
+                editsDroppedOf = SupersedeEntry(_package, existing, owner);
             }
         }
 
         var entry = _package.AddResource(key, data, rejectDuplicates: false);
         if (entry == null) return null;
 
-        // Source: MainForm.cs line 1730 (rie.Compressed = compress ? 0x5A42 : 0)
+        // Source: MainForm.cs line 1737 (rie.Compressed = compress ? 0x5A42 : 0)
         _package.SetCompression(entry, compress ? ZlibCompression : (ushort)0);
         SetPackageDirty(true);
         return entry;
@@ -582,7 +719,7 @@ public partial class MainWindowViewModel
     /// Adds a new, empty resource whose key, name and compression are chosen in the Resource Details dialog.
     /// </summary>
     /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1454-1482 (ResourceAdd) and lines 1710-1735
+    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1454-1482 (ResourceAdd) and lines 1716-1742
     /// (NewResource: with Replace, the resource with the key is marked deleted).
     /// <para>
     /// A planned difference from legacy (issue #238 point 1): if the new resource replaces a resource that is loaded
@@ -592,6 +729,12 @@ public partial class MainWindowViewModel
     /// and Commit writes the edits into the entry that the next save drops, with no message. Here Commit writes the
     /// edits into the live entry, and the new resource then replaces them, as Replace Resource does. Discard drops
     /// them. Cancel stops the command: nothing is added, and the edits stay.
+    /// </para>
+    /// <para>
+    /// The question does not block the window. If the situation changes while it is open, the command stops after
+    /// Commit or Discard too, and the status says why ("Resource not added: ..."): another change replaced the
+    /// resource, the package was closed or another one opened, or the resource is no longer in the package. Nothing
+    /// is lost: the user can run the command again. 0.5.0 always added the resource.
     /// </para>
     /// </remarks>
     [RelayCommand(CanExecute = nameof(IsIdle))]
@@ -695,18 +838,17 @@ public partial class MainWindowViewModel
         var replaced = replacing is { IsDeleted: false } live && live.Key == key ? live : null;
 
         // Edits that are still loaded here belong to a resource that the question did not ask about, or no command can
-        // write them (CommitResult.NothingToCommit). If the new entry replaces their resource, they are dropped with the
-        // data that they were made on, as in CommitEditedDataAsync, and the status says so. Else the selection of the
-        // new row would ask about them, and Commit would write them into the entry that the next save drops.
-        var edits = CaptureLoadedEdits();
-        var entry = NewResource(key, ReadOnlyMemory<byte>.Empty, dups, compress, replacing: replaced);
+        // write them (CommitResult.NothingToCommit). If the new entry replaces their resource, NewResource drops them
+        // (SupersedeEntry), and the status says so. The selection of the new row then asks nothing.
+        var entry = NewResource(key, ReadOnlyMemory<byte>.Empty, dups, compress, out var editsDroppedOf,
+            replacing: replaced);
         if (entry == null)
         {
             StatusMessage = "A resource with that key already exists";
             return AddedResource.None;
         }
 
-        // Source: MainForm.cs line 1475 ("Ensure there's an actual resource in the package": the new
+        // Source: MainForm.cs line 1476 ("Ensure there's an actual resource in the package": the new
         // entry gets the data of a newly created wrapper for its type)
         try
         {
@@ -719,9 +861,7 @@ public partial class MainWindowViewModel
             Debug.WriteLine($"CreateNewResource failed for {key}: {ErrorText.Of(ex)}");
         }
 
-        var editsDropped = WasReplaced(edits);
-        if (editsDropped) ClearEditorArea();
-        return new AddedResource(AddResourceItem(entry, select: true), editsDropped);
+        return new AddedResource(AddResourceItem(entry, select: true), editsDroppedOf != null);
     }
 
     /// <summary>The result of the write of <see cref="AddResourceAsync"/>.</summary>
@@ -735,60 +875,6 @@ public partial class MainWindowViewModel
         /// <inheritdoc/>
         public bool GoesOn => Item != null;
     }
-
-    /// <summary>
-    /// The row that is loaded with uncommitted edits, and its entry, captured before a step that can replace the
-    /// resource with a new entry (<see cref="CaptureLoadedEdits"/>, <see cref="WasReplaced"/>).
-    /// </summary>
-    private readonly record struct LoadedEdits(ResourceItemViewModel Row, IResourceIndexEntry Entry);
-
-    /// <summary>The row that is loaded with uncommitted edits, if its entry is not replaced already; else null.</summary>
-    private LoadedEdits? CaptureLoadedEdits() =>
-        IsResourceDirty && _loadedResourceItem is { Entry: { } entry } row && !_supersededEntries.TryGetValue(entry, out _)
-            ? new LoadedEdits(row, entry)
-            : null;
-
-    /// <summary>Whether a step since <see cref="CaptureLoadedEdits"/> replaced the entry of the edits.</summary>
-    private bool WasReplaced(LoadedEdits? edits) =>
-        edits is { } captured && _supersededEntries.TryGetValue(captured.Entry, out _);
-
-    /// <summary>
-    /// After an import or the DBC clean up replaced resources with new entries (<see cref="SupersedeEntry"/>): if one
-    /// of them was loaded with uncommitted edits, drops the edits with the data that they were made on, and a message
-    /// says so, once for each operation.
-    /// </summary>
-    /// <param name="edits">The loaded edits, captured before the step (<see cref="CaptureLoadedEdits"/>).</param>
-    /// <param name="busy">The holder of the operation.</param>
-    /// <remarks>
-    /// A planned difference from legacy (issue #238 point 1). Legacy NewResource (legacy_references/Sims4Tools/s4pe/
-    /// MainForm.cs lines 1710-1735, called from Import/Import.cs lines 763-826 and 441-447) marks the resource deleted
-    /// and keeps its edits. The import then selects the new row, and the selection change asks "Commit changes to
-    /// ...?" (MainForm.cs lines 2609-2642). Commit writes the edits into the entry that the next save drops, with no
-    /// message. A batch does not select a row, and a later commit does the same.
-    /// <para>
-    /// The port cannot ask, as Add Resource does: the operation holds the busy state, where no commit is possible. An
-    /// import of one resource takes the key in its dialog, which runs under the busy state so that the package stays
-    /// the same, and a batch learns its keys only when it reads its files or packages. So the edits are dropped, as the
-    /// merge of names into the name map drops the edits of the name map (MergeNameMapCoreAsync). The drop ends as every
-    /// change from outside the editor (<see cref="EndOutsideChangeAsync"/>): if the replaced resource is selected, it
-    /// is loaded again and shows its data, else the editor area is emptied (the commit prompt of a selection change
-    /// away from it is open, and its answer finds no edits). The status gets <see cref="EditsDroppedNote"/>. Every
-    /// operation sets its own status at its end, so a message tells the user, as for the name map.
-    /// </para>
-    /// </remarks>
-    private async Task DropEditsOfReplacedResourceAsync(LoadedEdits? edits, BusyOperation busy)
-    {
-        if (!WasReplaced(edits)) return;
-        var (row, entry) = edits!.Value;
-        if (!await EndOutsideChangeAsync(row, entry, StatusMessage) || busy.ReplacedEditsDroppedShown) return;
-
-        busy.ReplacedEditsDroppedShown = true;
-        await ResourceOpsDialogs.ShowMessageAsync(ReplacedResourceEditsDroppedMessage, "Uncommitted Changes");
-    }
-
-    /// <summary>The message after an operation dropped uncommitted edits of a resource that it replaced.</summary>
-    internal const string ReplacedResourceEditsDroppedMessage =
-        "A resource that had uncommitted changes in the editor was replaced. The changes were dropped.";
 
     /// <summary>
     /// Duplicates the selected resources (same key, same data and compression).
@@ -1490,13 +1576,10 @@ public partial class MainWindowViewModel
         }
 
         if (!EnsureWritable(busy)) return new(false, merged, failed);
-        var edits = CaptureLoadedEdits();
-        var entry = NewResource(tgin.Key, data, dups, compress, busy);
+        // If the new entry replaces a resource with uncommitted edits, NewResource drops them, and the end of the busy
+        // state tells the user (SupersedeEntry). Nothing awaits between the new entry and its row.
+        var entry = NewResource(tgin.Key, data, dups, compress, out _, busy);
         if (entry == null) return new(false, merged, failed);
-
-        // Before the selection of the new row: that selection would ask about the edits of the replaced resource, and
-        // Commit would write them into the entry that the next save drops (issue #238 point 1).
-        await DropEditsOfReplacedResourceAsync(edits, busy);
         AddResourceItem(entry, select, refreshList: select, busy);
         return new(true, merged, failed);
     }
@@ -1792,14 +1875,15 @@ public partial class MainWindowViewModel
                 Debug.Assert(ReferenceEquals(_package, package) && packageSession == _packageSession,
                     "the package cannot change while the busy state is held");
 
-                var edits = CaptureLoadedEdits();
-                var newEntry = NewResource(dupKey, mergedStbl.Data, ImportDuplicateHandling.Allow, compress: true, busy);
+                var newEntry = NewResource(dupKey, mergedStbl.Data, ImportDuplicateHandling.Allow, compress: true,
+                    out _, busy);
                 foreach (var old in olds)
                 {
                     if (newEntry != null)
                     {
-                        // The merged table replaces each old one (see SupersedeEntry).
-                        SupersedeEntry(package, old);
+                        // The merged table replaces each old one (see SupersedeEntry). If one of them is loaded with
+                        // uncommitted edits, they are dropped, and the end of the busy state tells the user.
+                        SupersedeEntry(package, old, busy);
                     }
                     else
                     {
@@ -1811,7 +1895,6 @@ public partial class MainWindowViewModel
                 }
                 if (newEntry != null)
                 {
-                    await DropEditsOfReplacedResourceAsync(edits, busy);
                     AddResourceItem(newEntry, select: false, refreshList: false);
                 }
                 merged++;
@@ -2599,16 +2682,15 @@ public partial class MainWindowViewModel
 
                     foreach (var (key, data) in toAdd)
                     {
-                        // Source: Import.cs lines 441-447 (with Allow, only types in dupsList may be duplicated;
+                        // Source: Import.cs lines 426-433 (with Allow, only types in dupsList may be duplicated;
                         // other types replace)
                         var dupThis = dups == ImportDuplicateHandling.Allow && dupsList != null && !dupsList.Contains(key.ResourceType)
                             ? ImportDuplicateHandling.Replace
                             : dups;
-                        var edits = CaptureLoadedEdits();
-                        var entry = NewResource(key, data, dupThis, compress, busy);
+                        // A drop of uncommitted edits is recorded on busy and reported at its end (SupersedeEntry).
+                        var entry = NewResource(key, data, dupThis, compress, out _, busy);
                         if (entry != null)
                         {
-                            await DropEditsOfReplacedResourceAsync(edits, busy);
                             AddResourceItem(entry, select: false, refreshList: false);
                             result.Resources++;
                             sourceChanged = true;

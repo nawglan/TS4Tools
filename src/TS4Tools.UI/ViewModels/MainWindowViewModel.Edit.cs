@@ -422,18 +422,17 @@ public partial class MainWindowViewModel
             stop => IsPackageGone(packageSession)
                 ? EditCommit.PackageGone()
                 : EditCommit.NotApplied(stop.StopReason(EditLookupFailureReason)),
-            current => WriteEditedData(item, current, data));
+            current => WriteEditedData(current, data));
     }
 
     /// <summary>
     /// The write of <see cref="CommitEditedDataAsync"/>: the data of the program goes into <paramref name="current"/>,
     /// with no await since the lookup and the question (<see cref="ChangeFromOutsideEditorAsync"/>).
     /// </summary>
-    /// <param name="item">The row of the resource that was edited.</param>
     /// <param name="current">The entry that the package holds now for the resource.</param>
     /// <param name="data">The data that the program returned.</param>
     /// <returns>As <see cref="AfterEditAsync"/>.</returns>
-    private EditCommit WriteEditedData(ResourceItemViewModel item, IResourceIndexEntry current, byte[] data)
+    private EditCommit WriteEditedData(IResourceIndexEntry current, byte[] data)
     {
         if (current.IsDeleted)
         {
@@ -447,20 +446,18 @@ public partial class MainWindowViewModel
             return EditCommit.CommittedToMarkedDeleted(current);
         }
 
-        var newEntry = NewResource(current.Key, data, ImportDuplicateHandling.Replace, current.CompressionType != 0,
-            replacing: current);
-        if (newEntry == null) return EditCommit.Failed(StatusMessage);
-
         // The selection moves to the new row. If the old row is loaded, it normally has no uncommitted edits now:
         // they were committed or discarded above, with no await since, so the selection change asks nothing about
         // them. Edits that no command can write stay after the answer Commit (CommitResult.NothingToCommit). They were
-        // made on the data that the new entry replaces, so they are dropped here, as EndOutsideChangeAsync drops them
-        // for a change in place, and the status says so. Else the selection change would ask about them a second
-        // time. No legacy counterpart: legacy asks only after the new entry is selected.
-        var editsDropped = IsResourceDirty && IsRowOf(_loadedResourceItem, item, current);
-        if (editsDropped) ClearEditorArea();
+        // made on the data that the new entry replaces, so NewResource drops them (SupersedeEntry), as
+        // EndOutsideChangeAsync drops them for a change in place, and the status says so. Else the selection change
+        // would ask about them a second time. No legacy counterpart: legacy asks only after the new entry is selected.
+        var newEntry = NewResource(current.Key, data, ImportDuplicateHandling.Replace, current.CompressionType != 0,
+            out var editsDroppedOf, replacing: current);
+        if (newEntry == null) return EditCommit.Failed(StatusMessage);
+
         AddResourceItem(newEntry, select: true);
-        return EditCommit.Committed(editsDropped);
+        return EditCommit.Committed(editsDroppedOf != null);
     }
 
     /// <summary>
