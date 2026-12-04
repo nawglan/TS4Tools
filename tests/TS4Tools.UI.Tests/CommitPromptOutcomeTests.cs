@@ -121,6 +121,19 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         return editor;
     }
 
+    /// <summary>
+    /// Reads the bytes of a file that a view model can have open as its package. The package holds its file open
+    /// for writing, and on Windows a read that does not share the file for writing (File.ReadAllBytes) then fails.
+    /// </summary>
+    private static async Task<byte[]> ReadFileSharedAsync(string path)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.Asynchronous);
+        var bytes = new byte[stream.Length];
+        await stream.ReadExactlyAsync(bytes);
+        return bytes;
+    }
+
     private static async Task<byte[]> ReadFromFileAsync(string path, ResourceKey key)
     {
         await using var package = await DbpfPackage.OpenAsync(path);
@@ -420,7 +433,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         // picker for it. The prompt was not about that package. Commit and Cancel already stopped.
         var vm = await OpenAsync(await CreatePackageFileAsync());
         var other = await CreatePackageFileAsync("other.package");
-        var otherBefore = await File.ReadAllBytesAsync(other);
+        var otherBefore = await ReadFileSharedAsync(other);
         await SelectAsync(vm, StblKey);
         EditStringTable(vm, "edited");
         var savesStarted = 0;
@@ -455,7 +468,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
             vm.SelectedResource.Should().BeNull("the save does not load anything in the other package");
             vm.CurrentEditorViewModel.Should().BeNull();
             vm.IsPackageDirty.Should().BeFalse();
-            (await File.ReadAllBytesAsync(other)).Should().Equal(otherBefore);
+            (await ReadFileSharedAsync(other)).Should().Equal(otherBefore);
         }
     }
 
@@ -574,7 +587,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         // Save wrote the package that was opened during the read, and Save As opened its picker for it.
         var vm = await OpenAsync(await CreatePackageFileAsync());
         var other = await CreatePackageFileAsync("other.package");
-        var otherBefore = await File.ReadAllBytesAsync(other);
+        var otherBefore = await ReadFileSharedAsync(other);
         await SelectAsync(vm, StblKey);
         EditStringTable(vm, "edited");
         var savesStarted = 0;
@@ -607,7 +620,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         vm.IsPackageDirty.Should().BeFalse();
         vm.SelectedResource.Should().BeNull("the save does not load anything in the other package");
         vm.CurrentEditorViewModel.Should().BeNull();
-        (await File.ReadAllBytesAsync(other)).Should().Equal(otherBefore);
+        (await ReadFileSharedAsync(other)).Should().Equal(otherBefore);
     }
 
     [Fact]
