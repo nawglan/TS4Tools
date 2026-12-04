@@ -39,7 +39,7 @@ namespace TS4Tools.UI.ViewModels;
 /// not refuse because of a running operation, because that would drop its result without a message. It waits until
 /// no operation holds the state (<see cref="WaitUntilIdleAsync"/>, which also waits for a save), and it does not use
 /// an entry captured before the await: a save replaces every entry of the package. It gets the entry again
-/// (<see cref="ResolveEntryAfterAwaitAsync"/>), or reads with <see cref="ReadWithNoSaveAsync"/>, and then changes
+/// (<see cref="ChangeFromOutsideEditorAsync"/>), or reads with <see cref="ReadWithNoSaveAsync"/>, and then changes
 /// the package with no await in between. Work with an owner never calls these: it would wait for itself.</item>
 /// <item>An external edit (the text editor, the hex editor, a helper) is pending from the exit of its program until
 /// it is applied or declined, or until its data is kept (BeginExternalEdit in MainWindowViewModel.Edit.cs). The
@@ -225,54 +225,6 @@ public partial class MainWindowViewModel
     private bool IsPackageGone(int packageSession) => _package == null || packageSession != _packageSession;
 
     /// <summary>
-    /// Waits until no operation holds the busy state, then returns the entry of the open package that stands for a
-    /// resource captured before an await. Call this after every await between the capture of an entry and a change made through it.
-    /// A save re-reads the index and Save As reopens the package, so an entry captured before a save is no longer
-    /// part of the package, and a change made through it is lost without an error.
-    /// </summary>
-    /// <param name="item">The list row of the resource, if it has one. A save moves each row to its new entry by
-    /// position, so the row finds the right entry even if several resources have the same key.</param>
-    /// <param name="entry">The entry captured before the await.</param>
-    /// <param name="packageSession"><see cref="_packageSession"/> captured with the entry.</param>
-    /// <returns>
-    /// The current entry, or why there is none. <see cref="EntryLookupFailure.Gone"/>: no package or a different
-    /// package is open, the resource was deleted and saved, or its row is gone and no resource has its key.
-    /// <see cref="EntryLookupFailure.KeyNotUnique"/>: the row is gone and more than one resource has the key, marked
-    /// deleted or not (the right one cannot be told). <see cref="EntryLookupFailure.Superseded"/>: another change
-    /// replaced the resource, so its entry takes no change (<see cref="LookUpEntryToChange"/>). The entry can be one
-    /// that is marked deleted: its row and its entry stay until the next save.
-    /// </returns>
-    /// <remarks>No legacy counterpart: a legacy save blocks the UI thread, so nothing can await across it. A command
-    /// that replaces the data of a resource from outside the built-in editor calls
-    /// <see cref="FindEntryAndResolveEditsAsync"/> instead, which also asks about uncommitted edits of the
-    /// resource.</remarks>
-    internal async Task<EntryLookup> ResolveEntryAfterAwaitAsync(
-        ResourceItemViewModel? item, IResourceIndexEntry entry, int packageSession)
-    {
-        if (!await WaitUntilIdleInSamePackageAsync(packageSession)) return new(null, EntryLookupFailure.Gone);
-        return LookUpEntryToChange(item, entry);
-    }
-
-    /// <summary>
-    /// The entry of the open package that a change from outside the built-in editor (the text editor, a helper, the
-    /// hex editor, Replace Resource) goes into, or why there is none. As <see cref="LookUpCurrentEntry"/>, but an
-    /// entry that a replace superseded is refused (<see cref="EntryLookupFailure.Superseded"/>).
-    /// </summary>
-    /// <param name="item">The list row of the resource, if it has one.</param>
-    /// <param name="entry">The entry captured earlier.</param>
-    /// <remarks>
-    /// No legacy counterpart: the legacy window is blocked while the program runs, so no second change can replace
-    /// the resource before the first one is committed.
-    /// </remarks>
-    private EntryLookup LookUpEntryToChange(ResourceItemViewModel? item, IResourceIndexEntry entry)
-    {
-        var lookup = LookUpCurrentEntry(item, entry);
-        return lookup.Entry is { IsDeleted: true } found && _supersededEntries.TryGetValue(found, out _)
-            ? new(null, EntryLookupFailure.Superseded)
-            : lookup;
-    }
-
-    /// <summary>
     /// The entries that a replace superseded (<see cref="SupersedeEntry"/>: <see cref="NewResource"/> with
     /// <see cref="ImportDuplicateHandling.Replace"/>, and the DBC clean up): each is marked deleted, and a new live
     /// entry with its key holds the newer data. The deleted mark alone does not tell such an entry from one that the user marked. A
@@ -289,6 +241,18 @@ public partial class MainWindowViewModel
     private static readonly object SupersededMarker = new();
 
     /// <summary>
+    /// Whether a replace superseded <paramref name="entry"/>: it is marked deleted, and it is in
+    /// <see cref="_supersededEntries"/>. Such an entry takes no change: not from outside the built-in editor
+    /// (OutsideChange.LookUpEntryToChange), and not from the built-in editor (<see cref="OnResourceEdited"/>,
+    /// <see cref="CommitCurrentResource"/>). It is one test, so that both sides follow the same rule. When the user
+    /// changes the mark of the entry (<see cref="ToggleDeleted"/>) or its key, the entry leaves the table, and it takes
+    /// changes again.
+    /// </summary>
+    /// <param name="entry">The entry.</param>
+    private bool IsSuperseded(IResourceIndexEntry entry) =>
+        entry.IsDeleted && _supersededEntries.TryGetValue(entry, out _);
+
+    /// <summary>
     /// The entry of the open package for a resource captured earlier, or null. A caller that must say why there is
     /// none uses <see cref="LookUpCurrentEntry"/>.
     /// </summary>
@@ -298,7 +262,7 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// The entry of the open package for a resource captured earlier, or why there is none (see
-    /// <see cref="ResolveEntryAfterAwaitAsync"/>). The caller made sure that the same package is open and that no
+    /// OutsideChange.ResolveEntryAfterAwaitAsync in MainWindowViewModel.OutsideChange.cs). The caller made sure that the same package is open and that no
     /// save is running.
     /// </summary>
     /// <param name="item">The list row of the resource, if it has one.</param>
@@ -371,7 +335,8 @@ public partial class MainWindowViewModel
 
         /// <summary>
         /// Another change replaced the resource: its entry is marked deleted and a new entry holds the newer data
-        /// (<see cref="_supersededEntries"/>). Only <see cref="LookUpEntryToChange"/> gives this reason.
+        /// (<see cref="_supersededEntries"/>). Only the lookup of a change from outside the editor gives this reason
+        /// (<see cref="ChangeFromOutsideEditorAsync"/>).
         /// </summary>
         Superseded,
     }

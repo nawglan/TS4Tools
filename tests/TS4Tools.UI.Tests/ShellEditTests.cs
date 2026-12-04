@@ -285,7 +285,7 @@ public sealed class ShellEditTests
 
         await vm.EditInTextEditorCommand.ExecuteAsync(null);
 
-        vm.StatusMessage.Should().Be("Text editor changes not committed");
+        vm.StatusMessage.Should().Be("Text editor changes not committed. The changes were dropped.");
         vm.Resources.Should().HaveCount(rows);
         vm.Resources.Should().OnlyContain(r => !r.IsDeleted);
     }

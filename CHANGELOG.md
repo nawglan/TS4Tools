@@ -209,9 +209,13 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
   resource has new edits. Cancel still stops the change.
 - The question about the data of the text editor or a helper has a new text: "An external program changed ....
   Commit its changes?". 0.5.0 asked "Commit changes to ...?", the same text as the question about the edits in the
-  built-in editor, which can follow it. The buttons and the default button do not change.
+  built-in editor, which can follow it. The buttons do not change.
 - Cancel at the question about the data of the text editor or a helper now keeps that data in a file, and the status
   bar says where. 0.5.0 dropped it, as for No.
+- The default button of that question is now Cancel, as for the question about unsaved changes. Enter keeps the data
+  in a file. 0.5.0 had No as the default, which dropped the data. The text now ends with "No drops the changes. Cancel
+  keeps them in a file." After No, the status bar ends with "The changes were dropped." (for example "Text editor
+  changes not committed. The changes were dropped.").
 - The status bar can say "Nothing committed: the changes were already committed or dropped while the prompt was
   open" when the edits of a commit prompt ended while it was open: after Commit at the prompt of a selection change,
   a save or a close, and after Cancel at the prompt of a selection change that loads the resource again.
@@ -219,6 +223,39 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
   uncommitted edits in the editor, the edits are dropped as before, and a message now says so. This is also true
   when the commit prompt of a selection change away from the name map is open, which is always the case for Add
   Resource.
+- Add Resource with "Replace duplicates" now asks "Commit changes to ...?" before it replaces a resource that has
+  uncommitted edits in the built-in editor. 0.5.0 asked after the old resource was marked deleted, and Commit wrote
+  the edits into the resource that the next save drops. Commit and Discard work as for Replace Resource. Cancel adds
+  nothing, keeps the edits, and the status bar says "Resource not added: the commit prompt was cancelled". The
+  question does not block the window. If another change replaces the resource, or the package is closed, while the
+  question is open, Add Resource now stops after Commit or Discard too, adds nothing, and the status bar says why
+  (for example "Resource not added: another change replaced the resource with that key"). 0.5.0 always added the
+  resource. Run the command again to add it.
+- An import with "Replace duplicates" (Import, Paste, a dropped file, Import DDS as DST, Import Thumbnails, Merge
+  Packages, Import from Package, Replace Selected Resources from Package(s), Import DBC) and Clean Up DBC Import now
+  drop the uncommitted edits of a resource that they replace, when they replace it. They hold the busy state, so no
+  commit is possible. 0.5.0 kept the edits, and a later commit wrote them into the resource that the next save drops.
+  When the command ends, also when it is stopped or fails, one message names the resource: "A new resource replaced
+  X. The uncommitted changes to it in the editor were dropped. X is marked deleted: edit the new resource." A stop
+  report of the command opens after the user closed that message. If the message fails, its text goes to the status
+  bar. An import that selects the resource it adds (an import of one resource, Import DDS as DST) shows
+  the new resource. After a command that selects nothing (a batch, Clean Up DBC Import), the replaced resource stays
+  selected. Its editor is empty while the command runs. Then it shows the data of the replaced resource again, which
+  is marked deleted until the next save. If the import saves the package (auto-save), the save removes the replaced
+  resource, and nothing is selected.
+  Changes in the built-in editor to a resource that a new resource replaced (it is marked deleted, and a new
+  resource with its key holds the newer data) can no longer be committed: Commit stays disabled, and the status bar
+  says "A new resource replaced this one, and the next save drops it. Changes to it cannot be committed: edit the new
+  resource." 0.5.0 committed them into the resource that the next save drops, and the changes were lost with no
+  message. A resource that the user marked deleted can still be edited and committed, as before. If the user removes
+  the deleted mark of a replaced resource, the next change makes the editor committable again. That commit writes
+  everything in the editor, also the text that the user typed before the mark was removed.
+- Closing the window, or the package (Close Package, New, Open), is now refused if the user edited a resource while the
+  close was in progress, for example while the save prompt or the save was open. The status bar says "A resource was
+  edited while the close was in progress. Try again: the new edits are not committed." The edits stay in the editor,
+  and the next close asks about them. 0.5.0 dropped those edits with no question. A close that runs Save As (a new
+  package, or one that is open read-only) is not covered yet: edits made while its file picker is open are still
+  dropped (#242).
 
 ## 0.5.0
 

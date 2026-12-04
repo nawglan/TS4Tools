@@ -1209,7 +1209,7 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         else
         {
             _fileSystem.FileExists(editorFile!).Should().BeFalse("No drops the data of the text editor");
-            vm.StatusMessage.Should().Be("Text editor changes not committed");
+            vm.StatusMessage.Should().Be("Text editor changes not committed. The changes were dropped.");
         }
     }
 
@@ -1239,7 +1239,7 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         {
             _fileSystem.WrittenFiles.Values.Where(f => f.AsSpan().SequenceEqual(helperData))
                 .Should().BeEmpty("No drops the data of the helper");
-            vm.StatusMessage.Should().Be("Test helper changes not committed");
+            vm.StatusMessage.Should().Be("Test helper changes not committed. The changes were dropped.");
         }
     }
 }

@@ -171,6 +171,10 @@ public partial class MainWindowViewModel
         ResetProgress();
         CanStopBusy = false;
         IsBusy = false;
+
+        // Every operation passes here, also when it is stopped or fails, so this is where a drop of uncommitted edits
+        // is reported (SupersedeEntry).
+        if (operation.ReplacedEditsDropped is { } drop) EndReplacedEditsDrop(drop);
     }
 
     /// <summary>
@@ -276,11 +280,17 @@ public partial class MainWindowViewModel
     /// <param name="summary">The result, from <see cref="StoppedSummary"/>.</param>
     /// <param name="packageState">What the result means for the package and its file (for example
     /// <see cref="UnsavedNothingWritten"/>); null if the batch did not change the package (no dialog).</param>
+    /// <remarks>
+    /// If the batch dropped uncommitted edits, the end of its busy state started a message about them
+    /// (<see cref="EndReplacedEditsDrop"/>). The dialog waits until the user closed that message: the dialogs open one
+    /// at a time, in the order of the events, and the stop report does not lie on top of the message about lost work.
+    /// </remarks>
     private async Task ReportBatchStoppedAsync(string title, string summary, string? packageState)
     {
         StatusMessage = summary;
         if (packageState != null)
         {
+            await ReplacedEditsNoticeTask; // never faults
             await ResourceOpsDialogs.ShowMessageAsync($"{summary}\n\n{packageState}", title);
         }
     }
@@ -352,6 +362,24 @@ public partial class MainWindowViewModel
         /// gets each failure.
         /// </summary>
         internal bool NameMapFailureShown { get; set; }
+
+        /// <summary>
+        /// The uncommitted edits that the operation dropped because it replaced their resource (SupersedeEntry), or
+        /// null. The end of the busy state tells the user, once per operation (EndReplacedEditsDrop).
+        /// </summary>
+        internal ReplacedEditsDrop? ReplacedEditsDropped { get; private set; }
+
+        /// <summary>Records a drop of uncommitted edits (see <see cref="ReplacedEditsDropped"/>).</summary>
+        /// <param name="drop">The drop.</param>
+        /// <remarks>
+        /// The first drop counts. A second one cannot happen today: after a drop no resource has uncommitted edits,
+        /// and the editor is disabled while the operation holds the state.
+        /// </remarks>
+        internal void RecordReplacedEditsDropped(ReplacedEditsDrop drop)
+        {
+            Debug.Assert(ReplacedEditsDropped == null, "an operation drops uncommitted edits at most once");
+            ReplacedEditsDropped ??= drop;
+        }
 
         /// <summary>
         /// Whether Stop is available. An operation sets it to false for a step that must not be interrupted.
