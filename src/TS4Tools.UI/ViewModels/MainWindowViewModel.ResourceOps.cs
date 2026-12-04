@@ -235,17 +235,25 @@ public partial class MainWindowViewModel
     /// and rows for deleted entries are removed.
     /// </summary>
     /// <remarks>
-    /// If the loaded resource or the selected resource is removed, the editor area and the details of the selection
-    /// are emptied (<see cref="ClearEditorArea"/>, <see cref="ClearSelectionDetails"/>), and a removed selection is
-    /// cleared (issue #228 point 1). Before, only the editor was disposed: its view, the property grid, the helpers
-    /// and the details of a resource that was gone stayed on screen, and text typed into that view was lost. The two
-    /// rows differ only while the commit prompt of a selection change is open, because a save can run from there:
+    /// If the loaded resource is removed, the editor area and the details of the selection are emptied
+    /// (<see cref="ClearEditorArea"/>, <see cref="ClearSelectionDetails"/>) (issue #228 point 1). Before, only the
+    /// editor was disposed: its view, the property grid, the helpers and the details of a resource that was gone
+    /// stayed on screen, and text typed into that view was lost. A removed selection is cleared. The two rows differ
+    /// only while the commit prompt of a selection change is open, because a save can run from there:
     /// <list type="bullet">
     /// <item>The loaded resource is removed and another one is selected: the selection stays, and the selection
     /// change loads it when the prompt is answered.</item>
-    /// <item>The selected resource is removed and another one is loaded: nothing is selected, so nothing is shown,
-    /// as after a selection of nothing (<see cref="UpdateSelectedResourceDetailsAsync"/>). The save asked about the
-    /// edits of the loaded resource before it ran, so none are lost.</item>
+    /// <item>The selected resource is removed and another one is loaded: the selection is cleared, and the editor of
+    /// the loaded resource and its details stay. The details still describe the loaded resource: the selection change
+    /// sets them only when it loads, after the prompt. The prompt is about the edits in that editor, and not every
+    /// save asks about them first: the auto-save of an import saves with no commit prompt, and it can run while the
+    /// prompt is open (its file picker was open before the prompt). An import that replaced the selected resource
+    /// removes its row in that save. If the editor were emptied, the edits would be lost, and the answer Commit
+    /// would commit nothing. When the prompt is answered, Cancel selects the loaded resource again, Commit commits
+    /// its edits, and Discard leaves them in the editor, still marked as changed, because the selection change has
+    /// nothing to load (<see cref="HandleSelectedResourceChangedAsync"/>).</item>
+    /// <item>The selected resource is removed and no resource is loaded (its load is pending or failed): the details
+    /// describe the selected resource, so they are emptied with the editor area.</item>
     /// </list>
     /// A load whose read is pending is out of date if its row is removed (the selection is null then), so it does not
     /// show the removed resource. Source: legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs lines
@@ -289,7 +297,8 @@ public partial class MainWindowViewModel
             }
             if (ReferenceEquals(SelectedResource, item))
             {
-                shownResourceRemoved = true;
+                // The details describe the selected resource only if no other resource is loaded (see the remarks).
+                if (_loadedResourceItem == null) shownResourceRemoved = true;
                 SetSelectedResourceSilently(null);
             }
             SelectedResources.Remove(item);

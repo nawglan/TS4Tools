@@ -39,6 +39,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         Path.Combine(Path.GetTempPath(), "ts4tools-ui-commit-outcome-" + Guid.NewGuid().ToString("N"));
     private readonly FakeDialogService _dialogs = new();
     private readonly MockFileSystemService _fileSystem = new();
+    private readonly FakeResourceOpsDialogService _ops = new();
     private readonly List<MainWindowViewModel> _viewModels = [];
 
     /// <summary>When set, the view factory throws, so a load of the resource details fails.</summary>
@@ -76,7 +77,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         var vm = new MainWindowViewModel(_fileSystem, _dialogs,
             model => _viewFactoryFailure is { } failure ? throw failure : new Border { DataContext = model })
         {
-            ResourceOpsDialogs = new FakeResourceOpsDialogService(),
+            ResourceOpsDialogs = _ops,
             SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
             ShellSettings = new AppSettings(),
         };
@@ -510,5 +511,185 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         _dialogs.SavePathRequests.Should().BeEmpty("the save stops before its picker");
         vm.StatusMessage.Should().Be(
             "Not saved: the resource could not be loaded again after Discard: the view cannot be made");
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task Save_DiscardAndOnlyTheHelperLookupOfTheReloadFails_TheSaveStops_AndTheStatusSaysTheResourceWasLoaded()
+    {
+        // Before the fix the status said that the resource could not be loaded again, while the editor showed it:
+        // only the helper lookup, which runs after the editor is on screen, had failed.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, StblKey);
+        EditStringTable(vm, "edited");
+        var folder = Path.Combine(_tempDir, "unlistable-helpers");
+        Directory.CreateDirectory(folder);
+        vm.HelperPrograms = new HelperManager(folder);
+        var saveStarted = false;
+        vm.SaveStartingForTesting = _ =>
+        {
+            saveStarted = true;
+            return Task.CompletedTask;
+        };
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
+
+        // Search (execute) but no read permission: the folder exists and cannot be listed.
+        File.SetUnixFileMode(folder, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try
+        {
+            FileSystemTestSetups.SkipUnlessUnlistable(folder);
+
+            await vm.SaveCommand.ExecuteAsync(null);
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        saveStarted.Should().BeFalse("a step of the commit prompt failed, so the save stops");
+        vm.StatusMessage.Should().StartWith(
+            "Not saved: the resource was loaded again after Discard, but its property grid or helpers could not be loaded: ");
+        vm.IsResourceDirty.Should().BeFalse("the edits were discarded");
+        vm.EditorContent.Should().NotBeNull("the editor of the resource is on screen");
+        vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>()
+            .Which.Entries.Single().Value.Should().Be("Hello");
+    }
+
+    // The reload after Discard awaits a read, and the window is not blocked during it: another command can open
+    // another package then.
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Save_AnotherPackageIsOpenedDuringTheReloadAfterDiscard_NothingIsSaved_AndTheOtherPackageIsLeftAsItIs(
+        bool saveAs)
+    {
+        // Before the fix the reload was out of date and returned with no error, so the commit prompt returned Done:
+        // Save wrote the package that was opened during the read, and Save As opened its picker for it.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        var other = await CreatePackageFileAsync("other.package");
+        var otherBefore = await File.ReadAllBytesAsync(other);
+        await SelectAsync(vm, StblKey);
+        EditStringTable(vm, "edited");
+        var savesStarted = 0;
+        vm.SaveStartingForTesting = _ =>
+        {
+            savesStarted++;
+            return Task.CompletedTask;
+        };
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
+        var held = false;
+        var openedDuringTheRead = false;
+        vm.ResourceReadStartingForTesting = async () =>
+        {
+            if (held) return;
+            held = true;
+            await vm.OpenRecentFileCommand.ExecuteAsync(other);
+
+            // Set last: an exception above would end in the status of the save, not in the test.
+            openedDuringTheRead = vm.PackagePath == other;
+            vm.StatusMessage = OtherCommandEnded;
+        };
+
+        await (saveAs ? vm.SaveAsCommand : vm.SaveCommand).ExecuteAsync(null);
+
+        openedDuringTheRead.Should().BeTrue("the other package was opened while the reload read");
+        savesStarted.Should().Be(0, "the prompt was about a package that is no longer open");
+        _dialogs.SavePathRequests.Should().BeEmpty("Save As must not ask where to save a package it was not asked for");
+        vm.StatusMessage.Should().Be(OtherCommandEnded, "the save has nothing true to add");
+        vm.PackagePath.Should().Be(other);
+        vm.IsPackageDirty.Should().BeFalse();
+        vm.SelectedResource.Should().BeNull("the save does not load anything in the other package");
+        vm.CurrentEditorViewModel.Should().BeNull();
+        (await File.ReadAllBytesAsync(other)).Should().Equal(otherBefore);
+    }
+
+    [Fact]
+    public async Task SelectionChange_CancelAfterAReplace_AnotherPackageIsOpenedDuringTheReload_TheStatusOfTheOpenStays()
+    {
+        // Cancel after the data of the resource was replaced loads the resource again and says that its edits were
+        // dropped. Before the fix that text replaced the status of an open that ran during the read of that load:
+        // it was about a package that was no longer open.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        var other = await CreatePackageFileAsync("other.package");
+        await SelectAsync(vm, StblKey);
+        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ops.ReplaceFileGate = picker.Task;
+        _ops.ReplaceFiles.Enqueue("/replacement.stbl");
+        _fileSystem.SetupFile("/replacement.stbl", StringTable("replaced"));
+        var replace = vm.ReplaceResourceCommand.ExecuteAsync(null);
+        EditStringTable(vm, "edited");
+
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel); // the selection change
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave); // the close of the open: the replace is unsaved
+        var held = false;
+        var openedDuringTheRead = false;
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            picker.SetResult();
+            await replace;
+            vm.ResourceReadStartingForTesting = async () =>
+            {
+                if (held) return;
+                held = true;
+                await vm.OpenRecentFileCommand.ExecuteAsync(other);
+
+                // Set last: an exception above would end in the status of the selection change, not in the test.
+                openedDuringTheRead = vm.PackagePath == other;
+                vm.StatusMessage = OtherCommandEnded;
+            };
+        };
+
+        await SelectAsync(vm, TrimKey);
+
+        openedDuringTheRead.Should().BeTrue("the other package was opened while the load after Cancel read");
+        vm.StatusMessage.Should().Be(OtherCommandEnded);
+        vm.PackagePath.Should().Be(other);
+        vm.SelectedResource.Should().BeNull("the open of the other package cleared the selection");
+        vm.CurrentEditorViewModel.Should().BeNull();
+    }
+
+    // The branch of a selection change for a batch that started while its prompt was open.
+
+    [Fact]
+    public async Task SelectionChange_ABatchOnAnotherPackageHoldsTheStateWhenThePromptIsAnswered_TheOldRowIsNotSelectedAgain()
+    {
+        // The row before the prompt belongs to the package that was closed. Selecting it again would show a row that
+        // is not in the open package, and a later load would read its entry from the wrong package.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        var other = await CreatePackageFileAsync("other.package");
+        var source = await CreatePackageFileAsync("source.package");
+        await SelectAsync(vm, StblKey);
+        EditStringTable(vm, "edited");
+
+        var batchDialog = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ops.Packages.Enqueue([source]);
+        _ops.WhileImportBatchIsShown = () => batchDialog.Task;
+        _ops.OnImportBatch = _ => false;
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the selection change
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the close of the open
+        Task? merge = null;
+        var batchHoldsTheState = false;
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            await vm.OpenRecentFileCommand.ExecuteAsync(other);
+            merge = vm.MergePackagesCommand.ExecuteAsync(null);
+
+            // Set last: an exception above would end in the status of the selection change, not in the test.
+            batchHoldsTheState = vm.PackagePath == other && vm.IsBusy;
+        };
+
+        await SelectAsync(vm, TrimKey);
+        var status = vm.StatusMessage;
+        var selected = vm.SelectedResource;
+        batchDialog.SetResult();
+        await merge!;
+
+        batchHoldsTheState.Should().BeTrue("the batch on the other package held the state when the prompt was answered");
+        status.Should().EndWith("Wait, or press Stop.", "the answer was refused because a batch holds the state");
+        selected.Should().BeNull("the open of the other package cleared the selection, and the row before is not in it");
+        vm.PackagePath.Should().Be(other);
+        vm.CurrentEditorViewModel.Should().BeNull();
     }
 }

@@ -206,12 +206,27 @@ public sealed class EditorAreaAfterLoadTests : IAsyncDisposable
         ShouldShowTheEditorOf(vm, Second);
     }
 
-    [Fact]
-    public async Task Save_WhileThePromptOfASelectionChangeIsOpen_TheSelectedResourceWasDeleted_NothingIsSelectedOrShown()
+    /// <summary>
+    /// The loaded editor of <paramref name="key"/> is on screen with <paramref name="text"/>, with its property grid,
+    /// its helpers and its details, and no resource is selected.
+    /// </summary>
+    private static void ShouldShowTheLoadedEditorWithNoSelection(MainWindowViewModel vm, ResourceKey key, string text)
     {
-        // The reverse: the selected resource is removed and the resource before is still loaded. With no selection
-        // the editor area is empty, as legacy shows it (its list sets the selection to null after a save and selects
-        // only a resource that is still in the package).
+        vm.SelectedResource.Should().BeNull();
+        vm.EditorContent.Should().NotBeNull();
+        vm.CurrentEditorViewModel.Should().BeOfType<TextEditorViewModel>().Which.Text.Should().Be(text);
+        vm.PropertyGridContent.Should().NotBeNull();
+        vm.HasHelpers.Should().BeTrue();
+        vm.SelectedResourceKey.Should().Be(Row(vm, key).DisplayKey);
+        vm.SelectedResourceInfo.Should().Contain($"Instance: 0x{key.Instance:X16}");
+    }
+
+    [Fact]
+    public async Task Save_WhileThePromptOfASelectionChangeIsOpen_TheSelectedResourceWasDeleted_TheSelectionIsCleared_AndTheLoadedEditorStays()
+    {
+        // The reverse: the selected resource is removed and the resource before is still loaded. The selection is
+        // cleared (legacy selects again only a resource that is still in the package), and the editor and the
+        // details of the loaded resource stay: the prompt of the selection change is about its edits.
         var path = await CreatePackageFileAsync();
         var vm = await OpenAsync(path);
         await SelectAsync(vm, Second);
@@ -226,9 +241,7 @@ public sealed class EditorAreaAfterLoadTests : IAsyncDisposable
             await vm.SaveCommand.ExecuteAsync(null);
 
             vm.StatusMessage.Should().Be("Package saved");
-            vm.SelectedResource.Should().BeNull();
-            ShouldShowNoEditor(vm);
-            ShouldShowNoDetails(vm);
+            ShouldShowTheLoadedEditorWithNoSelection(vm, First, "<I n=\"edited\"/>");
             checkedDuringPrompt = true;
         };
 
@@ -237,13 +250,97 @@ public sealed class EditorAreaAfterLoadTests : IAsyncDisposable
         // A failed check in the prompt ends the selection change with an error status, so it is confirmed here.
         checkedDuringPrompt.Should().BeTrue(vm.StatusMessage);
         vm.StatusMessage.Should().Be("Package saved");
-        vm.SelectedResource.Should().BeNull();
-        ShouldShowNoEditor(vm);
-        ShouldShowNoDetails(vm);
+        ShouldShowTheLoadedEditorWithNoSelection(vm, First, "<I n=\"edited\"/>");
+        vm.IsResourceDirty.Should().BeFalse("the prompt of the save committed the edits");
         await using var saved = await DbpfPackage.OpenAsync(path);
         saved.Find(Second).Should().BeNull();
         var data = await saved.GetResourceDataAsync(saved.Find(First)!);
         new TextResource(First, data).Text.Should().Be("<I n=\"edited\"/>", "the prompt of the save committed it");
+    }
+
+    /// <summary>A package in the temp folder with one text resource: a new version of <see cref="Second"/>.</summary>
+    private async Task<string> CreateSourceWithSecondAsync()
+    {
+        var path = Path.Combine(_tempDir, "source.package");
+        await using var package = DbpfPackage.CreateNew();
+        package.AddResource(Second, new TextResource(Second, ReadOnlyMemory<byte>.Empty) { Text = "<I n=\"imported\"/>" }.Data);
+        await package.SaveAsAsync(path);
+        return path;
+    }
+
+    [Theory]
+    [InlineData(CommitPromptResult.Commit)]
+    [InlineData(CommitPromptResult.Discard)]
+    [InlineData(CommitPromptResult.Cancel)]
+    public async Task ImportAutoSave_WhileThePromptOfASelectionChangeIsOpen_RemovesTheSelectedResource_TheEditsOfTheLoadedResourceStay(
+        CommitPromptResult answer)
+    {
+        // The auto-save of an import saves with no commit prompt, and it can run while the prompt of a selection
+        // change is open (its file picker was open before the prompt). The import replaces the selected resource,
+        // so the save removes its row. Before the fix the save also emptied the editor of the loaded resource, and
+        // its edits were gone: Commit then committed nothing.
+        var path = await CreatePackageFileAsync();
+        var source = await CreateSourceWithSecondAsync();
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, First);
+        EditText(vm, "<I n=\"edited\"/>");
+        _ops.Packages.Enqueue([source]);
+        _ops.OnImportBatch = batch =>
+        {
+            batch.Settings.Replace = true;
+            return true;
+        };
+        _ops.YesNoCancelAnswer = YesNoCancelResult.Yes; // auto-save after each package
+        _dialogs.CommitAnswers.Enqueue(answer); // the prompt of the selection change
+        var savedDuringPrompt = false;
+        var editsStayedDuringPrompt = false;
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            await vm.MergePackagesCommand.ExecuteAsync(null);
+
+            // Recorded here and checked after the command: an assertion that fails in the prompt would end in the
+            // status of the selection change, not in the test.
+            savedDuringPrompt = !vm.IsPackageDirty && vm.Resources.Count(r => r.Key == Second) == 1;
+            editsStayedDuringPrompt = vm.SelectedResource == null && vm.IsResourceDirty
+                && vm.CurrentEditorViewModel is TextEditorViewModel { Text: "<I n=\"edited\"/>" }
+                && vm.EditorContent != null && vm.SelectedResourceKey == Row(vm, First).DisplayKey;
+        };
+
+        await SelectAsync(vm, Second);
+
+        savedDuringPrompt.Should().BeTrue("the import replaced the selected resource and saved the package");
+        editsStayedDuringPrompt.Should().BeTrue("the loaded resource is still in the package, and so are its edits");
+        _dialogs.CommitPrompts.Should().ContainSingle("the auto-save of the import does not ask");
+        switch (answer)
+        {
+            case CommitPromptResult.Commit:
+                // The edits are in the package, and the editor shows them as committed. Nothing is selected: the
+                // selected row is gone, and the selection change has nothing to load.
+                vm.IsResourceDirty.Should().BeFalse();
+                vm.IsPackageDirty.Should().BeTrue();
+                ShouldShowTheLoadedEditorWithNoSelection(vm, First, "<I n=\"edited\"/>");
+                await vm.SaveCommand.ExecuteAsync(null);
+                await using (var saved = await DbpfPackage.OpenAsync(path))
+                {
+                    new TextResource(First, await saved.GetResourceDataAsync(saved.Find(First)!)).Text
+                        .Should().Be("<I n=\"edited\"/>");
+                }
+                break;
+            case CommitPromptResult.Discard:
+                // The selection change has nothing to load, so the edits stay in the editor, still marked as
+                // changed: nothing writes them unless the user commits them, and the next save or close asks.
+                vm.IsResourceDirty.Should().BeTrue();
+                ShouldShowTheLoadedEditorWithNoSelection(vm, First, "<I n=\"edited\"/>");
+                break;
+            default:
+                // Cancel selects the loaded resource again, with its edits.
+                vm.SelectedResource.Should().BeSameAs(Row(vm, First));
+                vm.IsResourceDirty.Should().BeTrue();
+                vm.CurrentEditorViewModel.Should().BeOfType<TextEditorViewModel>()
+                    .Which.Text.Should().Be("<I n=\"edited\"/>");
+                vm.EditorContent.Should().NotBeNull();
+                break;
+        }
     }
 
     [Fact]
@@ -404,5 +501,32 @@ public sealed class EditorAreaAfterLoadTests : IAsyncDisposable
         vm.CurrentEditorViewModel.Should().BeOfType<TextEditorViewModel>().Which.Text.Should().Be("<I n=\"replaced\"/>");
         vm.EditorContent.Should().NotBeNull();
         vm.HasHelpers.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Select_ASaveRemovesTheSelectedResourceDuringTheRead_ThenTheReadFails_NoErrorIsShown()
+    {
+        // The load is out of date because the selection moved away from its row, with no newer load: the save
+        // cleared the selection when it removed the row. Its failure is dropped, as for a newer load.
+        var path = await CreatePackageFileAsync();
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, Second);
+        vm.ToggleDeletedCommand.Execute(null);
+        await SelectAsync(vm, First);
+        var gate = HoldTheNextRead(vm);
+
+        vm.SelectedResource = Row(vm, Second);
+        var load = vm.PendingSelectionTask;
+        load.IsCompleted.Should().BeFalse("the read is held");
+        await vm.SaveCommand.ExecuteAsync(null);
+        vm.StatusMessage.Should().Be("Package saved");
+        vm.SelectedResource.Should().BeNull("the save removed the selected row");
+        gate.SetException(new IOException("the network share went away"));
+        await load;
+
+        vm.StatusMessage.Should().Be("Package saved");
+        vm.SelectedResource.Should().BeNull();
+        ShouldShowNoEditor(vm);
+        ShouldShowNoDetails(vm);
     }
 }

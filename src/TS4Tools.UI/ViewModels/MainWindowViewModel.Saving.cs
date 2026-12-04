@@ -58,8 +58,9 @@ namespace TS4Tools.UI.ViewModels;
 /// PackageGone then (AwaitedStepResult in MainWindowViewModel.cs). A Cancel of the user still stops the close. After
 /// each of its awaits, the close checks the session whatever the await returned, and the busy state and a pending
 /// external edit before it goes on (TryEndCloseAfterAwait in MainWindowViewModel.cs). Save and Save As stop after
-/// their commit prompt if the package of the prompt is gone, whatever the answer: a package that another command
-/// opened meanwhile is not the one the user was asked about (ResolvePendingResourceEditsAsync).</item>
+/// their commit prompt if the package of the prompt is gone, whatever the answer, and after Discard also if it is
+/// gone after the reload of the resource, whose read awaits: a package that another command opened meanwhile is not
+/// the one the user was asked about (ResolvePendingResourceEditsAsync).</item>
 /// <item>An external edit that is not applied for a reason other than the user's answer is kept, and the status bar
 /// gives the path. For the text and the hex editor, the file of the editor is kept itself, also when the edit
 /// could not be read from it (FinishEditorEditAsync); every run therefore has its own file name
