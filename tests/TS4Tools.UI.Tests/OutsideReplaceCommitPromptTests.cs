@@ -20,8 +20,8 @@ namespace TS4Tools.UI.Tests;
 /// <remarks>
 /// Legacy behaviour: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1634-1690 (ResourceReplace clears the
 /// selection after the picker and the read, which asks "Commit changes to ...?" in browserWidget1_SelectedResourceChanging,
-/// lines 2609-2642), lines 3201-3223 (AfterEdit adds the data of the program as a new entry and selects it, which asks
-/// the same question after the old entry is marked deleted) and BrowserWidget/BrowserWidget.cs lines 209-210 (the merge
+/// lines 2609-2642), lines 3217-3241 (AfterEdit adds the data of the program as a new entry and selects it at lines
+/// 3232-3239, which asks the same question after the old entry is marked deleted) and BrowserWidget/BrowserWidget.cs lines 209-210 (the merge
 /// of names loads the name map again with no question). Legacy replaces after Cancel. The port stops: a planned
 /// difference from legacy (FindEntryAndResolveEditsAsync).
 /// </remarks>
@@ -922,7 +922,8 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
 
         readsDuringTheImport.Should().Be(0, "nothing is loaded while the import holds the busy state");
         editorEmptied.Should().BeTrue("the editor of the name map was disposed, and the selection change loads a row");
-        _ops.Messages.Should().BeEmpty("the name map was not loaded and selected: the prompt reports the answer");
+        _ops.Messages.Should().ContainSingle("the merge dropped the edits of the name map")
+            .Which.Should().Be(MainWindowViewModel.NameMapEditsDroppedMessage);
         if (answer == CommitPromptResult.Cancel)
         {
             vm.SelectedResource.Should().BeSameAs(nameMapRow);
@@ -939,11 +940,11 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task AddResource_WithANameWhileTheNameMapHasEdits_TheSelectionPromptSaysThatNothingWasCommitted()
+    public async Task AddResource_WithANameWhileTheNameMapHasEdits_AMessageSaysThatTheEditsWereDropped()
     {
         // Add Resource selects the new row before it merges the name. That selection opens the commit prompt of the
-        // name map, so the merge finds the name map loaded and not selected: it empties the editor area and shows no
-        // message. The answer to the prompt then says that its edits are gone.
+        // name map, so the merge finds the name map loaded and not selected: it empties the editor area and shows the
+        // message, as when the name map is selected. The answer to the prompt then says that nothing was committed.
         var vm = await OpenAsync(await CreatePackageFileAsync());
         await EditTheNameMapAsync(vm);
         var addedKey = new ResourceKey(0x220557DA, 0, 0x3333);
@@ -965,7 +966,7 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
 
         _dialogs.CommitPrompts.Should().ContainSingle("the selection of the new row asks about the name map");
         statusOfTheAdd.Should().Be("Added resource: String Table (STBL)");
-        _ops.Messages.Should().BeEmpty("the prompt of the selection reports the dropped edits");
+        _ops.Messages.Should().ContainSingle().Which.Should().Be(MainWindowViewModel.NameMapEditsDroppedMessage);
         vm.StatusMessage.Should().Be(EditsEndedWhilePromptOpen);
         vm.SelectedResource!.Key.Should().Be(addedKey);
         vm.IsResourceDirty.Should().BeFalse();
@@ -1105,5 +1106,140 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         vm.StatusMessage.Should().Be("Resource not replaced" + Cancelled);
         (await StringTableValueAsync(row.Entry!)).Should().Be("Hello");
         TheEditsStay(vm, row, "edited again");
+    }
+
+    [Theory]
+    [InlineData(CommitPromptResult.Commit)]
+    [InlineData(CommitPromptResult.Discard)]
+    public async Task ReplaceResource_TheEditsEndAndABatchTakesTheStateWhileThePromptIsOpen_WaitsForTheBatchAndReplaces(
+        CommitPromptResult answer)
+    {
+        // A save commits the edits while the prompt of the replace is open, and a batch then takes the busy state. The
+        // answer is for edits that are gone, so no commit runs, and the busy state is no reason to stop: the replace
+        // waits for the batch and then writes. Before the fix it stopped with the text of the busy state.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, StblKey);
+        var row = vm.SelectedResource!;
+        EditStringTable(vm, "edited");
+        var replacement = StringTable("replaced");
+        SetUpReplaceFile(replacement);
+        _dialogs.CommitAnswers.Enqueue(answer); // the replace
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the save
+        MainWindowViewModel.BusyOperation? busy = null;
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            await vm.SaveCommand.ExecuteAsync(null);
+            busy = vm.TryBeginBusy("Importing", "packages");
+        };
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.WaitingForBusyForTesting = () => waiting.TrySetResult();
+
+        var replace = vm.ReplaceResourceCommand.ExecuteAsync(null);
+        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        busy.Should().NotBeNull("the batch took the busy state while the prompt was open");
+        replace.IsCompleted.Should().BeFalse("the replace waits for the batch");
+        (await StringTableValueAsync(row.Entry!)).Should().Be("edited", "the save committed the edits");
+
+        busy!.Dispose();
+        await replace.WaitAsync(TimeSpan.FromSeconds(30));
+
+        _dialogs.CommitPrompts.Should().HaveCount(2);
+        vm.StatusMessage.Should().Be($"Replaced with {replacement.Length:N0} bytes");
+        (await StringTableValueAsync(row.Entry!)).Should().Be("replaced");
+        TheEditorShows(vm, row, "replaced");
+    }
+
+    [Theory]
+    [InlineData(CommitPromptResult.Cancel)]
+    [InlineData(CommitPromptResult.Commit)]
+    public async Task ReplaceResource_ThePackageIsClosedWhileThePromptIsOpen_SaysThatTheResourceIsGone(
+        CommitPromptResult answer)
+    {
+        // The package of the replace is gone for every answer, so the status gives the same reason for every answer.
+        // Before the fix Cancel said that the commit prompt was cancelled.
+        var path = await CreatePackageFileAsync();
+        var before = await File.ReadAllBytesAsync(path);
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, StblKey);
+        EditStringTable(vm, "edited");
+        SetUpReplaceFile(StringTable("replaced"));
+        _dialogs.CommitAnswers.Enqueue(answer); // the replace
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the close
+        _dialogs.WhileCommitPromptIsShown = () => vm.ClosePackageCommand.ExecuteAsync(null);
+
+        await vm.ReplaceResourceCommand.ExecuteAsync(null);
+
+        vm.HasOpenPackage.Should().BeFalse("the close ended while the prompt was open");
+        vm.StatusMessage.Should().Be("Resource not replaced: it is no longer in the open package");
+        (await File.ReadAllBytesAsync(path)).Should().Equal(before, "nothing was written");
+    }
+
+    // The question about the data of the program: No drops the data, and Cancel keeps it in a file. Legacy has only
+    // Yes and No, and drops the data for No: a planned difference from legacy (AfterEditAsync).
+
+    [Theory]
+    [InlineData(CommitPromptResult.Cancel)]
+    [InlineData(CommitPromptResult.Discard)]
+    public async Task TextEditor_TheQuestionAboutItsData_CancelKeepsTheEditorFile_NoDropsIt(CommitPromptResult answer)
+    {
+        var edited = StringTable("from the text editor");
+        string? editorFile = null;
+        var launcher = new FakeLauncher(async file =>
+        {
+            editorFile = file;
+            await _fileSystem.WriteAllBytesAsync(file, edited);
+        });
+        var vm = await OpenAsync(await CreatePackageFileAsync(), new AppSettings { TextEditorCommand = "ed" }, launcher);
+        await SelectAsync(vm, StblKey);
+        var row = vm.SelectedResource!;
+        _dialogs.CommitAnswers.Enqueue(answer);
+
+        await vm.EditInTextEditorCommand.ExecuteAsync(null);
+
+        _dialogs.CommitQuestions.Should().Equal([CommitQuestion.ExternalChanges]);
+        (await StringTableValueAsync(row.Entry!)).Should().Be("Hello");
+        vm.Resources.Should().HaveCount(4, "no entry was added");
+        if (answer == CommitPromptResult.Cancel)
+        {
+            _fileSystem.SingleFileWith(edited).Should().Be(editorFile, "the file of the editor holds the data and is kept");
+            vm.StatusMessage.Should().Be(
+                $"Text editor changes not committed{Cancelled}. The edited data was kept: {editorFile}");
+        }
+        else
+        {
+            _fileSystem.FileExists(editorFile!).Should().BeFalse("No drops the data of the text editor");
+            vm.StatusMessage.Should().Be("Text editor changes not committed");
+        }
+    }
+
+    [Theory]
+    [InlineData(CommitPromptResult.Cancel)]
+    [InlineData(CommitPromptResult.Discard)]
+    public async Task Helper_TheQuestionAboutItsData_CancelKeepsTheData_NoDropsIt(CommitPromptResult answer)
+    {
+        var helperData = StringTable("from the helper");
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, StblKey);
+        var row = vm.SelectedResource!;
+        vm.HelperClipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>(helperData));
+        _dialogs.CommitAnswers.Enqueue(answer);
+
+        await vm.ExecuteHelperAsync(Helper());
+
+        _dialogs.CommitQuestions.Should().Equal([CommitQuestion.ExternalChanges]);
+        (await StringTableValueAsync(row.Entry!)).Should().Be("Hello");
+        vm.Resources.Should().HaveCount(4, "no entry was added");
+        if (answer == CommitPromptResult.Cancel)
+        {
+            var kept = _fileSystem.SingleFileWith(helperData);
+            vm.StatusMessage.Should().Be($"Test helper changes not committed{Cancelled}. The edited data was kept: {kept}");
+        }
+        else
+        {
+            _fileSystem.WrittenFiles.Values.Where(f => f.AsSpan().SequenceEqual(helperData))
+                .Should().BeEmpty("No drops the data of the helper");
+            vm.StatusMessage.Should().Be("Test helper changes not committed");
+        }
     }
 }

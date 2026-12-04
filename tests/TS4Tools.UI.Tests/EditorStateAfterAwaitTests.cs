@@ -17,7 +17,7 @@ namespace TS4Tools.UI.Tests;
 /// </summary>
 /// <remarks>
 /// Legacy s4pe cannot get into these states: its prompts, its external editors and its batches block the UI thread
-/// (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1634-1684, 2609-2642, 3176-3223).
+/// (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1634-1684, 2609-2642, 3176-3241).
 /// </remarks>
 public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
 {

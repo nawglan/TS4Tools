@@ -613,7 +613,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// set.</param>
     /// <param name="status">The status of the change, such as "Resource updated from hex editor".</param>
     /// <returns>True if the change dropped uncommitted edits of the resource (the status then ends with
-    /// <see cref="EditsDroppedNote"/>).</returns>
+    /// <see cref="EditsDroppedNote"/>): the resource is loaded with uncommitted edits, whether it is selected or
+    /// not.</returns>
     /// <remarks>
     /// The status is set before the load: the data is in the package and the package is marked changed, so a load
     /// that fails must not make the change look failed. A failed load is reported after the status of the change.
@@ -624,8 +625,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// status of the change stays, and the newer load or the selection change owns the editor area and its own
     /// status. This holds also when the newer load is of the same resource and shows the new data.
     /// <para>
-    /// If the load drops uncommitted edits of the resource (the first case below), the status says that they were
-    /// dropped. A commit prompt of a save, a close or another change from outside the editor
+    /// If the change drops uncommitted edits of the resource (the first two cases below), the status says that they
+    /// were dropped, and the method returns true. In the second case the commit prompt of a selection change away
+    /// from the resource is open, and it finds its edits gone when it is answered. The note is added there too, so
+    /// that the status is true for every caller. The merge of names writes its own status over it and shows a
+    /// message instead (MergeNameMapCoreAsync): every caller of the merge sets its own status after the merge. A
+    /// commit prompt of a save, a close or another change from outside the editor
     /// (<see cref="ResolvePendingResourceEditsAsync"/>, <see cref="FindEntryAndResolveEditsAsync"/>) keeps the
     /// selection, so it can be open in that case. When it is answered, it sees that the edits it asked about are
     /// gone: a save or a close sets its own status, and a change from outside the editor decides again.
@@ -653,7 +658,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// above).</item>
     /// <item>The editor shows the replaced resource, but another resource is selected. This is the state while the
     /// commit prompt of a selection change away from the replaced resource is open
-    /// (<see cref="HandleSelectedResourceChangedAsync"/>). The edit state is cleared and nothing is loaded here: the
+    /// (<see cref="HandleSelectedResourceChangedAsync"/>). Uncommitted edits of the resource are dropped, as in the
+    /// first case. The edit state is cleared and nothing is loaded here: the
     /// selection change loads the selected resource, or the replaced one again after Cancel, when the prompt is
     /// answered, and it does not commit an editor that the prompt was not for.</item>
     /// <item>The replaced resource is selected and its load is pending, and the resource loaded before it has no
@@ -677,7 +683,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         var selected = IsRowOf(SelectedResource, item, current);
         var loaded = IsRowOf(_loadedResourceItem, item, current);
-        var editsDropped = loaded && selected && IsResourceDirty;
+        var editsDropped = loaded && IsResourceDirty;
         if (editsDropped) status += EditsDroppedNote;
         StatusMessage = status;
 
@@ -740,8 +746,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <param name="entry">The entry of the resource, captured with <paramref name="item"/>.</param>
     /// <param name="packageSession"><see cref="_packageSession"/>, captured with <paramref name="entry"/>.</param>
     /// <returns>The entry to write into (<see cref="OutsideChangeTarget.Found"/>), or why the command must stop: the
-    /// lookup found no entry (<see cref="OutsideChangeTarget.NotFound"/>), or the user answered Cancel or the answer
-    /// could not be carried out (<see cref="OutsideChangeTarget.EditsNotResolved"/>).
+    /// lookup found no entry or the package is gone (<see cref="OutsideChangeTarget.NotFound"/>), or the user answered
+    /// Cancel (<see cref="OutsideChangeTarget.PromptCancelled"/>) or the answer could not be carried out
+    /// (<see cref="OutsideChangeTarget.EditsNotResolved"/>).
     /// <see cref="OutsideChangeTarget.StopReason"/> gives the reason for the status of the command.</returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1634-1690 (ResourceReplace: after the file
@@ -749,8 +756,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// 2609-2642 (browserWidget1_SelectedResourceChanging: "Commit changes to ...?" Yes commits, No discards, Cancel
     /// sets e.Cancel) and legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs lines 501-517 and 876-898
     /// (the setter raises SelectedResourceChanging; after Cancel the old row is selected again). Legacy AfterEdit
-    /// (MainForm.cs lines 3201-3223) adds the data of the text editor or a helper as a new entry and selects it,
-    /// which asks the same question. Commit writes the edits, and the change then writes over them, as in legacy. A
+    /// (MainForm.cs lines 3217-3241) adds the data of the text editor or a helper as a new entry and selects it (lines
+    /// 3232-3239), which asks the same question. Commit writes the edits, and the change then writes over them, as in legacy. A
     /// commit that fails stops the change: legacy CommitClick has no catch (lines 3060-3073), so its exception leaves
     /// ResourceReplace before the replace.
     /// <para>
@@ -809,6 +816,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             var resolved = await ResolvePendingResourceEditsCoreAsync(ActionAfterDiscard.EmptyEditorAndKeepSelection,
                 EndedEditsAnswer.DecideAgain);
 
+            // Another command closed the package of the command, or opened another one, while the prompt was open.
+            // The command stops as if the resource were gone, for every answer: the reason of the status must be the
+            // same as after Commit or Discard, which return PackageGone then. Only Replace Resource gets here: the
+            // other changes hold a pending external edit, which refuses a close and an open.
+            if (IsPackageGone(packageSession)) return OutsideChangeTarget.NotFound(EntryLookupFailure.Gone);
+
             // Done with the edits as they were: Commit found nothing that can be written (CommitResult.NothingToCommit),
             // and a save goes on then. The change goes on too, and does not ask the same question again. The edits
             // that stay are dropped with the data that they were made on (EndOutsideChangeAsync, CommitEditedDataAsync).
@@ -828,9 +841,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 default:
                     // Cancel sets no status. Every other stop set one that says why (a failed commit, the busy state),
                     // and the result carries that text: the command shows it after its own text.
-                    return OutsideChangeTarget.EditsNotResolved(resolved.StopStatus is { } reported
-                        ? ". " + reported.TrimEnd('.')
-                        : ": " + CommitPromptCancelledReason);
+                    return resolved.StopStatus is { } reported
+                        ? OutsideChangeTarget.EditsNotResolved(reported)
+                        : OutsideChangeTarget.PromptCancelled();
             }
         }
     }
@@ -843,19 +856,22 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
     /// <summary>
     /// The result of <see cref="FindEntryAndResolveEditsAsync"/>: the entry to write into, or why the command stops.
-    /// Only the factories make a value, so a value is always one of the three cases. A default value counts as an entry
+    /// Only the factories make a value, so a value is always one of the four cases. A default value counts as an entry
     /// that was not found.
     /// </summary>
     private readonly record struct OutsideChangeTarget
     {
         private readonly EntryLookupFailure _failure;
-        private readonly string? _editsNotResolved;
+        private readonly bool _promptCancelled;
+        private readonly string? _stopStatus;
 
-        private OutsideChangeTarget(IResourceIndexEntry? entry, EntryLookupFailure failure, string? editsNotResolved)
+        private OutsideChangeTarget(IResourceIndexEntry? entry, EntryLookupFailure failure, bool promptCancelled,
+            string? stopStatus)
         {
             Entry = entry;
             _failure = failure;
-            _editsNotResolved = editsNotResolved;
+            _promptCancelled = promptCancelled;
+            _stopStatus = stopStatus;
         }
 
         /// <summary>The entry to write into, with no await in between; null if the command stops.</summary>
@@ -865,35 +881,44 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         /// Why the lookup found no entry, or <see cref="EntryLookupFailure.None"/> if an entry was found or the edits
         /// in the editor stopped the command.
         /// </summary>
-        public EntryLookupFailure LookupFailure => Entry == null && _editsNotResolved == null
+        private EntryLookupFailure LookupFailure => Entry == null && !_promptCancelled && _stopStatus == null
             ? (_failure == EntryLookupFailure.None ? EntryLookupFailure.Gone : _failure)
             : EntryLookupFailure.None;
 
         /// <summary>The entry was found, and no uncommitted edits of its resource are left to ask about.</summary>
-        public static OutsideChangeTarget Found(IResourceIndexEntry entry) => new(entry, EntryLookupFailure.None, null);
+        public static OutsideChangeTarget Found(IResourceIndexEntry entry) =>
+            new(entry, EntryLookupFailure.None, false, null);
 
         /// <summary>The lookup found no entry, for the reason <paramref name="failure"/>.</summary>
-        public static OutsideChangeTarget NotFound(EntryLookupFailure failure) => new(null, failure, null);
+        public static OutsideChangeTarget NotFound(EntryLookupFailure failure) => new(null, failure, false, null);
 
         /// <summary>
-        /// The uncommitted edits of the resource were not committed or discarded: the user answered Cancel, or the
-        /// answer could not be carried out (a failed commit, the busy state). After a failed commit and under the busy
-        /// state, the edits stay in the editor. After Cancel they stay too, unless they ended while the prompt was
-        /// open (another command committed or dropped them).
+        /// The user answered Cancel at the commit prompt of the uncommitted edits of the resource. The edits stay in
+        /// the editor, unless they ended while the prompt was open (another command committed or dropped them).
         /// </summary>
-        /// <param name="reason">The end of the status, which starts with ": " or ". " and has no period at its
-        /// end.</param>
-        public static OutsideChangeTarget EditsNotResolved(string reason) =>
-            new(null, EntryLookupFailure.None, reason);
+        public static OutsideChangeTarget PromptCancelled() => new(null, EntryLookupFailure.None, true, null);
+
+        /// <summary>
+        /// The uncommitted edits of the resource were not committed or discarded, because the answer could not be
+        /// carried out (a failed commit, the busy state). The edits stay in the editor.
+        /// </summary>
+        /// <param name="stopStatus">The status that the stop set to say why (<see cref="ResolvedEdits.StopStatus"/>).</param>
+        public static OutsideChangeTarget EditsNotResolved(string stopStatus) =>
+            new(null, EntryLookupFailure.None, false, stopStatus);
 
         /// <summary>
         /// The end of the status "... not replaced", "... not applied" or "... not committed" when
-        /// <see cref="Entry"/> is null: <paramref name="describeLookupFailure"/> of the failure after ": ", or the
-        /// reason of <see cref="EditsNotResolved"/>. It has no period at its end.
+        /// <see cref="Entry"/> is null: <paramref name="describeLookupFailure"/> of the failure after ": ",
+        /// <see cref="CommitPromptCancelledReason"/> after ": ", or the status of the stop after ". ". It has no period
+        /// at its end.
         /// </summary>
         /// <param name="describeLookupFailure">The text of the command for a lookup that found no entry.</param>
-        public string StopReason(Func<EntryLookupFailure, string> describeLookupFailure) =>
-            _editsNotResolved ?? ": " + describeLookupFailure(LookupFailure);
+        public string StopReason(Func<EntryLookupFailure, string> describeLookupFailure)
+        {
+            if (_promptCancelled) return ": " + CommitPromptCancelledReason;
+            if (_stopStatus is { } status) return ". " + status.TrimEnd('.');
+            return ": " + describeLookupFailure(LookupFailure);
+        }
     }
 
     /// <summary>
@@ -1387,14 +1412,17 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         /// <summary>
         /// A change from outside the editor (<see cref="FindEntryAndResolveEditsAsync"/>). Commit and Discard do
-        /// nothing, and the method returns Done. The caller looks at the state now and decides again: it must never
-        /// ask about the edits of another resource, and edits that ended do not block it.
+        /// nothing, and the method returns Done, also when an operation holds the busy state. The caller waits for the
+        /// busy state, looks at the state then and decides again: it must never ask about the edits of another
+        /// resource, and edits that ended do not block it.
         /// </summary>
         DecideAgain,
     }
 
     /// <summary>
-    /// The result of <see cref="ResolvePendingResourceEditsAsync"/>. Only the factories make a value, so a stop
+    /// The result of <see cref="ResolvePendingResourceEditsAsync"/> and of
+    /// <see cref="ResolvePendingResourceEditsCoreAsync"/>, which <see cref="FindEntryAndResolveEditsAsync"/> calls.
+    /// Only the factories make a value, so a stop
     /// always says whether the user cancelled or which status it set, and only Done carries an emptied editor area.
     /// The default value is a stop with no status, as after Cancel.
     /// </summary>
@@ -1524,7 +1552,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// a close, <see cref="EndedEditsAnswer.DecideAgain"/> for a change from outside the editor.</param>
     /// <returns>As <see cref="ResolvePendingResourceEditsAsync"/>. With <see cref="EndedEditsAnswer.DecideAgain"/>, the
     /// answer Commit or Discard to a prompt whose edits ended while it was open returns Done with no editor area and
-    /// sets no status.</returns>
+    /// sets no status, also when an operation holds the busy state.</returns>
     /// <remarks>
     /// No legacy counterpart for the choice: the legacy prompt blocks the UI thread, so its edits cannot end while
     /// it is open. A change from outside the editor asks only about the resource that it changes
@@ -1555,6 +1583,15 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             return choice == CommitPromptResult.Cancel ? ResolvedEdits.Cancelled() : ResolvedEdits.PackageGone();
         }
 
+        // A change from outside the editor does not use the answer to a prompt whose edits ended while it was open
+        // (EndedEditsAnswer.DecideAgain, see below). No commit runs then, so the busy state is no reason to stop it:
+        // this is checked before the busy state. The change waits for the busy state when it looks the entry up
+        // again (FindEntryAndResolveEditsAsync). Cancel stops it, as always. A save and a close keep the order below.
+        if (whenEditsEnded == EndedEditsAnswer.DecideAgain && _editState != asked)
+        {
+            return choice == CommitPromptResult.Cancel ? ResolvedEdits.Cancelled() : ResolvedEdits.Done();
+        }
+
         // A batch can start while the prompt is open: an import takes the busy state only after its file picker,
         // and a picker that was open before the prompt does not block the window on every platform. A commit is
         // refused under the busy state, so the caller (a save, a close) must stop, and the edits stay.
@@ -1568,15 +1605,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // user asked for a commit that did not happen, and a save or a close that goes on would hide that. The editor
         // can hold new edits, made on the data that was loaded again before the answer: the prompt did not show them,
         // so after Discard they are asked about again (if there are none, that returns Done). A change from outside
-        // the editor decides again from the state now (EndedEditsAnswer.DecideAgain): the loaded edits can be those
-        // of another resource, which it must not ask about.
+        // the editor decided again above (EndedEditsAnswer.DecideAgain): the loaded edits can be those of another
+        // resource, which it must not ask about.
         if (_editState != asked)
         {
             if (choice == CommitPromptResult.Cancel) return ResolvedEdits.Cancelled();
             switch (whenEditsEnded)
             {
-                case EndedEditsAnswer.DecideAgain:
-                    return ResolvedEdits.Done();
                 case EndedEditsAnswer.StopAfterCommitAndAskAboutNewEdits:
                     if (choice == CommitPromptResult.Commit)
                     {
@@ -1783,7 +1818,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
     /// <summary>
     /// What the core of one command hands back to its exit (<see cref="RunStoppableAsync"/>). Each call of
-    /// <see cref="RunStoppableAsync"/> makes its own, so the record of a Discard cannot reach a later command.
+    /// <see cref="RunStoppableForResultAsync"/>, which <see cref="RunStoppableAsync"/> calls, makes its own, so the
+    /// record of a Discard cannot reach a later command.
     /// </summary>
     private sealed class StoppableRun
     {

@@ -33,31 +33,32 @@ public sealed class DialogService : IDialogService
     {
         // Source: MainForm.cs lines 2619-2628 - default button is "No" (index 1)
         var choice = await ShowYesNoCancelAsync($"Commit changes to {resourceName}?", defaultIndex: 1);
-        return choice switch
-        {
-            0 => CommitPromptResult.Commit,
-            1 => CommitPromptResult.Discard,
-            _ => CommitPromptResult.Cancel
-        };
+        return ToCommitPromptResult(choice);
     }
 
     /// <inheritdoc />
     public async Task<CommitPromptResult> AskCommitExternalChangesAsync(string resourceName)
     {
-        // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3217-3230 (AfterEdit: "Resource has been
-        // updated.  Commit changes?", Yes/No). The port names the resource, because the question about the edits in
-        // the built-in editor ("Commit changes to ...?") can follow it. It keeps the three buttons and the default
-        // button "No" of AskCommitChangesAsync, which this question used before it had its own text, so that the
-        // answers mean the same: only Yes commits.
+        // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3221-3225 (AfterEdit: "Resource has been
+        // updated.  Commit changes?"). The port names the resource, because the question about the edits in the
+        // built-in editor ("Commit changes to ...?") can follow it.
+        // A planned difference from legacy: legacy shows the buttons Yes and No, and the default button is Yes
+        // (the last argument, 0). The port shows Yes, No and Cancel, and the default button is No (index 1), as in
+        // AskCommitChangesAsync. The default No never commits the data of the program by an accidental Enter. Cancel
+        // keeps the data in a file, and No drops it (MainWindowViewModel.AfterEditAsync).
         var choice = await ShowYesNoCancelAsync(
             $"An external program changed {resourceName}.\nCommit its changes?", defaultIndex: 1);
-        return choice switch
-        {
-            0 => CommitPromptResult.Commit,
-            1 => CommitPromptResult.Discard,
-            _ => CommitPromptResult.Cancel
-        };
+        return ToCommitPromptResult(choice);
     }
+
+    /// <summary>The answer to a commit question, from the index of the button that the user clicked.</summary>
+    /// <param name="choice">The index of the button: 0 Yes, 1 No, any other value Cancel.</param>
+    private static CommitPromptResult ToCommitPromptResult(int choice) => choice switch
+    {
+        0 => CommitPromptResult.Commit,
+        1 => CommitPromptResult.Discard,
+        _ => CommitPromptResult.Cancel
+    };
 
     /// <inheritdoc />
     public async Task<SavePromptResult> AskSaveChangesAsync()

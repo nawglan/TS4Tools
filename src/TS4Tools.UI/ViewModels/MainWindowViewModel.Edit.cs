@@ -334,12 +334,12 @@ public partial class MainWindowViewModel
     /// not make the edit count as not applied.
     /// </returns>
     /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3201-3223 (AfterEdit: "Resource has been
-    /// updated.  Commit changes?", then NewResource(selected, data, Replace, Compressed != 0) and add to the
-    /// browser, which selects the new entry; the replaced entry stays listed, deleted). The question here names the
-    /// resource and says that an external program changed it (<see cref="IDialogService.AskCommitExternalChangesAsync"/>),
+    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3217-3241 (AfterEdit: "Resource has been
+    /// updated.  Commit changes?", then, at lines 3232-3239, NewResource(selected, data, Replace, Compressed != 0) and
+    /// add to the browser, which selects the new entry; the replaced entry stays listed, deleted). The question here
+    /// names the resource and says that an external program changed it (<see cref="IDialogService.AskCommitExternalChangesAsync"/>),
     /// because a second question about the edits in the built-in editor can follow it.
-    /// Three planned differences from legacy. The first two (issue #168) are there because the window is not blocked
+    /// Four planned differences from legacy. The first two (issue #168) are there because the window is not blocked
     /// while the program runs and the list can change meanwhile:
     /// <list type="bullet">
     /// <item>Legacy NewResource (MainForm.cs lines 1716-1728) replaces the first live resource with the key. Here
@@ -354,6 +354,11 @@ public partial class MainWindowViewModel
     /// data is written, and Cancel stops the commit (issue #227, <see cref="FindEntryAndResolveEditsAsync"/>). Legacy
     /// asks only after the new entry was added and the old one marked deleted, and a Commit then writes the edits
     /// into the entry that the next save drops.</item>
+    /// <item>The question about the data of the program has the answers Yes, No and Cancel
+    /// (<see cref="IDialogService.AskCommitExternalChangesAsync"/>). Legacy has only Yes and No, and every answer that
+    /// is not Yes drops the data (lines 3227-3230). Here No drops the data, and Cancel stops the commit and keeps the
+    /// data, as every other stop does: the caller keeps it in a file and adds the path to the status. Cancel at the
+    /// question about the edits in the built-in editor, which can follow, means the same.</item>
     /// </list>
     /// </remarks>
     /// <param name="item">The row of the resource that was edited.</param>
@@ -367,7 +372,7 @@ public partial class MainWindowViewModel
     private async Task<EditCommit> AfterEditAsync(
         ResourceItemViewModel item, IResourceIndexEntry entry, byte[] data, int packageSession)
     {
-        if (IsPackageGone(packageSession)) return EditCommit.NotCommitted(EditCommitResult.PackageGone);
+        if (IsPackageGone(packageSession)) return EditCommit.PackageGone();
 
         // From the prompt to the commit, the package must not be closed or replaced: the close and the open refuse
         // (see RefuseWhileExternalEditPending). The callers hold a scope of their own from the exit of their
@@ -375,14 +380,14 @@ public partial class MainWindowViewModel
         // disabled while the program runs).
         using var pending = BeginExternalEdit();
 
-        // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3217-3230 (AfterEdit: "Resource has been
+        // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3221-3230 (AfterEdit: "Resource has been
         // updated.  Commit changes?"). The port names the resource, and the text differs from the question about the
         // edits in the built-in editor that can follow (FindEntryAndResolveEditsAsync), so that the user does not
-        // take the second question for a repeat of the first.
-        if (await _dialogs.AskCommitExternalChangesAsync(GetResourceDisplayName(item)) != CommitPromptResult.Commit)
-        {
-            return EditCommit.NotCommitted(EditCommitResult.Declined);
-        }
+        // take the second question for a repeat of the first. No drops the data. Cancel keeps it: a planned
+        // difference from legacy (see the remarks).
+        var answer = await _dialogs.AskCommitExternalChangesAsync(GetResourceDisplayName(item));
+        if (answer == CommitPromptResult.Cancel) return EditCommit.Cancelled();
+        if (answer != CommitPromptResult.Commit) return EditCommit.Declined();
 
         // The run ends at RunStoppableForResultAsync, which loads the row again if the commit stops after a Discard
         // at the commit prompt of the built-in editor emptied the editor area.
@@ -417,7 +422,7 @@ public partial class MainWindowViewModel
         if (target.Entry is not { } current)
         {
             return IsPackageGone(packageSession)
-                ? EditCommit.NotCommitted(EditCommitResult.PackageGone)
+                ? EditCommit.PackageGone()
                 : EditCommit.NotApplied(target.StopReason(EditLookupFailureReason));
         }
 
@@ -426,7 +431,7 @@ public partial class MainWindowViewModel
             // The resource is only marked deleted: the data goes into the marked entry, which keeps its mark (as in
             // the hex editor and Replace Resource). EnsureWritable refuses if another operation holds the busy
             // state, if a save runs, or if the package is read-only. The caller loads the details again.
-            if (!EnsureWritable()) return EditCommit.NotCommitted(EditCommitResult.Failed);
+            if (!EnsureWritable()) return EditCommit.Failed(StatusMessage);
             _package!.ReplaceResource(current, data);
             RefreshItemsFor(current);
             MarkPackageDirty();
@@ -435,7 +440,7 @@ public partial class MainWindowViewModel
 
         var newEntry = NewResource(current.Key, data, ImportDuplicateHandling.Replace, current.CompressionType != 0,
             replacing: current);
-        if (newEntry == null) return EditCommit.NotCommitted(EditCommitResult.Failed);
+        if (newEntry == null) return EditCommit.Failed(StatusMessage);
 
         // The selection moves to the new row. If the old row is loaded, it normally has no uncommitted edits now:
         // they were committed or discarded above, with no await since, so the selection change asks nothing about
@@ -697,7 +702,10 @@ public partial class MainWindowViewModel
     /// </remarks>
     private enum EditCommitResult
     {
-        /// <summary>The package refused the change; the status bar holds the reason until the caller replaces it.</summary>
+        /// <summary>
+        /// The change was refused (the package is read-only, or an operation holds the busy state). The status of the
+        /// caller gives the reason.
+        /// </summary>
         Failed,
 
         /// <summary>The resource was replaced: its entry is marked deleted, and a new entry holds the data.</summary>
@@ -708,17 +716,18 @@ public partial class MainWindowViewModel
         /// </summary>
         CommittedToMarkedDeleted,
 
-        /// <summary>The user did not choose Commit.</summary>
+        /// <summary>The user answered No at the question about the data of the program: the data is dropped.</summary>
         Declined,
 
         /// <summary>The package the data came from is no longer open.</summary>
         PackageGone,
 
         /// <summary>
-        /// The change stopped at <see cref="FindEntryAndResolveEditsAsync"/>: the resource was not found (it was deleted
-        /// and saved, a save left more than one resource with its key, or another change replaced it), or it has
-        /// uncommitted edits in the built-in editor that were neither committed nor discarded (the user answered
-        /// Cancel, or the answer could not be carried out). <see cref="OutsideChangeTarget.StopReason"/> says which.
+        /// The user answered Cancel at the question about the data of the program, or the change stopped at
+        /// <see cref="FindEntryAndResolveEditsAsync"/>: the resource was not found (it was deleted and saved, a save
+        /// left more than one resource with its key, or another change replaced it), or it has uncommitted edits in
+        /// the built-in editor that were neither committed nor discarded (the user answered Cancel, or the answer
+        /// could not be carried out). <see cref="OutsideChangeTarget.StopReason"/> says which. The data is kept.
         /// </summary>
         NotApplied,
     }
@@ -742,7 +751,7 @@ public partial class MainWindowViewModel
         }
 
         /// <summary>What happened to the data of the program.</summary>
-        public EditCommitResult Result { get; }
+        private EditCommitResult Result { get; }
 
         /// <summary>
         /// Set only for <see cref="EditCommitResult.CommittedToMarkedDeleted"/>: the entry whose data was replaced in
@@ -768,17 +777,22 @@ public partial class MainWindowViewModel
         public static EditCommit CommittedToMarkedDeleted(IResourceIndexEntry entry) =>
             new(EditCommitResult.CommittedToMarkedDeleted, entry, string.Empty, false);
 
-        /// <summary>
-        /// Nothing was committed, for a reason that has a fixed text: <see cref="EditCommitResult.Declined"/> and
-        /// <see cref="EditCommitResult.Failed"/> add no reason (the user chose it, or the status already said why),
-        /// <see cref="EditCommitResult.PackageGone"/> says that the package is no longer open.
-        /// </summary>
-        public static EditCommit NotCommitted(EditCommitResult result) => result switch
-        {
-            EditCommitResult.Declined or EditCommitResult.Failed => new(result, null, string.Empty, false),
-            EditCommitResult.PackageGone => new(result, null, ": the package is no longer open", false),
-            _ => throw new ArgumentOutOfRangeException(nameof(result), result, "Not a result with a fixed reason."),
-        };
+        /// <summary>The user answered No at the question about the data of the program. The status adds no reason.</summary>
+        public static EditCommit Declined() => new(EditCommitResult.Declined, null, string.Empty, false);
+
+        /// <summary>The user answered Cancel at the question about the data of the program. The data is kept.</summary>
+        public static EditCommit Cancelled() =>
+            new(EditCommitResult.NotApplied, null, ": " + CommitPromptCancelledReason, false);
+
+        /// <summary>The change was refused (<see cref="EditCommitResult.Failed"/>).</summary>
+        /// <param name="status">The status that the step that refused set to say why, such as "Package is
+        /// read-only". The status of the caller replaces it, so <see cref="Status"/> adds it after ". ".</param>
+        public static EditCommit Failed(string status) =>
+            new(EditCommitResult.Failed, null, ". " + status.TrimEnd('.'), false);
+
+        /// <summary>The package that the data came from is no longer open.</summary>
+        public static EditCommit PackageGone() =>
+            new(EditCommitResult.PackageGone, null, ": the package is no longer open", false);
 
         /// <summary>The change stopped at <see cref="FindEntryAndResolveEditsAsync"/>.</summary>
         /// <param name="reason">The end of the status (<see cref="OutsideChangeTarget.StopReason"/>).</param>

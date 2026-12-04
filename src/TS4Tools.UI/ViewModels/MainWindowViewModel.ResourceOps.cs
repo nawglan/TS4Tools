@@ -524,19 +524,21 @@ public partial class MainWindowViewModel
         // the list and the editor showed different resources after the answer. The merge does not ask about edits
         // of the name map: an import holds the busy state, where no commit is possible, and Add Resource and
         // Resource Details have already changed the package when they merge, so a Cancel could not stop them. The
-        // edits are dropped, as in legacy, and the user is told: by the message below if the name map is loaded and
-        // selected, or by the answer to the open commit prompt, which finds its edits gone. Add Resource is always in
-        // the second case: it selects the new row before it merges, and that selection opens the commit prompt of the
-        // name map. The row is looked up by its entry: the merge can have added the name map, and Save As builds the
-        // rows again. The status of the merge is the status that is shown now, so that the note goes after it.
+        // edits are dropped, as in legacy, and the message below tells the user, whether the name map is selected or
+        // not. If it is not, the commit prompt of a selection change away from it is open. Its answer may not say
+        // that the edits are gone: under the busy state of an import it reports the busy state, and the import then
+        // writes its own status. Add Resource is always in this case: it selects the new row before it merges, and
+        // that selection opens the commit prompt of the name map. The row is looked up by its entry: the merge can
+        // have added the name map, and Save As builds the rows again. The status of the merge is the status that is
+        // shown now, so that the note goes after it.
         if (Resources.FirstOrDefault(r => ReferenceEquals(r.Entry, entry)) is { } row
             && await EndOutsideChangeAsync(row, entry, StatusMessage))
         {
             // Every caller of the merge sets its own status after it (an import its count, Resource Details its
             // result), and that status hides the note. So a message tells the user, as for a merge
             // that fails above. No legacy counterpart: legacy drops the edits with no word. It is shown at most once
-            // for a batch: the editor is disabled while the batch runs, so after this load the name map has no
-            // uncommitted edits for the next merge to drop.
+            // for a batch: the merge drops the edits, and the editor is disabled while the batch runs, so the name map
+            // has no uncommitted edits for the next merge to drop.
             await ResourceOpsDialogs.ShowMessageAsync(NameMapEditsDroppedMessage, "Resource Names");
         }
 
@@ -544,9 +546,10 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// The message after a merge of names that dropped the uncommitted edits of the name map in the editor (see
-    /// <see cref="MergeNameMapCoreAsync"/>). It does not say that the editor loaded the name map again: that load can
-    /// fail (<see cref="EndOutsideChangeAsync"/> writes the error to Debug).
+    /// The message after a merge of names that dropped the uncommitted edits of the name map in the editor, whether
+    /// the name map is selected or not (see <see cref="MergeNameMapCoreAsync"/>). It does not say that the editor
+    /// loaded the name map again: that load can fail (<see cref="EndOutsideChangeAsync"/> writes the error to Debug),
+    /// and if the name map is not selected, nothing is loaded.
     /// </summary>
     internal const string NameMapEditsDroppedMessage =
         "Names were added to the name map. The uncommitted changes to the name map in the editor were dropped.";

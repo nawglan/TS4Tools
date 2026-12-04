@@ -12,7 +12,7 @@ namespace TS4Tools.UI.Tests;
 /// After a helper modifies the resource, the user is asked to commit the changes.
 /// </summary>
 /// <remarks>
-/// Legacy behaviour under test: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3147-3223
+/// Legacy behaviour under test: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3147-3241
 /// (do_HelperClick and AfterEdit).
 /// </remarks>
 public sealed class HelperCommitPromptTests

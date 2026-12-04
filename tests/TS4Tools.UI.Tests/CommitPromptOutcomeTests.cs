@@ -1424,9 +1424,10 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
     [Fact]
     public async Task SelectionChange_CancelAfterAReplace_AnotherPackageIsOpenedDuringTheReload_TheStatusOfTheOpenStays()
     {
-        // Cancel after the data of the resource was replaced loads the resource again and says that its edits were
-        // dropped. Before the fix that text replaced the status of an open that ran during the read of that load:
-        // it was about a package that was no longer open.
+        // The replace asks about the same edits first (issue #227), and Commit commits them. Cancel at the prompt of
+        // the selection change then loads the resource again and says that nothing was committed. Before the fix that
+        // text replaced the status of an open that ran during the read of that load: it was about a package that was
+        // no longer open.
         var vm = await OpenAsync(await CreatePackageFileAsync());
         var other = await CreatePackageFileAsync("other.package");
         await SelectAsync(vm, StblKey);
