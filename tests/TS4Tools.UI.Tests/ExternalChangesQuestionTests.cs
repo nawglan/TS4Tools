@@ -18,7 +18,20 @@ public class ExternalChangesQuestionTests
     [Fact]
     public void TheDefaultButton_IsCancel_SoEnterKeepsTheDataInAFile()
     {
-        DialogService.ExternalChangesDefaultIndex.Should().Be(2, "the buttons are Yes (0), No (1) and Cancel (2)");
+        // The mapping, not the constant, says what a button means: a reorder of the mapping fails here.
+        DialogService.ToCommitPromptResult(0).Should().Be(CommitPromptResult.Commit);
+        DialogService.ToCommitPromptResult(1).Should().Be(CommitPromptResult.Discard);
+        DialogService.ToCommitPromptResult(DialogService.ExternalChangesDefaultIndex)
+            .Should().Be(CommitPromptResult.Cancel);
+    }
+
+    [Fact]
+    public void TheDialog_GetsTheQuestionAndTheDefaultButtonCancel()
+    {
+        var (message, defaultIndex) = DialogService.ExternalChangesPrompt("Example");
+
+        message.Should().Be(DialogService.ExternalChangesQuestion("Example"));
+        DialogService.ToCommitPromptResult(defaultIndex).Should().Be(CommitPromptResult.Cancel);
     }
 
     [Fact]

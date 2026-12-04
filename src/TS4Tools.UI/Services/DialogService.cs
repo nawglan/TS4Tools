@@ -47,8 +47,8 @@ public sealed class DialogService : IDialogService
         // AskSaveChangesAsync. Enter must neither commit the data by accident (Yes) nor destroy the work that the user
         // did in the external program (No drops the data). Cancel keeps the data in a file
         // (MainWindowViewModel.AfterEditAsync). Issue #239.
-        var choice = await ShowYesNoCancelAsync(
-            ExternalChangesQuestion(resourceName), ExternalChangesDefaultIndex);
+        var (message, defaultIndex) = ExternalChangesPrompt(resourceName);
+        var choice = await ShowYesNoCancelAsync(message, defaultIndex);
         return ToCommitPromptResult(choice);
     }
 
@@ -61,9 +61,14 @@ public sealed class DialogService : IDialogService
         $"An external program changed {resourceName}.\nCommit its changes?\n\n"
         + "No drops the changes. Cancel keeps them in a file.";
 
+    /// <summary>The text and the default button that <see cref="AskCommitExternalChangesAsync"/> passes to the dialog.</summary>
+    /// <param name="resourceName">Display name of the resource.</param>
+    internal static (string Message, int DefaultIndex) ExternalChangesPrompt(string resourceName) =>
+        (ExternalChangesQuestion(resourceName), ExternalChangesDefaultIndex);
+
     /// <summary>The answer to a commit question, from the index of the button that the user clicked.</summary>
     /// <param name="choice">The index of the button: 0 Yes, 1 No, any other value Cancel.</param>
-    private static CommitPromptResult ToCommitPromptResult(int choice) => choice switch
+    internal static CommitPromptResult ToCommitPromptResult(int choice) => choice switch
     {
         0 => CommitPromptResult.Commit,
         1 => CommitPromptResult.Discard,

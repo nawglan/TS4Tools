@@ -1663,7 +1663,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
     // during that save, so the user can edit a resource. Legacy saves the settings on the UI thread: no counterpart.
 
     private const string EditedDuringWindowClose =
-        "A resource was edited while the window was being closed. Try again: the new edits are not committed.";
+        "A resource was edited while the close was in progress. Try again: the new edits are not committed.";
 
     [Fact]
     public async Task WindowClose_AfterAPrompt_ANewEditDuringTheSettingsSave_KeepsTheWindowOpen()
@@ -1752,5 +1752,67 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         var closes = await vm.PrepareWindowCloseAsync().WaitAsync(TimeSpan.FromSeconds(30));
 
         closes.Should().BeTrue("nothing was edited during the settings save");
+    }
+
+    [Fact]
+    public async Task WindowClose_EditDuringTheSavePrompt_KeepsTheWindowOpen_AndTheNextCloseAsks()
+    {
+        // The window is usable while the save prompt is open. Edits made then were not asked about. Before the fix
+        // the close took them for the edits of the commit prompt, because the edit state of the editor did not change.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await CommitThenEditAsync(vm);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+        _dialogs.WhileSavePromptIsShown = () =>
+        {
+            EditStringTable(vm, "during the save prompt");
+            return Task.CompletedTask;
+        };
+
+        var closes = await vm.PrepareWindowCloseAsync().WaitAsync(TimeSpan.FromSeconds(30));
+
+        closes.Should().BeFalse("the new edits were not asked about");
+        vm.StatusMessage.Should().Be(EditedDuringWindowClose);
+        vm.IsResourceDirty.Should().BeTrue("the edits stay in the editor");
+        vm.HasOpenPackage.Should().BeTrue();
+
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+        var commitPromptsBefore = _dialogs.CommitPrompts.Count;
+
+        var closesAgain = await vm.PrepareWindowCloseAsync().WaitAsync(TimeSpan.FromSeconds(30));
+
+        _dialogs.CommitPrompts.Count.Should().Be(commitPromptsBefore + 1, "the second close asks about the new edits");
+        closesAgain.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ClosePackage_EditDuringTheSavePrompt_KeepsThePackageOpen_AndTheNextCloseAsks()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await CommitThenEditAsync(vm);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+        _dialogs.WhileSavePromptIsShown = () =>
+        {
+            EditStringTable(vm, "during the save prompt");
+            return Task.CompletedTask;
+        };
+
+        var closes = await vm.ConfirmClosePackageAsync().WaitAsync(TimeSpan.FromSeconds(30));
+
+        closes.Should().BeFalse("the new edits were not asked about");
+        vm.StatusMessage.Should().Be(EditedDuringWindowClose);
+        vm.IsResourceDirty.Should().BeTrue("the edits stay in the editor");
+        vm.HasOpenPackage.Should().BeTrue();
+
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+        var commitPromptsBefore = _dialogs.CommitPrompts.Count;
+
+        var closesAgain = await vm.ConfirmClosePackageAsync().WaitAsync(TimeSpan.FromSeconds(30));
+
+        _dialogs.CommitPrompts.Count.Should().Be(commitPromptsBefore + 1, "the second close asks about the new edits");
+        closesAgain.Should().BeTrue();
     }
 }

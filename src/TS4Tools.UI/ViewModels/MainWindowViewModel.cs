@@ -1097,9 +1097,26 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // view-only and never become committable.
         if (_loadedResourceItem != null && _package is { IsReadOnly: false })
         {
+            _editsReported++;
             IsResourceDirty = true;
         }
     }
+
+    /// <summary>
+    /// The number of edits that <see cref="OnResourceEdited"/> reported for a loaded resource of a writable package.
+    /// It rises with every reported edit, also when the editor is dirty already, which <see cref="_editState"/>
+    /// does not show.
+    /// </summary>
+    private int _editsReported;
+
+    /// <summary>
+    /// Identifies the uncommitted edits of the editor at one moment: the load or the clear that they belong to
+    /// (<see cref="_editState"/>) and the edits that were reported until then (<see cref="_editsReported"/>).
+    /// </summary>
+    private readonly record struct EditToken(int EditState, int Edits);
+
+    /// <summary>The token of the uncommitted edits in the editor now, or null if the editor has none.</summary>
+    private EditToken? CurrentEditToken() => IsResourceDirty ? new EditToken(_editState, _editsReported) : null;
 
     /// <summary>
     /// Writes the current resource's edits back into the package.
@@ -1627,8 +1644,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// after true must not call this method. It runs <see cref="ConfirmClosePackageCoreAsync"/> in its own core,
     /// through <see cref="RunStoppableAsync"/>, as <see cref="PrepareWindowCloseAsync"/> does.
     /// False if the close stops: the user cancelled, a commit or a save failed, an operation holds the busy state, an
-    /// external edit is pending, another package was opened, or the package changed during the close. The status
-    /// says why, except when the user cancelled. After false that follows a Discard, a load of the selected row can
+    /// external edit is pending, another package was opened, the package changed during the close, or the user edited
+    /// a resource during the save prompt or the save (<see cref="EditsDuringCloseMessage"/>: the edits were not asked
+    /// about, they stay in the editor, and the flag of the package stays). The status says why, except when the user
+    /// cancelled. After false that follows a Discard, a load of the selected row can
     /// still be running (<see cref="EditorRestoreTask"/>).
     /// </returns>
     /// <remarks>
@@ -1652,6 +1671,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// can stop after the close of the package said yes (the save of the settings awaits): it does not call this
     /// method, but the same core, and it decides at its own exit whether to load
     /// (<see cref="PrepareWindowCloseAsync"/>).
+    /// </para>
+    /// <para>
+    /// The save prompt and the save are awaits during which the window is usable. Legacy has no counterpart for the
+    /// check of the edits that the user makes then: legacy prompts and saves block the UI thread (MainForm.cs lines
+    /// 231-247 and 643-672). Save As is not covered: it opens the saved package again and clears the editor, so it
+    /// drops edits that were made while its file picker was open.
     /// </para>
     /// </remarks>
     public Task<bool> ConfirmClosePackageAsync() => RunStoppableAsync(ConfirmClosePackageCoreAsync);
@@ -1713,6 +1738,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         /// <summary>The editor area that Discard at the commit prompt of this run emptied, or null.</summary>
         public EditorEmptiedByDiscard? EditorEmptied { get; set; }
+
+        /// <summary>
+        /// The token of the uncommitted edits that stayed in the editor after the commit prompt of this run, or null
+        /// if none stayed (or the run had no prompt). The user was asked about these edits, and about no others.
+        /// </summary>
+        public EditToken? EditsAsked { get; set; }
     }
 
     /// <summary>
@@ -1847,6 +1878,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (TryEndCloseAfterAwait(packageSession, editsResolved.Step, out var resultAfterCommitPrompt))
             return resultAfterCommitPrompt;
 
+        // The edits that the commit prompt left in the editor (CommitResult.NothingToCommit): the user was asked about
+        // them. Edits made later, during the save prompt or the save below, were not asked about.
+        run.EditsAsked = CurrentEditToken();
+
         if (_isPackageDirty)
         {
             // The answer to the prompt is for the changes the package has when the prompt opens. A change can be
@@ -1904,6 +1939,14 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 return false;
             }
 
+            // Edits that were made while the save prompt or the save was awaited would be dropped with the package.
+            // The flag of the package stays as it is, so the next close asks again.
+            if (EditedSinceCloseAsked(run))
+            {
+                StatusMessage = EditsDuringCloseMessage;
+                return false;
+            }
+
             SetPackageDirty(false);
         }
 
@@ -1912,6 +1955,14 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // this check keeps that true if code is added above.
         return !RefusePackageClose();
     }
+
+    /// <summary>
+    /// True if the editor has uncommitted edits that the commit prompt of this close did not ask about: the user made
+    /// them while a later await of the close ran (the save prompt, the save, the save of the settings). No legacy
+    /// counterpart: legacy prompts and saves block the UI thread (s4pe/MainForm.cs lines 231-247 and 643-672).
+    /// </summary>
+    private bool EditedSinceCloseAsked(StoppableRun run) =>
+        CurrentEditToken() is { } now && now != run.EditsAsked;
 
     /// <summary>
     /// The checks that every step of a close of the package makes: no save or batch holds the busy state, and no
@@ -2030,7 +2081,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// True if the window may close. False if it stays open: each case where <see cref="ConfirmClosePackageAsync"/>
     /// returns false, and also an operation that holds the busy state, an external edit that is pending, or a change
     /// of the package, or a resource with uncommitted edits that the user made while the settings were saved (no
-    /// prompt asked about them), found after the settings were saved. After false that follows a Discard, a load of the selected
+    /// prompt asked about them), found after the settings were saved. The same check covers edits made during the
+    /// save prompt or the save of the close (<see cref="ConfirmClosePackageAsync"/>). After false that follows a Discard, a load of the selected
     /// row can still be running (<see cref="EditorRestoreTask"/>). An exception of the save of the settings leaves
     /// this method after that load started.
     /// </returns>
@@ -2076,10 +2128,6 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // editor or helper can also end during the save of the settings below, and commit with no save after it
         // (issue #160). No legacy counterpart: the legacy window is disabled while the program runs.
         var changesBefore = _packageChanges;
-        // The edits that the prompt left in the editor: after the answer Commit, edits that no command can write stay
-        // (CommitResult.NothingToCommit), and the user was asked about them. _editState identifies them; -1 means the
-        // editor had no uncommitted edits.
-        var editsAsked = IsResourceDirty ? _editState : -1;
         storeShellSettings?.Invoke();
         await SaveSettingsAsync();
 
@@ -2098,8 +2146,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // Uncommitted edits that the user made while the settings were saved: no dialog was open and no busy state was
         // held, so they could select a row and edit it. No prompt asked about them, and the close would drop them.
-        // Edits that the prompt asked about have the same _editState (see above), and they do not stop the close.
-        if (IsResourceDirty && _editState != editsAsked)
+        // The edits that the commit prompt left in the editor (after the answer Commit, edits that no command can write
+        // stay: CommitResult.NothingToCommit) were asked about, and they do not stop the close. Their token is in
+        // run.EditsAsked (null if no prompt ran). Any other edit has a different token.
+        if (EditedSinceCloseAsked(run))
         {
             StatusMessage = EditsDuringCloseMessage;
             return false;
@@ -2107,9 +2157,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         return true;
     }
 
-    /// <summary>The status of a window close that is refused because the user edited a resource while the settings were saved.</summary>
+    /// <summary>The status of a close (of the window or the package) that is refused because the user edited a resource while it was in progress.</summary>
     private const string EditsDuringCloseMessage =
-        "A resource was edited while the window was being closed. Try again: the new edits are not committed.";
+        "A resource was edited while the close was in progress. Try again: the new edits are not committed.";
 
     /// <summary>
     /// Sets the package dirty flag and refreshes dependent state (title, Save enablement).

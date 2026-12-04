@@ -232,6 +232,10 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
   drop the uncommitted edits of a resource that they replace, and a message says so. They hold the busy state, so no
   commit is possible. 0.5.0 kept the edits, and a later commit wrote them into the resource that the next save drops.
   If the replaced resource is selected, the editor shows its data again.
+- Closing the window, or the package (Close Package, New, Open), is now refused if the user edited a resource while the
+  close was in progress, for example while the save prompt or the save was open. The status bar says "A resource was
+  edited while the close was in progress. Try again: the new edits are not committed." The edits stay in the editor,
+  and the next close asks about them. 0.5.0 dropped those edits with no question.
 
 ## 0.5.0
 
