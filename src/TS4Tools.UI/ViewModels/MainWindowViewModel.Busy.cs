@@ -354,6 +354,12 @@ public partial class MainWindowViewModel
         internal bool NameMapFailureShown { get; set; }
 
         /// <summary>
+        /// Whether the operation showed the message that it dropped the uncommitted edits of a resource that it
+        /// replaced (DropEditsOfReplacedResourceAsync). It is shown once per operation.
+        /// </summary>
+        internal bool ReplacedEditsDroppedShown { get; set; }
+
+        /// <summary>
         /// Whether Stop is available. An operation sets it to false for a step that must not be interrupted.
         /// </summary>
         public bool CanStop

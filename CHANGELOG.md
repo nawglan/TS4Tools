@@ -223,6 +223,15 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
   uncommitted edits in the editor, the edits are dropped as before, and a message now says so. This is also true
   when the commit prompt of a selection change away from the name map is open, which is always the case for Add
   Resource.
+- Add Resource with "Replace duplicates" now asks "Commit changes to ...?" before it replaces a resource that has
+  uncommitted edits in the built-in editor. 0.5.0 asked after the old resource was marked deleted, and Commit wrote
+  the edits into the resource that the next save drops. Commit and Discard work as for Replace Resource. Cancel adds
+  nothing, keeps the edits, and the status bar says "Resource not added: the commit prompt was cancelled".
+- An import with "Replace duplicates" (Import, Paste, a dropped file, Import DDS as DST, Import Thumbnails, Merge
+  Packages, Import from Package, Replace Selected Resources from Package(s), Import DBC) and Clean Up DBC Import now
+  drop the uncommitted edits of a resource that they replace, and a message says so. They hold the busy state, so no
+  commit is possible. 0.5.0 kept the edits, and a later commit wrote them into the resource that the next save drops.
+  If the replaced resource is selected, the editor shows its data again.
 
 ## 0.5.0
 

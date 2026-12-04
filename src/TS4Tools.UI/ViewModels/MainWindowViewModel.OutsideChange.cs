@@ -2,7 +2,8 @@ namespace TS4Tools.UI.ViewModels;
 
 /// <summary>
 /// The one entry point of a command that changes a resource from outside the built-in editor: Replace Resource, the
-/// hex editor and the commit of the text editor or a helper (<see cref="ChangeFromOutsideEditorAsync"/>).
+/// hex editor, the commit of the text editor or a helper, and Add Resource when it replaces a resource
+/// (<see cref="ChangeFromOutsideEditorAsync"/>).
 /// </summary>
 /// <remarks>
 /// Before issue #238 each of these commands repeated the same steps: the run of <see cref="RunStoppableAsync"/>, the
@@ -47,7 +48,7 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// Runs a command that changes the data of a resource from outside the built-in editor (Replace Resource, the hex
-    /// editor, the commit of the text editor or a helper). Call it after the
+    /// editor, the commit of the text editor or a helper, Add Resource that replaces a resource). Call it after the
     /// last await of the command. It waits until no operation holds the busy state, finds the entry of the resource
     /// again, and, if the resource is loaded in the built-in editor with uncommitted edits, asks whether to commit them
     /// (issue #227). Then it calls <paramref name="write"/> with the entry, with no await in between, or
@@ -84,7 +85,8 @@ public partial class MainWindowViewModel
     /// the data of a resource after an await is listed in the summary, and a new one must use this method: the code
     /// review checks that, as the tests of issues #227 and #238 check the commands that exist. A command that holds the
     /// busy state (an import, the DBC clean up, a merge of names) cannot ask, because no commit is possible then: it
-    /// drops the edits with a message instead (MergeNameMapCoreAsync).
+    /// drops the edits with a message instead (<see cref="DropEditsOfReplacedResourceAsync"/>,
+    /// MergeNameMapCoreAsync).
     /// </para>
     /// <para>
     /// The source, the planned differences from legacy and the cases of the question are in the remarks of
@@ -118,9 +120,10 @@ public partial class MainWindowViewModel
     /// still stops the command, but no edits are left to stay.
     /// </para>
     /// <para>
-    /// A planned difference from legacy for the commit of the text editor or a helper: legacy asks after the new entry
-    /// is added and the old one is marked deleted (AfterEdit, then the selection change), so Commit writes the edits
-    /// into the entry that the next save drops, with no message. Here the question comes before the data is written, so a Commit writes into the live entry.
+    /// A planned difference from legacy for the commit of the text editor or a helper, and for Add Resource: legacy
+    /// asks after the new entry is added and the old one is marked deleted (AfterEdit, ResourceAdd at MainForm.cs lines
+    /// 1454-1482, then the selection change), so Commit writes the edits into the entry that the next save drops, with
+    /// no message. Here the question comes before the data is written, so a Commit writes into the live entry.
     /// </para>
     /// <para>
     /// The question is the prompt of a save and a close (<see cref="ResolvePendingResourceEditsCoreAsync"/>), with
@@ -202,10 +205,10 @@ public partial class MainWindowViewModel
 
                 // Another command closed the package of the command, or opened another one, while the prompt was open.
                 // The command stops as if the resource were gone, for every answer: the reason of the status must be the
-                // same as after Commit or Discard, which return PackageGone then. Only Replace Resource gets here: the
-                // other changes hold a pending external edit, which refuses a close and an open. This test also covers
-                // the result ResolvedEdits.PackageGone: with EmptyEditorAndKeepSelection, the method returns it only
-                // when the package is gone, with no await after its test.
+                // same as after Commit or Discard, which return PackageGone then. Only Replace Resource and Add Resource
+                // get here: the other changes hold a pending external edit, which refuses a close and an open. This test
+                // also covers the result ResolvedEdits.PackageGone: with EmptyEditorAndKeepSelection, the method returns
+                // it only when the package is gone, with no await after its test.
                 if (vm.IsPackageGone(packageSession)) return OutsideChangeTarget.NotFound(EntryLookupFailure.Gone);
 
                 // Done with the edits as they were: Commit found nothing that can be written
@@ -262,7 +265,7 @@ public partial class MainWindowViewModel
 
         /// <summary>
         /// The entry of the open package that a change from outside the built-in editor (the text editor, a helper,
-        /// the hex editor, Replace Resource) goes into, or why there is none. As
+        /// the hex editor, Replace Resource, Add Resource) goes into, or why there is none. As
         /// <see cref="LookUpCurrentEntry"/>, but an entry that a replace superseded is refused
         /// (<see cref="EntryLookupFailure.Superseded"/>).
         /// </summary>
