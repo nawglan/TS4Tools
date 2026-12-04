@@ -93,6 +93,19 @@ public sealed class SaveProgressTests : IDisposable
         return vm;
     }
 
+    /// <summary>
+    /// Reads the bytes of a file that a view model can have open as its package. The package holds its file open
+    /// for writing, and on Windows a read that does not share the file for writing (File.ReadAllBytes) then fails.
+    /// </summary>
+    private static async Task<byte[]> ReadFileSharedAsync(string path)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.Asynchronous);
+        var bytes = new byte[stream.Length];
+        await stream.ReadExactlyAsync(bytes);
+        return bytes;
+    }
+
     private static async Task<byte[]> ReadFromFileAsync(string path, ResourceKey key)
     {
         await using var package = await DbpfPackage.OpenAsync(path);
@@ -969,8 +982,8 @@ public sealed class SaveProgressTests : IDisposable
         await SelectAsync(vm, StblKey);
         vm.ToggleCompressedCommand.Execute(null);
         vm.IsPackageDirty.Should().BeTrue();
-        var fileBefore = await File.ReadAllBytesAsync(path);
-        var otherBefore = await File.ReadAllBytesAsync(otherPath);
+        var fileBefore = await ReadFileSharedAsync(path);
+        var otherBefore = await ReadFileSharedAsync(otherPath);
         var savesStarted = 0;
         vm.SaveStartingForTesting = _ =>
         {
@@ -995,8 +1008,8 @@ public sealed class SaveProgressTests : IDisposable
         vm.PackagePath.Should().Be(otherPath);
         vm.StatusMessage.Should().Be(AnotherPackageOpenedDuringClose);
         savesStarted.Should().Be(0);
-        (await File.ReadAllBytesAsync(otherPath)).Should().Equal(otherBefore);
-        (await File.ReadAllBytesAsync(path)).Should().Equal(fileBefore);
+        (await ReadFileSharedAsync(otherPath)).Should().Equal(otherBefore);
+        (await ReadFileSharedAsync(path)).Should().Equal(fileBefore);
         await vm.DisposeAsync();
     }
 
@@ -1134,8 +1147,8 @@ public sealed class SaveProgressTests : IDisposable
         var editor = vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>().Subject;
         editor.Entries.Single().Value = "edited";
         vm.IsResourceDirty.Should().BeTrue();
-        var fileBefore = await File.ReadAllBytesAsync(path);
-        var otherBefore = await File.ReadAllBytesAsync(otherPath);
+        var fileBefore = await ReadFileSharedAsync(path);
+        var otherBefore = await ReadFileSharedAsync(otherPath);
 
         // The first answer is for the save, the second for the open, which asks about the same edits.
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
@@ -1152,8 +1165,8 @@ public sealed class SaveProgressTests : IDisposable
         _dialogs.CommitAnswers.Should().BeEmpty();
         vm.PackagePath.Should().Be(otherPath);
         vm.StatusMessage.Should().Be(OtherCommandEnded);
-        (await File.ReadAllBytesAsync(path)).Should().Equal(fileBefore);
-        (await File.ReadAllBytesAsync(otherPath)).Should().Equal(otherBefore);
+        (await ReadFileSharedAsync(path)).Should().Equal(fileBefore);
+        (await ReadFileSharedAsync(otherPath)).Should().Equal(otherBefore);
         await vm.DisposeAsync();
     }
 
