@@ -555,14 +555,17 @@ public partial class MainWindowViewModel
         {
             if (!await ResourceOpsDialogs.ShowResourceDetailsAsync(details) || details.Key is not { } key) return;
 
-            if (IsPackageGone(packageSession))
+            // No legacy counterpart: the legacy dialog blocks the window. Here a batch or a save may hold the busy
+            // state now, and the package may be closed or a different one. The command waits until the state is
+            // released, as Resource Details and Replace Resource do, so what the user entered is not dropped.
+            if (!await WaitUntilIdleInSamePackageAsync(packageSession))
             {
-                StatusMessage = "Resource not added: it is no longer in the open package";
+                StatusMessage = "Resource not added: the package was closed or another package was opened while the dialog was open";
                 return;
             }
 
-            // The dialog may not block the window: another operation can hold the busy state now (as in Resource
-            // Details below).
+            // No await between the wait and NewResource below, so nothing can take the busy state again. This keeps
+            // the checks of EnsureWritable that do not depend on the busy state: the package is open read-write.
             if (!EnsureWritable()) return;
 
             var entry = NewResource(key, ReadOnlyMemory<byte>.Empty, details.Settings.DuplicateHandling, details.Settings.Compress);

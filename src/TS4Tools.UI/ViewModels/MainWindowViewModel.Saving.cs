@@ -35,7 +35,7 @@ namespace TS4Tools.UI.ViewModels;
 /// that was open when it was shown. Some imports (Import Resource, Paste, Import DDS as DST, Import Thumbnails) show
 /// their picker, or read the clipboard, before their own check, and take the session after it.</item>
 /// <item>Work that changes the package after such an await and does not hold the busy state (the commit of an
-/// external editor or helper, Replace Resource after its picker, the name of Add Resource and Resource Details) does
+/// external editor or helper, Replace Resource after its picker, Add Resource and Resource Details after their dialog, and the name merge of both) does
 /// not refuse because of a running operation, because that would drop its result without a message. It waits until
 /// no operation holds the state (<see cref="WaitUntilIdleAsync"/>, which also waits for a save), and it does not use
 /// an entry captured before the await: a save replaces every entry of the package. It gets the entry again

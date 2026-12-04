@@ -74,11 +74,15 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
 
     public IReadOnlyList<string> ClipboardFiles { get; set; } = [];
 
-    public Task<bool> ShowResourceDetailsAsync(ResourceDetailsViewModel details)
+    /// <summary>If set, the Resource Details dialog stays open until this task completes.</summary>
+    public Task? DetailsGate { get; set; }
+
+    public async Task<bool> ShowResourceDetailsAsync(ResourceDetailsViewModel details)
     {
         Calls.Add(nameof(ShowResourceDetailsAsync));
         DetailsShown.Add(details);
-        return Task.FromResult(OnResourceDetails(details));
+        if (DetailsGate is { } gate) await gate;
+        return OnResourceDetails(details);
     }
 
     /// <summary>Awaited while the Import Batch dialog is shown: what the user does in the window meanwhile.</summary>

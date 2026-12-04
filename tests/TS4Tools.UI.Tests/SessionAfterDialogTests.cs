@@ -26,7 +26,7 @@ public sealed class SessionAfterDialogTests : IAsyncDisposable
         Path.Combine(Path.GetTempPath(), "ts4tools-ui-session-" + Guid.NewGuid().ToString("N"));
     private readonly FakeDialogService _dialogs = new();
     private readonly MockFileSystemService _fileSystem = new();
-    private readonly GatedDetailsDialogs _ops = new();
+    private readonly FakeResourceOpsDialogService _ops = new();
     private readonly List<MainWindowViewModel> _viewModels = [];
 
     public SessionAfterDialogTests() => Directory.CreateDirectory(_tempDir);
@@ -35,43 +35,6 @@ public sealed class SessionAfterDialogTests : IAsyncDisposable
     {
         foreach (var vm in _viewModels) await vm.DisposeAsync();
         try { Directory.Delete(_tempDir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-    }
-
-    /// <summary>
-    /// Forwards to <see cref="FakeResourceOpsDialogService"/>, but keeps the Resource Details dialog open until
-    /// <see cref="DetailsGate"/> completes, so that a test can run commands while the dialog is shown.
-    /// </summary>
-    private sealed class GatedDetailsDialogs : IResourceOpsDialogService
-    {
-        public FakeResourceOpsDialogService Inner { get; } = new();
-
-        public Task? DetailsGate { get; set; }
-
-        public async Task<bool> ShowResourceDetailsAsync(ResourceDetailsViewModel details)
-        {
-            if (DetailsGate is { } gate) await gate;
-            return await Inner.ShowResourceDetailsAsync(details);
-        }
-
-        public Task<bool> ShowImportBatchAsync(ImportBatchViewModel batch) => Inner.ShowImportBatchAsync(batch);
-        public Task<IReadOnlyList<string>> PickImportFilesAsync(string title, bool allowMultiple) => Inner.PickImportFilesAsync(title, allowMultiple);
-        public Task<IReadOnlyList<string>> PickPackagesAsync(string title) => Inner.PickPackagesAsync(title);
-        public Task<string?> PickReplaceFileAsync(string title, uint resourceType) => Inner.PickReplaceFileAsync(title, resourceType);
-        public Task<string?> PickExportFileAsync(string suggestedFileName, string? startFolder = null) => Inner.PickExportFileAsync(suggestedFileName, startFolder);
-        public Task<string?> PickExportFolderAsync(string? startFolder = null) => Inner.PickExportFolderAsync(startFolder);
-        public Task<string?> PickExportPackageAsync() => Inner.PickExportPackageAsync();
-        public Task<OverwritePromptResult> AskOverwriteAsync(string path) => Inner.AskOverwriteAsync(path);
-        public Task<YesNoCancelResult> AskYesNoCancelAsync(string message, string title) => Inner.AskYesNoCancelAsync(message, title);
-        public Task<ExportDuplicatesPromptResult> AskExportDuplicatesAsync() => Inner.AskExportDuplicatesAsync();
-        public Task<int> AskChoiceAsync(string message, string title, IReadOnlyList<string> options, int defaultIndex, int cancelIndex) =>
-            Inner.AskChoiceAsync(message, title, options, defaultIndex, cancelIndex);
-        public Task<bool> ConfirmDbcWarningAsync() => Inner.ConfirmDbcWarningAsync();
-        public Task<IReadOnlyList<(string FileName, byte[] Data)>> ConvertThumbnailImagesAsync() => Inner.ConvertThumbnailImagesAsync();
-        public Task ShowMessageAsync(string message, string title) => Inner.ShowMessageAsync(message, title);
-        public Task SetClipboardTextAsync(string text) => Inner.SetClipboardTextAsync(text);
-        public Task SetClipboardResourcesAsync(byte[] payload, string keysText) => Inner.SetClipboardResourcesAsync(payload, keysText);
-        public Task<byte[]?> GetClipboardResourcesAsync() => Inner.GetClipboardResourcesAsync();
-        public Task<IReadOnlyList<string>> GetClipboardFilesAsync() => Inner.GetClipboardFilesAsync();
     }
 
     private async Task<string> CreatePackageFileAsync(string name)
@@ -125,7 +88,7 @@ public sealed class SessionAfterDialogTests : IAsyncDisposable
         await SelectAsync(vm, TextKey);
         var dialog = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _ops.DetailsGate = dialog.Task;
-        _ops.Inner.OnResourceDetails = d =>
+        _ops.OnResourceDetails = d =>
         {
             d.SetKey(newKey);
             return true;
@@ -159,7 +122,7 @@ public sealed class SessionAfterDialogTests : IAsyncDisposable
         var captured = vm.SelectedResource;
         var dialog = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _ops.DetailsGate = dialog.Task;
-        _ops.Inner.OnResourceDetails = d =>
+        _ops.OnResourceDetails = d =>
         {
             d.SetKey(newKey);
             return true;
@@ -205,7 +168,7 @@ public sealed class SessionAfterDialogTests : IAsyncDisposable
         var row = vm.SelectedResource!;
         var dialog = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _ops.DetailsGate = dialog.Task;
-        _ops.Inner.OnResourceDetails = d =>
+        _ops.OnResourceDetails = d =>
         {
             d.SetKey(newKey);
             return true;
@@ -250,7 +213,7 @@ public sealed class SessionAfterDialogTests : IAsyncDisposable
         await vm.PendingSelectionTask;
         var dialog = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _ops.DetailsGate = dialog.Task;
-        _ops.Inner.OnResourceDetails = d =>
+        _ops.OnResourceDetails = d =>
         {
             d.SetKey(newKey);
             return true;
@@ -279,7 +242,7 @@ public sealed class SessionAfterDialogTests : IAsyncDisposable
         await SelectAsync(vm, TextKey);
         var dialog = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _ops.DetailsGate = dialog.Task;
-        _ops.Inner.OnResourceDetails = d =>
+        _ops.OnResourceDetails = d =>
         {
             d.SetKey(newKey);
             d.Settings.UseName = true;
@@ -309,7 +272,7 @@ public sealed class SessionAfterDialogTests : IAsyncDisposable
         var vm = await OpenAsync(path);
         var dialog = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _ops.DetailsGate = dialog.Task;
-        _ops.Inner.OnResourceDetails = d =>
+        _ops.OnResourceDetails = d =>
         {
             d.SetKey(new ResourceKey(0x03B33DDF, 0, 0x7777));
             d.Settings.UseName = true;
@@ -322,9 +285,55 @@ public sealed class SessionAfterDialogTests : IAsyncDisposable
         dialog.SetResult();
         await add;
 
-        vm.StatusMessage.Should().Be("Resource not added: it is no longer in the open package");
+        vm.StatusMessage.Should().Be("Resource not added: the package was closed or another package was opened while the dialog was open");
         vm.Resources.Select(r => r.Key).Should().BeEquivalentTo([StblKey, TextKey]);
         vm.IsPackageDirty.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AddResource_ASaveHoldsTheBusyStateWhenTheDialogIsConfirmed_WaitsAndAddsTheResource()
+    {
+        // The same policy as Resource Details and Replace Resource: the command waits for the save, it does not
+        // refuse and drop what the user entered.
+        var path = await CreatePackageFileAsync("test.package");
+        var vm = await OpenAsync(path);
+        var newKey = new ResourceKey(0x03B33DDF, 0, 0x7777);
+        var dialog = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ops.DetailsGate = dialog.Task;
+        _ops.OnResourceDetails = d =>
+        {
+            d.SetKey(newKey);
+            return true;
+        };
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.SaveStartingForTesting = _ =>
+        {
+            started.TrySetResult();
+            return release.Task;
+        };
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.WaitingForBusyForTesting = () => waiting.TrySetResult();
+        _dialogs.SavePaths.Enqueue(Path.Combine(_tempDir, "copy.package"));
+
+        var add = vm.AddResourceCommand.ExecuteAsync(null);
+        var save = vm.SaveCopyAsCommand.ExecuteAsync(null);
+        await started.Task;
+        dialog.SetResult();
+
+        // The command continues after the dialog on its own schedule: wait for the moment that it starts to wait.
+        (await Task.WhenAny(waiting.Task, add, Task.Delay(TimeSpan.FromSeconds(10)))).Should().BeSameAs(waiting.Task,
+            "the command waits for the save");
+        add.IsCompleted.Should().BeFalse();
+        vm.Resources.Should().HaveCount(2);
+
+        release.SetResult();
+        await save;
+        await add;
+
+        vm.StatusMessage.Should().StartWith("Added resource");
+        vm.Resources.Select(r => r.Key).Should().Contain(newKey);
+        vm.IsPackageDirty.Should().BeTrue();
     }
 
     [Fact]
@@ -439,9 +448,28 @@ public sealed class SessionAfterDialogTests : IAsyncDisposable
     {
         var path = await CreatePackageFileAsync("test.package");
         var vm = await OpenAsync(path);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.SaveStartingForTesting = _ =>
+        {
+            started.TrySetResult();
+            return release.Task;
+        };
+        var waiting = false;
+        vm.WaitingForBusyForTesting = () => waiting = true;
+        _dialogs.SavePaths.Enqueue(Path.Combine(_tempDir, "copy.package"));
+        var save = vm.SaveCopyAsCommand.ExecuteAsync(null);
+        await started.Task;
 
-        var merged = await vm.MergeNameMapAsync([new KeyValuePair<ulong, string>(0x42, "name")], create: true,
+        var merge = vm.MergeNameMapAsync([new KeyValuePair<ulong, string>(0x42, "name")], create: true,
             replace: true, vm.PackageSessionForTesting);
+        waiting.Should().BeTrue("the merge waits for the save");
+        merge.IsCompleted.Should().BeFalse();
+        vm.Resources.Should().NotContain(r => r.Key.ResourceType == NameMapType, "nothing is written during the wait");
+
+        release.SetResult();
+        await save;
+        var merged = await merge;
 
         merged.Should().BeTrue();
         vm.Resources.Should().Contain(r => r.Key.ResourceType == NameMapType);
