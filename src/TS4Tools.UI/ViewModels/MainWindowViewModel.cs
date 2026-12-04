@@ -461,8 +461,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // area. The loaded resource is the resource before the prompt, unless a command emptied the editor area
             // or loaded another resource while the prompt was open: a save that removed the row before, a replace of
             // its data, Discard at the prompt of a save, which loads the selected resource again, or Discard at the
-            // prompt of a close, which empties the editor area. A close that then stops loads the selected row, the
-            // target of this change, unless a batch holds the state (RestoreEditorAfterStoppedClose). If
+            // prompt of a close, which empties the editor area. A close that then stops records and loads the row
+            // that is selected then. Usually that is the target of this change, but after Cancel at a nested prompt it
+            // can be the row before it. No load starts if a batch holds the state (RestoreEditorAfterStoppedClose). If
             // nothing is loaded, nothing is selected and the details are emptied. The user then sees an empty editor and no
             // selection while the batch runs, and selects a resource after it to load it. This is acceptable: the
             // list and the editor are disabled while the batch runs, and this answer loses nothing: the command that
@@ -1302,8 +1303,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                     // editor area and keeps the selection, with no await, and the close loads the row again only if
                     // it stops (see the remarks). The details pane shows what a load in progress shows: the type and
                     // the key of the selected row, and no info. While the commit prompt of a selection change is
-                    // open, the selected row is the target of that change, not the resource that this prompt asked
-                    // about. If the close stops, it loads that row (see RestoreEditorAfterStoppedClose).
+                    // open, the selected row is usually the target of that change, not the resource that this prompt
+                    // asked about. It can also be the row before that change, after Cancel at a nested prompt. If the
+                    // close stops, it loads the row that is selected then (see RestoreEditorAfterStoppedClose).
                     ClearEditorArea();
                     var selected = SelectedResource;
                     if (selected == null)
@@ -1481,10 +1483,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// the details are cleared, which is the legacy state after a close that stops.
     /// </para>
     /// <para>
-    /// The load starts as the load of a selection change does (<see cref="RunGuardedAsync"/>), so an exception becomes
-    /// a status and cannot reach crash.log, and the close returns at once. Its task goes to
-    /// <see cref="StoppedCloseLoadTask"/>, not to <see cref="PendingSelectionTask"/>, so that it never replaces the
-    /// task of a selection change that still waits for its prompt.
+    /// The load starts as the load of a selection change does, and the close returns at once. The exception of the
+    /// load is caught in <see cref="LoadAgainAfterStoppedCloseAsync"/>, which sets the status and writes the full text
+    /// to Debug. <see cref="RunGuardedAsync"/> around it is only a safety net, so that nothing reaches crash.log. The
+    /// task of the load goes to <see cref="StoppedCloseLoadTask"/>, not to <see cref="PendingSelectionTask"/>, so that
+    /// it never replaces the task of a selection change that still waits for its prompt.
     /// </para>
     /// </remarks>
     private void RestoreEditorAfterStoppedClose(EditorEmptiedByDiscard emptied, string statusBefore)
@@ -1495,6 +1498,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         if (_busy != null)
         {
+            Debug.WriteLine("[TS4Tools] A stopped close found the busy state: the selection and the details are cleared.");
             SetSelectedResourceSilently(null);
             ClearSelectionDetails();
             return;
@@ -1528,12 +1532,15 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
+            Debug.WriteLine($"[TS4Tools] The load after a stopped close failed: {ErrorText.Full(ex)}");
+
             // Only the newest load throws: a load that is out of date drops its failure. A load that fails before its
             // editor is on screen clears the edit state, so the row is still loaded only if the property grid or the
             // helper lookup failed (as in EndOutsideChangeAsync).
             var whatFailed = ReferenceEquals(_loadedResourceItem, row)
                 ? $"The resource was loaded again, but its property grid or helpers could not be loaded: {ErrorText.Of(ex)}"
-                : $"The resource could not be loaded again: {ErrorText.Of(ex)}";
+                : $"{AsSentence($"The resource could not be loaded again: {ErrorText.Of(ex)}")} "
+                    + "Select another resource, then select this one again to load it.";
             var current = StatusMessage;
             StatusMessage = current == statusBefore ? whatFailed : $"{AsSentence(current)} {whatFailed}";
         }

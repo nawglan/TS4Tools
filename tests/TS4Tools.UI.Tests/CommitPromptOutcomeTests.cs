@@ -226,7 +226,8 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
     // again only if the close stops. The close does not wait for that load.
 
     /// <summary>The status of a stopped close whose load of the resource failed with "the view cannot be made".</summary>
-    private const string NotLoadedAgain = "The resource could not be loaded again: the view cannot be made";
+    private const string NotLoadedAgain = "The resource could not be loaded again: the view cannot be made. "
+        + "Select another resource, then select this one again to load it.";
 
     /// <summary>Commits "committed" to the string table, then edits it to "discarded" and leaves that uncommitted.</summary>
     private static async Task CommitThenEditAsync(MainWindowViewModel vm)
