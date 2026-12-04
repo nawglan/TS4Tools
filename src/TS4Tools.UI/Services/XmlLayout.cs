@@ -13,20 +13,20 @@ namespace TS4Tools.UI.Services;
 /// <para>The text is split into tokens (tags, comments, CDATA sections, processing instructions, the XML declaration,
 /// a DOCTYPE, text), and every token is copied verbatim; the document is never re-serialised, so quoting, entity
 /// references, attribute order and empty-element forms stay as written.</para>
-/// <para><see cref="TryPrettyPrint"/> inserts a line break and indentation between two adjacent markup tokens
+/// <para><see cref="TryPrettyPrint(string, out string)"/> inserts a line break and indentation between two adjacent markup tokens
 /// outside the root element or inside an element whose content is element-only (at least one child element, comment
 /// or processing instruction, no other text, no CDATA, no <c>xml:space</c> attribute on it or an ancestor). It only
 /// formats a document that has (1) no whitespace-only text between markup in those places (it is not laid out
 /// already) and (2) no text with a leading or trailing whitespace run that contains a line break (so that
-/// <see cref="TryCollapse"/> can treat every such run in edited text as layout), and whose formatted form differs
+/// <see cref="TryCollapse(string, out string)"/> can treat every such run in edited text as layout), and whose formatted form differs
 /// from it and stays within <see cref="MaxInputLength"/> and <see cref="MaxPrettyLength"/>.</para>
-/// <para><see cref="TryCollapse"/> is for text edited in the pretty view. Outside <c>xml:space</c> subtrees, a
+/// <para><see cref="TryCollapse(string, out string)"/> is for text edited in the pretty view. Outside <c>xml:space</c> subtrees, a
 /// whitespace-only text node is removed when it contains a line break or lies outside the root element or in
 /// element-only content (the indentation left when two lines of the pretty view are joined, which would otherwise
 /// be stored and make the document read as laid out already), and a leading or trailing whitespace run of a text
 /// node (next to a tag, comment, PI or CDATA section) is removed when it contains a line break. Other whitespace
 /// without a line break, line breaks inside text and the whitespace at the very start or end of the document are
-/// kept. Given (1) and (2), <c>collapse(pretty(x)) == x</c>; <see cref="TryPrettyPrint"/> also checks it.</para>
+/// kept. Given (1) and (2), <c>collapse(pretty(x)) == x</c>; <see cref="TryPrettyPrint(string, out string)"/> also checks it.</para>
 /// <para>Both refuse (return false) text that is not well-formed XML (checked with <see cref="XmlReader"/>, which
 /// only reads), that the tokenizer does not fully understand, or that nests deeper than <see cref="MaxDepth"/>.
 /// The overloads with an <see cref="XmlLayoutProblem"/> say why, so the editor can tell the user.</para>
