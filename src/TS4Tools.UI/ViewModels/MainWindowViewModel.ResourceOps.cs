@@ -231,9 +231,44 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// After a save the package re-reads its index: deleted entries are gone and every entry object is
-    /// new. Rows are re-pointed at the new entries (keeping selection and the loaded editor), and rows
-    /// for deleted entries are removed.
+    /// new. Rows are re-pointed at the new entries (keeping the selection and the loaded editor if their rows stay),
+    /// and rows for deleted entries are removed.
     /// </summary>
+    /// <remarks>
+    /// If the loaded resource is removed, the editor area and the details of the selection are emptied
+    /// (<see cref="ClearEditorArea"/>, <see cref="ClearSelectionDetails"/>) (issue #228 point 1). Before, only the
+    /// editor was disposed: its view, the property grid, the helpers and the details of a resource that was gone
+    /// stayed on screen, and text typed into that view was lost. A removed selection goes to the loaded row if that row
+    /// stays, else it is cleared. The two rows differ only while the commit prompt of a selection change is open,
+    /// because a save can run from there (<see cref="HandleSelectedResourceChangedAsync"/>):
+    /// <list type="bullet">
+    /// <item>The loaded resource is removed and another one is selected: the selection stays. When the prompt is
+    /// answered, the selection change loads the selected resource for every answer: after Commit and Discard as
+    /// always, and after Cancel because the row before is no longer listed, so there is nothing to go back to.</item>
+    /// <item>The selected resource is removed and another one is loaded: the loaded row is selected again (silently),
+    /// and its editor and its details stay. The prompt is about the edits in that editor, and not every save asks
+    /// about them first: the auto-save of an import saves with no commit prompt, and it can run while the prompt is
+    /// open (its file picker was open before the prompt). An import that replaced the selected resource removes its
+    /// row in that save. If the editor were emptied, the edits would be lost, and the answer Commit would commit
+    /// nothing. If the selection were cleared instead, nothing would be selected while an editor with edits is on
+    /// screen: the Helpers menu would offer helpers that do nothing (a helper runs on the selected resource), and the
+    /// commands that act on the selection would do nothing. When the prompt is answered, the target of the selection
+    /// change is gone, so the selection change loads nothing: Commit commits the edits, Discard leaves them in the
+    /// editor, still marked as changed, and Cancel keeps them. The loaded resource stays selected after each
+    /// answer.</item>
+    /// <item>The selected resource is removed and no resource is loaded (its load is pending or failed): the selection
+    /// is cleared. The details describe the selected resource, so they are emptied with the editor area.</item>
+    /// <item>Both are removed: the selection is cleared, and the editor area and the details are emptied.</item>
+    /// </list>
+    /// A load whose read is pending is out of date if its row is removed (the selection is null then), so it does not
+    /// show the removed resource. Source: legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs lines
+    /// 621-697 (UpdateList, which runs when the saved package invalidates its index: it keeps the selected resource
+    /// at line 626, sets the selection to null at line 640, which unloads the resource and clears its preview and
+    /// helpers, builds the list again, and at lines 696-697 selects the kept resource again if it is still in the
+    /// list). In legacy the selected resource is always the loaded one, because its commit prompt blocks the UI thread.
+    /// The port selects the loaded resource again for the same reason: the selection and the editor show one
+    /// resource. It does not clear the selection and load again, because a load would drop the edits.
+    /// </remarks>
     private void ResyncResourceListAfterSave()
     {
         if (_package == null) return;
@@ -248,34 +283,40 @@ public partial class MainWindowViewModel
 
         if (!matches)
         {
-            // Unexpected ordering: rebuild the list from the package.
-            ClearResourceEditState();
+            // Unexpected ordering: rebuild the list from the package. The rows are new, so nothing stays selected or
+            // loaded.
+            ClearEditorArea();
             SetSelectedResourceSilently(null);
+            ClearSelectionDetails();
             SelectedResources.Clear();
             PopulateResourceList();
-            SelectedResourceTypeName = string.Empty;
-            SelectedResourceKey = string.Empty;
-            SelectedResourceInfo = string.Empty;
-            EditorContent = null;
             OnPropertyChanged(nameof(ResourceCount));
             OnSelectionStateChanged();
             return;
         }
 
         var removed = Resources.Where(r => r.IsDeleted).ToList();
+        var loadedRemoved = _loadedResourceItem != null && removed.Contains(_loadedResourceItem);
+        var selectedRemoved = SelectedResource != null && removed.Contains(SelectedResource);
+
+        // The details describe the selected resource only if no other resource is loaded (see the remarks).
+        var shownResourceRemoved = loadedRemoved || (selectedRemoved && _loadedResourceItem == null);
+
+        // A removed selection goes to the loaded row if that row stays, else to nothing (see the remarks). It is set
+        // before the rows are removed, so that the selection never names a row that is not in the list.
+        if (selectedRemoved) SetSelectedResourceSilently(loadedRemoved ? null : _loadedResourceItem);
+
         foreach (var item in removed)
         {
-            if (ReferenceEquals(_loadedResourceItem, item))
-            {
-                ClearResourceEditState();
-            }
-            if (ReferenceEquals(SelectedResource, item))
-            {
-                SetSelectedResourceSilently(null);
-            }
             SelectedResources.Remove(item);
             Resources.Remove(item);
             FilteredResources.Remove(item);
+        }
+
+        if (shownResourceRemoved)
+        {
+            ClearEditorArea();
+            ClearSelectionDetails();
         }
 
         for (var i = 0; i < live.Count; i++)
@@ -340,22 +381,50 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// Adds names to the package's name map (creating one if needed) and refreshes displayed names.
+    /// Adds names to the package's name map (creating one if needed) and refreshes displayed names. For an import
+    /// that holds the busy state.
     /// </summary>
     /// <param name="names">Instance/name pairs.</param>
     /// <param name="create">Create a name map if the package has none.</param>
     /// <param name="replace">Replace existing names for the same instance.</param>
+    /// <param name="owner">The holder of the import that calls this while it holds the busy state. Nothing else can
+    /// then save, close or replace the package, so the merge neither waits nor reads again.</param>
     /// <returns>False if the names could not be written.</returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs lines 176-225
     /// (MergeNamemap / ResourceName: the first name map is updated; a new one is 0x0166038C-0-0).
     /// </remarks>
-    /// <param name="owner">The holder of the import that calls this while it holds the busy state. Nothing else can
-    /// then save, close or replace the package, so the merge neither waits nor reads again. Null for a command that
-    /// does not hold the state (Add Resource, Resource Details after their dialog): it waits until no operation holds
-    /// the state.</param>
-    internal async Task<bool> MergeNameMapAsync(IEnumerable<KeyValuePair<ulong, string>> names, bool create, bool replace,
-        BusyOperation? owner = null)
+    internal Task<bool> MergeNameMapAsync(IEnumerable<KeyValuePair<ulong, string>> names, bool create, bool replace,
+        BusyOperation owner) =>
+        MergeNameMapCoreAsync(names, create, replace, owner, packageSession: 0);
+
+    /// <summary>
+    /// Adds names to the package's name map (creating one if needed) and refreshes displayed names. For a command
+    /// that does not hold the busy state (Add Resource, Resource Details after their dialog): it waits until no
+    /// operation holds the state.
+    /// </summary>
+    /// <param name="names">Instance/name pairs.</param>
+    /// <param name="create">Create a name map if the package has none.</param>
+    /// <param name="replace">Replace existing names for the same instance.</param>
+    /// <param name="packageSession"><see cref="_packageSession"/> as the caller captured it before its dialog. It has
+    /// no default: a default of "the session now" would be the session after the dialog, which is the defect that
+    /// this parameter prevents. If another package was opened or the package was closed while the merge waited, the
+    /// merge writes nothing and returns false.</param>
+    /// <returns>False if the names could not be written, or if another package is open after the wait.</returns>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs lines 176-225
+    /// (MergeNamemap / ResourceName: the first name map is updated; a new one is 0x0166038C-0-0).
+    /// No legacy counterpart for the wait and the session test: the legacy dialogs block the window, so no other
+    /// package can be opened while a dialog is open or while the merge waits.
+    /// </remarks>
+    internal Task<bool> MergeNameMapAsync(IEnumerable<KeyValuePair<ulong, string>> names, bool create, bool replace,
+        int packageSession) =>
+        MergeNameMapCoreAsync(names, create, replace, owner: null, packageSession);
+
+    /// <summary>The body of both overloads of <c>MergeNameMapAsync</c>. <paramref name="packageSession"/> is used
+    /// only when <paramref name="owner"/> is null.</summary>
+    private async Task<bool> MergeNameMapCoreAsync(IEnumerable<KeyValuePair<ulong, string>> names, bool create,
+        bool replace, BusyOperation? owner, int packageSession)
     {
         if (owner != null)
         {
@@ -366,11 +435,15 @@ public partial class MainWindowViewModel
         {
             // The caller got here after a dialog, so a batch or a save may hold the busy state: wait until it is
             // released. A refusal would drop the names without a message.
-            await WaitUntilIdleAsync();
-            if (_package == null || _package.IsReadOnly) return false;
+            // The wait is also when another package can be opened, so the session is compared after it (and not
+            // later: the names must not go into a package that the caller did not mean).
+            if (!await WaitUntilIdleInSamePackageAsync(packageSession) || _package == null || _package.IsReadOnly)
+            {
+                return false;
+            }
         }
 
-        var packageSession = _packageSession;
+        var readSession = _packageSession;
         var entry = _package.Find(e => e.Key.ResourceType == NameMapResourceType);
         if (entry == null)
         {
@@ -386,14 +459,14 @@ public partial class MainWindowViewModel
             if (owner != null)
             {
                 data = await _package.GetResourceDataAsync(entry);
-                Debug.Assert(packageSession == _packageSession, "the package cannot change while the busy state is held");
+                Debug.Assert(readSession == _packageSession, "the package cannot change while the busy state is held");
             }
             else
             {
                 // If an operation takes the busy state during the read, the read is repeated after it, on the first
                 // name map that is then in the package (the one found above, or the one just added).
                 var read = await ReadWithNoSaveAsync(
-                    () => _package?.Find(e => e.Key.ResourceType == NameMapResourceType), packageSession);
+                    () => _package?.Find(e => e.Key.ResourceType == NameMapResourceType), readSession);
                 if (read is not var (current, currentData) || _package == null || _package.IsReadOnly) return false;
                 entry = current;
                 data = currentData;
@@ -481,13 +554,25 @@ public partial class MainWindowViewModel
     {
         if (_package == null || !EnsureWritable()) return;
 
+        // Captured before the dialog: the dialog may not block the window, so the user can open another package
+        // while it is shown. The resource then belongs to no open package, and it must not go into the other one.
+        var packageSession = _packageSession;
         var details = new ResourceDetailsViewModel(useName: true, displayFilename: false);
         try
         {
             if (!await ResourceOpsDialogs.ShowResourceDetailsAsync(details) || details.Key is not { } key) return;
 
-            // The dialog may not block the window: another operation can hold the busy state now (as in Resource
-            // Details below).
+            // No legacy counterpart: the legacy dialog blocks the window. Here a batch or a save may hold the busy
+            // state now, and the package may be closed or a different one. The command waits until the state is
+            // released, as Resource Details and Replace Resource do, so what the user entered is not dropped.
+            if (!await WaitUntilIdleInSamePackageAsync(packageSession))
+            {
+                StatusMessage = "Resource not added: the package was closed or another package was opened before the resource could be added";
+                return;
+            }
+
+            // No await between the wait and NewResource below, so nothing can take the busy state again. This keeps
+            // the checks of EnsureWritable that do not depend on the busy state: the package is open read-write.
             if (!EnsureWritable()) return;
 
             var entry = NewResource(key, ReadOnlyMemory<byte>.Empty, details.Settings.DuplicateHandling, details.Settings.Compress);
@@ -517,9 +602,10 @@ public partial class MainWindowViewModel
                 // The merge can show a dialog (a name map that cannot be read), and the window is not blocked then:
                 // another command can close the package or open another one. The resource is added and the package
                 // is marked changed already (NewResource), so the close of the package asks to save it; the status
-                // below would then be about a package that is no longer open.
-                var packageSession = _packageSession;
-                await MergeNameMapAsync([new(key.Instance, details.ResourceName)], create: true, replace: details.Settings.AllowRename);
+                // below would then be about a package that is no longer open. The session from before the dialog
+                // goes to the merge, which compares it after its wait.
+                await MergeNameMapAsync([new(key.Instance, details.ResourceName)], create: true,
+                    replace: details.Settings.AllowRename, packageSession);
                 if (IsPackageGone(packageSession)) return;
             }
 
@@ -820,13 +906,20 @@ public partial class MainWindowViewModel
     /// <summary>
     /// Shows the Resource Details dialog for the selected resource and applies key, compression and name.
     /// </summary>
-    /// <remarks>Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1584-1617 (ResourceDetails)</remarks>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1584-1617 (ResourceDetails). No legacy counterpart
+    /// for the lookup after the dialog: the legacy dialog blocks the window, so no save can run and no other package
+    /// can be opened while it is shown.
+    /// </remarks>
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task ResourceDetailsAsync()
     {
         if (_package == null || SelectedResource == null || RefuseWhileBusy()) return;
 
+        // Captured with the entry, before the dialog: the dialog may not block the window, so a save can run or
+        // another package can be opened while it is shown (as in Replace Resource).
         var item = SelectedResource;
+        var packageSession = _packageSession;
         if (ResolveEntry(item) is not { } entry) return;
 
         var name = item.InstanceName;
@@ -840,21 +933,44 @@ public partial class MainWindowViewModel
         try
         {
             if (!await ResourceOpsDialogs.ShowResourceDetailsAsync(details) || details.Key is not { } key) return;
-            if (!EnsureWritable()) return;
+
+            // The entry from before the dialog can be one that no package holds now: a save makes every entry new,
+            // and another package can be open. Wait until the busy state is released, and find the entry again. The
+            // texts are those of Replace Resource. The lookup is LookUpCurrentEntry and not the one of Replace
+            // Resource: this command changes only the key and the compression, and it is allowed on an entry that a
+            // replace superseded (the key change ends that mark, see _supersededEntries). No legacy counterpart: the
+            // legacy dialog blocks the window.
+            var lookup = await WaitUntilIdleInSamePackageAsync(packageSession)
+                ? LookUpCurrentEntry(item, entry)
+                : new EntryLookup(null, EntryLookupFailure.Gone);
+            if (lookup.Entry is not { } current)
+            {
+                StatusMessage = "Resource details not changed: " + lookup.Failure switch
+                {
+                    EntryLookupFailure.KeyNotUnique =>
+                        "more than one resource has its key, and it cannot be found after the save",
+                    _ => "it is no longer in the open package",
+                };
+                return;
+            }
+            if (_package == null || !EnsureWritable()) return;
 
             // Source: MainForm.cs lines 1604-1605 (browserWidget1.ResourceKey = ir; Compressed = ...)
-            if (entry is IMutableResourceIndexEntry mutable && mutable.Key != key)
+            if (current is IMutableResourceIndexEntry mutable && mutable.Key != key)
             {
                 mutable.Key = key;
 
                 // An entry that a replace superseded has a new key now: the entry that replaced it no longer has
                 // its key, so it is not superseded any more.
-                _supersededEntries.Remove(entry);
+                _supersededEntries.Remove(current);
             }
-            _package.SetCompression(entry, details.Settings.Compress ? ZlibCompression : (ushort)0);
+            _package.SetCompression(current, details.Settings.Compress ? ZlibCompression : (ushort)0);
 
-            item.InstanceName = _hashNameService.TryGetName(key.Instance);
-            item.Refresh();
+            // The listed row of the resource: Save As builds the list again with new rows, so the row captured before
+            // the dialog can be one that is not listed, and the grid binds to the listed one.
+            var row = Resources.FirstOrDefault(r => IsRowOf(r, item, current)) ?? item;
+            row.InstanceName = _hashNameService.TryGetName(key.Instance);
+            row.Refresh();
 
             // Marked changed with the change, before the merge: the merge can show a dialog (a name map that cannot
             // be read), and the window is not blocked then. A command that runs meanwhile (an Open whose file picker
@@ -865,18 +981,19 @@ public partial class MainWindowViewModel
             if (details.Settings.UseName && !string.IsNullOrEmpty(details.ResourceName))
             {
                 // If the package was closed or another one opened during the merge, the rest is about a package that
-                // is no longer open.
-                var packageSession = _packageSession;
-                await MergeNameMapAsync([new(key.Instance, details.ResourceName)], create: true, replace: details.Settings.AllowRename);
+                // is no longer open. The session from before the dialog goes to the merge, which compares it after
+                // its wait. The status stays as it is then: the change was made, and the package is not open now.
+                await MergeNameMapAsync([new(key.Instance, details.ResourceName)], create: true,
+                    replace: details.Settings.AllowRename, packageSession);
                 if (IsPackageGone(packageSession)) return;
             }
 
             OnSelectionStateChanged();
 
-            if (ReferenceEquals(SelectedResource, item))
+            if (IsRowOf(SelectedResource, row, current))
             {
-                SelectedResourceTypeName = item.TypeName;
-                SelectedResourceKey = item.DisplayKey;
+                SelectedResourceTypeName = row.TypeName;
+                SelectedResourceKey = row.DisplayKey;
             }
 
             StatusMessage = "Resource details updated";

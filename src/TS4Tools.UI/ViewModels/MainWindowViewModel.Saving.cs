@@ -35,7 +35,7 @@ namespace TS4Tools.UI.ViewModels;
 /// that was open when it was shown. Some imports (Import Resource, Paste, Import DDS as DST, Import Thumbnails) show
 /// their picker, or read the clipboard, before their own check, and take the session after it.</item>
 /// <item>Work that changes the package after such an await and does not hold the busy state (the commit of an
-/// external editor or helper, Replace Resource after its picker, the name of Add Resource and Resource Details) does
+/// external editor or helper, Replace Resource after its picker, Add Resource and Resource Details after their dialog, and the name merge of both) does
 /// not refuse because of a running operation, because that would drop its result without a message. It waits until
 /// no operation holds the state (<see cref="WaitUntilIdleAsync"/>, which also waits for a save), and it does not use
 /// an entry captured before the await: a save replaces every entry of the package. It gets the entry again
@@ -52,12 +52,15 @@ namespace TS4Tools.UI.ViewModels;
 /// while the window close saved the settings. The close of the package also stops if another command opened another
 /// package during its prompts or its save (<see cref="_packageSession"/>): its answers and its save are not for the
 /// package that is open then. If another command only closed the package and the awaited step let the close go on,
-/// the close has nothing left to do and succeeds, unless one of the checks above refuses. If the step did not let it
-/// go on (a Commit of edits that went with the package, the Save As of the close that found the package gone after
-/// its picker), the close stops and the user repeats the command: a Cancel of the user must stop the close, and the
-/// awaited steps return only a bool, so a Cancel cannot be told from a step that could not be done. After each of its
-/// awaits, the close checks the session whatever the await returned, and the busy state and a pending external edit
-/// before it goes on (TryEndCloseAfterAwait in MainWindowViewModel.cs).</item>
+/// the close has nothing left to do and succeeds, unless one of the checks above refuses. This holds also when the
+/// step could not be done only because the package was gone (a Commit or a Discard of edits that went with the
+/// package, the Save As of the close that found the package gone after its picker): the awaited steps return
+/// PackageGone then (AwaitedStepResult in MainWindowViewModel.cs). A Cancel of the user still stops the close. After
+/// each of its awaits, the close checks the session whatever the await returned, and the busy state and a pending
+/// external edit before it goes on (TryEndCloseAfterAwait in MainWindowViewModel.cs). Save and Save As stop after
+/// their commit prompt if the package of the prompt is gone, whatever the answer, and after Discard also if it is
+/// gone after the reload of the resource, whose read awaits: a package that another command opened meanwhile is not
+/// the one the user was asked about (ResolvePendingResourceEditsAsync).</item>
 /// <item>An external edit that is not applied for a reason other than the user's answer is kept, and the status bar
 /// gives the path. For the text and the hex editor, the file of the editor is kept itself, also when the edit
 /// could not be read from it (FinishEditorEditAsync); every run therefore has its own file name
@@ -96,6 +99,12 @@ public partial class MainWindowViewModel
     /// different package". Changed only by <see cref="SetPackage"/>, together with <c>_package</c>.
     /// </summary>
     private int _packageSession;
+
+    /// <summary>
+    /// Test seam: <see cref="_packageSession"/>, for a test that passes it to a command or compares it after another
+    /// package was opened. No legacy counterpart: the legacy window has no session, because its dialogs block it.
+    /// </summary>
+    internal int PackageSessionForTesting => _packageSession;
 
     /// <summary>Test seam: called each time <see cref="WaitUntilIdleAsync"/> has to wait for an operation.</summary>
     internal Action? WaitingForBusyForTesting { get; set; }

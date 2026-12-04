@@ -383,7 +383,7 @@ public sealed class SaveProgressTests : IDisposable
 
         // A name map merge with no owner (Add Resource, Resource Details after their dialog) waits until the busy
         // state is released instead of dropping the names.
-        var merge = vm.MergeNameMapAsync([new KeyValuePair<ulong, string>(0x42, "name")], create: true, replace: true);
+        var merge = vm.MergeNameMapAsync([new KeyValuePair<ulong, string>(0x42, "name")], create: true, replace: true, vm.PackageSessionForTesting);
         merge.IsCompleted.Should().BeFalse("the merge waits for the save");
 
         // Selecting another resource does not load it while the package is written.
@@ -805,7 +805,7 @@ public sealed class SaveProgressTests : IDisposable
 
         var save = vm.SaveAsCommand.ExecuteAsync(null);
         await gate.Started;
-        var merge = vm.MergeNameMapAsync([new KeyValuePair<ulong, string>(0x42, "name")], create: true, replace: true);
+        var merge = vm.MergeNameMapAsync([new KeyValuePair<ulong, string>(0x42, "name")], create: true, replace: true, vm.PackageSessionForTesting);
         merge.IsCompleted.Should().BeFalse("the merge waits for the save");
 
         bool? savingWhileShown = null;
@@ -1050,11 +1050,12 @@ public sealed class SaveProgressTests : IDisposable
     }
 
     [Fact]
-    public async Task Close_ThePackageIsClosedWhileTheCommitPromptIsOpen_CommitIsAnswered_TheStatusOfTheOtherCloseStays()
+    public async Task Close_ThePackageIsClosedWhileTheCommitPromptIsOpen_CommitIsAnswered_TheCloseEnds_AndNoReplaceIsReported()
     {
         // The edits that the prompt asked about went with the package. "Changes not committed: the data of the
-        // resource was replaced while the prompt was open" would name a replace that did not happen and hide the
-        // status of the command that closed the package.
+        // resource was replaced while the prompt was open" would name a replace that did not happen. The close has
+        // nothing left to do and ends as a close does: its status "Ready" replaces the status of the other close,
+        // which is true, because the package is closed.
         var path = await CreatePackageFileAsync();
         var vm = await OpenAsync(path);
         await SelectAsync(vm, StblKey);
@@ -1074,14 +1075,14 @@ public sealed class SaveProgressTests : IDisposable
             vm.StatusMessage = OtherCommandEnded;
         };
 
-        // The outer close stops here, and the user repeats the command. That is known and tracked: the close cannot
-        // tell a Cancel of the user from a Commit that could not be done. This test does not pin it.
+        // The Commit could not be done because the package is gone, so the outer close has nothing left to do and ends
+        // as a close does (issue #229 point 7, see CommitPromptOutcomeTests).
         await vm.ClosePackageCommand.ExecuteAsync(null);
 
         _dialogs.CommitAnswers.Should().BeEmpty();
         _dialogs.SavePromptCount.Should().Be(0);
         vm.HasOpenPackage.Should().BeFalse();
-        vm.StatusMessage.Should().Be(OtherCommandEnded);
+        vm.StatusMessage.Should().Be("Ready", "the close ended as a close does, with no text about a replace");
         await vm.DisposeAsync();
     }
 
