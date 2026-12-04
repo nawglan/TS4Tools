@@ -273,7 +273,7 @@ internal static class ScanPaths
     }
 
     /// <summary>
-    /// <paramref name="redactor"/> plus each root, replaced with its name. The longest path wins, so a message about a
+    /// The redactor of <paramref name="roots"/> plus each root, replaced with its name. The longest path wins, so a message about a
     /// package shows the deepest root that holds it. <see cref="ScanEngine.FindPackages"/> gives the package to that
     /// root too, so the package path starts with the same name (GitHub issue 206).
     /// </summary>
@@ -282,8 +282,9 @@ internal static class ScanPaths
     /// longest path text. The two rules pick the same root only because the search does not follow a link below a
     /// root. A change of that search needs a new rule.
     /// </remarks>
-    public static PathRedactor WithRoots(PathRedactor redactor, IEnumerable<ScanRoot> roots) =>
-        redactor.With(roots.Select(r => new PathReplacement(r.FullPath, r.Name)));
+    /// <param name="roots">The named roots and their redactor (<see cref="ScanRootSet.Create"/>).</param>
+    public static PathRedactor WithRoots(ScanRootSet roots) =>
+        roots.Redactor.With(roots.Roots.Select(r => new PathReplacement(r.FullPath, r.Name)));
 
     /// <summary>
     /// <paramref name="redactor"/> plus each hidden folder as a root reaches it through its identity. An example is a
@@ -351,4 +352,47 @@ internal sealed record ScanRoot(
 {
     /// <summary>An immutable copy of the positions that the constructor got.</summary>
     public IReadOnlyList<int> PathArguments { get; } = [.. PathArguments];
+}
+
+/// <summary>
+/// The named roots of a scan and the redactor that goes with them. The redactor has the aliases of the hidden folders
+/// (<see cref="ScanPaths.WithHiddenFolderAliases"/>). <see cref="Create"/> is the only way to make one, so
+/// <see cref="ScanEngine.FindPackages"/> and <see cref="ScanPaths.WithRoots"/> always get the redactor with the aliases.
+/// With the plain redactor, a package below a root that is a symbolic link above the profile shows the account name.
+/// </summary>
+internal sealed class ScanRootSet
+{
+    private ScanRootSet(IReadOnlyList<ScanRoot> roots, PathRedactor redactor)
+    {
+        Roots = roots;
+        Redactor = redactor;
+    }
+
+    /// <summary>The roots in the order of their first spelling (<see cref="ScanPaths.NameRoots"/>).</summary>
+    public IReadOnlyList<ScanRoot> Roots { get; }
+
+    /// <summary>The redactor plus each hidden folder as a root reaches it (<see cref="ScanPaths.WithHiddenFolderAliases"/>).</summary>
+    public PathRedactor Redactor { get; }
+
+    /// <summary>
+    /// Names the roots (<see cref="ScanPaths.NameRoots"/>) and adds the aliases of the hidden folders to
+    /// <paramref name="redactor"/> (<see cref="ScanPaths.WithHiddenFolderAliases"/>). The method does not read the file
+    /// system. <see cref="ScanEngine.NamedRoots"/> gives it the identities.
+    /// </summary>
+    /// <param name="redactor">The redactor that hides folders in the report.</param>
+    /// <param name="roots">
+    /// Each root in command-line order: as given on the command line, as a full path, and its identity
+    /// (<see cref="ScanPaths.Identity"/>).
+    /// </param>
+    /// <param name="hiddenFolders">
+    /// The identities of the hidden folders (<see cref="ScanPaths.HiddenFolders"/>). An empty list matches the hidden
+    /// folders by their text only and adds no alias.
+    /// </param>
+    public static ScanRootSet Create(
+        PathRedactor redactor, IEnumerable<(string Given, string FullPath, string Identity)> roots,
+        IReadOnlyList<HiddenFolder> hiddenFolders)
+    {
+        var named = ScanPaths.NameRoots(redactor, roots, hiddenFolders);
+        return new ScanRootSet(named, ScanPaths.WithHiddenFolderAliases(redactor, named, hiddenFolders));
+    }
 }

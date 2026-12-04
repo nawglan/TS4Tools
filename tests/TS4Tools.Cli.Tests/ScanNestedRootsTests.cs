@@ -202,18 +202,15 @@ public class ScanNestedRootsTests
         if (names.Length > 1 || names[0] == "top") failure.Package.Should().Be(token + "/Mods/x.package");
     }
 
-    /// <summary>The root of <paramref name="fullPath"/> with its identity, named as a single root.</summary>
-    private static ScanRoot Root(PathRedactor redactor, PathCanonicalizer canonicalizer, string fullPath) =>
-        ScanPaths.NameRoots(redactor, [(fullPath, fullPath, ScanPaths.Identity(canonicalizer, fullPath))],
-            ScanPaths.HiddenFolders(redactor, canonicalizer, CancellationToken.None)).Single();
+    /// <summary>The roots of a scan of the single root <paramref name="fullPath"/>, as the scan makes them.</summary>
+    private static ScanRootSet Scan(PathRedactor redactor, string fullPath) =>
+        ScanEngine.NamedRoots([fullPath], redactor, CancellationToken.None);
 
-    /// <summary><see cref="ScanPaths.WithHiddenFolderAliases"/> for one root.</summary>
-    private static PathRedactor Aliased(PathRedactor redactor, string fullPath)
-    {
-        var canonicalizer = new PathCanonicalizer();
-        return ScanPaths.WithHiddenFolderAliases(redactor, [Root(redactor, canonicalizer, fullPath)],
-            ScanPaths.HiddenFolders(redactor, canonicalizer, CancellationToken.None));
-    }
+    /// <summary>The root of <paramref name="fullPath"/> with its identity, named as a single root.</summary>
+    private static ScanRoot Root(PathRedactor redactor, string fullPath) => Scan(redactor, fullPath).Roots.Single();
+
+    /// <summary>The redactor of a scan of the single root <paramref name="fullPath"/>, with the aliases of the hidden folders.</summary>
+    private static PathRedactor Aliased(PathRedactor redactor, string fullPath) => Scan(redactor, fullPath).Redactor;
 
     [Fact]
     public async Task WithHiddenFolderAliases_RootIsALinkAboveTheProfile_HidesTheProfileBelowTheLink()
@@ -245,7 +242,7 @@ public class ScanNestedRootsTests
         string p = scratch.PathOf("p");
         FileSystemTestSetups.CreateFolderLinkOrSkip(p, redactor.Replacements[0].Path);
 
-        var root = Root(redactor, new PathCanonicalizer(), p);
+        var root = Root(redactor, p);
 
         root.Name.Should().Be(PathRules.Current.ProfileToken);
         root.GeneratedName.Should().BeFalse();
@@ -260,7 +257,7 @@ public class ScanNestedRootsTests
         string mods = scratch.PathOf("ModsLink");
         FileSystemTestSetups.CreateFolderLinkOrSkip(mods, Path.Combine(redactor.Replacements[0].Path, "Mods"));
 
-        Root(redactor, new PathCanonicalizer(), mods).Name.Should().Be("ModsLink");
+        Root(redactor, mods).Name.Should().Be("ModsLink");
     }
 
     [Fact]
@@ -290,12 +287,11 @@ public class ScanNestedRootsTests
         var redactor = new PathRedactor(
             [new PathReplacement(plain.Replacements[0].Path, token), new PathReplacement(Path.Combine(link, "MARKER_ACCOUNT"), token)],
             PathRules.Current);
-        var canonicalizer = new PathCanonicalizer();
 
-        var hidden = ScanPaths.HiddenFolders(redactor, canonicalizer, CancellationToken.None);
+        var hidden = ScanPaths.HiddenFolders(redactor, new PathCanonicalizer(), CancellationToken.None);
         string other = scratch.PathOf("other");
         FileSystemTestSetups.CreateFolderLinkOrSkip(other, scratch.PathOf("top"));
-        var aliased = ScanPaths.WithHiddenFolderAliases(redactor, [Root(redactor, canonicalizer, other)], hidden);
+        var aliased = Aliased(redactor, other);
 
         hidden.Should().ContainSingle();
         aliased.Replacements.Should().HaveCount(redactor.Replacements.Count + 1);

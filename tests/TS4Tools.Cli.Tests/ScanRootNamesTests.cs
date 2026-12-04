@@ -220,7 +220,8 @@ public class ScanRootNamesTests
     /// </summary>
     private static void PathsAndMessagesAgree(PathRedactor redactor, string roots, char separator, params string[] files)
     {
-        var named = ScanRoots.Named(redactor, roots);
+        var set = ScanRoots.Set(redactor, roots);
+        var named = set.Roots;
         var rules = redactor.Rules;
         // Each name stands for one folder: a root name for its root, a token for its hidden folder.
         var folders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -233,7 +234,7 @@ public class ScanRootNamesTests
                 folders.Add(hidden.Replacement, hidden.Path);
         }
 
-        var messages = ScanPaths.WithRoots(redactor, named);
+        var messages = ScanPaths.WithRoots(set);
         foreach (string file in files)
         {
             // The identities of these roots are their path text, so the longest one is the deepest root.
@@ -292,8 +293,9 @@ public class ScanRootNamesTests
     [Fact]
     public void PackageDisplayPathAndWithRoots_IssueExampleThree_ExactText()
     {
-        var named = ScanRoots.Named(Unix, "/home|/tmp/~|/home/al");
-        var messages = ScanPaths.WithRoots(Unix, named);
+        var set = ScanRoots.Set(Unix, "/home|/tmp/~|/home/al");
+        var named = set.Roots;
+        var messages = ScanPaths.WithRoots(set);
 
         ScanPaths.PackageDisplayPath(Unix, "/home", "/home/al/Mods/a.package", ScanPaths.Prefix(Unix, named[0].Name))
             .Should().Be("~/Mods/a.package");

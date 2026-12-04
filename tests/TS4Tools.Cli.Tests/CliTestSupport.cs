@@ -102,7 +102,13 @@ internal static class ScanRoots
     /// The roots in <paramref name="roots"/> (full paths separated by <c>|</c>), named as the scan names them. The
     /// identity is the path text without separators at the end, so these cases test the names, not the file system.
     /// </summary>
-    public static List<ScanRoot> Named(PathRedactor redactor, string roots) =>
-        ScanPaths.NameRoots(redactor, roots.Split('|').Select(r =>
+    public static IReadOnlyList<ScanRoot> Named(PathRedactor redactor, string roots) => Set(redactor, roots).Roots;
+
+    /// <summary>
+    /// <see cref="Named"/> with its redactor, for <see cref="ScanPaths.WithRoots"/>. No hidden folder has an identity,
+    /// so the redactor is <paramref name="redactor"/>.
+    /// </summary>
+    public static ScanRootSet Set(PathRedactor redactor, string roots) =>
+        ScanRootSet.Create(redactor, roots.Split('|').Select(r =>
             (r, r, redactor.Rules.IsRootOrEmpty(r) ? r : redactor.Rules.TrimSeparators(r))), []);
 }
