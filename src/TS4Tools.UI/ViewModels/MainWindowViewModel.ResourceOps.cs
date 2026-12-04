@@ -231,9 +231,28 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// After a save the package re-reads its index: deleted entries are gone and every entry object is
-    /// new. Rows are re-pointed at the new entries (keeping selection and the loaded editor), and rows
-    /// for deleted entries are removed.
+    /// new. Rows are re-pointed at the new entries (keeping the selection and the loaded editor if their rows stay),
+    /// and rows for deleted entries are removed.
     /// </summary>
+    /// <remarks>
+    /// If the loaded resource or the selected resource is removed, the editor area and the details of the selection
+    /// are emptied (<see cref="ClearEditorArea"/>, <see cref="ClearSelectionDetails"/>), and a removed selection is
+    /// cleared (issue #228 point 1). Before, only the editor was disposed: its view, the property grid, the helpers
+    /// and the details of a resource that was gone stayed on screen, and text typed into that view was lost. The two
+    /// rows differ only while the commit prompt of a selection change is open, because a save can run from there:
+    /// <list type="bullet">
+    /// <item>The loaded resource is removed and another one is selected: the selection stays, and the selection
+    /// change loads it when the prompt is answered.</item>
+    /// <item>The selected resource is removed and another one is loaded: nothing is selected, so nothing is shown,
+    /// as after a selection of nothing (<see cref="UpdateSelectedResourceDetailsAsync"/>). The save asked about the
+    /// edits of the loaded resource before it ran, so none are lost.</item>
+    /// </list>
+    /// A load whose read is pending is out of date if its row is removed (the selection is null then), so it does not
+    /// show the removed resource. Source: legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs lines
+    /// 621-697 (UpdateList, which runs when the saved package invalidates its index: it sets the selection to null,
+    /// which unloads the resource and clears its preview and helpers, and selects the resource before again only if
+    /// it is still in the package).
+    /// </remarks>
     private void ResyncResourceListAfterSave()
     {
         if (_package == null) return;
@@ -248,34 +267,40 @@ public partial class MainWindowViewModel
 
         if (!matches)
         {
-            // Unexpected ordering: rebuild the list from the package.
-            ClearResourceEditState();
+            // Unexpected ordering: rebuild the list from the package. The rows are new, so nothing stays selected or
+            // loaded.
+            ClearEditorArea();
             SetSelectedResourceSilently(null);
+            ClearSelectionDetails();
             SelectedResources.Clear();
             PopulateResourceList();
-            SelectedResourceTypeName = string.Empty;
-            SelectedResourceKey = string.Empty;
-            SelectedResourceInfo = string.Empty;
-            EditorContent = null;
             OnPropertyChanged(nameof(ResourceCount));
             OnSelectionStateChanged();
             return;
         }
 
         var removed = Resources.Where(r => r.IsDeleted).ToList();
+        var shownResourceRemoved = false;
         foreach (var item in removed)
         {
             if (ReferenceEquals(_loadedResourceItem, item))
             {
-                ClearResourceEditState();
+                shownResourceRemoved = true;
             }
             if (ReferenceEquals(SelectedResource, item))
             {
+                shownResourceRemoved = true;
                 SetSelectedResourceSilently(null);
             }
             SelectedResources.Remove(item);
             Resources.Remove(item);
             FilteredResources.Remove(item);
+        }
+
+        if (shownResourceRemoved)
+        {
+            ClearEditorArea();
+            ClearSelectionDetails();
         }
 
         for (var i = 0; i < live.Count; i++)

@@ -652,14 +652,28 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// cleared, and the Helpers menu with it.
     /// </summary>
     /// <remarks>
-    /// The load first disposes the editor of the resource that was loaded before. If a step then fails before the
-    /// editor of this load is set and on screen (the read, the wrapper, the view: every step up to
-    /// <see cref="SetResourceEditState"/> and the assignment of <see cref="EditorContent"/>), the editor area is
-    /// cleared before the exception goes to the caller: the view of the disposed editor must not stay on screen,
-    /// because edits typed into it would never mark the resource dirty and would be lost. The helpers of the resource
-    /// before are removed too: a helper runs on the selected resource, so it would get data that it was not offered
-    /// for. A newer load (the selection changed during the read) owns the editor area then and is left alone. The
-    /// caller reports the exception (for a selection change, "Error loading resource: ...").
+    /// The load first empties the editor area (<see cref="ClearEditorArea"/>) and the info pane, and only then reads
+    /// the resource (issue #229 point 6). The read awaits, and the window is not blocked meanwhile. If the view of the
+    /// disposed editor stayed on screen during the read, edits typed into it would never mark the resource dirty and
+    /// would be lost. If its helpers stayed, a helper would run on the selected resource with data that it was not
+    /// offered for. The cost is an empty editor area for a moment on each selection change. Legacy reads on the UI
+    /// thread and replaces the preview after the read (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2644-2661
+    /// and 2802-2810: browserWidget1_SelectedResourceChanged sets resource = null, reads, then
+    /// controlPanel1_AutoChanged disposes the old preview control), so no input reaches the old view.
+    /// <para>
+    /// If a step fails before the editor of this load is set and on screen (the read, the wrapper, the view: every
+    /// step up to <see cref="SetResourceEditState"/> and the assignment of <see cref="EditorContent"/>), the editor
+    /// area is cleared again before the exception goes to the caller: a step after the read can fail after the edit
+    /// state of this load was set. The caller reports the exception (for a selection change, "Error loading resource:
+    /// ...").
+    /// </para>
+    /// <para>
+    /// A load is out of date when a newer load started during its read, or when the selection moved away from its
+    /// row. Its result is dropped, and so is its failure (issue #228 point 3): the newer load, or the code that moved
+    /// the selection, owns the editor area and the status. An error of the older load would stand next to the
+    /// resource that the newer load shows correctly. The failure is written to <see cref="Debug"/> only. No legacy
+    /// counterpart: the legacy read blocks the UI thread, so a load cannot be out of date.
+    /// </para>
     /// <para>
     /// The last two steps, the property grid and the helpers, run after that: when they start, the editor of this
     /// load is on screen, subscribed and correct, so they are outside the try. An exception from them goes to the
@@ -671,26 +685,28 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         var version = ++_detailsLoadVersion;
         ResourceItemViewModel item;
+
+        // The row that this load reads; null until the load knows it. The filter of the first catch clause uses it,
+        // because item is not definitely assigned there.
+        ResourceItemViewModel? reading = null;
         try
         {
             // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2615-2616, 2669
             // (unsubscribe from the old resource, reset resourceIsDirty for the new one) and line 2671 (ClearHelpers on
-            // every selection change). The port clears the helpers before the read, not after it, because the read
-            // awaits and the helpers of the old resource must not be offered meanwhile (no legacy counterpart: the
-            // legacy read blocks the UI thread). No test covers that window: no seam holds the read (issue #228).
-            ClearResourceEditState();
-            ClearHelpers();
+            // every selection change). The port empties the whole editor area before the read, not after it, because
+            // the read awaits and the old view and helpers must not be offered meanwhile (see the remarks). Tests hold
+            // the read with ResourceReadStartingForTesting to see that window.
+            ClearEditorArea();
+            SelectedResourceInfo = string.Empty;
 
             if (SelectedResource == null || _package == null)
             {
-                SelectedResourceTypeName = string.Empty;
-                SelectedResourceKey = string.Empty;
-                SelectedResourceInfo = string.Empty;
-                ClearEditorArea();
+                ClearSelectionDetails();
                 return;
             }
 
             item = SelectedResource;
+            reading = item;
             var key = item.Key;
             SelectedResourceTypeName = item.TypeName;
             SelectedResourceKey = item.DisplayKey;
@@ -701,18 +717,21 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             if (entry == null)
             {
                 SelectedResourceInfo = ResourceNotFoundInfo;
-                ClearEditorArea();
                 return;
             }
 
+            // Taken before the await of the test hook: the read is of the package that was open when the load started.
+            var package = _package;
+            if (ResourceReadStartingForTesting is { } hold) await hold();
+
             // With the repair value: data from a damaged zlib stream looks like clean data, and a commit
             // would store it with a correct checksum, so the info pane must say so.
-            var read = await _package.GetResourceDataWithRepairAsync(entry);
+            var read = await package.GetResourceDataWithRepairAsync(entry);
             var data = read.Data;
 
             // Selection changed again while reading - the newer change will load its own resource. Also when a
             // newer load of the same resource started: it has, or will have, the current data.
-            if (version != _detailsLoadVersion || !ReferenceEquals(SelectedResource, item)) return;
+            if (IsOutOfDate(version, item)) return;
 
             var info = $"Type: 0x{key.ResourceType:X8}\n";
             info += $"Group: 0x{key.ResourceGroup:X8}\n";
@@ -732,6 +751,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
             SetResourceEditState(item, editorViewModel, wrapper);
             EditorContent = ApplyAutoChoice(_currentEditorView, data);
+        }
+        catch (Exception ex) when (reading != null && IsOutOfDate(version, reading))
+        {
+            // The failure of a load that is out of date is dropped, as its result is above: a newer load, or the code
+            // that moved the selection, owns the editor area and the status (issue #228 point 3, see the remarks).
+            Debug.WriteLine($"[TS4Tools] A load that is out of date failed: {ErrorText.Full(ex)}");
+            return;
         }
         catch when (version == _detailsLoadVersion)
         {
@@ -758,10 +784,37 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     }
 
     /// <summary>
+    /// Whether the load number <paramref name="version"/> of <paramref name="item"/> is out of date: a newer load
+    /// started, or <paramref name="item"/> is no longer selected (see <see cref="UpdateSelectedResourceDetailsAsync"/>).
+    /// </summary>
+    private bool IsOutOfDate(int version, ResourceItemViewModel item)
+        => version != _detailsLoadVersion || !ReferenceEquals(SelectedResource, item);
+
+    /// <summary>
+    /// Empties the details of the selection that the window shows next to the editor: the info pane, the type and
+    /// the key. A caller that clears the selection, or removes the resource that the details describe, calls it.
+    /// </summary>
+    private void ClearSelectionDetails()
+    {
+        SelectedResourceTypeName = string.Empty;
+        SelectedResourceKey = string.Empty;
+        SelectedResourceInfo = string.Empty;
+    }
+
+    /// <summary>
+    /// Test hook: awaited by <see cref="UpdateSelectedResourceDetailsAsync"/> right before it reads the data of the
+    /// resource, so a test can hold the read (and see the window during it) or make it fail (a task that faults acts
+    /// as a read that throws). Null in the app, where the load goes straight to the read.
+    /// </summary>
+    internal Func<Task>? ResourceReadStartingForTesting { get; set; }
+
+    /// <summary>
     /// Empties the editor area: disposes and unsubscribes the loaded editor (<see cref="ClearResourceEditState"/>),
     /// removes its view and the property grid from the screen, and removes the helpers of its resource from the
     /// Helpers menu (<see cref="ClearHelpers"/>). The info pane and the type and key of the selection are left to the
-    /// caller.
+    /// caller (<see cref="ClearSelectionDetails"/>). Every code path that ends the loaded editor without a load of
+    /// the next one calls this, not <see cref="ClearResourceEditState"/> alone: the view of a disposed editor must not
+    /// stay on screen.
     /// </summary>
     private void ClearEditorArea()
     {
@@ -1805,13 +1858,21 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     }
 
     /// <summary>
-    /// Clears everything the window shows of the open package (list, editor, selection, path, dirty state). It does
-    /// not change <c>_package</c>; the caller does that with <see cref="SetPackage"/>.
+    /// Clears everything the window shows of the open package (list, editor area with its helpers, selection and its
+    /// details, path, dirty state). It does not change <c>_package</c>; the caller does that with
+    /// <see cref="SetPackage"/>.
     /// </summary>
+    /// <remarks>
+    /// The editor area is emptied with <see cref="ClearEditorArea"/>, so the Helpers menu is emptied too. Before, the
+    /// helpers of the loaded resource stayed in the menu after a close (issue #228 point 1). Source:
+    /// legacy_references/Sims4Tools/s4pe/MainForm.cs line 637 (the CurrentPackage setter sets the selection to null,
+    /// and the selection change clears the helpers at line 2671).
+    /// </remarks>
     private void ClearPackageView()
     {
-        ClearResourceEditState();
+        ClearEditorArea();
         SetSelectedResourceSilently(null);
+        ClearSelectionDetails();
 
         _isPackageDirty = false;
         _hashNameService.Clear();
@@ -1820,11 +1881,6 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         Resources.Clear();
         FilteredResources.Clear();
         PackageInfo.Update(null);
-        SelectedResourceTypeName = string.Empty;
-        SelectedResourceKey = string.Empty;
-        SelectedResourceInfo = string.Empty;
-        EditorContent = null;
-        PropertyGridContent = null;
         UpdateTitle();
         OnPropertyChanged(nameof(HasOpenPackage));
         OnPropertyChanged(nameof(ResourceCount));
