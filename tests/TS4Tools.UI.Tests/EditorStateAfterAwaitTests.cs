@@ -354,10 +354,12 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
         ResourceKey other = new(0x12345678, 0, 0x1001);
         var path = await CreateDamagedPackageFileAsync([good, other], viewFails ? [] : [1]);
         var vm = await OpenAsync(path);
+        vm.HelperPrograms = HelperProgramsFor(good.ResourceType);
         await SelectAsync(vm, good);
         vm.EditorContent.Should().NotBeNull("the editor of the good resource is shown");
         vm.CurrentEditorViewModel.Should().NotBeNull();
         vm.SelectedResourceInfo.Should().NotBeEmpty();
+        vm.HasHelpers.Should().BeTrue("the helper is offered for the good resource");
 
         if (viewFails) _viewFactoryFailure = new InvalidOperationException("the view cannot be made");
         await SelectAsync(vm, other);
@@ -369,6 +371,132 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
         vm.CurrentEditorViewModel.Should().BeNull();
         vm.SelectedResourceInfo.Should().BeEmpty();
         vm.IsResourceDirty.Should().BeFalse();
+
+        // Before the fix the Helpers menu still offered the helper of the good resource. A helper runs on the
+        // selected resource, so it would have got the data of the resource that failed to load.
+        vm.HasHelpers.Should().BeFalse("no resource is loaded");
+        vm.AvailableHelpers.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Select_Nothing_TheEditorAreaIsEmpty_AndNoHelperIsOffered()
+    {
+        ResourceKey good = new(0x12345678, 0, 0x1000);
+        var path = await CreateDamagedPackageFileAsync([good]);
+        var vm = await OpenAsync(path);
+        vm.HelperPrograms = HelperProgramsFor(good.ResourceType);
+        await SelectAsync(vm, good);
+        vm.HasHelpers.Should().BeTrue();
+
+        vm.SelectedResource = null;
+        await vm.PendingSelectionTask;
+
+        vm.EditorContent.Should().BeNull();
+        vm.CurrentEditorViewModel.Should().BeNull();
+        vm.SelectedResourceInfo.Should().BeEmpty();
+        vm.HasHelpers.Should().BeFalse("before the fix the helper of the resource before stayed in the menu");
+        vm.AvailableHelpers.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Select_ARowThatIsNotInThePackage_TheEditorAreaIsEmpty_AndNoHelperIsOffered()
+    {
+        // The list builds every row from an index entry, so the window cannot select such a row; code can. Before the
+        // fix the load cleared the edit state and left the view and the helpers of the resource before.
+        ResourceKey good = new(0x12345678, 0, 0x1000);
+        var path = await CreateDamagedPackageFileAsync([good]);
+        var vm = await OpenAsync(path);
+        vm.HelperPrograms = HelperProgramsFor(good.ResourceType);
+        await SelectAsync(vm, good);
+        vm.EditorContent.Should().NotBeNull();
+        vm.HasHelpers.Should().BeTrue();
+
+        var missing = new ResourceItemViewModel(new ResourceKey(0x12345678, 0, 0x2000), 0);
+        vm.SelectedResource = missing;
+        await vm.PendingSelectionTask;
+
+        vm.SelectedResourceKey.Should().Be(missing.DisplayKey);
+        vm.SelectedResourceInfo.Should().Be("Resource not found");
+        vm.EditorContent.Should().BeNull("the view of the disposed editor must not stay on screen");
+        vm.CurrentEditorViewModel.Should().BeNull();
+        vm.HasHelpers.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ResourceDetails_NameMapCannotBeRead_ThePackageIsMarkedChangedBeforeTheDialog_AndAnOpenAsksToSaveIt()
+    {
+        // The dialog of the failed merge does not block the window: an Open whose file picker was open before it can
+        // run meanwhile. Before the fix the package was marked changed only after the dialog, so the Open closed it
+        // with no save prompt and the key change was lost; then the newly opened package was marked changed and the
+        // status said "Resource details updated".
+        ResourceKey resource = new(0x12345678, 0, 0x1000);
+        ResourceKey newKey = new(0x12345678, 0, 0x2000);
+        var otherPath = await CreatePackageFileAsync();
+        var path = await CreateDamagedPackageFileAsync([new(NameMapType, 0, 0), resource], 0);
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, resource);
+        vm.IsPackageDirty.Should().BeFalse();
+        _ops.OnResourceDetails = d =>
+        {
+            d.SetKey(newKey);
+            d.ResourceName = "renamed";
+            d.Settings.UseName = true;
+            return true;
+        };
+
+        bool? dirtyWhileShown = null;
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+        _ops.WhileMessageIsShown = async () =>
+        {
+            dirtyWhileShown = vm.IsPackageDirty;
+            await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+            vm.PackagePath.Should().Be(otherPath);
+        };
+
+        await vm.ResourceDetailsCommand.ExecuteAsync(null);
+
+        dirtyWhileShown.Should().BeTrue("the key was changed before the dialog");
+        _dialogs.SavePromptCount.Should().Be(1, "the close of the changed package asks to save it");
+        _ops.Messages.Should().ContainSingle()
+            .Which.Should().StartWith("Resource names cannot be added. Everything else goes on as normal.\n\n");
+        vm.PackagePath.Should().Be(otherPath);
+        vm.IsPackageDirty.Should().BeFalse("the change was made in the package that was closed");
+        vm.StatusMessage.Should().NotBe("Resource details updated");
+    }
+
+    [Fact]
+    public async Task AddResource_NameMapCannotBeRead_AnotherPackageIsOpenedDuringTheDialog_TheStatusIsNotAboutIt()
+    {
+        var otherPath = await CreatePackageFileAsync();
+        var path = await CreateDamagedPackageFileAsync([new(NameMapType, 0, 0)], 0);
+        var vm = await OpenAsync(path);
+        var key = new ResourceKey(0x220557DA, 0, 0x7777);
+        _ops.OnResourceDetails = d =>
+        {
+            d.SetKey(key);
+            d.ResourceName = "new_strings";
+            d.Settings.UseName = true;
+            return true;
+        };
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+        _ops.WhileMessageIsShown = () => vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+
+        await vm.AddResourceCommand.ExecuteAsync(null);
+
+        _dialogs.SavePromptCount.Should().Be(1, "the added resource marked the package changed");
+        vm.PackagePath.Should().Be(otherPath);
+        vm.StatusMessage.Should().NotStartWith("Added resource: ");
+        vm.Resources.Should().NotContain(r => r.Key == key);
+    }
+
+    /// <summary>Helper programs with one helper for the resources of <paramref name="resourceType"/>.</summary>
+    private HelperManager HelperProgramsFor(uint resourceType)
+    {
+        var folder = Path.Combine(_tempDir, "helpers");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "test.helper"),
+            $"ResourceType: 0x{resourceType:X8}\nLabel: Test helper\nCommand: test-helper\n");
+        return new HelperManager(folder);
     }
 
     // Point 6: a read of the package that fails with a PackageFormatException ends a batch with its message.

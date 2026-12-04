@@ -843,8 +843,135 @@ public sealed class SaveProgressTests : IDisposable
         _dialogs.SaveAnswers.Should().BeEmpty();
         vm.HasOpenPackage.Should().BeTrue("the close did not ask about the package that was opened meanwhile");
         vm.PackagePath.Should().Be(otherPath);
-        vm.StatusMessage.Should().Be("Another command closed or replaced the package while it was being closed. Try again.");
+        vm.StatusMessage.Should().Be(AnotherPackageOpenedDuringClose);
         File.Exists(savedPath).Should().BeTrue();
+        await vm.DisposeAsync();
+    }
+
+    private const string AnotherPackageOpenedDuringClose =
+        "Another package was opened while the package was being closed, so the close stopped. Try again.";
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Close_SaveAsCannotOpenTheSavedFile_ThePackageIsClosedDuringTheDialog_TheCloseEnds(bool windowClose)
+    {
+        // Another command only closed the package: nothing is open, so nothing can be lost and there is nothing to
+        // try again. Before the fix the close was refused with "Another command closed or replaced the package
+        // while it was being closed. Try again.", and so was the close of the window.
+        var savedPath = Path.Combine(_tempDir, "saved.package");
+        var ops = new FakeResourceOpsDialogService();
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null)
+        {
+            ResourceOpsDialogs = ops,
+            SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
+        };
+        await vm.NewPackageCommand.ExecuteAsync(null);
+        vm.ReopeningSavedPackageForTesting = _ => throw new IOException("simulated reopen failure");
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.Save);
+        _dialogs.SavePaths.Enqueue(savedPath);
+
+        // The close asks about the package from before the Save As, which is still open and unsaved.
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+        ops.WhileMessageIsShown = async () =>
+        {
+            await vm.ClosePackageCommand.ExecuteAsync(null);
+            vm.HasOpenPackage.Should().BeFalse();
+        };
+
+        if (windowClose)
+        {
+            (await vm.PrepareWindowCloseAsync()).Should().BeTrue("nothing is open, so nothing can be lost");
+        }
+        else
+        {
+            await vm.ClosePackageCommand.ExecuteAsync(null);
+            vm.StatusMessage.Should().Be("Ready", "the close ended as a close does");
+        }
+
+        _dialogs.SaveAnswers.Should().BeEmpty();
+        vm.HasOpenPackage.Should().BeFalse();
+        File.Exists(savedPath).Should().BeTrue();
+        await vm.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData(SavePromptResult.DontSave)]
+    [InlineData(SavePromptResult.Save)]
+    public async Task Close_AnotherPackageIsOpenedWhileTheSavePromptIsOpen_TheCloseLeavesItOpen(SavePromptResult answer)
+    {
+        // The save prompt does not block a file picker that was open before it. Before the fix "Don't save" closed
+        // the package that was opened meanwhile, and "Save" wrote it, although the prompt was not about it.
+        var path = await CreatePackageFileAsync();
+        var otherPath = await CreatePackageFileAsync("other.package");
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, StblKey);
+        vm.ToggleCompressedCommand.Execute(null);
+        vm.IsPackageDirty.Should().BeTrue();
+        var fileBefore = await File.ReadAllBytesAsync(path);
+        var otherBefore = await File.ReadAllBytesAsync(otherPath);
+        var savesStarted = 0;
+        vm.SaveStartingForTesting = _ =>
+        {
+            savesStarted++;
+            return Task.CompletedTask;
+        };
+
+        _dialogs.SaveAnswers.Enqueue(answer);
+
+        // The open asks about the first package, which is still open and changed.
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+        _dialogs.WhileSavePromptIsShown = async () =>
+        {
+            await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+            vm.PackagePath.Should().Be(otherPath);
+        };
+
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+
+        _dialogs.SaveAnswers.Should().BeEmpty();
+        vm.HasOpenPackage.Should().BeTrue("the close did not ask about the package that was opened meanwhile");
+        vm.PackagePath.Should().Be(otherPath);
+        vm.StatusMessage.Should().Be(AnotherPackageOpenedDuringClose);
+        savesStarted.Should().Be(0);
+        (await File.ReadAllBytesAsync(otherPath)).Should().Equal(otherBefore);
+        (await File.ReadAllBytesAsync(path)).Should().Equal(fileBefore);
+        await vm.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData(CommitPromptResult.Discard)]
+    [InlineData(CommitPromptResult.Commit)]
+    public async Task Close_AnotherPackageIsOpenedWhileTheCommitPromptIsOpen_TheCloseLeavesItOpen(CommitPromptResult answer)
+    {
+        // Before the fix Discard went on and closed the package that was opened meanwhile, and Commit stopped with
+        // "Changes not committed: the data of the resource was replaced while the prompt was open", which did not
+        // happen.
+        var path = await CreatePackageFileAsync();
+        var otherPath = await CreatePackageFileAsync("other.package");
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, StblKey);
+        var editor = vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>().Subject;
+        editor.Entries.Single().Value = "edited";
+        vm.IsResourceDirty.Should().BeTrue();
+
+        _dialogs.CommitAnswers.Enqueue(answer);
+
+        // The open asks about the same uncommitted edits.
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            await vm.OpenRecentFileCommand.ExecuteAsync(otherPath);
+            vm.PackagePath.Should().Be(otherPath);
+        };
+
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+
+        _dialogs.CommitAnswers.Should().BeEmpty();
+        _dialogs.SavePromptCount.Should().Be(0);
+        vm.HasOpenPackage.Should().BeTrue("the close did not ask about the package that was opened meanwhile");
+        vm.PackagePath.Should().Be(otherPath);
+        vm.StatusMessage.Should().Be(AnotherPackageOpenedDuringClose);
         await vm.DisposeAsync();
     }
 

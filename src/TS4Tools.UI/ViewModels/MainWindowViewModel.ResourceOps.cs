@@ -514,7 +514,13 @@ public partial class MainWindowViewModel
 
             if (details.Settings.UseName && !string.IsNullOrEmpty(details.ResourceName))
             {
+                // The merge can show a dialog (a name map that cannot be read), and the window is not blocked then:
+                // another command can close the package or open another one. The resource is added and the package
+                // is marked changed already (NewResource), so the close of the package asks to save it; the status
+                // below would then be about a package that is no longer open.
+                var packageSession = _packageSession;
                 await MergeNameMapAsync([new(key.Instance, details.ResourceName)], create: true, replace: details.Settings.AllowRename);
+                if (IsPackageGone(packageSession)) return;
             }
 
             StatusMessage = $"Added resource: {item.TypeName}";
@@ -856,12 +862,21 @@ public partial class MainWindowViewModel
             item.InstanceName = _hashNameService.TryGetName(key.Instance);
             item.Refresh();
 
+            // Marked changed with the change, before the merge: the merge can show a dialog (a name map that cannot
+            // be read), and the window is not blocked then. A command that runs meanwhile (an Open whose file picker
+            // was open) must see the change, or it closes the package without asking to save it (as NewResource does
+            // for Add Resource).
+            SetPackageDirty(true);
+
             if (details.Settings.UseName && !string.IsNullOrEmpty(details.ResourceName))
             {
+                // If the package was closed or another one opened during the merge, the rest is about a package that
+                // is no longer open.
+                var packageSession = _packageSession;
                 await MergeNameMapAsync([new(key.Instance, details.ResourceName)], create: true, replace: details.Settings.AllowRename);
+                if (IsPackageGone(packageSession)) return;
             }
 
-            SetPackageDirty(true);
             OnSelectionStateChanged();
 
             if (ReferenceEquals(SelectedResource, item))

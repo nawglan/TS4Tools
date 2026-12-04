@@ -563,8 +563,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 }
                 else
                 {
-                    // The view of the editor that is disposed here must not stay on screen. A load follows when the
-                    // prompt is answered. The info pane is left as it is: the selection change replaces it.
+                    // The view of the editor that is disposed here must not stay on screen, and the helpers of the
+                    // replaced resource must not be offered: a helper runs on the selected resource, which is another
+                    // one. A load follows when the prompt is answered (of the selected resource, or of the replaced
+                    // one again after Cancel), and it sets the helpers of what it loads. The info pane is left as it
+                    // is: the selection change replaces it.
                     ClearEditorArea();
                 }
             }
@@ -622,14 +625,17 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
     /// <summary>
     /// Loads the selected resource into the editor area: the info pane, the editor and its view, the property grid
-    /// and the helpers. With no selection, the editor area is cleared.
+    /// and the helpers. With no selection, or a selected row whose resource is not in the package, the editor area is
+    /// cleared, and the Helpers menu with it.
     /// </summary>
     /// <remarks>
-    /// The load disposes the editor of the resource before it first. If the load then fails (the read, the wrapper,
-    /// the view), the editor area is cleared before the exception goes to the caller: the view of the disposed
-    /// editor must not stay on screen, because edits typed into it would never mark the resource dirty and would be
-    /// lost. A newer load (the selection changed during the read) owns the editor area then and is left alone. The
-    /// caller reports the exception (for a selection change, "Error loading resource: ...").
+    /// The load first disposes the editor of the resource that was loaded before. If the load then fails (the read,
+    /// the wrapper, the view), the editor area is cleared before the exception goes to the caller: the view of the
+    /// disposed editor must not stay on screen, because edits typed into it would never mark the resource dirty and
+    /// would be lost. The helpers of the resource before are removed too: a helper runs on the selected resource, so
+    /// it would get data that it was not offered for. A newer load (the selection changed during the read) owns the
+    /// editor area then and is left alone. The caller reports the exception (for a selection change, "Error loading
+    /// resource: ...").
     /// </remarks>
     private async Task UpdateSelectedResourceDetailsAsync()
     {
@@ -637,8 +643,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         try
         {
             // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2615-2616, 2669
-            // (unsubscribe from the old resource, reset resourceIsDirty for the new one)
+            // (unsubscribe from the old resource, reset resourceIsDirty for the new one) and line 2671 (ClearHelpers:
+            // the helpers of the old resource must not be offered while the new one is read)
             ClearResourceEditState();
+            ClearHelpers();
 
             if (SelectedResource == null || _package == null)
             {
@@ -654,46 +662,52 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             SelectedResourceTypeName = item.TypeName;
             SelectedResourceKey = item.DisplayKey;
 
+            // Every row of the list is built from an index entry (PopulateResourceList, AddResourceItem), so this is
+            // null only for a row that is not in the list. Such a row shows its type and key and nothing else.
             var entry = ResolveEntry(item);
-            if (entry != null)
+            if (entry == null)
             {
-                // With the repair value: data from a damaged zlib stream looks like clean data, and a commit
-                // would store it with a correct checksum, so the info pane must say so.
-                var read = await _package.GetResourceDataWithRepairAsync(entry);
-                var data = read.Data;
-
-                // Selection changed again while reading - the newer change will load its own resource. Also when a
-                // newer load of the same resource started: it has, or will have, the current data.
-                if (version != _detailsLoadVersion || !ReferenceEquals(SelectedResource, item)) return;
-
-                var info = $"Type: 0x{key.ResourceType:X8}\n";
-                info += $"Group: 0x{key.ResourceGroup:X8}\n";
-                info += $"Instance: 0x{key.Instance:X16}\n";
-                info += $"\nData Size: {data.Length:N0} bytes\n";
-                info += $"Compressed: {entry.IsCompressed}";
-                if (read.Repair.IsRepaired)
-                    info += $"\nDamaged zlib stream: {read.Repair.Describe()}";
-
-                SelectedResourceInfo = info;
-
-                // Wrapper resolved through the package's registry, view chosen by wrapper type.
-                // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2651-2654 (GetResource(..., HexOnly))
-                var selection = CreateViewerSelection(key, data, ForceHexForSelection);
-                var editorViewModel = selection.EditorViewModel;
-                object? wrapper = selection.Wrapper;
-
-                SetResourceEditState(item, editorViewModel, wrapper);
-                EditorContent = ApplyAutoChoice(_currentEditorView, data);
-
-                // Update property grid if visible
-                if (ShowPropertyGrid)
-                {
-                    UpdatePropertyGrid(_currentResourceWrapper);
-                }
-
-                // Update available helpers
-                UpdateAvailableHelpers(key);
+                SelectedResourceInfo = ResourceNotFoundInfo;
+                ClearEditorArea();
+                return;
             }
+
+            // With the repair value: data from a damaged zlib stream looks like clean data, and a commit
+            // would store it with a correct checksum, so the info pane must say so.
+            var read = await _package.GetResourceDataWithRepairAsync(entry);
+            var data = read.Data;
+
+            // Selection changed again while reading - the newer change will load its own resource. Also when a
+            // newer load of the same resource started: it has, or will have, the current data.
+            if (version != _detailsLoadVersion || !ReferenceEquals(SelectedResource, item)) return;
+
+            var info = $"Type: 0x{key.ResourceType:X8}\n";
+            info += $"Group: 0x{key.ResourceGroup:X8}\n";
+            info += $"Instance: 0x{key.Instance:X16}\n";
+            info += $"\nData Size: {data.Length:N0} bytes\n";
+            info += $"Compressed: {entry.IsCompressed}";
+            if (read.Repair.IsRepaired)
+                info += $"\nDamaged zlib stream: {read.Repair.Describe()}";
+
+            SelectedResourceInfo = info;
+
+            // Wrapper resolved through the package's registry, view chosen by wrapper type.
+            // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2651-2654 (GetResource(..., HexOnly))
+            var selection = CreateViewerSelection(key, data, ForceHexForSelection);
+            var editorViewModel = selection.EditorViewModel;
+            object? wrapper = selection.Wrapper;
+
+            SetResourceEditState(item, editorViewModel, wrapper);
+            EditorContent = ApplyAutoChoice(_currentEditorView, data);
+
+            // Update property grid if visible
+            if (ShowPropertyGrid)
+            {
+                UpdatePropertyGrid(_currentResourceWrapper);
+            }
+
+            // Update available helpers
+            UpdateAvailableHelpers(key);
         }
         catch when (version == _detailsLoadVersion)
         {
@@ -707,16 +721,21 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     }
 
     /// <summary>
-    /// Empties the editor area: disposes and unsubscribes the loaded editor (<see cref="ClearResourceEditState"/>) and
-    /// removes its view and the property grid from the screen. The info pane and the type and key of the selection
-    /// are left to the caller.
+    /// Empties the editor area: disposes and unsubscribes the loaded editor (<see cref="ClearResourceEditState"/>),
+    /// removes its view and the property grid from the screen, and removes the helpers of its resource from the
+    /// Helpers menu (<see cref="ClearHelpers"/>). The info pane and the type and key of the selection are left to the
+    /// caller.
     /// </summary>
     private void ClearEditorArea()
     {
         ClearResourceEditState();
         EditorContent = null;
         PropertyGridContent = null;
+        ClearHelpers();
     }
+
+    /// <summary>The info pane of a selected row whose resource is not in the package.</summary>
+    private const string ResourceNotFoundInfo = "Resource not found";
 
     /// <summary>
     /// Records the loaded resource's editor and wrapper and subscribes to their change signals.
@@ -930,13 +949,17 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // The prompts and the save below are for this package. Another command can close it or open another
         // package while they await: a file picker that was open before them does not block the window, and a Save
-        // As whose saved file could not be opened shows its dialog after it released the busy state. The answers
-        // and the save are then not for the package that is open, so the close stops (see the class remarks of
-        // MainWindowViewModel.Saving.cs).
-        var session = _packageSession;
+        // As whose saved file could not be opened shows its dialog after it released the busy state. Every await
+        // below is therefore followed by EndCloseAfterAwait, before the answer or the result of the await is used
+        // (see the class remarks of MainWindowViewModel.Saving.cs).
+        var packageSession = _packageSession;
 
-        if (!await ResolvePendingResourceEditsAsync(reloadOnDiscard: false)) return false;
-        if (RefuseClosingAnotherPackage(session)) return false;
+        // Checked whatever the prompt returned: if another package was opened while it was open, that is why the
+        // close stops, also when the prompt itself could not do what it was asked (a Commit of edits that went with
+        // the package).
+        var editsResolved = await ResolvePendingResourceEditsAsync(reloadOnDiscard: false);
+        if (EndCloseAfterAwait(packageSession, editsResolved) is { } endedAfterCommitPrompt)
+            return endedAfterCommitPrompt;
 
         if (_isPackageDirty)
         {
@@ -945,15 +968,15 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // a replace whose file picker was open (issue #160).
             var changesAnswered = _packageChanges;
             var choice = await _dialogs.AskSaveChangesAsync();
-            if (choice == SavePromptResult.Cancel) return false;
-            if (RefuseClosingAnotherPackage(session)) return false;
 
-            // The check at the top does not hold across the prompts: a batch can take the busy state while one is
-            // open (see ResolvePendingResourceEditsAsync). The package must not be closed under that batch, and
-            // "Don't save" must not clear the dirty flag of a package that the batch changes. The same holds for a
-            // commit prompt of an external editor or helper that opened meanwhile: the package stays open, so the
-            // flag of its unsaved changes stays too.
-            if (RefusePackageClose()) return false;
+            // A batch can take the busy state while the prompt is open (see ResolvePendingResourceEditsAsync). The
+            // package must not be closed under that batch, and "Don't save" must not clear the dirty flag of a
+            // package that the batch changes. The same holds for a commit prompt of an external editor or helper
+            // that opened meanwhile: the package stays open, so the flag of its unsaved changes stays too. And
+            // "Save" must not write a package that another command opened meanwhile, which the user was not asked
+            // about. EndCloseAfterAwait checks all of this.
+            if (EndCloseAfterAwait(packageSession, choice != SavePromptResult.Cancel) is { } endedAfterSavePrompt)
+                return endedAfterSavePrompt;
 
             if (choice == SavePromptResult.Save)
             {
@@ -961,9 +984,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 var saved = !IsReadOnly && !string.IsNullOrEmpty(PackagePath)
                     ? await SavePackageAsync()
                     : await SavePackageAsAsync();
-                if (!saved) return false;
-                if (PackageSavedByCloseForTesting is { } hold) await hold();
-                if (RefuseClosingAnotherPackage(session)) return false;
+                if (saved && PackageSavedByCloseForTesting is { } hold) await hold();
+                if (EndCloseAfterAwait(packageSession, saved) is { } endedAfterSave) return endedAfterSave;
 
                 // The save has every change that was counted before it started (TryBeginSave). A change cannot be
                 // applied during the save (it waits for the busy state), so one counted since then came after the
@@ -972,19 +994,19 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 if (_savesStarted != savesBefore) changesAnswered = _packageChangesAtSaveStart;
             }
 
-            // The session checks above cover a package that was closed or replaced during the awaits. The count
-            // below covers the same package, changed during them: a change that the answer does not cover would be
-            // lost with the package, one that was applied while the prompt was open and before "Don't save" was
-            // chosen, or one that was applied after the save started. The package stays open with its flag, and
-            // the next close asks again. After most saves, this method continues right after the save, before work
-            // that waited for the busy state. An external edit that waited is pending, so the check below refuses
-            // for it first. Other work that waited (Replace Resource, the name map merge) holds no such scope: the
-            // close goes on, and that work then finds the package gone and says so. A Save As whose saved file could
-            // not be opened or shown is different: it shows its dialog after it released the busy state, so other
-            // commands run while that dialog is open, before this method continues. A change that one of them
-            // applies to this package came after the save started, so the count refuses the close; one that closes
-            // the package or opens another changes the session. No legacy counterpart: the legacy window is
-            // disabled while a dialog or a program runs.
+            // EndCloseAfterAwait covers a package that was closed or replaced during the awaits. The count below
+            // covers the same package, changed during them: a change that the answer does not cover would be lost
+            // with the package, one that was applied while the prompt was open and before "Don't save" was chosen,
+            // or one that was applied after the save started. The package stays open with its flag, and the next
+            // close asks again. After most saves, this method continues right after the save, before work that
+            // waited for the busy state. An external edit that waited is pending, so EndCloseAfterAwait refuses for
+            // it first. Other work that waited (Replace Resource, the name map merge) holds no such scope: the close
+            // goes on, and that work then finds the package gone and says so. A Save As whose saved file could not be
+            // opened or shown is different: it shows its dialog after it released the busy state, so other commands
+            // run while that dialog is open, before this method continues. A change that one of them applies to this
+            // package came after the save started, so the count refuses the close; one that closes the package or
+            // opens another is found by EndCloseAfterAwait. No legacy counterpart: the legacy window is disabled
+            // while a dialog or a program runs.
             if (_packageChanges != changesAnswered)
             {
                 MarkPackageDirty();
@@ -995,8 +1017,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             SetPackageDirty(false);
         }
 
-        // Checked last, with no await after it: the caller closes or replaces the package next. An external editor
-        // or helper can end during the prompts or the save, and its commit prompt can still be open now.
+        // Checked last, with no await after it: the caller closes or replaces the package next. EndCloseAfterAwait
+        // made the same checks after the last await, and nothing since can start an operation or an external edit;
+        // this check keeps that true if code is added above.
         return !RefusePackageClose();
     }
 
@@ -1027,21 +1050,40 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         "The package changed while it was being closed. Try again: the new changes are not saved.";
 
     /// <summary>
-    /// If the package of <paramref name="session"/> is no longer the open package (another command closed it or
-    /// opened another one while <see cref="ConfirmClosePackageAsync"/> awaited), says so in the status bar and
-    /// returns true: the close must not go on in a package that it did not ask about.
+    /// The checks that <see cref="ConfirmClosePackageAsync"/> makes after each of its awaits (a prompt, the save),
+    /// in this order:
+    /// <list type="bullet">
+    /// <item>Another package is open (another command opened it while the close awaited): the answers and the save
+    /// of the close are not for it. The close stops, and the status says why
+    /// (<see cref="AnotherPackageOpenedDuringCloseMessage"/>), whatever the await returned.</item>
+    /// <item>The await did not let the close go on (<paramref name="goOn"/> is false: Cancel, a commit or a save
+    /// that did not happen). The close stops; the status is the one the await set, if any.</item>
+    /// <item>No package is open (another command closed it): the close has nothing left to do. It ends without a
+    /// change to the dirty flag, and succeeds unless <see cref="RefusePackageClose"/> refuses.</item>
+    /// <item>The same package is open: <see cref="RefusePackageClose"/>, because a batch or an external edit can
+    /// start during any await.</item>
+    /// </list>
+    /// A new await in the close needs only a call of this method after it.
     /// </summary>
-    /// <returns>True if the caller must not continue.</returns>
-    private bool RefuseClosingAnotherPackage(int session)
+    /// <param name="packageSession"><see cref="_packageSession"/> when the close started.</param>
+    /// <param name="goOn">Whether the result of the await lets the close go on.</param>
+    /// <returns>Null if the close goes on; otherwise the result of the close.</returns>
+    private bool? EndCloseAfterAwait(int packageSession, bool goOn)
     {
-        if (!IsPackageGone(session)) return false;
-        StatusMessage = PackageReplacedDuringCloseMessage;
-        return true;
+        if (_package != null && packageSession != _packageSession)
+        {
+            StatusMessage = AnotherPackageOpenedDuringCloseMessage;
+            return false;
+        }
+
+        if (!goOn) return false;
+        if (RefusePackageClose()) return false;
+        return _package == null ? true : null;
     }
 
-    /// <summary>The status of a close that is refused because another command closed or replaced the package.</summary>
-    private const string PackageReplacedDuringCloseMessage =
-        "Another command closed or replaced the package while it was being closed. Try again.";
+    /// <summary>The status of a close that stopped because another command opened another package during it.</summary>
+    private const string AnotherPackageOpenedDuringCloseMessage =
+        "Another package was opened while the package was being closed, so the close stopped. Try again.";
 
     /// <summary>
     /// Test hook: awaited by <see cref="ConfirmClosePackageAsync"/> right after its save, so a test can apply a
@@ -1179,10 +1221,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </remarks>
     private void UpdateAvailableHelpers(ResourceKey key)
     {
-        AvailableHelpers.Clear();
+        ClearHelpers();
 
         var wrapperName = _currentResourceWrapper?.GetType().Name;
-        var helpers = HelperManager.Instance.GetHelpersForResource(
+        var helpers = HelperPrograms.GetHelpersForResource(
             key.ResourceType,
             key.ResourceGroup,
             key.Instance,
@@ -1197,6 +1239,34 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             AvailableHelpers.Add(new HelperMenuItemViewModel(helper, ExecuteHelperAsync));
         }
 
+        OnPropertyChanged(nameof(HasHelpers));
+    }
+
+    /// <summary>
+    /// The helper programs that the Helpers menu offers: <see cref="HelperManager.Instance"/> (the Helpers folder next
+    /// to the executable), unless replaced. Replaceable so tests can offer their own helpers.
+    /// </summary>
+    internal HelperManager HelperPrograms
+    {
+        get => _helperPrograms ?? HelperManager.Instance;
+        set => _helperPrograms = value;
+    }
+
+    private HelperManager? _helperPrograms;
+
+    /// <summary>
+    /// Removes every helper from the Helpers menu. Every editor area that shows no loaded resource has no helpers
+    /// (<see cref="ClearEditorArea"/>), because <see cref="ExecuteHelperAsync"/> runs a helper on the selected
+    /// resource.
+    /// </summary>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs line 2671 (browserWidget1_SelectedResourceChanged calls
+    /// menuBarWidget.ClearHelpers() for every selection change) and lines 2686-2694 (with no resource, it disables
+    /// Helper1 and Helper2 and sets helpers = null).
+    /// </remarks>
+    private void ClearHelpers()
+    {
+        AvailableHelpers.Clear();
         OnPropertyChanged(nameof(HasHelpers));
     }
 
