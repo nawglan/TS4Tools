@@ -1118,38 +1118,39 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     }
 
     /// <summary>
-    /// What <see cref="ResolvePendingResourceEditsAsync"/> does after the answer Discard. Each member names an
-    /// action, so that no caller can pass a value that seems to mean "do nothing" and get an action that it did not
-    /// ask for.
+    /// What <see cref="ResolvePendingResourceEditsAsync"/> does when the load of the resource again after the answer
+    /// Discard fails. After Discard, the resource is always loaded again. Each member names what a failed load does,
+    /// so that no caller can pass a value that seems to mean "do nothing" and get an action that it did not ask for.
     /// </summary>
     /// <remarks>No legacy counterpart: legacy asks only before a selection change, which clears the selection.</remarks>
     private enum ActionAfterDiscard
     {
-        /// <summary>Load the resource again from the package (a save).</summary>
-        ReloadResource,
+        /// <summary>A failed reload stops the caller (a save).</summary>
+        ReloadAndStopIfItFails,
 
-        /// <summary>Clear the selection and empty the editor area (a close).</summary>
-        ClearSelection,
+        /// <summary>A failed reload does not stop the caller (a close).</summary>
+        ReloadAndGoOnIfItFails,
     }
 
     /// <summary>
     /// If the current resource has uncommitted edits, asks whether to commit them.
     /// </summary>
-    /// <param name="afterDiscard">What to do when the edits are discarded:
-    /// <see cref="ActionAfterDiscard.ReloadResource"/> for a save, <see cref="ActionAfterDiscard.ClearSelection"/>
-    /// for a close.</param>
+    /// <param name="afterDiscard">What a failed reload after Discard does:
+    /// <see cref="ActionAfterDiscard.ReloadAndStopIfItFails"/> for a save,
+    /// <see cref="ActionAfterDiscard.ReloadAndGoOnIfItFails"/> for a close.</param>
     /// <returns>
-    /// <see cref="AwaitedStepResult.Done"/> if there were no edits, or they were committed or discarded.
+    /// <see cref="AwaitedStepResult.Done"/> if there were no edits, or they were committed or discarded. For a close,
+    /// also after Discard with a reload that failed: the status says so.
     /// <see cref="AwaitedStepResult.Stopped"/> after Cancel, or if the answer could not be carried out (a failed
-    /// commit, a failed reload, an operation that holds the busy state, edits that a replace dropped). The edits
+    /// commit, a failed reload of a save, an operation that holds the busy state, edits that a replace dropped). The edits
     /// that a replace dropped while the prompt was open are gone, for every answer. Other edits stay after Cancel,
     /// after a failed commit and when an operation holds the busy state, and after a failed reload they are
     /// discarded. The status says which, unless the user cancelled and no operation holds the busy state.
     /// <see cref="AwaitedStepResult.PackageGone"/> after Commit or Discard, if another command closed the package,
     /// or opened another one, while the prompt was open: the edits went with that package. Nothing is committed,
-    /// loaded or cleared then, and the status is not changed (issue #229 point 8). Also PackageGone after Discard
-    /// for a save, if another command closed the package, or opened another one, during the read of the reload: the
-    /// status is not changed then either.
+    /// loaded or cleared then, and the status is not changed (issue #229 point 8). Also PackageGone after Discard,
+    /// if another command closed the package, or opened another one, during the read of the reload: the status is not
+    /// changed then either.
     /// </returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2609-2642 (browserWidget1_SelectedResourceChanging:
@@ -1157,18 +1158,28 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// asks, before it asks to save). A commit that fails stops the caller (see <see cref="CommitCurrentResource"/>):
     /// legacy CommitClick has no catch, so its exception stops the close too.
     /// <para>
-    /// Discard for a close (<see cref="ActionAfterDiscard.ClearSelection"/>) clears the selection and empties the editor
-    /// area, which is the legacy state: legacy clears the selection before the save prompt, so its editor is empty if
-    /// the close then stops (Cancel at "Save changes?", a save that fails). If the port only cleared the dirty flag,
-    /// the editor would still show the discarded edits, marked as not changed, and a later commit would write them
-    /// (issue #229 point 2). The port does not load the resource again for a close: a load reads the package and can
-    /// fail, and a failed read must not stop a close. Unlike legacy, the port keeps the selection when there are no
-    /// edits to ask about or when the user answers Commit: the editor then shows what the package holds.
+    /// Discard for a close (<see cref="ActionAfterDiscard.ReloadAndGoOnIfItFails"/>) is a planned difference from
+    /// legacy. Legacy clears the selection before the save prompt (lines 628-683: the close sets SelectedResource =
+    /// null, and SelectedResourceChanged in lines 2644-2661 then drops the resource), so its editor is empty and no
+    /// row is selected if the close then stops (Cancel at "Save changes?", a save that fails). The port keeps the
+    /// selection and loads the resource again, so the editor shows the data that the package holds, and the resource
+    /// is not marked changed. A close that stops must not cost the user their place, and the legacy state gives
+    /// nothing in return. Only clearing the dirty flag is not enough: the editor would still show the discarded edits,
+    /// marked as not changed, and a later commit would write them (issue #229 point 2).
     /// </para>
     /// <para>
-    /// Discard for a save (<see cref="ActionAfterDiscard.ReloadResource"/>) loads the resource again. If that load
-    /// fails, the save stops and the status names the failure (issue #228 point 2). It tells apart the same two cases
-    /// as <see cref="EndOutsideChangeAsync"/>, with its own texts. If the load failed before its editor was on
+    /// The reload happens right after the answer, not only when the close stops: the close has many exits
+    /// (<see cref="TryEndCloseAfterAwait"/> after each await, the change count, the busy state), the reload is one
+    /// short read that happens only after the answer Discard, and it is the same path as Discard for a save. A failed
+    /// read must not stop a close, so a failed reload returns Done. If the load failed before its editor was on screen,
+    /// it emptied the editor area, so no discarded edits stay on screen. The status says that the changes were
+    /// discarded and what failed, in the two cases that the save tells apart (below). The status is for the case that
+    /// the close then stops: if the close goes on, the command that closes sets its own status.
+    /// </para>
+    /// <para>
+    /// Discard for a save (<see cref="ActionAfterDiscard.ReloadAndStopIfItFails"/>) loads the resource again. If that
+    /// load fails, the save stops and the status names the failure (issue #228 point 2). It tells apart the same two
+    /// cases as <see cref="EndOutsideChangeAsync"/>, with its own texts. If the load failed before its editor was on
     /// screen (a damaged zlib stream, a view that cannot be made), it emptied the editor area, and the status says
     /// that the resource could not be loaded again. If only its last steps failed (the property grid, the helper
     /// lookup), the editor shows the resource, and the status says that. Both texts also say that the changes were
@@ -1179,7 +1190,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// The read of the reload awaits, and the window is not blocked meanwhile. If another command closes the package
     /// or opens another one then, the load is out of date and returns with no error. The package is therefore checked
     /// again after the load: a save must not write a package that another command opened, and Save As must not open
-    /// its picker for it. No legacy counterpart: the legacy read blocks the UI thread.
+    /// its picker for it. A close then stops with its own status (<see cref="TryEndCloseAfterAwait"/>). If a batch
+    /// takes the busy state during the read, the load ends and the caller stops at its own busy check (a save at
+    /// TryBeginSave, a close at TryEndCloseAfterAwait). No legacy counterpart: the legacy read blocks the UI thread.
     /// </para>
     /// </remarks>
     private async Task<AwaitedStepResult> ResolvePendingResourceEditsAsync(ActionAfterDiscard afterDiscard)
@@ -1236,44 +1249,46 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                     ? AwaitedStepResult.Stopped
                     : AwaitedStepResult.Done;
             default:
-                if (afterDiscard == ActionAfterDiscard.ReloadResource)
+                // A save and a close both load the resource again, so the row stays selected and the editor shows the
+                // data of the package. Legacy clears the selection for a close (MainForm.cs lines 636-640 and
+                // 2644-2661). The port keeps the user's place (see the remarks).
+                var reloaded = SelectedResource;
+                try
                 {
-                    var reloaded = SelectedResource;
-                    try
-                    {
-                        await UpdateSelectedResourceDetailsAsync();
-                    }
-                    catch (Exception ex)
-                    {
-                        // A load whose package is gone is out of date, and such a load does not throw. The check is
-                        // here so that a failure can never set a status about a package that is no longer open.
-                        if (IsPackageGone(packageSession)) return AwaitedStepResult.PackageGone;
-
-                        // The save stops in both cases: a step of the commit prompt failed. A load that fails before
-                        // its editor is on screen clears the edit state, so the row is still loaded only if the
-                        // property grid or the helper lookup failed (as in EndOutsideChangeAsync).
-                        // Each text says, in this order: the package was not saved, the edits are discarded, what
-                        // failed, and what to do. The next Save does not ask again, because no edits are left.
-                        StatusMessage = reloaded != null && ReferenceEquals(_loadedResourceItem, reloaded)
-                            ? $"Not saved. The changes to the resource were discarded and it was loaded again, but its property grid or helpers could not be loaded: {ErrorText.Of(ex)}. Save again to save the package."
-                            : $"Not saved. The changes to the resource were discarded, but it could not be loaded again: {ErrorText.Of(ex)}. Save again to save the package.";
-                        return AwaitedStepResult.Stopped;
-                    }
-
-                    // The read awaited. If another command closed the package or opened another one meanwhile, the
-                    // load was out of date and returned with no error. The save stops then, as after the prompt.
+                    await UpdateSelectedResourceDetailsAsync();
+                }
+                catch (Exception ex)
+                {
+                    // A load whose package is gone is out of date, and such a load does not throw. The check is here
+                    // so that a failure can never set a status about a package that is no longer open.
                     if (IsPackageGone(packageSession)) return AwaitedStepResult.PackageGone;
+
+                    // A load that fails before its editor is on screen clears the edit state, so the row is still
+                    // loaded only if the property grid or the helper lookup failed (as in EndOutsideChangeAsync).
+                    var loadedAgain = reloaded != null && ReferenceEquals(_loadedResourceItem, reloaded);
+                    if (afterDiscard == ActionAfterDiscard.ReloadAndGoOnIfItFails)
+                    {
+                        // A failed read must not stop a close. The status is true if the close then stops: the
+                        // edits are discarded, and it says what failed. If the close goes on, its command sets its
+                        // own status.
+                        StatusMessage = loadedAgain
+                            ? $"The changes to the resource were discarded and it was loaded again, but its property grid or helpers could not be loaded: {ErrorText.Of(ex)}."
+                            : $"The changes to the resource were discarded, but it could not be loaded again: {ErrorText.Of(ex)}.";
+                        return AwaitedStepResult.Done;
+                    }
+
+                    // The save stops in both cases: a step of the commit prompt failed. Each text says, in this
+                    // order: the package was not saved, the edits are discarded, what failed, and what to do. The
+                    // next Save does not ask again, because no edits are left.
+                    StatusMessage = loadedAgain
+                        ? $"Not saved. The changes to the resource were discarded and it was loaded again, but its property grid or helpers could not be loaded: {ErrorText.Of(ex)}. Save again to save the package."
+                        : $"Not saved. The changes to the resource were discarded, but it could not be loaded again: {ErrorText.Of(ex)}. Save again to save the package.";
+                    return AwaitedStepResult.Stopped;
                 }
-                else
-                {
-                    // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 636-640 and 2644-2661 (the close
-                    // sets SelectedResource = null, and SelectedResourceChanged then drops the resource).
-                    // The view binds SelectedResource to the grid: when it becomes null, the grid clears its whole
-                    // selection, and BrowserSelectionSync empties SelectedResources with it.
-                    SetSelectedResourceSilently(null);
-                    ClearEditorArea();
-                    ClearSelectionDetails();
-                }
+
+                // The read awaited. If another command closed the package or opened another one meanwhile, the load
+                // was out of date and returned with no error. The caller stops then, as after the prompt.
+                if (IsPackageGone(packageSession)) return AwaitedStepResult.PackageGone;
                 return AwaitedStepResult.Done;
         }
     }
@@ -1286,7 +1301,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 628-683 (CurrentPackage setter:
     /// deselect resource - which prompts to commit - then "Save now?" Yes/No/Cancel; read-only
-    /// packages are saved with Save As) and lines 231-247 (MainForm_FormClosing).
+    /// packages are saved with Save As) and lines 231-247 (MainForm_FormClosing). Unlike legacy, the port does not
+    /// deselect the resource: after Discard it loads the resource again, so the user keeps their place if the close
+    /// stops (see <see cref="ResolvePendingResourceEditsAsync"/>).
     /// </remarks>
     public async Task<bool> ConfirmClosePackageAsync()
     {
@@ -1305,8 +1322,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // Checked whatever the prompt returned: if another package was opened while it was open, that is why the
         // close stops, also when the prompt itself could not do what it was asked (a Commit or a Discard of edits that
         // went with the package). If the package was only closed, that answer returns PackageGone and the close
-        // succeeds.
-        var editsResolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ClearSelection);
+        // succeeds. After Discard the prompt also awaits the read of the reload of the resource: this one check
+        // covers that read too, and nothing between the read and this check uses state that it can change. A failed
+        // reload returns Done, so it does not stop the close.
+        var editsResolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadAndGoOnIfItFails);
         if (TryEndCloseAfterAwait(packageSession, editsResolved, out var resultAfterCommitPrompt))
             return resultAfterCommitPrompt;
 
@@ -1779,7 +1798,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // Stopped: Cancel, or the answer could not be carried out (its status says so). PackageGone: the package of the
         // prompt is no longer open, and a package that is open now is not the one the user was asked about.
-        if (await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadResource) != AwaitedStepResult.Done) return;
+        if (await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadAndStopIfItFails) != AwaitedStepResult.Done) return;
 
         if (IsReadOnly || string.IsNullOrEmpty(PackagePath))
         {
@@ -1795,7 +1814,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private async Task SaveAsAsync()
     {
         if (_package == null || RefuseWhileBusy()) return;
-        if (await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadResource) != AwaitedStepResult.Done) return;
+        if (await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadAndStopIfItFails) != AwaitedStepResult.Done) return;
 
         await SavePackageAsAsync();
     }

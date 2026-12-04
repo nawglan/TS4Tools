@@ -50,8 +50,8 @@ namespace TS4Tools.UI.ViewModels;
 /// before "Don't save" was chosen, one applied after the save of the close started (also while the dialog of a Save
 /// As whose saved file could not be opened is open: it is shown after the busy state was released), or one applied
 /// while the window close saved the settings. The close of the package also stops if another command opened another
-/// package during its prompts or its save (<see cref="_packageSession"/>): its answers and its save are not for the
-/// package that is open then. If another command only closed the package and the awaited step let the close go on,
+/// package during its prompts, the reload of the resource after Discard, or its save (<see cref="_packageSession"/>):
+/// its answers and its save are not for the package that is open then. If another command only closed the package and the awaited step let the close go on,
 /// the close has nothing left to do and succeeds, unless one of the checks above refuses. This holds also when the
 /// step could not be done only because the package was gone (a Commit or a Discard of edits that went with the
 /// package, the Save As of the close that found the package gone after its picker): the awaited steps return
