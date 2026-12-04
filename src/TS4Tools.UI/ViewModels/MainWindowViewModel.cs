@@ -819,7 +819,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // Another command closed the package of the command, or opened another one, while the prompt was open.
             // The command stops as if the resource were gone, for every answer: the reason of the status must be the
             // same as after Commit or Discard, which return PackageGone then. Only Replace Resource gets here: the
-            // other changes hold a pending external edit, which refuses a close and an open.
+            // other changes hold a pending external edit, which refuses a close and an open. This test also covers
+            // the result ResolvedEdits.PackageGone: with EmptyEditorAndKeepSelection, the method returns it only when
+            // the package is gone, with no await after its test.
             if (IsPackageGone(packageSession)) return OutsideChangeTarget.NotFound(EntryLookupFailure.Gone);
 
             // Done with the edits as they were: Commit found nothing that can be written (CommitResult.NothingToCommit),
@@ -834,10 +836,6 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             {
                 case AwaitedStepResult.Done:
                     continue;
-                case AwaitedStepResult.PackageGone:
-                    // The edits went with the package. The command stops as if the resource were gone, which is what
-                    // the lookup after the wait would find.
-                    return OutsideChangeTarget.NotFound(EntryLookupFailure.Gone);
                 default:
                     // Cancel sets no status. Every other stop set one that says why (a failed commit, the busy state),
                     // and the result carries that text: the command shows it after its own text.
@@ -853,6 +851,15 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// at the commit prompt of the edits in the editor (<see cref="FindEntryAndResolveEditsAsync"/>).
     /// </summary>
     private const string CommitPromptCancelledReason = "the commit prompt was cancelled";
+
+    /// <summary>The end of a status that stopped after Cancel at the commit prompt: ": " and the reason.</summary>
+    private const string CommitPromptCancelledSuffix = ": " + CommitPromptCancelledReason;
+
+    /// <summary>
+    /// The end of a status that stopped because a step refused: ". " and <paramref name="status"/>, the status that
+    /// the step set, with no period at its end.
+    /// </summary>
+    private static string StopStatusSuffix(string status) => ". " + status.TrimEnd('.');
 
     /// <summary>
     /// The result of <see cref="FindEntryAndResolveEditsAsync"/>: the entry to write into, or why the command stops.
@@ -876,14 +883,6 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         /// <summary>The entry to write into, with no await in between; null if the command stops.</summary>
         public IResourceIndexEntry? Entry { get; }
-
-        /// <summary>
-        /// Why the lookup found no entry, or <see cref="EntryLookupFailure.None"/> if an entry was found or the edits
-        /// in the editor stopped the command.
-        /// </summary>
-        private EntryLookupFailure LookupFailure => Entry == null && !_promptCancelled && _stopStatus == null
-            ? (_failure == EntryLookupFailure.None ? EntryLookupFailure.Gone : _failure)
-            : EntryLookupFailure.None;
 
         /// <summary>The entry was found, and no uncommitted edits of its resource are left to ask about.</summary>
         public static OutsideChangeTarget Found(IResourceIndexEntry entry) =>
@@ -915,9 +914,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         /// <param name="describeLookupFailure">The text of the command for a lookup that found no entry.</param>
         public string StopReason(Func<EntryLookupFailure, string> describeLookupFailure)
         {
-            if (_promptCancelled) return ": " + CommitPromptCancelledReason;
-            if (_stopStatus is { } status) return ". " + status.TrimEnd('.');
-            return ": " + describeLookupFailure(LookupFailure);
+            if (_promptCancelled) return CommitPromptCancelledSuffix;
+            if (_stopStatus is { } status) return StopStatusSuffix(status);
+            return ": " + describeLookupFailure(
+                _failure == EntryLookupFailure.None ? EntryLookupFailure.Gone : _failure);
         }
     }
 
@@ -1397,7 +1397,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <summary>
     /// What a caller of an <see cref="EndedEditsAnswer"/> member wants after the answer Commit or Discard to a commit
     /// prompt whose edits ended while it was open (see <see cref="ResolvePendingResourceEditsCoreAsync"/>). The answer
-    /// Cancel always stops the caller.
+    /// Cancel always stops the caller. A new member must say whether its rule is applied before or after the busy test.
     /// </summary>
     /// <remarks>No legacy counterpart: the legacy prompt blocks the UI thread, so its edits cannot end while it is
     /// open.</remarks>
@@ -1610,20 +1610,19 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (_editState != asked)
         {
             if (choice == CommitPromptResult.Cancel) return ResolvedEdits.Cancelled();
-            switch (whenEditsEnded)
+            if (whenEditsEnded != EndedEditsAnswer.StopAfterCommitAndAskAboutNewEdits)
             {
-                case EndedEditsAnswer.StopAfterCommitAndAskAboutNewEdits:
-                    if (choice == CommitPromptResult.Commit)
-                    {
-                        ReportEditsEndedWhilePromptOpen(packageSession);
-                        return ResolvedEdits.Stopped(EditsEndedWhilePromptOpen);
-                    }
-
-                    return await ResolvePendingResourceEditsCoreAsync(afterDiscard, whenEditsEnded);
-                default:
-                    throw new ArgumentOutOfRangeException(
-                        nameof(whenEditsEnded), whenEditsEnded, "No action is defined for this value.");
+                throw new ArgumentOutOfRangeException(
+                    nameof(whenEditsEnded), whenEditsEnded, "No action is defined for this value.");
             }
+
+            if (choice == CommitPromptResult.Commit)
+            {
+                ReportEditsEndedWhilePromptOpen(packageSession);
+                return ResolvedEdits.Stopped(EditsEndedWhilePromptOpen);
+            }
+
+            return await ResolvePendingResourceEditsCoreAsync(afterDiscard, whenEditsEnded);
         }
 
         switch (choice)

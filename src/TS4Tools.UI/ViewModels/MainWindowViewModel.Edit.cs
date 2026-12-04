@@ -697,16 +697,16 @@ public partial class MainWindowViewModel
 
     /// <summary>The end of a commit of data from an external editor or helper (<see cref="AfterEditAsync"/>).</summary>
     /// <remarks>
-    /// The zero value is <see cref="Failed"/>: a value that is never set is then not a commit. No code depends on the
-    /// numbers of the members.
+    /// The zero value is <see cref="NotCommitted"/>: a value that is never set is then not a commit. No code depends on
+    /// the numbers of the members.
     /// </remarks>
     private enum EditCommitResult
     {
         /// <summary>
-        /// The change was refused (the package is read-only, or an operation holds the busy state). The status of the
-        /// caller gives the reason.
+        /// The data of the program is not in the package, and it is kept. The reason that the factory of
+        /// <see cref="EditCommit"/> gives follows the text of the caller in the status.
         /// </summary>
-        Failed,
+        NotCommitted,
 
         /// <summary>The resource was replaced: its entry is marked deleted, and a new entry holds the data.</summary>
         Committed,
@@ -718,18 +718,6 @@ public partial class MainWindowViewModel
 
         /// <summary>The user answered No at the question about the data of the program: the data is dropped.</summary>
         Declined,
-
-        /// <summary>The package the data came from is no longer open.</summary>
-        PackageGone,
-
-        /// <summary>
-        /// The user answered Cancel at the question about the data of the program, or the change stopped at
-        /// <see cref="FindEntryAndResolveEditsAsync"/>: the resource was not found (it was deleted and saved, a save
-        /// left more than one resource with its key, or another change replaced it), or it has uncommitted edits in
-        /// the built-in editor that were neither committed nor discarded (the user answered Cancel, or the answer
-        /// could not be carried out). <see cref="OutsideChangeTarget.StopReason"/> says which. The data is kept.
-        /// </summary>
-        NotApplied,
     }
 
     /// <summary>
@@ -782,21 +770,21 @@ public partial class MainWindowViewModel
 
         /// <summary>The user answered Cancel at the question about the data of the program. The data is kept.</summary>
         public static EditCommit Cancelled() =>
-            new(EditCommitResult.NotApplied, null, ": " + CommitPromptCancelledReason, false);
+            new(EditCommitResult.NotCommitted, null, CommitPromptCancelledSuffix, false);
 
-        /// <summary>The change was refused (<see cref="EditCommitResult.Failed"/>).</summary>
+        /// <summary>The change was refused.</summary>
         /// <param name="status">The status that the step that refused set to say why, such as "Package is
         /// read-only". The status of the caller replaces it, so <see cref="Status"/> adds it after ". ".</param>
         public static EditCommit Failed(string status) =>
-            new(EditCommitResult.Failed, null, ". " + status.TrimEnd('.'), false);
+            new(EditCommitResult.NotCommitted, null, StopStatusSuffix(status), false);
 
         /// <summary>The package that the data came from is no longer open.</summary>
         public static EditCommit PackageGone() =>
-            new(EditCommitResult.PackageGone, null, ": the package is no longer open", false);
+            new(EditCommitResult.NotCommitted, null, ": the package is no longer open", false);
 
         /// <summary>The change stopped at <see cref="FindEntryAndResolveEditsAsync"/>.</summary>
         /// <param name="reason">The end of the status (<see cref="OutsideChangeTarget.StopReason"/>).</param>
-        public static EditCommit NotApplied(string reason) => new(EditCommitResult.NotApplied, null, reason, false);
+        public static EditCommit NotApplied(string reason) => new(EditCommitResult.NotCommitted, null, reason, false);
 
         /// <summary>The status of the edit.</summary>
         /// <param name="committed">The text of the caller when the data is in the package.</param>
