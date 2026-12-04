@@ -522,14 +522,7 @@ public class UnpackPackTests
         string file = scratch.PathOf("r.bin");
         await File.WriteAllBytesAsync(file, [9]);
         string linkedFolder = scratch.PathOf("linked");
-        try
-        {
-            Directory.CreateSymbolicLink(linkedFolder, scratch.Root);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
-        {
-            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
-        }
+        FileSystemTestSetups.CreateFolderLinkOrSkip(linkedFolder, scratch.Root);
 
         var run = await CliRunner.RunAsync("replace", original, "220557DA:80000000:0123456789ABCDEF", file,
             "--output", Path.Combine(linkedFolder, "p.package"), "--force");
@@ -561,10 +554,7 @@ public class UnpackPackTests
         File.SetUnixFileMode(folder, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         try
         {
-            bool canList;
-            try { _ = Directory.EnumerateFileSystemEntries(folder).Any(); canList = true; }
-            catch (UnauthorizedAccessException) { canList = false; }
-            Assert.SkipWhen(canList, "the folder can still be listed (running as root?)");
+            FileSystemTestSetups.SkipUnlessUnlistable(folder);
 
             var run = await CliRunner.RunAsync("replace", upper, "220557DA:80000000:0123456789ABCDEF", file,
                 "--output", lower, "--force");
@@ -594,17 +584,9 @@ public class UnpackPackTests
         byte[] sourceBytes = await File.ReadAllBytesAsync(original);
         string file = scratch.PathOf("r.bin");
         await File.WriteAllBytesAsync(file, [9]);
-        try
-        {
-            Directory.CreateSymbolicLink(scratch.PathOf("L"), scratch.Root);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
-        {
-            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
-        }
+        FileSystemTestSetups.CreateFolderLinkOrSkip(scratch.PathOf("L"), scratch.Root);
 
-        // 41 is more links than the walk follows on each system (40, and 32 on macOS).
-        string over = Path.Join([scratch.Root, .. Enumerable.Repeat("L", 41), "out.package"]);
+        string over = FileSystemTestSetups.PathOverLinkLimit(scratch.Root, "L", "out.package");
 
         var run = await CliRunner.RunAsync("replace", original, "220557DA:80000000:0123456789ABCDEF", file,
             "--output", over, "--force");

@@ -435,7 +435,7 @@ public class PathRedactionCliTests
         var roots = ScanRoots.Named(redactor, @"C:\Users\al\");
         ScanPaths.Prefix(redactor, roots[0].Name).Should().Be("%USERPROFILE%/");
         ScanRoots.Named(redactor, @"C:\Users\al").Should().ContainSingle().Which.Name.Should().Be("%USERPROFILE%");
-        var messages = ScanPaths.WithRoots(redactor, ScanRoots.Named(redactor, @"C:\Users\al"));
+        var messages = ScanPaths.WithRoots(ScanRoots.Set(redactor, @"C:\Users\al"));
         messages.Redact(@"Access to the path 'C:\Users\al\Mods\a.package' is denied.")
             .Should().Be(@"Access to the path '%USERPROFILE%\Mods\a.package' is denied.");
     }
@@ -526,7 +526,7 @@ public class PathRedactionCliTests
     public void WithRoots_TwoRootsWithTheSameName_EachMessageShowsItsOwnRoot()
     {
         var redactor = new PathRedactor("/home/al", null, PathRules.Unix);
-        var messages = ScanPaths.WithRoots(redactor, ScanRoots.Named(redactor, "/a/Mods|/b/Mods"));
+        var messages = ScanPaths.WithRoots(ScanRoots.Set(redactor, "/a/Mods|/b/Mods"));
         messages.Redact("'/a/Mods/x.package' and '/b/Mods/y.package'")
             .Should().Be("'Mods/x.package' and 'Mods#2/y.package'");
     }
@@ -536,9 +536,10 @@ public class PathRedactionCliTests
     {
         // GitHub issue 195: the profile root keeps "~" in any order, and the real folder "/tmp/~" gets "~#2".
         var redactor = new PathRedactor("/home/al", null, PathRules.Unix);
-        var roots = ScanRoots.Named(redactor, "/tmp/~|/home/al");
+        var set = ScanRoots.Set(redactor, "/tmp/~|/home/al");
+        var roots = set.Roots;
         roots.Select(r => r.Name).Should().Equal("~#2", "~");
-        var messages = ScanPaths.WithRoots(redactor, roots);
+        var messages = ScanPaths.WithRoots(set);
         messages.Redact("'/home/al/Mods/a.package' and '/tmp/~/b.package'")
             .Should().Be("'~/Mods/a.package' and '~#2/b.package'");
     }

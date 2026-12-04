@@ -38,6 +38,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\FileSystemTestSetups.cs" Link="Shared\FileSystemTestSetups.cs" />
+    <Using Include="TS4Tools.TestShared" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\TS4Tools.UI\TS4Tools.UI.csproj" />
     <!-- Built but not referenced: LegacyPluginBridgeTests load it from a plugin folder, like the app's Wrappers folder. -->
     <ProjectReference Include="..\TS4Tools.TestLegacyPlugin\TS4Tools.TestLegacyPlugin.csproj"

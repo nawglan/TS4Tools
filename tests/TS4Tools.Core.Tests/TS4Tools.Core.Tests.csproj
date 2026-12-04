@@ -42,6 +42,7 @@
   <ItemGroup>
     <!-- Fixtures shared by several test projects (one copy of the bytes). -->
     <Compile Include="..\Shared\EqualSizeZlibFixture.cs" Link="Shared\EqualSizeZlibFixture.cs" />
+    <Compile Include="..\Shared\FileSystemTestSetups.cs" Link="Shared\FileSystemTestSetups.cs" />
     <Using Include="TS4Tools.TestShared" />
   </ItemGroup>
 
