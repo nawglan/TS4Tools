@@ -292,7 +292,7 @@ public partial class MainWindowViewModel
             }
 
             modified = await _fileSystem.ReadAllBytesAsync(file);
-            var (commit, changedInPlace) = await AfterEditAsync(item, entry, modified, packageSession);
+            var (commit, changedInPlace, note) = await AfterEditAsync(item, entry, modified, packageSession);
             if (commit is EditCommitResult.Committed or EditCommitResult.CommittedToMarkedDeleted
                 or EditCommitResult.Declined)
             {
@@ -303,7 +303,7 @@ public partial class MainWindowViewModel
             var status = commit is EditCommitResult.Committed or EditCommitResult.CommittedToMarkedDeleted
                 ? "Resource updated from text editor"
                     + MarkedDeletedNote(commit == EditCommitResult.CommittedToMarkedDeleted)
-                : $"Text editor changes not committed{NotCommittedReason(commit)}";
+                : $"Text editor changes not committed{NotCommittedReason(commit, note)}";
 
             // The data is in the package before the details are loaded again, so a load that fails does not make
             // the edit count as not applied (as in the hex editor).
@@ -336,14 +336,15 @@ public partial class MainWindowViewModel
     /// resource was replaced, else why it was not. For <see cref="EditCommitResult.CommittedToMarkedDeleted"/>, also
     /// the entry whose data was replaced: the caller loads the details again with
     /// <see cref="EndOutsideChangeAsync"/> after it has recorded that the edit is applied, so a load that
-    /// fails does not make the edit count as not applied.
+    /// fails does not make the edit count as not applied. For <see cref="EditCommitResult.EditsInEditorNotResolved"/>,
+    /// also the end of the status that says why (see <see cref="NotCommittedReason"/>).
     /// </returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3201-3223 (AfterEdit: "Resource has been
     /// updated.  Commit changes?", then NewResource(selected, data, Replace, Compressed != 0) and add to the
     /// browser, which selects the new entry; the replaced entry stays listed, deleted).
-    /// Two planned differences from legacy (issue #168), because the window is not blocked while the program runs
-    /// and the list can change meanwhile:
+    /// Three planned differences from legacy. The first two (issue #168) are there because the window is not blocked
+    /// while the program runs and the list can change meanwhile:
     /// <list type="bullet">
     /// <item>Legacy NewResource (MainForm.cs lines 1716-1728) replaces the first live resource with the key. Here
     /// the entry that was found is replaced: if two resources have the key and the user edited the second one, a
@@ -353,6 +354,10 @@ public partial class MainWindowViewModel
     /// DeleteResource lines 478-487), so legacy would add a new live entry beside the deleted one. The user marked
     /// the resource deleted on purpose, and a commit must not undo that without a word. The caller says in the
     /// status that the mark stays.</item>
+    /// <item>If the resource has uncommitted edits in the built-in editor, the user is asked about them before the
+    /// data is written, and Cancel stops the commit (issue #227, <see cref="FindEntryAndResolveEditsAsync"/>). Legacy
+    /// asks only after the new entry was added and the old one marked deleted, and a Commit then writes the edits
+    /// into the entry that the next save drops.</item>
     /// </list>
     /// </remarks>
     /// <param name="item">The row of the resource that was edited.</param>
@@ -363,10 +368,10 @@ public partial class MainWindowViewModel
     /// can close the package and open another one before it ends. The data belongs to the package it was read from
     /// and is never committed to a different one.
     /// </param>
-    private async Task<(EditCommitResult Result, IResourceIndexEntry? ChangedInPlace)> AfterEditAsync(
+    private async Task<(EditCommitResult Result, IResourceIndexEntry? ChangedInPlace, string? Note)> AfterEditAsync(
         ResourceItemViewModel item, IResourceIndexEntry entry, byte[] data, int packageSession)
     {
-        if (IsPackageGone(packageSession)) return (EditCommitResult.PackageGone, null);
+        if (IsPackageGone(packageSession)) return (EditCommitResult.PackageGone, null, null);
 
         // From the prompt to the commit, the package must not be closed or replaced: the close and the open refuse
         // (see RefuseWhileExternalEditPending). The callers hold a scope of their own from the exit of their
@@ -376,27 +381,54 @@ public partial class MainWindowViewModel
 
         if (await _dialogs.AskCommitChangesAsync(GetResourceDisplayName(item)) != CommitPromptResult.Commit)
         {
-            return (EditCommitResult.Declined, null);
+            return (EditCommitResult.Declined, null, null);
         }
 
+        // The run ends at RunStoppableAsync, which loads the row again if the commit stops after a Discard at the
+        // commit prompt of the built-in editor emptied the editor area. Its core sets the result.
+        (EditCommitResult Result, IResourceIndexEntry? ChangedInPlace, string? Note) result = (EditCommitResult.Failed, null, null);
+        await RunStoppableAsync(async run =>
+        {
+            result = await CommitEditedDataAsync(run, item, entry, data, packageSession);
+            return result.Result is EditCommitResult.Committed or EditCommitResult.CommittedToMarkedDeleted;
+        });
+        return result;
+    }
+
+    /// <summary>
+    /// The steps of <see cref="AfterEditAsync"/> after the user chose to commit the data of the program: the question
+    /// about uncommitted edits of the resource in the built-in editor, and the commit.
+    /// </summary>
+    /// <param name="run">The run record of the commit (<see cref="RunStoppableAsync"/>).</param>
+    /// <param name="item">The row of the resource that was edited.</param>
+    /// <param name="entry">The entry of the resource when the program started.</param>
+    /// <param name="data">The data that the program returned.</param>
+    /// <param name="packageSession"><see cref="_packageSession"/> when the program started.</param>
+    /// <returns>As <see cref="AfterEditAsync"/>.</returns>
+    private async Task<(EditCommitResult Result, IResourceIndexEntry? ChangedInPlace, string? Note)> CommitEditedDataAsync(
+        StoppableRun run, ResourceItemViewModel item, IResourceIndexEntry entry, byte[] data, int packageSession)
+    {
         // The helper or editor may finish while a batch or a save holds the busy state (started after it was
         // launched): wait until the state is released instead of changing the package during that operation, then
         // change it with no await in between. No legacy counterpart (legacy batches and saves block).
-        if (!await WaitUntilIdleInSamePackageAsync(packageSession)) return (EditCommitResult.PackageGone, null);
-
         // The window is not blocked while the program runs, so the resource can be re-keyed, deleted or saved
         // meanwhile. A save replaces every entry of the package, and the entry captured before it keeps its old key.
         // Find the entry that the package holds now (as the hex editor and Replace Resource do) and replace that
         // entry, not the first one with its key. An entry that another change replaced meanwhile gets no commit.
-        var lookup = LookUpEntryToChange(item, entry);
-        if (lookup.Entry is not { } current)
+        // If the resource has uncommitted edits in the built-in editor, the user is asked about them before the
+        // data replaces it (issue #227): legacy asks only after the data was added as a new entry, so a Commit
+        // wrote the edits into the entry that the next save drops (see FindEntryAndResolveEditsAsync).
+        var target = await FindEntryAndResolveEditsAsync(run, item, entry, packageSession);
+        if (target.EditsNotResolved is { } notResolved) return (EditCommitResult.EditsInEditorNotResolved, null, notResolved);
+        if (target.Entry is not { } current)
         {
-            return (lookup.Failure switch
+            if (IsPackageGone(packageSession)) return (EditCommitResult.PackageGone, null, null);
+            return (target.Failure switch
             {
                 EntryLookupFailure.KeyNotUnique => EditCommitResult.KeyNotUnique,
                 EntryLookupFailure.Superseded => EditCommitResult.Superseded,
                 _ => EditCommitResult.ResourceGone,
-            }, null);
+            }, null, null);
         }
 
         if (current.IsDeleted)
@@ -404,19 +436,21 @@ public partial class MainWindowViewModel
             // The resource is only marked deleted: the data goes into the marked entry, which keeps its mark (as in
             // the hex editor and Replace Resource). EnsureWritable refuses if another operation holds the busy
             // state, if a save runs, or if the package is read-only. The caller loads the details again.
-            if (!EnsureWritable()) return (EditCommitResult.Failed, null);
+            if (!EnsureWritable()) return (EditCommitResult.Failed, null, null);
             _package!.ReplaceResource(current, data);
             RefreshItemsFor(current);
             MarkPackageDirty();
-            return (EditCommitResult.CommittedToMarkedDeleted, current);
+            return (EditCommitResult.CommittedToMarkedDeleted, current, null);
         }
 
         var newEntry = NewResource(current.Key, data, ImportDuplicateHandling.Replace, current.CompressionType != 0,
             replacing: current);
-        if (newEntry == null) return (EditCommitResult.Failed, null);
+        if (newEntry == null) return (EditCommitResult.Failed, null, null);
 
+        // The selection moves to the new row. If the old row is loaded, it has no uncommitted edits now (they were
+        // committed or discarded above, with no await since), so the selection change asks nothing about them.
         AddResourceItem(newEntry, select: true);
-        return (EditCommitResult.Committed, null);
+        return (EditCommitResult.Committed, null, null);
     }
 
     /// <summary>
@@ -697,11 +731,23 @@ public partial class MainWindowViewModel
 
         /// <summary>The package refused the change; the status bar holds the reason until the caller replaces it.</summary>
         Failed,
+
+        /// <summary>
+        /// The resource has uncommitted edits in the built-in editor, and they were neither committed nor discarded:
+        /// the user answered Cancel at their commit prompt, or the answer could not be carried out (a failed commit,
+        /// the busy state). The edits stay in the editor, and <see cref="AfterEditAsync"/> gives the reason for the
+        /// status (issue #227).
+        /// </summary>
+        EditsInEditorNotResolved,
     }
 
     /// <summary>The end of a "changes not committed" status message: the reason, if the user did not decline.</summary>
-    private static string NotCommittedReason(EditCommitResult result) => result switch
+    /// <param name="result">Why the data was not committed.</param>
+    /// <param name="note">For <see cref="EditCommitResult.EditsInEditorNotResolved"/>, the reason that
+    /// <see cref="AfterEditAsync"/> gave.</param>
+    private static string NotCommittedReason(EditCommitResult result, string? note) => result switch
     {
+        EditCommitResult.EditsInEditorNotResolved => note ?? string.Empty,
         EditCommitResult.PackageGone => ": the package is no longer open",
         EditCommitResult.ResourceGone => ": " + EditLookupFailureReason(EntryLookupFailure.Gone),
         EditCommitResult.KeyNotUnique => ": " + EditLookupFailureReason(EntryLookupFailure.KeyNotUnique),

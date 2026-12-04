@@ -191,6 +191,20 @@ Application (`TS4Tools.UI`), paths in error text:
   with `%USERPROFILE%`, so you can paste it into Explorer. Other text, for example the window title, the recent
   files list and "Saved" or "Exported" messages, does not change.
 
+Application (`TS4Tools.UI`), uncommitted edits and a change from outside the editor:
+
+- Replace Resource, the hex editor, and the commit of the text editor or a helper now ask "Commit changes to ...?"
+  when the resource that they change has uncommitted edits in the built-in editor. The question comes before the
+  new data is written. 0.5.0 dropped the edits and did not ask.
+- Commit writes the edits, and the new data then replaces them. Discard drops the edits. Cancel stops the change:
+  the resource keeps its data and the edits stay in the editor. Legacy s4pe replaces the resource after Cancel too.
+  The status bar says that the change was not applied, and the data of the hex editor, the text editor or a helper
+  is kept in a file, as for any change that is not applied.
+- For the text editor and a helper, the question now comes before the old resource is marked deleted. 0.5.0 asked
+  after it, and Commit wrote the edits into the resource that the next save drops.
+- When names are added to the name map while the name map has uncommitted edits in the editor (an import with
+  names, Add Resource or Resource Details with a name), the edits are dropped as before, and a message now says so.
+
 ## 0.5.0
 
 Code that uses the members in "Breaking API changes" does not compile against 0.5.0 until you change it. All of

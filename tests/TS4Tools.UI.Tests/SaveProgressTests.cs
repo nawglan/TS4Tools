@@ -469,6 +469,7 @@ public sealed class SaveProgressTests : IDisposable
         var (vm, replace, picker) = await ReplaceTheDirtyStringTableAsync(path);
         var textBefore = await ReadFromFileAsync(path, TextKey);
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the replace asks about the same edits (issue #227)
         _dialogs.WhileCommitPromptIsShown = async () =>
         {
             picker.SetResult();
@@ -477,7 +478,7 @@ public sealed class SaveProgressTests : IDisposable
 
         await SelectAsync(vm, TextKey);
 
-        _dialogs.CommitPrompts.Should().ContainSingle();
+        _dialogs.CommitPrompts.Should().HaveCount(2, "the selection change and the replace ask");
         vm.StatusMessage.Should().Be("Changes not committed: the data of the resource was replaced while the prompt was open");
         vm.SelectedResource!.Key.Should().Be(TextKey);
         vm.SelectedResourceKey.Should().Be(vm.SelectedResource.DisplayKey, "the editor shows the selected resource");
@@ -498,6 +499,7 @@ public sealed class SaveProgressTests : IDisposable
         var path = await CreatePackageFileAsync();
         var (vm, replace, picker) = await ReplaceTheDirtyStringTableAsync(path);
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the replace asks about the same edits (issue #227)
         _dialogs.WhileCommitPromptIsShown = async () =>
         {
             picker.SetResult();
@@ -509,7 +511,7 @@ public sealed class SaveProgressTests : IDisposable
         vm.SelectedResource!.Key.Should().Be(StblKey, "Cancel keeps the selection");
         vm.SelectedResourceKey.Should().Be(vm.SelectedResource.DisplayKey, "the editor shows the selected resource");
         vm.SelectedResourceInfo.Should().Contain("Data Size: 3 bytes", "the editor shows the replaced data");
-        vm.IsResourceDirty.Should().BeFalse("the edits were made on the data that was replaced");
+        vm.IsResourceDirty.Should().BeFalse("the edits were committed at the prompt of the replace, which then wrote over them");
         vm.StatusMessage.Should().Be("Changes not committed: the data of the resource was replaced while the prompt was open");
         await vm.DisposeAsync();
     }
@@ -517,11 +519,13 @@ public sealed class SaveProgressTests : IDisposable
     [Fact]
     public async Task Save_ReplaceFinishedWhileItsCommitPromptWasOpen_CommitStopsTheSave_AndTheMessageStays()
     {
-        // The user asked for a commit that cannot happen: the edits went with the data that was replaced. A save
-        // that goes on would put "Package saved" over the message that says so.
+        // The user asked for a commit that cannot happen: the replace asked about the edits too, and the data that
+        // they were made on was then replaced (issue #227). A save that goes on would put "Package saved" over the
+        // message that says so.
         var path = await CreatePackageFileAsync();
         var (vm, replace, picker) = await ReplaceTheDirtyStringTableAsync(path);
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the replace asks about the same edits (issue #227)
         _dialogs.WhileCommitPromptIsShown = async () =>
         {
             picker.SetResult();

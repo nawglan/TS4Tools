@@ -1438,6 +1438,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         EditStringTable(vm, "edited");
 
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel); // the selection change
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the replace asks about the same edits (issue #227)
         _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave); // the close of the open: the replace is unsaved
         var held = false;
         var openedDuringTheRead = false;
@@ -1594,6 +1595,10 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         _ops.WhileImportBatchIsShown = () => batchDialog.Task;
         _ops.OnImportBatch = _ => false;
         _dialogs.CommitAnswers.Enqueue(answer);
+
+        // The replace asks about the same edits (issue #227). Commit keeps the editor of the replaced resource loaded,
+        // so the replace still finds it loaded and not selected, and empties the editor area.
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
         Task? merge = null;
         var detailsStayedOnTheReplacedResource = false;
         var batchHoldsTheState = false;

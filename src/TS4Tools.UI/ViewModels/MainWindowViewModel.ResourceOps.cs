@@ -515,14 +515,39 @@ public partial class MainWindowViewModel
         RefreshItemsFor(entry);
         await ReloadResourceNamesAsync();
 
-        // Source: BrowserWidget.cs lines 209-210 (reload the name map if it is the selected resource)
-        if (_loadedResourceItem != null && ReferenceEquals(_loadedResourceItem.Entry, entry))
+        // Source: BrowserWidget.cs lines 209-210 (reload the name map if it is the selected resource, with no
+        // question about uncommitted edits). The merge ends as every change from outside the editor does
+        // (EndOutsideChangeAsync, issue #227 point 3): the name map is loaded again only if it is loaded and selected.
+        // If it is loaded and another row is selected, the commit prompt of a selection change away from it is open:
+        // the editor area is emptied and nothing is loaded, because the selection change loads a row when its prompt
+        // is answered. Before, the merge loaded the selected row then, also under the busy state of an import, and
+        // the list and the editor showed different resources after the answer. The merge does not ask about edits
+        // of the name map: an import holds the busy state, where no commit is possible, and Add Resource and
+        // Resource Details have already changed the package when they merge, so a Cancel could not stop them. The
+        // edits are dropped, as in legacy, and the user is told. The row is looked up by its entry: the merge can
+        // have added the name map, and Save As builds the rows again. The status of the merge is the status that is
+        // shown now, so that the note goes after it.
+        if (Resources.FirstOrDefault(r => ReferenceEquals(r.Entry, entry)) is { } row
+            && await EndOutsideChangeAsync(row, entry, StatusMessage))
         {
-            await UpdateSelectedResourceDetailsAsync();
+            // Every caller of the merge sets its own status after it (an import its count, Add Resource and Resource
+            // Details their result), and that status hides the note. So a message tells the user, as for a merge
+            // that fails above. No legacy counterpart: legacy drops the edits with no word. It is shown at most once
+            // for a batch: the editor is disabled while the batch runs, so after this load the name map has no
+            // uncommitted edits for the next merge to drop.
+            await ResourceOpsDialogs.ShowMessageAsync(NameMapEditsDroppedMessage, "Resource Names");
         }
 
         return true;
     }
+
+    /// <summary>
+    /// The message after a merge of names that dropped the uncommitted edits of the name map in the editor (see
+    /// <see cref="MergeNameMapCoreAsync"/>).
+    /// </summary>
+    internal const string NameMapEditsDroppedMessage =
+        "Names were added to the name map, so the editor loaded it again. The uncommitted changes to the name map in "
+        + "the editor were dropped.";
 
     private async Task ReloadResourceNamesAsync()
     {
@@ -773,8 +798,9 @@ public partial class MainWindowViewModel
     /// Replaces the selected resource's data with the contents of a file.
     /// </summary>
     /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1634-1684 (ResourceReplace: uncommitted
-    /// edits are dropped and the resource is reloaded).
+    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1634-1690 (ResourceReplace: after the file
+    /// picker and the read, it asks about uncommitted edits of the resource, then replaces it and loads it again). The
+    /// question and its answers: <see cref="ReplaceWithFileDataAsync"/>.
     /// </remarks>
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task ReplaceResourceAsync()
@@ -800,22 +826,54 @@ public partial class MainWindowViewModel
             return;
         }
 
+        // The run ends at RunStoppableAsync, which loads the row again if the replace stops after a Discard at the
+        // commit prompt emptied the editor area.
+        await RunStoppableAsync(run => ReplaceWithFileDataAsync(run, item, entry, packageSession, data));
+    }
+
+    /// <summary>
+    /// The steps of <see cref="ReplaceResourceAsync"/> after the file was read: the question about uncommitted edits
+    /// of the resource, and the replace.
+    /// </summary>
+    /// <param name="run">The run record of the replace (<see cref="RunStoppableAsync"/>).</param>
+    /// <param name="item">The row of the resource, captured before the file picker.</param>
+    /// <param name="entry">The entry of the resource, captured with <paramref name="item"/>.</param>
+    /// <param name="packageSession"><see cref="_packageSession"/>, captured with <paramref name="entry"/>.</param>
+    /// <param name="data">The data of the file.</param>
+    /// <returns>True if the resource was replaced.</returns>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1680-1688 (ResourceReplace clears the selection,
+    /// which asks "Commit changes to ...?" if the resource has uncommitted edits, then replaces it and selects it
+    /// again). Here the question comes from <see cref="FindEntryAndResolveEditsAsync"/>, at the same place: after the
+    /// picker and the read of the file, before the data is written. Cancel stops the replace, a planned difference
+    /// from legacy that that method explains. Nothing is lost then: the file is still on disk. The status says that
+    /// the resource was not replaced and why, because the user chose a file and must see that it was not used.
+    /// </remarks>
+    private async Task<bool> ReplaceWithFileDataAsync(StoppableRun run, ResourceItemViewModel item,
+        IResourceIndexEntry entry, int packageSession, byte[] data)
+    {
         // The picker does not block the window on every platform, so a batch or a save may hold the busy state now,
         // a save may have run since the entry was captured, and the package may be a different one: wait until the
         // state is released, and find the entry again.
-        var lookup = await ResolveEntryAfterAwaitAsync(item, entry, packageSession);
-        if (lookup.Entry is not { } current)
+        var target = await FindEntryAndResolveEditsAsync(run, item, entry, packageSession);
+        if (target.EditsNotResolved is { } notResolved)
         {
-            StatusMessage = "Resource not replaced: " + lookup.Failure switch
+            StatusMessage = "Resource not replaced" + notResolved;
+            return false;
+        }
+
+        if (target.Entry is not { } current)
+        {
+            StatusMessage = "Resource not replaced: " + target.Failure switch
             {
                 EntryLookupFailure.KeyNotUnique =>
                     "more than one resource has its key, and it cannot be found after the save",
                 EntryLookupFailure.Superseded => "another change replaced it",
                 _ => "it is no longer in the open package",
             };
-            return;
+            return false;
         }
-        if (_package == null || !EnsureWritable()) return;
+        if (_package == null || !EnsureWritable()) return false;
 
         _package.ReplaceResource(current, data);
         if (item.Entry == null) item.FileSize = current.MemorySize;
@@ -829,10 +887,11 @@ public partial class MainWindowViewModel
         var markedDeleted = current.IsDeleted;
 
         // The picker does not block the window, so another resource may be loaded in the editor now: its uncommitted
-        // edits and their dirty flag stay. The edits of the replaced resource are dropped with the data they were
-        // made on, and the status says so.
+        // edits and their dirty flag stay. The replaced resource has no uncommitted edits here: the user committed or
+        // discarded them above, with no await since.
         await EndOutsideChangeAsync(item, current,
             $"Replaced with {data.Length:N0} bytes" + MarkedDeletedNote(markedDeleted));
+        return true;
     }
 
     /// <summary>
