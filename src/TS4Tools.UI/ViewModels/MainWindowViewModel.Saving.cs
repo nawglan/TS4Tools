@@ -47,8 +47,9 @@ namespace TS4Tools.UI.ViewModels;
 /// their prompts and their save while one is pending (RefuseWhileExternalEditPending): an edit applied after that
 /// save, or into a package that is then closed, would be lost. They also refuse if the package got a change that
 /// the answer to their save prompt does not cover (_packageChanges): one applied while the prompt was open and
-/// before "Don't save" was chosen, one applied after the save of the close started, or one applied while the
-/// window close saved the settings.</item>
+/// before "Don't save" was chosen, one applied after the save of the close started (also while the dialog of a Save
+/// As whose saved file could not be opened is open: it is shown after the busy state was released), or one applied
+/// while the window close saved the settings.</item>
 /// <item>An external edit that is not applied for a reason other than the user's answer is kept, and the status bar
 /// gives the path. For the text and the hex editor, the file of the editor is kept itself, also when the edit
 /// could not be read from it (FinishEditorEditAsync); every run therefore has its own file name
@@ -150,20 +151,23 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// After a file picker: if the package of <paramref name="packageSession"/> is no longer open (it was closed, or
-    /// another one was opened, while the picker was open), says so in the status bar and returns true. The picker
-    /// does not block the window on every platform, and its result belongs to the package that was open when it was
-    /// shown. A Save As that ended meanwhile keeps the session, so the picker's result still counts; the caller
-    /// reads <c>_package</c> again after this check, because Save As disposed the object from before the picker
-    /// (issue #165).
+    /// After a file picker: gets the open package if it is still the package of <paramref name="packageSession"/>.
+    /// If it is not (it was closed, or another one was opened, while the picker was open), says so in the status bar
+    /// and returns false. The picker does not block the window on every platform, and its result belongs to the
+    /// package that was open when it was shown. A Save As that ended meanwhile keeps the session, so the picker's
+    /// result still counts; the package object is the current one, because Save As disposed the object from before
+    /// the picker (issue #165).
     /// </summary>
     /// <param name="packageSession"><see cref="_packageSession"/> as it was before the picker.</param>
-    /// <returns>True if the caller must not continue.</returns>
-    private bool RefuseIfPackageChanged(int packageSession)
+    /// <param name="package">The open package, if the method returns true.</param>
+    /// <returns>False if the caller must not continue.</returns>
+    private bool TryGetPackageAfterPicker(int packageSession, [NotNullWhen(true)] out DbpfPackage? package)
     {
-        if (!IsPackageGone(packageSession)) return false;
+        package = _package;
+        if (package != null && packageSession == _packageSession) return true;
+        package = null;
         StatusMessage = "Not saved: the open package changed while the file picker was open.";
-        return true;
+        return false;
     }
 
     /// <summary>

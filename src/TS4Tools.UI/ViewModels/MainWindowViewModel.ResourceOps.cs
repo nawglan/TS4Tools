@@ -340,6 +340,13 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
+    /// The holder of the busy state for which <see cref="MergeNameMapAsync"/> showed its failure dialog, or null. A
+    /// batch merges names for each row or each source name map; the dialog is shown once per holder (compared by
+    /// reference), and the status bar gets each failure.
+    /// </summary>
+    private BusyOperation? _nameMapFailureShownFor;
+
+    /// <summary>
     /// Adds names to the package's name map (creating one if needed) and refreshes displayed names.
     /// </summary>
     /// <param name="names">Instance/name pairs.</param>
@@ -417,10 +424,21 @@ public partial class MainWindowViewModel
         catch (Exception ex) when (ex is InvalidDataException or ResourceFormatException or ArgumentException
             or InvalidOperationException or IOException or PackageFormatException)
         {
-            // Source: BrowserWidget.cs lines 212-219 ("Resource names cannot be added...": legacy catches every
-            // exception, also from the read of the name map). A read that fails (a name map beyond the end of the
-            // file) does not end the import that adds the names: the import goes on without them.
+            // Source: BrowserWidget.cs lines 212-219 (the catch around the merge and ReplaceResource: "Resource
+            // names cannot be added.  Other than that, you should be fine.  Carry on." in a dialog) and lines
+            // 742-771 (CreateNameMap reads the name maps; it warns "Some resource names may not be displayed" and
+            // skips a map that it cannot read). With create = true, legacy then adds an empty name map (line 181),
+            // reads it again and writes the names into it; this port adds no second name map and reports that the
+            // names cannot be added. A failure does not end the work that adds the names: it goes on without them.
+            // The caller overwrites the status with its own end message, so the dialog is what tells the user.
             StatusMessage = $"Resource names cannot be added: {ErrorText.Of(ex)}";
+            if (owner == null || !ReferenceEquals(_nameMapFailureShownFor, owner))
+            {
+                _nameMapFailureShownFor = owner;
+                await ResourceOpsDialogs.ShowMessageAsync(
+                    $"Resource names cannot be added. Everything else goes on as normal.\n\n{ErrorText.Of(ex)}",
+                    "Resource Names");
+            }
             return false;
         }
 
@@ -534,13 +552,14 @@ public partial class MainWindowViewModel
         if (TryBeginBusy("Duplicating", "resources") is not { } busy) return;
         var package = _package;
         var done = 0;
-        var stopped = false;
+
+        // The last copy made; not null if copies were made.
         ResourceItemViewModel? last = null;
 
-        // The read failure that ended the loop, if any. loopEnded tells the finally block whether another exception
-        // leaves the method, so that a failure there does not hide it.
+        // How the loop ended. It stays Faulted while an exception that is not a read failure leaves the method, so
+        // that the finally block does not hide that exception with one of its own.
+        var end = DuplicateEnd.Faulted;
         Exception? readFailure = null;
-        var loopEnded = false;
         try
         {
             busy.Report(0, items.Count);
@@ -548,7 +567,7 @@ public partial class MainWindowViewModel
             {
                 if (!await busy.ContinueAsync(i))
                 {
-                    stopped = true;
+                    end = DuplicateEnd.Stopped;
                     break;
                 }
 
@@ -568,14 +587,14 @@ public partial class MainWindowViewModel
                 }
                 busy.Report(i + 1, items.Count);
             }
-            loopEnded = true;
+            if (end != DuplicateEnd.Stopped) end = DuplicateEnd.Completed;
         }
         catch (Exception ex) when (ex is IOException or PackageFormatException)
         {
             // A read of the package failed (a resource beyond the end of the file, a damaged file): the batch ends
             // there and keeps the copies made before.
             readFailure = ex;
-            loopEnded = true;
+            end = DuplicateEnd.ReadFailed;
         }
         finally
         {
@@ -586,7 +605,7 @@ public partial class MainWindowViewModel
                 if (last != null)
                 {
                     SetPackageDirty(true);
-                    if (loopEnded)
+                    if (end != DuplicateEnd.Faulted)
                     {
                         ApplyFilter();
                     }
@@ -610,19 +629,20 @@ public partial class MainWindowViewModel
             }
         }
 
-        if (readFailure != null)
+        var packageState = last != null ? UnsavedNothingWritten : null;
+        switch (end)
         {
-            await ReportBatchStoppedAsync(title,
-                $"Duplicate stopped after {done:N0} of {items.Count:N0} resources: {ErrorText.Of(readFailure)}",
-                done > 0 ? UnsavedNothingWritten : null);
-            return;
-        }
-
-        if (stopped)
-        {
-            await ReportBatchStoppedAsync(title, StoppedSummary(done, items.Count, "resources", "duplicated"),
-                done > 0 ? UnsavedNothingWritten : null);
-            return;
+            case DuplicateEnd.ReadFailed:
+                var reason = ErrorText.Of(readFailure!);
+                await ReportBatchStoppedAsync(title, items.Count == 1
+                    ? $"Resource not duplicated: {reason}"
+                    : $"{StoppedSummary(done, items.Count, "resources", "duplicated")} A resource could not be read: {reason}",
+                    packageState);
+                return;
+            case DuplicateEnd.Stopped:
+                await ReportBatchStoppedAsync(title, StoppedSummary(done, items.Count, "resources", "duplicated"),
+                    packageState);
+                return;
         }
 
         // A row whose resource is not found is skipped, so the count is of the copies made, not of the rows
@@ -641,10 +661,30 @@ public partial class MainWindowViewModel
         }
         else
         {
-            StatusMessage = done == items.Count
-                ? $"Duplicated {done:N0} resources"
-                : $"Duplicated {done:N0} of {items.Count:N0} resources. The others are no longer in the open package.";
+            var missing = items.Count - done;
+            StatusMessage = missing switch
+            {
+                0 => $"Duplicated {done:N0} resources",
+                1 => $"Duplicated {done:N0} of {items.Count:N0} resources: 1 is no longer in the open package",
+                _ => $"Duplicated {done:N0} of {items.Count:N0} resources: {missing:N0} are no longer in the open package",
+            };
         }
+    }
+
+    /// <summary>How the loop of <see cref="DuplicateResourceAsync"/> ended.</summary>
+    private enum DuplicateEnd
+    {
+        /// <summary>An exception that is not a read failure leaves the method.</summary>
+        Faulted,
+
+        /// <summary>Every row was handled.</summary>
+        Completed,
+
+        /// <summary>The user pressed Stop.</summary>
+        Stopped,
+
+        /// <summary>A read of the package failed; the copies made before stay.</summary>
+        ReadFailed,
     }
 
     /// <summary>
@@ -1613,6 +1653,10 @@ public partial class MainWindowViewModel
                 .ToList();
             total = items.Count;
             busy.Report(0, total);
+
+            // Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 709-714 (nmOK: after a name that
+            // could not be added, the next file is imported without its name)
+            var nmOk = true;
             for (var i = 0; i < items.Count; i++)
             {
                 if (!await busy.ContinueAsync(i))
@@ -1624,8 +1668,9 @@ public partial class MainWindowViewModel
                 var match = items[i];
                 var baseName = Path.GetFileNameWithoutExtension(match.FileName);
                 var tgin = new Tgin(ThumbnailTypeId, 0, Wrappers.Hashing.FnvHash.Fnv64(baseName), baseName);
-                var one = await ImportStreamAsync(match.Data, tgin, s.UseName, s.AllowRename, s.Compress,
+                var one = await ImportStreamAsync(match.Data, tgin, nmOk && s.UseName, s.AllowRename, s.Compress,
                     s.DuplicateHandling, select: false, busy);
+                nmOk = !one.NamesFailed;
                 if (one.Added) imported++;
                 changed |= one.Changed;
                 busy.Report(i + 1, total);

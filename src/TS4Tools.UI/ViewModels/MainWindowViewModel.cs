@@ -493,30 +493,42 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         => row != null && (ReferenceEquals(row, item) || ReferenceEquals(row.Entry, current));
 
     /// <summary>
-    /// Ends a change that replaced the data of a resource from outside the editor (the hex editor, Replace Resource,
-    /// and the text editor or a helper on a resource that is marked deleted): sets the status of the change, then
-    /// brings the editor up to date.
+    /// Ends a change from outside the editor (the hex editor, Replace Resource, the text editor, a helper): sets the
+    /// status of the change, then, if the data of a resource was replaced, brings the editor up to date.
     /// </summary>
     /// <param name="item">The row of the resource, captured before the await of the change.</param>
-    /// <param name="current">The entry whose data was replaced.</param>
+    /// <param name="current">The entry whose data was replaced in place; null if no data was replaced in place (the
+    /// edit was not applied, or it was added as a new entry that the selection loads): then only the status is
+    /// set.</param>
     /// <param name="status">The status of the change, such as "Resource updated from hex editor".</param>
     /// <remarks>
     /// The status is set before the load: the data is in the package and the package is marked changed, so a load
-    /// that fails must not make the change look failed. A failed load is reported after the status of the change.
-    /// If the load drops uncommitted edits of the resource and no commit prompt is open to say so (the first case
-    /// below), the status says that they were dropped.
+    /// that fails must not make the change look failed. A failed load is reported after the status of the change,
+    /// and the editor area is then empty.
+    /// <para>
+    /// If the load drops uncommitted edits of the resource (the first case below), the status says that they were
+    /// dropped. A commit prompt of a save or a close (<see cref="ResolvePendingResourceEditsAsync"/>) keeps the
+    /// selection, so it can be open in that case; when it is answered, it sees that the edits it asked about are
+    /// gone and sets its own status.
+    /// </para>
+    /// <para>
+    /// Legacy Replace Resource (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1634-1690) clears the selection
+    /// before it replaces. That raises SelectedResourceChanging (lines 2609-2641), which asks whether to commit
+    /// dirty edits; whatever the answer, the replace then writes the new data and loads the resource again, so the
+    /// edits do not survive. This port drops them with a note in the status and no prompt.
+    /// </para>
     /// <para>
     /// The window is not blocked while the hex editor or the file picker is open, so the selection can be anything
     /// by now. No legacy counterpart (legacy blocks). The cases:
     /// <list type="bullet">
     /// <item>The editor shows the replaced resource and it is selected: load it again, or a commit from the editor
     /// would write the old data over the new. Uncommitted edits of that resource are dropped: they were made on the
-    /// data that was replaced (as in legacy Replace Resource).</item>
+    /// data that was replaced.</item>
     /// <item>The editor shows the replaced resource, but another resource is selected. This is the state while the
-    /// commit prompt of the replaced resource is open (<see cref="HandleSelectedResourceChangedAsync"/>). The edit
-    /// state is cleared and nothing is loaded here: the selection change loads the selected resource, or the
-    /// replaced one again after Cancel, when the prompt is answered, and it does not commit an editor that the
-    /// prompt was not for.</item>
+    /// commit prompt of a selection change away from the replaced resource is open
+    /// (<see cref="HandleSelectedResourceChangedAsync"/>). The edit state is cleared and nothing is loaded here: the
+    /// selection change loads the selected resource, or the replaced one again after Cancel, when the prompt is
+    /// answered, and it does not commit an editor that the prompt was not for.</item>
     /// <item>The replaced resource is selected and its load is pending, and the resource loaded before it has no
     /// uncommitted edits: load it again, because the pending load may have read the old data. The newer load wins
     /// (<see cref="_detailsLoadVersion"/>).</item>
@@ -527,14 +539,22 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </list>
     /// </para>
     /// </remarks>
-    private async Task ReloadDetailsAfterReplaceAsync(ResourceItemViewModel item, IResourceIndexEntry current,
+    private async Task ReloadDetailsAfterReplaceAsync(ResourceItemViewModel item, IResourceIndexEntry? current,
         string status)
     {
+        if (current == null)
+        {
+            StatusMessage = status;
+            return;
+        }
+
         var selected = IsRowOf(SelectedResource, item, current);
         var loaded = IsRowOf(_loadedResourceItem, item, current);
         if (loaded && selected && IsResourceDirty) status += EditsDroppedNote;
         StatusMessage = status;
 
+        // Each load below starts with ++_detailsLoadVersion before its first await.
+        var loadVersion = _detailsLoadVersion + 1;
         try
         {
             if (loaded)
@@ -559,6 +579,17 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         catch (Exception ex)
         {
+            // The load disposed the editor of the old data before it failed (its read, or the view of the new
+            // editor). Its view must not stay on screen: edits typed into it would never mark the resource dirty
+            // and would be lost. The info pane may still describe the data from before the replace. A newer load
+            // (the selection changed during the read) owns the editor area and is left alone.
+            if (_detailsLoadVersion == loadVersion)
+            {
+                ClearResourceEditState();
+                EditorContent = null;
+                PropertyGridContent = null;
+                SelectedResourceInfo = string.Empty;
+            }
             StatusMessage = $"{status}. The editor could not load the new data: {ErrorText.Of(ex)}";
         }
     }
@@ -914,12 +945,15 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
             // A change that the answer does not cover would be lost with the package: one that was applied while
             // the prompt was open and before "Don't save" was chosen, or one that was applied after the save
-            // started. The package stays open with its flag, and the next close asks again. In the app, the
-            // second case is a fallback: this method continues right after the save, before work that waited for
-            // the busy state. An external edit that waited is pending, so the check below refuses for it first.
-            // Other work that waited (Replace Resource, the name map merge) holds no such scope: the close goes
-            // on, and that work then finds the package gone and says so. No legacy counterpart: the legacy
-            // window is disabled while a dialog or a program runs.
+            // started. The package stays open with its flag, and the next close asks again. After most saves, this
+            // method continues right after the save, before work that waited for the busy state. An external edit
+            // that waited is pending, so the check below refuses for it first. Other work that waited (Replace
+            // Resource, the name map merge) holds no such scope: the close goes on, and that work then finds the
+            // package gone and says so. A Save As whose saved file could not be opened or shown is different: it
+            // shows its dialog after it released the busy state, so work that waited runs while that dialog is
+            // open, before this method continues. A change that such work applies came after the save started, so
+            // this check refuses the close. No legacy counterpart: the legacy window is disabled while a dialog or a
+            // program runs.
             if (_packageChanges != changesAnswered)
             {
                 MarkPackageDirty();
@@ -1196,14 +1230,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
                 // The data is in the package before the details are loaded again, so a load that fails does not
                 // make the edit count as not applied (as in the hex editor).
-                if (changedInPlace != null)
-                {
-                    await ReloadDetailsAfterReplaceAsync(item, changedInPlace, status);
-                }
-                else
-                {
-                    StatusMessage = status;
-                }
+                await ReloadDetailsAfterReplaceAsync(item, changedInPlace, status);
             }
             else
             {
@@ -1360,7 +1387,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// falls back to FileSave; otherwise SaveAs, clear dirty and reopen the new file read-write, all under
     /// UseWaitCursor). The save state stays on until the new file has been reopened. If the new file cannot be
     /// opened, a dialog says so and the package from before the save stays open (legacy closes it first); the dialog
-    /// is shown after the save state ended, so that work that waits for the save is not held by it. A stop
+    /// is shown after the save state ended, so that work that waits for the save is not held by it (unless the save
+    /// runs as a phase of a batch, whose busy state lasts until the batch ends). A stop
     /// before the new file is moved into place writes nothing, and the package from before the save stays open.
     /// </remarks>
     private async Task<bool> SavePackageAsAsync(BusyOperation? owner = null)
@@ -1374,7 +1402,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // No file chosen: no message (legacy FileSaveAs returns false), and no failure text either.
         if (string.IsNullOrEmpty(path)) return false;
-        if (RefuseIfPackageChanged(packageSession) || _package is not { } package) return SaveNotDone();
+        if (!TryGetPackageAfterPicker(packageSession, out var package)) return SaveNotDone();
 
         var match = string.IsNullOrEmpty(PackagePath) ? FileMatch.Different : FileIdentity.Compare(path, PackagePath);
         if (match == FileMatch.Unknown)
@@ -1390,10 +1418,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         var fileName = _fileSystem.GetFileName(path);
         if (TryBeginSave(fileName, owner) is not { } session) return SaveNotDone();
 
-        // The text of the dialog that says the file was saved but cannot be used. The dialog is shown after
-        // EndSave: while it is open, the progress bar and the wait cursor must be off, and work that waits for the
-        // save must go on (issue #165).
-        string? savedButNotShown = null;
+        // The text of the dialog that says the file was saved but cannot be used, or null. The dialog is shown after
+        // EndSave, so that the progress bar and the wait cursor are off while it is open. For a save that took the
+        // busy state itself, EndSave also releases the state, so work that waits for the save goes on while the
+        // dialog is open (issue #165). An owner save (the auto-save of an import) keeps the state of its batch.
+        string? savedButNotShown;
         try
         {
             try
@@ -1413,53 +1442,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 return SaveNotDone();
             }
 
-            // Reopen from the new file so subsequent saves go there (legacy: Filename = "1:" + path).
-            // Legacy closes the package first. Here the new file is opened first, and the current package is closed
-            // only after that worked, so that a failure does not leave the window with no package.
-            ShowSaveBusyWithoutCount(session);
-            DbpfPackage? reopened = null;
-            try
-            {
-                if (ReopeningSavedPackageForTesting is { } reopening) await reopening(path);
-                reopened = await DbpfPackage.OpenAsync(path, readWrite: true);
-            }
-            catch (Exception ex)
-            {
-                // The file was written, but it cannot be opened now. The causes are outside this program: a network
-                // mount that dropped, a full file system, another program that locks or changes the file. A test
-                // makes this branch fail with ReopeningSavedPackageForTesting. The package from before the save
-                // stays open, with its path and its unsaved state as they were.
-                StatusMessage = $"Saved {fileName}, but could not open it. The package from before the save is still open.";
-                savedButNotShown = ErrorText.Redact(
-                    $"The package was saved to:\n{path}\n\nThe saved file could not be opened:\n{ErrorText.Of(ex)}\n\n" +
-                    "The package from before the save is still open. Later saves go to its own file, not to the new " +
-                    "file. To work in the new file, open it with File > Open.");
-            }
-
-            if (reopened != null)
-            {
-                try
-                {
-                    // The reopened file is the same package to work that waits for this save (an external editor or
-                    // helper, a command whose file picker was open), so it keeps the session, and there is no moment
-                    // at which no package is open (see SetPackage). The package from before the save is closed after
-                    // the swap.
-                    await ReplaceWithSavedPackageAsync(reopened, path);
-                    await AddToRecentFilesAsync(path);
-                    StatusMessage = "Package saved";
-                }
-                catch (Exception ex)
-                {
-                    // This branch has no test: the new file opened, but a later step failed (for example the read
-                    // of its name map), and nothing makes that happen reliably. The old package is closed at this
-                    // point.
-                    if (!ReferenceEquals(_package, reopened)) await reopened.DisposeAsync();
-                    StatusMessage = $"Saved {fileName}, but could not show it: {ErrorText.Of(ex)}";
-                    savedButNotShown = ErrorText.Redact(
-                        $"The package was saved to:\n{path}\n\nThe saved file could not be shown completely:\n{ErrorText.Of(ex)}\n\n" +
-                        "Close the package and open the saved file again with File > Open.");
-                }
-            }
+            savedButNotShown = await ReopenSavedPackageAsync(path, fileName, session);
         }
         finally
         {
@@ -1471,6 +1454,64 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             await ResourceOpsDialogs.ShowMessageAsync(savedButNotShown, "Save Package As");
         }
         return true;
+    }
+
+    /// <summary>
+    /// The end of Save As, inside its save state: opens the file that was written and makes it the open package.
+    /// Sets the status.
+    /// </summary>
+    /// <param name="path">The file that Save As wrote.</param>
+    /// <param name="fileName">Its name, for the status.</param>
+    /// <param name="session">The save state of the Save As.</param>
+    /// <returns>Null if the saved file is now the open package; else the text of the dialog that says that the file
+    /// was saved but cannot be used.</returns>
+    private async Task<string?> ReopenSavedPackageAsync(string path, string fileName, SaveSession session)
+    {
+        // Reopen from the new file so subsequent saves go there (legacy: Filename = "1:" + path).
+        // Legacy closes the package first. Here the new file is opened first, and the current package is closed
+        // only after that worked, so that a failure does not leave the window with no package.
+        ShowSaveBusyWithoutCount(session);
+        DbpfPackage reopened;
+        try
+        {
+            if (ReopeningSavedPackageForTesting is { } reopening) await reopening(path);
+            reopened = await DbpfPackage.OpenAsync(path, readWrite: true);
+        }
+        catch (Exception ex)
+        {
+            // The file was written, but it cannot be opened now. The causes are outside this program: a network
+            // mount that dropped, a full file system, another program that locks or changes the file. A test
+            // makes this branch fail with ReopeningSavedPackageForTesting. The package from before the save
+            // stays open, with its path and its unsaved state as they were.
+            StatusMessage = $"Saved {fileName}, but could not open it. The package from before the save is still open.";
+            return ErrorText.Redact(
+                $"The package was saved to:\n{path}\n\nThe saved file could not be opened:\n{ErrorText.Of(ex)}\n\n" +
+                "The package from before the save is still open. Later saves go to its own file, not to the new " +
+                "file. To work in the new file, open it with File > Open.");
+        }
+
+        try
+        {
+            // The reopened file is the same package to work that waits for this save (an external editor or
+            // helper, a command whose file picker was open), so it keeps the session, and there is no moment
+            // at which no package is open (see SetPackage). The package from before the save is closed after
+            // the swap.
+            await ReplaceWithSavedPackageAsync(reopened, path);
+            await AddToRecentFilesAsync(path);
+            StatusMessage = "Package saved";
+            return null;
+        }
+        catch (Exception ex)
+        {
+            // This branch has no test: the new file opened, but a later step failed (for example the read
+            // of its name map), and nothing makes that happen reliably. The old package is closed at this
+            // point.
+            if (!ReferenceEquals(_package, reopened)) await reopened.DisposeAsync();
+            StatusMessage = $"Saved {fileName}, but could not show it: {ErrorText.Of(ex)}";
+            return ErrorText.Redact(
+                $"The package was saved to:\n{path}\n\nThe saved file could not be shown completely:\n{ErrorText.Of(ex)}\n\n" +
+                "Close the package and open the saved file again with File > Open.");
+        }
     }
 
     /// <summary>
@@ -1525,7 +1566,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (string.IsNullOrEmpty(copyPath)) return;
 
         // Read after the picker: a Save As that ended while it was open replaced (and disposed) the package object.
-        if (RefuseIfPackageChanged(packageSession) || _package is not { } package) return;
+        if (!TryGetPackageAfterPicker(packageSession, out var package)) return;
 
         // A copy cannot replace the open file: the package would save in place behind the resource list's back
         // (its entries are re-read on save), so the list would show stale entries and later edits could be lost.

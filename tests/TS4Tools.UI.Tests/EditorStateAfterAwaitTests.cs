@@ -37,7 +37,10 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
     private readonly FakeResourceOpsDialogService _ops = new();
     private readonly List<MainWindowViewModel> _viewModels = [];
 
-    /// <summary>When set, the view factory throws: a load of the resource details then fails.</summary>
+    /// <summary>
+    /// When set, the view factory throws: a load of the resource details then fails. Otherwise it makes a view, so
+    /// that a test can see whether the editor area shows one.
+    /// </summary>
     private Exception? _viewFactoryFailure;
 
     public EditorStateAfterAwaitTests() => Directory.CreateDirectory(_tempDir);
@@ -119,7 +122,7 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
         IProcessLauncher? launcher = null)
     {
         var vm = new MainWindowViewModel(_fileSystem, _dialogs,
-            _ => _viewFactoryFailure is { } failure ? throw failure : (Control?)null)
+            model => _viewFactoryFailure is { } failure ? throw failure : new Border { DataContext = model })
         {
             ResourceOpsDialogs = _ops,
             SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
@@ -308,6 +311,9 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
         vm.StatusMessage.Should().Be(
             "Resource updated from hex editor. The editor could not load the new data: the view cannot be made");
         vm.IsPackageDirty.Should().BeTrue();
+        vm.EditorContent.Should().BeNull("the view of the old data must not stay on screen");
+        vm.CurrentEditorViewModel.Should().BeNull();
+        vm.SelectedResourceInfo.Should().BeEmpty();
         _fileSystem.WrittenFiles.Values.Where(f => f.AsSpan().SequenceEqual(edited))
             .Should().BeEmpty("the edit is in the package, so no copy is kept");
     }
@@ -329,6 +335,9 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
         vm.StatusMessage.Should().Be(
             "Replaced with 3 bytes. The editor could not load the new data: the view cannot be made");
         vm.IsPackageDirty.Should().BeTrue();
+        vm.EditorContent.Should().BeNull("the view of the old data must not stay on screen");
+        vm.CurrentEditorViewModel.Should().BeNull();
+        vm.SelectedResourceInfo.Should().BeEmpty();
     }
 
     // Point 6: a read of the package that fails with a PackageFormatException ends a batch with its message.
@@ -345,10 +354,26 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
         await vm.DuplicateResourceCommand.ExecuteAsync(null);
 
         vm.IsBusy.Should().BeFalse();
-        vm.StatusMessage.Should().StartWith("Duplicate stopped after 1 of 3 resources: ");
+        vm.StatusMessage.Should().StartWith("Stopped. 1 of 3 resources duplicated. A resource could not be read: ");
         _ops.Messages.Should().ContainSingle().Which.Should().EndWith(MainWindowViewModel.UnsavedNothingWritten);
         vm.Resources.Should().HaveCount(4, "the copy made before the failure stays");
         vm.IsPackageDirty.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Duplicate_OneRow_ReadFails_SaysTheResourceWasNotDuplicated()
+    {
+        var path = await CreateDamagedPackageFileAsync([new(0x00B2D882, 0, 0x1000)], 0);
+        var vm = await OpenAsync(path);
+        vm.SelectedResources.Add(vm.Resources.Single());
+
+        await vm.DuplicateResourceCommand.ExecuteAsync(null);
+
+        vm.IsBusy.Should().BeFalse();
+        vm.StatusMessage.Should().StartWith("Resource not duplicated: ");
+        _ops.Messages.Should().BeEmpty("nothing was changed");
+        vm.Resources.Should().ContainSingle();
+        vm.IsPackageDirty.Should().BeFalse();
     }
 
     [Fact]
@@ -368,11 +393,15 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task ImportThumbnails_NameMapCannotBeRead_TheImportGoesOnWithoutTheNames()
+    public async Task ImportThumbnails_NameMapCannotBeRead_TheImportGoesOnWithoutTheNames_AndSaysSoOnce()
     {
         // Before the fix the PackageFormatException of the read of the name map left the batch with no message,
-        // after the first resource. Legacy MergeNamemap catches every exception: "Resource names cannot be added",
-        // and the import goes on (legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs lines 176-220).
+        // after the first resource. Then the import went on, but its end status hid that no name was added.
+        // Legacy shows "Resource names cannot be added" in a dialog and goes on
+        // (legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs lines 212-219, the catch around the
+        // merge; lines 742-771, CreateNameMap, skip a name map that cannot be read). After a failed name, the next
+        // thumbnail is imported without its name (nmOK, s4pe/Import/Import.cs lines 709-714), so with three
+        // thumbnails the third tries again: the dialog is still shown only once for the batch.
         var path = await CreateDamagedPackageFileAsync([new(NameMapType, 0, 0)], 0);
         var vm = await OpenAsync(path);
         _ops.OnImportBatch = batch =>
@@ -381,10 +410,36 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
             return true;
         };
 
-        await vm.ImportThumbnailsAsync([("one.png", new byte[] { 1 }), ("two.png", new byte[] { 2 })]);
+        await vm.ImportThumbnailsAsync(
+            [("one.png", new byte[] { 1 }), ("two.png", new byte[] { 2 }), ("three.png", new byte[] { 3 })]);
 
         vm.IsBusy.Should().BeFalse();
-        vm.StatusMessage.Should().Be("Imported 2 thumbnails");
-        vm.Resources.Should().HaveCount(3);
+        vm.StatusMessage.Should().Be("Imported 3 thumbnails");
+        vm.Resources.Should().HaveCount(4);
+        _ops.Messages.Should().ContainSingle()
+            .Which.Should().StartWith("Resource names cannot be added. Everything else goes on as normal.\n\n");
+    }
+
+    [Fact]
+    public async Task AddResource_NameMapCannotBeRead_TheResourceIsAdded_AndADialogSaysTheNameIsNot()
+    {
+        // The status of Add Resource replaces the status of the failed merge, so only the dialog says it.
+        var path = await CreateDamagedPackageFileAsync([new(NameMapType, 0, 0)], 0);
+        var vm = await OpenAsync(path);
+        var key = new ResourceKey(0x220557DA, 0, 0x7777);
+        _ops.OnResourceDetails = d =>
+        {
+            d.SetKey(key);
+            d.ResourceName = "new_strings";
+            d.Settings.UseName = true;
+            return true;
+        };
+
+        await vm.AddResourceCommand.ExecuteAsync(null);
+
+        vm.Resources.Should().Contain(r => r.Key == key);
+        vm.StatusMessage.Should().StartWith("Added resource: ");
+        _ops.Messages.Should().ContainSingle()
+            .Which.Should().StartWith("Resource names cannot be added. Everything else goes on as normal.\n\n");
     }
 }

@@ -352,19 +352,21 @@ public sealed class BusyStateTests : IDisposable
     private static ResourceItemViewModel RowNotInThePackage(ulong instance) =>
         new(new ResourceKey(0x00B2D882, 0, instance), 0);
 
-    [Fact]
-    public async Task Duplicate_ARowIsNotFound_ReportsTheCopiesMade()
+    [Theory]
+    [InlineData(1, "Duplicated 2 of 3 resources: 1 is no longer in the open package")]
+    [InlineData(2, "Duplicated 2 of 4 resources: 2 are no longer in the open package")]
+    public async Task Duplicate_ARowIsNotFound_ReportsTheCopiesMade(int missing, string expected)
     {
         // Issue #163: before the fix the message gave the number of selected rows ("Duplicated 3 resources").
         var path = await CreatePackageFileAsync(2);
         var vm = await OpenAsync(path);
         foreach (var row in vm.Resources.ToList()) vm.SelectedResources.Add(row);
-        vm.SelectedResources.Add(RowNotInThePackage(0x9999));
+        for (var i = 0; i < missing; i++) vm.SelectedResources.Add(RowNotInThePackage(0x9999UL + (ulong)i));
 
         await vm.DuplicateResourceCommand.ExecuteAsync(null);
 
         vm.Resources.Should().HaveCount(4);
-        vm.StatusMessage.Should().Be("Duplicated 2 of 3 resources. The others are no longer in the open package.");
+        vm.StatusMessage.Should().Be(expected);
         vm.IsPackageDirty.Should().BeTrue();
         await vm.DisposeAsync();
     }

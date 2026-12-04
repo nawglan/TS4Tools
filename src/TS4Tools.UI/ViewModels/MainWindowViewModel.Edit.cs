@@ -307,14 +307,7 @@ public partial class MainWindowViewModel
 
             // The data is in the package before the details are loaded again, so a load that fails does not make
             // the edit count as not applied (as in the hex editor).
-            if (changedInPlace != null)
-            {
-                await ReloadDetailsAfterReplaceAsync(item, changedInPlace, status);
-            }
-            else
-            {
-                StatusMessage = status;
-            }
+            await ReloadDetailsAfterReplaceAsync(item, changedInPlace, status);
         }
         catch (Exception ex)
         {

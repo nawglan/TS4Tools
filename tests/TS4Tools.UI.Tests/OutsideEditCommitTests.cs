@@ -78,11 +78,13 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
     }
 
     /// <summary>
-    /// When set, the view factory of the view model throws: a load of the resource details then fails.
+    /// When set, the view factory of the view model throws: a load of the resource details then fails. Otherwise it
+    /// makes a view, so that a test can see whether the editor area shows one.
     /// </summary>
     private Exception? _viewFactoryFailure;
 
-    private Control? CreateView(object model) => _viewFactoryFailure is { } failure ? throw failure : null;
+    private Border? CreateView(object model) =>
+        _viewFactoryFailure is { } failure ? throw failure : new Border { DataContext = model };
 
     private async Task<MainWindowViewModel> OpenAsync(string path, AppSettings? settings = null,
         IProcessLauncher? launcher = null)
@@ -721,6 +723,8 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
             .Should().BeEmpty("the edit is in the package, so no copy is kept");
         vm.Resources.Should().ContainSingle().Which.IsDeleted.Should().BeTrue();
         vm.IsPackageDirty.Should().BeTrue();
+        vm.EditorContent.Should().BeNull("the view of the old data must not stay on screen");
+        vm.CurrentEditorViewModel.Should().BeNull();
 
         vm.ToggleDeletedCommand.Execute(null);
         await vm.SaveCommand.ExecuteAsync(null);
