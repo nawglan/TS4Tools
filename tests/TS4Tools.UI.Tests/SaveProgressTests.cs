@@ -1074,14 +1074,14 @@ public sealed class SaveProgressTests : IDisposable
             vm.StatusMessage = OtherCommandEnded;
         };
 
-        // The outer close stops here, and the user repeats the command. That is known and tracked: the close cannot
-        // tell a Cancel of the user from a Commit that could not be done. This test does not pin it.
+        // The Commit could not be done because the package is gone, so the outer close has nothing left to do and ends
+        // as a close does (issue #229 point 7, see CommitPromptOutcomeTests).
         await vm.ClosePackageCommand.ExecuteAsync(null);
 
         _dialogs.CommitAnswers.Should().BeEmpty();
         _dialogs.SavePromptCount.Should().Be(0);
         vm.HasOpenPackage.Should().BeFalse();
-        vm.StatusMessage.Should().Be(OtherCommandEnded);
+        vm.StatusMessage.Should().Be("Ready", "the close ended as a close does, with no text about a replace");
         await vm.DisposeAsync();
     }
 

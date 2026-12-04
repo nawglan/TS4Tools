@@ -1,0 +1,402 @@
+using Avalonia.Controls;
+using AwesomeAssertions;
+using TS4Tools.Package;
+using TS4Tools.UI.Services;
+using TS4Tools.UI.Tests.Mocks;
+using TS4Tools.UI.ViewModels;
+using TS4Tools.UI.ViewModels.Editors;
+using TS4Tools.Wrappers;
+using TS4Tools.Wrappers.CatalogResource;
+using Xunit;
+
+namespace TS4Tools.UI.Tests;
+
+/// <summary>
+/// What a commit prompt does when its answer cannot be carried out (issue #229 points 1, 2, 4 and 7, issue #228
+/// point 2): a commit that fails, a Discard of a close that then stops, a Cancel after the package was replaced, a
+/// step of a close that could not be done because another command closed the package, and a reload after Discard
+/// that fails.
+/// </summary>
+/// <remarks>
+/// Legacy behaviour: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3060-3073 (controlPanel1_CommitClick has no
+/// catch, so an exception of the wrapper leaves the prompt that called it and stops the selection change or the
+/// close), lines 2609-2642 (browserWidget1_SelectedResourceChanging) and lines 628-683 (the close clears the
+/// selection before it asks to save). Legacy prompts block the UI thread, so the package cannot be closed while they
+/// are open: points 4 and 7 have no legacy counterpart.
+/// </remarks>
+public sealed class CommitPromptOutcomeTests : IAsyncDisposable
+{
+    private static readonly ResourceKey TrimKey = new(PlatformTrimResource.TypeId, 0, 0x7777);
+    private static readonly ResourceKey StblKey = new(0x220557DA, 0, 0x1111);
+
+    /// <summary>A version of the platform trim that has no known layout: its wrapper refuses to write it.</summary>
+    private const string UnwritableVersion = "0x00000006";
+
+    private const string EditsDroppedByReplace =
+        "Changes not committed: the data of the resource was replaced while the prompt was open";
+
+    private readonly string _tempDir =
+        Path.Combine(Path.GetTempPath(), "ts4tools-ui-commit-outcome-" + Guid.NewGuid().ToString("N"));
+    private readonly FakeDialogService _dialogs = new();
+    private readonly MockFileSystemService _fileSystem = new();
+    private readonly List<MainWindowViewModel> _viewModels = [];
+
+    /// <summary>When set, the view factory throws, so a load of the resource details fails.</summary>
+    private Exception? _viewFactoryFailure;
+
+    public CommitPromptOutcomeTests() => Directory.CreateDirectory(_tempDir);
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var vm in _viewModels) await vm.DisposeAsync();
+        try { Directory.Delete(_tempDir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    private static byte[] StringTable(string value)
+    {
+        var stbl = new StblResource(StblKey, ReadOnlyMemory<byte>.Empty);
+        stbl.Add(0x00000001, value);
+        return stbl.Data.ToArray();
+    }
+
+    /// <summary>A package file with a platform trim (edited through the property grid) and a string table.</summary>
+    private async Task<string> CreatePackageFileAsync(string name = "test.package")
+    {
+        var path = Path.Combine(_tempDir, name);
+        await using var package = DbpfPackage.CreateNew();
+        package.AddResource(TrimKey, new PlatformTrimResource(TrimKey, ReadOnlyMemory<byte>.Empty).Data);
+        package.AddResource(StblKey, StringTable("Hello"));
+        await package.SaveAsAsync(path);
+        _fileSystem.SetupFile(path, []); // the recent-file existence check
+        return path;
+    }
+
+    private MainWindowViewModel CreateViewModel()
+    {
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs,
+            model => _viewFactoryFailure is { } failure ? throw failure : new Border { DataContext = model })
+        {
+            ResourceOpsDialogs = new FakeResourceOpsDialogService(),
+            SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
+            ShellSettings = new AppSettings(),
+        };
+        _viewModels.Add(vm);
+        return vm;
+    }
+
+    private async Task<MainWindowViewModel> OpenAsync(string path)
+    {
+        var vm = CreateViewModel();
+        await vm.OpenRecentFileCommand.ExecuteAsync(path);
+        vm.HasOpenPackage.Should().BeTrue();
+        return vm;
+    }
+
+    private static async Task SelectAsync(MainWindowViewModel vm, ResourceKey key)
+    {
+        vm.SelectedResource = vm.Resources.First(r => r.Key == key);
+        await vm.PendingSelectionTask;
+    }
+
+    /// <summary>
+    /// Selects the platform trim and sets its version in the property grid to one that the wrapper cannot write, so
+    /// that a commit fails with "Commit error: ...".
+    /// </summary>
+    private static async Task<PlatformTrimResource> MakeUncommittableEditAsync(MainWindowViewModel vm)
+    {
+        await SelectAsync(vm, TrimKey);
+        if (!vm.ShowPropertyGrid) vm.TogglePropertyGridCommand.Execute(null);
+        vm.CurrentPropertyGrid!.Properties.Single(p => p.Name == nameof(PlatformTrimResource.Version)).Value =
+            UnwritableVersion;
+        vm.IsResourceDirty.Should().BeTrue();
+        return vm.CurrentResourceWrapper.Should().BeOfType<PlatformTrimResource>().Subject;
+    }
+
+    private static StblEditorViewModel EditStringTable(MainWindowViewModel vm, string value)
+    {
+        var editor = vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>().Subject;
+        editor.Entries.Single().Value = value;
+        vm.IsResourceDirty.Should().BeTrue();
+        return editor;
+    }
+
+    private static async Task<byte[]> ReadFromFileAsync(string path, ResourceKey key)
+    {
+        await using var package = await DbpfPackage.OpenAsync(path);
+        return (await package.GetResourceDataAsync(package.Find(key)!)).ToArray();
+    }
+
+    /// <summary>The edits of the platform trim are still in the editor, uncommitted, and its row is loaded.</summary>
+    private static void TheUncommittableEditStays(MainWindowViewModel vm, PlatformTrimResource wrapper)
+    {
+        vm.StatusMessage.Should().StartWith("Commit error: ");
+        vm.HasOpenPackage.Should().BeTrue();
+        vm.IsResourceDirty.Should().BeTrue("the edits that could not be committed stay");
+        vm.SelectedResource!.Key.Should().Be(TrimKey);
+        vm.CurrentResourceWrapper.Should().BeSameAs(wrapper, "the editor of the edits stays loaded");
+        wrapper.Version.Should().Be(6u);
+    }
+
+    // Issue #229 point 1: a commit that fails stops the command as Cancel does.
+
+    [Fact]
+    public async Task Close_CommitFails_TheCloseStops_AndTheEditsStay()
+    {
+        // Before the fix the close went on: the package closed with the edits, and "Ready" replaced "Commit error".
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        var wrapper = await MakeUncommittableEditAsync(vm);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+
+        _dialogs.CommitPrompts.Should().ContainSingle();
+        _dialogs.SavePromptCount.Should().Be(0, "the close stopped at the commit prompt");
+        TheUncommittableEditStays(vm, wrapper);
+    }
+
+    [Fact]
+    public async Task Save_CommitFails_TheSaveStops_AndTheEditsStay()
+    {
+        // Before the fix the save went on, and "Package saved" replaced "Commit error".
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        var wrapper = await MakeUncommittableEditAsync(vm);
+        var saveStarted = false;
+        vm.SaveStartingForTesting = _ =>
+        {
+            saveStarted = true;
+            return Task.CompletedTask;
+        };
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        saveStarted.Should().BeFalse("the save stopped at the commit prompt");
+        TheUncommittableEditStays(vm, wrapper);
+    }
+
+    [Fact]
+    public async Task SelectionChange_CommitFails_TheOldRowStaysSelected_AndTheEditsStay()
+    {
+        // Before the fix the next resource was loaded, and the edits were gone.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        var wrapper = await MakeUncommittableEditAsync(vm);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+
+        await SelectAsync(vm, StblKey);
+
+        _dialogs.CommitPrompts.Should().ContainSingle();
+        TheUncommittableEditStays(vm, wrapper);
+
+        // The edits can still be dropped: the next selection change asks again.
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
+        await SelectAsync(vm, StblKey);
+        vm.IsResourceDirty.Should().BeFalse();
+        vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>();
+    }
+
+    // Issue #229 point 2: Discard at the commit prompt of a close that then stops.
+
+    [Fact]
+    public async Task Close_DiscardThenCancelAtTheSavePrompt_TheSelectionAndTheEditorAreEmpty()
+    {
+        // Before the fix the editor still showed the discarded edits, marked as not changed, and a later commit
+        // wrote them. Legacy clears the selection before it asks to save, so its editor is empty after Cancel.
+        var path = await CreatePackageFileAsync();
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, StblKey);
+        EditStringTable(vm, "committed");
+        vm.CommitCommand.Execute(null);
+        vm.IsPackageDirty.Should().BeTrue();
+        EditStringTable(vm, "discarded");
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.Cancel);
+
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+
+        vm.HasOpenPackage.Should().BeTrue("Cancel at the save prompt stops the close");
+        vm.SelectedResource.Should().BeNull();
+        vm.CurrentEditorViewModel.Should().BeNull();
+        vm.EditorContent.Should().BeNull();
+        vm.PropertyGridContent.Should().BeNull();
+        vm.SelectedResourceInfo.Should().BeEmpty();
+        vm.SelectedResourceTypeName.Should().BeEmpty();
+        vm.SelectedResourceKey.Should().BeEmpty();
+        vm.IsResourceDirty.Should().BeFalse();
+        vm.IsPackageDirty.Should().BeTrue("the committed change is still unsaved");
+
+        // A save writes the committed change, not the discarded one.
+        await vm.SaveCommand.ExecuteAsync(null);
+        (await ReadFromFileAsync(path, StblKey)).Should().Equal(StringTable("committed"));
+    }
+
+    // Issue #229 point 4: Cancel at the commit prompt of a selection change after another package was opened.
+
+    [Fact]
+    public async Task SelectionChange_CancelAfterAnotherPackageWasOpened_TheOldRowIsNotSelectedAgain()
+    {
+        // Before the fix Cancel selected the row of the closed package again and loaded its entry from the new
+        // package, and the status said that the data was replaced.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        var other = await CreatePackageFileAsync("other.package");
+        await SelectAsync(vm, StblKey);
+        var oldRow = vm.SelectedResource;
+        EditStringTable(vm, "edited");
+
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel); // the selection change
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the close of the open
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            await vm.OpenRecentFileCommand.ExecuteAsync(other);
+        };
+
+        await SelectAsync(vm, TrimKey);
+
+        vm.PackagePath.Should().Be(other);
+        vm.SelectedResource.Should().NotBeSameAs(oldRow);
+        vm.SelectedResource.Should().BeNull("the open of the other package cleared the selection");
+        vm.CurrentEditorViewModel.Should().BeNull();
+        vm.StatusMessage.Should().NotBe(EditsDroppedByReplace);
+        vm.StatusMessage.Should().StartWith("Loaded 2 resources");
+    }
+
+    // Issue #229 point 7: a step of a close that could not be done because another command closed the package.
+
+    [Fact]
+    public async Task Open_CommitAnsweredAfterAnotherCommandClosedThePackage_TheOpenGoesOn()
+    {
+        // Before the fix the commit prompt returned false, as after Cancel, so the open stopped and the user had to
+        // repeat it. The edits went with the closed package, so the close of the open has nothing left to do.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        var other = await CreatePackageFileAsync("other.package");
+        await SelectAsync(vm, StblKey);
+        EditStringTable(vm, "edited");
+
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the close of the open
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the close of the other command
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            await vm.ClosePackageCommand.ExecuteAsync(null);
+            vm.HasOpenPackage.Should().BeFalse();
+        };
+
+        await vm.OpenRecentFileCommand.ExecuteAsync(other);
+
+        vm.HasOpenPackage.Should().BeTrue();
+        vm.PackagePath.Should().Be(other);
+        vm.StatusMessage.Should().StartWith("Loaded 2 resources");
+    }
+
+    [Fact]
+    public async Task Open_CancelAfterAnotherCommandClosedThePackage_TheOpenStops()
+    {
+        // Cancel of the user still stops the close, also when the package went meanwhile.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        var other = await CreatePackageFileAsync("other.package");
+        await SelectAsync(vm, StblKey);
+        EditStringTable(vm, "edited");
+
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel); // the close of the open
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the close of the other command
+        _dialogs.WhileCommitPromptIsShown = async () => await vm.ClosePackageCommand.ExecuteAsync(null);
+
+        await vm.OpenRecentFileCommand.ExecuteAsync(other);
+
+        vm.HasOpenPackage.Should().BeFalse("Cancel stops the open");
+    }
+
+    [Fact]
+    public async Task Open_SaveAsOfTheCloseFindsThePackageGoneAfterItsPicker_TheOpenGoesOn()
+    {
+        // Before the fix Save As returned false, as after a cancelled picker, so the open stopped.
+        var vm = CreateViewModel();
+        await vm.NewPackageCommand.ExecuteAsync(null);
+        vm.IsPackageDirty.Should().BeTrue("a new package is unsaved");
+        var other = await CreatePackageFileAsync("other.package");
+        var picker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _dialogs.SavePathGate = picker.Task;
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.Save); // the close of the open: Save As of the new package
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave); // the close of the other command
+
+        var open = vm.OpenRecentFileCommand.ExecuteAsync(other);
+        _dialogs.SavePathRequests.Should().ContainSingle("the Save As picker of the close is open");
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+        vm.HasOpenPackage.Should().BeFalse();
+        _dialogs.SavePaths.Enqueue(Path.Combine(_tempDir, "saved.package"));
+        picker.SetResult();
+        await open;
+
+        vm.HasOpenPackage.Should().BeTrue();
+        vm.PackagePath.Should().Be(other);
+        File.Exists(Path.Combine(_tempDir, "saved.package")).Should().BeFalse("the package was gone, so nothing was saved");
+    }
+
+    [Fact]
+    public async Task Open_SaveAsPickerOfTheCloseCancelled_TheOpenStops()
+    {
+        // A cancelled picker is a Cancel of the user: the close stops, as before.
+        var vm = CreateViewModel();
+        await vm.NewPackageCommand.ExecuteAsync(null);
+        var other = await CreatePackageFileAsync("other.package");
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.Save);
+
+        await vm.OpenRecentFileCommand.ExecuteAsync(other);
+
+        vm.HasOpenPackage.Should().BeTrue();
+        vm.PackagePath.Should().BeEmpty("the new package stays open");
+        vm.IsPackageDirty.Should().BeTrue();
+    }
+
+    // Issue #228 point 2: Save after Discard, with a reload that fails.
+
+    [Fact]
+    public async Task Save_DiscardAndTheReloadFails_TheSaveStops_AndTheStatusSaysWhy()
+    {
+        // Before the fix the exception left the command and ended in crash.log as an unhandled exception.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, StblKey);
+        EditStringTable(vm, "edited");
+        var saveStarted = false;
+        vm.SaveStartingForTesting = _ =>
+        {
+            saveStarted = true;
+            return Task.CompletedTask;
+        };
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
+        _dialogs.WhileCommitPromptIsShown = () =>
+        {
+            _viewFactoryFailure = new InvalidOperationException("the view cannot be made");
+            return Task.CompletedTask;
+        };
+
+        await vm.SaveCommand.ExecuteAsync(null);
+        _viewFactoryFailure = null;
+
+        saveStarted.Should().BeFalse("the save stops when the reload after Discard fails");
+        vm.StatusMessage.Should().Be(
+            "Not saved: the resource could not be loaded again after Discard: the view cannot be made");
+        vm.IsResourceDirty.Should().BeFalse("the edits were discarded");
+        vm.EditorContent.Should().BeNull("the load emptied the editor area");
+        vm.CurrentEditorViewModel.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task SaveAs_DiscardAndTheReloadFails_TheSaveStops_AndTheStatusSaysWhy()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, StblKey);
+        EditStringTable(vm, "edited");
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
+        _dialogs.WhileCommitPromptIsShown = () =>
+        {
+            _viewFactoryFailure = new InvalidOperationException("the view cannot be made");
+            return Task.CompletedTask;
+        };
+
+        await vm.SaveAsCommand.ExecuteAsync(null);
+        _viewFactoryFailure = null;
+
+        _dialogs.SavePathRequests.Should().BeEmpty("the save stops before its picker");
+        vm.StatusMessage.Should().Be(
+            "Not saved: the resource could not be loaded again after Discard: the view cannot be made");
+    }
+}
