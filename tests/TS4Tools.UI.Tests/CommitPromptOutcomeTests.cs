@@ -1658,4 +1658,99 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>(
             "no action ran: the editor area is not emptied either");
     }
+
+    // Issue #236: edits made while the window close saves the settings. No dialog is open and no busy state is held
+    // during that save, so the user can edit a resource. Legacy saves the settings on the UI thread: no counterpart.
+
+    private const string EditedDuringWindowClose =
+        "A resource was edited while the window was being closed. Try again: the new edits are not committed.";
+
+    [Fact]
+    public async Task WindowClose_AfterAPrompt_ANewEditDuringTheSettingsSave_KeepsTheWindowOpen()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await CommitThenEditAsync(vm);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+        var save = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var saveStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.SaveSettingsAsync = () =>
+        {
+            saveStarted.SetResult();
+            return save.Task;
+        };
+
+        var close = vm.PrepareWindowCloseAsync();
+        await saveStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        vm.IsResourceDirty.Should().BeFalse("the prompt committed the first edits");
+        EditStringTable(vm, "during the save");
+        save.SetResult();
+        var closes = await close.WaitAsync(TimeSpan.FromSeconds(30));
+
+        _dialogs.CommitPrompts.Should().ContainSingle();
+        closes.Should().BeFalse("the new edits were not asked about");
+        vm.StatusMessage.Should().Be(EditedDuringWindowClose);
+        vm.IsResourceDirty.Should().BeTrue("the edits stay in the editor");
+        vm.HasOpenPackage.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task WindowClose_WithNoPrompt_ANewEditDuringTheSettingsSave_KeepsTheWindowOpen()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, StblKey);
+        vm.HasUnsavedChanges.Should().BeFalse("no prompt runs");
+        var save = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var saveStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.SaveSettingsAsync = () =>
+        {
+            saveStarted.SetResult();
+            return save.Task;
+        };
+
+        var close = vm.PrepareWindowCloseAsync();
+        await saveStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        EditStringTable(vm, "during the save");
+        save.SetResult();
+        var closes = await close.WaitAsync(TimeSpan.FromSeconds(30));
+
+        _dialogs.CommitPrompts.Should().BeEmpty();
+        _dialogs.SavePromptCount.Should().Be(0);
+        closes.Should().BeFalse();
+        vm.StatusMessage.Should().Be(EditedDuringWindowClose);
+        vm.IsResourceDirty.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task WindowClose_WithNoEditsDuringTheSettingsSave_Closes()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, StblKey);
+        var saved = false;
+        vm.SaveSettingsAsync = () =>
+        {
+            saved = true;
+            return Task.CompletedTask;
+        };
+
+        var closes = await vm.PrepareWindowCloseAsync().WaitAsync(TimeSpan.FromSeconds(30));
+
+        saved.Should().BeTrue();
+        closes.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task WindowClose_AfterAPrompt_WithNoEditsDuringTheSettingsSave_Closes()
+    {
+        // A commit that keeps edits that no command can write (CommitResult.NothingToCommit) cannot be made with the
+        // viewers of the test package. The close keeps the edit state of the prompt, so such edits do not stop it.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await CommitThenEditAsync(vm);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+
+        var closes = await vm.PrepareWindowCloseAsync().WaitAsync(TimeSpan.FromSeconds(30));
+
+        closes.Should().BeTrue("nothing was edited during the settings save");
+    }
 }

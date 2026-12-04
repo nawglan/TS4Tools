@@ -2140,14 +2140,17 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <returns>
     /// True if the window may close. False if it stays open: each case where <see cref="ConfirmClosePackageAsync"/>
     /// returns false, and also an operation that holds the busy state, an external edit that is pending, or a change
-    /// of the package, found after the settings were saved. After false that follows a Discard, a load of the selected
+    /// of the package, or a resource with uncommitted edits that the user made while the settings were saved (no
+    /// prompt asked about them), found after the settings were saved. After false that follows a Discard, a load of the selected
     /// row can still be running (<see cref="EditorRestoreTask"/>). An exception of the save of the settings leaves
     /// this method after that load started.
     /// </returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 231-247 (MainForm_FormClosing closes
     /// the package, cancelling if it stays open, then calls SaveAppSettingsAndRaiseSettingsEvent while
-    /// the form is still open). Saving here, asynchronously, replaces blocking on the save in Closed.
+    /// the form is still open). Saving here, asynchronously, replaces blocking on the save in Closed. Legacy has no
+    /// counterpart for the checks after the save of the settings: it saves them on the UI thread, so nothing can be
+    /// edited during the save (issue #236).
     /// <para>
     /// The close of the window can stop after the close of the package said yes: an operation can take the busy
     /// state, or a change can be applied, while the settings are saved. So this method, not the close of the
@@ -2184,6 +2187,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // editor or helper can also end during the save of the settings below, and commit with no save after it
         // (issue #160). No legacy counterpart: the legacy window is disabled while the program runs.
         var changesBefore = _packageChanges;
+        // The edits that the prompt left in the editor: after the answer Commit, edits that no command can write stay
+        // (CommitResult.NothingToCommit), and the user was asked about them. _editState identifies them; -1 means the
+        // editor had no uncommitted edits.
+        var editsAsked = IsResourceDirty ? _editState : -1;
         storeShellSettings?.Invoke();
         await SaveSettingsAsync();
 
@@ -2199,8 +2206,21 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             StatusMessage = PackageChangedDuringCloseMessage;
             return false;
         }
+
+        // Uncommitted edits that the user made while the settings were saved: no dialog was open and no busy state was
+        // held, so they could select a row and edit it. No prompt asked about them, and the close would drop them.
+        // Edits that the prompt asked about have the same _editState (see above), and they do not stop the close.
+        if (IsResourceDirty && _editState != editsAsked)
+        {
+            StatusMessage = EditsDuringCloseMessage;
+            return false;
+        }
         return true;
     }
+
+    /// <summary>The status of a window close that is refused because the user edited a resource while the settings were saved.</summary>
+    private const string EditsDuringCloseMessage =
+        "A resource was edited while the window was being closed. Try again: the new edits are not committed.";
 
     /// <summary>
     /// Sets the package dirty flag and refreshes dependent state (title, Save enablement).
