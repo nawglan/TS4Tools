@@ -345,17 +345,23 @@ public partial class MainWindowViewModel
     /// <param name="names">Instance/name pairs.</param>
     /// <param name="create">Create a name map if the package has none.</param>
     /// <param name="replace">Replace existing names for the same instance.</param>
-    /// <returns>False if the names could not be written.</returns>
+    /// <returns>False if the names could not be written, or if another package is open after the wait.</returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs lines 176-225
     /// (MergeNamemap / ResourceName: the first name map is updated; a new one is 0x0166038C-0-0).
+    /// No legacy counterpart for the session test: the legacy dialogs block the window, so no other package can be
+    /// opened while a dialog is open or while the merge waits.
     /// </remarks>
     /// <param name="owner">The holder of the import that calls this while it holds the busy state. Nothing else can
     /// then save, close or replace the package, so the merge neither waits nor reads again. Null for a command that
     /// does not hold the state (Add Resource, Resource Details after their dialog): it waits until no operation holds
     /// the state.</param>
+    /// <param name="packageSession">For a caller with no <paramref name="owner"/>: <see cref="_packageSession"/> as
+    /// the caller captured it before its dialog. If another package was opened or the package was closed while the
+    /// merge waited, the merge writes nothing and returns false. Null: the session at the time of the call. Not used with an
+    /// owner: the package cannot change under the holder of the busy state.</param>
     internal async Task<bool> MergeNameMapAsync(IEnumerable<KeyValuePair<ulong, string>> names, bool create, bool replace,
-        BusyOperation? owner = null)
+        BusyOperation? owner = null, int? packageSession = null)
     {
         if (owner != null)
         {
@@ -366,11 +372,14 @@ public partial class MainWindowViewModel
         {
             // The caller got here after a dialog, so a batch or a save may hold the busy state: wait until it is
             // released. A refusal would drop the names without a message.
+            // The wait is also when another package can be opened, so the session is compared after it (and not
+            // later: the names must not go into a package that the caller did not mean).
+            var callerSession = packageSession ?? _packageSession;
             await WaitUntilIdleAsync();
-            if (_package == null || _package.IsReadOnly) return false;
+            if (_package == null || _package.IsReadOnly || IsPackageGone(callerSession)) return false;
         }
 
-        var packageSession = _packageSession;
+        var readSession = _packageSession;
         var entry = _package.Find(e => e.Key.ResourceType == NameMapResourceType);
         if (entry == null)
         {
@@ -386,14 +395,14 @@ public partial class MainWindowViewModel
             if (owner != null)
             {
                 data = await _package.GetResourceDataAsync(entry);
-                Debug.Assert(packageSession == _packageSession, "the package cannot change while the busy state is held");
+                Debug.Assert(readSession == _packageSession, "the package cannot change while the busy state is held");
             }
             else
             {
                 // If an operation takes the busy state during the read, the read is repeated after it, on the first
                 // name map that is then in the package (the one found above, or the one just added).
                 var read = await ReadWithNoSaveAsync(
-                    () => _package?.Find(e => e.Key.ResourceType == NameMapResourceType), packageSession);
+                    () => _package?.Find(e => e.Key.ResourceType == NameMapResourceType), readSession);
                 if (read is not var (current, currentData) || _package == null || _package.IsReadOnly) return false;
                 entry = current;
                 data = currentData;
@@ -481,10 +490,19 @@ public partial class MainWindowViewModel
     {
         if (_package == null || !EnsureWritable()) return;
 
+        // Captured before the dialog: the dialog may not block the window, so the user can open another package
+        // while it is shown. The resource then belongs to no open package, and it must not go into the other one.
+        var packageSession = _packageSession;
         var details = new ResourceDetailsViewModel(useName: true, displayFilename: false);
         try
         {
             if (!await ResourceOpsDialogs.ShowResourceDetailsAsync(details) || details.Key is not { } key) return;
+
+            if (IsPackageGone(packageSession))
+            {
+                StatusMessage = "Resource not added: it is no longer in the open package";
+                return;
+            }
 
             // The dialog may not block the window: another operation can hold the busy state now (as in Resource
             // Details below).
@@ -517,9 +535,10 @@ public partial class MainWindowViewModel
                 // The merge can show a dialog (a name map that cannot be read), and the window is not blocked then:
                 // another command can close the package or open another one. The resource is added and the package
                 // is marked changed already (NewResource), so the close of the package asks to save it; the status
-                // below would then be about a package that is no longer open.
-                var packageSession = _packageSession;
-                await MergeNameMapAsync([new(key.Instance, details.ResourceName)], create: true, replace: details.Settings.AllowRename);
+                // below would then be about a package that is no longer open. The session from before the dialog
+                // goes to the merge, which compares it after its wait.
+                await MergeNameMapAsync([new(key.Instance, details.ResourceName)], create: true,
+                    replace: details.Settings.AllowRename, packageSession: packageSession);
                 if (IsPackageGone(packageSession)) return;
             }
 
@@ -820,13 +839,20 @@ public partial class MainWindowViewModel
     /// <summary>
     /// Shows the Resource Details dialog for the selected resource and applies key, compression and name.
     /// </summary>
-    /// <remarks>Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1584-1617 (ResourceDetails)</remarks>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1584-1617 (ResourceDetails). No legacy counterpart
+    /// for the lookup after the dialog: the legacy dialog blocks the window, so no save can run and no other package
+    /// can be opened while it is shown.
+    /// </remarks>
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task ResourceDetailsAsync()
     {
         if (_package == null || SelectedResource == null || RefuseWhileBusy()) return;
 
+        // Captured with the entry, before the dialog: the dialog may not block the window, so a save can run or
+        // another package can be opened while it is shown (as in Replace Resource).
         var item = SelectedResource;
+        var packageSession = _packageSession;
         if (ResolveEntry(item) is not { } entry) return;
 
         var name = item.InstanceName;
@@ -840,18 +866,38 @@ public partial class MainWindowViewModel
         try
         {
             if (!await ResourceOpsDialogs.ShowResourceDetailsAsync(details) || details.Key is not { } key) return;
-            if (!EnsureWritable()) return;
+
+            // The entry from before the dialog can be one that no package holds now: a save makes every entry new,
+            // and another package can be open. Wait until the busy state is released, and find the entry again. The
+            // texts are those of Replace Resource. The lookup is LookUpCurrentEntry and not the one of Replace
+            // Resource: this command changes only the key and the compression, and it is allowed on an entry that a
+            // replace superseded (the key change ends that mark, see _supersededEntries). No legacy counterpart: the
+            // legacy dialog blocks the window.
+            var lookup = await WaitUntilIdleInSamePackageAsync(packageSession)
+                ? LookUpCurrentEntry(item, entry)
+                : new EntryLookup(null, EntryLookupFailure.Gone);
+            if (lookup.Entry is not { } current)
+            {
+                StatusMessage = "Resource details not changed: " + lookup.Failure switch
+                {
+                    EntryLookupFailure.KeyNotUnique =>
+                        "more than one resource has its key, and it cannot be found after the save",
+                    _ => "it is no longer in the open package",
+                };
+                return;
+            }
+            if (_package == null || !EnsureWritable()) return;
 
             // Source: MainForm.cs lines 1604-1605 (browserWidget1.ResourceKey = ir; Compressed = ...)
-            if (entry is IMutableResourceIndexEntry mutable && mutable.Key != key)
+            if (current is IMutableResourceIndexEntry mutable && mutable.Key != key)
             {
                 mutable.Key = key;
 
                 // An entry that a replace superseded has a new key now: the entry that replaced it no longer has
                 // its key, so it is not superseded any more.
-                _supersededEntries.Remove(entry);
+                _supersededEntries.Remove(current);
             }
-            _package.SetCompression(entry, details.Settings.Compress ? ZlibCompression : (ushort)0);
+            _package.SetCompression(current, details.Settings.Compress ? ZlibCompression : (ushort)0);
 
             item.InstanceName = _hashNameService.TryGetName(key.Instance);
             item.Refresh();
@@ -865,9 +911,10 @@ public partial class MainWindowViewModel
             if (details.Settings.UseName && !string.IsNullOrEmpty(details.ResourceName))
             {
                 // If the package was closed or another one opened during the merge, the rest is about a package that
-                // is no longer open.
-                var packageSession = _packageSession;
-                await MergeNameMapAsync([new(key.Instance, details.ResourceName)], create: true, replace: details.Settings.AllowRename);
+                // is no longer open. The session from before the dialog goes to the merge, which compares it after
+                // its wait. The status stays as it is then: the change was made, and the package is not open now.
+                await MergeNameMapAsync([new(key.Instance, details.ResourceName)], create: true,
+                    replace: details.Settings.AllowRename, packageSession: packageSession);
                 if (IsPackageGone(packageSession)) return;
             }
 
