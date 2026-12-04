@@ -216,18 +216,11 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     /// </summary>
     public Func<Task>? WhileMessageIsShown { get; set; }
 
-    /// <summary>
-    /// The errors that the next messages (ShowMessageAsync) fail with at once, in order; when it is empty, none. A
-    /// failed message is still recorded in <see cref="Messages"/>.
-    /// </summary>
-    public Queue<Exception> MessageErrors { get; } = new();
-
     public async Task ShowMessageAsync(string message, string title)
     {
         Calls.Add(nameof(ShowMessageAsync));
         Messages.Add(message);
         MessageTitles.Add(title);
-        if (MessageErrors.Count > 0) throw MessageErrors.Dequeue();
         var action = WhileMessageIsShown;
         WhileMessageIsShown = null;
         if (action != null) await action();

@@ -519,49 +519,6 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task ImportBatchFiles_TheMessageFailsAtOnce_TheStatusOfTheImportSaysThatTheEditsWereDropped()
-    {
-        // The message fails inside the end of the busy state, before the import sets its status. That status keeps
-        // the text of the message.
-        var vm = await OpenAsync(await CreatePackageFileAsync());
-        var row = await EditTheFirstStringTableAsync(vm);
-        _ops.MessageErrors.Enqueue(new InvalidOperationException("no window"));
-
-        await vm.ImportBatchFilesAsync([ImportFile(), ImportOtherFile()], "test");
-        await vm.EditorRestoreTask;
-        await vm.ReplacedEditsNoticeTask;
-
-        vm.StatusMessage.Should().Be("Imported 2 of 2 file(s). " + ReplacedEditsDroppedMessage);
-        TheEditorShows(vm, row, "Hello");
-    }
-
-    [Fact]
-    public async Task ImportBatchFiles_TheMessageFailsAtOnce_OnTheUiThread_ALaterStatusDoesNotGetTheText()
-    {
-        // The text is kept for the end status of the operation only: the turn of the UI thread ends that.
-        using var ui = new SingleThreadSynchronizationContext();
-        var path = await CreatePackageFileAsync();
-        var vm = await ui.RunAsync(() => OpenAsync(path));
-        _ops.MessageErrors.Enqueue(new InvalidOperationException("no window"));
-
-        await ui.RunAsync(async () =>
-        {
-            await EditTheFirstStringTableAsync(vm);
-            await vm.ImportBatchFilesAsync([ImportFile(), ImportOtherFile()], "test");
-        });
-        var afterTheImport = await ui.RunAsync(() => Task.FromResult(vm.StatusMessage));
-        await ui.InvokeAsync(() => vm.StatusMessage = "A later status");
-
-        afterTheImport.Should().Be("Imported 2 of 2 file(s). " + ReplacedEditsDroppedMessage);
-        vm.StatusMessage.Should().Be("A later status");
-        await ui.RunAsync(async () =>
-        {
-            await vm.EditorRestoreTask;
-            await vm.DisposeAsync();
-        });
-    }
-
-    [Fact]
     public async Task ImportBatchFiles_TheMessageFailsAfterItOpened_TheTextIsAddedToTheStatusOfTheImport()
     {
         var vm = await OpenAsync(await CreatePackageFileAsync());
@@ -587,9 +544,20 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
             vm.StopBusyCommand.Execute(null);
             return Task.CompletedTask;
         };
-        _ops.MessageErrors.Enqueue(new InvalidOperationException("no window"));
+        var shown = new TaskCompletionSource();
+        var fail = new TaskCompletionSource();
+        _ops.WhileMessageIsShown = () =>
+        {
+            shown.SetResult();
+            return fail.Task;
+        };
 
-        await vm.ImportBatchFilesAsync([ImportFile(), ImportOtherFile()], "test");
+        // The stop report sets its status, then waits for the message about the dropped edits before it opens.
+        var import = vm.ImportBatchFilesAsync([ImportFile(), ImportOtherFile()], "test");
+        await shown.Task;
+        vm.StatusMessage.Should().Be("Stopped. 1 of 2 files imported.");
+        fail.SetException(new InvalidOperationException("the dialog failed"));
+        await import;
         await vm.ReplacedEditsNoticeTask;
 
         vm.StatusMessage.Should().Be("Stopped. 1 of 2 files imported. " + ReplacedEditsDroppedMessage);

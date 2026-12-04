@@ -152,7 +152,6 @@ public partial class MainWindowViewModel
             ResetProgress();
             CanStopBusy = operation.CanStop;
             IsBusy = true;
-            _statusNoteAfterBusy = null; // it belongs to the end of an earlier operation
             StatusMessage = status;
         }
         catch

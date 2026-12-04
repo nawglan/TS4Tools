@@ -327,15 +327,7 @@ public partial class MainWindowViewModel
             RestoreEditorAfterStop(new EditorEmptiedByDiscard(row, drop.PackageSession, drop.LoadVersion), StatusMessage);
         }
 
-        _startingReplacedEditsNotice = true;
-        try
-        {
-            _replacedEditsNoticeTask = ShowReplacedEditsDroppedAsync(drop.ResourceName);
-        }
-        finally
-        {
-            _startingReplacedEditsNotice = false;
-        }
+        _replacedEditsNoticeTask = ShowReplacedEditsDroppedAsync(drop.ResourceName);
     }
 
     /// <summary>
@@ -343,12 +335,11 @@ public partial class MainWindowViewModel
     /// the message fails, its text is added to the status bar.
     /// </summary>
     /// <remarks>
-    /// The text must survive the status that the operation sets at its end. A message that fails after it opened fails
-    /// after that status was set, and the text is added to it. A message that fails at once fails inside the end of the
-    /// busy state. Some operations set their end status before that point (the text is added to it), and others after
-    /// it, in the same turn of the UI thread (<see cref="ReportBatchStoppedAsync"/>, the DBC commands). So the text is
-    /// added now, and it is also kept for the next status of that turn (<see cref="_statusNoteAfterBusy"/>). A callback
-    /// posted to the UI thread ends the turn: a later status does not get the text.
+    /// A message that fails after it opened fails after the operation set its end status, and the text is added to that
+    /// status. A stop report sets its status before it waits for this message (<see cref="ReportBatchStoppedAsync"/>),
+    /// so its status gets the text too. One limit: a message that fails before it opens fails inside the end of the busy
+    /// state, and an operation that sets its end status after that point writes over the text. The dialog service
+    /// fails that way only when the window is gone, when nobody reads the status bar.
     /// </remarks>
     private async Task ShowReplacedEditsDroppedAsync(string resourceName)
     {
@@ -356,22 +347,12 @@ public partial class MainWindowViewModel
         try
         {
             await ResourceOpsDialogs.ShowMessageAsync(message, "Uncommitted Changes");
-            return;
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"[TS4Tools] The message about the dropped edits failed: {ErrorText.Full(ex)}");
+            StatusMessage = WithStatusNote(StatusMessage, message);
         }
-
-        StatusMessage = WithStatusNote(StatusMessage, message);
-        if (!_startingReplacedEditsNotice) return;
-
-        _statusNoteAfterBusy = message;
-        SynchronizationContext.Current?.Post(static state =>
-        {
-            var (vm, note) = ((MainWindowViewModel, string))state!;
-            if (ReferenceEquals(vm._statusNoteAfterBusy, note)) vm._statusNoteAfterBusy = null;
-        }, (this, message));
     }
 
     /// <summary>The message after an operation dropped the uncommitted edits of a resource that it replaced.</summary>
@@ -382,26 +363,6 @@ public partial class MainWindowViewModel
         $"{resourceName} is marked deleted: edit the new resource.";
 
     private Task _replacedEditsNoticeTask = Task.CompletedTask;
-
-    /// <summary>Whether <see cref="EndReplacedEditsDrop"/> is starting the message (see
-    /// <see cref="ShowReplacedEditsDroppedAsync"/>).</summary>
-    private bool _startingReplacedEditsNotice;
-
-    /// <summary>
-    /// The text of a message about dropped edits that failed inside the end of the busy state, or null. The next status
-    /// keeps it (<see cref="OnStatusMessageChanged"/>): that is the status that the operation sets at its end. It is
-    /// cleared at the end of the turn of the UI thread (see <see cref="ShowReplacedEditsDroppedAsync"/>), and when the
-    /// next operation takes the busy state. With no synchronization context (the tests), only the next status or the
-    /// next operation clears it.
-    /// </summary>
-    private string? _statusNoteAfterBusy;
-
-    partial void OnStatusMessageChanged(string value)
-    {
-        if (_statusNoteAfterBusy is not { } note) return;
-        _statusNoteAfterBusy = null;
-        if (!value.EndsWith(note, StringComparison.Ordinal)) StatusMessage = WithStatusNote(value, note);
-    }
 
     /// <summary><paramref name="status"/> with <paramref name="note"/> after it, as a second sentence.</summary>
     private static string WithStatusNote(string status, string note) =>
