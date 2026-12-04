@@ -41,6 +41,15 @@ public interface IDialogService
     Task<CommitPromptResult> AskCommitChangesAsync(string resourceName);
 
     /// <summary>
+    /// Asks whether the data that an external program (the text editor, a helper) changed should be committed to a
+    /// resource. It has the same answers as <see cref="AskCommitChangesAsync"/>, and a text of its own: a question
+    /// about the uncommitted edits in the built-in editor can follow it, and the user must not take the second
+    /// question for a repeat of the first.
+    /// </summary>
+    /// <param name="resourceName">Display name of the resource (name or TGI).</param>
+    Task<CommitPromptResult> AskCommitExternalChangesAsync(string resourceName);
+
+    /// <summary>
     /// Asks whether the current package's unsaved changes should be saved.
     /// </summary>
     Task<SavePromptResult> AskSaveChangesAsync();

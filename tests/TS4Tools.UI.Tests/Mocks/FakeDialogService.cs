@@ -26,9 +26,26 @@ public sealed class FakeDialogService : IDialogService
     /// </summary>
     public Func<Task>? WhileCommitPromptIsShown { get; set; }
 
-    public async Task<CommitPromptResult> AskCommitChangesAsync(string resourceName)
+    /// <summary>
+    /// Which commit question each entry of <see cref="CommitPrompts"/> was, in the same order: the question about the
+    /// edits in the built-in editor, or the question about the data of an external program.
+    /// </summary>
+    public List<CommitQuestion> CommitQuestions { get; } = [];
+
+    public Task<CommitPromptResult> AskCommitChangesAsync(string resourceName) =>
+        AskCommitAsync(CommitQuestion.EditorEdits, resourceName);
+
+    /// <summary>
+    /// The question about the data of an external program. It takes its answer from <see cref="CommitAnswers"/> and
+    /// runs <see cref="WhileCommitPromptIsShown"/>, as <see cref="AskCommitChangesAsync"/> does.
+    /// </summary>
+    public Task<CommitPromptResult> AskCommitExternalChangesAsync(string resourceName) =>
+        AskCommitAsync(CommitQuestion.ExternalChanges, resourceName);
+
+    private async Task<CommitPromptResult> AskCommitAsync(CommitQuestion question, string resourceName)
     {
         CommitPrompts.Add(resourceName);
+        CommitQuestions.Add(question);
         if (CommitAnswers.Count == 0)
             throw new InvalidOperationException($"Unexpected commit prompt for {resourceName}");
         var answer = CommitAnswers.Dequeue();
@@ -62,4 +79,14 @@ public sealed class FakeDialogService : IDialogService
         if (SavePathGate is { } gate) await gate;
         return SavePaths.Count > 0 ? SavePaths.Dequeue() : null;
     }
+}
+
+/// <summary>The two commit questions of <see cref="IDialogService"/>.</summary>
+public enum CommitQuestion
+{
+    /// <summary><see cref="IDialogService.AskCommitChangesAsync"/>: the edits in the built-in editor.</summary>
+    EditorEdits,
+
+    /// <summary><see cref="IDialogService.AskCommitExternalChangesAsync"/>: the data of an external program.</summary>
+    ExternalChanges,
 }

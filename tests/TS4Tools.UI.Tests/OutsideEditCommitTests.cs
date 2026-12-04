@@ -16,7 +16,7 @@ namespace TS4Tools.UI.Tests;
 /// </summary>
 /// <remarks>
 /// Legacy s4pe disables its window while the program runs (legacy_references/Sims4Tools/s4pe/MainForm.cs lines
-/// 3147-3223), so nothing can change the resource before the commit. TS4Tools does not block the window. One rule
+/// 3147-3241), so nothing can change the resource before the commit. TS4Tools does not block the window. One rule
 /// holds for all four paths: a resource that is marked deleted gets the change in place and keeps its mark.
 /// </remarks>
 public sealed class OutsideEditCommitTests : IAsyncDisposable
@@ -352,7 +352,9 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
         await vm.ExecuteHelperAsync(Helper());
 
         var kept = _fileSystem.SingleFileWith([9, 9]);
-        vm.StatusMessage.Should().Be($"Test helper changes not committed. The edited data was kept: {kept}");
+        vm.StatusMessage.Should().Be(
+            $"Test helper changes not committed. Package is read-only. The edited data was kept: {kept}",
+            "the status gives the reason of the refusal");
         vm.Resources.Should().ContainSingle().Which.IsDeleted.Should().BeTrue();
         (await package.GetResourceDataAsync(package.Resources[0])).ToArray().Should().Equal(1);
         vm.IsPackageDirty.Should().BeFalse();

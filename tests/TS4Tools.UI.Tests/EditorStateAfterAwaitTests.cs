@@ -17,7 +17,7 @@ namespace TS4Tools.UI.Tests;
 /// </summary>
 /// <remarks>
 /// Legacy s4pe cannot get into these states: its prompts, its external editors and its batches block the UI thread
-/// (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1634-1684, 2609-2642, 3176-3223).
+/// (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1634-1684, 2609-2642, 3176-3241).
 /// </remarks>
 public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
 {
@@ -27,8 +27,8 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
 
     private const string EditsDropped = ". The uncommitted changes in the editor were dropped";
 
-    private const string EditsDroppedByReplace =
-        "Changes not committed: the data of the resource was replaced while the prompt was open";
+    private const string EditsEndedWhilePromptOpen =
+        "Nothing committed: the changes were already committed or dropped while the prompt was open";
 
     private readonly string _tempDir =
         Path.Combine(Path.GetTempPath(), "ts4tools-ui-editstate-" + Guid.NewGuid().ToString("N"));
@@ -185,6 +185,7 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
         var replacement = StringTable("replaced");
         var (vm, replace, picker) = await ReplaceTheDirtyStringTableAsync(path, replacement);
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the replace asks about the same edits (issue #227)
         _dialogs.WhileCommitPromptIsShown = async () =>
         {
             picker.SetResult();
@@ -194,8 +195,8 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
 
         await vm.SaveCommand.ExecuteAsync(null);
 
-        _dialogs.CommitPrompts.Should().ContainSingle();
-        vm.StatusMessage.Should().Be(EditsDroppedByReplace);
+        _dialogs.CommitPrompts.Should().HaveCount(2, "the save and the replace ask");
+        vm.StatusMessage.Should().Be(EditsEndedWhilePromptOpen);
         vm.IsResourceDirty.Should().BeTrue("the new edits are neither committed nor dropped");
         vm.IsPackageDirty.Should().BeTrue("the save did not run");
         (await ReadFromFileAsync(path, StblKey)).Should().Equal(StringTable("Hello"));
@@ -213,6 +214,7 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
         var path = await CreatePackageFileAsync();
         var (vm, replace, picker) = await ReplaceTheDirtyStringTableAsync(path, StringTable("replaced"));
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the replace asks about the same edits (issue #227)
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel);
         _dialogs.WhileCommitPromptIsShown = async () =>
         {
@@ -223,27 +225,32 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
 
         await vm.SaveCommand.ExecuteAsync(null);
 
-        _dialogs.CommitPrompts.Should().HaveCount(2, "the new edits are asked about on their own");
+        _dialogs.CommitPrompts.Should().HaveCount(3, "the replace asks, and the new edits are asked about on their own");
         vm.IsResourceDirty.Should().BeTrue("Cancel keeps the new edits");
         vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>()
             .Which.Entries.Single().Value.Should().Be("edited again");
         vm.IsPackageDirty.Should().BeTrue("Cancel stops the save");
     }
 
-    // Point 3: a change from outside the editor drops the uncommitted edits of the resource it replaces. With no
-    // prompt open, the status says so.
+    // Point 3: a change from outside the editor replaces the data that the uncommitted edits of the resource were
+    // made on. Issue #174 added a note in the status. Since issue #227 the change asks about the edits first, as
+    // legacy does, so after Discard the edits are gone by choice and the status has no note. The other answers:
+    // OutsideReplaceCommitPromptTests.
 
     [Fact]
-    public async Task ReplaceResource_ResourceHasUncommittedEdits_TheStatusSaysTheyWereDropped()
+    public async Task ReplaceResource_ResourceHasUncommittedEdits_AsksFirst_AndAfterDiscardTheStatusHasNoNote()
     {
         var path = await CreatePackageFileAsync();
         var replacement = StringTable("replaced");
         var (vm, replace, picker) = await ReplaceTheDirtyStringTableAsync(path, replacement);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
 
         picker.SetResult();
         await replace;
 
-        vm.StatusMessage.Should().Be($"Replaced with {replacement.Length:N0} bytes" + EditsDropped);
+        _dialogs.CommitPrompts.Should().ContainSingle();
+        vm.StatusMessage.Should().Be($"Replaced with {replacement.Length:N0} bytes");
+        vm.StatusMessage.Should().NotContain(EditsDropped);
         vm.IsResourceDirty.Should().BeFalse();
         vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>()
             .Which.Entries.Single().Value.Should().Be("replaced");
@@ -271,7 +278,7 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task HexEditor_ResourceHasUncommittedEdits_TheStatusSaysTheyWereDropped()
+    public async Task HexEditor_ResourceHasUncommittedEdits_AsksFirst_AndAfterDiscardTheStatusHasNoNote()
     {
         var path = await CreatePackageFileAsync();
         var edited = StringTable("from the hex editor");
@@ -279,10 +286,12 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
         var vm = await OpenAsync(path, new AppSettings { HexEditorCommand = "hexed" }, launcher);
         await SelectAsync(vm, StblKey);
         EditStringTable(vm, "edited");
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
 
         await vm.ExecuteHexEditorAsync();
 
-        vm.StatusMessage.Should().Be("Resource updated from hex editor" + EditsDropped);
+        _dialogs.CommitPrompts.Should().ContainSingle();
+        vm.StatusMessage.Should().Be("Resource updated from hex editor");
         vm.IsResourceDirty.Should().BeFalse();
         vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>()
             .Which.Entries.Single().Value.Should().Be("from the hex editor");

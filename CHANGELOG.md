@@ -191,6 +191,35 @@ Application (`TS4Tools.UI`), paths in error text:
   with `%USERPROFILE%`, so you can paste it into Explorer. Other text, for example the window title, the recent
   files list and "Saved" or "Exported" messages, does not change.
 
+Application (`TS4Tools.UI`), uncommitted edits and a change from outside the editor:
+
+- Replace Resource, the hex editor, and the commit of the text editor or a helper now ask "Commit changes to ...?"
+  when the resource that they change has uncommitted edits in the built-in editor. The question comes before the
+  new data is written. For Replace Resource and the hex editor, 0.5.0 dropped the edits and did not ask. For the
+  text editor and a helper, 0.5.0 asked after the write (see below).
+- Commit writes the edits, and the new data then replaces them. Discard drops the edits. Cancel stops the change:
+  the resource keeps its data and the edits stay in the editor. Legacy s4pe replaces the resource after Cancel.
+  The status bar says that the change was not applied, and the data of the hex editor, the text editor or a helper
+  is kept in a file, as for any change that is not applied.
+- For the text editor and a helper, the question now comes before the old resource is marked deleted. 0.5.0 asked
+  after it, and Commit wrote the edits into the resource that the next save drops.
+- The question asks only about the resource that the change writes. The prompt does not block the window, so the
+  edits can end while it is open (another prompt commits or discards them). Commit or Discard then does nothing by
+  itself: the change goes on, also when a batch started meanwhile (it waits for the batch), or asks again if the same
+  resource has new edits. Cancel still stops the change.
+- The question about the data of the text editor or a helper has a new text: "An external program changed ....
+  Commit its changes?". 0.5.0 asked "Commit changes to ...?", the same text as the question about the edits in the
+  built-in editor, which can follow it. The buttons and the default button do not change.
+- Cancel at the question about the data of the text editor or a helper now keeps that data in a file, and the status
+  bar says where. 0.5.0 dropped it, as for No.
+- The status bar can say "Nothing committed: the changes were already committed or dropped while the prompt was
+  open" when the edits of a commit prompt ended while it was open: after Commit at the prompt of a selection change,
+  a save or a close, and after Cancel at the prompt of a selection change that loads the resource again.
+- When an import, Add Resource or Resource Details with a name adds names to the name map while the name map has
+  uncommitted edits in the editor, the edits are dropped as before, and a message now says so. This is also true
+  when the commit prompt of a selection change away from the name map is open, which is always the case for Add
+  Resource.
+
 ## 0.5.0
 
 Code that uses the members in "Breaking API changes" does not compile against 0.5.0 until you change it. All of
