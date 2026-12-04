@@ -34,20 +34,6 @@ public class ScanRootIdentityTests
     private static void SkipWhenFolding(string folder) =>
         Assert.SkipWhen(FoldsCase(folder), "temp directory is on a case-insensitive file system");
 
-    /// <summary>Creates a symbolic link, or skips the test when the system does not allow it.</summary>
-    internal static void CreateLink(string link, string target, bool isFolder)
-    {
-        try
-        {
-            if (isFolder) Directory.CreateSymbolicLink(link, target);
-            else File.CreateSymbolicLink(link, target);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
-        {
-            Assert.Skip("the system does not allow a symbolic link: " + ex.Message);
-        }
-    }
-
     private static Task<List<string>> WarningsAsync(params string[] roots) => WarningsAsync(PathRedactor.None, roots);
 
     private static async Task<List<string>> WarningsAsync(PathRedactor redactor, params string[] roots)
@@ -112,7 +98,7 @@ public class ScanRootIdentityTests
         string folder = scratch.PathOf("Mods"), link = scratch.PathOf("Link");
         await TestPackages.StblPackageAsync(Path.Combine(folder, "one.package"), 1);
         await TestPackages.StblPackageAsync(Path.Combine(folder, "sub", "two.package"), 2);
-        CreateLink(link, folder, isFolder: true);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(link, folder);
 
         var report = await ScanAsync(folder, link);
         var warnings = await WarningsAsync(folder, link);
@@ -129,7 +115,7 @@ public class ScanRootIdentityTests
         using var scratch = new Scratch();
         string folder = scratch.PathOf("Target"), link = scratch.PathOf("Link");
         await TestPackages.StblPackageAsync(Path.Combine(folder, "one.package"), 1);
-        CreateLink(link, folder, isFolder: true);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(link, folder);
 
         var alone = await ScanAsync(link);
         alone.PackagesScanned.Should().Be(1);
@@ -154,7 +140,7 @@ public class ScanRootIdentityTests
         string outside = scratch.PathOf("Outside");
         Directory.CreateDirectory(outside);
         string link = Path.Combine(outside, "Link");
-        CreateLink(link, sub, isFolder: true);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(link, sub);
 
         var report = await ScanAsync(root, link);
 
@@ -169,7 +155,7 @@ public class ScanRootIdentityTests
         string file = await TestPackages.StblPackageAsync(scratch.PathOf("a", "one.package"), 1);
         string link = scratch.PathOf("b", "link.package");
         Directory.CreateDirectory(Path.GetDirectoryName(link)!);
-        CreateLink(link, file, isFolder: false);
+        FileSystemTestSetups.CreateFileLinkOrSkip(link, file);
 
         var report = await ScanAsync(file, link);
         var warnings = await WarningsAsync(file, link);
@@ -189,7 +175,7 @@ public class ScanRootIdentityTests
         string mods = Path.Combine(profile, "Mods");
         await TestPackages.StblPackageAsync(Path.Combine(mods, "one.package"), 1);
         string alias = scratch.PathOf("alias");
-        CreateLink(alias, scratch.PathOf("home"), isFolder: true);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(alias, scratch.PathOf("home"));
         string viaLink = Path.Combine(alias, "MARKER_ACCOUNT", "Mods");
         var redactor = new PathRedactor(profile, null, PathRules.Current);
 
@@ -212,7 +198,7 @@ public class ScanRootIdentityTests
         await TestPackages.StblPackageAsync(Path.Combine(mods, "one.package"), 1);
         await File.WriteAllBytesAsync(Path.Combine(mods, "bad.package"), [1, 2, 3]);
         string alias = scratch.PathOf("alias");
-        CreateLink(alias, parent, isFolder: true);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(alias, parent);
         var redactor = new PathRedactor(profile, null, PathRules.Current);
         string token = PathRules.Current.ProfileToken;
         string json = scratch.PathOf("out", "report.json"), md = scratch.PathOf("out", "report.md");
@@ -239,7 +225,7 @@ public class ScanRootIdentityTests
         string profile = scratch.PathOf("MARKER_ACCOUNT");
         await TestPackages.StblPackageAsync(Path.Combine(profile, "Mods", "one.package"), 1);
         string link = scratch.PathOf("home-link");
-        CreateLink(link, profile, isFolder: true);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(link, profile);
         var redactor = new PathRedactor(profile, null, PathRules.Current);
         string token = PathRules.Current.ProfileToken;
 
@@ -263,7 +249,7 @@ public class ScanRootIdentityTests
         await TestPackages.StblPackageAsync(Path.Combine(folder, "x.package"), 1);
         await TestPackages.StblPackageAsync(Path.Combine(folder, "y.package"), 2);
         string link = scratch.PathOf("Link");
-        CreateLink(link, folder, isFolder: true);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(link, folder);
 
         var (report, dropped) = await ScanWithDroppedAsync(folder, Path.Combine(link, "x.package"));
 

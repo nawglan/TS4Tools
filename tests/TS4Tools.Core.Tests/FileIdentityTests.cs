@@ -63,14 +63,7 @@ public sealed class FileIdentityTests : IDisposable
     {
         string target = CreateFile("target.package");
         string link = Path.Combine(_dir, "link.package");
-        try
-        {
-            File.CreateSymbolicLink(link, target);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
-        {
-            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
-        }
+        FileSystemTestSetups.CreateFileLinkOrSkip(link, target);
 
         FileIdentity.Compare(link, target).Should().Be(FileMatch.Same);
         FileIdentity.Compare(target, link).Should().Be(FileMatch.Same);
@@ -165,10 +158,7 @@ public sealed class FileIdentityTests : IDisposable
         File.SetUnixFileMode(folder, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         try
         {
-            bool canList;
-            try { _ = Directory.EnumerateFileSystemEntries(folder).Any(); canList = true; }
-            catch (UnauthorizedAccessException) { canList = false; }
-            Assert.SkipWhen(canList, "the folder can still be listed (running as root?)");
+            FileSystemTestSetups.SkipUnlessUnlistable(folder);
 
             FileIdentity.Compare(upper, lower).Should().Be(FileMatch.Unknown);
         }
@@ -187,7 +177,7 @@ public sealed class FileIdentityTests : IDisposable
         string file = Path.Combine(real, "p.package");
         File.WriteAllText(file, "x");
         string link = Path.Combine(_dir, "link");
-        CreateFolderLink(link, real);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(link, real);
 
         FileIdentity.Compare(Path.Combine(link, "p.package"), file).Should().Be(FileMatch.Same);
         FileIdentity.Compare(file, Path.Combine(link, "p.package")).Should().Be(FileMatch.Same);
@@ -201,7 +191,7 @@ public sealed class FileIdentityTests : IDisposable
         string other = CreateFolder("other");
         File.WriteAllText(Path.Combine(other, "p.package"), "other");
         string link = Path.Combine(_dir, "link");
-        CreateFolderLink(link, other);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(link, other);
 
         FileIdentity.Compare(Path.Combine(link, "p.package"), Path.Combine(real, "p.package"))
             .Should().Be(FileMatch.Different);
@@ -227,14 +217,7 @@ public sealed class FileIdentityTests : IDisposable
         // a write to it replaces the link and does not create the target.
         string missing = Path.Combine(_dir, "missing.package");
         string dangling = Path.Combine(_dir, "dangling.package");
-        try
-        {
-            File.CreateSymbolicLink(dangling, missing);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
-        {
-            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
-        }
+        FileSystemTestSetups.CreateFileLinkOrSkip(dangling, missing);
 
         FileIdentity.Compare(dangling, missing).Should().Be(FileMatch.Different);
     }
@@ -248,7 +231,7 @@ public sealed class FileIdentityTests : IDisposable
         File.WriteAllText(file, "p");
         File.WriteAllText(Path.Combine(real, "other.package"), "other");
         Assert.SkipUnless(Directory.Exists(Path.Combine(_dir, "MODS")), "temp directory is on a case-sensitive file system");
-        CreateFolderLink(Path.Combine(_dir, "Mods", "Link"), Path.Combine("..", "real"));
+        FileSystemTestSetups.CreateFolderLinkOrSkip(Path.Combine(_dir, "Mods", "Link"), Path.Combine("..", "real"));
         string upper = Path.Combine(_dir, "MODS", "LINK", "p.package");
 
         FileIdentity.Compare(Path.Combine(_dir, "Mods", "Link", "p.package"), upper).Should().Be(FileMatch.Same);
@@ -290,12 +273,12 @@ public sealed class FileIdentityTests : IDisposable
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "the system limit of links in one lookup is the one of Linux and macOS");
         string root = FileIdentity.CanonicalPath(_dir);
-        CreateFolderLink(Path.Combine(_dir, "Self"), root);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(Path.Combine(_dir, "Self"), root);
         string target = CreateFolder("Target");
         File.WriteAllText(Path.Combine(target, "p.package"), "x");
 
         // Each "Self" opens on its own, but 41 of them are more links than one lookup may follow.
-        string over = Path.Join([_dir, .. Enumerable.Repeat("Self", 41), "Target", "p.package"]);
+        string over = FileSystemTestSetups.PathOverLinkLimit(_dir, "Self", "Target", "p.package");
         File.Exists(over).Should().BeFalse("the system also refuses more than its limit of links");
 
         FileIdentity.Compare(over, Path.Combine(target, "p.package")).Should().Be(FileMatch.Unknown);
@@ -305,11 +288,11 @@ public sealed class FileIdentityTests : IDisposable
     public void CompareCaseOnly_PathOverTheLinkLimit_IsUnknown()
     {
         string root = FileIdentity.CanonicalPath(_dir);
-        CreateFolderLink(Path.Combine(_dir, "L"), root);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(Path.Combine(_dir, "L"), root);
 
         // The walk gives up on both paths, so both results are the paths as given. Their texts differ only in the
         // letter case of the missing last name, and the results hold no names to pair.
-        string over = Path.Join([_dir, .. Enumerable.Repeat("L", 41)]);
+        string over = FileSystemTestSetups.PathOverLinkLimit(_dir, "L");
         string upper = Path.Join(over, "File");
         string lower = Path.Join(over, "file");
 
@@ -324,7 +307,7 @@ public sealed class FileIdentityTests : IDisposable
         string folder = CreateFolder("noexec");
         File.WriteAllText(Path.Combine(folder, "A.package"), "x");
         string link = Path.Combine(_dir, "Link");
-        CreateFolderLink(link, Path.Combine("noexec", "A.package"));
+        FileSystemTestSetups.CreateFolderLinkOrSkip(link, Path.Combine("noexec", "A.package"));
         string root = FileIdentity.CanonicalPath(_dir);
 
         // Read but no search (execute) permission: the folder can be listed, but no name in it can be opened.
@@ -370,10 +353,7 @@ public sealed class FileIdentityTests : IDisposable
         File.SetUnixFileMode(locked, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         try
         {
-            bool canList;
-            try { _ = Directory.EnumerateFileSystemEntries(locked).Any(); canList = true; }
-            catch (UnauthorizedAccessException) { canList = false; }
-            Assert.SkipWhen(canList, "the folder can still be listed (running as root?)");
+            FileSystemTestSetups.SkipUnlessUnlistable(locked);
 
             FileIdentity.Compare(upper, lower).Should().Be(FileMatch.Different);
 
@@ -403,18 +383,6 @@ public sealed class FileIdentityTests : IDisposable
         string path = Path.Combine([_dir, .. names]);
         Directory.CreateDirectory(path);
         return path;
-    }
-
-    private static void CreateFolderLink(string link, string target)
-    {
-        try
-        {
-            Directory.CreateSymbolicLink(link, target);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
-        {
-            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
-        }
     }
 
     [Fact]
@@ -496,7 +464,7 @@ public sealed class FileIdentityTests : IDisposable
     {
         string target = CreateFolder("Target");
         string link = Path.Combine(_dir, "Link");
-        CreateFolderLink(link, target);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(link, target);
 
         FileIdentity.CanonicalPath(link).Should().Be(FileIdentity.CanonicalPath(target));
     }
@@ -506,7 +474,7 @@ public sealed class FileIdentityTests : IDisposable
     {
         string target = CreateFolder("Target", "Sub");
         string link = Path.Combine(_dir, "Link");
-        CreateFolderLink(link, Path.Combine(_dir, "Target"));
+        FileSystemTestSetups.CreateFolderLinkOrSkip(link, Path.Combine(_dir, "Target"));
 
         FileIdentity.CanonicalPath(Path.Combine(link, "Sub")).Should().Be(FileIdentity.CanonicalPath(target));
         FileIdentity.CanonicalPath(Path.Combine(link, "Sub", "missing"))
@@ -519,7 +487,7 @@ public sealed class FileIdentityTests : IDisposable
         string target = CreateFolder("Target");
         string holder = CreateFolder("Holder");
         string link = Path.Combine(holder, "Link");
-        CreateFolderLink(link, Path.Combine("..", "Target"));
+        FileSystemTestSetups.CreateFolderLinkOrSkip(link, Path.Combine("..", "Target"));
 
         FileIdentity.CanonicalPath(link).Should().Be(FileIdentity.CanonicalPath(target));
     }
@@ -530,8 +498,8 @@ public sealed class FileIdentityTests : IDisposable
         string target = CreateFolder("Target");
         string first = Path.Combine(_dir, "First");
         string second = Path.Combine(_dir, "Second");
-        CreateFolderLink(first, target);
-        CreateFolderLink(second, first);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(first, target);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(second, first);
 
         FileIdentity.CanonicalPath(second).Should().Be(FileIdentity.CanonicalPath(target));
     }
@@ -541,14 +509,7 @@ public sealed class FileIdentityTests : IDisposable
     {
         string target = CreateFile("target.package");
         string link = Path.Combine(_dir, "link.package");
-        try
-        {
-            File.CreateSymbolicLink(link, target);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
-        {
-            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
-        }
+        FileSystemTestSetups.CreateFileLinkOrSkip(link, target);
 
         FileIdentity.CanonicalPath(link).Should().Be(FileIdentity.CanonicalPath(target));
     }
@@ -558,8 +519,8 @@ public sealed class FileIdentityTests : IDisposable
     {
         string a = Path.Combine(_dir, "a");
         string b = Path.Combine(_dir, "b");
-        CreateFolderLink(a, b);
-        CreateFolderLink(b, a);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(a, b);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(b, a);
 
         string result = FileIdentity.CanonicalPath(Path.Combine(a, "x"));
 
@@ -571,7 +532,7 @@ public sealed class FileIdentityTests : IDisposable
     public void CanonicalPath_BrokenLink_KeepsTheLinkAsGiven()
     {
         string link = Path.Combine(_dir, "Broken");
-        CreateFolderLink(link, Path.Combine(_dir, "NoSuchTarget"));
+        FileSystemTestSetups.CreateFolderLinkOrSkip(link, Path.Combine(_dir, "NoSuchTarget"));
         string root = FileIdentity.CanonicalPath(_dir);
 
         FileIdentity.CanonicalPath(link).Should().Be(Path.Join(root, "Broken"));
@@ -583,13 +544,13 @@ public sealed class FileIdentityTests : IDisposable
     {
         // "Self" points to the canonical test folder, so each "Self" component is one link to follow.
         string root = FileIdentity.CanonicalPath(_dir);
-        CreateFolderLink(Path.Combine(_dir, "Self"), root);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(Path.Combine(_dir, "Self"), root);
         CreateFolder("Target");
 
         string under = Path.Join([_dir, .. Enumerable.Repeat("Self", 30), "Target"]);
         FileIdentity.CanonicalPath(under).Should().Be(Path.Join(root, "Target"));
 
-        string over = Path.Join([_dir, .. Enumerable.Repeat("Self", 41), "Target"]);
+        string over = FileSystemTestSetups.PathOverLinkLimit(_dir, "Self", "Target");
         FileIdentity.CanonicalPath(over + Path.DirectorySeparatorChar).Should().Be(Path.GetFullPath(over));
     }
 
@@ -614,9 +575,9 @@ public sealed class FileIdentityTests : IDisposable
         string text = CreateFolder("sub", "Mods2");
         string physicalMarker = PutMarker(physical);
         string textMarker = PutMarker(text);
-        CreateFolderLink(Path.Combine(_dir, "sub", "inner"), Path.Combine(_dir, "elsewhere", "x"));
+        FileSystemTestSetups.CreateFolderLinkOrSkip(Path.Combine(_dir, "sub", "inner"), Path.Combine(_dir, "elsewhere", "x"));
         string link = Path.Combine(_dir, "Mods");
-        CreateFolderLink(link, Path.Combine("sub", "inner", "..", "Mods2"));
+        FileSystemTestSetups.CreateFolderLinkOrSkip(link, Path.Combine("sub", "inner", "..", "Mods2"));
 
         string canonical = FileIdentity.CanonicalPath(link);
 
@@ -644,7 +605,7 @@ public sealed class FileIdentityTests : IDisposable
         CreateFolder("Sub");
         string marker = PutMarker(target);
         string link = Path.Combine(_dir, "Link");
-        CreateFolderLink(link, Path.Combine("Sub", ".", "..", "Target"));
+        FileSystemTestSetups.CreateFolderLinkOrSkip(link, Path.Combine("Sub", ".", "..", "Target"));
 
         File.ReadAllText(Path.Combine(link, "marker")).Should().Be(marker);
         FileIdentity.CanonicalPath(link).Should().Be(FileIdentity.CanonicalPath(target));
@@ -659,9 +620,9 @@ public sealed class FileIdentityTests : IDisposable
         string text = CreateFolder("sub", "Mods2");
         string physicalMarker = PutMarker(physical);
         PutMarker(text);
-        CreateFolderLink(Path.Combine(_dir, "sub", "inner"), Path.Combine(_dir, "elsewhere", "x"));
+        FileSystemTestSetups.CreateFolderLinkOrSkip(Path.Combine(_dir, "sub", "inner"), Path.Combine(_dir, "elsewhere", "x"));
         string link = Path.Combine(_dir, "Mods");
-        CreateFolderLink(link, _dir + "/sub/inner/../Mods2");
+        FileSystemTestSetups.CreateFolderLinkOrSkip(link, _dir + "/sub/inner/../Mods2");
 
         File.ReadAllText(Path.Combine(link, "marker")).Should().Be(physicalMarker);
         FileIdentity.CanonicalPath(link).Should().Be(FileIdentity.CanonicalPath(physical));
@@ -673,7 +634,7 @@ public sealed class FileIdentityTests : IDisposable
         Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows removes 'missing\\..' as text");
         CreateFolder("Target");
         string link = Path.Combine(_dir, "Link");
-        CreateFolderLink(link, "missing/../Target");
+        FileSystemTestSetups.CreateFolderLinkOrSkip(link, "missing/../Target");
 
         // Linux and macOS look up "missing" first, so the link is broken.
         Directory.Exists(link).Should().BeFalse();
@@ -687,7 +648,7 @@ public sealed class FileIdentityTests : IDisposable
         CreateFolder("Target");
         CreateFile("file");
         string link = Path.Combine(_dir, "Link");
-        CreateFolderLink(link, "file/../Target");
+        FileSystemTestSetups.CreateFolderLinkOrSkip(link, "file/../Target");
 
         // A file has no parent entry "..": the system cannot open the target.
         Directory.Exists(link).Should().BeFalse();
@@ -704,7 +665,7 @@ public sealed class FileIdentityTests : IDisposable
         int depth = root.Split('/', StringSplitOptions.RemoveEmptyEntries).Length;
         string link = Path.Combine(_dir, "Link");
         // More ".." than the link folder has parents, then the path of Target from the root.
-        CreateFolderLink(link, string.Concat(Enumerable.Repeat("../", depth + 3)) + root.TrimStart('/') + "/Target");
+        FileSystemTestSetups.CreateFolderLinkOrSkip(link, string.Concat(Enumerable.Repeat("../", depth + 3)) + root.TrimStart('/') + "/Target");
 
         File.ReadAllText(Path.Combine(link, "marker")).Should().Be(marker);
         FileIdentity.CanonicalPath(link).Should().Be(FileIdentity.CanonicalPath(target));
@@ -715,9 +676,9 @@ public sealed class FileIdentityTests : IDisposable
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "the limit of links in one lookup is the one of Linux and macOS");
         string target = CreateFolder("Target");
-        CreateFolderLink(Path.Combine(_dir, "L44"), target);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(Path.Combine(_dir, "L44"), target);
         for (int i = 43; i >= 0; i--)
-            CreateFolderLink(Path.Combine(_dir, $"L{i}"), $"L{i + 1}");
+            FileSystemTestSetups.CreateFolderLinkOrSkip(Path.Combine(_dir, $"L{i}"), $"L{i + 1}");
         string root = FileIdentity.CanonicalPath(_dir);
 
         // 45 links in one lookup are too many for Linux (40) and macOS (32). 15 links are not.
@@ -737,7 +698,7 @@ public sealed class FileIdentityTests : IDisposable
         CreateFolder("Sub");
         string link = Path.Combine(_dir, "Sub", "Link");
         // Link -> Link/../Link: the system must follow Link to resolve Link.
-        CreateFolderLink(link, "Link/../Link");
+        FileSystemTestSetups.CreateFolderLinkOrSkip(link, "Link/../Link");
 
         Directory.Exists(link).Should().BeFalse();
         FileIdentity.CanonicalPath(link).Should().Be(Path.Join(FileIdentity.CanonicalPath(_dir), "Sub", "Link"));
@@ -756,10 +717,7 @@ public sealed class FileIdentityTests : IDisposable
         File.SetUnixFileMode(folder, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         try
         {
-            bool canList;
-            try { _ = Directory.EnumerateFileSystemEntries(folder).Any(); canList = true; }
-            catch (UnauthorizedAccessException) { canList = false; }
-            Assert.SkipWhen(canList, "the folder can still be listed (running as root?)");
+            FileSystemTestSetups.SkipUnlessUnlistable(folder);
 
             FileIdentity.CanonicalPath(Path.Combine(folder, "A.package"))
                 .Should().Be(Path.Join(root, "locked", "A.package"));
@@ -962,10 +920,7 @@ public sealed class FileIdentityTests : IDisposable
         File.SetUnixFileMode(folder, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         try
         {
-            bool canList;
-            try { _ = Directory.EnumerateFileSystemEntries(folder).Any(); canList = true; }
-            catch (UnauthorizedAccessException) { canList = false; }
-            Assert.SkipWhen(canList, "the folder can still be listed (running as root?)");
+            FileSystemTestSetups.SkipUnlessUnlistable(folder);
 
             var canonicalizer = new PathCanonicalizer();
             var undecided = new Dictionary<string, bool>();
@@ -1004,14 +959,7 @@ public sealed class FileIdentityTests : IDisposable
             File.WriteAllText(Path.Combine(folder, "Foo.package"), "open");
         }
         string link = Path.Combine(_dir, "Link");
-        try
-        {
-            File.CreateSymbolicLink(link, Path.Combine("d", "FOO.package"));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
-        {
-            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
-        }
+        FileSystemTestSetups.CreateFileLinkOrSkip(link, Path.Combine("d", "FOO.package"));
         string canonicalFolder = FileIdentity.CanonicalPath(folder);
         var canonicalizer = new PathCanonicalizer();
         // Two listed names fold to "FOO.package", so the listing proves nothing for it.
@@ -1095,9 +1043,9 @@ public sealed class FileIdentityTests : IDisposable
     private string CreateLongLinkChain()
     {
         string target = CreateFolder("Target");
-        CreateFolderLink(Path.Combine(_dir, "L44"), target);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(Path.Combine(_dir, "L44"), target);
         for (int i = 43; i >= 0; i--)
-            CreateFolderLink(Path.Combine(_dir, $"L{i}"), $"L{i + 1}");
+            FileSystemTestSetups.CreateFolderLinkOrSkip(Path.Combine(_dir, $"L{i}"), $"L{i + 1}");
         return target;
     }
 

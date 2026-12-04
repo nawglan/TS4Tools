@@ -503,10 +503,7 @@ public sealed class BusyStateTests : IDisposable
         File.SetUnixFileMode(folder, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         try
         {
-            bool canList;
-            try { _ = Directory.EnumerateFileSystemEntries(folder).Any(); canList = true; }
-            catch (UnauthorizedAccessException) { canList = false; }
-            Assert.SkipWhen(canList, "the folder can still be listed (running as root?)");
+            FileSystemTestSetups.SkipUnlessUnlistable(folder);
 
             await vm.SaveCopyAsCommand.ExecuteAsync(null);
 
@@ -530,17 +527,9 @@ public sealed class BusyStateTests : IDisposable
         // Windows and macOS.
         var path = await CreatePackageFileAsync(2);
         var bytes = await File.ReadAllBytesAsync(path);
-        try
-        {
-            Directory.CreateSymbolicLink(Path.Combine(_tempDir, "L"), _tempDir);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
-        {
-            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
-        }
+        FileSystemTestSetups.CreateFolderLinkOrSkip(Path.Combine(_tempDir, "L"), _tempDir);
 
-        // 41 is more links than the walk follows on each system (40, and 32 on macOS).
-        var over = Path.Join([_tempDir, .. Enumerable.Repeat("L", 41), "copy.package"]);
+        var over = FileSystemTestSetups.PathOverLinkLimit(_tempDir, "L", "copy.package");
         await using (var vm = await OpenAsync(path))
         {
             _dialogs.SavePaths.Enqueue(over);

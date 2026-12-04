@@ -183,14 +183,7 @@ public sealed class PackageSaveFidelityTests : IDisposable
         var (path, _) = await CreatePackageFileAsync();
         var before = await File.ReadAllBytesAsync(path);
         string linkedFolder = Path.Combine(_tempDir, "linked");
-        try
-        {
-            Directory.CreateSymbolicLink(linkedFolder, _tempDir);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
-        {
-            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
-        }
+        FileSystemTestSetups.CreateFolderLinkOrSkip(linkedFolder, _tempDir);
         string throughLink = Path.Combine(linkedFolder, Path.GetFileName(path));
 
         await using (var package = await DbpfPackage.OpenAsync(path))
@@ -207,14 +200,7 @@ public sealed class PackageSaveFidelityTests : IDisposable
     {
         var (path, data) = await CreatePackageFileAsync();
         string linkedFolder = Path.Combine(_tempDir, "linked");
-        try
-        {
-            Directory.CreateSymbolicLink(linkedFolder, _tempDir);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
-        {
-            Assert.SkipWhen(true, $"symbolic links not supported here: {ex.Message}");
-        }
+        FileSystemTestSetups.CreateFolderLinkOrSkip(linkedFolder, _tempDir);
         string throughLink = Path.Combine(linkedFolder, Path.GetFileName(path));
         var key1 = new ResourceKey(TypeA, 0, 1);
         var changed = Compressible(9, 5000);
@@ -257,10 +243,7 @@ public sealed class PackageSaveFidelityTests : IDisposable
         File.SetUnixFileMode(folder, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         try
         {
-            bool canList;
-            try { _ = Directory.EnumerateFileSystemEntries(folder).Any(); canList = true; }
-            catch (UnauthorizedAccessException) { canList = false; }
-            Assert.SkipWhen(canList, "the folder can still be listed (running as root?)");
+            FileSystemTestSetups.SkipUnlessUnlistable(folder);
             FileIdentity.Compare(lower, upper).Should().Be(FileMatch.Unknown);
 
             await using (var package = await DbpfPackage.OpenAsync(upper, readWrite: true))

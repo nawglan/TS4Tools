@@ -100,7 +100,7 @@ public class ScanNestedRootsTests
         string a = scratch.PathOf("a"), mods = scratch.PathOf("a", "Mods");
         string locked = await TestPackages.StblPackageAsync(Path.Combine(mods, "x.package"), 1);
         string link = scratch.PathOf("Link");
-        ScanRootIdentityTests.CreateLink(link, mods, isFolder: true);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(link, mods);
         string[] roots = linkFirst ? [link, a] : [a, link];
 
         var (report, failure) = await ScanLockedAsync(PathRedactor.None, locked, roots);
@@ -121,7 +121,7 @@ public class ScanNestedRootsTests
         string profile = Path.Combine(home, "MARKER_ACCOUNT");
         string locked = await TestPackages.StblPackageAsync(Path.Combine(profile, "Mods", "x.package"), 1);
         string link = scratch.PathOf("h");
-        ScanRootIdentityTests.CreateLink(link, home, isFolder: true);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(link, home);
         return (new PathRedactor(profile, null, PathRules.Current), locked, top, link);
     }
 
@@ -243,7 +243,7 @@ public class ScanNestedRootsTests
         using var scratch = new Scratch();
         var (redactor, _, _, _) = await ProfileBelowALinkAsync(scratch);
         string p = scratch.PathOf("p");
-        ScanRootIdentityTests.CreateLink(p, redactor.Replacements[0].Path, isFolder: true);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(p, redactor.Replacements[0].Path);
 
         var root = Root(redactor, new PathCanonicalizer(), p);
 
@@ -258,7 +258,7 @@ public class ScanNestedRootsTests
         using var scratch = new Scratch();
         var (redactor, _, _, _) = await ProfileBelowALinkAsync(scratch);
         string mods = scratch.PathOf("ModsLink");
-        ScanRootIdentityTests.CreateLink(mods, Path.Combine(redactor.Replacements[0].Path, "Mods"), isFolder: true);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(mods, Path.Combine(redactor.Replacements[0].Path, "Mods"));
 
         Root(redactor, new PathCanonicalizer(), mods).Name.Should().Be("ModsLink");
     }
@@ -294,7 +294,7 @@ public class ScanNestedRootsTests
 
         var hidden = ScanPaths.HiddenFolders(redactor, canonicalizer, CancellationToken.None);
         string other = scratch.PathOf("other");
-        ScanRootIdentityTests.CreateLink(other, scratch.PathOf("top"), isFolder: true);
+        FileSystemTestSetups.CreateFolderLinkOrSkip(other, scratch.PathOf("top"));
         var aliased = ScanPaths.WithHiddenFolderAliases(redactor, [Root(redactor, canonicalizer, other)], hidden);
 
         hidden.Should().ContainSingle();
