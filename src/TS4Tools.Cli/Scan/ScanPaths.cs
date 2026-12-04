@@ -329,8 +329,9 @@ internal sealed record ScanRoot(
 /// The type does not know where the hidden folders come from. The redactor has every alias that the scan needs only
 /// when <see cref="Create"/> gets the list of <see cref="ScanPaths.HiddenFolders"/>, as
 /// <see cref="ScanEngine.NamedRoots"/> gives it. Without an alias, a package below a root that is a symbolic link
-/// above the profile shows the account name. When no root reaches a hidden folder through a link, there is no alias
-/// to add, and <see cref="Redactor"/> is the redactor that <see cref="Create"/> got.
+/// above the profile shows the account name. A scan needs an alias when a hidden folder is below a root at a path
+/// that the given redactor does not hide by its text. The link can be in the path of the root or in the path of the
+/// hidden folder. When there is no such path, <see cref="Redactor"/> is the redactor that <see cref="Create"/> got.
 /// </remarks>
 internal sealed class ScanRootSet
 {
