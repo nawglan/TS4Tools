@@ -152,6 +152,7 @@ public partial class MainWindowViewModel
             ResetProgress();
             CanStopBusy = operation.CanStop;
             IsBusy = true;
+            _statusNoteAfterBusy = null; // it belongs to the end of an earlier operation
             StatusMessage = status;
         }
         catch
@@ -280,11 +281,17 @@ public partial class MainWindowViewModel
     /// <param name="summary">The result, from <see cref="StoppedSummary"/>.</param>
     /// <param name="packageState">What the result means for the package and its file (for example
     /// <see cref="UnsavedNothingWritten"/>); null if the batch did not change the package (no dialog).</param>
+    /// <remarks>
+    /// If the batch dropped uncommitted edits, the end of its busy state started a message about them
+    /// (<see cref="EndReplacedEditsDrop"/>). The dialog waits until the user closed that message: the dialogs open one
+    /// at a time, in the order of the events, and the stop report does not lie on top of the message about lost work.
+    /// </remarks>
     private async Task ReportBatchStoppedAsync(string title, string summary, string? packageState)
     {
         StatusMessage = summary;
         if (packageState != null)
         {
+            await ReplacedEditsNoticeTask; // never faults
             await ResourceOpsDialogs.ShowMessageAsync($"{summary}\n\n{packageState}", title);
         }
     }

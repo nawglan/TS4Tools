@@ -303,10 +303,13 @@ public partial class MainWindowViewModel
     /// consistent. An operation sets its own status at its end, which would hide a note in the status bar, so a message
     /// tells the user, as the merge of names does for the name map (MergeNameMapCoreAsync). The message names the
     /// resource: after a batch of many files the user must know which edits are gone. The message is started, not
-    /// awaited, because the end of the busy state is synchronous. The command can still show its own end dialog (a
-    /// stop report) after it, and then both dialogs are open until the user closes them.
-    /// <see cref="ReplacedEditsNoticeTask"/> completes when the message is closed. No legacy counterpart (see the
-    /// planned difference in <see cref="SupersedeEntry"/>).
+    /// awaited, because the end of the busy state is synchronous. A command that shows its own dialog after the busy
+    /// state ended (the stop report of <see cref="ReportBatchStoppedAsync"/>, the report of a failed auto-save in
+    /// <see cref="ReportPackageImportSaveFailedAsync"/>) first awaits <see cref="ReplacedEditsNoticeTask"/>, so the
+    /// dialogs open one at a time, the message first. <see cref="ReplacedEditsNoticeTask"/> completes when the message
+    /// is closed, and it never faults. If the message fails, its text goes to the status bar
+    /// (<see cref="ShowReplacedEditsDroppedAsync"/>). No legacy counterpart (see the planned difference in
+    /// <see cref="SupersedeEntry"/>).
     /// </remarks>
     private void EndReplacedEditsDrop(ReplacedEditsDrop drop)
     {
@@ -315,38 +318,98 @@ public partial class MainWindowViewModel
             // The checks of RestoreEditorAfterStop are the right ones here: the package, the selection and the load
             // version must be as the drop left them. The status of the operation is set after this, so a load that
             // fails adds its text to that status.
+            // The row stays selected, as every row that is marked deleted does, and it shows the data of the replaced
+            // resource. Edits there never become committable (OnResourceEdited, CommitCurrentResource), and the message
+            // says to edit the new resource. A planned difference from legacy: legacy controlPanel1_CommitClick
+            // (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3060-3073) commits into the selected resource also
+            // when it is marked deleted, so the edits typed again here would go into the entry that the next save
+            // drops, with no message.
             RestoreEditorAfterStop(new EditorEmptiedByDiscard(row, drop.PackageSession, drop.LoadVersion), StatusMessage);
         }
 
-        _replacedEditsNoticeTask = ShowReplacedEditsDroppedAsync(drop.ResourceName);
-    }
-
-    /// <summary>Shows <see cref="ReplacedResourceEditsDroppedMessage"/> for <paramref name="resourceName"/>.</summary>
-    private async Task ShowReplacedEditsDroppedAsync(string resourceName)
-    {
+        _startingReplacedEditsNotice = true;
         try
         {
-            await ResourceOpsDialogs.ShowMessageAsync(ReplacedResourceEditsDroppedMessage(resourceName),
-                "Uncommitted Changes");
+            _replacedEditsNoticeTask = ShowReplacedEditsDroppedAsync(drop.ResourceName);
+        }
+        finally
+        {
+            _startingReplacedEditsNotice = false;
+        }
+    }
+
+    /// <summary>
+    /// Shows <see cref="ReplacedResourceEditsDroppedMessage"/> for <paramref name="resourceName"/>. It never throws: if
+    /// the message fails, its text is added to the status bar.
+    /// </summary>
+    /// <remarks>
+    /// The text must survive the status that the operation sets at its end. A message that fails after it opened fails
+    /// after that status was set, and the text is added to it. A message that fails at once fails inside the end of the
+    /// busy state. Some operations set their end status before that point (the text is added to it), and others after
+    /// it, in the same turn of the UI thread (<see cref="ReportBatchStoppedAsync"/>, the DBC commands). So the text is
+    /// added now, and it is also kept for the next status of that turn (<see cref="_statusNoteAfterBusy"/>). A callback
+    /// posted to the UI thread ends the turn: a later status does not get the text.
+    /// </remarks>
+    private async Task ShowReplacedEditsDroppedAsync(string resourceName)
+    {
+        var message = ReplacedResourceEditsDroppedMessage(resourceName);
+        try
+        {
+            await ResourceOpsDialogs.ShowMessageAsync(message, "Uncommitted Changes");
+            return;
         }
         catch (Exception ex)
         {
-            // The status belongs to the operation, so a failure of the message goes to Debug only.
             Debug.WriteLine($"[TS4Tools] The message about the dropped edits failed: {ErrorText.Full(ex)}");
         }
+
+        StatusMessage = WithStatusNote(StatusMessage, message);
+        if (!_startingReplacedEditsNotice) return;
+
+        _statusNoteAfterBusy = message;
+        SynchronizationContext.Current?.Post(static state =>
+        {
+            var (vm, note) = ((MainWindowViewModel, string))state!;
+            if (ReferenceEquals(vm._statusNoteAfterBusy, note)) vm._statusNoteAfterBusy = null;
+        }, (this, message));
     }
 
     /// <summary>The message after an operation dropped the uncommitted edits of a resource that it replaced.</summary>
     /// <param name="resourceName">The name of the resource (<see cref="GetResourceDisplayName"/>): a resource name
     /// or a TGI key, never a path.</param>
     internal static string ReplacedResourceEditsDroppedMessage(string resourceName) =>
-        $"A new resource replaced {resourceName}. The uncommitted changes to it in the editor were dropped.";
+        $"A new resource replaced {resourceName}. The uncommitted changes to it in the editor were dropped. " +
+        $"{resourceName} is marked deleted: edit the new resource.";
 
     private Task _replacedEditsNoticeTask = Task.CompletedTask;
 
+    /// <summary>Whether <see cref="EndReplacedEditsDrop"/> is starting the message (see
+    /// <see cref="ShowReplacedEditsDroppedAsync"/>).</summary>
+    private bool _startingReplacedEditsNotice;
+
+    /// <summary>
+    /// The text of a message about dropped edits that failed inside the end of the busy state, or null. The next status
+    /// keeps it (<see cref="OnStatusMessageChanged"/>): that is the status that the operation sets at its end. It is
+    /// cleared at the end of the turn of the UI thread (see <see cref="ShowReplacedEditsDroppedAsync"/>), and when the
+    /// next operation takes the busy state. With no synchronization context (the tests), only the next status or the
+    /// next operation clears it.
+    /// </summary>
+    private string? _statusNoteAfterBusy;
+
+    partial void OnStatusMessageChanged(string value)
+    {
+        if (_statusNoteAfterBusy is not { } note) return;
+        _statusNoteAfterBusy = null;
+        if (!value.EndsWith(note, StringComparison.Ordinal)) StatusMessage = WithStatusNote(value, note);
+    }
+
+    /// <summary><paramref name="status"/> with <paramref name="note"/> after it, as a second sentence.</summary>
+    private static string WithStatusNote(string status, string note) =>
+        string.IsNullOrEmpty(status) ? note : $"{AsSentence(status)} {note}";
+
     /// <summary>
     /// Completes when the message of the most recent operation that dropped uncommitted edits is closed
-    /// (<see cref="EndReplacedEditsDrop"/>). Completed if no such message was shown.
+    /// (<see cref="EndReplacedEditsDrop"/>). Completed if no such message was shown. It never faults.
     /// </summary>
     internal Task ReplacedEditsNoticeTask => _replacedEditsNoticeTask;
 
@@ -2497,6 +2560,10 @@ public partial class MainWindowViewModel
         if (result.SaveFailure == null) StatusMessage = summary;
 
         string[] parts = cleanUp == null ? [summary, state, reason] : [summary, state, cleanUp, reason];
+
+        // After the message about dropped edits, if the import dropped any (see ReportBatchStoppedAsync). It never
+        // faults.
+        await ReplacedEditsNoticeTask;
         await ResourceOpsDialogs.ShowMessageAsync(string.Join("\n\n", parts), title);
     }
 

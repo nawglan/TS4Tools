@@ -241,6 +241,18 @@ public partial class MainWindowViewModel
     private static readonly object SupersededMarker = new();
 
     /// <summary>
+    /// Whether a replace superseded <paramref name="entry"/>: it is marked deleted, and it is in
+    /// <see cref="_supersededEntries"/>. Such an entry takes no change: not from outside the built-in editor
+    /// (OutsideChange.LookUpEntryToChange), and not from the built-in editor (<see cref="OnResourceEdited"/>,
+    /// <see cref="CommitCurrentResource"/>). It is one test, so that both sides follow the same rule. When the user
+    /// changes the mark of the entry (<see cref="ToggleDeleted"/>) or its key, the entry leaves the table, and it takes
+    /// changes again.
+    /// </summary>
+    /// <param name="entry">The entry.</param>
+    private bool IsSuperseded(IResourceIndexEntry entry) =>
+        entry.IsDeleted && _supersededEntries.TryGetValue(entry, out _);
+
+    /// <summary>
     /// The entry of the open package for a resource captured earlier, or null. A caller that must say why there is
     /// none uses <see cref="LookUpCurrentEntry"/>.
     /// </summary>

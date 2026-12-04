@@ -583,15 +583,19 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     internal Task PendingSelectionTask => _pendingSelectionTask;
 
     /// <summary>
-    /// The load that the most recent stopped command (a close) started after a Discard at its commit prompt
-    /// (<see cref="RestoreEditorAfterStop"/>). It has its own field, so that it never replaces
-    /// <see cref="_pendingSelectionTask"/> while a selection change waits for the answer to its commit prompt.
+    /// The newest load of <see cref="RestoreEditorAfterStop"/>: a stopped command (a close, a change from outside the
+    /// editor) starts it after a Discard at its commit prompt emptied the editor area, and the end of the busy state
+    /// starts it after an operation dropped the edits of a resource that it replaced (EndReplacedEditsDrop). It has its
+    /// own field, so that it never replaces <see cref="_pendingSelectionTask"/> while a selection change waits for the
+    /// answer to its commit prompt.
     /// </summary>
     private Task _editorRestoreTask = Task.CompletedTask;
 
     /// <summary>
-    /// Completes when the load that the most recent stopped command (a close) started after a Discard has ended
-    /// (<see cref="RestoreEditorAfterStop"/>). The command does not await it. Completed if no such load started.
+    /// Completes when the newest load of <see cref="RestoreEditorAfterStop"/> has ended (see
+    /// <see cref="_editorRestoreTask"/>). No caller awaits it. Completed if no such load started. It holds only the
+    /// newest load: a load that the end of a busy state starts can replace the task of a stopped command whose load
+    /// still runs, and a test that awaits it then waits only for the newer load.
     /// </summary>
     internal Task EditorRestoreTask => _editorRestoreTask;
 
@@ -1088,17 +1092,47 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </summary>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 702-705 (resource_ResourceChanged)
+    /// <para>
+    /// A planned difference from legacy (issue #238 point 1): edits of a resource that a new resource replaced
+    /// (<see cref="IsSuperseded"/>) never become committable, and the status says why. Legacy resource_ResourceChanged
+    /// enables Commit for every resource, and controlPanel1_CommitClick (MainForm.cs lines 3060-3073) writes into the
+    /// selected resource with no check of its deleted mark. For a resource that a new one replaced, that commit goes
+    /// into the entry that the next save drops, and the edits are lost with no message. The commit of a resource that
+    /// the user marked deleted stays possible, as in legacy: the user can restore it.
+    /// </para>
     /// </remarks>
     private void OnResourceEdited()
     {
         // A package opened read-only cannot accept ReplaceResource, so edits there are
         // view-only and never become committable.
-        if (_loadedResourceItem != null && _package is { IsReadOnly: false })
+        if (_loadedResourceItem is not { } row || _package is not { IsReadOnly: false }) return;
+
+        // The same for the edits of a resource that a new resource replaced: the next save drops its entry. The status
+        // is set once for each load, so that later edits do not hide another message.
+        if (ResolveEntry(row) is { } entry && IsSuperseded(entry))
         {
-            _editsReported++;
-            IsResourceDirty = true;
+            if (_supersededEditReported != _editState)
+            {
+                _supersededEditReported = _editState;
+                StatusMessage = SupersededEditStatus;
+            }
+            return;
         }
+
+        _editsReported++;
+        IsResourceDirty = true;
     }
+
+    /// <summary>
+    /// The <see cref="_editState"/> of the load for which <see cref="OnResourceEdited"/> last said that the edits of a
+    /// replaced resource cannot be committed, or null.
+    /// </summary>
+    private int? _supersededEditReported;
+
+    /// <summary>The status after an edit of a resource that a new resource replaced (<see cref="IsSuperseded"/>).</summary>
+    private const string SupersededEditStatus =
+        "A new resource replaced this one, and the next save drops it. " +
+        "Changes to it cannot be committed: edit the new resource.";
 
     /// <summary>
     /// The number of edits that <see cref="OnResourceEdited"/> reported for a loaded resource of a writable package.
@@ -1148,7 +1182,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// a selection change or a close (lines 2609-2642, 628-683) calls CommitClick, so the exception also leaves the
     /// prompt: the selection change and the close stop, and the editor keeps the edits. The port catches the
     /// exceptions that a wrapper throws for data that it cannot write, and sets a status instead of a crash dialog.
-    /// Its callers stop on <see cref="CommitResult.Failed"/>, as legacy does (issue #229).
+    /// Its callers stop on <see cref="CommitResult.Failed"/>, as legacy does (issue #229). The refusal of a resource
+    /// that a new one replaced is a planned difference from legacy (see <see cref="OnResourceEdited"/>).
     /// </remarks>
     private CommitResult CommitCurrentResource()
     {
@@ -1161,6 +1196,17 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (entry == null)
         {
             StatusMessage = "Changes not committed: the resource is no longer in the open package";
+            return CommitResult.Failed;
+        }
+
+        // A second guard behind OnResourceEdited, which never lets the edits of a superseded resource become dirty:
+        // no path may commit into an entry that the next save drops (issue #238 point 1), also if edits become dirty
+        // another way one day. With that rule the editor of such a resource is never dirty, so no commit prompt (of a
+        // selection change, a save, a close or a change from outside the editor) asks about it, and this Failed cannot
+        // stop one of them. A planned difference from legacy: see OnResourceEdited.
+        if (IsSuperseded(entry))
+        {
+            StatusMessage = SupersededCommitRefusedStatus;
             return CommitResult.Failed;
         }
 
@@ -1199,6 +1245,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         return CommitResult.Committed;
     }
 
+    /// <summary>The status when <see cref="CommitCurrentResource"/> refused a resource that a new one replaced.</summary>
+    private const string SupersededCommitRefusedStatus =
+        "Changes not committed: a new resource replaced this one, and the next save drops it. Edit the new resource.";
+
     /// <summary>The result of <see cref="CommitCurrentResource"/>.</summary>
     /// <remarks>
     /// The zero value is <see cref="Failed"/>, the result that stops a commit prompt. A value that is never set is
@@ -1208,8 +1258,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private enum CommitResult
     {
         /// <summary>
-        /// The edits could not be written (the wrapper refused its data, the resource is gone, an operation holds the
-        /// busy state). The status bar says why, and the edits stay in the editor. A commit prompt stops as after
+        /// The edits could not be written (the wrapper refused its data, the resource is gone, a new resource replaced
+        /// it, an operation holds the busy state). The status bar says why, and the edits stay in the editor. A commit prompt stops as after
         /// Cancel.
         /// </summary>
         Failed,
@@ -1292,10 +1342,16 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// (<see cref="ActionAfterDiscard.EmptyEditorAndKeepSelection"/>). The caller that passed that member must pass
     /// this record to <see cref="RestoreEditorAfterStop"/> if it stops, so that the row is loaded again.
     /// </summary>
-    /// <param name="Row">The row that was selected at the Discard.</param>
-    /// <param name="PackageSession"><see cref="_packageSession"/> at the Discard.</param>
-    /// <param name="LoadVersion"><see cref="_detailsLoadVersion"/> at the Discard: a load that started after it owns
-    /// the editor area.</param>
+    /// <remarks>
+    /// A second use, with no Discard: an operation that holds the busy state can drop the edits of a selected resource
+    /// that it replaced, which empties the editor area the same way (DropEditsOfSupersededEntry). The end of the busy
+    /// state then makes this record from the drop and passes it to <see cref="RestoreEditorAfterStop"/>
+    /// (EndReplacedEditsDrop). The parameters then describe the drop, not a Discard.
+    /// </remarks>
+    /// <param name="Row">The row that was selected at the Discard (or the drop).</param>
+    /// <param name="PackageSession"><see cref="_packageSession"/> at the Discard (or the drop).</param>
+    /// <param name="LoadVersion"><see cref="_detailsLoadVersion"/> at the Discard (or the drop): a load that started
+    /// after it owns the editor area.</param>
     private sealed record EditorEmptiedByDiscard(ResourceItemViewModel Row, int PackageSession, int LoadVersion);
 
     /// <summary>
@@ -1747,11 +1803,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <summary>
     /// After a command that stopped, loads again the row whose editor area Discard at the commit prompt of the command
     /// emptied (<see cref="RunStoppableAsync"/>; see <see cref="ConfirmClosePackageAsync"/> for why a close does
-    /// this). The load is started, not awaited.
+    /// this). The end of the busy state calls it too, after an operation dropped the edits of the selected resource
+    /// that it replaced (EndReplacedEditsDrop, with no Discard). The load is started, not awaited. Its task goes to
+    /// <see cref="EditorRestoreTask"/>, which holds only the newest load.
     /// </summary>
-    /// <param name="emptied">The editor area that the Discard emptied.</param>
-    /// <param name="statusBefore">The status when the command started
-    /// (see <see cref="LoadAgainAfterStopAsync"/>).</param>
+    /// <param name="emptied">The editor area that the Discard (or the drop) emptied.</param>
+    /// <param name="statusBefore">The status when the command started; for a drop, the status at the end of the busy
+    /// state, before the operation sets its own (see <see cref="LoadAgainAfterStopAsync"/>).</param>
     /// <remarks>
     /// Nothing is done unless the state is still the one that the Discard left: the same package is open, the row is
     /// still selected and listed, and no load started since (a newer load or a selection change owns the editor

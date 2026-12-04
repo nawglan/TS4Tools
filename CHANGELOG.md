@@ -236,15 +236,25 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
   drop the uncommitted edits of a resource that they replace, when they replace it. They hold the busy state, so no
   commit is possible. 0.5.0 kept the edits, and a later commit wrote them into the resource that the next save drops.
   When the command ends, also when it is stopped or fails, one message names the resource: "A new resource replaced
-  .... The uncommitted changes to it in the editor were dropped." An import that selects the resource it adds (an
-  import of one resource, Import DDS as DST) shows the new resource. After a command that selects nothing (a batch,
-  Clean Up DBC Import), the replaced resource stays selected. Its editor is empty while the command runs. Then it
-  shows the data of the replaced resource again, which is marked deleted until the next save. If the import saves
-  the package (auto-save), the save removes the replaced resource, and nothing is selected.
+  X. The uncommitted changes to it in the editor were dropped. X is marked deleted: edit the new resource." A stop
+  report of the command opens after the user closed that message. If the message fails, its text goes to the status
+  bar. An import that selects the resource it adds (an import of one resource, Import DDS as DST) shows
+  the new resource. After a command that selects nothing (a batch, Clean Up DBC Import), the replaced resource stays
+  selected. Its editor is empty while the command runs. Then it shows the data of the replaced resource again, which
+  is marked deleted until the next save. If the import saves the package (auto-save), the save removes the replaced
+  resource, and nothing is selected.
+  Changes in the built-in editor to a resource that a new resource replaced (it is marked deleted, and a new
+  resource with its key holds the newer data) can no longer be committed: Commit stays disabled, and the status bar
+  says "A new resource replaced this one, and the next save drops it. Changes to it cannot be committed: edit the new
+  resource." 0.5.0 committed them into the resource that the next save drops, and the changes were lost with no
+  message. A resource that the user marked deleted can still be edited and committed, as before. If the user removes
+  the deleted mark of a replaced resource, the changes made after that can be committed.
 - Closing the window, or the package (Close Package, New, Open), is now refused if the user edited a resource while the
   close was in progress, for example while the save prompt or the save was open. The status bar says "A resource was
   edited while the close was in progress. Try again: the new edits are not committed." The edits stay in the editor,
-  and the next close asks about them. 0.5.0 dropped those edits with no question.
+  and the next close asks about them. 0.5.0 dropped those edits with no question. A close that runs Save As (a new
+  package, or one that is open read-only) is not covered yet: edits made while its file picker is open are still
+  dropped (#242).
 
 ## 0.5.0
 
