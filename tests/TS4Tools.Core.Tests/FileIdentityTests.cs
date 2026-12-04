@@ -735,15 +735,8 @@ public sealed class FileIdentityTests : IDisposable
         File.WriteAllText(Path.Combine(mods, "a.package"), "x");
         File.WriteAllText(Path.Combine(mods, "b.package"), "x");
         string link = Path.Combine(_dir, "Link");
-        bool hasLink = true;
-        try
-        {
-            Directory.CreateSymbolicLink(link, mods);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
-        {
-            hasLink = false;
-        }
+        // The test continues without the link when the system does not allow one.
+        bool hasLink = FileSystemTestSetups.TryCreateFolderLink(link, mods);
 
         List<string> paths =
         [

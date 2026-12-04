@@ -323,13 +323,14 @@ internal sealed record ScanRoot(
 /// The named roots of a scan and the redactor that goes with them. <see cref="Create"/> is the only way to make one,
 /// and it makes the redactor from the same roots and hidden folders that it names the roots with. So
 /// <see cref="ScanEngine.FindPackages"/> and <see cref="ScanPaths.WithRoots"/> cannot get the roots with a redactor
-/// that was made for other roots, or with the plain redactor. With the plain redactor, a package below a root that is
-/// a symbolic link above the profile shows the account name.
+/// that was made for other roots.
 /// </summary>
 /// <remarks>
-/// The type does not know where the hidden folders come from. The redactor has every alias only when
-/// <see cref="Create"/> gets the list of <see cref="ScanPaths.HiddenFolders"/>, as <see cref="ScanEngine.NamedRoots"/>
-/// gives it.
+/// The type does not know where the hidden folders come from. The redactor has every alias that the scan needs only
+/// when <see cref="Create"/> gets the list of <see cref="ScanPaths.HiddenFolders"/>, as
+/// <see cref="ScanEngine.NamedRoots"/> gives it. Without an alias, a package below a root that is a symbolic link
+/// above the profile shows the account name. When no root reaches a hidden folder through a link, there is no alias
+/// to add, and <see cref="Redactor"/> is the redactor that <see cref="Create"/> got.
 /// </remarks>
 internal sealed class ScanRootSet
 {

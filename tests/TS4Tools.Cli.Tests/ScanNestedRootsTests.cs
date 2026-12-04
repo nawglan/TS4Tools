@@ -213,7 +213,7 @@ public class ScanNestedRootsTests
     private static PathRedactor Aliased(PathRedactor redactor, string fullPath) => Scan(redactor, fullPath).Redactor;
 
     [Fact]
-    public async Task WithHiddenFolderAliases_RootIsALinkAboveTheProfile_HidesTheProfileBelowTheLink()
+    public async Task NamedRoots_RootIsALinkAboveTheProfile_RedactorHidesTheProfileBelowTheLink()
     {
         using var scratch = new Scratch();
         var (redactor, _, _, link) = await ProfileBelowALinkAsync(scratch);
@@ -225,7 +225,7 @@ public class ScanNestedRootsTests
     }
 
     [Fact]
-    public async Task WithHiddenFolderAliases_RootTextShowsTheProfile_AddsNothing()
+    public async Task NamedRoots_RootTextShowsTheProfile_RedactorGetsNoAlias()
     {
         using var scratch = new Scratch();
         var (redactor, _, top, _) = await ProfileBelowALinkAsync(scratch);

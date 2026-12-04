@@ -25,26 +25,43 @@ internal static class FileSystemTestSetups
     /// <param name="link">The path of the new link.</param>
     /// <param name="target">The target of the link, as the link stores it. A relative target stays relative.</param>
     public static void CreateFolderLinkOrSkip(string link, string target) =>
-        CreateLinkOrSkip(() => Directory.CreateSymbolicLink(link, target));
+        SkipUnlessCreated(LinkRefusal(() => Directory.CreateSymbolicLink(link, target)));
 
     /// <summary>Creates a file link, or skips the test when the system does not allow it.</summary>
     /// <param name="link">The path of the new link.</param>
     /// <param name="target">The target of the link, as the link stores it. A relative target stays relative.</param>
     public static void CreateFileLinkOrSkip(string link, string target) =>
-        CreateLinkOrSkip(() => File.CreateSymbolicLink(link, target));
+        SkipUnlessCreated(LinkRefusal(() => File.CreateSymbolicLink(link, target)));
 
-    /// <summary>Runs <paramref name="create"/>, and skips the test when the system does not allow the link.</summary>
-    private static void CreateLinkOrSkip(Action create)
+    /// <summary>
+    /// Creates a folder link, for a test that must continue without the link and not skip. False when the system
+    /// does not allow it.
+    /// </summary>
+    /// <param name="link">The path of the new link.</param>
+    /// <param name="target">The target of the link, as the link stores it. A relative target stays relative.</param>
+    public static bool TryCreateFolderLink(string link, string target) =>
+        LinkRefusal(() => Directory.CreateSymbolicLink(link, target)) is null;
+
+    /// <summary>
+    /// Runs <paramref name="create"/>. Returns null when it made the link, and the text of the exception when the
+    /// system does not allow the link. This is the one place that decides which exceptions mean that.
+    /// </summary>
+    private static string? LinkRefusal(Action create)
     {
         try
         {
             create();
+            return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
         {
-            Assert.Skip($"symbolic links not supported here: {ex.Message}");
+            return ex.Message;
         }
     }
+
+    /// <summary>Skips the test when <paramref name="refusal"/> is the text of a refused link.</summary>
+    private static void SkipUnlessCreated(string? refusal) =>
+        Assert.SkipWhen(refusal is not null, $"symbolic links not supported here: {refusal}");
 
     /// <summary>
     /// Skips the test when <paramref name="folder"/> can still be listed. The caller removes the read permission
