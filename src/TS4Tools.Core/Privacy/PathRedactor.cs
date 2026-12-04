@@ -122,6 +122,19 @@ public sealed class PathRules
     }
 }
 
+/// <summary>How much of its work <see cref="PathRedactor.Default"/> lost, because a builder failed.</summary>
+internal enum PathRedactorFallback
+{
+    /// <summary>The full redactor of <see cref="PathRedactor.ForCurrentUser"/>.</summary>
+    None,
+
+    /// <summary>The profile folder only: no Documents folder outside the profile, no Windows short forms.</summary>
+    ProfileOnly,
+
+    /// <summary>A redactor that hides nothing.</summary>
+    HidesNothing,
+}
+
 /// <summary>A folder to hide and the text shown in its place.</summary>
 /// <param name="Path">The full path of the folder.</param>
 /// <param name="Replacement">The text shown in place of the folder path.</param>
@@ -149,8 +162,14 @@ public sealed class PathRedactor
     /// <summary>The end of the Windows temp folder below a profile folder.</summary>
     private const string WindowsTempBelowProfile = @"\AppData\Local\Temp";
 
-    private static readonly Lazy<PathRedactor> CurrentUser =
-        new(() => CreateOrNone(ForCurrentUser, CurrentProfileOnly), LazyThreadSafetyMode.ExecutionAndPublication);
+    /// <summary>
+    /// <see cref="Default"/> and its level. Each builder stands next to its level, so the two cannot drift apart.
+    /// </summary>
+    private static readonly Lazy<(PathRedactor Redactor, PathRedactorFallback Fallback)> CurrentUser =
+        new(() => CreateWithFallback(
+                (ForCurrentUser, PathRedactorFallback.None),
+                (CurrentProfileOnly, PathRedactorFallback.ProfileOnly)),
+            LazyThreadSafetyMode.ExecutionAndPublication);
 
     private readonly PathReplacement[] _replacements;
 
@@ -197,9 +216,13 @@ public sealed class PathRedactor
     /// The redactor for the user that runs this process, built once by <see cref="ForCurrentUser"/>. It never throws:
     /// when that fails, it hides the profile folder only, and when that fails too, it hides nothing. Each failure writes
     /// a trace warning, which reaches only a trace listener or an attached debugger. The shipped tools register no
-    /// listener, so for their users this fallback happens without a visible sign.
+    /// listener. The command-line tool writes a warning line to stderr when it falls back (see
+    /// <see cref="DefaultFallback"/>). The application shows no sign.
     /// </summary>
-    public static PathRedactor Default => CurrentUser.Value;
+    public static PathRedactor Default => CurrentUser.Value.Redactor;
+
+    /// <summary>How <see cref="Default"/> was built. Reading it never throws, like <see cref="Default"/>.</summary>
+    internal static PathRedactorFallback DefaultFallback => CurrentUser.Value.Fallback;
 
     /// <summary>The folders this redactor hides (trimmed of separators at the end), longest first. Read-only.</summary>
     internal IReadOnlyList<PathReplacement> Replacements { get; }
@@ -234,34 +257,45 @@ public sealed class PathRedactor
         new(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), null, PathRules.Current);
 
     /// <summary>
-    /// The result of the first of <paramref name="factories"/> that does not throw, or <see cref="None"/> when all of
-    /// them throw. Each failure writes one trace warning with the type of the exception (not its message, which can
-    /// hold a path). The default redactor is used by every error handler, so it must not replace the error it reports
-    /// with an error of its own, and a failure in one part must not turn off all redaction.
+    /// The redactor of the first of <paramref name="builders"/> that works, and the level of that builder. Each builder
+    /// comes with its level. A builder that throws or gives null fails, and the next one is tried. When all of them
+    /// fail, the result is <see cref="None"/> with <see cref="PathRedactorFallback.HidesNothing"/>. A builder with a
+    /// level other than <see cref="PathRedactorFallback.None"/> that gives a redactor with no folder to hide also gives
+    /// <see cref="PathRedactorFallback.HidesNothing"/>: the text of its own level is then false. Each builder that
+    /// throws writes one trace warning with the type of the exception (not its message, which can hold a path). A
+    /// builder that gives null writes none. The default redactor is used by every error handler, so it must not
+    /// replace the error it reports with an error of its own, and a failure in one part must not turn off all
+    /// redaction. The command-line tool writes a warning line when <see cref="Default"/> falls back. The application
+    /// shows no sign.
     /// </summary>
-    internal static PathRedactor CreateOrNone(params Func<PathRedactor>[] factories)
+    internal static (PathRedactor Redactor, PathRedactorFallback Fallback) CreateWithFallback(
+        params (Func<PathRedactor> Build, PathRedactorFallback Level)[] builders)
     {
-        ArgumentNullException.ThrowIfNull(factories);
-        for (int i = 0; i < factories.Length; i++)
+        ArgumentNullException.ThrowIfNull(builders);
+        for (int i = 0; i < builders.Length; i++)
         {
             try
             {
-                var redactor = factories[i]();
-                if (redactor is not null) return redactor;
+                var (build, level) = builders[i];
+                var redactor = build();
+                if (redactor is null) continue;
+                bool fallbackHidesNothing = level != PathRedactorFallback.None && redactor.Replacements.Count == 0;
+                return (redactor, fallbackHidesNothing ? PathRedactorFallback.HidesNothing : level);
             }
             // Any failure: the redactor must never throw in an error handler.
             catch (Exception ex)
             {
-                TraceFailure(i, factories.Length, ex);
+                TraceFailure(i, builders.Length, ex);
             }
         }
-        return None;
+        return (None, PathRedactorFallback.HidesNothing);
     }
 
     /// <summary>
     /// Writes the trace warning of a failed level. <see cref="Trace"/> output reaches only a trace listener or an
-    /// attached debugger; the shipped tools (CLI and UI) register no listener, so the fallback degrades without a
-    /// visible sign. The warning is for a developer who attaches one.
+    /// attached debugger, and the shipped tools register no listener. The command-line tool warns on stderr from
+    /// <see cref="DefaultFallback"/>. The application shows no sign. The trace warning is for a developer who
+    /// attaches a listener.
     /// </summary>
     private static void TraceFailure(int level, int levels, Exception ex)
     {

@@ -317,4 +317,75 @@ public class RedactingStderrTests
         run.Err.Should().Be($"error: unknown command '~/a.package'{Environment.NewLine}Run 'ts4tools --help' for usage.{Environment.NewLine}");
         run.Out.Should().BeEmpty();
     }
+
+    [Fact]
+    public void RedactorFallbackWarning_None_GivesNullAndWritesNothing()
+    {
+        CliApp.RedactorFallbackWarning(PathRedactorFallback.None).Should().BeNull();
+        var writer = new StringWriter();
+
+        CliApp.WriteRedactorFallbackWarning(writer, PathRedactorFallback.None);
+
+        writer.ToString().Should().BeEmpty();
+    }
+
+    [Fact]
+    public void WriteRedactorFallbackWarning_HidesNothing_WritesOneWarningLine() =>
+        AssertOneWarningLine(PathRedactorFallback.HidesNothing);
+
+    [Fact]
+    public void WriteRedactorFallbackWarning_ProfileOnly_WritesOneWarningLine() =>
+        AssertOneWarningLine(PathRedactorFallback.ProfileOnly);
+
+    private static void AssertOneWarningLine(PathRedactorFallback fallback)
+    {
+        var writer = new StringWriter();
+
+        CliApp.WriteRedactorFallbackWarning(writer, fallback);
+
+        var text = writer.ToString();
+        // CHANGELOG.md tells scripts that the line starts with "warning: this run".
+        text.Should().StartWith("warning: this run ").And.EndWith(Environment.NewLine);
+        text.TrimEnd().Should().NotContain("\n");
+        // Each text ends with the request to report the warning.
+        text.TrimEnd().Should().EndWith("Report this warning in an issue of the project, because it shows a defect in the tool.");
+    }
+
+    [Fact]
+    public void RedactorFallbackWarning_EveryLevelButNone_GivesAWarningLine()
+    {
+        // PathRedactorFallback is internal, so a [Theory] cannot take it as a parameter.
+        foreach (var fallback in Enum.GetValues<PathRedactorFallback>())
+        {
+            if (fallback == PathRedactorFallback.None)
+                CliApp.RedactorFallbackWarning(fallback).Should().BeNull();
+            else
+                AssertOneWarningLine(fallback);
+        }
+    }
+
+    [Fact]
+    public void RedactorFallbackWarning_LevelWithoutItsOwnText_GivesTheGeneralWarning() =>
+        CliApp.RedactorFallbackWarning((PathRedactorFallback)99).Should().StartWith("this run can show the user profile folder");
+
+    [Fact]
+    public void RedactorFallbackWarning_TheTwoLevelsHaveDifferentText() =>
+        CliApp.RedactorFallbackWarning(PathRedactorFallback.HidesNothing)
+            .Should().NotBe(CliApp.RedactorFallbackWarning(PathRedactorFallback.ProfileOnly));
+
+    [Fact]
+    public void WriteRedactorFallbackWarning_WriterThrowsIOException_DoesNotThrow() =>
+        FluentActions.Invoking(() => CliApp.WriteRedactorFallbackWarning(new ThrowingWriter(), PathRedactorFallback.HidesNothing))
+            .Should().NotThrow();
+
+    private sealed class ThrowingWriter : TextWriter
+    {
+        public override Encoding Encoding => Encoding.UTF8;
+
+        public override void Write(char value) => throw new IOException("closed");
+
+        public override void Write(string? value) => throw new IOException("closed");
+
+        public override void WriteLine(string? value) => throw new IOException("closed");
+    }
 }

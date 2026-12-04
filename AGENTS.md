@@ -146,17 +146,24 @@ warning) files in `resources/` whose names are not keys. `scan` exits 1 when a p
 which is normal for game data: read its per-class counts (`parse-error` and `roundtrip-mismatch` must be 0; `legacy-normalized` is fine: the file stores a field that the legacy writer always recomputes, and nothing else differs; `repaired-read` means the file has a damaged zlib stream that the reader repaired, so look at the sample before you save that resource) or compare
 them with a scan of the original.
 Every line on stderr (errors, warnings and progress) of every command, and the output and reports of `scan`, show the
-user profile folder as `~` (on Windows `%USERPROFILE%`, also for the short form `C:\Users\JOHNSM~1`), so you can
-paste them into an issue. Other output on stdout shows paths as they are, because scripts read it. The
-application does the same for its error text, and for a path in a status line or dialog that reports a failure. In
-`scan` messages, a scanned path shows as its folder name. When two roots have the same name, for example `Mods`, the
-second one shows as `Mods#2` (for a root name that ends in `.package`, `x#2.package`). A folder whose name is the token
-that the report uses for a hidden folder (`~` on Linux and macOS, `%USERPROFILE%` on Windows, `{Documents}` for a
-Documents folder outside the profile) gets a number (`~#2`). `rootDetails` in the JSON report gives the `pathArguments`
-of each root and says whether its name has a number. A position is 1-based among the path arguments, and options do not
-count. Paths that name the same folder or file are one root, scanned one time, and `scan` writes a warning line for
-each other path. The file system decides it (a symbolic link, letter case on a file system that ignores case, `Mods` and
-`./Mods`, a Windows short name of an existing folder). A hard link to a package file counts as another file.
+user profile folder as `~` (on Windows `%USERPROFILE%`, also for the short form `C:\Users\JOHNSM~1`), so you can paste
+them into an issue. Other output on stdout shows paths as they are, because scripts read it. The application does the
+same for its error text, and for a path in a status line or dialog that reports a failure. When the tool cannot build
+its full list of folders to hide, it writes one `warning:` line on stderr at the start of the run. The line says if that
+run hides only the plain form of the profile folder, or no folder. The application shows no such warning. In `scan`
+messages, a scanned path shows as its folder name. When two roots have the same name, for example `Mods`, the second one
+shows as `Mods#2` (for a root name that ends in `.package`, `x#2.package`). A folder whose name is the token that the
+report uses for a hidden folder (`~` on Linux and macOS, `%USERPROFILE%` on Windows, `{Documents}` for a Documents
+folder outside the profile) gets a number
+(`~#2`). `rootDetails` in the JSON report gives the `pathArguments` of each root and says whether its name has a number.
+A position is 1-based among the path arguments, and options do not count. Paths that name the same folder or file are
+one root, scanned one time, and `scan` writes a warning line for each other path. The file system decides it (a symbolic
+link, letter case on a file system that ignores case, `Mods` and `./Mods`, a Windows short name of an existing folder).
+A hard link to a package file counts as another file. A root that is a hidden folder takes the folder's token, also when
+the path is a symbolic link to it. A hidden folder below a root that is a symbolic link shows as its token too: with
+`/tmp/alias` a link to `/home`, `scan /tmp/alias` gives `~/Mods/x.package`. When one root is below another root, a
+package goes to the deepest root that holds it, in any order: `scan /a /a/Mods` shows `/a/Mods/x.package` as
+`Mods/x.package`, in its package path and in its messages.
 
 ### Typed edits (library script)
 

@@ -67,7 +67,7 @@ public class ScanRootNamesTests
     public void NameRoots_SameIdentity_KeepsTheFirstSpellingWithBothArguments()
     {
         // NameRoots takes the identity as input, so a later file-system check (GitHub issue 194) can join spellings.
-        var named = ScanPaths.NameRoots(Unix, [("a/Mods", "/x/a/Mods", "id1"), ("/c", "/c", "id2"), ("b/mods", "/y/b/mods", "id1")]);
+        var named = ScanPaths.NameRoots(Unix, [("a/Mods", "/x/a/Mods", "id1"), ("/c", "/c", "id2"), ("b/mods", "/y/b/mods", "id1")], []);
 
         named.Should().HaveCount(2);
         named[0].Given.Should().Be("a/Mods");
@@ -84,7 +84,7 @@ public class ScanRootNamesTests
     public void NameRoots_ProfileGivenAfterAnotherSpelling_KeepsTheProfileSpellingAndTheToken()
     {
         // GitHub issue 195: a link to the profile comes first, and the root still takes "~", not the name of the link.
-        var named = ScanPaths.NameRoots(Unix, [("/tmp/home-link", "/tmp/home-link", "id"), ("/home/al", "/home/al", "id")]);
+        var named = ScanPaths.NameRoots(Unix, [("/tmp/home-link", "/tmp/home-link", "id"), ("/home/al", "/home/al", "id")], []);
 
         var root = named.Should().ContainSingle().Subject;
         root.Name.Should().Be("~");
@@ -98,7 +98,7 @@ public class ScanRootNamesTests
     [Fact]
     public void NameRoots_ProfileGivenBeforeAnotherSpelling_KeepsTheProfileSpellingAndTheToken()
     {
-        var named = ScanPaths.NameRoots(Unix, [("/home/al", "/home/al", "id"), ("/tmp/home-link", "/tmp/home-link", "id")]);
+        var named = ScanPaths.NameRoots(Unix, [("/home/al", "/home/al", "id"), ("/tmp/home-link", "/tmp/home-link", "id")], []);
 
         var root = named.Should().ContainSingle().Subject;
         root.Name.Should().Be("~");
@@ -113,7 +113,7 @@ public class ScanRootNamesTests
     {
         // The account name "al" never becomes a root name, and the real folder "~" gets a number.
         var named = ScanPaths.NameRoots(Unix,
-            [("/tmp/~", "/tmp/~", "id1"), ("/var/home/al", "/var/home/al", "id2"), ("/home/al", "/home/al", "id2")]);
+            [("/tmp/~", "/tmp/~", "id1"), ("/var/home/al", "/var/home/al", "id2"), ("/home/al", "/home/al", "id2")], []);
 
         named.Select(r => r.Name).Should().Equal("~#2", "~");
         named[1].GivenPosition.Should().Be(3);
@@ -126,7 +126,7 @@ public class ScanRootNamesTests
     [InlineData("/home", "/tmp/alias", 1, 2)]
     public void NameRoots_SpellingAboveTheProfile_IsKeptOverALink(string first, string second, int kept, int dropped)
     {
-        var named = ScanPaths.NameRoots(Unix, [(first, first, "id"), (second, second, "id")]);
+        var named = ScanPaths.NameRoots(Unix, [(first, first, "id"), (second, second, "id")], []);
 
         var root = named.Should().ContainSingle().Subject;
         root.Given.Should().Be("/home");
@@ -143,7 +143,7 @@ public class ScanRootNamesTests
     [Fact]
     public void NameRoots_Windows_SpellingAboveTheProfile_IsKeptOverALink()
     {
-        var named = ScanPaths.NameRoots(Windows, [(@"D:\link", @"D:\link", "id"), (@"C:\Users", @"C:\Users", "id")]);
+        var named = ScanPaths.NameRoots(Windows, [(@"D:\link", @"D:\link", "id"), (@"C:\Users", @"C:\Users", "id")], []);
 
         var root = named.Should().ContainSingle().Subject;
         root.Given.Should().Be(@"C:\Users");
@@ -158,12 +158,42 @@ public class ScanRootNamesTests
     public void NameRoots_HiddenFolderComesBeforeASpellingAboveAHiddenFolder()
     {
         // One identity cannot hold both in practice, but the test fixes the order of the rules.
-        var named = ScanPaths.NameRoots(Unix, [("/home", "/home", "id"), ("/home/al", "/home/al", "id")]);
+        var named = ScanPaths.NameRoots(Unix, [("/home", "/home", "id"), ("/home/al", "/home/al", "id")], []);
 
         var root = named.Should().ContainSingle().Subject;
         root.Name.Should().Be("~");
         root.GivenPosition.Should().Be(2);
     }
+
+    [Fact]
+    public void NameRoots_IdentityIsAHiddenFolder_TakesTheToken()
+    {
+        // A link /tmp/p to the profile: no spelling is the profile by its text, but its identity is.
+        var named = ScanPaths.NameRoots(Unix, [("/tmp/x", "/tmp/x", "/srv/x"), ("/tmp/p", "/tmp/p", "/home/al")],
+            [new HiddenFolder("/home/al", "~")]);
+
+        named.Select(r => r.Name).Should().Equal("x", "~");
+        named[1].GeneratedName.Should().BeFalse();
+        named[1].FullPath.Should().Be("/tmp/p");
+    }
+
+    [Fact]
+    public void NameRoots_Windows_IdentityIsAHiddenFolder_TakesTheTokenOverAFolderNamedLikeIt()
+    {
+        var named = ScanPaths.NameRoots(Windows,
+            [(@"E:\%USERPROFILE%", @"E:\%USERPROFILE%", @"E:\%USERPROFILE%"), (@"D:\p", @"D:\p", @"C:\USERS\AL")],
+            [new HiddenFolder(@"C:\Users\al", "%USERPROFILE%")]);
+
+        named.Select(r => r.Name).Should().Equal("%USERPROFILE%#2", "%USERPROFILE%");
+    }
+
+    [Theory]
+    // Below or above the hidden folder by identity: the root keeps its own name.
+    [InlineData("/home/al/Mods")]
+    [InlineData("/home")]
+    public void NameRoots_IdentityIsNotTheHiddenFolder_KeepsItsOwnName(string identity) =>
+        ScanPaths.NameRoots(Unix, [("/tmp/p", "/tmp/p", identity)], [new HiddenFolder("/home/al", "~")])
+            .Single().Name.Should().Be("p");
 
     [Fact]
     public void ScanRootAndDetail_PathArguments_IsACopy()
@@ -179,12 +209,14 @@ public class ScanRootNamesTests
 
     [Fact]
     public void NameRoots_SamePathTextButOtherIdentities_AreTwoRoots() =>
-        ScanPaths.NameRoots(Unix, [("/a/Mods", "/a/Mods", "id1"), ("/a/Mods", "/a/Mods", "id2")])
+        ScanPaths.NameRoots(Unix, [("/a/Mods", "/a/Mods", "id1"), ("/a/Mods", "/a/Mods", "id2")], [])
             .Select(r => r.Name).Should().Equal("Mods", "Mods#2");
 
     /// <summary>
-    /// For each package, as <see cref="ScanEngine.FindPackages"/> finds it (below the first root that holds it): the
-    /// package path and the message start with the same name, and each name stands for one folder only.
+    /// For each package, given to the deepest root that holds it: the package path and the message start with the same
+    /// name, and each name stands for one folder only. These cases test <see cref="ScanPaths.WithRoots"/> and
+    /// <see cref="ScanPaths.PackageDisplayPath"/> under the path rules of other systems. The helper picks the root
+    /// itself. <see cref="ScanNestedRootsTests"/> tests how <see cref="ScanEngine.FindPackages"/> picks it.
     /// </summary>
     private static void PathsAndMessagesAgree(PathRedactor redactor, string roots, char separator, params string[] files)
     {
@@ -204,7 +236,10 @@ public class ScanRootNamesTests
         var messages = ScanPaths.WithRoots(redactor, named);
         foreach (string file in files)
         {
-            var root = named.First(r => rules.TryGetRelativePath(file, r.FullPath, out _));
+            // The identities of these roots are their path text, so the longest one is the deepest root.
+            var holders = named.Where(r => rules.TryGetRelativePath(file, r.FullPath, out _)).ToList();
+            holders.Should().NotBeEmpty($"a root must hold {file}");
+            var root = holders.MaxBy(r => r.Identity.Length)!;
             string prefix = named.Count > 1 ? ScanPaths.Prefix(redactor, root.Name) : string.Empty;
             string display = ScanPaths.PackageDisplayPath(redactor, root.FullPath, file, prefix);
             string message = messages.Redact(file);
@@ -236,6 +271,23 @@ public class ScanRootNamesTests
     [InlineData(@"D:\|E:\{Documents}|D:\Docs\al")]
     public void PackageDisplayPathAndWithRoots_Windows_DocumentsToken_ShowTheSameRootName(string roots) =>
         PathsAndMessagesAgree(Windows, roots, '\\', @"D:\Docs\al\Mods\a.package", @"E:\{Documents}\Mods\b.package");
+
+    [Theory]
+    // GitHub issue 206: one root below another root, in both orders.
+    [InlineData("/a|/a/Mods", "/a/Mods/x.package")]
+    [InlineData("/a/Mods|/a", "/a/Mods/x.package")]
+    [InlineData("/home|/home/al/Mods", "/home/al/Mods/x.package")]
+    [InlineData("/home/al/Mods|/home", "/home/al/Mods/x.package")]
+    [InlineData("/home|/home/al|/home/al/Mods", "/home/al/Mods/x.package")]
+    public void PackageDisplayPathAndWithRoots_Unix_NestedRoots_ShowTheSameRootName(string roots, string file) =>
+        PathsAndMessagesAgree(Unix, roots, '/', file);
+
+    [Theory]
+    [InlineData(@"C:\Users|C:\Users\al\Mods", @"C:\Users\al\Mods\x.package")]
+    [InlineData(@"C:\Users\al\Mods|C:\Users", @"C:\Users\al\Mods\x.package")]
+    [InlineData(@"D:\|D:\Docs\al\Mods", @"D:\Docs\al\Mods\x.package")]
+    public void PackageDisplayPathAndWithRoots_Windows_NestedRoots_ShowTheSameRootName(string roots, string file) =>
+        PathsAndMessagesAgree(Windows, roots, '\\', file);
 
     [Fact]
     public void PackageDisplayPathAndWithRoots_IssueExampleThree_ExactText()

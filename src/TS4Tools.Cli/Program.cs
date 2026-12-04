@@ -22,6 +22,8 @@ internal static class Program
         var redactor = PathRedactor.Default;
         var stderr = new RedactingTextWriter(
             new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false)) { AutoFlush = true }, redactor, ownsInner: true);
+        // A redactor that lost part of its work shows the account name in some paths. Say so once (issue 218).
+        CliApp.WriteRedactorFallbackWarning(stderr, PathRedactor.DefaultFallback);
         IOException? stdoutError = null;
         int exitCode;
         try

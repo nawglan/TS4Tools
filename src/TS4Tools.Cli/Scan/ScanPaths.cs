@@ -62,6 +62,49 @@ internal static class ScanPaths
     public static string Identity(PathCanonicalizer canonicalizer, string fullPath) => canonicalizer.Resolve(fullPath);
 
     /// <summary>
+    /// The identity (<see cref="Identity"/>) and the token of each hidden folder of <paramref name="redactor"/>, so a
+    /// root can match a hidden folder through a symbolic link. <see cref="NameRoots"/> and
+    /// <see cref="WithHiddenFolderAliases"/> use the result. The list has each pair one time, also when two hidden
+    /// folders have one identity (the profile and its Windows short form, for example).
+    /// </summary>
+    /// <remarks>
+    /// The method resolves every hidden folder, also when the text of each root is its identity. The text of a hidden
+    /// folder can go through a link too: a profile <c>/home/al</c> where <c>/home</c> is a link to <c>/var/home</c>
+    /// (as on Fedora Silverblue) is the root <c>/var/home/al</c>. The method skips a hidden folder that is not a full
+    /// path on this system, or whose text the canonicalizer rejects.
+    /// The method reads the file system for each hidden folder in every scan, also for a scan that names no path near
+    /// them. A hidden folder on a network share that is offline can delay the start of the scan.
+    /// </remarks>
+    /// <param name="redactor">The redactor that hides folders in the report.</param>
+    /// <param name="canonicalizer">The instance that gives the identities of the roots.</param>
+    /// <param name="cancellationToken">Checked before each hidden folder, because the identity reads the file system.</param>
+    public static List<HiddenFolder> HiddenFolders(
+        PathRedactor redactor, PathCanonicalizer canonicalizer, CancellationToken cancellationToken)
+    {
+        var rules = redactor.Rules;
+        var result = new List<HiddenFolder>();
+        foreach (var hidden in redactor.Replacements)
+        {
+            // A path under the rules of another system (a redactor with the Windows rules in a test on Linux).
+            if (!Path.IsPathFullyQualified(hidden.Path)) continue;
+            cancellationToken.ThrowIfCancellationRequested();
+            string identity;
+            try
+            {
+                identity = canonicalizer.Resolve(hidden.Path);
+            }
+            // Path.GetFullPath rejects the path text, for example a character that the system does not allow.
+            catch (ArgumentException)
+            {
+                continue;
+            }
+            if (!result.Exists(h => rules.PathEquals(h.Identity, identity) && h.Replacement == hidden.Replacement))
+                result.Add(new HiddenFolder(identity, hidden.Replacement));
+        }
+        return result;
+    }
+
+    /// <summary>
     /// The roots of a scan, each with the name it has in the report, in command-line order. This is the one place that
     /// names the roots: <c>roots</c> in the report, the package paths and the messages all use it (GitHub issues 188,
     /// 193 and 195).
@@ -72,7 +115,9 @@ internal static class ScanPaths
     /// first one that is a hidden folder, else the first one that is above a hidden folder, else the first one. So a
     /// root that is the profile takes the token in any order, also when another spelling of it comes first. A root
     /// above the profile keeps a spelling that <see cref="PackageDisplayPath"/> can match with the profile, so the
-    /// package paths start with the token. The kept spelling can be a symbolic link: the root name, the package paths
+    /// package paths start with the token. A root whose identity is a hidden folder of
+    /// <paramref name="hiddenFolders"/> takes the token too, also when no spelling is the hidden folder by its text (a
+    /// symbolic link to the profile). The kept spelling can be another symbolic link: the root name, the package paths
     /// and the messages then use the link's own name. <see cref="ScanRoot.PathArguments"/> holds the positions of all
     /// spellings. The roots are in the order of their first spelling.
     /// </para>
@@ -91,8 +136,13 @@ internal static class ScanPaths
     /// Each root in command-line order: as given on the command line, as a full path, and its identity
     /// (<see cref="Identity"/>).
     /// </param>
+    /// <param name="hiddenFolders">
+    /// The identities of the hidden folders (<see cref="HiddenFolders"/>). An empty list matches the hidden folders by
+    /// their text only.
+    /// </param>
     public static List<ScanRoot> NameRoots(
-        PathRedactor redactor, IEnumerable<(string Given, string FullPath, string Identity)> roots)
+        PathRedactor redactor, IEnumerable<(string Given, string FullPath, string Identity)> roots,
+        IReadOnlyList<HiddenFolder> hiddenFolders)
     {
         // The spellings of each identity, in the order of their first spelling.
         var identities = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -130,6 +180,16 @@ internal static class ScanPaths
                 {
                     kept = spelling;
                     keptIsAbove = true;
+                }
+            }
+            // No spelling is a hidden folder by its text, but the file system says that the root is one (a link).
+            if (token is null)
+            {
+                foreach (var hidden in hiddenFolders)
+                {
+                    if (!redactor.Rules.PathEquals(identity, hidden.Identity)) continue;
+                    token = hidden.Replacement;
+                    break;
                 }
             }
             unique.Add(new UniqueRoot(kept.Given, kept.Position, kept.FullPath, identity,
@@ -212,15 +272,65 @@ internal static class ScanPaths
         return prefix + fromRoot.Replace('\\', '/');
     }
 
-    /// <summary><paramref name="redactor"/> plus each root, replaced with its name.</summary>
+    /// <summary>
+    /// <paramref name="redactor"/> plus each root, replaced with its name. The longest path wins, so a message about a
+    /// package shows the deepest root that holds it. <see cref="ScanEngine.FindPackages"/> gives the package to that
+    /// root too, so the package path starts with the same name (GitHub issue 206).
+    /// </summary>
+    /// <remarks>
+    /// <see cref="ScanEngine.FindPackages"/> picks the root with the longest identity, and this redactor picks the
+    /// longest path text. The two rules pick the same root only because the search does not follow a link below a
+    /// root. A change of that search needs a new rule.
+    /// </remarks>
     public static PathRedactor WithRoots(PathRedactor redactor, IEnumerable<ScanRoot> roots) =>
         redactor.With(roots.Select(r => new PathReplacement(r.FullPath, r.Name)));
+
+    /// <summary>
+    /// <paramref name="redactor"/> plus each hidden folder as a root reaches it through its identity. An example is a
+    /// root <c>/tmp/alias</c> that is a symbolic link to <c>/home</c>: <c>/tmp/alias/al</c> then shows as <c>~</c>,
+    /// as <c>/home/al</c> does. The redactor knows a hidden folder only by its path text, so without this the account
+    /// name shows in the package paths and messages below such a root.
+    /// </summary>
+    /// <remarks>
+    /// The method adds a path only for a hidden folder strictly below the identity of a root. A root whose identity is
+    /// the hidden folder takes its token as its name (<see cref="NameRoots"/>), so <see cref="WithRoots"/> hides it. The
+    /// method adds no path that is the same text as a hidden folder, for example a root <c>/var/x</c> whose identity is
+    /// <c>/private/var/x</c> on macOS. It adds each path one time.
+    /// </remarks>
+    /// <param name="redactor">The redactor that hides folders in the report.</param>
+    /// <param name="roots">The roots of the scan (<see cref="NameRoots"/>).</param>
+    /// <param name="hiddenFolders">The identities of the hidden folders (<see cref="HiddenFolders"/>).</param>
+    public static PathRedactor WithHiddenFolderAliases(
+        PathRedactor redactor, IReadOnlyList<ScanRoot> roots, IReadOnlyList<HiddenFolder> hiddenFolders)
+    {
+        var rules = redactor.Rules;
+        var aliases = new List<PathReplacement>();
+        foreach (var hidden in hiddenFolders)
+        {
+            foreach (var root in roots)
+            {
+                if (!rules.TryGetRelativePath(hidden.Identity, root.Identity, out string below) || below.Length == 0) continue;
+                // '/' is a separator under every PathRules, and the other path operations here go through the rules.
+                string alias = rules.TrimSeparators(root.FullPath) + '/' + below;
+                if (!redactor.Replacements.Any(r => rules.PathEquals(r.Path, alias))
+                    && !aliases.Exists(a => rules.PathEquals(a.Path, alias)))
+                    aliases.Add(new PathReplacement(alias, hidden.Replacement));
+            }
+        }
+        return aliases.Count == 0 ? redactor : redactor.With(aliases);
+    }
 }
+
+/// <summary>A hidden folder of the redactor as the file system knows it (<see cref="ScanPaths.HiddenFolders"/>).</summary>
+/// <param name="Identity">The identity of the folder (<see cref="ScanPaths.Identity"/>).</param>
+/// <param name="Replacement">The token that the redactor shows in place of the folder.</param>
+internal readonly record struct HiddenFolder(string Identity, string Replacement);
 
 /// <summary>
 /// A root of a scan. <see cref="ScanPaths.NameRoots"/> joins the paths with one <paramref name="Identity"/> into one
 /// root. The root keeps one spelling: a hidden folder first, then a spelling above a hidden folder, then the first one.
-/// <paramref name="FullPath"/> stays as given, so a symbolic link keeps its own name. Record equality compares
+/// <paramref name="FullPath"/> stays as given, so a symbolic link keeps its own name, except a link to a hidden folder,
+/// which takes the folder's token. Record equality compares
 /// <see cref="PathArguments"/> by reference.
 /// </summary>
 /// <param name="Given">The kept spelling as given on the command line (see <see cref="ScanPaths.NameRoots"/>).</param>

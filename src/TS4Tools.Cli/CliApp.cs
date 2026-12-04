@@ -31,6 +31,48 @@ internal sealed record CliContext(TextWriter Out, RedactingTextWriter Err, Cance
 /// <summary>Entry point logic: parses the command name, dispatches and maps errors to exit codes.</summary>
 internal static class CliApp
 {
+    /// <summary>
+    /// The text of the warning for a run whose <see cref="PathRedactor.Default"/> lost part of its work (GitHub issue
+    /// 218), or null when it lost none. The text holds no folder name, because the output can show it. The caller adds
+    /// the <c>warning: </c> prefix. No legacy equivalent (s4pe has no CLI).
+    /// </summary>
+    internal static string? RedactorFallbackWarning(PathRedactorFallback fallback) => (fallback switch
+    {
+        PathRedactorFallback.HidesNothing =>
+            "this run does not hide the user profile folder in its output, because the tool could not build its list of folders. "
+            + "Remove the account name by hand before you paste output into an issue.",
+        PathRedactorFallback.ProfileOnly =>
+            "this run hides the user profile folder in its output, but not its other forms, such as a Documents folder outside the profile or a Windows short name like JOHNSM~1. "
+            + "Look for the account name before you paste output into an issue.",
+        PathRedactorFallback.None => null,
+        // A level without its own text still warns.
+        _ =>
+            "this run can show the user profile folder in its output, because the tool cannot build its full list of folders. "
+            + "Look for the account name before you paste output into an issue.",
+    }) is { } text ? text + ReportThisWarning : null;
+
+    private const string ReportThisWarning =
+        " Report this warning in an issue of the project, because it shows a defect in the tool.";
+
+    /// <summary>
+    /// Writes the <c>warning: </c> line of <see cref="RedactorFallbackWarning"/> to <paramref name="stderr"/> when the
+    /// level has a text. A closed stderr does not stop the tool.
+    /// </summary>
+    internal static void WriteRedactorFallbackWarning(TextWriter stderr, PathRedactorFallback fallback)
+    {
+        ArgumentNullException.ThrowIfNull(stderr);
+        var text = RedactorFallbackWarning(fallback);
+        if (text is null) return;
+        try
+        {
+            stderr.WriteLine("warning: " + text);
+        }
+        catch (IOException)
+        {
+            // stderr is gone: nowhere left to report it.
+        }
+    }
+
     private delegate Task<int> CommandHandler(ParsedArgs args, CliContext context);
 
     private static readonly (CommandSpec Spec, CommandHandler Handler)[] Commands =
