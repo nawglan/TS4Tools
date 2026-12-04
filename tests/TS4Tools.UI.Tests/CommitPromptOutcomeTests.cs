@@ -28,6 +28,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
 {
     private static readonly ResourceKey TrimKey = new(PlatformTrimResource.TypeId, 0, 0x7777);
     private static readonly ResourceKey StblKey = new(0x220557DA, 0, 0x1111);
+    private static readonly ResourceKey SecondStblKey = new(0x220557DA, 0, 0x2222);
 
     /// <summary>A version of the platform trim that has no known layout: its wrapper refuses to write it.</summary>
     private const string UnwritableVersion = "0x00000006";
@@ -66,13 +67,17 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         return stbl.Data.ToArray();
     }
 
-    /// <summary>A package file with a platform trim (edited through the property grid) and a string table.</summary>
-    private async Task<string> CreatePackageFileAsync(string name = "test.package")
+    /// <summary>
+    /// A package file with a platform trim (edited through the property grid) and a string table, and a second string
+    /// table if <paramref name="withSecondStringTable"/> is set.
+    /// </summary>
+    private async Task<string> CreatePackageFileAsync(string name = "test.package", bool withSecondStringTable = false)
     {
         var path = Path.Combine(_tempDir, name);
         await using var package = DbpfPackage.CreateNew();
         package.AddResource(TrimKey, new PlatformTrimResource(TrimKey, ReadOnlyMemory<byte>.Empty).Data);
         package.AddResource(StblKey, StringTable("Hello"));
+        if (withSecondStringTable) package.AddResource(SecondStblKey, StringTable("Second"));
         await package.SaveAsAsync(path);
         _fileSystem.SetupFile(path, []); // the recent-file existence check
         return path;
@@ -273,7 +278,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         _dialogs.SaveAnswers.Enqueue(SavePromptResult.Cancel);
 
         await vm.ClosePackageCommand.ExecuteAsync(null);
-        await vm.PendingSelectionTask.WaitAsync(TimeSpan.FromSeconds(30));
+        await vm.StoppedCloseLoadTask.WaitAsync(TimeSpan.FromSeconds(30));
 
         _dialogs.SavePromptCount.Should().Be(1);
         vm.HasOpenPackage.Should().BeTrue("Cancel at the save prompt stops the close");
@@ -296,7 +301,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
 
         await vm.ClosePackageCommand.ExecuteAsync(null);
-        await vm.PendingSelectionTask.WaitAsync(TimeSpan.FromSeconds(30));
+        await vm.StoppedCloseLoadTask.WaitAsync(TimeSpan.FromSeconds(30));
 
         _dialogs.SavePromptCount.Should().Be(0, "the package has no unsaved changes");
         reads().Should().Be(0, "a close that goes on loads nothing");
@@ -334,7 +339,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         };
 
         await vm.ClosePackageCommand.ExecuteAsync(null);
-        await vm.PendingSelectionTask.WaitAsync(TimeSpan.FromSeconds(30));
+        await vm.StoppedCloseLoadTask.WaitAsync(TimeSpan.FromSeconds(30));
 
         readsBeforeTheSavePrompt.Should().Be(0, "Discard for a close reads nothing");
         stateAtTheSavePrompt.Should().BeTrue(
@@ -412,7 +417,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         var readsWhileHeld = reads;
         var editorWhileHeld = vm.CurrentEditorViewModel;
         gate.SetResult();
-        await vm.PendingSelectionTask.WaitAsync(TimeSpan.FromSeconds(30));
+        await vm.StoppedCloseLoadTask.WaitAsync(TimeSpan.FromSeconds(30));
 
         closes.Should().BeFalse("Cancel at the save prompt stops the close");
         vm.PackagePath.Should().Be(path);
@@ -444,7 +449,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         };
 
         await vm.ClosePackageCommand.ExecuteAsync(null);
-        await vm.PendingSelectionTask.WaitAsync(TimeSpan.FromSeconds(30));
+        await vm.StoppedCloseLoadTask.WaitAsync(TimeSpan.FromSeconds(30));
         _viewFactoryFailure = null;
 
         vm.HasOpenPackage.Should().BeTrue("Cancel at the save prompt stops the close");
@@ -479,7 +484,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         }
 
         await vm.ClosePackageCommand.ExecuteAsync(null);
-        await vm.PendingSelectionTask.WaitAsync(TimeSpan.FromSeconds(30));
+        await vm.StoppedCloseLoadTask.WaitAsync(TimeSpan.FromSeconds(30));
         _viewFactoryFailure = null;
 
         vm.HasOpenPackage.Should().BeTrue("the save failed, so the close stopped");
@@ -515,7 +520,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         };
 
         await vm.ClosePackageCommand.ExecuteAsync(null);
-        await vm.PendingSelectionTask.WaitAsync(TimeSpan.FromSeconds(30));
+        await vm.StoppedCloseLoadTask.WaitAsync(TimeSpan.FromSeconds(30));
         _propertyGridViewFailure = null;
 
         vm.StatusMessage.Should().Be(
@@ -550,7 +555,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         };
 
         await vm.ClosePackageCommand.ExecuteAsync(null);
-        await vm.PendingSelectionTask.WaitAsync(TimeSpan.FromSeconds(30));
+        await vm.StoppedCloseLoadTask.WaitAsync(TimeSpan.FromSeconds(30));
 
         otherCommandRan.Should().BeTrue();
         reads().Should().Be(0, "no load starts for the row of a package that is gone");
@@ -596,7 +601,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         };
 
         await vm.ClosePackageCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(30));
-        await vm.PendingSelectionTask.WaitAsync(TimeSpan.FromSeconds(30));
+        await vm.StoppedCloseLoadTask.WaitAsync(TimeSpan.FromSeconds(30));
         var status = vm.StatusMessage;
         var stillOpen = vm.HasOpenPackage;
         var selected = vm.SelectedResource;
@@ -637,7 +642,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         _dialogs.SaveAnswers.Enqueue(SavePromptResult.Cancel);
 
         await vm.ClosePackageCommand.ExecuteAsync(null);
-        await vm.PendingSelectionTask.WaitAsync(TimeSpan.FromSeconds(30));
+        await vm.StoppedCloseLoadTask.WaitAsync(TimeSpan.FromSeconds(30));
 
         _dialogs.CommitPrompts.Should().BeEmpty("the close had no edits to ask about");
         vm.HasOpenPackage.Should().BeTrue();
@@ -677,7 +682,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         };
 
         await vm.ClosePackageCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(30));
-        await vm.PendingSelectionTask.WaitAsync(TimeSpan.FromSeconds(30));
+        await vm.StoppedCloseLoadTask.WaitAsync(TimeSpan.FromSeconds(30));
 
         vm.HasOpenPackage.Should().BeTrue("Cancel at the save prompt stops the close");
         statusOfTheFailedLoad.Should().Be("Error loading resource: the view cannot be made");
@@ -710,7 +715,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         };
 
         var closes = await vm.PrepareWindowCloseAsync().WaitAsync(TimeSpan.FromSeconds(30));
-        await vm.PendingSelectionTask.WaitAsync(TimeSpan.FromSeconds(30));
+        await vm.StoppedCloseLoadTask.WaitAsync(TimeSpan.FromSeconds(30));
 
         changedDuringTheSettingsSave.Should().BeTrue();
         closes.Should().BeFalse("the change is not saved");
@@ -752,7 +757,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         try
         {
             closes = await vm.PrepareWindowCloseAsync().WaitAsync(TimeSpan.FromSeconds(30));
-            await vm.PendingSelectionTask.WaitAsync(TimeSpan.FromSeconds(30));
+            await vm.StoppedCloseLoadTask.WaitAsync(TimeSpan.FromSeconds(30));
             status = vm.StatusMessage;
             selected = vm.SelectedResource;
             details = (vm.SelectedResourceKey, vm.SelectedResourceTypeName, vm.SelectedResourceInfo);
@@ -810,7 +815,7 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         {
             gate.TrySetResult();
         }
-        await vm.PendingSelectionTask.WaitAsync(TimeSpan.FromSeconds(30));
+        await vm.StoppedCloseLoadTask.WaitAsync(TimeSpan.FromSeconds(30));
         _viewFactoryFailure = null;
 
         statusOfTheStop.Should().Be("Save error: simulated failure.");
@@ -827,10 +832,9 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
     {
         // The selection-change prompt asks about the string table, and the trim is the target. A close that runs
         // while the prompt is open asks about the same edits: Discard empties the editor area, and the close stops.
-        // Before the fix the close then loaded the selected row, the trim, and the answer of the selection change
-        // threw that load away. Now the close loads nothing while the prompt is open: the selection change loads the
-        // right row after each answer. No answer may write the discarded edits, and the list and the editor must
-        // agree.
+        // The close then loads the selected row, the trim, while the prompt is open. The answer of the selection
+        // change finds its edits gone, and loads the trim again, or the string table after Cancel. That is one extra
+        // read. No answer may write the discarded edits, and the list and the editor must agree.
         var vm = await OpenAsync(await CreatePackageFileAsync());
         await CommitThenEditAsync(vm);
         var stblRow = vm.SelectedResource!;
@@ -840,21 +844,28 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
         var reads = CountReads(vm);
         var readsWhileThePromptWasOpen = -1;
         var closeStopped = false;
+        var trimLoadedWhileThePromptWasOpen = false;
         _dialogs.WhileCommitPromptIsShown = async () =>
         {
             await vm.ClosePackageCommand.ExecuteAsync(null);
+            var stopped = vm.HasOpenPackage && !vm.IsResourceDirty;
+            await vm.StoppedCloseLoadTask.WaitAsync(TimeSpan.FromSeconds(30));
 
             // Set last: an exception above would end in the status of the selection change, not in the test.
             readsWhileThePromptWasOpen = reads();
-            closeStopped = vm.HasOpenPackage && vm.CurrentEditorViewModel == null && !vm.IsResourceDirty;
+            trimLoadedWhileThePromptWasOpen = vm.SelectedResource?.Key == TrimKey
+                && vm.CurrentResourceWrapper is PlatformTrimResource;
+            closeStopped = stopped;
         };
 
-        await SelectAsync(vm, TrimKey);
+        vm.SelectedResource = vm.Resources.First(r => r.Key == TrimKey);
         await vm.PendingSelectionTask.WaitAsync(TimeSpan.FromSeconds(30));
+        await vm.StoppedCloseLoadTask.WaitAsync(TimeSpan.FromSeconds(30));
 
-        closeStopped.Should().BeTrue("the close stopped, and its Discard emptied the editor area");
-        readsWhileThePromptWasOpen.Should().Be(0, "the selection change owns the editor while its prompt is open");
-        reads().Should().Be(1, "only the selection change loads, after the answer");
+        closeStopped.Should().BeTrue("the close stopped after its Discard");
+        trimLoadedWhileThePromptWasOpen.Should().BeTrue("the close that stopped loaded the selected row");
+        readsWhileThePromptWasOpen.Should().Be(1, "the close that stopped loaded the selected row");
+        reads().Should().Be(2, "the selection change loads a row after the answer too");
         vm.IsResourceDirty.Should().BeFalse();
         if (answer == CommitPromptResult.Cancel)
         {
@@ -870,6 +881,124 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
             vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>()
                 .Which.Entries.Single().Value.Should().Be("committed", "the discarded edits were not committed");
         }
+    }
+
+    [Theory]
+    [InlineData(CommitPromptResult.Commit)]
+    [InlineData(CommitPromptResult.Discard)]
+    public async Task SelectionChange_TwoPromptsAndACloseThatStopsAfterDiscard_TheRowSelectedAgainIsLoaded(
+        CommitPromptResult answer)
+    {
+        // The string table is loaded with edits. The user selects the trim (prompt 1). While prompt 1 is open, the
+        // user selects the second string table (prompt 2) and cancels it, so the first string table is selected
+        // again. Then a close asks about the same edits: Discard empties the editor area, and Cancel at the save
+        // prompt stops the close. Prompt 1 is then answered. Its target, the trim, is no longer selected, so it loads
+        // nothing. Before the fix the close loaded nothing while prompt 1 was open, so the string table stayed
+        // selected with an empty editor, and selecting it again did not load it.
+        var vm = await OpenAsync(await CreatePackageFileAsync(withSecondStringTable: true));
+        await CommitThenEditAsync(vm);
+        var stblRow = vm.SelectedResource!;
+        _dialogs.CommitAnswers.Enqueue(answer); // prompt 1: the selection of the trim
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel); // prompt 2: the selection of the second table
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the close
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.Cancel); // the close
+        var stateBeforeTheAnswer = false;
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            vm.SelectedResource = vm.Resources.First(r => r.Key == SecondStblKey);
+            await vm.PendingSelectionTask.WaitAsync(TimeSpan.FromSeconds(30));
+            var backAtTheRowBefore = ReferenceEquals(vm.SelectedResource, stblRow) && vm.IsResourceDirty;
+            await vm.ClosePackageCommand.ExecuteAsync(null);
+
+            // Set last: an exception above would end in the status of the selection change, not in the test.
+            stateBeforeTheAnswer = backAtTheRowBefore && vm.HasOpenPackage && !vm.IsResourceDirty
+                && _dialogs.CommitPrompts.Count == 3 && _dialogs.SavePromptCount == 1;
+        };
+
+        vm.SelectedResource = vm.Resources.First(r => r.Key == TrimKey);
+        await vm.PendingSelectionTask.WaitAsync(TimeSpan.FromSeconds(30));
+        await vm.StoppedCloseLoadTask.WaitAsync(TimeSpan.FromSeconds(30));
+
+        stateBeforeTheAnswer.Should().BeTrue(
+            "prompt 2 was cancelled, and the close stopped after its Discard, before prompt 1 was answered");
+        TheRowIsLoadedWithThePackageData(vm, stblRow);
+    }
+
+    [Fact]
+    public async Task SelectionChange_APromptOfAClosedPackageIsOpen_AStoppedCloseInTheNextPackageLoadsItsRow()
+    {
+        // The commit prompt of a selection change of the first package is open. Meanwhile the other package is
+        // opened: the close of the first package answers Discard and goes on. In the other package a resource is
+        // edited, and a close stops after Discard and Cancel. Before the fix the open prompt of the first package
+        // stopped the load in the other package, so its row stayed selected with an empty editor. The answer of that
+        // prompt then changes nothing in the other package.
+        var path = await CreatePackageFileAsync();
+        var other = await CreatePackageFileAsync("other.package");
+        var vm = await OpenAsync(path);
+        await SelectAsync(vm, StblKey);
+        EditStringTable(vm, "not committed");
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the selection change in the first package
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the open of the other package
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the close in the other package
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.Cancel); // the close in the other package
+        var reads = CountReads(vm);
+        ResourceItemViewModel? otherRow = null;
+        object? editorBeforeTheAnswer = null;
+        string? statusBeforeTheAnswer = null;
+        var readsBeforeTheAnswer = -1;
+        var otherRowLoadedBeforeTheAnswer = false;
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            await vm.OpenRecentFileCommand.ExecuteAsync(other);
+            if (vm.PackagePath != other) return;
+            await CommitThenEditAsync(vm);
+            var row = vm.SelectedResource;
+            await vm.ClosePackageCommand.ExecuteAsync(null);
+            await vm.StoppedCloseLoadTask.WaitAsync(TimeSpan.FromSeconds(30));
+
+            // Set last: an exception above would end in the status of the selection change, not in the test.
+            otherRow = row;
+            editorBeforeTheAnswer = vm.CurrentEditorViewModel;
+            statusBeforeTheAnswer = vm.StatusMessage;
+            readsBeforeTheAnswer = reads();
+            otherRowLoadedBeforeTheAnswer = vm.PackagePath == other && row != null
+                && ReferenceEquals(vm.SelectedResource, row)
+                && vm.CurrentEditorViewModel is StblEditorViewModel editor
+                && editor.Entries.Single().Value == "committed" && !vm.IsResourceDirty;
+        };
+
+        vm.SelectedResource = vm.Resources.First(r => r.Key == TrimKey);
+        await vm.PendingSelectionTask.WaitAsync(TimeSpan.FromSeconds(30));
+        await vm.StoppedCloseLoadTask.WaitAsync(TimeSpan.FromSeconds(30));
+
+        otherRowLoadedBeforeTheAnswer.Should().BeTrue(
+            "the close in the other package stopped and loaded its row while the prompt of the first package was open");
+        vm.PackagePath.Should().Be(other);
+        TheRowIsLoadedWithThePackageData(vm, otherRow!);
+        vm.CurrentEditorViewModel.Should().BeSameAs(editorBeforeTheAnswer, "the answer changes nothing in the other package");
+        vm.StatusMessage.Should().Be(statusBeforeTheAnswer);
+        reads().Should().Be(readsBeforeTheAnswer);
+    }
+
+    [Fact]
+    public async Task WindowClose_DiscardThenTheSaveOfTheSettingsThrows_TheExceptionLeaves_AndTheRowIsLoadedAgain()
+    {
+        // The close of the package said yes after Discard, and then the save of the settings threw. Before the fix
+        // the exception left before the exit of the close, so the row stayed selected with an empty editor. The
+        // exception must still reach the caller, which writes it to crash.log.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await CommitThenEditAsync(vm);
+        var row = vm.SelectedResource!;
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+        var failure = new InvalidOperationException("the settings cannot be saved");
+        vm.SaveSettingsAsync = () => Task.FromException(failure);
+
+        var close = () => vm.PrepareWindowCloseAsync().WaitAsync(TimeSpan.FromSeconds(30));
+
+        (await close.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure);
+        await vm.StoppedCloseLoadTask.WaitAsync(TimeSpan.FromSeconds(30));
+        TheRowIsLoadedWithThePackageData(vm, row);
     }
 
     // Issue #229 point 4: Cancel at the commit prompt of a selection change after another package was opened.

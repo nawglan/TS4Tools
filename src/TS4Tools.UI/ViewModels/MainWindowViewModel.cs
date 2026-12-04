@@ -424,19 +424,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             var asked = _editState;
             var packageSession = _packageSession;
 
-            // While the prompt is open, this selection change owns the editor area: it loads a row after every answer
-            // (or leaves the editor to the command that closed the package). A close that stops meanwhile must not
-            // load (RestoreEditorAfterStoppedClose).
-            CommitPromptResult choice;
-            _selectionPromptsOpen++;
-            try
-            {
-                choice = await _dialogs.AskCommitChangesAsync(GetResourceDisplayName(previous));
-            }
-            finally
-            {
-                _selectionPromptsOpen--;
-            }
+            var choice = await _dialogs.AskCommitChangesAsync(GetResourceDisplayName(previous));
 
             // The prompt does not block the hex editor or a file picker that was open before it. If the data of the
             // resource was replaced from there meanwhile, its edits are gone with the data they were made on
@@ -473,8 +461,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // area. The loaded resource is the resource before the prompt, unless a command emptied the editor area
             // or loaded another resource while the prompt was open: a save that removed the row before, a replace of
             // its data, Discard at the prompt of a save, which loads the selected resource again, or Discard at the
-            // prompt of a close, which empties the editor area. A close that then stops loads nothing while this
-            // prompt is open (RestoreEditorAfterStoppedClose), so after such a Discard nothing is loaded here. If
+            // prompt of a close, which empties the editor area. A close that then stops loads the selected row, the
+            // target of this change, unless a batch holds the state (RestoreEditorAfterStoppedClose). If
             // nothing is loaded, nothing is selected and the details are emptied. The user then sees an empty editor and no
             // selection while the batch runs, and selects a resource after it to load it. This is acceptable: the
             // list and the editor are disabled while the batch runs, and this answer loses nothing: the command that
@@ -581,18 +569,23 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     }
 
     /// <summary>
-    /// Completes when the most recent of these has been processed: a selection change (including its commit prompt),
-    /// or the load that a close starts when it stops after a Discard (<see cref="RestoreEditorAfterStoppedClose"/>).
-    /// The load of a close never replaces a selection change that is still pending.
+    /// Completes when the most recent selection change, including its commit prompt, has been processed. It does not
+    /// cover the load that a close starts when it stops after a Discard (see <see cref="StoppedCloseLoadTask"/>).
     /// </summary>
     internal Task PendingSelectionTask => _pendingSelectionTask;
 
     /// <summary>
-    /// The number of selection changes that wait for the answer to their commit prompt
-    /// (<see cref="HandleSelectedResourceChangedAsync"/>). While it is not zero, such a selection change owns the
-    /// editor area, and a close that stops loads nothing (<see cref="RestoreEditorAfterStoppedClose"/>).
+    /// The load that the most recent stopped close started after a Discard at its commit prompt
+    /// (<see cref="RestoreEditorAfterStoppedClose"/>). It has its own field, so that it never replaces
+    /// <see cref="_pendingSelectionTask"/> while a selection change waits for the answer to its commit prompt.
     /// </summary>
-    private int _selectionPromptsOpen;
+    private Task _stoppedCloseLoadTask = Task.CompletedTask;
+
+    /// <summary>
+    /// Completes when the load that the most recent stopped close started after a Discard has ended
+    /// (<see cref="RestoreEditorAfterStoppedClose"/>). The close does not await it. Completed if no such load started.
+    /// </summary>
+    internal Task StoppedCloseLoadTask => _stoppedCloseLoadTask;
 
     /// <summary>
     /// Whether <paramref name="row"/> stands for a resource that was captured before an await as
@@ -1310,8 +1303,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                     // it stops (see the remarks). The details pane shows what a load in progress shows: the type and
                     // the key of the selected row, and no info. While the commit prompt of a selection change is
                     // open, the selected row is the target of that change, not the resource that this prompt asked
-                    // about. The close then loads nothing if it stops: that selection change loads a row after its
-                    // answer.
+                    // about. If the close stops, it loads that row (see RestoreEditorAfterStoppedClose).
                     ClearEditorArea();
                     var selected = SelectedResource;
                     if (selected == null)
@@ -1375,7 +1367,16 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// Asks the user what to do with uncommitted resource edits and unsaved package changes
     /// before the current package is closed (close, new, open, exit).
     /// </summary>
-    /// <returns>True if it is OK to close the package; false if the user cancelled.</returns>
+    /// <returns>
+    /// True if it is OK to close the package. After true, the caller must close the package at once, with no await in
+    /// between: a Discard emptied the editor area, and nothing loads it again after a yes. A caller that can still stop
+    /// after true must call <see cref="ConfirmClosePackageCoreAsync"/> and end in its own <see cref="EndClose"/>, as
+    /// <see cref="PrepareWindowCloseAsync"/> does.
+    /// False if the close stops: the user cancelled, a commit or a save failed, an operation holds the busy state, an
+    /// external edit is pending, another package was opened, or the package changed during the close. The status
+    /// says why, except when the user cancelled. After false that follows a Discard, a load of the selected row can
+    /// still be running (<see cref="StoppedCloseLoadTask"/>).
+    /// </returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 628-683 (CurrentPackage setter:
     /// deselect resource - which prompts to commit - then "Save now?" Yes/No/Cancel; read-only
@@ -1403,7 +1404,19 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         var statusBefore = StatusMessage;
         var run = new CloseRun();
-        return EndClose(await ConfirmClosePackageCoreAsync(run), run, statusBefore);
+
+        // The exit runs also when the core throws: a Discard may have emptied the editor area before the exception.
+        // The exception still leaves this method.
+        var closes = false;
+        try
+        {
+            closes = await ConfirmClosePackageCoreAsync(run);
+        }
+        finally
+        {
+            EndClose(closes, run, statusBefore);
+        }
+        return closes;
     }
 
     /// <summary>
@@ -1420,10 +1433,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <summary>
     /// The one exit of a close of the package (<see cref="ConfirmClosePackageAsync"/>) and of the window
     /// (<see cref="PrepareWindowCloseAsync"/>). Only the caller that makes the last decision calls it: every stop of
-    /// its core is a return false that comes here. If the close stops and its Discard emptied the editor area, the
-    /// row is loaded again (<see cref="RestoreEditorAfterStoppedClose"/>).
+    /// its core is a return false that comes here, and an exception of the core comes here as false. If the close
+    /// stops and its Discard emptied the editor area, the row is loaded again
+    /// (<see cref="RestoreEditorAfterStoppedClose"/>).
     /// </summary>
-    /// <param name="closes">The result of the core of the close.</param>
+    /// <param name="closes">The result of the core of the close; false if the core threw.</param>
     /// <param name="run">What the core handed back.</param>
     /// <param name="statusBefore">The status when the close started.</param>
     /// <returns><paramref name="closes"/>.</returns>
@@ -1451,13 +1465,14 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// every load raises the version. The checks of the list and of the loaded row stay so that this method does not
     /// depend on those rules.
     /// <para>
-    /// Nothing is done either while a selection change waits for the answer to its commit prompt
-    /// (<see cref="_selectionPromptsOpen"/>). That selection change owns the editor area: it loads the selected row,
-    /// or the row before it after Cancel, after every answer. A load here would be thrown away, and it would replace
-    /// <see cref="PendingSelectionTask"/> while the selection change is still pending. No other selection change can
-    /// be pending here: the Discard needs a loaded resource with edits, so no load was in its read then, and a
-    /// selection change that starts after the Discard raises the load version before its first await, which the
-    /// check of the version sees.
+    /// The load runs also while a selection change waits for the answer to its commit prompt
+    /// (<see cref="HandleSelectedResourceChangedAsync"/>). That selection change does not always load a row after its
+    /// answer: it loads nothing if the selection moved on while its prompt was open, or if its package is gone. So the
+    /// close cannot leave the editor area to it: a row could stay selected with an empty editor, and selecting it
+    /// again would not load it. The price: the load here can be thrown away, because the selection change loads the
+    /// selected row again after Commit or Discard, or loads the row before it after Cancel. That is one extra read in
+    /// a rare nested case. A selection change that starts after the Discard raises the load version before its first
+    /// await, which the check of the version sees.
     /// </para>
     /// <para>
     /// No resource is loaded while an operation holds the busy state (see
@@ -1466,9 +1481,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// the details are cleared, which is the legacy state after a close that stops.
     /// </para>
     /// <para>
-    /// The load starts as the load of a selection change does (<see cref="RunGuardedAsync"/> stored in
-    /// <see cref="PendingSelectionTask"/>), so an exception becomes a status and cannot reach crash.log, and the close
-    /// returns at once.
+    /// The load starts as the load of a selection change does (<see cref="RunGuardedAsync"/>), so an exception becomes
+    /// a status and cannot reach crash.log, and the close returns at once. Its task goes to
+    /// <see cref="StoppedCloseLoadTask"/>, not to <see cref="PendingSelectionTask"/>, so that it never replaces the
+    /// task of a selection change that still waits for its prompt.
     /// </para>
     /// </remarks>
     private void RestoreEditorAfterStoppedClose(EditorEmptiedByDiscard emptied, string statusBefore)
@@ -1476,7 +1492,6 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (IsPackageGone(emptied.PackageSession)) return;
         if (!ReferenceEquals(SelectedResource, emptied.Row) || !Resources.Contains(emptied.Row)) return;
         if (_loadedResourceItem != null || _detailsLoadVersion != emptied.LoadVersion) return;
-        if (_selectionPromptsOpen != 0) return;
 
         if (_busy != null)
         {
@@ -1485,7 +1500,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
 
-        _pendingSelectionTask = RunGuardedAsync(
+        _stoppedCloseLoadTask = RunGuardedAsync(
             () => LoadAgainAfterStoppedCloseAsync(emptied.Row, statusBefore), "Error loading resource");
     }
 
@@ -1528,7 +1543,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// The steps of the close of the package. <see cref="ConfirmClosePackageAsync"/> and
     /// <see cref="PrepareWindowCloseAsync"/> wrap it to see every result.
     /// </summary>
-    /// <param name="run">Gets the editor area that a Discard at the commit prompt emptied.</param>
+    /// <param name="run">Gets the editor area that a Discard at the commit prompt emptied. The caller must pass it to
+    /// <see cref="EndClose"/> when the close ends, also when this method throws.</param>
     private async Task<bool> ConfirmClosePackageCoreAsync(CloseRun run)
     {
         // The package cannot be closed or replaced while it is being saved or a batch works on it, or while the
@@ -1733,7 +1749,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// Copies the window's own state (placement, splitters, column widths) into the settings; run
     /// after the prompts and before the settings are saved.
     /// </param>
-    /// <returns>True if the window may close; false if the user cancelled.</returns>
+    /// <returns>
+    /// True if the window may close. False if it stays open: each case where <see cref="ConfirmClosePackageAsync"/>
+    /// returns false, and also an operation that holds the busy state, an external edit that is pending, or a change
+    /// of the package, found after the settings were saved. After false that follows a Discard, a load of the selected
+    /// row can still be running (<see cref="StoppedCloseLoadTask"/>). An exception of the save of the settings leaves
+    /// this method after that load started.
+    /// </returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 231-247 (MainForm_FormClosing closes
     /// the package, cancelling if it stays open, then calls SaveAppSettingsAndRaiseSettingsEvent while
@@ -1751,11 +1773,25 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     {
         var statusBefore = StatusMessage;
         var run = new CloseRun();
-        return EndClose(await PrepareWindowCloseCoreAsync(run, storeShellSettings), run, statusBefore);
+
+        // As in ConfirmClosePackageAsync: the exit runs also when the core throws (storeShellSettings or the save of
+        // the settings can throw after a Discard). The exception still leaves this method, and it reaches crash.log
+        // through the caller (MainWindow.OnWindowClosing is async void).
+        var closes = false;
+        try
+        {
+            closes = await PrepareWindowCloseCoreAsync(run, storeShellSettings);
+        }
+        finally
+        {
+            EndClose(closes, run, statusBefore);
+        }
+        return closes;
     }
 
     /// <summary>The steps of <see cref="PrepareWindowCloseAsync"/>, which wraps it to see every result.</summary>
-    /// <param name="run">Gets the editor area that a Discard at the commit prompt of the close emptied.</param>
+    /// <param name="run">Gets the editor area that a Discard at the commit prompt of the close emptied. The caller
+    /// must pass it to <see cref="EndClose"/> when the close ends, also when this method throws.</param>
     /// <param name="storeShellSettings">See <see cref="PrepareWindowCloseAsync"/>.</param>
     private async Task<bool> PrepareWindowCloseCoreAsync(CloseRun run, Action? storeShellSettings)
     {
