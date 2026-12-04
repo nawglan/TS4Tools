@@ -277,7 +277,7 @@ public sealed class FileIdentityTests : IDisposable
         string target = CreateFolder("Target");
         File.WriteAllText(Path.Combine(target, "p.package"), "x");
 
-        // Each "Self" opens on its own, but 41 of them are more links than one lookup may follow.
+        // Each "Self" opens on its own, but the path has more of them than one lookup may follow.
         string over = FileSystemTestSetups.PathOverLinkLimit(_dir, "Self", "Target", "p.package");
         File.Exists(over).Should().BeFalse("the system also refuses more than its limit of links");
 
@@ -675,10 +675,7 @@ public sealed class FileIdentityTests : IDisposable
     public void PathCanonicalizer_LongLinkChain_IsNotFollowedAndAShortPartOfItIs()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "the limit of links in one lookup is the one of Linux and macOS");
-        string target = CreateFolder("Target");
-        FileSystemTestSetups.CreateFolderLinkOrSkip(Path.Combine(_dir, "L44"), target);
-        for (int i = 43; i >= 0; i--)
-            FileSystemTestSetups.CreateFolderLinkOrSkip(Path.Combine(_dir, $"L{i}"), $"L{i + 1}");
+        string target = CreateLongLinkChain();
         string root = FileIdentity.CanonicalPath(_dir);
 
         // 45 links in one lookup are too many for Linux (40) and macOS (32). 15 links are not.

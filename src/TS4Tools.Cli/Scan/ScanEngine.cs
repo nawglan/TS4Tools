@@ -277,7 +277,7 @@ internal static partial class ScanEngine
     /// Scans every package under <paramref name="roots"/>. Every text in the report (root names, package paths,
     /// messages) hides the folders of <paramref name="redactor"/>, and in messages each root's full path is replaced
     /// with its name. <see cref="ScanPaths.NameRoots"/> gives each root a distinct name. A hidden folder below a root
-    /// that is a symbolic link is hidden too (<see cref="ScanPaths.WithHiddenFolderAliases"/>).
+    /// that is a symbolic link is hidden too (<see cref="ScanRootSet.Redactor"/>).
     /// </summary>
     /// <param name="droppedRoot">
     /// Called for each path argument that names the same root as another argument, in command-line order, before any
@@ -339,7 +339,7 @@ internal static partial class ScanEngine
 
     /// <summary>
     /// The named roots (<see cref="ScanPaths.NameRoots"/>), and <paramref name="redactor"/> plus each hidden folder as
-    /// a root reaches it (<see cref="ScanPaths.WithHiddenFolderAliases"/>). The root names come from
+    /// a root reaches it (<see cref="ScanRootSet.Redactor"/>). The root names come from
     /// <paramref name="redactor"/> and the identities of its hidden folders (<see cref="ScanPaths.HiddenFolders"/>).
     /// This method reads the file system for the identities, and <see cref="ScanRootSet.Create"/> does the rest.
     /// </summary>

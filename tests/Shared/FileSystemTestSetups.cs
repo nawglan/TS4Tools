@@ -13,6 +13,12 @@ internal static class FileSystemTestSetups
     /// <c>PathCanonicalizer.MaxLinks</c> in <c>src/TS4Tools.Core/Package/FileIdentity.cs</c>: 40, and 32 on macOS.
     /// The production constant is private, so a change of it needs a change here.
     /// </summary>
+    /// <remarks>
+    /// Two more numbers in <c>tests/TS4Tools.Core.Tests/FileIdentityTests.cs</c> depend on the same limit, and a
+    /// change of the limit needs a look at them too: a path with 30 links, which is below the limit on each system
+    /// (<c>CanonicalPath_TooManyLinks_GivesThePathAsGiven</c>), and a chain of 45 links, which is above it
+    /// (<c>CreateLongLinkChain</c>).
+    /// </remarks>
     private const int LinksOverTheLimit = 41;
 
     /// <summary>Creates a folder link, or skips the test when the system does not allow it.</summary>
@@ -44,6 +50,11 @@ internal static class FileSystemTestSetups
     /// Skips the test when <paramref name="folder"/> can still be listed. The caller removes the read permission
     /// first. A process that runs as root can list the folder anyway, and the test skips.
     /// </summary>
+    /// <remarks>
+    /// Only <see cref="UnauthorizedAccessException"/> counts as "cannot be listed". Linux and macOS give it for a
+    /// folder without read permission. Each other exception fails the test, so a system that refuses the listing in
+    /// another way shows up as a failure.
+    /// </remarks>
     /// <param name="folder">The folder that the test made unlistable.</param>
     public static void SkipUnlessUnlistable(string folder)
     {
@@ -55,7 +66,7 @@ internal static class FileSystemTestSetups
 
     /// <summary>
     /// Builds a path with more links than the walk follows. The path is <paramref name="root"/>, then
-    /// <paramref name="linkName"/> 41 times, then <paramref name="tail"/>. The caller makes the folder link
+    /// <paramref name="linkName"/> <see cref="LinksOverTheLimit"/> times, then <paramref name="tail"/>. The caller makes the folder link
     /// <paramref name="linkName"/> in <paramref name="root"/> that points back to <paramref name="root"/>.
     /// </summary>
     /// <param name="root">The folder that holds the link.</param>
