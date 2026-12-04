@@ -1801,8 +1801,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <see cref="EditorRestoreTask"/>, which holds only the newest load.
     /// </summary>
     /// <param name="emptied">The editor area that the Discard (or the drop) emptied.</param>
-    /// <param name="statusBefore">The status when the command started; for a drop, the status at the end of the busy
-    /// state, before the operation sets its own (see <see cref="LoadAgainAfterStopAsync"/>).</param>
+    /// <param name="statusBefore">The status when the command started, or null for a drop (see
+    /// <see cref="LoadAgainAfterStopAsync"/>).</param>
     /// <remarks>
     /// Nothing is done unless the state is still the one that the Discard left: the same package is open, the row is
     /// still selected and listed, and no load started since (a newer load or a selection change owns the editor
@@ -1837,7 +1837,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// it never replaces the task of a selection change that still waits for its prompt.
     /// </para>
     /// </remarks>
-    private void RestoreEditorAfterStop(EditorEmptiedByDiscard emptied, string statusBefore)
+    private void RestoreEditorAfterStop(EditorEmptiedByDiscard emptied, string? statusBefore)
     {
         if (IsPackageGone(emptied.PackageSession)) return;
         if (!ReferenceEquals(SelectedResource, emptied.Row) || !Resources.Contains(emptied.Row)) return;
@@ -1861,9 +1861,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// status, or shows it alone.
     /// </summary>
     /// <param name="row">The row that is loaded.</param>
-    /// <param name="statusBefore">The status when the command started.</param>
+    /// <param name="statusBefore">The status when the command started, or null for the drop of edits of a replaced
+    /// resource (<see cref="EndReplacedEditsDrop"/>), which has no status from before the command: the text of the
+    /// failure is then always added to the current status.</param>
     /// <remarks>
-    /// The status is chosen when the load fails, from the status at that moment. If it differs from the status
+    /// With a null <paramref name="statusBefore"/> the text of the failure is added to the current status, whatever
+    /// it is: an import of a batch of files sets its end status before the busy state ends, and the count of the
+    /// import must stay. Otherwise the status is chosen when the load fails, from the status at that moment. If it differs from the status
     /// before the command, something set it since: the stop of the command (a failed save, a refusal), or another
     /// command during the stopped command or during the read. The text of the failure is added after it, so both stay
     /// visible, as <see cref="EndOutsideChangeAsync"/> does for a change followed by a failed load. It does not claim
@@ -1872,7 +1876,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// status that was set after it. One limit: a stop whose status is the same text as the status before the command
     /// counts as no status.
     /// </remarks>
-    private async Task LoadAgainAfterStopAsync(ResourceItemViewModel row, string statusBefore)
+    private async Task LoadAgainAfterStopAsync(ResourceItemViewModel row, string? statusBefore)
     {
         try
         {
@@ -1890,7 +1894,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 : $"{AsSentence($"The resource could not be loaded again: {ErrorText.Of(ex)}")} "
                     + "Select another resource, then select this one again to load it.";
             var current = StatusMessage;
-            StatusMessage = current == statusBefore ? whatFailed : $"{AsSentence(current)} {whatFailed}";
+            StatusMessage = statusBefore != null && current == statusBefore ? whatFailed : $"{AsSentence(current)} {whatFailed}";
         }
     }
 

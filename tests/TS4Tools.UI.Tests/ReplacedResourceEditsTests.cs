@@ -483,6 +483,22 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task ImportBatchFiles_TheLoadAfterTheDropFails_TheEndStatusOfTheImportStaysAndTheFailureIsAdded()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        var row = await EditTheFirstStringTableAsync(vm);
+        vm.ResourceReadStartingForTesting = () => throw new InvalidOperationException("the viewer failed");
+
+        await vm.ImportBatchFilesAsync([ImportFile(), ImportOtherFile()], "test");
+        await vm.EditorRestoreTask;
+        await vm.ReplacedEditsNoticeTask;
+
+        row.IsDeleted.Should().BeTrue();
+        vm.StatusMessage.Should().StartWith("Imported 2 of 2 file(s). ", "the count of the import stays");
+        vm.StatusMessage.Should().Contain("the viewer failed");
+    }
+
+    [Fact]
     public async Task ImportBatchFiles_StoppedAfterTheDrop_ShowsTheStopReportOnlyAfterTheMessageIsClosed()
     {
         // The two dialogs open one at a time, in the order of the events: the stop report does not lie on top of the
