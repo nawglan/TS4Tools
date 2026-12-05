@@ -214,7 +214,8 @@
                  legacy_references/Sims4Tools/s4pe/MainForm.cs lines 107, 1985, 2056, 2064). -->
             <ctrl:StatusBarPanel x:Name="StatusBarLayout" MinTrailingWidth="160">
                 <DockPanel>
-                    <TextBlock DockPanel.Dock="Right" Text="{Binding ResourceCount, StringFormat='Resources: {0}'}"
+                    <TextBlock x:Name="ResourceCountTextBlock" DockPanel.Dock="Right"
+                               Text="{Binding ResourceCount, StringFormat='Resources: {0}'}"
                                Margin="16,0" VerticalAlignment="Center" IsVisible="{Binding HasOpenPackage}" />
                     <!-- With the bottom strip hidden (View menu) nothing else says that the list is filtered.
                          No legacy counterpart: the s4pe filter strip cannot be hidden. -->

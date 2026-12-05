@@ -78,7 +78,9 @@ public sealed class StatusBarPanel : Panel
 
         var leadingNeed = _leadingNeed;
         var trailingNeed = _trailingNeed;
-        if (leadingNeed + trailingNeed <= available) return (leadingNeed, trailingNeed);
+        // Both fit: the leading element gets all the width that the trailing one does not need, so that what it docks
+        // at its right (the count) stays next to the trailing element, as in the Grid that this panel replaced.
+        if (leadingNeed + trailingNeed <= available) return (available - trailingNeed, trailingNeed);
 
         // The trailing element gives way first, but not below its minimum (or its own need, when that is less).
         var floor = Math.Min(trailingNeed, MinTrailingWidth);

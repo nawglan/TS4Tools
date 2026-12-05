@@ -106,6 +106,21 @@ public sealed class StatusBarLayoutTests
             path.Bounds.Width.Should().BeApproximately(NeededWidth(path), 1);
         });
 
+    /// <summary>
+    /// As in the layout before issue #251: the count is next to the path, not next to the status. The side that holds
+    /// the status gets all the width that the path does not need.
+    /// </summary>
+    [Fact]
+    public Task CountIsNextToThePath_WhenEverythingFits() =>
+        WithWindowAsync(1270, "Ready", "/a/b.package", (window, status, path) =>
+        {
+            var count = window.FindControl<TextBlock>("ResourceCountTextBlock")!;
+            var countRight = count.TranslatePoint(new Point(count.Bounds.Width, 0), window)!.Value.X;
+            var pathLeft = path.TranslatePoint(new Point(0, 0), window)!.Value.X;
+            (pathLeft - countRight).Should().BeApproximately(16, 1, "only the margin of the count is between the two");
+            status.TranslatePoint(new Point(0, 0), window)!.Value.X.Should().BeApproximately(8, 1, "the status starts at the left edge");
+        });
+
     [Fact]
     public Task StatusThatCannotFit_IsTrimmedWithAnEllipsis_AndTheTooltipHoldsTheFullText() =>
         WithWindowAsync(500, LongStatus, LongPath, (_, status, path) =>
