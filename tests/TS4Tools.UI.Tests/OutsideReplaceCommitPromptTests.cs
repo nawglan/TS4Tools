@@ -31,6 +31,7 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
     private static readonly ResourceKey OtherKey = new(0x220557DA, 0, 0x2222);
     private static readonly ResourceKey TrimKey = new(PlatformTrimResource.TypeId, 0, 0x7777);
     private static readonly ResourceKey NameMapKey = new(0x0166038C, 0, 0);
+    private static readonly ResourceKey DamagedKey = new(0x220557DA, 0, 0x4444);
 
     /// <summary>A version of the platform trim that has no known layout: its wrapper refuses to write it.</summary>
     private const string UnwritableVersion = "0x00000006";
@@ -79,9 +80,12 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
     /// <summary>
     /// A package with two string tables ("Hello" and "Second"), a platform trim and a name map with one name. With
     /// <paramref name="secondTableWithTheSameKey"/>, the second string table has the key of the first one, so that the
-    /// DBC clean up replaces both with one merged table.
+    /// DBC clean up replaces both with one merged table. With <paramref name="withDamagedTable"/>, the package also
+    /// holds a string table that cannot be parsed (<see cref="DamagedKey"/>): its view has no editor and no wrapper, so
+    /// no command can write edits of it.
     /// </summary>
-    private async Task<string> CreatePackageFileAsync(bool secondTableWithTheSameKey = false, string name = "test.package")
+    private async Task<string> CreatePackageFileAsync(bool secondTableWithTheSameKey = false, string name = "test.package",
+        bool withDamagedTable = false)
     {
         var path = Path.Combine(_tempDir, name);
         await using var package = DbpfPackage.CreateNew();
@@ -91,6 +95,7 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         var nameMap = new NameMapResource(NameMapKey, ReadOnlyMemory<byte>.Empty);
         nameMap.Add(0x42, "original");
         package.AddResource(NameMapKey, nameMap.Data);
+        if (withDamagedTable) package.AddResource(DamagedKey, new byte[] { 1, 2, 3 });
         await package.SaveAsAsync(path);
         _fileSystem.SetupFile(path, []); // the recent-file existence check
         return path;
@@ -304,6 +309,30 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         vm.IsResourceDirty.Should().BeTrue("the edits that could not be committed stay");
         vm.CurrentResourceWrapper.Should().BeSameAs(wrapper);
         vm.IsPackageDirty.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ReplaceResource_EditsThatNoCommandCanWrite_Commit_AsksOnceAndReplaces()
+    {
+        // The view of a resource that cannot be parsed has no editor and no wrapper. It raises no edit signal, so the
+        // test sets the flag itself. Commit finds nothing that it can write (CommitResult.NothingToCommit) and leaves
+        // the edits. The prompt reports them as asked about (ResolvedEdits.EditsLeft), as for a save and a close (issue
+        // #246), so the replace goes on and does not ask the same question again.
+        var vm = await OpenAsync(await CreatePackageFileAsync(withDamagedTable: true));
+        await SelectAsync(vm, DamagedKey);
+        var row = vm.SelectedResource!;
+        vm.CurrentEditorViewModel.Should().NotBeAssignableTo<IResourceEditorViewModel>();
+        vm.IsResourceDirty = true;
+        var replacement = StringTable("replaced");
+        SetUpReplaceFile(replacement);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+
+        await vm.ReplaceResourceCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(30));
+
+        _dialogs.CommitPrompts.Should().ContainSingle("Commit left the edits, and they were asked about");
+        vm.StatusMessage.Should().Be($"Replaced with {replacement.Length:N0} bytes" + EditsDroppedNote,
+            "the edits that stay are dropped with the data that they were made on");
+        (await _package!.GetResourceDataAsync(row.Entry!)).ToArray().Should().Equal(replacement);
     }
 
     [Fact]

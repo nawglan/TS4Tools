@@ -222,21 +222,19 @@ public partial class MainWindowViewModel
         private static async Task<OutsideChangeTarget> FindEntryAndResolveEditsAsync(MainWindowViewModel vm,
             StoppableRun run, ResourceItemViewModel item, IResourceIndexEntry entry, int packageSession)
         {
-            // The edits of an answer that left them as they were (see below), or null. A token and not the edit state
-            // alone: an edit made after the answer does not change the edit state of a loaded resource, and those new
-            // edits were not asked about.
-            EditToken? unchangedAfterAnswer = null;
+            // The edits that the last prompt asked about and left in the editor (ResolvedEdits.EditsLeft, see below),
+            // or null. A token and not the edit state alone: an edit made after the answer does not change the edit
+            // state of a loaded resource, and those new edits were not asked about.
+            EditToken? editsAsked = null;
             while (true)
             {
                 var lookup = await ResolveEntryAfterAwaitAsync(vm, item, entry, packageSession);
                 if (lookup.Entry is not { } current) return OutsideChangeTarget.NotFound(lookup.Failure);
-                if (!vm.IsResourceDirty || !IsRowOf(vm._loadedResourceItem, item, current)
-                    || (unchangedAfterAnswer is { } same && vm.CurrentEditToken() == same))
+                if (!vm.HasUnaskedEdits(editsAsked) || !IsRowOf(vm._loadedResourceItem, item, current))
                 {
                     return OutsideChangeTarget.Found(current);
                 }
 
-                var asked = vm.CurrentEditToken();
                 var resolved = await vm.ResolvePendingResourceEditsCoreAsync(
                     ActionAfterDiscard.EmptyEditorAndKeepSelection, EndedEditsAnswer.DecideAgain);
 
@@ -248,11 +246,12 @@ public partial class MainWindowViewModel
                 // it only when the package is gone, with no await after its test.
                 if (vm.IsPackageGone(packageSession)) return OutsideChangeTarget.NotFound(EntryLookupFailure.Gone);
 
-                // Done with the edits as they were: Commit found nothing that can be written
+                // Done with edits left in the editor: Commit found nothing that can be written
                 // (CommitResult.NothingToCommit), and a save goes on then. The change goes on too, and does not ask the
                 // same question again. The edits that stay are dropped with the data that they were made on
-                // (EndOutsideChangeAsync, CommitEditedDataAsync).
-                if (resolved.Step == AwaitedStepResult.Done && vm.CurrentEditToken() == asked) unchangedAfterAnswer = asked;
+                // (EndOutsideChangeAsync, CommitEditedDataAsync). The prompt reports them, as for Save, Save As and
+                // the close: one rule for all callers (issue #246).
+                editsAsked = resolved.EditsLeft;
 
                 // The newest record counts: a later Discard can only follow a load of the row after the first one.
                 if (resolved.EditorEmptied is { } emptied) run.EditorEmptied = emptied;

@@ -416,6 +416,69 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
         vm.PackagePath.Should().Be(SavedPath);
     }
 
+    /// <summary>
+    /// While the first commit prompt is open, the user selects the table that cannot be parsed. The question of the
+    /// selection change gets Discard, which drops the edits of the first prompt, and the user marks the new view as
+    /// changed. The answer Discard to the first prompt is then for edits that are gone, so the prompt asks about the
+    /// new edits, and Commit leaves them (CommitResult.NothingToCommit). Queue: the first prompt, the selection change,
+    /// the question about the new edits.
+    /// </summary>
+    private void EndTheEditsAndMakeEditsThatNoCommandCanWriteWhileThePromptIsOpen(MainWindowViewModel vm)
+    {
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the first prompt, about the string table
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the selection change
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the question about the new edits
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            vm.SelectedResource = vm.Resources.First(r => r.Key == DamagedKey);
+            await vm.PendingSelectionTask;
+            vm.CurrentEditorViewModel.Should().NotBeAssignableTo<IResourceEditorViewModel>();
+            vm.IsResourceDirty = true;
+        };
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SaveFromTheMenu_TheEditsEndWhileThePromptIsOpen_ThePromptAsksAboutTheNewEdits_SaveAsDoesNotAskAgain(
+        bool saveAs)
+    {
+        // Issue #246: the edits that were asked about are the ones that the prompt reports (ResolvedEdits.EditsLeft),
+        // here the edits of its question about the new edits. A rule that compares the edits before the first prompt
+        // with the edits after it would find other edits and ask a fourth time after the picker.
+        var vm = await NewPackageWithCommittedEditAsync(withDamagedTable: true);
+        EditStringTable(vm, "edited");
+        EndTheEditsAndMakeEditsThatNoCommandCanWriteWhileThePromptIsOpen(vm);
+        _dialogs.SavePaths.Enqueue(SavedPath);
+
+        await (saveAs ? vm.SaveAsCommand : vm.SaveCommand).ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(30));
+
+        _dialogs.CommitPrompts.Should().HaveCount(3, "Save As does not ask again about the edits that Commit left");
+        vm.PackagePath.Should().Be(SavedPath);
+        vm.IsPackageDirty.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(CloseKind.Package)]
+    [InlineData(CloseKind.Window)]
+    public async Task Close_TheEditsEndWhileThePromptIsOpen_ThePromptAsksAboutTheNewEdits_SavesAndCloses(
+        CloseKind kind)
+    {
+        // As above, for the close (StoppableRun.EditsAsked): the edits that Commit left were asked about, so Save As
+        // does not ask again and the close does not stop for them.
+        var vm = await NewPackageWithCommittedEditAsync(withDamagedTable: true);
+        EditStringTable(vm, "edited");
+        EndTheEditsAndMakeEditsThatNoCommandCanWriteWhileThePromptIsOpen(vm);
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.Save);
+        _dialogs.SavePaths.Enqueue(SavedPath);
+
+        var closes = await CloseAsync(vm, kind);
+
+        _dialogs.CommitPrompts.Should().HaveCount(3, "Save As does not ask again about the edits that Commit left");
+        closes.Should().BeTrue();
+        File.Exists(SavedPath).Should().BeTrue();
+    }
+
     [Fact]
     public async Task SaveAsFromTheMenu_ChangedFlagWithNoLoadedResource_SavesWithNoPrompt()
     {

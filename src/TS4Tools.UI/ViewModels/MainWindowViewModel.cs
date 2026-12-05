@@ -1382,7 +1382,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private readonly record struct ResolvedEdits
     {
         private ResolvedEdits(AwaitedStepResult step, EditorEmptiedByDiscard? editorEmptied, string? stopStatus,
-            EditToken? editsLeft = null)
+            EditToken? editsLeft)
         {
             Step = step;
             EditorEmptied = editorEmptied;
@@ -1409,35 +1409,45 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         public string? StopStatus { get; }
 
         /// <summary>
-        /// Set only with Done: the token of the uncommitted edits that the method knows about and left in the editor.
+        /// Set only with Done: the token of the uncommitted edits that the method asked about and left in the editor.
         /// These are edits that no command can write, after the answer Commit
-        /// (<see cref="CommitResult.NothingToCommit"/>), or edits with no loaded row, which no prompt can name. Null
-        /// if it left none that it knows about: nothing was uncommitted, a Commit wrote the edits, or a Discard dropped
-        /// them. Always null with <see cref="EndedEditsAnswer.DecideAgain"/> when the edits of the prompt ended while
-        /// it was open: the caller decides again, and the editor can hold new edits then. The method takes the token
-        /// with no await after the commit. A caller that later drops what the editor holds (Save As,
-        /// a close) compares the edits of that moment with this token: edits with another token were made after the
-        /// answer, for example in another row while the load after a Discard read its data, and nobody asked about
-        /// them. Such a caller must not read <see cref="CurrentEditToken"/> after the method returns and take that
-        /// for the edits that were asked about.
+        /// (<see cref="CommitResult.NothingToCommit"/>), or edits with no loaded row, which no prompt can name. If the
+        /// edits of the prompt ended while it was open and the method asked about the new edits
+        /// (<see cref="EndedEditsAnswer.StopAfterCommitAndAskAboutNewEdits"/>), it is the token of the edits that the
+        /// last prompt left. Null if it left none that it asked about: nothing was uncommitted, a Commit wrote the
+        /// edits, or a Discard dropped them. Always null with <see cref="EndedEditsAnswer.DecideAgain"/> when the
+        /// edits of the prompt ended while it was open: the caller decides again, and the editor can hold new edits
+        /// then. The method takes the token with no await after the answer or the commit.
+        /// <para>
+        /// This is the one rule for which edits a prompt asked about (issue #246). Every caller that must not drop
+        /// edits that nobody asked about takes this value: Save and Save As from the menu, the loop of Save As, the
+        /// close (<see cref="StoppableRun.EditsAsked"/>) and a change from outside the editor. Each compares the
+        /// edits of a later moment with it (<see cref="HasUnaskedEdits"/>): edits with another token were made after
+        /// the answer, for example in another row while the load after a Discard read its data, and nobody asked about
+        /// them. A caller must not read <see cref="CurrentEditToken"/> after the method returns and take that for the
+        /// edits that were asked about, and must not compare the tokens before and after the call: after the
+        /// question about new edits, the edits that were asked about last are not the edits of the start.
+        /// </para>
         /// </summary>
         public EditToken? EditsLeft { get; }
 
-        /// <summary>No edits are left to ask about, or they were committed or discarded.</summary>
+        /// <summary>The edits were committed or discarded, or the method left them in the editor.</summary>
+        /// <param name="editsLeft">See <see cref="EditsLeft"/>. Required, with no default: each Done says which edits
+        /// it left, so that a new path cannot leave edits and report none. Such a path would make Save As ask the same
+        /// question with no end, and the menu commands and the close ask a second time.</param>
         /// <param name="editorEmptied">The editor area that a Discard emptied, if any.</param>
-        /// <param name="editsLeft">See <see cref="EditsLeft"/>.</param>
-        public static ResolvedEdits Done(EditorEmptiedByDiscard? editorEmptied = null, EditToken? editsLeft = null) =>
+        public static ResolvedEdits Done(EditToken? editsLeft, EditorEmptiedByDiscard? editorEmptied = null) =>
             new(AwaitedStepResult.Done, editorEmptied, null, editsLeft);
 
         /// <summary>The package of the prompt is no longer open.</summary>
-        public static ResolvedEdits PackageGone() => new(AwaitedStepResult.PackageGone, null, null);
+        public static ResolvedEdits PackageGone() => new(AwaitedStepResult.PackageGone, null, null, null);
 
         /// <summary>The user answered Cancel. No status was set.</summary>
-        public static ResolvedEdits Cancelled() => new(AwaitedStepResult.Stopped, null, null);
+        public static ResolvedEdits Cancelled() => new(AwaitedStepResult.Stopped, null, null, null);
 
         /// <summary>The answer could not be carried out, and <paramref name="status"/> says why.</summary>
         /// <param name="status">The status that the method set.</param>
-        public static ResolvedEdits Stopped(string status) => new(AwaitedStepResult.Stopped, null, status);
+        public static ResolvedEdits Stopped(string status) => new(AwaitedStepResult.Stopped, null, status, null);
     }
 
     /// <summary>
@@ -1562,7 +1572,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // again (ChangeFromOutsideEditorAsync). Cancel stops it, as always. A save and a close keep the order below.
         if (whenEditsEnded == EndedEditsAnswer.DecideAgain && _editState != asked)
         {
-            return choice == CommitPromptResult.Cancel ? ResolvedEdits.Cancelled() : ResolvedEdits.Done();
+            // The edits that it asked about ended, so it left none that it asked about.
+            return choice == CommitPromptResult.Cancel ? ResolvedEdits.Cancelled() : ResolvedEdits.Done(editsLeft: null);
         }
 
         // A batch can start while the prompt is open: an import takes the busy state only after its file picker,
@@ -1595,6 +1606,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 return ResolvedEdits.Stopped(EditsEndedWhilePromptOpen);
             }
 
+            // The result of the question about the new edits is the result of this call: its EditsLeft names the
+            // edits that were asked about last, not the edits that this prompt asked about (issue #246).
             return await ResolvePendingResourceEditsCoreAsync(afterDiscard, whenEditsEnded);
         }
 
@@ -1642,7 +1655,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (selected == null)
         {
             ClearSelectionDetails();
-            return ResolvedEdits.Done();
+            return ResolvedEdits.Done(editsLeft: null);
         }
 
         SelectedResourceTypeName = selected.TypeName;
@@ -1651,7 +1664,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // The record goes only to the caller of this call, which keeps it in a local StoppableRun until its exit
         // (RunStoppableAsync). No field holds it, so a later command cannot see it.
-        return ResolvedEdits.Done(new EditorEmptiedByDiscard(selected, packageSession, _detailsLoadVersion));
+        return ResolvedEdits.Done(editsLeft: null,
+            new EditorEmptiedByDiscard(selected, packageSession, _detailsLoadVersion));
     }
 
     /// <summary>
@@ -1691,7 +1705,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // The read awaited. If another command closed the package or opened another one meanwhile, the load
         // was out of date and returned with no error. The save stops then, as after the prompt.
         if (IsPackageGone(packageSession)) return ResolvedEdits.PackageGone();
-        return ResolvedEdits.Done();
+
+        // The Discard dropped the edits that the prompt asked about. Edits made in another row during the read were
+        // not asked about, so they are not reported (not CurrentEditToken()).
+        return ResolvedEdits.Done(editsLeft: null);
     }
 
     /// <summary>
@@ -1810,7 +1827,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         /// <summary>
         /// The token of the uncommitted edits that stayed in the editor after the commit prompt of this run, or null
-        /// if none stayed (or the run had no prompt). The user was asked about these edits, and about no others.
+        /// if none stayed (or the run had no prompt). The user was asked about these edits, and about no others. The
+        /// close sets it from <see cref="ResolvedEdits.EditsLeft"/>.
         /// </summary>
         public EditToken? EditsAsked { get; set; }
     }
@@ -2676,7 +2694,6 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         var asked = editsAsked;
         while (HasUnaskedEdits(asked))
         {
-            var edits = CurrentEditToken();
             var resolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadNowAndStopIfItFails);
             if (resolved.Step == AwaitedStepResult.Stopped)
             {
@@ -2696,14 +2713,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             if (IsPackageGone(packageSession) || _package is not { } current) return AwaitedStepResult.PackageGone;
             package = current;
 
-            // The edits that the prompt left in the editor were asked about. Today the prompt reports every such
-            // edit in EditsLeft (edits that no command can write, and edits with no loaded row, where it returns with
-            // no await), and that ends the loop. The part after ?? is a guard for a later change of the prompt: a
-            // Done that leaves the edits of the start of the turn and reports none would start the same turn again,
-            // with no end, and with no await it would stop the window. So those edits count as asked about also
-            // then. No path gets there today, so no test covers the guard alone. Other edits were made after the
-            // answer, and the next turn asks about them.
-            asked = resolved.EditsLeft ?? (CurrentEditToken() == edits ? edits : null);
+            // The edits that the prompt left in the editor were asked about: the prompt reports them in EditsLeft, the
+            // one rule of every caller (issue #246). Other edits were made after the answer, and the next turn asks
+            // about them. The loop ends: each Done names the edits that it left (the factory has no default for them),
+            // and the only Done with no await (edits with no loaded row, or no edits) names the edits in the editor
+            // then, so a turn with no await always ends the loop. Every other turn waits for an answer of the user.
+            asked = resolved.EditsLeft;
         }
 
         var match = string.IsNullOrEmpty(PackagePath) ? FileMatch.Different : FileIdentity.Compare(path, PackagePath);
@@ -2767,11 +2782,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
     /// <summary>
     /// True if the editor has uncommitted edits that no prompt asked about: edits whose token is not
-    /// <paramref name="editsAsked"/>. Save As and a close must not drop them with no question
-    /// (<see cref="SavePackageAsWithResultAsync"/>, <see cref="EditedSinceCloseAsked"/>).
+    /// <paramref name="editsAsked"/>. Save As, a close and a change from outside the editor must not drop them with no
+    /// question (<see cref="SavePackageAsWithResultAsync"/>, <see cref="EditedSinceCloseAsked"/>,
+    /// <see cref="OutsideChange"/>).
     /// </summary>
     /// <param name="editsAsked">The token of the edits that a prompt asked about and left in the editor
-    /// (<see cref="ResolvedEdits.EditsLeft"/>, or the edits that a turn of the loop of Save As left), or null.</param>
+    /// (<see cref="ResolvedEdits.EditsLeft"/>), or null.</param>
     private bool HasUnaskedEdits(EditToken? editsAsked) => CurrentEditToken() is { } edits && edits != editsAsked;
 
     /// <summary>
