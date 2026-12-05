@@ -326,11 +326,16 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
         var vm = await OpenAsync(await CreatePackageFileAsync());
         var row = await EditTheFirstStringTableAsync(vm);
 
-        var entry = vm.NewResource(StblKey, StringTable("new"), ImportDuplicateHandling.Replace, compress: false,
-            out var editsDroppedOf);
+        var added = vm.NewResourceForOutsideChange(StblKey, StringTable("new"), ImportDuplicateHandling.Replace,
+            compress: false, replacing: null);
 
-        entry.Should().NotBeNull();
-        editsDroppedOf.Should().BeSameAs(row);
+        added.Should().NotBeNull();
+        added!.Entry.Should().NotBeSameAs(row.Entry, "the add made a new entry");
+        added.Entry.Key.Should().Be(StblKey);
+        added.Entry.IsDeleted.Should().BeFalse();
+        (await StringTableValueAsync(added.Entry)).Should().Be("new", "the new entry holds the data of the add");
+        vm.IsPackageDirty.Should().BeTrue("a value comes only from a complete add, which marks the package changed");
+        added.EditsDroppedOf.Should().BeSameAs(row);
         row.IsDeleted.Should().BeTrue();
         vm.IsResourceDirty.Should().BeFalse("the edits were dropped");
         vm.CurrentEditorViewModel.Should().BeNull("the editor of the dropped edits is gone");
@@ -346,11 +351,19 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
     {
         var vm = await OpenAsync(await CreatePackageFileAsync());
         await SelectAsync(vm, StblKey);
+        var old = vm.Resources.First(r => r.Key == StblKey).Entry;
+        vm.IsPackageDirty.Should().BeFalse();
 
-        vm.NewResource(StblKey, StringTable("new"), ImportDuplicateHandling.Replace, compress: false,
-            out var editsDroppedOf).Should().NotBeNull();
+        var added = vm.NewResourceForOutsideChange(StblKey, StringTable("new"), ImportDuplicateHandling.Replace,
+            compress: false, replacing: null);
+        added.Should().NotBeNull();
+        added!.Entry.Should().NotBeSameAs(old, "the add made a new entry");
+        added.Entry.IsDeleted.Should().BeFalse();
+        old!.IsDeleted.Should().BeTrue("the add marked the replaced entry deleted");
+        (await StringTableValueAsync(added.Entry)).Should().Be("new");
+        vm.IsPackageDirty.Should().BeTrue("a value comes only from a complete add, which marks the package changed");
 
-        editsDroppedOf.Should().BeNull();
+        added.EditsDroppedOf.Should().BeNull();
         vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>("the editor stays as it was");
     }
 

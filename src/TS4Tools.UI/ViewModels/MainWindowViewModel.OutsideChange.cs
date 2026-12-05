@@ -1,3 +1,5 @@
+using TS4Tools.Package;
+
 namespace TS4Tools.UI.ViewModels;
 
 /// <summary>
@@ -24,26 +26,116 @@ public partial class MainWindowViewModel
     private interface IOutsideChangeResult
     {
         /// <summary>
-        /// Whether the command goes on (the data was written). False if it stopped: the run then loads the row again
-        /// if a Discard at the question emptied the editor area (<see cref="RestoreEditorAfterStop"/>).
+        /// The end step of a write that went on (the data was written), which the entry point runs; null if the
+        /// command stopped or the write refused. With null the run loads the row again if a Discard at the question
+        /// emptied the editor area (<see cref="RestoreEditorAfterStop"/>). By convention a write takes the value
+        /// from <see cref="ReplaceInPlace"/> or from <see cref="OutsideChangeEnd.Added"/> (issue #241); the remarks of
+        /// <see cref="ChangeFromOutsideEditorAsync"/> list what the compiler does not enforce.
         /// </summary>
-        bool GoesOn { get; }
+        OutsideChangeEnd? End { get; }
+    }
+
+    /// <summary>
+    /// What the entry point does after a write that went on (<see cref="ChangeFromOutsideEditorAsync"/>): it sets
+    /// <see cref="Status"/> and, if the data of an entry was replaced in place, loads the resource again
+    /// (<see cref="EndOutsideChangeAsync"/>). The constructor is private, so only the two factories make a value: an
+    /// end in place always has the note of a marked entry, and an end of a new entry always has the note of dropped
+    /// edits (issue #241). The compiler does not make a write use them: a write can drop the value and return no end,
+    /// or build a status by hand (see the list in the remarks of <see cref="ChangeFromOutsideEditorAsync"/>).
+    /// </summary>
+    private sealed class OutsideChangeEnd
+    {
+        private OutsideChangeEnd(IResourceIndexEntry? changedInPlace, string status)
+        {
+            ChangedInPlace = changedInPlace;
+            Status = status;
+        }
+
+        /// <summary>
+        /// The entry whose data was replaced in place, or null if the data went into a new entry (the selection of its
+        /// row loads it).
+        /// </summary>
+        public IResourceIndexEntry? ChangedInPlace { get; }
+
+        /// <summary>The status of the change, with its notes.</summary>
+        public string Status { get; }
+
+        /// <summary>
+        /// The data of <paramref name="entry"/> was replaced. By convention only <see cref="ReplaceInPlace"/> calls it
+        /// (the compiler does not enforce that: it is a member of a nested class of the view model). A resource
+        /// that is only marked deleted gets the data too and keeps its mark (issue #168): the status says so, because
+        /// the next save drops it. The mark is read here, at the write, so the status is about the state at the time
+        /// of the change.
+        /// </summary>
+        /// <param name="entry">The entry whose data was replaced.</param>
+        /// <param name="status">The status of the command, such as "Resource updated from hex editor".</param>
+        public static OutsideChangeEnd InPlace(IResourceIndexEntry entry, string status) =>
+            new(entry, status + MarkedDeletedNote(entry.IsDeleted));
+
+        /// <summary>
+        /// The data went into a new entry that replaces the resource (<see cref="NewResourceForOutsideChange"/>). If
+        /// that dropped uncommitted edits in the editor (<see cref="SupersedeEntry"/>), the status says so
+        /// (<see cref="EditsDroppedNote"/>, issue #241 point 3). The drop is read from <paramref name="added"/>, a value
+        /// that only a complete add makes (<see cref="NewResourceResult.TryAdd"/>) and that always has an entry, so this
+        /// end is only made for an add, and it cannot leave the note out.
+        /// </summary>
+        /// <param name="added">The result of <see cref="NewResourceForOutsideChange"/>.</param>
+        /// <param name="status">The status of the command, such as "Added resource: ...".</param>
+        public static OutsideChangeEnd Added(NewResourceResult added, string status) =>
+            new(null, status + (added.EditsDroppedOf != null ? EditsDroppedNote : string.Empty));
     }
 
     /// <summary>
     /// The result of a write that replaced the data of an entry in place (Replace Resource, the hex editor), or of its
     /// stop (<see cref="None"/>).
     /// </summary>
-    /// <param name="Entry">The entry whose data was replaced; null if the command stopped.</param>
-    /// <param name="MarkedDeleted">Whether the entry was marked deleted at the write. It is read at the write, so the
-    /// status is about the state at the time of the change (issue #168).</param>
-    private readonly record struct EntryWrite(IResourceIndexEntry? Entry, bool MarkedDeleted) : IOutsideChangeResult
+    /// <param name="End">The end step from <see cref="ReplaceInPlace"/>; null if the command stopped or the write
+    /// refused.</param>
+    private readonly record struct InPlaceWrite(OutsideChangeEnd? End) : IOutsideChangeResult
     {
         /// <summary>The command stopped: nothing was written.</summary>
-        public static EntryWrite None => default;
+        public static InPlaceWrite None => default;
+    }
 
-        /// <inheritdoc/>
-        public bool GoesOn => Entry != null;
+    /// <summary>
+    /// The one write in place of a change from outside the editor: Replace Resource, the hex editor, and the commit of
+    /// the text editor or a helper into a resource that is marked deleted (issue #241 point 2, issue #181 point 3). It
+    /// replaces the data of <paramref name="current"/>, brings the rows up to date and marks the package changed.
+    /// </summary>
+    /// <param name="package">The open package, from the entry point (the lookup found the entry in it, with no await
+    /// since).</param>
+    /// <param name="item">The row of the resource, captured before the await of the command.</param>
+    /// <param name="current">The entry that the lookup found.</param>
+    /// <param name="data">The new data.</param>
+    /// <param name="status">The status of the command if the write is done.</param>
+    /// <returns>The end step, or null if the package may not be changed (<see cref="EnsureWritable"/> then set the
+    /// status, such as "Package is read-only").</returns>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1680-1688 (ResourceReplace: ReplaceResource, then
+    /// IsPackageDirty = true). Before issue #241 the hex editor and Replace Resource each had a copy. The copies
+    /// differed in three places, and this method keeps the behavior that is right for both:
+    /// <list type="bullet">
+    /// <item>Replace Resource called <see cref="EnsureWritable"/>; the hex editor did not. The hex editor can be started
+    /// on a package that is open read-only, and then its write threw in the package ("Hex editor error: Package is
+    /// read-only."). The check is here for both now, and the hex editor says that its changes were not applied, as the
+    /// text editor and a helper do. The other checks of EnsureWritable (the busy state, a save) cannot refuse here:
+    /// the entry point waited until the busy state was released, with no await since.</item>
+    /// <item>Replace Resource set the size of a row that no entry backs; the hex editor did not. The rows of the open
+    /// package always have an entry, so this changes nothing for either command. It stays, as the row of a resource
+    /// with no entry would show its old size otherwise.</item>
+    /// <item>One called SetPackageDirty(true), the other MarkPackageDirty(), which does the same.</item>
+    /// </list>
+    /// </remarks>
+    private OutsideChangeEnd? ReplaceInPlace(DbpfPackage package, ResourceItemViewModel item,
+        IResourceIndexEntry current, ReadOnlyMemory<byte> data, string status)
+    {
+        if (!EnsureWritable()) return null;
+
+        package.ReplaceResource(current, data);
+        if (item.Entry == null) item.FileSize = current.MemorySize;
+        RefreshItemsFor(current);
+        SetPackageDirty(true);
+        return OutsideChangeEnd.InPlace(current, status);
     }
 
     /// <summary>
@@ -51,12 +143,14 @@ public partial class MainWindowViewModel
     /// editor, the commit of the text editor or a helper, Add Resource that replaces a resource). Call it after the
     /// last await of the command. It waits until no operation holds the busy state, finds the entry of the resource
     /// again, and, if the resource is loaded in the built-in editor with uncommitted edits, asks whether to commit them
-    /// (issue #227). Then it calls <paramref name="write"/> with the entry, with no await in between, or
-    /// <paramref name="stop"/> if the command must stop. If the command stops after a Discard at the question emptied
-    /// the editor area, the row is loaded again.
+    /// (issue #227). Then it calls <paramref name="write"/> with the open package and the entry, with no await in
+    /// between, or <paramref name="stop"/> if the command must stop. If the write went on, it ends the change: it sets
+    /// the status of the write and loads the resource again if its data was replaced in place
+    /// (<see cref="IOutsideChangeResult.End"/>, <see cref="EndOutsideChangeAsync"/>). If the command stops after a
+    /// Discard at the question emptied the editor area, the row is loaded again.
     /// </summary>
-    /// <typeparam name="T">The result of the command. It says whether the command goes on
-    /// (<see cref="IOutsideChangeResult.GoesOn"/>).</typeparam>
+    /// <typeparam name="T">The result of the command. It says whether the command goes on, and how it ends
+    /// (<see cref="IOutsideChangeResult.End"/>).</typeparam>
     /// <param name="item">The row of the resource, captured before the await of the command.</param>
     /// <param name="entry">The entry of the resource, captured with <paramref name="item"/>.</param>
     /// <param name="packageSession"><see cref="_packageSession"/>, captured with <paramref name="entry"/>.</param>
@@ -64,11 +158,14 @@ public partial class MainWindowViewModel
     /// gone (<see cref="OutsideChangeTarget.NotFound"/>), the user answered Cancel
     /// (<see cref="OutsideChangeTarget.PromptCancelled"/>), or the answer could not be carried out
     /// (<see cref="OutsideChangeTarget.EditsNotResolved"/>). <see cref="OutsideChangeTarget.StopReason"/> gives the
-    /// reason for the status of the command. Its result must not go on. If it does, the run still counts as stopped
-    /// (see <see cref="OutsideChange.RunAsync"/>), so the restore of the editor area is never skipped.</param>
-    /// <param name="write">Called with the entry to write into. It writes with no await (it is not async), and it can
-    /// still refuse (a read-only package), with a result that does not go on.</param>
-    /// <returns>The result of <paramref name="stop"/> or <paramref name="write"/>.</returns>
+    /// reason for the status of the command (<see cref="OutsideChangeTarget.StopReason"/>), and the stop sets that
+    /// status. Its result must not go on. If it does, the run still counts as stopped and nothing is ended (see
+    /// <see cref="OutsideChange.RunAsync"/>), so the restore of the editor area is never skipped.</param>
+    /// <param name="write">Called with the open package and the entry to write into. It writes with no await (it is
+    /// not async). A write in place goes through <see cref="ReplaceInPlace"/>, a new entry through
+    /// <see cref="NewResourceForOutsideChange"/>; the end step of its result comes from them. It can still refuse (a
+    /// read-only package), with a result that does not go on; it then sets the status that says why.</param>
+    /// <returns>The result of <paramref name="stop"/> or <paramref name="write"/>, after the end step.</returns>
     /// <remarks>
     /// What the compiler enforces: the lookup and the question (FindEntryAndResolveEditsAsync,
     /// ResolveEntryAfterAwaitAsync and LookUpEntryToChange) are private members of the nested class
@@ -77,7 +174,20 @@ public partial class MainWindowViewModel
     /// question. For such a command the run record of the question (<see cref="StoppableRun"/>) is made and ended
     /// here, so it cannot drop the record of a Discard. The write and the stop are synchronous delegates whose result
     /// implements <see cref="IOutsideChangeResult"/>, so they cannot be async lambdas, and nothing can await between
-    /// the lookup and the write.
+    /// the lookup and the write. The end step is part of this method (issue #241 point 1): a result that goes on is a
+    /// result with an end (<see cref="IOutsideChangeResult.End"/>), and this method awaits
+    /// <see cref="EndOutsideChangeAsync"/> with it: a write that returns the end of <see cref="ReplaceInPlace"/> gets
+    /// the load of the new data. The drop of uncommitted edits by a new entry is part of the end too (issue #241 point
+    /// 3): <see cref="OutsideChangeEnd.Added"/> takes the result of <see cref="NewResourceForOutsideChange"/>, which
+    /// only a complete add makes (<see cref="NewResourceResult.TryAdd"/>) and which carries the drop, so an end of a new
+    /// entry always has the note. The write gets the
+    /// open package from here, so it does not test <see cref="_package"/> again.
+    /// <para>
+    /// The order of the text editor and a helper is kept: they record that their data is applied before the load, so a
+    /// load that fails does not make the edit count as not applied. They record it in the write (the callback of
+    /// <see cref="AfterEditAsync"/>), which runs before the end step, with no await in between. The hex editor records
+    /// it in its write too.
+    /// </para>
     /// <para>
     /// What it does not enforce, and why the convention is enough there. C# cannot stop a member of the view model from
     /// going around this method:
@@ -91,24 +201,32 @@ public partial class MainWindowViewModel
     /// <see cref="EndedEditsAnswer.DecideAgain"/>. These members are private to the view model, not to this entry
     /// point, because a save and a close use them too.</item>
     /// <item>The write delegate can start a task and not await it.</item>
-    /// <item>The end step is not part of this method. After a write in place, every caller calls
-    /// <see cref="EndOutsideChangeAsync"/> itself (Replace Resource, the hex editor, the text editor, a helper), which
-    /// sets the status and loads the resource again. A command that forgets it leaves the editor on the old data, and
-    /// a commit from the editor then writes the old data over the new.</item>
+    /// <item>The write delegate can write in place with the package that it gets (<c>package.ReplaceResource</c>) and
+    /// not through <see cref="ReplaceInPlace"/>, and then make no end, or an end with
+    /// <see cref="OutsideChangeEnd.InPlace"/> by hand. A result with no end means that nothing was written, so the
+    /// load is skipped. Only the code review sees such a write.</item>
+    /// <item>The write delegate can call <see cref="ReplaceInPlace"/> and drop its return value (for example
+    /// <c>return InPlaceWrite.None;</c>). The data is then written, and the load and the status of the end are
+    /// skipped.</item>
+    /// <item>The write delegate can build its status by hand from <see cref="NewResourceResult.Entry"/> and not through
+    /// <see cref="OutsideChangeEnd.Added"/>, and then leave out the note of dropped edits.</item>
     /// </list>
     /// Every command that writes the data of a resource after an await is listed in the summary, and a new one must use
-    /// this method and end with <see cref="EndOutsideChangeAsync"/>: the code review checks that, as the tests of
-    /// issues #227 and #238 check the commands that exist. This is enough for now, because the list is short and each
-    /// command has tests. A follow-up change moves the end step into this method.
+    /// this method and write through <see cref="ReplaceInPlace"/> or <see cref="NewResourceForOutsideChange"/>: the
+    /// code review checks that, as the tests of issues #227, #238 and #241 check the commands that exist. This is
+    /// enough, because the list is short, each command has tests, and a write that goes around those two methods is a
+    /// direct call into the package that stands out in a review.
     /// </para>
     /// <para>
     /// A replace that adds a new entry and marks the old one deleted (Add Resource, the commit of the text editor or a
     /// helper, an import, the DBC clean up) goes through <see cref="SupersedeEntry"/>, which drops uncommitted edits of
     /// the old entry with no await. The compiler does not enforce it, but every replace of that kind goes through
-    /// <see cref="NewResource"/> or the DBC clean up, which call it. A command that asks here first keeps the question:
-    /// the drop only catches edits that are left after it. An operation that holds the busy state (an import, the DBC
-    /// clean up, a merge of names) cannot ask, because no commit is possible then: it drops the edits, and a message
-    /// says so (SupersedeEntry and EndReplacedEditsDrop, MergeNameMapCoreAsync).
+    /// <see cref="NewResourceResult.TryAdd"/> (which <see cref="NewResource"/> and
+    /// <see cref="NewResourceForOutsideChange"/> call) or the DBC clean up, which call it. A
+    /// command that asks here first keeps the question: the drop only catches edits that are left after it, and the
+    /// end step says so in the status. An operation that holds the busy state (an import, the DBC clean up, a merge of
+    /// names) cannot ask, because no commit is possible then: it drops the edits, and a message says so
+    /// (SupersedeEntry and EndReplacedEditsDrop, MergeNameMapCoreAsync).
     /// </para>
     /// <para>
     /// The source, the planned differences from legacy and the cases of the question are in the remarks of
@@ -116,7 +234,7 @@ public partial class MainWindowViewModel
     /// </para>
     /// </remarks>
     private Task<T> ChangeFromOutsideEditorAsync<T>(ResourceItemViewModel item, IResourceIndexEntry entry,
-        int packageSession, Func<OutsideChangeTarget, T> stop, Func<IResourceIndexEntry, T> write)
+        int packageSession, Func<OutsideChangeTarget, T> stop, Func<DbpfPackage, IResourceIndexEntry, T> write)
         where T : IOutsideChangeResult =>
         OutsideChange.RunAsync(this, item, entry, packageSession, stop, write);
 
@@ -180,25 +298,40 @@ public partial class MainWindowViewModel
         /// editor area.
         /// </summary>
         /// <remarks>
-        /// The run goes on only if <paramref name="write"/> was called and its result goes on. The result of
-        /// <paramref name="stop"/> never counts as going on, even if its <see cref="IOutsideChangeResult.GoesOn"/> is
-        /// true: else a stop after a Discard would leave the row selected with an empty editor area, which is the defect
-        /// of issue #238 point 2.
+        /// The run goes on only if <paramref name="write"/> was called and its result has an end
+        /// (<see cref="IOutsideChangeResult.End"/>). The result of <paramref name="stop"/> never counts as going on, even
+        /// if it has an end: else a stop after a Discard would leave the row selected with an empty editor area, which
+        /// is the defect of issue #238 point 2. Its end is not run either.
+        /// <para>
+        /// The end step runs after the run, as the callers ran it before issue #241: the run that goes on restores
+        /// nothing, so the order is the same. The write ran before it with no await in between, so what a write
+        /// records (the text editor, a helper and the hex editor record that their data is applied) is recorded
+        /// before the load.
+        /// </para>
         /// </remarks>
         public static async Task<T> RunAsync<T>(MainWindowViewModel vm, ResourceItemViewModel item,
             IResourceIndexEntry entry, int packageSession, Func<OutsideChangeTarget, T> stop,
-            Func<IResourceIndexEntry, T> write)
+            Func<DbpfPackage, IResourceIndexEntry, T> write)
             where T : IOutsideChangeResult
         {
             var outcome = await vm.RunStoppableForResultAsync(async run =>
             {
                 var target = await FindEntryAndResolveEditsAsync(vm, run, item, entry, packageSession);
-                if (target.Entry is { } current) return (Result: write(current), Wrote: true);
+                if (target is { Package: { } package, Entry: { } current })
+                {
+                    return (Result: write(package, current), Wrote: true);
+                }
 
                 var stopped = stop(target);
-                Debug.Assert(!stopped.GoesOn, "the result of a stop must not go on");
+                Debug.Assert(stopped.End == null, "the result of a stop must not go on");
                 return (Result: stopped, Wrote: false);
-            }, static result => result.Wrote && result.Result.GoesOn);
+            }, static result => result.Wrote && result.Result.End != null);
+
+            if (outcome.Wrote && outcome.Result.End is { } end)
+            {
+                await vm.EndOutsideChangeAsync(item, end.ChangedInPlace, end.Status);
+            }
+
             return outcome.Result;
         }
 
@@ -222,23 +355,25 @@ public partial class MainWindowViewModel
         private static async Task<OutsideChangeTarget> FindEntryAndResolveEditsAsync(MainWindowViewModel vm,
             StoppableRun run, ResourceItemViewModel item, IResourceIndexEntry entry, int packageSession)
         {
-            // The edits of an answer that left them as they were (see below), or null. A token and not the edit state
-            // alone: an edit made after the answer does not change the edit state of a loaded resource, and those new
-            // edits were not asked about.
-            EditToken? unchangedAfterAnswer = null;
+            // The edits that the last prompt asked about and left in the editor (ResolvedEdits.EditsLeft, see below),
+            // or null. A token and not the edit state alone: an edit made after the answer does not change the edit
+            // state of a loaded resource, and those new edits were not asked about.
+            EditToken? editsAsked = null;
             while (true)
             {
                 var lookup = await ResolveEntryAfterAwaitAsync(vm, item, entry, packageSession);
                 if (lookup.Entry is not { } current) return OutsideChangeTarget.NotFound(lookup.Failure);
-                if (!vm.IsResourceDirty || !IsRowOf(vm._loadedResourceItem, item, current)
-                    || (unchangedAfterAnswer is { } same && vm.CurrentEditToken() == same))
+                if (!vm.HasUnaskedEdits(editsAsked) || !IsRowOf(vm._loadedResourceItem, item, current))
                 {
-                    return OutsideChangeTarget.Found(current);
+                    // The lookup found the entry in the open package, with no await since: the package is open, and
+                    // the write gets it (issue #241 point 2).
+                    var package = vm._package
+                        ?? throw new UnreachableException("the lookup found an entry with no open package");
+                    return OutsideChangeTarget.Found(package, current);
                 }
 
-                var asked = vm.CurrentEditToken();
                 var resolved = await vm.ResolvePendingResourceEditsCoreAsync(
-                    ActionAfterDiscard.EmptyEditorAndKeepSelection, EndedEditsAnswer.DecideAgain);
+                    ActionAfterDiscard.EmptyEditorAndKeepSelection, reloadFailed: null, EndedEditsAnswer.DecideAgain);
 
                 // Another command closed the package of the command, or opened another one, while the prompt was open.
                 // The command stops as if the resource were gone, for every answer: the reason of the status must be the
@@ -248,11 +383,12 @@ public partial class MainWindowViewModel
                 // it only when the package is gone, with no await after its test.
                 if (vm.IsPackageGone(packageSession)) return OutsideChangeTarget.NotFound(EntryLookupFailure.Gone);
 
-                // Done with the edits as they were: Commit found nothing that can be written
+                // Done with edits left in the editor: Commit found nothing that can be written
                 // (CommitResult.NothingToCommit), and a save goes on then. The change goes on too, and does not ask the
                 // same question again. The edits that stay are dropped with the data that they were made on
-                // (EndOutsideChangeAsync, CommitEditedDataAsync).
-                if (resolved.Step == AwaitedStepResult.Done && vm.CurrentEditToken() == asked) unchangedAfterAnswer = asked;
+                // (EndOutsideChangeAsync, CommitEditedDataAsync). The prompt reports them, as for Save, Save As and
+                // the close: one rule for all callers (issue #246).
+                editsAsked = resolved.EditsLeft;
 
                 // The newest record counts: a later Discard can only follow a load of the row after the first one.
                 if (resolved.EditorEmptied is { } emptied) run.EditorEmptied = emptied;

@@ -608,8 +608,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         => row != null && (ReferenceEquals(row, item) || ReferenceEquals(row.Entry, current));
 
     /// <summary>
-    /// Ends a change from outside the editor (the hex editor, Replace Resource, the text editor, a helper): sets the
-    /// status of the change, then, if the data of a resource was replaced, brings the editor up to date.
+    /// Ends a change from outside the editor (the hex editor, Replace Resource, the text editor, a helper, Add
+    /// Resource): sets the status of the change, then, if the data of a resource was replaced, brings the editor up to
+    /// date. The entry point of those changes calls it after a write that went on (OutsideChange.RunAsync, issue #241
+    /// point 1); the merge of names calls it too.
     /// </summary>
     /// <param name="item">The row of the resource, captured before the await of the change.</param>
     /// <param name="current">The entry whose data was replaced in place; null if no data was replaced in place (the
@@ -644,8 +646,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// before it replaces. That raises SelectedResourceChanging (lines 2609-2642), which asks whether to commit
     /// dirty edits; the replace then writes the new data and loads the resource again. This port asks too, before
     /// the data is written (<see cref="ChangeFromOutsideEditorAsync"/>, issue #227): Replace Resource, the hex
-    /// editor and the commit of the text editor or a helper. They call this method with no await after the question,
-    /// so the resource that they replaced normally has no uncommitted edits here, and the note is not added for them.
+    /// editor and the commit of the text editor or a helper. That method calls this one after the write, with no await
+    /// after the question, so the resource that they replaced normally has no uncommitted edits here, and the note is
+    /// not added for them.
     /// Two cases add the note. The merge of names into the name map (MergeNameMapCoreAsync) does not ask: legacy does
     /// not ask there either (legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs lines 209-210). And
     /// edits that no command can write stay after the answer Commit (<see cref="CommitResult.NothingToCommit"/>):
@@ -763,30 +766,37 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         private readonly bool _promptCancelled;
         private readonly string? _stopStatus;
 
-        private OutsideChangeTarget(IResourceIndexEntry? entry, EntryLookupFailure failure, bool promptCancelled,
-            string? stopStatus)
+        private OutsideChangeTarget(DbpfPackage? package, IResourceIndexEntry? entry, EntryLookupFailure failure,
+            bool promptCancelled, string? stopStatus)
         {
+            Package = package;
             Entry = entry;
             _failure = failure;
             _promptCancelled = promptCancelled;
             _stopStatus = stopStatus;
         }
 
+        /// <summary>The open package that holds <see cref="Entry"/>; null if the command stops.</summary>
+        public DbpfPackage? Package { get; }
+
         /// <summary>The entry to write into, with no await in between; null if the command stops.</summary>
         public IResourceIndexEntry? Entry { get; }
 
         /// <summary>The entry was found, and no uncommitted edits of its resource are left to ask about.</summary>
-        public static OutsideChangeTarget Found(IResourceIndexEntry entry) =>
-            new(entry, EntryLookupFailure.None, false, null);
+        /// <param name="package">The open package, in which the lookup found <paramref name="entry"/>.</param>
+        /// <param name="entry">The entry to write into.</param>
+        public static OutsideChangeTarget Found(DbpfPackage package, IResourceIndexEntry entry) =>
+            new(package, entry, EntryLookupFailure.None, false, null);
 
         /// <summary>The lookup found no entry, for the reason <paramref name="failure"/>.</summary>
-        public static OutsideChangeTarget NotFound(EntryLookupFailure failure) => new(null, failure, false, null);
+        public static OutsideChangeTarget NotFound(EntryLookupFailure failure) =>
+            new(null, null, failure, false, null);
 
         /// <summary>
         /// The user answered Cancel at the commit prompt of the uncommitted edits of the resource. The edits stay in
         /// the editor, unless they ended while the prompt was open (another command committed or dropped them).
         /// </summary>
-        public static OutsideChangeTarget PromptCancelled() => new(null, EntryLookupFailure.None, true, null);
+        public static OutsideChangeTarget PromptCancelled() => new(null, null, EntryLookupFailure.None, true, null);
 
         /// <summary>
         /// The uncommitted edits of the resource were not committed or discarded, because the answer could not be
@@ -794,21 +804,24 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         /// </summary>
         /// <param name="stopStatus">The status that the stop set to say why (<see cref="ResolvedEdits.StopStatus"/>).</param>
         public static OutsideChangeTarget EditsNotResolved(string stopStatus) =>
-            new(null, EntryLookupFailure.None, false, stopStatus);
+            new(null, null, EntryLookupFailure.None, false, stopStatus);
 
         /// <summary>
-        /// The end of the status "... not replaced", "... not applied" or "... not committed" when
-        /// <see cref="Entry"/> is null: <paramref name="describeLookupFailure"/> of the failure after ": ",
-        /// <see cref="CommitPromptCancelledReason"/> after ": ", or the status of the stop after ". ". It has no period
-        /// at its end.
+        /// The end of the status "... not replaced", "... not applied", "... not added" or "... not committed" when
+        /// <see cref="Entry"/> is null: the reason of the failure from <paramref name="reasons"/> after ": "
+        /// (<see cref="LookupFailureReason"/>), <see cref="CommitPromptCancelledReason"/> after ": ", or the status of
+        /// the stop after ". ". It has no period at its end. It is the one place that turns the stop of a change from
+        /// outside the editor into text (issue #241 point 2).
         /// </summary>
-        /// <param name="describeLookupFailure">The text of the command for a lookup that found no entry.</param>
-        public string StopReason(Func<EntryLookupFailure, string> describeLookupFailure)
+        /// <param name="reasons">The texts of the command for a lookup that found no entry.</param>
+        public string StopReason(LookupFailureReasons reasons)
         {
             if (_promptCancelled) return CommitPromptCancelledSuffix;
             if (_stopStatus is { } status) return StopStatusSuffix(status);
-            return ": " + describeLookupFailure(
-                _failure == EntryLookupFailure.None ? EntryLookupFailure.Gone : _failure);
+
+            // A default value has no failure and no entry: it counts as an entry that was not found.
+            return ": " + LookupFailureReason(
+                _failure == EntryLookupFailure.None ? EntryLookupFailure.Gone : _failure, reasons);
         }
     }
 
@@ -1315,7 +1328,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private enum ActionAfterDiscard
     {
         /// <summary>
-        /// Load the selected resource again now, and stop the caller if that load fails (a save).
+        /// Load the selected resource again now, and stop the caller if that load fails (a save, and the questions
+        /// before an import of packages). The caller passes the texts of a failed load
+        /// (<see cref="ReloadFailureTexts"/>).
         /// </summary>
         ReloadNowAndStopIfItFails,
 
@@ -1327,6 +1342,27 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         /// again. <see cref="RunStoppableAsync"/> does this for its core.
         /// </summary>
         EmptyEditorAndKeepSelection,
+    }
+
+    /// <summary>
+    /// The texts of the status when the load again after Discard fails
+    /// (<see cref="ActionAfterDiscard.ReloadNowAndStopIfItFails"/>, see <see cref="ReloadAfterDiscardAsync"/>). The
+    /// action is the same for every caller. Only the texts differ, so they are data and not a member of
+    /// <see cref="ActionAfterDiscard"/>, as <see cref="LookupFailureReasons"/> are for a failed lookup.
+    /// </summary>
+    /// <param name="NotDone">The start of the status: what the caller did not do ("Not saved. " for a save). Empty
+    /// for an import, whose caller puts its own start before the status (AskBeforeAutoSaveAsNeededAsync).</param>
+    /// <param name="WhatToDo">The end of the status: what the user can do next.</param>
+    private sealed record ReloadFailureTexts(string NotDone, string WhatToDo)
+    {
+        /// <summary>The texts of a save: nothing was saved, and the user can save again.</summary>
+        public static readonly ReloadFailureTexts Save = new("Not saved. ", "Save again to save the package.");
+
+        /// <summary>
+        /// The texts of the questions before an import of packages (issue #245): nothing was imported or saved, and
+        /// the user can run the import again.
+        /// </summary>
+        public static readonly ReloadFailureTexts Import = new(string.Empty, "Run the import again.");
     }
 
     /// <summary>
@@ -1382,7 +1418,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private readonly record struct ResolvedEdits
     {
         private ResolvedEdits(AwaitedStepResult step, EditorEmptiedByDiscard? editorEmptied, string? stopStatus,
-            EditToken? editsLeft = null)
+            EditToken? editsLeft)
         {
             Step = step;
             EditorEmptied = editorEmptied;
@@ -1409,35 +1445,47 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         public string? StopStatus { get; }
 
         /// <summary>
-        /// Set only with Done: the token of the uncommitted edits that the method knows about and left in the editor.
+        /// Set only with Done: the token of the uncommitted edits that the method asked about and left in the editor.
         /// These are edits that no command can write, after the answer Commit
-        /// (<see cref="CommitResult.NothingToCommit"/>), or edits with no loaded row, which no prompt can name. Null
-        /// if it left none that it knows about: nothing was uncommitted, a Commit wrote the edits, or a Discard dropped
-        /// them. Always null with <see cref="EndedEditsAnswer.DecideAgain"/> when the edits of the prompt ended while
-        /// it was open: the caller decides again, and the editor can hold new edits then. The method takes the token
-        /// with no await after the commit. A caller that later drops what the editor holds (Save As,
-        /// a close) compares the edits of that moment with this token: edits with another token were made after the
-        /// answer, for example in another row while the load after a Discard read its data, and nobody asked about
-        /// them. Such a caller must not read <see cref="CurrentEditToken"/> after the method returns and take that
-        /// for the edits that were asked about.
+        /// (<see cref="CommitResult.NothingToCommit"/>), or edits with no loaded row, which no prompt can name. If the
+        /// edits of the prompt ended while it was open and the method asked about the new edits
+        /// (<see cref="EndedEditsAnswer.StopAfterCommitAndAskAboutNewEdits"/>), it is the token of the edits that the
+        /// last prompt left. Null if it left none that it asked about: nothing was uncommitted, a Commit wrote the
+        /// edits, or a Discard dropped them. Always null with <see cref="EndedEditsAnswer.DecideAgain"/> when the
+        /// edits of the prompt ended while it was open: the caller decides again, and the editor can hold new edits
+        /// then. The method takes the token with no await after the answer or the commit.
+        /// <para>
+        /// This is the one rule for which edits a prompt asked about (issue #246). Every caller that must not drop
+        /// edits that nobody asked about takes this value: Save and Save As from the menu, the loop of Save As, the
+        /// close (<see cref="StoppableRun.EditsAsked"/>), a change from outside the editor, and the questions at the
+        /// start of an import of packages (AskBeforeAutoSaveAsNeededAsync, whose auto-save gets the token, issue
+        /// #245). Each compares the
+        /// edits of a later moment with it (<see cref="HasUnaskedEdits"/>): edits with another token were made after
+        /// the answer, for example in another row while the load after a Discard read its data, and nobody asked about
+        /// them. A caller must not read <see cref="CurrentEditToken"/> after the method returns and take that for the
+        /// edits that were asked about, and must not compare the tokens before and after the call: after the
+        /// question about new edits, the edits that were asked about last are not the edits of the start.
+        /// </para>
         /// </summary>
         public EditToken? EditsLeft { get; }
 
-        /// <summary>No edits are left to ask about, or they were committed or discarded.</summary>
+        /// <summary>The edits were committed or discarded, or the method left them in the editor.</summary>
+        /// <param name="editsLeft">See <see cref="EditsLeft"/>. Required, with no default: each Done says which edits
+        /// it left, so that a new path cannot leave edits and report none. Such a path would make Save As ask the same
+        /// question with no end, and the menu commands and the close ask a second time.</param>
         /// <param name="editorEmptied">The editor area that a Discard emptied, if any.</param>
-        /// <param name="editsLeft">See <see cref="EditsLeft"/>.</param>
-        public static ResolvedEdits Done(EditorEmptiedByDiscard? editorEmptied = null, EditToken? editsLeft = null) =>
+        public static ResolvedEdits Done(EditToken? editsLeft, EditorEmptiedByDiscard? editorEmptied = null) =>
             new(AwaitedStepResult.Done, editorEmptied, null, editsLeft);
 
         /// <summary>The package of the prompt is no longer open.</summary>
-        public static ResolvedEdits PackageGone() => new(AwaitedStepResult.PackageGone, null, null);
+        public static ResolvedEdits PackageGone() => new(AwaitedStepResult.PackageGone, null, null, null);
 
         /// <summary>The user answered Cancel. No status was set.</summary>
-        public static ResolvedEdits Cancelled() => new(AwaitedStepResult.Stopped, null, null);
+        public static ResolvedEdits Cancelled() => new(AwaitedStepResult.Stopped, null, null, null);
 
         /// <summary>The answer could not be carried out, and <paramref name="status"/> says why.</summary>
         /// <param name="status">The status that the method set.</param>
-        public static ResolvedEdits Stopped(string status) => new(AwaitedStepResult.Stopped, null, status);
+        public static ResolvedEdits Stopped(string status) => new(AwaitedStepResult.Stopped, null, status, null);
     }
 
     /// <summary>
@@ -1446,8 +1494,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// (<see cref="ChangeFromOutsideEditorAsync"/>).
     /// </summary>
     /// <param name="afterDiscard">What to do after Discard:
-    /// <see cref="ActionAfterDiscard.ReloadNowAndStopIfItFails"/> for a save,
-    /// <see cref="ActionAfterDiscard.EmptyEditorAndKeepSelection"/> for a close.</param>
+    /// <see cref="ActionAfterDiscard.ReloadNowAndStopIfItFails"/> for a save and for the questions before an import of
+    /// packages, <see cref="ActionAfterDiscard.EmptyEditorAndKeepSelection"/> for a close.</param>
+    /// <param name="reloadFailed">The texts of the status if the load again after Discard fails: required with
+    /// <see cref="ActionAfterDiscard.ReloadNowAndStopIfItFails"/> (<see cref="ReloadFailureTexts.Save"/> or
+    /// <see cref="ReloadFailureTexts.Import"/>), null with <see cref="ActionAfterDiscard.EmptyEditorAndKeepSelection"/>,
+    /// which loads nothing.</param>
     /// <returns>
     /// <see cref="AwaitedStepResult.Done"/> if there were no edits, or they were committed or discarded. After Discard
     /// with <see cref="ActionAfterDiscard.EmptyEditorAndKeepSelection"/>, also the editor area that the Discard
@@ -1511,14 +1563,17 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// at its own busy check (TryBeginSave). No legacy counterpart: the legacy read blocks the UI thread.
     /// </para>
     /// </remarks>
-    private Task<ResolvedEdits> ResolvePendingResourceEditsAsync(ActionAfterDiscard afterDiscard) =>
-        ResolvePendingResourceEditsCoreAsync(afterDiscard, EndedEditsAnswer.StopAfterCommitAndAskAboutNewEdits);
+    private Task<ResolvedEdits> ResolvePendingResourceEditsAsync(ActionAfterDiscard afterDiscard,
+        ReloadFailureTexts? reloadFailed) =>
+        ResolvePendingResourceEditsCoreAsync(afterDiscard, reloadFailed,
+            EndedEditsAnswer.StopAfterCommitAndAskAboutNewEdits);
 
     /// <summary>
     /// The prompt of <see cref="ResolvePendingResourceEditsAsync"/>, with a choice of what the answer Commit or Discard
     /// does when the edits that the prompt asked about ended while it was open.
     /// </summary>
     /// <param name="afterDiscard">As in <see cref="ResolvePendingResourceEditsAsync"/>.</param>
+    /// <param name="reloadFailed">As in <see cref="ResolvePendingResourceEditsAsync"/>.</param>
     /// <param name="whenEditsEnded"><see cref="EndedEditsAnswer.StopAfterCommitAndAskAboutNewEdits"/> for a save and
     /// a close, <see cref="EndedEditsAnswer.DecideAgain"/> for a change from outside the editor.</param>
     /// <returns>As <see cref="ResolvePendingResourceEditsAsync"/>. With <see cref="EndedEditsAnswer.DecideAgain"/>, the
@@ -1532,8 +1587,16 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// drop them.
     /// </remarks>
     private async Task<ResolvedEdits> ResolvePendingResourceEditsCoreAsync(ActionAfterDiscard afterDiscard,
-        EndedEditsAnswer whenEditsEnded)
+        ReloadFailureTexts? reloadFailed, EndedEditsAnswer whenEditsEnded)
     {
+        // The reload needs its texts, and a caller that loads nothing passes none: a wrong pair is a defect of the
+        // caller, so it throws before the prompt opens.
+        if ((afterDiscard == ActionAfterDiscard.ReloadNowAndStopIfItFails) != (reloadFailed != null))
+        {
+            throw new ArgumentException(
+                "The texts of a failed reload go with ReloadNowAndStopIfItFails, and only with it.", nameof(reloadFailed));
+        }
+
         // Nothing to ask about. Uncommitted edits with no loaded row have no name for a prompt: they count as left in
         // the editor, so that a caller does not ask about them again without end.
         if (!IsResourceDirty || _loadedResourceItem == null) return ResolvedEdits.Done(editsLeft: CurrentEditToken());
@@ -1562,7 +1625,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // again (ChangeFromOutsideEditorAsync). Cancel stops it, as always. A save and a close keep the order below.
         if (whenEditsEnded == EndedEditsAnswer.DecideAgain && _editState != asked)
         {
-            return choice == CommitPromptResult.Cancel ? ResolvedEdits.Cancelled() : ResolvedEdits.Done();
+            // The edits that it asked about ended, so it left none that it asked about.
+            return choice == CommitPromptResult.Cancel ? ResolvedEdits.Cancelled() : ResolvedEdits.Done(editsLeft: null);
         }
 
         // A batch can start while the prompt is open: an import takes the busy state only after its file picker,
@@ -1595,7 +1659,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 return ResolvedEdits.Stopped(EditsEndedWhilePromptOpen);
             }
 
-            return await ResolvePendingResourceEditsCoreAsync(afterDiscard, whenEditsEnded);
+            // The result of the question about the new edits is the result of this call: its EditsLeft names the
+            // edits that were asked about last, not the edits that this prompt asked about (issue #246).
+            return await ResolvePendingResourceEditsCoreAsync(afterDiscard, reloadFailed, whenEditsEnded);
         }
 
         switch (choice)
@@ -1615,7 +1681,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 return afterDiscard switch
                 {
                     ActionAfterDiscard.EmptyEditorAndKeepSelection => EmptyEditorAfterDiscard(packageSession),
-                    ActionAfterDiscard.ReloadNowAndStopIfItFails => await ReloadAfterDiscardAsync(packageSession),
+                    ActionAfterDiscard.ReloadNowAndStopIfItFails => await ReloadAfterDiscardAsync(packageSession,
+                        reloadFailed!),
                     _ => throw new ArgumentOutOfRangeException(
                         nameof(afterDiscard), afterDiscard, "No action is defined for this value after Discard."),
                 };
@@ -1642,7 +1709,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (selected == null)
         {
             ClearSelectionDetails();
-            return ResolvedEdits.Done();
+            return ResolvedEdits.Done(editsLeft: null);
         }
 
         SelectedResourceTypeName = selected.TypeName;
@@ -1651,7 +1718,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // The record goes only to the caller of this call, which keeps it in a local StoppableRun until its exit
         // (RunStoppableAsync). No field holds it, so a later command cannot see it.
-        return ResolvedEdits.Done(new EditorEmptiedByDiscard(selected, packageSession, _detailsLoadVersion));
+        return ResolvedEdits.Done(editsLeft: null,
+            new EditorEmptiedByDiscard(selected, packageSession, _detailsLoadVersion));
     }
 
     /// <summary>
@@ -1659,8 +1727,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// and stops the caller if that load fails (see the remarks of <see cref="ResolvePendingResourceEditsAsync"/>).
     /// </summary>
     /// <param name="packageSession"><see cref="_packageSession"/> when the prompt opened.</param>
+    /// <param name="texts">The texts of the status of a failed load.</param>
     /// <returns>Done, Stopped or PackageGone, as described in <see cref="ResolvePendingResourceEditsAsync"/>.</returns>
-    private async Task<ResolvedEdits> ReloadAfterDiscardAsync(int packageSession)
+    private async Task<ResolvedEdits> ReloadAfterDiscardAsync(int packageSession, ReloadFailureTexts texts)
     {
         // A save loads the selected resource again, so the row stays selected and the editor shows the data of the
         // package.
@@ -1675,23 +1744,26 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // so that a failure can never set a status about a package that is no longer open.
             if (IsPackageGone(packageSession)) return ResolvedEdits.PackageGone();
 
-            // The save stops in both cases: a step of the commit prompt failed. A load that fails before its
+            // The caller stops in both cases: a step of the commit prompt failed. A load that fails before its
             // editor is on screen clears the edit state, so the row is still loaded only if the property grid
-            // or the helper lookup failed (as in EndOutsideChangeAsync). Each text says, in this order: the
-            // package was not saved, the edits are discarded, what failed, and what to do. The next Save does
-            // not ask again, because no edits are left.
+            // or the helper lookup failed (as in EndOutsideChangeAsync). Each text says, in this order: what the
+            // caller did not do, the edits are discarded, what failed, and what to do. The next run does not ask
+            // again, because no edits are left.
             var whatFailed = reloaded != null && ReferenceEquals(_loadedResourceItem, reloaded)
                 ? " and it was loaded again, but its property grid or helpers could not be loaded"
                 : ", but it could not be loaded again";
-            StatusMessage = $"Not saved. The changes to the resource were discarded{whatFailed}: "
-                + $"{AsSentence(ErrorText.Of(ex))} Save again to save the package.";
+            StatusMessage = $"{texts.NotDone}The changes to the resource were discarded{whatFailed}: "
+                + $"{AsSentence(ErrorText.Of(ex))} {texts.WhatToDo}";
             return ResolvedEdits.Stopped(StatusMessage);
         }
 
         // The read awaited. If another command closed the package or opened another one meanwhile, the load
         // was out of date and returned with no error. The save stops then, as after the prompt.
         if (IsPackageGone(packageSession)) return ResolvedEdits.PackageGone();
-        return ResolvedEdits.Done();
+
+        // The Discard dropped the edits that the prompt asked about. Edits made in another row during the read were
+        // not asked about, so they are not reported (not CurrentEditToken()).
+        return ResolvedEdits.Done(editsLeft: null);
     }
 
     /// <summary>
@@ -1810,7 +1882,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         /// <summary>
         /// The token of the uncommitted edits that stayed in the editor after the commit prompt of this run, or null
-        /// if none stayed (or the run had no prompt). The user was asked about these edits, and about no others.
+        /// if none stayed (or the run had no prompt). The user was asked about these edits, and about no others. The
+        /// close sets it from <see cref="ResolvedEdits.EditsLeft"/>.
         /// </summary>
         public EditToken? EditsAsked { get; set; }
     }
@@ -1948,7 +2021,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // check. The emptied editor area goes to the exit of the caller, which loads the row again if the close
         // stops (RunStoppableAsync). The record is kept only in the StoppableRun of this call, so it cannot reach a
         // later close.
-        var editsResolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.EmptyEditorAndKeepSelection);
+        var editsResolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.EmptyEditorAndKeepSelection,
+            reloadFailed: null);
         run.EditorEmptied = editsResolved.EditorEmptied;
         if (TryEndCloseAfterAwait(packageSession, editsResolved.Step, out var resultAfterCommitPrompt))
             return resultAfterCommitPrompt;
@@ -2416,13 +2490,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             {
                 // Source: MainForm.cs lines 3157-3161 (AfterEdit unless the helper is read only)
                 modified = result.ModifiedData;
-                var commit = await AfterEditAsync(item, entry, modified, packageSession);
-                if (commit.EndsTheEdit) modified = null;
 
-                // The data is in the package before the details are loaded again, so a load that fails does not
-                // make the edit count as not applied (as in the hex editor).
-                await EndOutsideChangeAsync(item, commit.ChangedInPlace,
-                    commit.Status($"Resource updated by {helper.Label}", $"{helper.Label} changes not committed"));
+                // AfterEditAsync sets the status. The edit ends (the data is applied or declined) before the details
+                // are loaded again, so a load that fails does not make the edit count as not applied (as in the hex
+                // editor).
+                await AfterEditAsync(item, entry, modified, packageSession,
+                    new EditStatusTexts($"Resource updated by {helper.Label}", $"{helper.Label} changes not committed"),
+                    editEnded: () => modified = null);
             }
             else
             {
@@ -2485,7 +2559,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // Stopped: Cancel, or the answer could not be carried out (its status says so). PackageGone: the package of the
         // prompt is no longer open, and a package that is open now is not the one the user was asked about.
-        var editsResolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadNowAndStopIfItFails);
+        var editsResolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadNowAndStopIfItFails,
+            ReloadFailureTexts.Save);
         if (editsResolved.Step != AwaitedStepResult.Done) return;
 
         if (IsReadOnly || string.IsNullOrEmpty(PackagePath))
@@ -2504,7 +2579,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private async Task SaveAsAsync()
     {
         if (_package == null || RefuseWhileBusy()) return;
-        var editsResolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadNowAndStopIfItFails);
+        var editsResolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadNowAndStopIfItFails,
+            ReloadFailureTexts.Save);
         if (editsResolved.Step != AwaitedStepResult.Done) return;
 
         // As in SaveAsync: the edits that the prompt above asked about and left in the editor.
@@ -2603,7 +2679,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <param name="editsAsked">The token of the uncommitted edits that a commit prompt of the caller asked about and
     /// left in the editor (<see cref="ResolvedEdits.EditsLeft"/>): the close passes
     /// <see cref="StoppableRun.EditsAsked"/>, and a save from the menu passes the value of its prompt. Null if no
-    /// prompt of the caller asked (the auto-save of an import) or the prompt left none. A caller must not pass
+    /// prompt of the caller asked or the prompt left none. The auto-save of an import passes the value of the prompt
+    /// that it asked while it had released the busy state, before it imported anything (AskBeforeAutoSaveAsNeededAsync,
+    /// issue #245). A caller must not pass
     /// <see cref="CurrentEditToken"/>: that marks edits as asked about that nobody asked about. Save As asks about
     /// all other uncommitted edits after the file picker, or refuses if it cannot ask (see the remarks).</param>
     /// <returns>
@@ -2636,10 +2714,14 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </para>
     /// <para>
     /// A Save As with an <paramref name="owner"/> (the auto-save of an import into a package with no file) cannot ask:
-    /// the batch holds the busy state, and the commit prompt and the commit refuse under it. The import commands do not
-    /// ask about uncommitted edits before they start, so the editor can hold some. Save As then refuses before the
-    /// picker, with a status that says what to do, and the import reports that the auto-save did not save. Nothing is
-    /// lost: the edits stay in the editor, and the imported resources stay in the package. A planned difference from
+    /// the batch holds the busy state, and the commit prompt and the commit refuse under it. The import of packages
+    /// asks about uncommitted edits at its start, with the busy state released for the questions
+    /// (AskBeforeAutoSaveAsNeededAsync, issue #245), and passes the edits that the prompt left as
+    /// <paramref name="editsAsked"/>. If the editor still holds edits
+    /// that nobody asked about (a caller that saves under the busy state with no question, or edits made while the
+    /// batch holds the state, which the window does not allow), Save As refuses before the picker, with a status that
+    /// says what to do, and the import reports that the auto-save did not save. Nothing is lost: the edits stay in the
+    /// editor, and the imported resources stay in the package. A planned difference from
     /// legacy: legacy FileSaveAs (MainForm.cs lines 867-901) saves first. Its reopen then clears the selection, which
     /// asks to commit the edits into the package that the reopen closes (the CurrentPackage setter, lines 627-683),
     /// so the saved file never has them.
@@ -2676,8 +2758,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         var asked = editsAsked;
         while (HasUnaskedEdits(asked))
         {
-            var edits = CurrentEditToken();
-            var resolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadNowAndStopIfItFails);
+            var resolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadNowAndStopIfItFails,
+                ReloadFailureTexts.Save);
             if (resolved.Step == AwaitedStepResult.Stopped)
             {
                 // Cancel sets no status and is no failure, as a cancelled picker. Any other stop set its status.
@@ -2696,14 +2778,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             if (IsPackageGone(packageSession) || _package is not { } current) return AwaitedStepResult.PackageGone;
             package = current;
 
-            // The edits that the prompt left in the editor were asked about. Today the prompt reports every such
-            // edit in EditsLeft (edits that no command can write, and edits with no loaded row, where it returns with
-            // no await), and that ends the loop. The part after ?? is a guard for a later change of the prompt: a
-            // Done that leaves the edits of the start of the turn and reports none would start the same turn again,
-            // with no end, and with no await it would stop the window. So those edits count as asked about also
-            // then. No path gets there today, so no test covers the guard alone. Other edits were made after the
-            // answer, and the next turn asks about them.
-            asked = resolved.EditsLeft ?? (CurrentEditToken() == edits ? edits : null);
+            // The edits that the prompt left in the editor were asked about: the prompt reports them in EditsLeft, the
+            // one rule of every caller (issue #246). Other edits were made after the answer, and the next turn asks
+            // about them. The loop ends: each Done names the edits that it left (the factory has no default for them),
+            // and the only Done with no await (edits with no loaded row, or no edits) names the edits in the editor
+            // then, so a turn with no await always ends the loop. Every other turn waits for an answer of the user.
+            asked = resolved.EditsLeft;
         }
 
         var match = string.IsNullOrEmpty(PackagePath) ? FileMatch.Different : FileIdentity.Compare(path, PackagePath);
@@ -2767,11 +2847,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
     /// <summary>
     /// True if the editor has uncommitted edits that no prompt asked about: edits whose token is not
-    /// <paramref name="editsAsked"/>. Save As and a close must not drop them with no question
-    /// (<see cref="SavePackageAsWithResultAsync"/>, <see cref="EditedSinceCloseAsked"/>).
+    /// <paramref name="editsAsked"/>. Save As, a close and a change from outside the editor must not drop them with no
+    /// question (<see cref="SavePackageAsWithResultAsync"/>, <see cref="EditedSinceCloseAsked"/>,
+    /// <see cref="OutsideChange"/>).
     /// </summary>
     /// <param name="editsAsked">The token of the edits that a prompt asked about and left in the editor
-    /// (<see cref="ResolvedEdits.EditsLeft"/>, or the edits that a turn of the loop of Save As left), or null.</param>
+    /// (<see cref="ResolvedEdits.EditsLeft"/>), or null.</param>
     private bool HasUnaskedEdits(EditToken? editsAsked) => CurrentEditToken() is { } edits && edits != editsAsked;
 
     /// <summary>
@@ -3421,32 +3502,32 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // different one now. No legacy counterpart. If the resource has uncommitted edits in the built-in
             // editor, the user is asked about them first (issue #227). ChangeFromOutsideEditorAsync does these steps
             // and loads the row again if the change stops after a Discard emptied the editor area. If the change
-            // stops, modifiedData still holds the edit, and the finally block below keeps it.
-            var written = await ChangeFromOutsideEditorAsync(item, entry, packageSession,
+            // stops, modifiedData still holds the edit, and the finally block below keeps it. After the write it ends
+            // the change: the status, and the load of the new data.
+            await ChangeFromOutsideEditorAsync(item, entry, packageSession,
                 stop =>
                 {
-                    StatusMessage = "Hex editor changes not applied" + stop.StopReason(EditLookupFailureReason);
-                    return EntryWrite.None;
+                    StatusMessage = "Hex editor changes not applied" + stop.StopReason(EditLookupFailureReasons);
+                    return InPlaceWrite.None;
                 },
-                current =>
+                (package, current) =>
                 {
-                    // The lookup found the entry in the package of the session, with no await since: it is open.
-                    _package!.ReplaceResource(current, edited);
+                    // The write in place of Replace Resource too (issue #241 point 2). A resource that is only marked
+                    // deleted gets the data and keeps its mark (issue #168).
+                    if (ReplaceInPlace(package, item, current, edited, "Resource updated from hex editor") is not { } end)
+                    {
+                        // A package that is open read-only: the hex editor can be started on it, but the edit is not
+                        // applied. EnsureWritable set the reason. Before issue #241 the write threw in the package.
+                        StatusMessage = "Hex editor changes not applied" + StopStatusSuffix(StatusMessage);
+                        return InPlaceWrite.None;
+                    }
+
+                    // The data is applied before the load of the end step, so a load that fails does not make the edit
+                    // count as not applied.
                     modifiedData = null;
                     fileContent = EditorFileContent.Original;
-                    RefreshItemsFor(current);
-                    MarkPackageDirty();
-
-                    // A resource that is only marked deleted gets the data too and keeps its mark (issue #168). The
-                    // status says so, because the next save drops it. The mark is read before the await: the status
-                    // is about the state at the time of the change.
-                    return new EntryWrite(current, current.IsDeleted);
+                    return new InPlaceWrite(end);
                 });
-            if (written.Entry is { } changed)
-            {
-                await EndOutsideChangeAsync(item, changed,
-                    "Resource updated from hex editor" + MarkedDeletedNote(written.MarkedDeleted));
-            }
         }
         catch (Exception ex)
         {
