@@ -206,41 +206,53 @@
 
         <!-- Status Bar -->
         <Border DockPanel.Dock="Bottom" Background="{DynamicResource SystemControlBackgroundChromeMediumBrush}" Padding="8,4">
-            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto">
-                <TextBlock Grid.Column="0" Text="{Binding StatusMessage}" VerticalAlignment="Center" />
-                <!-- Progress of the operation that holds the busy state (a save or a batch): its count (resources
-                     written, the file being replaced, items done), or a busy bar without a count, and Stop (also
-                     Escape). Stop is disabled while a save replaces the file. No legacy counterpart: s4pe only shows a
-                     wait cursor (MainForm.cs lines 853-863) and cannot stop. -->
-                <StackPanel x:Name="BusyProgressPanel" Grid.Column="1" Orientation="Horizontal" Spacing="8"
-                            Margin="16,0,0,0" VerticalAlignment="Center" IsVisible="{Binding IsBusy}">
-                    <ProgressBar x:Name="BusyProgressBar" Width="160" MinWidth="160" VerticalAlignment="Center"
-                                 Minimum="0" Maximum="{Binding ProgressMaximum}" Value="{Binding ProgressValue}"
-                                 IsIndeterminate="{Binding IsProgressIndeterminate}" />
-                    <TextBlock Text="{Binding ProgressText}" VerticalAlignment="Center" />
-                    <Button x:Name="StopBusyButton" Content="Stop" Command="{Binding StopBusyCommand}"
-                            Cursor="Hand" Padding="8,0" VerticalAlignment="Center"
-                            ToolTip.Tip="Stop after the current item (Esc). What was done before is kept." />
-                </StackPanel>
-                <!-- With the bottom strip hidden (View menu) nothing else says that the list is filtered.
-                     No legacy counterpart: the s4pe filter strip cannot be hidden. -->
-                <TextBlock x:Name="HiddenFilterHint" Grid.Column="2"
-                           Text="{Binding VisibleCount, StringFormat='Filter on: {0} shown'}"
-                           ToolTip.Tip="The resource filter is on. Show it with View > Package Info and Filter (F8)."
-                           Margin="16,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold">
-                    <TextBlock.IsVisible>
-                        <MultiBinding Converter="{x:Static BoolConverters.And}">
-                            <Binding Path="HasOpenPackage" />
-                            <Binding Path="!ShowBottomPanel" />
-                            <Binding Path="Filter.IsEnabled" />
-                        </MultiBinding>
-                    </TextBlock.IsVisible>
-                </TextBlock>
-                <TextBlock Grid.Column="3" Text="{Binding ResourceCount, StringFormat='Resources: {0}'}"
-                           Margin="16,0" VerticalAlignment="Center" IsVisible="{Binding HasOpenPackage}" />
-                <!-- Hidden while busy: in a narrow window a long path leaves no room for "Saving <file>...". -->
-                <TextBlock Grid.Column="4" Text="{Binding PackagePath}"
-                           VerticalAlignment="Center" Opacity="0.7">
+            <!-- Leading side: the status, the progress, the filter hint and the count. Trailing side: the path.
+                 When both do not fit, the path gives way first (it is trimmed at its start, so the file name stays),
+                 then the status is trimmed with an ellipsis; each trimmed text has its full text as a tooltip (issue
+                 #251). The progress, the hint and the count keep their width.
+                 No legacy counterpart: s4pe has no status bar for these texts (its progress label is lbProgress,
+                 legacy_references/Sims4Tools/s4pe/MainForm.cs lines 107, 1985, 2056, 2064). -->
+            <ctrl:StatusBarPanel x:Name="StatusBarLayout" MinTrailingWidth="160">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding ResourceCount, StringFormat='Resources: {0}'}"
+                               Margin="16,0" VerticalAlignment="Center" IsVisible="{Binding HasOpenPackage}" />
+                    <!-- With the bottom strip hidden (View menu) nothing else says that the list is filtered.
+                         No legacy counterpart: the s4pe filter strip cannot be hidden. -->
+                    <TextBlock x:Name="HiddenFilterHint" DockPanel.Dock="Right"
+                               Text="{Binding VisibleCount, StringFormat='Filter on: {0} shown'}"
+                               ToolTip.Tip="The resource filter is on. Show it with View > Package Info and Filter (F8)."
+                               Margin="16,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold">
+                        <TextBlock.IsVisible>
+                            <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                <Binding Path="HasOpenPackage" />
+                                <Binding Path="!ShowBottomPanel" />
+                                <Binding Path="Filter.IsEnabled" />
+                            </MultiBinding>
+                        </TextBlock.IsVisible>
+                    </TextBlock>
+                    <!-- Progress of the operation that holds the busy state (a save or a batch): its count (resources
+                         written, the file being replaced, items done), or a busy bar without a count, and Stop (also
+                         Escape). Stop is disabled while a save replaces the file. No legacy counterpart: s4pe only shows a
+                         wait cursor (MainForm.cs lines 853-863) and cannot stop. -->
+                    <StackPanel x:Name="BusyProgressPanel" DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8"
+                                Margin="16,0,0,0" VerticalAlignment="Center" IsVisible="{Binding IsBusy}">
+                        <ProgressBar x:Name="BusyProgressBar" Width="160" MinWidth="160" VerticalAlignment="Center"
+                                     Minimum="0" Maximum="{Binding ProgressMaximum}" Value="{Binding ProgressValue}"
+                                     IsIndeterminate="{Binding IsProgressIndeterminate}" />
+                        <TextBlock Text="{Binding ProgressText}" VerticalAlignment="Center" />
+                        <Button x:Name="StopBusyButton" Content="Stop" Command="{Binding StopBusyCommand}"
+                                Cursor="Hand" Padding="8,0" VerticalAlignment="Center"
+                                ToolTip.Tip="Stop after the current item (Esc). What was done before is kept." />
+                    </StackPanel>
+                    <TextBlock x:Name="StatusTextBlock" Text="{Binding StatusMessage}" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               ToolTip.Tip="{Binding StatusMessage, Converter={x:Static ctrl:NullWhenEmptyConverter.Instance}}" />
+                </DockPanel>
+                <!-- Hidden while busy: in a narrow window a long path leaves no room for "Saving <file>...".
+                     LeadingCharacterEllipsis keeps the end of the text, which holds the file name. -->
+                <TextBlock x:Name="PackagePathTextBlock" Text="{Binding PackagePath}"
+                           VerticalAlignment="Center" Opacity="0.7" TextTrimming="LeadingCharacterEllipsis"
+                           ToolTip.Tip="{Binding PackagePath, Converter={x:Static ctrl:NullWhenEmptyConverter.Instance}}">
                     <TextBlock.IsVisible>
                         <MultiBinding Converter="{x:Static BoolConverters.And}">
                             <Binding Path="HasOpenPackage" />
@@ -248,7 +260,7 @@
                         </MultiBinding>
                     </TextBlock.IsVisible>
                 </TextBlock>
-            </Grid>
+            </ctrl:StatusBarPanel>
         </Border>
 
         <!-- Main Content.
