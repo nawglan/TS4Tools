@@ -92,79 +92,185 @@ public class EditorChangeSignalTests
         new TextResource(resource.Key, vm.GetData()).Text.Should().Be("new");
     }
 
-    // Issue #252: the text editor says when Revert drops the edits of its buffer, so that the main window can clear the
-    // flag of uncommitted changes when the buffer was their only source.
+    // Issue #252: the text editor says when its buffer stops holding edits (Revert, Apply), so that the main window can
+    // clear the flag of uncommitted changes when the wrapper was not changed.
 
     private static TextResource NewTextResource(string text) =>
         new(new ResourceKey(0x03B33DDF, 0, 0), ReadOnlyMemory<byte>.Empty) { Text = text };
 
     [Fact]
-    public void TextEditor_RevertAfterAnEdit_RaisesEditsReverted_AndWritesNothingIntoTheWrapper()
+    public void TextEditor_RevertAfterAnEdit_RaisesPendingEditsEnded_AndWritesNothingIntoTheWrapper()
     {
         var resource = NewTextResource("old");
         using var vm = new TextEditorViewModel();
         vm.LoadResource(resource);
-        var reverted = 0;
+        var ended = 0;
         var wrapperChanged = 0;
-        vm.EditsReverted += (_, _) => reverted++;
+        vm.PendingEditsEnded += (_, _) => ended++;
         resource.Changed += (_, _) => wrapperChanged++;
 
         vm.Text = "new";
+        vm.HasPendingEdits.Should().BeTrue();
         vm.RevertChangesCommand.Execute(null);
 
-        reverted.Should().Be(1);
+        ended.Should().Be(1);
         wrapperChanged.Should().Be(0, "Revert only drops the buffer");
         vm.Text.Should().Be("old");
         vm.IsModified.Should().BeFalse();
+        vm.HasPendingEdits.Should().BeFalse();
     }
 
     [Fact]
-    public void TextEditor_RevertOfAToggledBom_RaisesEditsReverted_AndRestoresTheBomOfTheWrapper()
+    public void TextEditor_RevertOfAToggledBom_RaisesPendingEditsEnded_AndRestoresTheBomOfTheWrapper()
     {
         var resource = NewTextResource("old");
         using var vm = new TextEditorViewModel();
         vm.LoadResource(resource);
-        var reverted = 0;
-        vm.EditsReverted += (_, _) => reverted++;
+        var ended = 0;
+        vm.PendingEditsEnded += (_, _) => ended++;
 
         vm.HasBom = !resource.HasBom;
         vm.IsModified.Should().BeTrue();
         vm.RevertChangesCommand.Execute(null);
 
-        reverted.Should().Be(1);
+        ended.Should().Be(1);
         vm.HasBom.Should().Be(resource.HasBom);
         vm.IsModified.Should().BeFalse();
     }
 
     [Fact]
-    public void TextEditor_RevertWithNoEdits_DoesNotRaiseEditsReverted()
+    public void TextEditor_RevertOrApplyWithNoEdits_DoesNotRaisePendingEditsEnded()
     {
         using var vm = new TextEditorViewModel();
         vm.LoadResource(NewTextResource("old"));
-        var reverted = 0;
-        vm.EditsReverted += (_, _) => reverted++;
+        var ended = 0;
+        vm.PendingEditsEnded += (_, _) => ended++;
 
         vm.RevertChangesCommand.Execute(null);
+        vm.ApplyChangesCommand.Execute(null);
 
-        reverted.Should().Be(0, "no edits ended");
+        ended.Should().Be(0, "no edits ended");
     }
 
     [Fact]
-    public void TextEditor_LoadAndApply_DoNotRaiseEditsReverted()
+    public void TextEditor_Load_DoesNotRaisePendingEditsEnded()
     {
         var resource = NewTextResource("old");
         using var vm = new TextEditorViewModel();
-        var reverted = 0;
-        vm.EditsReverted += (_, _) => reverted++;
+        var ended = 0;
+        vm.PendingEditsEnded += (_, _) => ended++;
 
         vm.LoadResource(resource);
         vm.Text = "new";
         vm.LoadResource(resource);
-        vm.Text = "newer";
+
+        ended.Should().Be(0, "a load replaces the editor's resource: the main window sets its state for the load itself");
+    }
+
+    [Fact]
+    public void TextEditor_ApplyThatChangesTheWrapper_RaisesPendingEditsEnded_AfterTheWrapperReportedTheChange()
+    {
+        // The order is the contract (IBufferedEditorViewModel rule 2): when the signal comes, the main window knows
+        // from the wrapper whether the wrapper holds a change.
+        var resource = NewTextResource("old");
+        using var vm = new TextEditorViewModel();
+        vm.LoadResource(resource);
+        List<string> signals = [];
+        resource.Changed += (_, _) => signals.Add("wrapper changed");
+        vm.PendingEditsEnded += (_, _) => signals.Add("pending edits ended");
+
+        vm.Text = "new";
         vm.ApplyChangesCommand.Execute(null);
 
-        reverted.Should().Be(0, "a load replaces the editor's resource, and Apply writes the edits into the wrapper");
-        resource.Text.Should().Be("newer");
+        signals.Should().Equal("wrapper changed", "pending edits ended");
+        resource.Text.Should().Be("new");
+    }
+
+    [Fact]
+    public void TextEditor_ApplyOfTheStoredTextTypedAgain_RaisesPendingEditsEnded_AndTheWrapperReportsNothing()
+    {
+        // A character typed and deleted: the editor counts as modified, but the write changes nothing, so the wrapper
+        // is silent. Only this signal tells the main window that the edits ended.
+        var resource = NewTextResource("old");
+        using var vm = new TextEditorViewModel();
+        vm.LoadResource(resource);
+        var ended = 0;
+        var wrapperChanged = 0;
+        vm.PendingEditsEnded += (_, _) => ended++;
+        resource.Changed += (_, _) => wrapperChanged++;
+
+        vm.Text = "oldx";
+        vm.Text = "old";
+        vm.IsModified.Should().BeTrue("the editor does not compare the buffer with the stored text on each key");
+        vm.ApplyChangesCommand.Execute(null);
+
+        ended.Should().Be(1);
+        wrapperChanged.Should().Be(0);
+        vm.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public void TextEditor_ApplyOfLayoutWhitespaceInThePrettyView_RaisesPendingEditsEnded_AndTheWrapperReportsNothing()
+    {
+        // An edit of the pretty view that is only layout collapses to the stored single-line text.
+        const string singleLine = "<I n=\"a\"><T n=\"b\">1</T><T n=\"c\">2</T></I>";
+        var resource = NewTextResource(singleLine);
+        using var vm = new TextEditorViewModel();
+        vm.LoadResource(resource, prettyPrintXml: true);
+        vm.IsPrettyPrinted.Should().BeTrue();
+        var ended = 0;
+        var wrapperChanged = 0;
+        vm.PendingEditsEnded += (_, _) => ended++;
+        resource.Changed += (_, _) => wrapperChanged++;
+
+        vm.Text = vm.Text.Replace("<T n=\"c\">", "\n\n      <T n=\"c\">", StringComparison.Ordinal);
+        vm.IsModified.Should().BeTrue();
+        vm.ApplyChangesCommand.Execute(null);
+
+        ended.Should().Be(1);
+        wrapperChanged.Should().Be(0);
+        resource.Text.Should().Be(singleLine);
+    }
+
+    [Fact]
+    public void TextEditor_GetData_DoesNotRaisePendingEditsEnded()
+    {
+        // GetData is the flush of a commit: the commit ends the changes itself.
+        var resource = NewTextResource("old");
+        using var vm = new TextEditorViewModel();
+        vm.LoadResource(resource);
+        var ended = 0;
+        vm.PendingEditsEnded += (_, _) => ended++;
+
+        vm.Text = "new";
+        new TextResource(resource.Key, vm.GetData()).Text.Should().Be("new");
+
+        ended.Should().Be(0);
+        vm.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public void TextEditor_BufferEditedAgainDuringRevert_DoesNotRaisePendingEditsEnded()
+    {
+        // IBufferedEditorViewModel rule 3: the signal says that the buffer holds no edits. A handler that edits the
+        // buffer during the Revert leaves edits in it, so the signal must not come.
+        var resource = NewTextResource("old");
+        using var vm = new TextEditorViewModel();
+        vm.LoadResource(resource);
+        var ended = 0;
+        vm.PendingEditsEnded += (_, _) => ended++;
+        vm.Text = "new";
+        PropertyChangedEventHandler editAgain = (_, e) =>
+        {
+            if (e.PropertyName == nameof(TextEditorViewModel.IsModified) && !vm.IsModified) vm.Text = "typed during the revert";
+        };
+        vm.PropertyChanged += editAgain;
+
+        vm.RevertChangesCommand.Execute(null);
+        vm.PropertyChanged -= editAgain;
+
+        vm.HasPendingEdits.Should().BeTrue();
+        ended.Should().Be(0);
     }
 
     [Fact]

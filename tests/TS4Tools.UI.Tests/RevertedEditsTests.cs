@@ -154,6 +154,56 @@ public sealed class RevertedEditsTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task EditBackToTheStoredTextThenApply_ClearsTheChange_AndASelectionChangeAsksNothing()
+    {
+        // Apply ends the edits of the buffer too. When it writes nothing new into the wrapper (a character typed and
+        // deleted), no change is left, as after a Revert.
+        var vm = await OpenAsync();
+        var editor = await SelectTheTextAsync(vm);
+
+        editor.Text = StoredText + "x";
+        editor.Text = StoredText;
+        vm.IsResourceDirty.Should().BeTrue("the editor still counts as modified");
+        editor.ApplyChangesCommand.Execute(null);
+
+        HasNoUncommittedChange(vm);
+        await SelectAsync(vm, StblKey);
+        _dialogs.CommitPrompts.Should().BeEmpty("the wrapper holds the stored text");
+        vm.IsPackageDirty.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task EditThenApply_StaysChanged()
+    {
+        var vm = await OpenAsync();
+        var editor = await SelectTheTextAsync(vm);
+
+        editor.Text = "applied";
+        editor.ApplyChangesCommand.Execute(null);
+
+        vm.IsResourceDirty.Should().BeTrue("the applied text is in the wrapper, not in the package");
+        vm.CommitCommand.CanExecute(null).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task EditApplyThenApplyOfTheSameTextAgain_StaysChanged()
+    {
+        // The second Apply writes nothing, but the first one did: the wrapper differs from the package entry.
+        var vm = await OpenAsync();
+        var editor = await SelectTheTextAsync(vm);
+        editor.Text = "applied";
+        editor.ApplyChangesCommand.Execute(null);
+
+        editor.Text = "appliedx";
+        editor.Text = "applied";
+        editor.ApplyChangesCommand.Execute(null);
+
+        vm.IsResourceDirty.Should().BeTrue();
+        vm.CommitCommand.Execute(null);
+        (await PackageTextAsync()).Should().Be("applied");
+    }
+
+    [Fact]
     public async Task EditApplyEditAgainThenRevert_StaysChanged_AndTheCommitStoresTheAppliedText()
     {
         var vm = await OpenAsync();
@@ -305,10 +355,9 @@ public sealed class RevertedEditsTests : IAsyncDisposable
         _dialogs.CommitPrompts.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task SupersededResource_EditThenRevert_ChangesNothing()
+    /// <summary>Replaces the text resource with a new one (Add with Replace) and loads the superseded row.</summary>
+    private async Task<TextEditorViewModel> SelectTheSupersededTextAsync(MainWindowViewModel vm)
     {
-        var vm = await OpenAsync();
         await SelectAsync(vm, StblKey);
         _ops.OnResourceDetails = d =>
         {
@@ -321,7 +370,14 @@ public sealed class RevertedEditsTests : IAsyncDisposable
         var row = vm.Resources.Single(r => r.Key == TextKey && r.IsDeleted);
         vm.SelectedResource = row;
         await vm.PendingSelectionTask;
-        var editor = TextEditor(vm);
+        return TextEditor(vm);
+    }
+
+    [Fact]
+    public async Task SupersededResource_EditThenRevert_ChangesNothing()
+    {
+        var vm = await OpenAsync();
+        var editor = await SelectTheSupersededTextAsync(vm);
         var packageWasDirty = vm.IsPackageDirty;
 
         editor.Text = "typed";
@@ -333,5 +389,33 @@ public sealed class RevertedEditsTests : IAsyncDisposable
         vm.IsPackageDirty.Should().Be(packageWasDirty);
         await SelectAsync(vm, StblKey);
         _dialogs.CommitPrompts.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SupersededResource_ApplyThenRestoreThenEditAndRevert_StaysChanged_AndTheCommitStoresTheAppliedText()
+    {
+        // The Apply changes the wrapper while the edits cannot become committable. The restore keeps the editor
+        // loaded, so the wrapper still holds the applied text, and a Revert after it goes back to that text, not to
+        // the stored text. The change of the wrapper must count although the resource was not dirty when it came.
+        var vm = await OpenAsync();
+        var editor = await SelectTheSupersededTextAsync(vm);
+        editor.Text = "applied";
+        editor.ApplyChangesCommand.Execute(null);
+        vm.IsResourceDirty.Should().BeFalse("edits of a superseded resource never become committable");
+
+        vm.ToggleDeletedCommand.Execute(null);
+        vm.SelectedResource!.IsDeleted.Should().BeFalse("the toggle restored the row");
+        vm.CurrentEditorViewModel.Should().BeSameAs(editor, "the restore does not load the row again");
+        editor.Text = "typed after the restore";
+        vm.IsResourceDirty.Should().BeTrue();
+        editor.RevertChangesCommand.Execute(null);
+
+        editor.Text.Should().Be("applied");
+        vm.IsResourceDirty.Should().BeTrue("the wrapper holds the applied text, and the package entry does not");
+        var restored = vm.SelectedResource!.Entry!;
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        await SelectAsync(vm, StblKey);
+        _dialogs.CommitPrompts.Should().ContainSingle();
+        new TextResource(TextKey, await _package!.GetResourceDataAsync(restored)).Text.Should().Be("applied");
     }
 }

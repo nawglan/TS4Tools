@@ -8,6 +8,7 @@ using TS4Tools.UI.Services;
 using TS4Tools.UI.Tests.Mocks;
 using TS4Tools.UI.ViewModels;
 using TS4Tools.UI.Views;
+using TS4Tools.UI.Views.Controls;
 using Xunit;
 
 namespace TS4Tools.UI.Tests;
@@ -53,7 +54,11 @@ public sealed class StatusBarLayoutTests
             try
             {
                 window.Show();
-                viewModel.NewPackageCommand.ExecuteAsync(null).GetAwaiter().GetResult();
+                // The command has nothing to wait for here (no package is open). If that changes one day, fail with
+                // a message: a wait on this thread, which runs the dispatcher, would never end.
+                var created = viewModel.NewPackageCommand.ExecuteAsync(null);
+                created.IsCompleted.Should().BeTrue("New Package with no open package ends without a wait");
+                created.GetAwaiter().GetResult();
                 viewModel.PackagePath = path;
                 viewModel.StatusMessage = status;
                 window.UpdateLayout();
@@ -79,6 +84,10 @@ public sealed class StatusBarLayoutTests
         probe.Measure(Size.Infinity);
         return probe.DesiredSize.Width;
     }
+
+    /// <summary>The text that <paramref name="block"/> draws on its first line, with the ellipsis of a trim.</summary>
+    private static string ShownText(TextBlock block) =>
+        string.Concat(block.TextLayout.TextLines[0].TextRuns.Select(run => run.Text.ToString()));
 
     [Fact]
     public Task LongStatus_WithLongPath_KeepsTheWholeStatus_AndTheSideThatGivesWayIsThePath() =>
@@ -123,14 +132,23 @@ public sealed class StatusBarLayoutTests
 
     [Fact]
     public Task StatusThatCannotFit_IsTrimmedWithAnEllipsis_AndTheTooltipHoldsTheFullText() =>
-        WithWindowAsync(500, LongStatus, LongPath, (_, status, path) =>
+        WithWindowAsync(500, LongStatus, LongPath, (window, status, path) =>
         {
             NeededWidth(status).Should().BeGreaterThan(status.Bounds.Width, "the status really does not fit");
-            status.TextTrimming.Should().NotBe(TextTrimming.None);
             ToolTip.GetTip(status).Should().Be(LongStatus);
             ToolTip.GetTip(path).Should().Be(LongPath);
-            path.TextTrimming.Should().NotBe(TextTrimming.None);
-            path.Bounds.Width.Should().BeGreaterThan(0);
+
+            // The path stops at its minimum, and the status gets the rest: the bar (500 less 8 of padding at each
+            // side), less the path, less the count with its margin of 16 at each side.
+            // (A trimmed text asks for the width of the characters that fit, so the path can be a little narrower than
+            // its 160.)
+            path.Bounds.Width.Should().BeInRange(140, 160);
+            var count = window.FindControl<TextBlock>("ResourceCountTextBlock")!;
+            status.Bounds.Width.Should().BeApproximately(500 - 16 - 160 - (count.Bounds.Width + 32), 2);
+            status.Bounds.Width.Should().BeGreaterThan(100);
+
+            ShownText(status).Should().EndWith("…", "the cut is marked").And.StartWith("Hex editor changes");
+            ShownText(path).Should().StartWith("…");
         });
 
     [Fact]
@@ -138,9 +156,7 @@ public sealed class StatusBarLayoutTests
         WithWindowAsync(1270, IssueStatus, new string('x', 100) + "/file.package", (_, _, path) =>
         {
             path.Bounds.Width.Should().BeLessThan(NeededWidth(path));
-            var line = path.TextLayout.TextLines[0];
-            var shown = string.Concat(line.TextRuns.Select(run => run.Text.ToString()));
-            shown.Should().StartWith("…").And.EndWith("/file.package");
+            ShownText(path).Should().StartWith("…").And.EndWith("/file.package");
         });
 
     [Fact]
@@ -148,5 +164,69 @@ public sealed class StatusBarLayoutTests
         WithWindowAsync(1270, "", LongPath, (_, status, _) =>
         {
             ToolTip.GetTip(status).Should().BeNull();
+        });
+
+    // The panel alone, with two elements that ask for a known width (300 and 400) and take less, as a trimmed text does.
+
+    private sealed class Elastic(double wanted) : Control
+    {
+        protected override Size MeasureOverride(Size availableSize) => new(Math.Min(wanted, availableSize.Width), 20);
+    }
+
+    private static (Rect Leading, Rect Trailing) Arrange(double width, double minTrailingWidth = 160)
+    {
+        var leading = new Elastic(300);
+        var trailing = new Elastic(400);
+        var panel = new StatusBarPanel { MinTrailingWidth = minTrailingWidth, Children = { leading, trailing } };
+        panel.Measure(new Size(width, 20));
+        panel.Arrange(new Rect(0, 0, width, 20));
+        return (leading.Bounds, trailing.Bounds);
+    }
+
+    [Theory]
+    // Both fit: the trailing element has its width at the right edge, and the leading one has all the rest.
+    [InlineData(1000, 0, 600, 600, 400)]
+    [InlineData(700, 0, 300, 300, 400)]
+    // The trailing element gives way first, and the leading one keeps the 300 that it needs.
+    [InlineData(600, 0, 300, 300, 300)]
+    [InlineData(460, 0, 300, 300, 160)]
+    // At its minimum the trailing element stops, and the leading one gives way.
+    [InlineData(400, 0, 240, 240, 160)]
+    [InlineData(200, 0, 40, 40, 160)]
+    // Less room than the minimum: the trailing element gets what there is and stays inside the panel.
+    [InlineData(100, 0, 0, 0, 100)]
+    public Task Panel_GivesTheWidthInTheOrderOfTheRules(
+        double width, double leadingX, double leadingWidth, double trailingX, double trailingWidth) =>
+        PreviewLayoutTests.InSessionAsync(() =>
+        {
+            var (leading, trailing) = Arrange(width);
+
+            leading.X.Should().Be(leadingX);
+            leading.Width.Should().Be(leadingWidth);
+            trailing.X.Should().Be(trailingX);
+            trailing.Width.Should().Be(trailingWidth);
+        });
+
+    [Fact]
+    public Task Panel_WithAThirdChild_Throws() =>
+        PreviewLayoutTests.InSessionAsync(() =>
+        {
+            var panel = new StatusBarPanel { Children = { new Border(), new Border(), new Border() } };
+
+            var measure = () => panel.Measure(new Size(100, 20));
+
+            measure.Should().Throw<InvalidOperationException>("a third child would never be shown");
+        });
+
+    [Theory]
+    [InlineData(-1.0)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public Task Panel_RefusesAMinimumThatIsNotAWidth(double width) =>
+        PreviewLayoutTests.InSessionAsync(() =>
+        {
+            var set = () => new StatusBarPanel { MinTrailingWidth = width };
+
+            set.Should().Throw<ArgumentException>();
         });
 }

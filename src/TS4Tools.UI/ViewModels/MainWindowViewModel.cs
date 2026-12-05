@@ -50,8 +50,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private PropertyGridViewModel? _propertyGridViewModel;
     private IResource? _subscribedWrapper;
     private readonly EventHandler _resourceEditedHandler;
-    private readonly EventHandler _bufferEditedHandler;
-    private readonly EventHandler _bufferRevertedHandler;
+    private readonly EventHandler _pendingEditsEndedHandler;
 
     // Selection-change prompt support (legacy SelectedResourceChanging can cancel the change)
     private bool _suppressSelectionHandling;
@@ -197,9 +196,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         _fileSystem = fileSystem ?? FileSystemService.Instance;
         _dialogs = dialogs ?? DialogService.Instance;
         _viewFactory = viewFactory ?? CreateDefaultView;
-        _resourceEditedHandler = (_, _) => OnResourceEdited();
-        _bufferEditedHandler = (_, _) => OnResourceEdited(inEditorBuffer: true);
-        _bufferRevertedHandler = (_, _) => OnEditorBufferReverted();
+        // One handler for every change signal (the editor, the wrapper, the property grid). Only a signal that a
+        // buffered editor sends itself is an edit of its buffer (IBufferedEditorViewModel rule 1). Every other
+        // sender counts as an edit of the wrapper, which is the safe side: such an edit is never dropped by a Revert.
+        _resourceEditedHandler = (sender, _) => OnResourceEdited(inEditorBuffer: sender is IBufferedEditorViewModel);
+        _pendingEditsEndedHandler = (_, _) => OnEditorPendingEditsEnded();
 
         _propertyChangedHandler = (_, e) =>
         {
@@ -852,8 +853,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// Identifies the uncommitted edits in the editor. It changes each time the editor gets other content (a load,
     /// a reload after a replace from outside, a clear: <see cref="SetResourceEditState"/> and
     /// <see cref="ClearResourceEditState"/>, the only methods that change the loaded resource) and each time the
-    /// edits end (<see cref="IsResourceDirty"/> becomes false: a commit, a discard, a Revert in the editor that leaves
-    /// no change, see <see cref="OnEditorBufferReverted"/>). Code that awaits with edits
+    /// edits end (<see cref="IsResourceDirty"/> becomes false: a commit, a discard, a Revert or an Apply in the editor
+    /// that leaves no change, see <see cref="OnEditorPendingEditsEnded"/>). Code that awaits with edits
     /// pending (a commit prompt) takes it before the await: if it is the same after the await, the editor holds
     /// exactly the edits it had then, and they are still uncommitted. No legacy counterpart (legacy prompts block).
     /// </summary>
@@ -861,10 +862,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
     partial void OnIsResourceDirtyChanged(bool value)
     {
-        if (value) return;
-        _editState++;
-        // No change is left anywhere: a commit wrote the wrapper into the package, and a load or a clear dropped it.
-        _editsOutsideBuffer = false;
+        if (!value) _editState++;
     }
 
     /// <summary>
@@ -1064,14 +1062,14 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         _currentEditorView = _viewFactory(editorViewModel);
 
         _currentEditor = editorViewModel as IResourceEditorViewModel;
-        if (_currentEditor is IBufferedEditorViewModel buffered)
-        {
-            buffered.ContentChanged += _bufferEditedHandler;
-            buffered.EditsReverted += _bufferRevertedHandler;
-        }
-        else if (_currentEditor != null)
+        if (_currentEditor != null)
         {
             _currentEditor.ContentChanged += _resourceEditedHandler;
+        }
+
+        if (_currentEditor is IBufferedEditorViewModel buffered)
+        {
+            buffered.PendingEditsEnded += _pendingEditsEndedHandler;
         }
 
         _subscribedWrapper = wrapper as IResource;
@@ -1081,7 +1079,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
 
         IsResourceDirty = false;
-        _editsOutsideBuffer = false;
+        _wrapperEdited = false;
         OnViewerStateChanged();
     }
 
@@ -1093,14 +1091,14 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         _editState++;
         if (_currentEditor is IBufferedEditorViewModel buffered)
         {
-            buffered.ContentChanged -= _bufferEditedHandler;
-            buffered.EditsReverted -= _bufferRevertedHandler;
+            buffered.PendingEditsEnded -= _pendingEditsEndedHandler;
         }
-        else if (_currentEditor != null)
+
+        if (_currentEditor != null)
         {
             _currentEditor.ContentChanged -= _resourceEditedHandler;
+            _currentEditor = null;
         }
-        _currentEditor = null;
 
         if (_subscribedWrapper != null)
         {
@@ -1116,7 +1114,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         _currentResourceWrapper = null;
         _loadedResourceItem = null;
         IsResourceDirty = false;
-        _editsOutsideBuffer = false;
+        _wrapperEdited = false;
         OnViewerStateChanged();
     }
 
@@ -1125,7 +1123,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </summary>
     /// <param name="inEditorBuffer">True when the edit is only in the buffer of an editor that writes its edits into
     /// the wrapper later (<see cref="IBufferedEditorViewModel"/>): a Revert there can drop it again. False for every
-    /// edit that is in the wrapper (or that a caller cannot say where it is).</param>
+    /// edit that is in the wrapper (or that a caller cannot say where it is): it is recorded in
+    /// <see cref="_wrapperEdited"/>.</param>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 702-705 (resource_ResourceChanged)
     /// <para>
@@ -1139,6 +1138,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </remarks>
     private void OnResourceEdited(bool inEditorBuffer = false)
     {
+        // Recorded before the two returns below: the wrapper changed, also when the change cannot become committable
+        // now. A superseded resource can be restored while it stays loaded (ToggleDeleted), and a Revert after that
+        // must not take the wrapper for the stored data.
+        if (!inEditorBuffer) _wrapperEdited = true;
+
         // A package opened read-only cannot accept ReplaceResource, so edits there are
         // view-only and never become committable.
         if (_loadedResourceItem is not { } row || _package is not { IsReadOnly: false }) return;
@@ -1154,46 +1158,57 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
 
         _editsReported++;
-        if (!inEditorBuffer) _editsOutsideBuffer = true;
         IsResourceDirty = true;
     }
 
     /// <summary>
-    /// Whether an edit that is not only in the buffer of the editor (<see cref="IBufferedEditorViewModel"/>) was
-    /// reported since the resource was loaded or last committed: a change of the wrapper (Apply in the text editor,
-    /// the property grid, an import, a helper, an editor that writes into the wrapper at once). Such an edit makes the
-    /// wrapper differ from the package entry until a commit, and a Revert in the editor does not drop it. True only
-    /// while <see cref="IsResourceDirty"/> is true (<see cref="OnIsResourceDirtyChanged(bool)"/> clears it).
+    /// Whether the wrapper of the loaded resource was changed since the resource was loaded or last committed: Apply
+    /// in the text editor, the property grid, an import, a helper, an editor that writes into the wrapper at once.
+    /// Such an edit makes the wrapper differ from the package entry until a commit, and a Revert in the editor does
+    /// not drop it. An edit that is only in the buffer of the editor (<see cref="IBufferedEditorViewModel"/>) does
+    /// not set it.
     /// </summary>
-    private bool _editsOutsideBuffer;
+    /// <remarks>
+    /// It is not a part of <see cref="IsResourceDirty"/>, and it can be true while that is false: the wrapper of a
+    /// read-only package or of a superseded resource can change, and <see cref="OnResourceEdited"/> does not make
+    /// those edits committable. It is cleared only where the wrapper and the entry become the same again:
+    /// <see cref="SetResourceEditState"/> and <see cref="ClearResourceEditState"/> (another wrapper, or none) and a
+    /// commit that wrote the wrapper into the entry (<see cref="CommitCurrentResource"/>).
+    /// </remarks>
+    private bool _wrapperEdited;
 
     /// <summary>
-    /// Called when the editor dropped the edits of its buffer (Revert) and shows the wrapper's data again. If the
-    /// buffer was the only source of the uncommitted changes, the wrapper holds the data of the package entry, and
-    /// the resource has no change left: the flag is cleared, so that Commit is disabled and no command asks "Commit
-    /// changes to ...?" about it. Otherwise (<see cref="_editsOutsideBuffer"/>) the wrapper still differs from the
-    /// entry, and the resource stays changed.
+    /// Called when the buffer of the editor stopped holding edits (<see cref="IBufferedEditorViewModel.PendingEditsEnded"/>:
+    /// a Revert, or an Apply). If the wrapper was not changed since the load or the last commit, it holds the data of
+    /// the package entry, and the resource has no change left: the flag is cleared, so that Commit is disabled and no
+    /// command asks "Commit changes to ...?" about it. Otherwise (<see cref="_wrapperEdited"/>: an Apply that wrote a
+    /// change, the property grid, an import) the wrapper differs from the entry, and the resource stays changed.
     /// </summary>
     /// <remarks>
     /// A planned difference from legacy (issue #252). Legacy sets resourceIsDirty on each IResource.ResourceChanged
     /// (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 700-705) and clears it only on a load (line 2669), a
     /// commit (line 3071), a replace from outside (line 1685) and a cancelled grid dialog, which then reloads the
-    /// resource (lines 3008-3030). Legacy has no Revert to handle: its text control is read-only
+    /// resource (lines 3008-3030). Legacy has no Revert and no Apply to handle: its text control is read-only
     /// (legacy_references/Sims4Tools/s4pe/BuiltInValueControl.cs lines 474-534). Kept set after a Revert, the flag
     /// would enable Commit and make the next selection change, save or close ask about a resource whose data is the
     /// stored data, and a Commit there would write unchanged data and mark the package changed. The legacy grid
     /// cancel is the nearest legacy case, and it clears the flag too when the edits are dropped.
     /// <para>
+    /// The editor is asked too (<see cref="IBufferedEditorViewModel.HasPendingEdits"/>), so that a signal that comes
+    /// while the buffer still holds edits cannot end a change.
+    /// </para>
+    /// <para>
     /// The flag goes false here as after a commit or a discard: <see cref="OnIsResourceDirtyChanged(bool)"/> counts
     /// the end of the edits in <see cref="_editState"/>, so a commit prompt that is open across the Revert sees that
     /// the edits it asked about ended, and an <see cref="EditToken"/> taken before names no edits that come after it.
-    /// A package opened read-only and a superseded resource never become dirty (<see cref="OnResourceEdited"/>), so a
-    /// Revert there changes nothing.
+    /// The edits of a package opened read-only and of a superseded resource never become dirty
+    /// (<see cref="OnResourceEdited"/>), so a Revert there changes nothing.
     /// </para>
     /// </remarks>
-    private void OnEditorBufferReverted()
+    private void OnEditorPendingEditsEnded()
     {
-        if (!IsResourceDirty || _editsOutsideBuffer) return;
+        if (!IsResourceDirty || _wrapperEdited) return;
+        if (_currentEditor is IBufferedEditorViewModel { HasPendingEdits: true }) return;
         IsResourceDirty = false;
     }
 
@@ -1309,6 +1324,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // Entry FileSize is only recalculated on save; show the new data size meanwhile.
         _loadedResourceItem.FileSize = entry.MemorySize;
         IsResourceDirty = false;
+        // The entry holds the data of the wrapper now.
+        _wrapperEdited = false;
         SetPackageDirty(true);
         return CommitResult.Committed;
     }

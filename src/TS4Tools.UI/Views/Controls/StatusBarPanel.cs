@@ -15,13 +15,18 @@ namespace TS4Tools.UI.Views.Controls;
 /// <para>Why a panel: in a <c>Grid</c> an <c>Auto</c> column always gets the width its content needs, so a long path
 /// cannot give way to the status in the <c>*</c> column. A <c>DockPanel</c> gives the width to the child that is
 /// declared first, and the path has to be the last in the visual order and the first to lose width. The panel has
-/// exactly two children: the leading one first, the trailing one second.</para>
+/// at most two children: the leading one first, the trailing one second. A third child is an error, because the
+/// panel would not show it.</para>
 /// </remarks>
 public sealed class StatusBarPanel : Panel
 {
-    /// <summary>The width below which the trailing element does not shrink while the leading element can still give way.</summary>
+    /// <summary>
+    /// The width below which the trailing element does not shrink while the leading element can still give way: room
+    /// for the ellipsis and a file name. Not negative, and a number.
+    /// </summary>
     public static readonly StyledProperty<double> MinTrailingWidthProperty =
-        AvaloniaProperty.Register<StatusBarPanel, double>(nameof(MinTrailingWidth), 160);
+        AvaloniaProperty.Register<StatusBarPanel, double>(nameof(MinTrailingWidth), 160,
+            validate: width => double.IsFinite(width) && width >= 0);
 
     public double MinTrailingWidth
     {
@@ -42,6 +47,9 @@ public sealed class StatusBarPanel : Panel
 
     protected override Size MeasureOverride(Size availableSize)
     {
+        if (Children.Count > 2)
+            throw new InvalidOperationException("StatusBarPanel takes two children: the leading one and the trailing one.");
+
         // The widths that both ask for when nothing limits them. Arrange reuses them: it must not measure.
         Leading?.Measure(Size.Infinity);
         Trailing?.Measure(Size.Infinity);
@@ -82,8 +90,9 @@ public sealed class StatusBarPanel : Panel
         // at its right (the count) stays next to the trailing element, as in the Grid that this panel replaced.
         if (leadingNeed + trailingNeed <= available) return (available - trailingNeed, trailingNeed);
 
-        // The trailing element gives way first, but not below its minimum (or its own need, when that is less).
-        var floor = Math.Min(trailingNeed, MinTrailingWidth);
+        // The trailing element gives way first, but not below its minimum (or its own need, or the whole width, when
+        // one of those is less: the element never gets more than the panel has, so it stays inside the panel).
+        var floor = Math.Min(Math.Min(trailingNeed, MinTrailingWidth), available);
         var trailingWidth = Math.Clamp(available - leadingNeed, floor, trailingNeed);
         return (Math.Max(0, available - trailingWidth), trailingWidth);
     }

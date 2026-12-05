@@ -293,8 +293,9 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
   showed an error, for example "Hex editor error: Package is read-only." (#241).
 - Revert in the text editor now ends the uncommitted changes of the resource when the text editor was their only
   source. Commit is then disabled, and a selection change, a save or a close does not ask "Commit changes to ...?".
-  If a change is still in the resource (Apply, the property grid, an import), the resource stays changed, as before.
-  0.5.0 kept the resource changed after every Revert (#252).
+  Apply does the same when it writes nothing new, for example after a character that was typed and deleted. If a
+  change is still in the resource (an Apply that wrote new text, the property grid, an import), the resource stays
+  changed, as before. 0.5.0 kept the resource changed after every Revert and every Apply (#252).
 
 ## 0.5.0
 

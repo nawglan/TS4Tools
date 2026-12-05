@@ -212,7 +212,7 @@
                  #251). The progress, the hint and the count keep their width.
                  No legacy counterpart: s4pe has no status bar for these texts (its progress label is lbProgress,
                  legacy_references/Sims4Tools/s4pe/MainForm.cs lines 107, 1985, 2056, 2064). -->
-            <ctrl:StatusBarPanel x:Name="StatusBarLayout" MinTrailingWidth="160">
+            <ctrl:StatusBarPanel>
                 <DockPanel>
                     <TextBlock x:Name="ResourceCountTextBlock" DockPanel.Dock="Right"
                                Text="{Binding ResourceCount, StringFormat='Resources: {0}'}"
