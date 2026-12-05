@@ -138,13 +138,15 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
     }
 
     /// <summary>A package file with one string table (<see cref="OtherKey"/>), the source of a merge.</summary>
-    private async Task<string> CreateSourcePackageAsync()
+    /// <param name="name">The file name.</param>
+    /// <param name="key">The key of the string table; <see cref="OtherKey"/> if null.</param>
+    private async Task<string> CreateSourcePackageAsync(string name = "source.package", ResourceKey? key = null)
     {
-        var path = Path.Combine(_tempDir, "source.package");
+        var path = Path.Combine(_tempDir, name);
         await using var package = DbpfPackage.CreateNew();
-        var other = new StblResource(OtherKey, ReadOnlyMemory<byte>.Empty);
+        var other = new StblResource(key ?? OtherKey, ReadOnlyMemory<byte>.Empty);
         other.Add(0x00000002, "from the source");
-        package.AddResource(OtherKey, other.Data);
+        package.AddResource(key ?? OtherKey, other.Data);
         await package.SaveAsAsync(path);
         _fileSystem.SetupFile(path, []); // the recent-file existence check
         return path;
@@ -528,30 +530,340 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
         vm.StatusMessage.Should().Be(statusOfTheClose, "Save As sets no status after the package is gone");
     }
 
-    [Fact]
-    public async Task MergeWithAutoSave_IntoANewPackageWithUncommittedEdits_RefusesTheSaveAndKeepsTheEdits()
+    // Issue #245. The auto-save of an import into a package with no file is a Save As, which clears the editor. It
+    // runs under the busy state of the import, where no commit prompt can run. Before #242 it saved and the edits went
+    // with the editor; after #242 it refused, and the import stopped after the first source package. Now the import
+    // asks before it takes the busy state for the import: the auto-save question, then the commit prompt.
+
+    private static readonly ResourceKey SecondSourceKey = new(0x220557DA, 0, 0x5555);
+
+    /// <summary>Two source packages: <see cref="OtherKey"/> and <see cref="SecondSourceKey"/>.</summary>
+    private async Task<IReadOnlyList<string>> CreateTwoSourcePackagesAsync() =>
+        [await CreateSourcePackageAsync("source1.package"),
+            await CreateSourcePackageAsync("source2.package", SecondSourceKey)];
+
+    private static async Task<List<ResourceKey>> KeysOnDiskAsync(string path)
     {
-        // The auto-save of an import into a package with no file is a Save As, which clears the editor. It runs under
-        // the busy state of the import, where no commit prompt can run, and the import did not ask before it started.
-        // Before the fix it saved, and the edits went with the editor, with no question.
+        await using var package = await DbpfPackage.OpenAsync(path);
+        return [.. package.Resources.Where(e => !e.IsDeleted).Select(e => e.Key)];
+    }
+
+    /// <summary>
+    /// What the window looked like when the auto-save question was shown: how many commit prompts came before it, and
+    /// whether the busy state was held.
+    /// </summary>
+    private readonly List<(int CommitPromptsBefore, bool Busy)> _autoSaveQuestions = [];
+
+    /// <summary>Records each auto-save question in <see cref="_autoSaveQuestions"/> and answers it.</summary>
+    private void AnswerTheAutoSaveQuestion(MainWindowViewModel vm, YesNoCancelResult answer)
+    {
+        _ops.YesNoCancelAnswer = answer;
+        _ops.WhileYesNoCancelIsShown = () =>
+        {
+            _autoSaveQuestions.Add((_dialogs.CommitPrompts.Count, vm.IsBusy));
+            return Task.CompletedTask;
+        };
+    }
+
+    [Theory]
+    [InlineData(CommitPromptResult.Commit, "before the import")]
+    [InlineData(CommitPromptResult.Discard, "committed")]
+    public async Task MergeWithAutoSave_IntoANewPackageWithUncommittedEdits_AsksFirstAndImportsAndSavesEverySource(
+        CommitPromptResult answer, string savedValue)
+    {
         var vm = await NewPackageWithCommittedEditAsync();
         EditStringTable(vm, "before the import");
-        _ops.Packages.Enqueue([await CreateSourcePackageAsync()]);
-        _ops.YesNoCancelAnswer = YesNoCancelResult.Yes; // auto-save after each package
+        _ops.Packages.Enqueue(await CreateTwoSourcePackagesAsync());
+        AnswerTheAutoSaveQuestion(vm, YesNoCancelResult.Yes);
+        _dialogs.CommitAnswers.Enqueue(answer);
         _dialogs.SavePaths.Enqueue(SavedPath);
 
         await vm.MergePackagesCommand.ExecuteAsync(null);
 
-        _dialogs.CommitPrompts.Should().BeEmpty("no commit prompt can run under the busy state of the import");
-        _dialogs.SavePathRequests.Should().BeEmpty("the save refuses before its file picker");
-        File.Exists(SavedPath).Should().BeFalse();
-        vm.PackagePath.Should().BeEmpty("the new package stays open");
+        _autoSaveQuestions.Should().Equal([(0, false)],
+            "the import asks once, before the commit prompt and before it takes the busy state again");
+        _ops.Calls.IndexOf(nameof(IResourceOpsDialogService.ShowImportBatchAsync)).Should()
+            .BeLessThan(_ops.Calls.IndexOf(nameof(IResourceOpsDialogService.AskYesNoCancelAsync)),
+                "the Import Batch dialog comes first, as in legacy");
+        _dialogs.CommitPrompts.Should().ContainSingle();
+        _dialogs.SavePathRequests.Should().ContainSingle("the first auto-save is a Save As, the second a save");
+        _ops.Messages.Should().BeEmpty("the import ran to its end");
+        vm.IsBusy.Should().BeFalse();
+        vm.PackagePath.Should().Be(SavedPath);
+        vm.IsPackageDirty.Should().BeFalse();
+        (await KeysOnDiskAsync(SavedPath)).Should().Contain([StblKey, OtherKey, SecondSourceKey],
+            "every source package was imported and saved");
+        (await PackageValueAsync(vm)).Should().Be(savedValue);
+    }
+
+    [Fact]
+    public async Task MergeWithAutoSave_IntoANewPackageWithUncommittedEdits_CancelAtTheCommitPrompt_ImportsNothing()
+    {
+        var vm = await NewPackageWithCommittedEditAsync();
+        EditStringTable(vm, "before the import");
+        _ops.Packages.Enqueue(await CreateTwoSourcePackagesAsync());
+        AnswerTheAutoSaveQuestion(vm, YesNoCancelResult.Yes);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel);
+
+        await vm.MergePackagesCommand.ExecuteAsync(null);
+
+        _dialogs.CommitPrompts.Should().ContainSingle();
+        _dialogs.SavePathRequests.Should().BeEmpty();
+        vm.Resources.Should().NotContain(r => r.Key == OtherKey || r.Key == SecondSourceKey, "nothing was imported");
+        vm.PackagePath.Should().BeEmpty();
         vm.IsResourceDirty.Should().BeTrue("the edits stay in the editor");
         EditorValue(vm).Should().Be("before the import");
-        vm.Resources.Should().Contain(r => r.Key == OtherKey, "the imported resource stays in the package");
-        _ops.Messages.Should().ContainSingle().Which.Should()
-            .Contain("the auto-save did not save the package")
-            .And.Contain(MainWindowViewModel.OwnerSaveRefusedForUncommittedEdits);
+        _ops.Messages.Should().BeEmpty();
+        vm.IsBusy.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task MergeWithAutoSave_IntoANewPackageWithUncommittedEdits_NoAutoSave_AsksNoCommitPromptAndImportsAll()
+    {
+        // No Save As runs, so the editor is not cleared, and a commit prompt would ask for nothing.
+        var vm = await NewPackageWithCommittedEditAsync();
+        EditStringTable(vm, "before the import");
+        _ops.Packages.Enqueue(await CreateTwoSourcePackagesAsync());
+        AnswerTheAutoSaveQuestion(vm, YesNoCancelResult.No);
+
+        await vm.MergePackagesCommand.ExecuteAsync(null);
+
+        _autoSaveQuestions.Should().ContainSingle("the import does not ask a second time under the busy state");
+        _dialogs.CommitPrompts.Should().BeEmpty();
+        _dialogs.SavePathRequests.Should().BeEmpty();
+        vm.Resources.Should().Contain(r => r.Key == OtherKey).And.Contain(r => r.Key == SecondSourceKey);
+        vm.PackagePath.Should().BeEmpty();
+        vm.IsResourceDirty.Should().BeTrue("the edits stay in the editor");
+        EditorValue(vm).Should().Be("before the import");
+        vm.IsBusy.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task MergeWithAutoSave_IntoANewPackageWithUncommittedEdits_CancelAtTheAutoSaveQuestion_ImportsNothing()
+    {
+        var vm = await NewPackageWithCommittedEditAsync();
+        EditStringTable(vm, "before the import");
+        _ops.Packages.Enqueue(await CreateTwoSourcePackagesAsync());
+        AnswerTheAutoSaveQuestion(vm, YesNoCancelResult.Cancel);
+
+        await vm.MergePackagesCommand.ExecuteAsync(null);
+
+        _autoSaveQuestions.Should().ContainSingle();
+        _dialogs.CommitPrompts.Should().BeEmpty();
+        vm.Resources.Should().NotContain(r => r.Key == OtherKey || r.Key == SecondSourceKey);
+        vm.IsResourceDirty.Should().BeTrue();
+        EditorValue(vm).Should().Be("before the import");
+        vm.IsBusy.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task MergeWithAutoSave_IntoAPackageWithAFileAndUncommittedEdits_AsksAsBeforeUnderTheBusyState()
+    {
+        // The auto-save of a package with a file is a save, which does not clear the editor: no early question, no
+        // commit prompt, and the edits stay uncommitted.
+        var vm = await NewPackageWithCommittedEditAsync();
+        _dialogs.SavePaths.Enqueue(SavedPath);
+        await vm.SaveAsCommand.ExecuteAsync(null);
+        vm.PackagePath.Should().Be(SavedPath);
+        await SelectStringTableAsync(vm);
+        EditStringTable(vm, "before the import");
+        _ops.Packages.Enqueue(await CreateTwoSourcePackagesAsync());
+        AnswerTheAutoSaveQuestion(vm, YesNoCancelResult.Yes);
+
+        await vm.MergePackagesCommand.ExecuteAsync(null);
+
+        _autoSaveQuestions.Should().Equal([(0, true)], "the import asks under its busy state, as before");
+        _dialogs.CommitPrompts.Should().BeEmpty();
+        (await KeysOnDiskAsync(SavedPath)).Should().Contain([OtherKey, SecondSourceKey]);
+        vm.IsResourceDirty.Should().BeTrue("the edits stay in the editor");
+        EditorValue(vm).Should().Be("before the import");
+        vm.IsBusy.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ImportDbcWithAutoSaveAlways_IntoANewPackageWithUncommittedEdits_Commit_ImportsAndSavesEverySource()
+    {
+        var setting = SettingsService.Instance.Settings.PromptDbcAutosave;
+        try
+        {
+            // The setting off: the state is Always, so only the commit prompt comes.
+            SettingsService.Instance.Settings.PromptDbcAutosave = false;
+            var vm = await NewPackageWithCommittedEditAsync();
+            EditStringTable(vm, "before the import");
+            _ops.Packages.Enqueue(await CreateTwoSourcePackagesAsync());
+            AnswerTheAutoSaveQuestion(vm, YesNoCancelResult.Cancel);
+            _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+            _dialogs.SavePaths.Enqueue(SavedPath);
+
+            await vm.ImportDbcCommand.ExecuteAsync(null);
+
+            _autoSaveQuestions.Should().BeEmpty();
+            _dialogs.CommitPrompts.Should().ContainSingle();
+            vm.PackagePath.Should().Be(SavedPath);
+            (await KeysOnDiskAsync(SavedPath)).Should().Contain([StblKey, OtherKey, SecondSourceKey]);
+            (await PackageValueAsync(vm)).Should().Be("before the import");
+            vm.IsBusy.Should().BeFalse();
+        }
+        finally
+        {
+            SettingsService.Instance.Settings.PromptDbcAutosave = setting;
+        }
+    }
+
+    /// <summary>The commands that import packages and can auto-save.</summary>
+    public enum PackageImportCommand
+    {
+        ImportFromPackage,
+        ReplaceFromPackages,
+        BatchImport,
+        DroppedPackage,
+    }
+
+    [Theory]
+    [InlineData(PackageImportCommand.ImportFromPackage)]
+    [InlineData(PackageImportCommand.ReplaceFromPackages)]
+    [InlineData(PackageImportCommand.BatchImport)]
+    [InlineData(PackageImportCommand.DroppedPackage)]
+    public async Task EveryImportOfPackagesWithAutoSave_IntoANewPackageWithUncommittedEdits_Commit_SavesWithTheEdit(
+        PackageImportCommand command)
+    {
+        var vm = await NewPackageWithCommittedEditAsync();
+        EditStringTable(vm, "before the import");
+        var sources = await CreateTwoSourcePackagesAsync();
+        AnswerTheAutoSaveQuestion(vm, YesNoCancelResult.Yes);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.SavePaths.Enqueue(SavedPath);
+
+        switch (command)
+        {
+            case PackageImportCommand.ImportFromPackage:
+                _ops.Packages.Enqueue(sources);
+                await vm.ImportFromPackageCommand.ExecuteAsync(null);
+                break;
+            case PackageImportCommand.ReplaceFromPackages:
+                // The selection is the string table, which the sources do not hold: nothing is replaced, and the
+                // auto-save still runs after each source package (as in legacy, Import.cs lines 164-195 and 485-488).
+                _ops.Packages.Enqueue(sources);
+                await vm.ReplaceFromPackagesCommand.ExecuteAsync(null);
+                break;
+            case PackageImportCommand.BatchImport:
+                await vm.ImportBatchFilesAsync(sources, "Batch Import");
+                break;
+            case PackageImportCommand.DroppedPackage:
+                await vm.ImportDroppedFilesAsync([sources[0]]);
+                break;
+        }
+
+        _autoSaveQuestions.Should().Equal([(0, false)]);
+        _dialogs.CommitPrompts.Should().ContainSingle();
+        _ops.Messages.Should().BeEmpty("the import ran to its end");
+        vm.PackagePath.Should().Be(SavedPath);
+        vm.IsPackageDirty.Should().BeFalse();
+        var keys = await KeysOnDiskAsync(SavedPath);
+        if (command != PackageImportCommand.ReplaceFromPackages) keys.Should().Contain(OtherKey);
+        if (command is PackageImportCommand.ImportFromPackage or PackageImportCommand.BatchImport)
+        {
+            keys.Should().Contain(SecondSourceKey);
+        }
+        (await PackageValueAsync(vm)).Should().Be("before the import");
+        vm.IsBusy.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task MergeWithAutoSave_IntoANewPackage_EditsThatNoCommandCanWrite_Commit_ImportsAndSaves()
+    {
+        // Commit leaves these edits (CommitResult.NothingToCommit), and the prompt reports them as asked about. The
+        // auto-save takes that token: without it, Save As refused again after the first source package.
+        var vm = await NewPackageWithCommittedEditAsync(withDamagedTable: true);
+        vm.SelectedResource = vm.Resources.First(r => r.Key == DamagedKey);
+        await vm.PendingSelectionTask;
+        vm.CurrentEditorViewModel.Should().NotBeAssignableTo<IResourceEditorViewModel>();
+        vm.IsResourceDirty = true;
+        _ops.Packages.Enqueue(await CreateTwoSourcePackagesAsync());
+        AnswerTheAutoSaveQuestion(vm, YesNoCancelResult.Yes);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.SavePaths.Enqueue(SavedPath);
+
+        await vm.MergePackagesCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(30));
+
+        _dialogs.CommitPrompts.Should().ContainSingle("Commit left the edits, and they were asked about");
+        _ops.Messages.Should().BeEmpty();
+        vm.PackagePath.Should().Be(SavedPath);
+        (await KeysOnDiskAsync(SavedPath)).Should().Contain([OtherKey, SecondSourceKey]);
+        vm.IsBusy.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task MergeWithAutoSave_DiscardThenAnEditOfAnotherRowDuringTheReload_AsksAgainBeforeTheImport()
+    {
+        // Discard loads the resource again, and that read awaits. Edits made in another row meanwhile were not asked
+        // about, and the auto-save would refuse for them: the import asks again before it starts. Cancel then stops it
+        // before it imports anything.
+        var vm = await NewPackageWithCommittedEditAsync(withSecondTable: true);
+        EditStringTable(vm, "before the import");
+        _ops.Packages.Enqueue(await CreateTwoSourcePackagesAsync());
+        AnswerTheAutoSaveQuestion(vm, YesNoCancelResult.Yes);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel);
+        EditTheSecondTableDuringTheNextRead(vm);
+
+        await vm.MergePackagesCommand.ExecuteAsync(null);
+
+        _dialogs.CommitPrompts.Should().HaveCount(2);
+        _dialogs.SavePathRequests.Should().BeEmpty();
+        vm.Resources.Should().NotContain(r => r.Key == OtherKey || r.Key == SecondSourceKey, "nothing was imported");
+        vm.SelectedResource!.Key.Should().Be(SecondKey);
+        vm.IsResourceDirty.Should().BeTrue("the edits stay in the editor");
+        EditorValue(vm).Should().Be("during the reload");
+        vm.IsBusy.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task MergeWithAutoSave_PackageClosedWhileTheCommitPromptIsOpen_DoesNotImport()
+    {
+        var vm = await NewPackageWithCommittedEditAsync();
+        EditStringTable(vm, "before the import");
+        _ops.Packages.Enqueue(await CreateTwoSourcePackagesAsync());
+        AnswerTheAutoSaveQuestion(vm, YesNoCancelResult.Yes);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the commit prompt of the close
+            _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+            await vm.ClosePackageCommand.ExecuteAsync(null);
+        };
+
+        await vm.MergePackagesCommand.ExecuteAsync(null);
+
+        vm.HasOpenPackage.Should().BeFalse();
+        _dialogs.SavePathRequests.Should().BeEmpty();
+        File.Exists(SavedPath).Should().BeFalse();
+        _ops.Messages.Should().BeEmpty();
+        vm.IsBusy.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task MergeWithAutoSave_PackageReplacedWhileTheAutoSaveQuestionIsOpen_DoesNotImport()
+    {
+        var vm = await NewPackageWithCommittedEditAsync();
+        EditStringTable(vm, "before the import");
+        _ops.Packages.Enqueue(await CreateTwoSourcePackagesAsync());
+        _ops.YesNoCancelAnswer = YesNoCancelResult.Yes;
+        _ops.WhileYesNoCancelIsShown = async () =>
+        {
+            _ops.WhileYesNoCancelIsShown = null;
+            _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the commit prompt of the close
+            _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+            await vm.NewPackageCommand.ExecuteAsync(null);
+        };
+
+        await vm.MergePackagesCommand.ExecuteAsync(null);
+
+        vm.HasOpenPackage.Should().BeTrue("the new package of the other command is open");
+        vm.Resources.Should().BeEmpty("nothing was imported into the new package");
+        _dialogs.CommitPrompts.Should().ContainSingle("only the close asked");
+        _dialogs.SavePathRequests.Should().BeEmpty();
+        vm.StatusMessage.Should().Be("Import stopped: the package is no longer open");
         vm.IsBusy.Should().BeFalse();
     }
 

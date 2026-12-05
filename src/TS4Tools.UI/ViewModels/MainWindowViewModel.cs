@@ -2634,7 +2634,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <param name="editsAsked">The token of the uncommitted edits that a commit prompt of the caller asked about and
     /// left in the editor (<see cref="ResolvedEdits.EditsLeft"/>): the close passes
     /// <see cref="StoppableRun.EditsAsked"/>, and a save from the menu passes the value of its prompt. Null if no
-    /// prompt of the caller asked (the auto-save of an import) or the prompt left none. A caller must not pass
+    /// prompt of the caller asked or the prompt left none. The auto-save of an import passes the value of the prompt
+    /// that it asked before it took the busy state (AskBeforeAutoSaveAsNeededAsync, issue #245). A caller must not pass
     /// <see cref="CurrentEditToken"/>: that marks edits as asked about that nobody asked about. Save As asks about
     /// all other uncommitted edits after the file picker, or refuses if it cannot ask (see the remarks).</param>
     /// <returns>
@@ -2667,10 +2668,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </para>
     /// <para>
     /// A Save As with an <paramref name="owner"/> (the auto-save of an import into a package with no file) cannot ask:
-    /// the batch holds the busy state, and the commit prompt and the commit refuse under it. The import commands do not
-    /// ask about uncommitted edits before they start, so the editor can hold some. Save As then refuses before the
-    /// picker, with a status that says what to do, and the import reports that the auto-save did not save. Nothing is
-    /// lost: the edits stay in the editor, and the imported resources stay in the package. A planned difference from
+    /// the batch holds the busy state, and the commit prompt and the commit refuse under it. The import commands ask
+    /// about uncommitted edits before they take the busy state for the import (AskBeforeAutoSaveAsNeededAsync, issue
+    /// #245), and pass the edits that the prompt left as <paramref name="editsAsked"/>. If the editor still holds edits
+    /// that nobody asked about (a caller that saves under the busy state with no question, or edits made while the
+    /// batch holds the state, which the window does not allow), Save As refuses before the picker, with a status that
+    /// says what to do, and the import reports that the auto-save did not save. Nothing is lost: the edits stay in the
+    /// editor, and the imported resources stay in the package. A planned difference from
     /// legacy: legacy FileSaveAs (MainForm.cs lines 867-901) saves first. Its reopen then clears the selection, which
     /// asks to commit the edits into the package that the reopen closes (the CurrentPackage setter, lines 627-683),
     /// so the saved file never has them.

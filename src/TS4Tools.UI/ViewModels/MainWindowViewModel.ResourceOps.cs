@@ -1593,6 +1593,113 @@ public partial class MainWindowViewModel
         return busy;
     }
 
+    /// <summary>The question of an import of packages about its auto-save (legacy Import.cs lines 328-345).</summary>
+    private const string AutoSaveQuestion = "Auto-save current package after each package imported?";
+
+    /// <summary>
+    /// The auto-save of an import of packages, as <see cref="ImportPackagesCommonAsync"/> takes it.
+    /// </summary>
+    /// <param name="State">Whether to save after each source package, or to ask (under the busy state, as legacy).</param>
+    /// <param name="EditsAsked">The token of the uncommitted edits that the commit prompt before the import asked about
+    /// and left in the editor (<see cref="ResolvedEdits.EditsLeft"/>), for the Save As of the auto-save; null if no
+    /// prompt asked or it left none (issue #245). The one rule of issue #246: only the prompt says which edits were
+    /// asked about.</param>
+    private readonly record struct ImportAutoSave(AutoSaveState State, EditToken? EditsAsked);
+
+    /// <summary>The busy state of an import of packages and its auto-save, after
+    /// <see cref="AskBeforeAutoSaveAsNeededAsync"/>.</summary>
+    /// <param name="Busy">The holder of the import. It can be another holder than the one the command took.</param>
+    /// <param name="AutoSave">The auto-save to pass to <see cref="ImportPackagesCommonAsync"/>.</param>
+    private sealed record PackageImportStart(BusyOperation Busy, ImportAutoSave AutoSave);
+
+    /// <summary>
+    /// Whether an import of packages must ask about its auto-save and the uncommitted edits before it imports: the
+    /// auto-save can run, it is a Save As (which clears the editor), and the editor holds uncommitted edits that no
+    /// prompt asked about.
+    /// </summary>
+    /// <param name="state">The auto-save state as it is known now.</param>
+    /// <param name="editsAsked">The edits that a commit prompt asked about and left in the editor, or null.</param>
+    private bool MustAskBeforeAutoSave(AutoSaveState state, EditToken? editsAsked) =>
+        state != AutoSaveState.Never && AutoSaveIsSaveAs && HasUnaskedEdits(editsAsked);
+
+    /// <summary>
+    /// Called by an import of packages under its busy state, just before <see cref="ImportPackagesCommonAsync"/>. If
+    /// the auto-save of the import would be a Save As and the editor has uncommitted edits (issue #245), it releases
+    /// the busy state, asks the auto-save question if the state is Ask, then, for Yes or Always, the commit prompt of a
+    /// save, and takes the busy state again. In every other case it returns at once, with no await, and the import
+    /// asks the auto-save question under the busy state, as before.
+    /// </summary>
+    /// <param name="busy">The holder that the command took. It is released if the method asks.</param>
+    /// <param name="title">The title of the auto-save question (the command name).</param>
+    /// <param name="autoSaveState">The auto-save state of the command.</param>
+    /// <param name="name">The operation for the status bar, as the command passed it to TryBeginImport.</param>
+    /// <param name="unit">The unit of the count, as the command passed it to TryBeginImport.</param>
+    /// <returns>The holder of the import and its auto-save; null if the import must not start: Cancel at a question,
+    /// a commit that failed or a reload after Discard that failed (the status says why), a package that is gone, or
+    /// another operation that holds the busy state now (the status says so). Nothing was imported then. The caller
+    /// still disposes the holder that it took (a second Dispose does nothing).</returns>
+    /// <remarks>
+    /// The auto-save of a package with no file is a Save As, which opens the saved file again and clears the editor.
+    /// Under the busy state of the import no commit prompt can run, so Save As refuses then
+    /// (<see cref="RefuseUnaskedEditsInOwnerSave"/>), and the import used to stop after the first source package. The
+    /// question comes before the busy state is taken again, so that the import imports every source package or nothing.
+    /// <para>
+    /// A planned difference from legacy: legacy asks the auto-save question in ImportPackagesCommon
+    /// (legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 328-345), and here it comes before the import takes
+    /// the busy state again, in this one case. The question comes first, before the commit prompt: after No, no Save As
+    /// runs, so a commit prompt would ask for nothing, and its Cancel would stop an import that can run. The order of
+    /// the dialogs stays as in legacy (the Import Batch dialog, then the question), because the method runs after the
+    /// dialog. Legacy has no model for the commit prompt: legacy FileSaveAs (MainForm.cs lines 867-901) saves first,
+    /// and its reopen then clears the selection, which asks to commit the edits into the package that the reopen
+    /// closes (the CurrentPackage setter, lines 627-683), so the saved file never has them.
+    /// </para>
+    /// <para>
+    /// The questions await, and they do not block the window. Meanwhile the package can be closed or replaced, it can
+    /// get a file (a Save As from the menu), another operation can take the busy state, and the editor can get new
+    /// edits (for example in another row during the read of the reload after Discard). So the method looks at the
+    /// state again after each answer, asks again about edits that no prompt asked about, and takes the busy state
+    /// with no await after its last look. TryBeginImport refuses if the package is gone or another operation holds
+    /// the busy state. The refusal in Save As stays as the last guard for a caller that saves under the busy state
+    /// with no question.
+    /// </para>
+    /// </remarks>
+    private async Task<PackageImportStart?> AskBeforeAutoSaveAsNeededAsync(BusyOperation busy, string title,
+        AutoSaveState autoSaveState, string name, string? unit)
+    {
+        Debug.Assert(ReferenceEquals(_busy, busy), "the command holds the busy state");
+        if (!MustAskBeforeAutoSave(autoSaveState, editsAsked: null)) return new(busy, new(autoSaveState, null));
+
+        // The questions cannot run under the busy state: the commit prompt and the commit refuse under it.
+        var packageSession = _packageSession;
+        busy.Dispose();
+
+        var state = autoSaveState;
+        EditToken? asked = null;
+        while (!IsPackageGone(packageSession) && !IsBusy && MustAskBeforeAutoSave(state, asked))
+        {
+            if (state == AutoSaveState.Ask)
+            {
+                // Source: Import.cs lines 328-345 (Yes = auto-save, No = don't, Cancel = abort)
+                var answer = await ResourceOpsDialogs.AskYesNoCancelAsync(AutoSaveQuestion, title);
+                if (answer == YesNoCancelResult.Cancel) return null;
+                state = answer == YesNoCancelResult.Yes ? AutoSaveState.Always : AutoSaveState.Never;
+                continue;
+            }
+
+            // Stopped: Cancel, or the answer could not be carried out (its status says so). PackageGone: the package
+            // of the prompt is no longer open, and the prompt keeps the status of the other command.
+            var resolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadNowAndStopIfItFails);
+            if (resolved.Step != AwaitedStepResult.Done) return null;
+
+            // The edits that the prompt asked about and left in the editor (issue #246). Edits made after the answer
+            // were not asked about, and the next turn asks about them.
+            asked = resolved.EditsLeft;
+        }
+
+        // No await since the last look at the state. TryBeginImport refuses if the package is gone or busy.
+        return TryBeginImport(name, unit, packageSession) is { } again ? new(again, new(state, asked)) : null;
+    }
+
     /// <summary>The result of an import of one resource.</summary>
     /// <param name="Added">Whether the resource was added.</param>
     /// <param name="NamesMerged">Whether its name was written to the name map.</param>
@@ -1692,9 +1799,14 @@ public partial class MainWindowViewModel
             var batch = new ImportBatchViewModel(files, ImportBatchMode.Package, title);
             if (!await ResourceOpsDialogs.ShowImportBatchAsync(batch)) return;
 
+            // Issue #245: the auto-save of a package with no file cannot ask about uncommitted edits, so ask first.
+            if (await AskBeforeAutoSaveAsNeededAsync(busy, title, AutoSaveState.Ask, "Importing", "packages")
+                is not { } start) return;
+            busy = start.Busy;
+
             var s = batch.Settings;
-            result = await ImportPackagesCommonAsync(busy, [.. batch.Items], title, s.DuplicateHandling, s.Compress,
-                s.UseName, s.AllowRename);
+            result = await ImportPackagesCommonAsync(busy, start.AutoSave, [.. batch.Items], title, s.DuplicateHandling,
+                s.Compress, s.UseName, s.AllowRename);
         }
         finally
         {
@@ -1736,8 +1848,14 @@ public partial class MainWindowViewModel
         {
             // Source: Import.cs lines 214-217 (AskDBCAutoSave: Ask, otherwise always save)
             var autoSave = SettingsService.Instance.Settings.PromptDbcAutosave ? AutoSaveState.Ask : AutoSaveState.Always;
-            result = await ImportPackagesCommonAsync(busy, files, title, ImportDuplicateHandling.Allow, compress: true,
-                useNames: true, dupsList: DbcAllowedDuplicateTypes, autoSaveState: autoSave);
+
+            // Issue #245: the auto-save of a package with no file cannot ask about uncommitted edits, so ask first.
+            if (await AskBeforeAutoSaveAsNeededAsync(busy, title, autoSave, "Importing", "packages")
+                is not { } start) return;
+            busy = start.Busy;
+
+            result = await ImportPackagesCommonAsync(busy, start.AutoSave, files, title, ImportDuplicateHandling.Allow,
+                compress: true, useNames: true, dupsList: DbcAllowedDuplicateTypes);
 
             // A stop that came after the last source package was imported still comes before the clean up. After an
             // auto-save that failed, the clean up does not run: in legacy the save exception escapes
@@ -2177,8 +2295,13 @@ public partial class MainWindowViewModel
             var batch = new ImportBatchViewModel(files, ImportBatchMode.ReplaceFrom, title);
             if (!await ResourceOpsDialogs.ShowImportBatchAsync(batch)) return;
 
-            result = await ImportPackagesCommonAsync(busy, [.. batch.Items], title, ImportDuplicateHandling.Replace,
-                batch.Settings.Compress, selection: selection);
+            // Issue #245: as legacy (Import.cs lines 164-195), this import asks about the auto-save too.
+            if (await AskBeforeAutoSaveAsNeededAsync(busy, title, AutoSaveState.Ask, "Importing", "packages")
+                is not { } start) return;
+            busy = start.Busy;
+
+            result = await ImportPackagesCommonAsync(busy, start.AutoSave, [.. batch.Items], title,
+                ImportDuplicateHandling.Replace, batch.Settings.Compress, selection: selection);
         }
         finally
         {
@@ -2230,9 +2353,14 @@ public partial class MainWindowViewModel
                 var batch = new ImportBatchViewModel([filename], ImportBatchMode.Package, title);
                 if (!await ResourceOpsDialogs.ShowImportBatchAsync(batch)) return;
 
+                // Issue #245: the auto-save of a package with no file cannot ask about uncommitted edits, so ask first.
+                if (await AskBeforeAutoSaveAsNeededAsync(packageBusy, title, AutoSaveState.Ask, "Importing", "packages")
+                    is not { } start) return;
+                packageBusy = start.Busy;
+
                 var bs = batch.Settings;
-                result = await ImportPackagesCommonAsync(packageBusy, [filename], title, bs.DuplicateHandling, bs.Compress,
-                    bs.UseName);
+                result = await ImportPackagesCommonAsync(packageBusy, start.AutoSave, [filename], title,
+                    bs.DuplicateHandling, bs.Compress, bs.UseName);
             }
             finally
             {
@@ -2315,8 +2443,15 @@ public partial class MainWindowViewModel
             {
                 if (packages.Count > 0)
                 {
-                    packageResult = await ImportPackagesCommonAsync(busy, packages, title, s.DuplicateHandling, s.Compress,
-                        s.UseName);
+                    // Issue #245: the auto-save of a package with no file cannot ask about uncommitted edits, so ask
+                    // first. Only here: the list of the dialog says whether the batch holds packages. Nothing was
+                    // imported yet, so a stop here imports nothing (the other files come after the packages).
+                    if (await AskBeforeAutoSaveAsNeededAsync(busy, title, AutoSaveState.Ask, "Importing", "files")
+                        is not { } start) return;
+                    busy = start.Busy;
+
+                    packageResult = await ImportPackagesCommonAsync(busy, start.AutoSave, packages, title,
+                        s.DuplicateHandling, s.Compress, s.UseName);
 
                     // After an auto-save that did not save, no other file is imported. Legacy does the same after a
                     // save error (the exception escapes ImportBatch); when no file was chosen it goes on with the
@@ -2599,21 +2734,26 @@ public partial class MainWindowViewModel
     /// package, not saved.
     /// </remarks>
     /// <param name="busy">The holder of the caller's busy state.</param>
-    internal async Task<PackageImportResult> ImportPackagesCommonAsync(BusyOperation busy, IReadOnlyList<string> packageList,
-        string title, ImportDuplicateHandling dups, bool compress, bool useNames = false, bool rename = false,
-        IReadOnlyCollection<ResourceKey>? selection = null, IReadOnlySet<uint>? dupsList = null,
-        AutoSaveState autoSaveState = AutoSaveState.Ask)
+    /// <param name="autoSaveAnswer">The auto-save, from <see cref="AskBeforeAutoSaveAsNeededAsync"/>: the state, and
+    /// the edits that its commit prompt asked about, which the Save As of the first auto-save may drop.</param>
+    private async Task<PackageImportResult> ImportPackagesCommonAsync(BusyOperation busy, ImportAutoSave autoSaveAnswer,
+        IReadOnlyList<string> packageList, string title, ImportDuplicateHandling dups, bool compress,
+        bool useNames = false, bool rename = false, IReadOnlyCollection<ResourceKey>? selection = null,
+        HashSet<uint>? dupsList = null)
     {
         Debug.Assert(ReferenceEquals(_busy, busy), "the import runs inside the busy state of its caller");
         var result = new PackageImportResult(packageList.Count);
         if (_package == null) return result;
         var packageSession = _packageSession;
+        var autoSaveState = autoSaveAnswer.State;
 
-        // Source: Import.cs lines 328-345 (Ask: Yes = auto-save, No = don't, Cancel = abort)
+        // Source: Import.cs lines 328-345 (Ask: Yes = auto-save, No = don't, Cancel = abort). With a package with no
+        // file and uncommitted edits, the question was asked before the busy state (AskBeforeAutoSaveAsNeededAsync),
+        // and the state here is Always or Never.
         bool autoSave;
         if (autoSaveState == AutoSaveState.Ask)
         {
-            var answer = await ResourceOpsDialogs.AskYesNoCancelAsync("Auto-save current package after each package imported?", title);
+            var answer = await ResourceOpsDialogs.AskYesNoCancelAsync(AutoSaveQuestion, title);
             if (answer == YesNoCancelResult.Cancel)
             {
                 result.Cancelled = true;
@@ -2763,7 +2903,9 @@ public partial class MainWindowViewModel
             if (autoSave)
             {
                 // The save runs as a phase of this import's busy state: Stop cancels it (until it replaces the file).
-                var saved = !busy.IsStopRequested && await SaveCurrentPackageAsync(busy);
+                // The edits that the commit prompt before the import asked about may be dropped by the Save As of the
+                // first save (issue #245). The Save As clears the editor, so a later save finds no edits.
+                var saved = !busy.IsStopRequested && await SaveCurrentPackageAsync(busy, autoSaveAnswer.EditsAsked);
                 Debug.Assert(packageSession == _packageSession, "Save As keeps the session of the package");
                 if (saved)
                 {
@@ -2803,9 +2945,22 @@ public partial class MainWindowViewModel
     /// <see cref="SavePackageAsync"/>).</param>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 841-865 (FileSave)</remarks>
     internal Task<bool> SaveCurrentPackageAsync(BusyOperation? owner = null) =>
-        !IsReadOnly && !string.IsNullOrEmpty(PackagePath)
-            ? SavePackageAsync(owner)
-            : SavePackageAsAsync(owner, editsAsked: null); // an import has no commit prompt, so it asked about none
+        SaveCurrentPackageAsync(owner, editsAsked: null); // no prompt of the caller asked about edits
+
+    /// <summary>
+    /// <see cref="SaveCurrentPackageAsync(BusyOperation?)"/>, with the edits that a commit prompt of the caller asked
+    /// about and left in the editor, for the Save As (see <see cref="SavePackageAsWithResultAsync"/>).
+    /// </summary>
+    /// <param name="owner">As in <see cref="SaveCurrentPackageAsync(BusyOperation?)"/>.</param>
+    /// <param name="editsAsked"><see cref="ResolvedEdits.EditsLeft"/> of that prompt, or null.</param>
+    private Task<bool> SaveCurrentPackageAsync(BusyOperation? owner, EditToken? editsAsked) =>
+        AutoSaveIsSaveAs ? SavePackageAsAsync(owner, editsAsked) : SavePackageAsync(owner);
+
+    /// <summary>
+    /// Whether <see cref="SaveCurrentPackageAsync(BusyOperation?)"/> is a Save As, which opens the saved file again
+    /// and clears the editor: the package is read-only or has no file.
+    /// </summary>
+    private bool AutoSaveIsSaveAs => IsReadOnly || string.IsNullOrEmpty(PackagePath);
 
     #endregion
 

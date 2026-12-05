@@ -34,8 +34,8 @@ namespace TS4Tools.UI.ViewModels;
 /// (and <see cref="StoppedSummary"/>, <see cref="UnsavedNothingWritten"/>): a dialog if it changed the package,
 /// else the status bar.</item>
 /// <item>A batch that saves while it holds the state (an import with auto-save) passes its holder to the save:
-/// <c>SaveCurrentPackageAsync(busy)</c>, which also tells a Save As that no prompt asked about the edits in the
-/// editor. The save then runs as a phase of the same
+/// <c>SaveCurrentPackageAsync(busy, editsAsked)</c>, with the edits that a commit prompt asked about before the
+/// batch took the state (null if none), for a Save As. The save then runs as a phase of the same
 /// holder: <see cref="IsSaving"/> is set, the progress bar shows the save, Stop cancels the save (until it starts
 /// to replace the file) and the token of the batch, and the batch's own progress comes back after the save. A
 /// save without the holder is refused while the batch holds the state.</item>
