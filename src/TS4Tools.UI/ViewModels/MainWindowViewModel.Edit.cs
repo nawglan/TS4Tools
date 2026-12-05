@@ -485,11 +485,14 @@ public partial class MainWindowViewModel
         // EndOutsideChangeAsync drops them for a change in place, and the end step says so in the status. Else the
         // selection change would ask about them a second time. No legacy counterpart: legacy asks only after the new
         // entry is selected.
-        var added = NewResourceForOutsideChange(current.Key, data, ImportDuplicateHandling.Replace,
-            current.CompressionType != 0, replacing: current);
-        if (added.Entry is not { } newEntry) return EditCommit.Failed(StatusMessage);
+        // Null: the package may not be changed (it is open read-only), and the status says so.
+        if (NewResourceForOutsideChange(current.Key, data, ImportDuplicateHandling.Replace,
+            current.CompressionType != 0, replacing: current) is not { } added)
+        {
+            return EditCommit.Failed(StatusMessage);
+        }
 
-        AddResourceItem(newEntry, select: true);
+        AddResourceItem(added.Entry, select: true);
         editEnded();
         return EditCommit.Committed(OutsideChangeEnd.Added(added, committedStatus));
     }

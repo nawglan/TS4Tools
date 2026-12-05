@@ -45,6 +45,9 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
 
     private string SavedPath => Path.Combine(_tempDir, "saved.package");
 
+    /// <summary>When set, the view factory throws: a load of the resource details then fails.</summary>
+    private Exception? _viewFactoryFailure;
+
     /// <summary>
     /// A new package (no file) with a string table whose value "committed" is committed, so that the package has
     /// unsaved changes and the editor has no uncommitted edits. The string table stays loaded.
@@ -56,7 +59,8 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
     private async Task<MainWindowViewModel> NewPackageWithCommittedEditAsync(bool withSecondTable = false,
         bool withDamagedTable = false)
     {
-        var vm = new MainWindowViewModel(_fileSystem, _dialogs, model => new Border { DataContext = model })
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs,
+            model => _viewFactoryFailure is { } failure ? throw failure : new Border { DataContext = model })
         {
             ResourceOpsDialogs = _ops,
             SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
@@ -839,6 +843,8 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
         _dialogs.SavePathRequests.Should().BeEmpty();
         File.Exists(SavedPath).Should().BeFalse();
         _ops.Messages.Should().BeEmpty();
+        vm.StatusMessage.Should().Be("Import stopped: the package is no longer open",
+            "the same status as when the package goes while the auto-save question is open");
         vm.IsBusy.Should().BeFalse();
     }
 
@@ -889,6 +895,212 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
         _ops.Messages.Should().ContainSingle().Which.Should()
             .Contain("the auto-save did not save the package")
             .And.Contain(MainWindowViewModel.OwnerSaveRefusedForUncommittedEdits);
+        vm.IsBusy.Should().BeFalse();
+    }
+
+    // The review of issue #245: the same answer to the same question means the same thing, the holder of the import
+    // keeps its identity across the questions (BusyOperation.Suspend and TryResume), and each stop says why.
+
+    /// <summary>A loose resource file (not a package) for a Batch Import, with a TGIN name.</summary>
+    private static readonly ResourceKey LooseKey = new(0x220557DA, 0, 0x6666);
+
+    /// <summary>The two source packages of <see cref="CreateTwoSourcePackagesAsync"/> and a loose resource file.</summary>
+    private async Task<IReadOnlyList<string>> CreateBatchWithPackagesAndALooseFileAsync()
+    {
+        var loose = "/batch/" + Tgin.From(LooseKey).ToFileName();
+        var table = new StblResource(LooseKey, ReadOnlyMemory<byte>.Empty);
+        table.Add(0x00000004, "loose");
+        _fileSystem.SetupFile(loose, table.Data.ToArray());
+        return [.. await CreateTwoSourcePackagesAsync(), loose];
+    }
+
+    [Fact]
+    public async Task BatchImport_IntoANewPackageWithUncommittedEdits_CancelAtTheAutoSaveQuestion_ImportsTheLooseFiles()
+    {
+        // Cancel at the auto-save question skips the source packages, and the other files are imported, as when the
+        // question is asked under the busy state (legacy Import.cs lines 336-337 and 696-712). Before, the early
+        // question ended the whole command.
+        var vm = await NewPackageWithCommittedEditAsync();
+        EditStringTable(vm, "before the import");
+        AnswerTheAutoSaveQuestion(vm, YesNoCancelResult.Cancel);
+
+        await vm.ImportBatchFilesAsync(await CreateBatchWithPackagesAndALooseFileAsync(), "Batch Import");
+
+        _autoSaveQuestions.Should().Equal([(0, false)], "the question is asked before the busy state");
+        _dialogs.CommitPrompts.Should().BeEmpty();
+        vm.Resources.Should().Contain(r => r.Key == LooseKey, "the loose file is imported");
+        vm.Resources.Should().NotContain(r => r.Key == OtherKey || r.Key == SecondSourceKey,
+            "the source packages are skipped");
+        vm.StatusMessage.Should().Be("Imported 1 of 1 file(s)");
+        vm.IsResourceDirty.Should().BeTrue("the edits stay in the editor");
+        EditorValue(vm).Should().Be("before the import");
+        _ops.Messages.Should().BeEmpty();
+        vm.IsBusy.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task BatchImport_IntoANewPackageWithUncommittedEdits_CancelAtTheCommitPrompt_ImportsNothing()
+    {
+        // Cancel at the commit prompt means "do not do this": no source package and no loose file is imported.
+        var vm = await NewPackageWithCommittedEditAsync();
+        EditStringTable(vm, "before the import");
+        AnswerTheAutoSaveQuestion(vm, YesNoCancelResult.Yes);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel);
+
+        await vm.ImportBatchFilesAsync(await CreateBatchWithPackagesAndALooseFileAsync(), "Batch Import");
+
+        _dialogs.CommitPrompts.Should().ContainSingle();
+        vm.Resources.Should().NotContain(r => r.Key == LooseKey || r.Key == OtherKey || r.Key == SecondSourceKey);
+        vm.IsResourceDirty.Should().BeTrue("the edits stay in the editor");
+        EditorValue(vm).Should().Be("before the import");
+        _ops.Messages.Should().BeEmpty();
+        vm.IsBusy.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BatchImport_StopBeforeTheQuestions_AsksNothing_ImportsNothing_AndReportsTheStop(bool withFile)
+    {
+        // The user presses Stop while the Import Batch dialog is open (the holder of the import has Stop then). Before,
+        // the questions disposed the holder and took a new one, and the stop was lost: the import asked and ran. A
+        // package with a file asks nothing either now, and both report the stop the same way.
+        var vm = await NewPackageWithCommittedEditAsync();
+        if (withFile)
+        {
+            _dialogs.SavePaths.Enqueue(SavedPath);
+            await vm.SaveAsCommand.ExecuteAsync(null);
+            vm.PackagePath.Should().Be(SavedPath);
+            await SelectStringTableAsync(vm);
+        }
+        EditStringTable(vm, "before the import");
+        AnswerTheAutoSaveQuestion(vm, YesNoCancelResult.Yes);
+        _ops.WhileImportBatchIsShown = () =>
+        {
+            vm.CanStopBusy.Should().BeTrue();
+            vm.StopBusyCommand.Execute(null);
+            return Task.CompletedTask;
+        };
+
+        await vm.ImportBatchFilesAsync(await CreateBatchWithPackagesAndALooseFileAsync(), "Batch Import");
+
+        _autoSaveQuestions.Should().BeEmpty("an import that was stopped asks nothing");
+        _dialogs.CommitPrompts.Should().BeEmpty();
+        vm.Resources.Should().NotContain(r => r.Key == LooseKey || r.Key == OtherKey || r.Key == SecondSourceKey);
+        vm.StatusMessage.Should().Be("Stopped. 0 of 2 source packages imported. The other file was not imported.");
+        _ops.Messages.Should().BeEmpty("the import did not change the package");
+        vm.IsResourceDirty.Should().BeTrue("the edits stay in the editor");
+        vm.IsBusy.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task MergeWithAutoSave_AnotherOperationTakesTheBusyStateWhileTheQuestionIsOpen_ImportsNothing_NoHolderLeaks()
+    {
+        var vm = await NewPackageWithCommittedEditAsync();
+        EditStringTable(vm, "before the import");
+        _ops.Packages.Enqueue(await CreateTwoSourcePackagesAsync());
+        _ops.YesNoCancelAnswer = YesNoCancelResult.Yes;
+        MainWindowViewModel.BusyOperation? other = null;
+        _ops.WhileYesNoCancelIsShown = () =>
+        {
+            // The import released the busy state for its question, so another operation can take it.
+            vm.IsBusy.Should().BeFalse();
+            other = vm.TryBeginBusy("Duplicating", "resources");
+            other.Should().NotBeNull();
+            return Task.CompletedTask;
+        };
+
+        await vm.MergePackagesCommand.ExecuteAsync(null);
+
+        vm.Resources.Should().NotContain(r => r.Key == OtherKey || r.Key == SecondSourceKey, "nothing was imported");
+        _dialogs.CommitPrompts.Should().BeEmpty();
+        vm.StatusMessage.Should().Be("Import not started. Duplicating. Wait, or press Stop.");
+        vm.IsBusy.Should().BeTrue("the end of the import does not release the state of the other operation");
+        vm.IsResourceDirty.Should().BeTrue("the edits stay in the editor");
+
+        other!.Dispose();
+        vm.IsBusy.Should().BeFalse("no holder of the import is left");
+        using (var next = vm.TryBeginBusy("Importing"))
+        {
+            next.Should().NotBeNull("the busy state is free after the other operation ended");
+        }
+        vm.IsBusy.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task MergeWithAutoSave_TheEditsEndWhileTheCommitPromptIsOpen_Commit_TheStatusSaysThatTheImportDidNotStart()
+    {
+        var vm = await NewPackageWithCommittedEditAsync();
+        EditStringTable(vm, "before the import");
+        _ops.Packages.Enqueue(await CreateTwoSourcePackagesAsync());
+        AnswerTheAutoSaveQuestion(vm, YesNoCancelResult.Yes);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.WhileCommitPromptIsShown = () =>
+        {
+            // The busy state is released, so the commit of the editor runs and ends the edits.
+            vm.CommitCommand.Execute(null);
+            vm.IsResourceDirty.Should().BeFalse();
+            return Task.CompletedTask;
+        };
+
+        await vm.MergePackagesCommand.ExecuteAsync(null);
+
+        vm.StatusMessage.Should().Be("Import not started. "
+            + "Nothing committed: the changes were already committed or dropped while the prompt was open");
+        vm.Resources.Should().NotContain(r => r.Key == OtherKey || r.Key == SecondSourceKey, "nothing was imported");
+        _dialogs.SavePathRequests.Should().BeEmpty();
+        vm.IsBusy.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task MergeWithAutoSave_DiscardAndTheReloadFails_TheStatusSaysThatNothingWasImported()
+    {
+        // The reload after Discard is the one of a save, but nothing was saved and "Save again" is the wrong action:
+        // the import has its own text.
+        var vm = await NewPackageWithCommittedEditAsync();
+        EditStringTable(vm, "before the import");
+        _ops.Packages.Enqueue(await CreateTwoSourcePackagesAsync());
+        AnswerTheAutoSaveQuestion(vm, YesNoCancelResult.Yes);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
+        _dialogs.WhileCommitPromptIsShown = () =>
+        {
+            _viewFactoryFailure = new InvalidOperationException("the view cannot be made");
+            return Task.CompletedTask;
+        };
+
+        await vm.MergePackagesCommand.ExecuteAsync(null);
+        _viewFactoryFailure = null;
+
+        vm.StatusMessage.Should().Be("Import not started. The changes to the resource were discarded, but it could "
+            + "not be loaded again: the view cannot be made. Run the import again.");
+        vm.Resources.Should().NotContain(r => r.Key == OtherKey || r.Key == SecondSourceKey, "nothing was imported");
+        vm.IsResourceDirty.Should().BeFalse("the edits were discarded");
+        _dialogs.SavePathRequests.Should().BeEmpty();
+        vm.IsBusy.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SaveUnderABusyHolder_NewPackageWithUncommittedEdits_RefusesBeforeThePickerAndKeepsTheEdits()
+    {
+        // The last guard of issue #245 (RefuseUnaskedEditsInOwnerSave): a save that runs as a phase of a holder, with
+        // no commit prompt that asked about the edits, refuses before the file picker of its Save As, because the
+        // reopen of the saved file would clear the editor.
+        var vm = await NewPackageWithCommittedEditAsync();
+        EditStringTable(vm, "before the save");
+
+        bool saved;
+        using (var busy = vm.TryBeginBusy("Importing", "packages")!)
+        {
+            saved = await vm.SaveCurrentPackageAsync(busy);
+            vm.StatusMessage.Should().Be(MainWindowViewModel.OwnerSaveRefusedForUncommittedEdits);
+        }
+
+        saved.Should().BeFalse();
+        _dialogs.SavePathRequests.Should().BeEmpty("the save refuses before its file picker");
+        _dialogs.CommitPrompts.Should().BeEmpty();
+        vm.PackagePath.Should().BeEmpty();
+        vm.IsResourceDirty.Should().BeTrue("the edits stay in the editor");
+        EditorValue(vm).Should().Be("before the save");
         vm.IsBusy.Should().BeFalse();
     }
 

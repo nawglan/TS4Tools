@@ -39,6 +39,13 @@ namespace TS4Tools.UI.ViewModels;
 /// holder: <see cref="IsSaving"/> is set, the progress bar shows the save, Stop cancels the save (until it starts
 /// to replace the file) and the token of the batch, and the batch's own progress comes back after the save. A
 /// save without the holder is refused while the batch holds the state.</item>
+/// <item>A holder that must ask a question that cannot run under the busy state (a commit prompt) releases the state
+/// for the time of the question with <see cref="BusyOperation.Suspend"/> and takes it again with
+/// <see cref="BusyOperation.TryResume"/>, as the same object: its token, its Stop, its name and its record of dropped
+/// edits stay, and the caller keeps its variable and its <c>finally</c>. Only a holder that did not change the package
+/// yet may do this (today only AskBeforeAutoSaveAsNeededAsync, issue #245), and after the resume it looks at the state
+/// again. If the resume fails (another operation holds the state), the holder stays released and its Dispose does
+/// not touch the state of the other operation.</item>
 /// </list>
 /// <para>
 /// Inside the holder the package cannot be closed, replaced or saved by anything else, so the batch does not need to
@@ -164,18 +171,54 @@ public partial class MainWindowViewModel
         return operation;
     }
 
-    /// <summary>Ends the busy state of <paramref name="operation"/> (called once, by its Dispose).</summary>
+    /// <summary>
+    /// Ends <paramref name="operation"/> (called once, by its Dispose): releases the busy state if the operation holds
+    /// it, and reports a drop of uncommitted edits that it recorded.
+    /// </summary>
+    /// <remarks>
+    /// An operation that is suspended (<see cref="BusyOperation.Suspend"/>), or that could not take the state again,
+    /// does not hold the state: the state is released already, or another operation holds it now and keeps it. Its end
+    /// is still the end of the operation, so the drop is reported here and not at the suspend.
+    /// </remarks>
     private void EndBusy(BusyOperation operation)
     {
-        if (!ReferenceEquals(_busy, operation)) return;
+        if (ReferenceEquals(_busy, operation)) ReleaseBusy();
+
+        // Every operation passes here once, also when it is stopped or fails, so this is where a drop of uncommitted
+        // edits is reported (SupersedeEntry).
+        if (operation.ReplacedEditsDropped is { } drop) EndReplacedEditsDrop(drop);
+    }
+
+    /// <summary>Clears the busy state: no operation holds it, and the commands that wait for it can run.</summary>
+    private void ReleaseBusy()
+    {
         _busy = null;
         ResetProgress();
         CanStopBusy = false;
         IsBusy = false;
+    }
 
-        // Every operation passes here, also when it is stopped or fails, so this is where a drop of uncommitted edits
-        // is reported (SupersedeEntry).
-        if (operation.ReplacedEditsDropped is { } drop) EndReplacedEditsDrop(drop);
+    /// <summary>
+    /// The suspend of <paramref name="operation"/> (<see cref="BusyOperation.Suspend"/>): releases the state as the end
+    /// of an operation does, but reports nothing (<see cref="EndBusy"/> does that at the real end).
+    /// </summary>
+    private void SuspendBusy(BusyOperation operation)
+    {
+        Debug.Assert(_activeSave == null, "a holder is not suspended while its save runs");
+        if (ReferenceEquals(_busy, operation)) ReleaseBusy();
+    }
+
+    /// <summary>
+    /// The resume of <paramref name="operation"/> (<see cref="BusyOperation.TryResume"/>): makes it the holder again,
+    /// with its count, and keeps the status of the moment.
+    /// </summary>
+    /// <returns>False if another operation holds the state (the status bar then says so).</returns>
+    private bool TryResumeBusy(BusyOperation operation)
+    {
+        if (RefuseWhileBusy()) return false;
+        BeginBusy(operation, StatusMessage);
+        ApplyBusyProgress(operation);
+        return true;
     }
 
     /// <summary>
@@ -309,9 +352,10 @@ public partial class MainWindowViewModel
         private readonly MainWindowViewModel _owner;
         private readonly CancellationTokenSource _stop = new();
         private readonly SynchronizationContext? _context = SynchronizationContext.Current;
-        private readonly TaskCompletionSource _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private TaskCompletionSource _finished = NewFinished();
         private bool _canStop = true;
         private bool _disposed;
+        private bool _suspended;
         private long _lastYield = Stopwatch.GetTimestamp();
 
         internal BusyOperation(MainWindowViewModel owner, string name, string? unit)
@@ -342,8 +386,60 @@ public partial class MainWindowViewModel
             Report(0, total);
         }
 
-        /// <summary>Completes when the holder released the state (see <see cref="WaitUntilIdleAsync"/>).</summary>
+        /// <summary>
+        /// Completes when the holder released the state (see <see cref="WaitUntilIdleAsync"/>): at its end, or at a
+        /// <see cref="Suspend"/>. After a resume it is a new task, for the work that waits from then on.
+        /// </summary>
         public Task Finished => _finished.Task;
+
+        private static TaskCompletionSource NewFinished() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>
+        /// Releases the busy state for a time, and keeps this object: its token (a Stop that the user already pressed
+        /// stays), <see cref="CanStop"/>, <see cref="Name"/>, <see cref="Unit"/>, its count and the record of dropped
+        /// edits. Until <see cref="TryResume"/>, no operation holds the state: <see cref="IsBusy"/> is false, a commit
+        /// prompt and a commit can run, and the work that waits for the state wakes (<see cref="Finished"/>). Nothing
+        /// is reported: the end of the operation is its <see cref="Dispose"/> (see <see cref="EndBusy"/>).
+        /// </summary>
+        /// <remarks>
+        /// Only for a holder that must ask a question that cannot run under the busy state, before it changed the
+        /// package (today only AskBeforeAutoSaveAsNeededAsync, issue #245). After the resume it must look at the state
+        /// again: anything can happen while the state is released. No legacy counterpart: the legacy import runs on the
+        /// UI thread, and its questions block the window.
+        /// </remarks>
+        internal void Suspend()
+        {
+            Debug.Assert(!_disposed && !_suspended && ReferenceEquals(_owner._busy, this),
+                "only the holder of the busy state is suspended, once");
+            if (_disposed || _suspended) return;
+            _suspended = true;
+            _owner.SuspendBusy(this);
+            _finished.TrySetResult();
+        }
+
+        /// <summary>
+        /// Takes the busy state again after <see cref="Suspend"/>, as the same holder. Call it with no await after the
+        /// last look at the state.
+        /// </summary>
+        /// <returns>False if another operation holds the state now (the status bar then says so). This object then
+        /// stays released, and its <see cref="Dispose"/> does not touch the state of the other operation.</returns>
+        internal bool TryResume()
+        {
+            Debug.Assert(_suspended && !_disposed, "only a suspended holder is resumed");
+            if (!_suspended || _disposed) return false;
+
+            // The waiters of the suspend were released: the next waiters wait for the next release.
+            var finished = _finished;
+            _finished = NewFinished();
+            if (!_owner.TryResumeBusy(this))
+            {
+                _finished = finished;
+                return false;
+            }
+
+            _suspended = false;
+            return true;
+        }
 
         /// <summary>Cancelled when the user presses Stop. A save run as a phase of this holder uses it.</summary>
         public CancellationToken Token { get; }
@@ -464,7 +560,10 @@ public partial class MainWindowViewModel
             _stop.Cancel();
         }
 
-        /// <summary>Releases the busy state (once).</summary>
+        /// <summary>
+        /// Ends the operation (once): releases the busy state if this object holds it, also after a
+        /// <see cref="TryResume"/> that failed, where another operation holds it and keeps it.
+        /// </summary>
         public void Dispose()
         {
             if (_disposed) return;

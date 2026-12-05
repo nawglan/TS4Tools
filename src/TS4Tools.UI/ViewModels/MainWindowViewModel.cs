@@ -1340,6 +1340,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         /// again. <see cref="RunStoppableAsync"/> does this for its core.
         /// </summary>
         EmptyEditorAndKeepSelection,
+
+        /// <summary>
+        /// As <see cref="ReloadNowAndStopIfItFails"/>, for the questions before an import of packages
+        /// (AskBeforeAutoSaveAsNeededAsync, issue #245). Only the text of a failed load differs: nothing was saved, and
+        /// what to do next is to run the import again (see <see cref="ReloadAfterDiscardAsync"/>).
+        /// </summary>
+        ReloadNowAndStopImportIfItFails,
     }
 
     /// <summary>
@@ -1641,7 +1648,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 return afterDiscard switch
                 {
                     ActionAfterDiscard.EmptyEditorAndKeepSelection => EmptyEditorAfterDiscard(packageSession),
-                    ActionAfterDiscard.ReloadNowAndStopIfItFails => await ReloadAfterDiscardAsync(packageSession),
+                    ActionAfterDiscard.ReloadNowAndStopIfItFails => await ReloadAfterDiscardAsync(packageSession,
+                        notDone: "Not saved. ", whatToDo: "Save again to save the package."),
+                    ActionAfterDiscard.ReloadNowAndStopImportIfItFails => await ReloadAfterDiscardAsync(packageSession,
+                        notDone: string.Empty, whatToDo: "Run the import again."),
                     _ => throw new ArgumentOutOfRangeException(
                         nameof(afterDiscard), afterDiscard, "No action is defined for this value after Discard."),
                 };
@@ -1686,8 +1696,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// and stops the caller if that load fails (see the remarks of <see cref="ResolvePendingResourceEditsAsync"/>).
     /// </summary>
     /// <param name="packageSession"><see cref="_packageSession"/> when the prompt opened.</param>
+    /// <param name="notDone">The start of the status of a failed load: what the caller did not do ("Not saved. " for a
+    /// save). Empty for an import, whose caller puts its own start before the status
+    /// (AskBeforeAutoSaveAsNeededAsync).</param>
+    /// <param name="whatToDo">The end of the status of a failed load: what the user can do next.</param>
     /// <returns>Done, Stopped or PackageGone, as described in <see cref="ResolvePendingResourceEditsAsync"/>.</returns>
-    private async Task<ResolvedEdits> ReloadAfterDiscardAsync(int packageSession)
+    private async Task<ResolvedEdits> ReloadAfterDiscardAsync(int packageSession, string notDone, string whatToDo)
     {
         // A save loads the selected resource again, so the row stays selected and the editor shows the data of the
         // package.
@@ -1702,16 +1716,16 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // so that a failure can never set a status about a package that is no longer open.
             if (IsPackageGone(packageSession)) return ResolvedEdits.PackageGone();
 
-            // The save stops in both cases: a step of the commit prompt failed. A load that fails before its
+            // The caller stops in both cases: a step of the commit prompt failed. A load that fails before its
             // editor is on screen clears the edit state, so the row is still loaded only if the property grid
-            // or the helper lookup failed (as in EndOutsideChangeAsync). Each text says, in this order: the
-            // package was not saved, the edits are discarded, what failed, and what to do. The next Save does
-            // not ask again, because no edits are left.
+            // or the helper lookup failed (as in EndOutsideChangeAsync). Each text says, in this order: what the
+            // caller did not do, the edits are discarded, what failed, and what to do. The next run does not ask
+            // again, because no edits are left.
             var whatFailed = reloaded != null && ReferenceEquals(_loadedResourceItem, reloaded)
                 ? " and it was loaded again, but its property grid or helpers could not be loaded"
                 : ", but it could not be loaded again";
-            StatusMessage = $"Not saved. The changes to the resource were discarded{whatFailed}: "
-                + $"{AsSentence(ErrorText.Of(ex))} Save again to save the package.";
+            StatusMessage = $"{notDone}The changes to the resource were discarded{whatFailed}: "
+                + $"{AsSentence(ErrorText.Of(ex))} {whatToDo}";
             return ResolvedEdits.Stopped(StatusMessage);
         }
 

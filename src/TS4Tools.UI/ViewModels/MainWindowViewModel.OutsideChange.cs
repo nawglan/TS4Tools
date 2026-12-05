@@ -28,8 +28,9 @@ public partial class MainWindowViewModel
         /// <summary>
         /// The end step of a write that went on (the data was written), which the entry point runs; null if the
         /// command stopped or the write refused. With null the run loads the row again if a Discard at the question
-        /// emptied the editor area (<see cref="RestoreEditorAfterStop"/>). A write takes the value from
-        /// <see cref="ReplaceInPlace"/> or from <see cref="OutsideChangeEnd.Added"/> (issue #241).
+        /// emptied the editor area (<see cref="RestoreEditorAfterStop"/>). By convention a write takes the value
+        /// from <see cref="ReplaceInPlace"/> or from <see cref="OutsideChangeEnd.Added"/> (issue #241); the remarks of
+        /// <see cref="ChangeFromOutsideEditorAsync"/> list what the compiler does not enforce.
         /// </summary>
         OutsideChangeEnd? End { get; }
     }
@@ -37,9 +38,10 @@ public partial class MainWindowViewModel
     /// <summary>
     /// What the entry point does after a write that went on (<see cref="ChangeFromOutsideEditorAsync"/>): it sets
     /// <see cref="Status"/> and, if the data of an entry was replaced in place, loads the resource again
-    /// (<see cref="EndOutsideChangeAsync"/>). Only the two factories make a value, so the status of a change in place
-    /// always has the note of a marked entry, and the status of a new entry always has the note of dropped edits
-    /// (issue #241).
+    /// (<see cref="EndOutsideChangeAsync"/>). The constructor is private, so only the two factories make a value: an
+    /// end in place always has the note of a marked entry, and an end of a new entry always has the note of dropped
+    /// edits (issue #241). The compiler does not make a write use them: a write can drop the value and return no end,
+    /// or build a status by hand (see the list in the remarks of <see cref="ChangeFromOutsideEditorAsync"/>).
     /// </summary>
     private sealed class OutsideChangeEnd
     {
@@ -59,7 +61,8 @@ public partial class MainWindowViewModel
         public string Status { get; }
 
         /// <summary>
-        /// The data of <paramref name="entry"/> was replaced. Only <see cref="ReplaceInPlace"/> calls it. A resource
+        /// The data of <paramref name="entry"/> was replaced. By convention only <see cref="ReplaceInPlace"/> calls it
+        /// (the compiler does not enforce that: it is a member of a nested class of the view model). A resource
         /// that is only marked deleted gets the data too and keeps its mark (issue #168): the status says so, because
         /// the next save drops it. The mark is read here, at the write, so the status is about the state at the time
         /// of the change.
@@ -72,16 +75,14 @@ public partial class MainWindowViewModel
         /// <summary>
         /// The data went into a new entry that replaces the resource (<see cref="NewResourceForOutsideChange"/>). If
         /// that dropped uncommitted edits in the editor (<see cref="SupersedeEntry"/>), the status says so
-        /// (<see cref="EditsDroppedNote"/>, issue #241 point 3). The drop is read from <paramref name="added"/>, so a
-        /// write cannot make this end and leave the note out.
+        /// (<see cref="EditsDroppedNote"/>, issue #241 point 3). The drop is read from <paramref name="added"/>, a value
+        /// that only the add makes and that always has an entry, so this end is only made for an add, and it cannot
+        /// leave the note out.
         /// </summary>
-        /// <param name="added">The result of <see cref="NewResourceForOutsideChange"/>; its entry is not null.</param>
+        /// <param name="added">The result of <see cref="NewResourceForOutsideChange"/>.</param>
         /// <param name="status">The status of the command, such as "Added resource: ...".</param>
-        public static OutsideChangeEnd Added(NewResourceResult added, string status)
-        {
-            Debug.Assert(added.Entry != null, "an end is made only for a new entry that was added");
-            return new(null, status + (added.EditsDroppedOf != null ? EditsDroppedNote : string.Empty));
-        }
+        public static OutsideChangeEnd Added(NewResourceResult added, string status) =>
+            new(null, status + (added.EditsDroppedOf != null ? EditsDroppedNote : string.Empty));
     }
 
     /// <summary>
@@ -175,11 +176,11 @@ public partial class MainWindowViewModel
     /// implements <see cref="IOutsideChangeResult"/>, so they cannot be async lambdas, and nothing can await between
     /// the lookup and the write. The end step is part of this method (issue #241 point 1): a result that goes on is a
     /// result with an end (<see cref="IOutsideChangeResult.End"/>), and this method awaits
-    /// <see cref="EndOutsideChangeAsync"/> with it, so a command cannot write in place and skip the load of the new
-    /// data. The drop of uncommitted edits by a new entry is part of the end too (issue #241 point 3): the end of a new
-    /// entry is made from the result of <see cref="NewResourceForOutsideChange"/>, which carries the drop, so the note
-    /// is in the status whatever the command does. The write gets the open package from here, so it does not test
-    /// <see cref="_package"/> again.
+    /// <see cref="EndOutsideChangeAsync"/> with it: a write that returns the end of <see cref="ReplaceInPlace"/> gets
+    /// the load of the new data. The drop of uncommitted edits by a new entry is part of the end too (issue #241 point
+    /// 3): <see cref="OutsideChangeEnd.Added"/> takes the result of <see cref="NewResourceForOutsideChange"/>, which
+    /// only the add makes and which carries the drop, so an end of a new entry always has the note. The write gets the
+    /// open package from here, so it does not test <see cref="_package"/> again.
     /// <para>
     /// The order of the text editor and a helper is kept: they record that their data is applied before the load, so a
     /// load that fails does not make the edit count as not applied. They record it in the write (the callback of
@@ -203,6 +204,11 @@ public partial class MainWindowViewModel
     /// not through <see cref="ReplaceInPlace"/>, and then make no end, or an end with
     /// <see cref="OutsideChangeEnd.InPlace"/> by hand. A result with no end means that nothing was written, so the
     /// load is skipped. Only the code review sees such a write.</item>
+    /// <item>The write delegate can call <see cref="ReplaceInPlace"/> and drop its return value (for example
+    /// <c>return InPlaceWrite.None;</c>). The data is then written, and the load and the status of the end are
+    /// skipped.</item>
+    /// <item>The write delegate can build its status by hand from <see cref="NewResourceResult.Entry"/> and not through
+    /// <see cref="OutsideChangeEnd.Added"/>, and then leave out the note of dropped edits.</item>
     /// </list>
     /// Every command that writes the data of a resource after an await is listed in the summary, and a new one must use
     /// this method and write through <see cref="ReplaceInPlace"/> or <see cref="NewResourceForOutsideChange"/>: the

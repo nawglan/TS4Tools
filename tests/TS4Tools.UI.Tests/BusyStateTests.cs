@@ -85,6 +85,62 @@ public sealed class BusyStateTests : IDisposable
             .Where(p => typeof(IRelayCommand).IsAssignableFrom(p.PropertyType))
             .Select(p => (p.Name, (IRelayCommand)p.GetValue(vm)!))];
 
+    // BusyOperation.Suspend and TryResume (issue #245 review): the import releases the state for its questions and
+    // takes it again as the same holder.
+
+    [Fact]
+    public async Task Suspend_ReleasesTheState_TryResume_TakesItAgainAsTheSameHolder_TheEndReportsOnce()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync(1));
+        var busy = vm.TryBeginBusy("Importing", "files")!;
+        busy.Report(1, 4);
+        vm.StopBusyCommand.Execute(null);
+        busy.RecordReplacedEditsDropped(new("Some resource", null, vm.PackageSessionForTesting, 0));
+        var finishedAtSuspend = busy.Finished;
+
+        busy.Suspend();
+
+        vm.IsBusy.Should().BeFalse("a commit prompt and a commit can run while the holder is suspended");
+        vm.CanStopBusy.Should().BeFalse();
+        finishedAtSuspend.IsCompleted.Should().BeTrue("the work that waits for the state wakes");
+        _ops.Messages.Should().BeEmpty("the drop is reported at the end of the operation, not at the suspend");
+
+        busy.TryResume().Should().BeTrue();
+
+        vm.IsBusy.Should().BeTrue();
+        busy.IsStopRequested.Should().BeTrue("the Stop that the user pressed before the suspend stays");
+        vm.CanStopBusy.Should().BeTrue();
+        vm.ProgressText.Should().Be("Importing: 1 of 4 files", "the count of the holder comes back");
+        busy.Finished.IsCompleted.Should().BeFalse("the next waiters wait for the next release");
+
+        busy.Dispose();
+
+        vm.IsBusy.Should().BeFalse();
+        busy.Finished.IsCompleted.Should().BeTrue();
+        _ops.Messages.Should().ContainSingle("the end reports the drop once");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task TryResume_AnotherOperationHoldsTheState_StaysReleased_AndItsDisposeKeepsTheOtherState()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync(1));
+        var busy = vm.TryBeginBusy("Importing", "files")!;
+        busy.Suspend();
+        var other = vm.TryBeginBusy("Duplicating", "resources")!;
+
+        busy.TryResume().Should().BeFalse();
+        vm.StatusMessage.Should().Be("Duplicating. Wait, or press Stop.");
+
+        busy.Dispose();
+        vm.IsBusy.Should().BeTrue("the state of the other operation stays");
+        busy.Finished.IsCompleted.Should().BeTrue();
+
+        other.Dispose();
+        vm.IsBusy.Should().BeFalse();
+        await vm.DisposeAsync();
+    }
+
     [Fact]
     public async Task WhileBusy_EveryCommandIsDisabled_ExceptTheReadOnlyAllowlist()
     {
@@ -1335,7 +1391,7 @@ public sealed class BusyStateTests : IDisposable
         {
             busy.Report(1, 3);
             vm.NewResourceForOutsideChange(new ResourceKey(0x03B33DDF, 0, 0x9999), new byte[] { 1 }, ImportDuplicateHandling.Allow, compress: false, replacing: null)
-                .Entry.Should().BeNull("only the holder may add resources");
+                .Should().BeNull("only the holder may add resources");
             vm.StatusMessage.Should().Be("Importing 1 of 3. Wait, or press Stop.");
 
             vm.SelectedResource = vm.Resources[1];

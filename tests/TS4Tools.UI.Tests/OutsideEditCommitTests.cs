@@ -398,8 +398,11 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task ReplaceResource_ReadOnlyPackage_IsRefused_AndChangesNothing()
+    public async Task ReplaceResource_ReadOnlyPackage_IsRefusedBeforeThePicker_AndChangesNothing()
     {
+        // This test pins the check of Replace Resource before its file picker (EnsureWritable), not the refusal of
+        // the write in place: the command stops before it reaches ReplaceInPlace. The hex editor test above pins that
+        // refusal.
         var path = await CreatePackageFileAsync(1);
         var package = await DbpfPackage.OpenAsync(path);
         var vm = new MainWindowViewModel(_fileSystem, _dialogs, CreateView)
@@ -416,6 +419,69 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
 
         vm.StatusMessage.Should().Be("Package is read-only");
         _ops.ReplaceFiles.Should().ContainSingle("the picker was not shown");
+        (await package.GetResourceDataAsync(package.Resources[0])).ToArray().Should().Equal(1);
+        vm.IsPackageDirty.Should().BeFalse();
+        await vm.DisposeAsync();
+    }
+
+    // The commit of the text editor or a helper into a live entry adds a new entry (NewResourceForOutsideChange). On
+    // a package that is open read-only it refuses before the write, as the write in place does. Before, the mark of
+    // the old entry threw in the package: "Text editor error: Package is read-only.".
+
+    [Fact]
+    public async Task TextEditor_ReadOnlyPackage_LiveEntry_TheEditIsNotCommitted_SaysWhy_AndKeepsTheEditorFile()
+    {
+        byte[] edited = [9, 9];
+        var path = await CreatePackageFileAsync(1);
+        var package = await DbpfPackage.OpenAsync(path);
+        string? editorFile = null;
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, CreateView)
+        {
+            ResourceOpsDialogs = _ops,
+            SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
+            ShellSettings = new AppSettings { TextEditorCommand = "ed" },
+            ProcessLauncher = new FakeLauncher(async file =>
+            {
+                editorFile = file;
+                await _fileSystem.WriteAllBytesAsync(file, edited);
+            }),
+        };
+        await AttachAsync(vm, package, path, readOnly: true);
+        await SelectAsync(vm, 0);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+
+        await vm.EditInTextEditorCommand.ExecuteAsync(null);
+
+        _fileSystem.SingleFileWith(edited).Should().Be(editorFile, "the file of the editor holds the edit and is kept");
+        vm.StatusMessage.Should().Be(
+            $"Text editor changes not committed. Package is read-only. The edited data was kept: {editorFile}");
+        vm.Resources.Should().ContainSingle().Which.IsDeleted.Should().BeFalse();
+        (await package.GetResourceDataAsync(package.Resources[0])).ToArray().Should().Equal(1);
+        vm.IsPackageDirty.Should().BeFalse();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task HelperCommit_ReadOnlyPackage_LiveEntry_FailsAndKeepsTheData()
+    {
+        var path = await CreatePackageFileAsync(1);
+        var package = await DbpfPackage.OpenAsync(path);
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null)
+        {
+            ResourceOpsDialogs = _ops,
+            SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
+            HelperClipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>([9, 9])),
+        };
+        await AttachAsync(vm, package, path, readOnly: true);
+        await SelectAsync(vm, 0);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+
+        await vm.ExecuteHelperAsync(Helper());
+
+        var kept = _fileSystem.SingleFileWith([9, 9]);
+        vm.StatusMessage.Should().Be(
+            $"Test helper changes not committed. Package is read-only. The edited data was kept: {kept}");
+        vm.Resources.Should().ContainSingle().Which.IsDeleted.Should().BeFalse();
         (await package.GetResourceDataAsync(package.Resources[0])).ToArray().Should().Equal(1);
         vm.IsPackageDirty.Should().BeFalse();
         await vm.DisposeAsync();

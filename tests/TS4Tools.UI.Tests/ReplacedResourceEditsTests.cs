@@ -329,7 +329,8 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
         var added = vm.NewResourceForOutsideChange(StblKey, StringTable("new"), ImportDuplicateHandling.Replace,
             compress: false, replacing: null);
 
-        added.Entry.Should().NotBeNull();
+        added.Should().NotBeNull();
+        added!.Entry.Should().NotBeNull();
         added.EditsDroppedOf.Should().BeSameAs(row);
         row.IsDeleted.Should().BeTrue();
         vm.IsResourceDirty.Should().BeFalse("the edits were dropped");
@@ -349,7 +350,8 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
 
         var added = vm.NewResourceForOutsideChange(StblKey, StringTable("new"), ImportDuplicateHandling.Replace,
             compress: false, replacing: null);
-        added.Entry.Should().NotBeNull();
+        added.Should().NotBeNull();
+        added!.Entry.Should().NotBeNull();
 
         added.EditsDroppedOf.Should().BeNull();
         vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>("the editor stays as it was");
