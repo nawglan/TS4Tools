@@ -2939,9 +2939,15 @@ public partial class MainWindowViewModel
     /// inside the busy state of its caller, so nothing else can save, close or replace the package while it imports.
     /// At its start, before it imports anything, it can release that state for its questions and take it again
     /// (<see cref="AskBeforeAutoSaveAsNeededAsync"/>, issue #245): the caller passes its auto-save state, not an
-    /// answer, so every import of packages asks these questions, and a new command cannot skip them. A command can
-    /// leave out its test of <see cref="PackageImportResult.NotStarted"/> after this method; its holder is then released
-    /// for good, and the gate (<see cref="RefuseWhileBusy"/>) throws at its first write. One source
+    /// answer, so every import of packages asks these questions, and a new command cannot skip them. Each caller tests
+    /// <see cref="PackageImportResult.NotStarted"/> after this method, and its holder is then released for good. If a
+    /// caller leaves out that test and writes after this method, the gate (<see cref="RefuseWhileBusy"/>) throws at
+    /// its first write: today that is so for Batch Import (the loose files of its list, through ImportFileAsync) and
+    /// Import DBC (its clean up). In Merge Packages, Import from Package, Replace Selected from Package(s) and the
+    /// import of one package file (<see cref="ImportSingleFileAsync"/>), only the end of the holder and
+    /// <see cref="ReportPackageImportEndAsync"/> come after the test, and that method does nothing for a result that
+    /// is neither SaveFailed nor Stopped: there the test changes nothing today, and no gate is reached. Issue #248
+    /// covers the change that makes the test impossible to leave out. One source
     /// package (its read, its resources and its auto-save) is one item: Stop takes effect between two of them. A stop
     /// during the read of a source package drops what was read, so nothing of that package is added; for this the
     /// name maps of a source package are merged after its read, before its resources are added (legacy merges them

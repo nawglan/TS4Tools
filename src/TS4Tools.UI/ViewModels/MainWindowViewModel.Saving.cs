@@ -447,7 +447,9 @@ public partial class MainWindowViewModel
     /// check can get here while another operation runs, and two saves must never write one package at the same time.
     /// With the <paramref name="owner"/> that holds the busy state, the save runs as a phase of that holder. An owner
     /// that does not hold the state makes <see cref="RefuseWhileBusy"/> throw, as for every other check: before, the
-    /// save took the state itself for such an owner. Every session returned must be passed to <see cref="EndSave"/>
+    /// save took the state itself for such an owner. Both callers that pass an owner (SavePackageAsync and
+    /// SavePackageAsWithResultAsync) call the gate with it first, so this call is a second guard: for such an owner
+    /// the tests see the throw of those callers, not of this call. Every session returned must be passed to <see cref="EndSave"/>
     /// in a finally block.
     /// </summary>
     /// <param name="fileName">The file name shown in the status message.</param>

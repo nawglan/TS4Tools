@@ -238,7 +238,10 @@ public partial class MainWindowViewModel
     /// <returns>True if the caller must not continue. Never true for an <paramref name="owner"/>.</returns>
     /// <remarks>
     /// Every check that accepts an owner calls this method (EnsureWritable, the one add NewResourceResult.TryAdd,
-    /// MergeNameMapAsync, <see cref="TryBeginSave"/>, the DBC clean up), so the rule for an owner is here only. An
+    /// MergeNameMapAsync, SavePackageAsync, SavePackageAsWithResultAsync, <see cref="TryBeginSave"/>, the DBC clean
+    /// up), so the rule for an owner is here only. Some of them test the package first: with no open package (and,
+    /// for MergeNameMapAsync, with a package that is open read-only) they refuse before this call, so an owner that
+    /// does not hold the state gets a plain refusal there and no throw. Nothing is written in those cases. An
     /// owner that does not hold the state is suspended (<see cref="BusyOperation.Suspend"/>), released for good (a
     /// resume that failed, <see cref="BusyOperation.Abandon"/>) or ended. Before, the gate let such an owner pass when
     /// no operation held the state, and the caller could change the package with no busy state held: a save, a close

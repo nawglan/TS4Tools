@@ -275,6 +275,9 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
 - No at the auto-save question asks nothing more: every source package is imported, nothing is saved, and the
   changes stay in the editor. Cancel at the auto-save question imports no source package, and the changes stay.
   Batch Import still imports its other files after that Cancel, as it does after Cancel at the question in 0.5.0.
+  Import DBC still runs its clean up after that Cancel, as in 0.5.0. If the clean up replaces a string table that
+  has uncommitted changes in the editor, it drops them, and a message says so (see the entry above about "Replace
+  duplicates" and Clean Up DBC Import).
 - The questions do not block the window. If an answer cannot be carried out, the import imports nothing, and the
   status bar starts with "Import not started. " and says why (for example "Import not started. Nothing committed:
   the changes were already committed or dropped while the prompt was open"). If the package is closed, or another

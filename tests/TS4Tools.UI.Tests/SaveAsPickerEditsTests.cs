@@ -981,8 +981,14 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
     public async Task EveryImportOfPackages_CancelAtTheCommitPrompt_ImportsNothing(NotStartedImportCommand command)
     {
         // Each command tests PackageImportResult.NotStarted after the questions, and ends there. Merge Packages and
-        // Batch Import have their own tests above. Without its test, a command goes on with a holder that is released
-        // for good, and the gate (RefuseWhileBusy) throws at its first write.
+        // Batch Import have their own tests above. In these commands only the end of the holder and
+        // ReportPackageImportEndAsync come after that test, and that method does nothing for a result that is neither
+        // SaveFailed nor Stopped. So no gate is reached, and this theory passes also without the line: it pins the
+        // behavior of the whole command (the status, nothing imported, the edits kept, no report), which comes from
+        // ImportPackagesCommonAsync. Only in Batch Import (its loose files) and Import DBC (its clean up) does a write
+        // come after the test, where the gate (RefuseWhileBusy) throws for the released holder. The dropped package
+        // and the pasted package (one file) both run ImportSingleFileAsync: they differ in the route to it, not in the
+        // test of NotStarted that comes after the import. Issue #248 makes the line impossible to leave out.
         var vm = await NewPackageWithCommittedEditAsync();
         EditStringTable(vm, "before the import");
         var sources = await CreateTwoSourcePackagesAsync();

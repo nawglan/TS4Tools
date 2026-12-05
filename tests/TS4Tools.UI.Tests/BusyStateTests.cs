@@ -367,6 +367,63 @@ public sealed class BusyStateTests : IDisposable
         await vm.DisposeAsync();
     }
 
+    [Theory]
+    [InlineData(HolderThatDoesNotHold.Suspended)]
+    [InlineData(HolderThatDoesNotHold.Abandoned)]
+    [InlineData(HolderThatDoesNotHold.ResumeFailed)]
+    [InlineData(HolderThatDoesNotHold.Ended)]
+    public async Task Gate_DbcCleanUp_WithAnOwnerThatDoesNotHoldTheBusyState_Throws_AndTheManifestStays(
+        HolderThatDoesNotHold state)
+    {
+        // The package has a Sims3Pack manifest and no duplicate string tables, so the first change of the clean up is
+        // the delete of the manifest, which does not pass through NewResource. Only the call of the gate at the start
+        // of CleanUpDbcImportAsync stops it; without that call this test fails.
+        var path = Path.Combine(_tempDir, "manifest.package");
+        await using (var source = DbpfPackage.CreateNew())
+        {
+            source.AddResource(new ResourceKey(0x73E93EEB, 0, 0x1), new byte[] { 1 });
+            await source.SaveAsAsync(path);
+        }
+        _fileSystem.SetupFile(path, []);
+        var before = await File.ReadAllBytesAsync(path);
+        var vm = await OpenAsync(path);
+        var manifest = vm.Resources.Should().ContainSingle(r => r.Key.ResourceType == 0x73E93EEB).Subject.Entry!;
+        var busy = vm.TryBeginBusy("Importing", "packages")!;
+        switch (state)
+        {
+            case HolderThatDoesNotHold.Suspended:
+                busy.Suspend();
+                break;
+            case HolderThatDoesNotHold.Abandoned:
+                busy.Suspend();
+                busy.Abandon();
+                break;
+            case HolderThatDoesNotHold.ResumeFailed:
+                busy.Suspend();
+                var other = vm.TryBeginBusy("Duplicating", "resources")!;
+                busy.TryResume().Should().BeFalse();
+                other.Dispose();
+                break;
+            case HolderThatDoesNotHold.Ended:
+                busy.Dispose();
+                break;
+        }
+        vm.IsBusy.Should().BeFalse();
+        busy.HoldsBusyState.Should().BeFalse();
+
+        await vm.Awaiting(v => v.CleanUpDbcImportAsync(busy, "Import DBC"))
+            .Should().ThrowAsync<InvalidOperationException>().WithMessage("*holds the busy state*");
+
+        manifest.IsDeleted.Should().BeFalse("the clean up did not delete the manifest");
+        vm.Resources.Should().Contain(r => r.Key.ResourceType == 0x73E93EEB);
+        vm.IsPackageDirty.Should().BeFalse("nothing was changed");
+        vm.IsBusy.Should().BeFalse("the gate does not touch the state");
+        (await ReadOpenFileAsync(path)).Should().Equal(before, "nothing was saved");
+
+        busy.Dispose();
+        await vm.DisposeAsync();
+    }
+
     [Fact]
     public async Task Gate_AnOwnerThatHoldsTheBusyState_Passes()
     {
