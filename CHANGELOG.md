@@ -262,9 +262,9 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
   the editor, and stops the close. A cancelled file picker asks nothing and keeps the edits (#242).
 - An import of packages into a new package, which has no file yet, now asks about uncommitted changes in the
   editor before it imports anything, when its auto-save can run. This applies to Merge Packages, Import from Package,
-  Replace Selected Resources from Package(s), Import DBC, and Import, Batch Import or a dropped file when they import
-  a package. The auto-save of a new package is a Save As, which opens the saved file again and clears the editor.
-  0.5.0 saved, and dropped those changes with no question (#242, #245).
+  Replace Selected from Package(s), Import DBC, and Import Resource, Batch Import, Paste Resource (with files on the
+  clipboard) or a dropped file when they import a package. The auto-save of a new package is a Save As, which opens
+  the saved file again and clears the editor. 0.5.0 saved, and dropped those changes with no question (#242, #245).
 - The questions come after the Import Batch dialog (for Import DBC, after its file picker). First the import asks
   "Auto-save current package after each package imported?". Import DBC asks it only if its setting says so, and
   otherwise always saves. After Yes, or with no question, the import asks "Commit changes to ...?". Commit writes
@@ -281,9 +281,6 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
   one is opened, while a question is open, the status bar says "Import stopped: the package is no longer open".
 - An import into a package that has a file asks as in 0.5.0: the auto-save question, and no commit prompt. Its
   auto-save is a save, which keeps the changes in the editor.
-- If the user presses Stop before an import of packages starts (during the folder walk of Batch Import, or while the
-  Import Batch dialog is open), the import asks no question and imports nothing, and the status bar reports the
-  stop, for example "Stopped. 0 of 2 source packages imported."
 - The hex editor, and the commit of the text editor or a helper, on a package that is open read-only now say that the
   changes were not applied and keep the edited data in a file: "Hex editor changes not applied. Package is read-only.
   The edited data was kept: <file>". The text editor says "Text editor changes not committed. Package is read-only.

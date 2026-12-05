@@ -445,17 +445,21 @@ public partial class MainWindowViewModel
     /// With no <paramref name="owner"/>, the save takes the busy state itself, and refuses (see
     /// <see cref="RefuseWhileBusy"/>) if any operation holds it: a caller that showed a file picker after its own
     /// check can get here while another operation runs, and two saves must never write one package at the same time.
-    /// With the <paramref name="owner"/> that holds the busy state, the save runs as a phase of that holder. Every
-    /// session returned must be passed to <see cref="EndSave"/> in a finally block.
+    /// With the <paramref name="owner"/> that holds the busy state, the save runs as a phase of that holder. An owner
+    /// that does not hold the state makes <see cref="RefuseWhileBusy"/> throw, as for every other check: before, the
+    /// save took the state itself for such an owner. Every session returned must be passed to <see cref="EndSave"/>
+    /// in a finally block.
     /// </summary>
     /// <param name="fileName">The file name shown in the status message.</param>
     /// <param name="owner">The holder of the batch that saves (an import with auto-save), or null.</param>
     /// <returns>The session, which is also the progress the package save reports to; null if the save is refused.</returns>
+    /// <exception cref="InvalidOperationException"><paramref name="owner"/> does not hold the busy state.</exception>
     private SaveSession? TryBeginSave(string fileName, BusyOperation? owner = null)
     {
         if (RefuseWhileBusy(owner) || RefuseWhileSaving()) return null;
 
-        var parent = owner != null && ReferenceEquals(_busy, owner) ? owner : null;
+        // The gate passed: an owner holds the state here.
+        var parent = owner;
         var busy = parent ?? new BusyOperation(this, "Saving", null);
         var session = new SaveSession(this, fileName, busy, ownsBusy: parent == null);
         _savesStarted++;

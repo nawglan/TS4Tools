@@ -156,6 +156,8 @@ public partial class MainWindowViewModel
     /// </summary>
     /// <param name="owner">The holder of a batch that calls this while it holds the busy state; null for a
     /// command.</param>
+    /// <exception cref="InvalidOperationException"><paramref name="owner"/> does not hold the busy state (see
+    /// <see cref="RefuseWhileBusy"/>).</exception>
     private bool EnsureWritable(BusyOperation? owner = null)
     {
         if (RefuseWhileBusy(owner) || RefuseWhileSaving()) return false;
@@ -2198,8 +2200,10 @@ public partial class MainWindowViewModel
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 228-285 (DBC clean up)</remarks>
     internal async Task<DbcCleanUpResult> CleanUpDbcImportAsync(BusyOperation busy, string title)
     {
-        Debug.Assert(ReferenceEquals(_busy, busy), "the clean up runs inside the busy state of its caller");
-        if (_package is not { } package) return new(0, 0, false, false);
+        // The clean up runs inside the busy state of its caller. The gate throws for a holder that does not hold it
+        // (a caller that goes on after its import did not start): the deletes of the manifests below do not pass
+        // through NewResource, so the clean up asks the gate before its first change.
+        if (_package is not { } package || RefuseWhileBusy(busy)) return new(0, 0, false, false);
 
         var packageSession = _packageSession;
         var merged = 0;
@@ -2935,7 +2939,9 @@ public partial class MainWindowViewModel
     /// inside the busy state of its caller, so nothing else can save, close or replace the package while it imports.
     /// At its start, before it imports anything, it can release that state for its questions and take it again
     /// (<see cref="AskBeforeAutoSaveAsNeededAsync"/>, issue #245): the caller passes its auto-save state, not an
-    /// answer, so every import of packages asks these questions, and a new command cannot skip them. One source
+    /// answer, so every import of packages asks these questions, and a new command cannot skip them. A command can
+    /// leave out its test of <see cref="PackageImportResult.NotStarted"/> after this method; its holder is then released
+    /// for good, and the gate (<see cref="RefuseWhileBusy"/>) throws at its first write. One source
     /// package (its read, its resources and its auto-save) is one item: Stop takes effect between two of them. A stop
     /// during the read of a source package drops what was read, so nothing of that package is added; for this the
     /// name maps of a source package are merged after its read, before its resources are added (legacy merges them
@@ -2960,9 +2966,10 @@ public partial class MainWindowViewModel
         var result = new PackageImportResult(packageList.Count);
         if (_package == null) return result;
 
-        // A stop that the user pressed before the import (during the folder walk of a Batch Import, or while the
-        // Import Batch dialog was open) ends it before its first source package, as ContinueAsync(0) would: no
-        // question is asked for an import that does not run.
+        // A stop that the user pressed before the import ends it before its first source package, as ContinueAsync(0)
+        // would: no question is asked for an import that does not run. The folder walk of a Batch Import is where a
+        // user can press Stop before the import (the Import Batch dialog is modal). This test does not depend on the
+        // dialog being modal.
         if (busy.IsStopRequested)
         {
             result.Stopped = true;

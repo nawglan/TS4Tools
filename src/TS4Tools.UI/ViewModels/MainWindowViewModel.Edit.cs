@@ -746,8 +746,10 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// The result of a commit of data from an external editor or helper (<see cref="AfterEditAsync"/>). Only the
-    /// factories make a value, so the reason of the status always matches the result, and a commit always has its end
-    /// step (issue #241).
+    /// factories make a value with content, so the reason of the status always matches the result, and a commit always
+    /// has its end step (issue #241). A default value (<c>default(EditCommit)</c>, which a record struct allows) has no
+    /// end and no reason: it counts as data that is not in the package, and the status of
+    /// <see cref="AfterEditAsync"/> then has no reason. No code makes one.
     /// </summary>
     private readonly record struct EditCommit : IOutsideChangeResult
     {

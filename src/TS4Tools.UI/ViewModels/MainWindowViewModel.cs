@@ -1457,7 +1457,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         /// <para>
         /// This is the one rule for which edits a prompt asked about (issue #246). Every caller that must not drop
         /// edits that nobody asked about takes this value: Save and Save As from the menu, the loop of Save As, the
-        /// close (<see cref="StoppableRun.EditsAsked"/>) and a change from outside the editor. Each compares the
+        /// close (<see cref="StoppableRun.EditsAsked"/>), a change from outside the editor, and the questions at the
+        /// start of an import of packages (AskBeforeAutoSaveAsNeededAsync, whose auto-save gets the token, issue
+        /// #245). Each compares the
         /// edits of a later moment with it (<see cref="HasUnaskedEdits"/>): edits with another token were made after
         /// the answer, for example in another row while the load after a Discard read its data, and nobody asked about
         /// them. A caller must not read <see cref="CurrentEditToken"/> after the method returns and take that for the

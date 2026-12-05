@@ -964,14 +964,107 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
         vm.IsBusy.Should().BeFalse();
     }
 
+    /// <summary>The commands of <see cref="EveryImportOfPackages_CancelAtTheCommitPrompt_ImportsNothing"/>.</summary>
+    public enum NotStartedImportCommand
+    {
+        ImportFromPackage,
+        ReplaceFromPackages,
+        DroppedPackage,
+        PastedPackage,
+    }
+
+    [Theory]
+    [InlineData(NotStartedImportCommand.ImportFromPackage)]
+    [InlineData(NotStartedImportCommand.ReplaceFromPackages)]
+    [InlineData(NotStartedImportCommand.DroppedPackage)]
+    [InlineData(NotStartedImportCommand.PastedPackage)]
+    public async Task EveryImportOfPackages_CancelAtTheCommitPrompt_ImportsNothing(NotStartedImportCommand command)
+    {
+        // Each command tests PackageImportResult.NotStarted after the questions, and ends there. Merge Packages and
+        // Batch Import have their own tests above. Without its test, a command goes on with a holder that is released
+        // for good, and the gate (RefuseWhileBusy) throws at its first write.
+        var vm = await NewPackageWithCommittedEditAsync();
+        EditStringTable(vm, "before the import");
+        var sources = await CreateTwoSourcePackagesAsync();
+        AnswerTheAutoSaveQuestion(vm, YesNoCancelResult.Yes);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel);
+
+        switch (command)
+        {
+            case NotStartedImportCommand.ImportFromPackage:
+                _ops.Packages.Enqueue(sources);
+                await vm.ImportFromPackageCommand.ExecuteAsync(null);
+                break;
+            case NotStartedImportCommand.ReplaceFromPackages:
+                _ops.Packages.Enqueue(sources);
+                await vm.ReplaceFromPackagesCommand.ExecuteAsync(null);
+                break;
+            case NotStartedImportCommand.DroppedPackage:
+                await vm.ImportDroppedFilesAsync([sources[0]]);
+                break;
+            case NotStartedImportCommand.PastedPackage:
+                _ops.ClipboardFiles = [sources[0]];
+                await vm.PasteResourceCommand.ExecuteAsync(null);
+                break;
+        }
+
+        _autoSaveQuestions.Should().Equal([(0, false)]);
+        _dialogs.CommitPrompts.Should().ContainSingle();
+        _dialogs.SavePathRequests.Should().BeEmpty();
+        vm.Resources.Should().NotContain(r => r.Key == OtherKey || r.Key == SecondSourceKey, "nothing was imported");
+        vm.PackagePath.Should().BeEmpty();
+        vm.IsResourceDirty.Should().BeTrue("the edits stay in the editor");
+        EditorValue(vm).Should().Be("before the import");
+        _ops.Messages.Should().BeEmpty("the command ends with no report");
+        vm.StatusMessage.Should().Be(ImportCancelledAtTheCommitPrompt);
+        vm.IsBusy.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ImportDbc_IntoANewPackageWithUncommittedEdits_CancelAtTheCommitPrompt_ImportsNothing_NoCleanUp()
+    {
+        var setting = SettingsService.Instance.Settings.PromptDbcAutosave;
+        try
+        {
+            // The setting off: the state is Always, so only the commit prompt comes.
+            SettingsService.Instance.Settings.PromptDbcAutosave = false;
+            var vm = await NewPackageWithCommittedEditAsync();
+
+            // A Sims3Pack manifest, which the clean up deletes: it stays if the clean up does not run.
+            var manifest = vm.NewResourceForOutsideChange(new ResourceKey(0x73E93EEB, 0, 0x1), new byte[] { 1 },
+                ImportDuplicateHandling.Allow, compress: false, replacing: null)!.Entry;
+            EditStringTable(vm, "before the import");
+            _ops.Packages.Enqueue(await CreateTwoSourcePackagesAsync());
+            _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel);
+
+            await vm.ImportDbcCommand.ExecuteAsync(null);
+
+            _dialogs.CommitPrompts.Should().ContainSingle();
+            _dialogs.SavePathRequests.Should().BeEmpty();
+            vm.Resources.Should().NotContain(r => r.Key == OtherKey || r.Key == SecondSourceKey, "nothing was imported");
+            manifest.IsDeleted.Should().BeFalse("the clean up did not run");
+            vm.IsResourceDirty.Should().BeTrue("the edits stay in the editor");
+            EditorValue(vm).Should().Be("before the import");
+            _ops.Messages.Should().BeEmpty("the command ends with no report");
+            vm.StatusMessage.Should().Be(ImportCancelledAtTheCommitPrompt);
+            vm.IsBusy.Should().BeFalse();
+        }
+        finally
+        {
+            SettingsService.Instance.Settings.PromptDbcAutosave = setting;
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task BatchImport_StopBeforeTheQuestions_AsksNothing_ImportsNothing_AndReportsTheStop(bool withFile)
     {
-        // The user presses Stop while the Import Batch dialog is open (the holder of the import has Stop then). Before,
-        // the questions disposed the holder and took a new one, and the stop was lost: the import asked and ran. A
-        // package with a file asks nothing either now, and both report the stop the same way.
+        // This tests the rule of the view model: a Stop pressed before the import, at any await before it, ends it
+        // before its questions. The test presses Stop inside the mocked Import Batch dialog, which the real dialog does
+        // not allow (it is modal); the place where a user can press Stop before the import is the folder walk.
+        // Before, the questions disposed the holder and took a new one, and the stop was lost: the import asked and
+        // ran. A package with a file asks nothing either now, and both report the stop the same way.
         var vm = await NewPackageWithCommittedEditAsync();
         if (withFile)
         {
