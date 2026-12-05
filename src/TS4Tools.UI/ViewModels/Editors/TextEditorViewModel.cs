@@ -13,8 +13,8 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// <para>XML pretty print (issue #125) is a TS4Tools addition: s4pe shows the text verbatim
 /// (legacy_references/Sims4Tools/s4pe/BuiltInValueControl.cs lines 474-534, TextControl). It is a view only: showing
 /// or switching it is not an edit and writes nothing. The pretty text is computed only when that view is shown, and a
-/// document <see cref="XmlLayout.TryPrettyPrint"/> refuses is shown as stored with the toggle disabled. An edit made
-/// in the pretty view is collapsed back to the single-line form on Apply (<see cref="XmlLayout.TryCollapse"/>), or
+/// document <see cref="XmlLayout.TryPrettyPrint(string, out string)"/> refuses is shown as stored with the toggle disabled. An edit made
+/// in the pretty view is collapsed back to the single-line form on Apply (<see cref="XmlLayout.TryCollapse(string, out string)"/>), or
 /// written as typed if it is no longer well-formed XML; an edit made in the as-stored view is written as typed. After
 /// Apply the editor shows the newly stored text, pretty-printed again in the pretty view.</para>
 /// <para>The editor says why: <see cref="PrettyPrintUnavailableReason"/> (in the toggle's tooltip) is the formatter's

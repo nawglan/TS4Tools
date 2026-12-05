@@ -316,18 +316,19 @@ public partial class MainWindowViewModel
         if (drop.SelectedRow is { } row)
         {
             // The checks of RestoreEditorAfterStop are the right ones here: the package, the selection and the load
-            // version must be as the drop left them. If the load fails, its text goes to the status
-            // (LoadAgainAfterStopAsync). An operation that sets its end status after the busy state ends (a stop
-            // report, the DBC commands) gets the text added to that status. An operation that set it before (Import
-            // of a batch of files) has that status replaced by the text: the status passed here is then the end status,
-            // which that method takes for the status from before the command.
+            // version must be as the drop left them. If the load fails, its text is added to the current status
+            // (LoadAgainAfterStopAsync). No status is passed as the status from before the command: an operation that
+            // set its end status before the busy state ended (Import of a batch of files) keeps that status, and the
+            // text is added after it, as for an operation that sets its status after the busy state ends (a stop
+            // report, the DBC commands).
             // The row stays selected, as every row that is marked deleted does, and it shows the data of the replaced
             // resource. Edits there never become committable (OnResourceEdited, CommitCurrentResource), and the message
             // says to edit the new resource. A planned difference from legacy: legacy controlPanel1_CommitClick
             // (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3060-3073) commits into the selected resource also
             // when it is marked deleted, so the edits typed again here would go into the entry that the next save
             // drops, with no message.
-            RestoreEditorAfterStop(new EditorEmptiedByDiscard(row, drop.PackageSession, drop.LoadVersion), StatusMessage);
+            RestoreEditorAfterStop(new EditorEmptiedByDiscard(row, drop.PackageSession, drop.LoadVersion),
+                statusBefore: null);
         }
 
         _replacedEditsNoticeTask = ShowReplacedEditsDroppedAsync(drop.ResourceName);
@@ -2785,7 +2786,9 @@ public partial class MainWindowViewModel
     /// <see cref="SavePackageAsync"/>).</param>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 841-865 (FileSave)</remarks>
     internal Task<bool> SaveCurrentPackageAsync(BusyOperation? owner = null) =>
-        !IsReadOnly && !string.IsNullOrEmpty(PackagePath) ? SavePackageAsync(owner) : SavePackageAsAsync(owner);
+        !IsReadOnly && !string.IsNullOrEmpty(PackagePath)
+            ? SavePackageAsync(owner)
+            : SavePackageAsAsync(owner, editsAsked: null); // an import has no commit prompt, so it asked about none
 
     #endregion
 

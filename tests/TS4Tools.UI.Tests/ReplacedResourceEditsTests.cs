@@ -483,6 +483,22 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task ImportBatchFiles_TheLoadAfterTheDropFails_TheEndStatusOfTheImportStaysAndTheFailureIsAdded()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        var row = await EditTheFirstStringTableAsync(vm);
+        vm.ResourceReadStartingForTesting = () => throw new InvalidOperationException("the viewer failed");
+
+        await vm.ImportBatchFilesAsync([ImportFile(), ImportOtherFile()], "test");
+        await vm.EditorRestoreTask;
+        await vm.ReplacedEditsNoticeTask;
+
+        row.IsDeleted.Should().BeTrue();
+        vm.StatusMessage.Should().StartWith("Imported 2 of 2 file(s). ", "the count of the import stays");
+        vm.StatusMessage.Should().Contain("the viewer failed");
+    }
+
+    [Fact]
     public async Task ImportBatchFiles_StoppedAfterTheDrop_ShowsTheStopReportOnlyAfterTheMessageIsClosed()
     {
         // The two dialogs open one at a time, in the order of the events: the stop report does not lie on top of the
@@ -516,6 +532,46 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
         _ops.Messages.Should().HaveCount(2);
         _ops.Messages[0].Should().Be(ReplacedEditsDroppedMessage);
         _ops.Messages[1].Should().StartWith("Stopped. 1 of 2 files imported.");
+    }
+
+    [Fact]
+    public async Task MergePackages_WithAutoSaveThatFails_ShowsTheSaveReportOnlyAfterTheMessageIsClosed()
+    {
+        // The report of a failed auto-save (ReportPackageImportSaveFailedAsync) waits for the message about the dropped
+        // edits, as the stop report does.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await EditTheFirstStringTableAsync(vm);
+        var source = await CreatePackageFileAsync(name: "source.package", first: "from the source");
+        _ops.Packages.Enqueue([source]);
+        _ops.YesNoCancelAnswer = YesNoCancelResult.Yes; // auto-save after each package
+        vm.SaveStartingForTesting = _ => throw new IOException("disk full");
+        // The save runs on a thread pool thread, so the end of the import continues there. The message completes
+        // `shown` from that thread: its continuation must not run inline, or the test would check the state before the
+        // import went on to its report.
+        var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var close = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ops.WhileMessageIsShown = () =>
+        {
+            shown.SetResult();
+            return close.Task;
+        };
+
+        var merge = vm.MergePackagesCommand.ExecuteAsync(null);
+        await shown.Task.WaitAsync(TimeSpan.FromSeconds(30)); // a merge that never shows the message must not hang the run
+
+        // Without the wait, the import goes on to its report at once and completes. With it, the import stays open
+        // until the message is closed, so a wait that ends early shows that the import is held, not that it is slow.
+        await Task.WhenAny(merge, Task.Delay(TimeSpan.FromMilliseconds(300)));
+        _ops.Messages.Should().Equal([ReplacedEditsDroppedMessage], "the save report waits for the open message");
+        merge.IsCompleted.Should().BeFalse();
+        vm.StatusMessage.Should().Be("Save error: disk full");
+
+        close.SetResult();
+        await merge;
+
+        _ops.Messages.Should().HaveCount(2);
+        _ops.Messages[0].Should().Be(ReplacedEditsDroppedMessage);
+        _ops.Messages[1].Should().Contain("the auto-save did not save the package").And.Contain("Save error: disk full");
     }
 
     [Fact]
@@ -852,6 +908,43 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
         vm.CommitCommand.Execute(null);
         vm.StatusMessage.Should().Be("Changes committed");
         (await StringTableValueAsync(row.Entry!)).Should().Be("edited restored");
+    }
+
+    [Fact]
+    public async Task EditOfASupersededRow_AfterAnotherStatusWroteOverTheText_SetsTheStatusAgain()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, StblKey);
+        await vm.ImportBatchFilesAsync([ImportFile()], "test");
+        EditTheLoadedStringTable(vm, "typed once");
+        vm.StatusMessage.Should().Be(SupersededEditStatus);
+
+        vm.StatusMessage = "Copied something";
+        EditTheLoadedStringTable(vm, "typed twice");
+
+        vm.StatusMessage.Should().Be(SupersededEditStatus, "the user types, Commit stays disabled, and the status says why");
+        vm.IsResourceDirty.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task EditOfASupersededRow_ReplacedRestoredAndReplacedAgainInOneLoad_SetsTheStatusTheSecondTimeToo()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, StblKey);
+        var row = vm.SelectedResource!;
+        await vm.ImportBatchFilesAsync([ImportFile()], "test");
+        EditTheLoadedStringTable(vm, "typed once");
+        vm.StatusMessage.Should().Be(SupersededEditStatus);
+        vm.ToggleDeletedCommand.Execute(null);
+        row.IsDeleted.Should().BeFalse();
+
+        await vm.ImportBatchFilesAsync([ImportFile()], "test");
+        row.IsDeleted.Should().BeTrue();
+        vm.StatusMessage.Should().Be("Imported 1 of 1 file(s)");
+        EditTheLoadedStringTable(vm, "typed twice");
+
+        vm.StatusMessage.Should().Be(SupersededEditStatus);
+        vm.IsResourceDirty.Should().BeFalse();
     }
 
     [Fact]

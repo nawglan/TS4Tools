@@ -7,8 +7,17 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <Description>TS4Tools - Cross-platform Sims 4 Package Editor</Description>
     <IsPackable>false</IsPackable>
-    <!-- No XML docs for UI app -->
-    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- The compiler reads the doc comments, so that it reports a paramref, a param tag or a cref that names
+         nothing (CS1572, CS1574, CS1734) and a cref that fits more than one overload (CS0419). The build treats
+         every warning about a doc comment as an error (TreatWarningsAsErrors in Directory.Build.props), also the
+         ones not named here, such as XML that is not well-formed (CS1570). Only the warnings in NoWarn below are
+         off. The application ships no XML file: the file stays in obj. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <CopyDocumentationFileToOutputDirectory>false</CopyDocumentationFileToOutputDirectory>
+    <PublishDocumentationFile>false</PublishDocumentationFile>
+    <!-- CS1591: the application is no library, so a public member needs no comment.
+         CS1573: a comment in this project gives a param tag only to the parameters that need an explanation. -->
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
