@@ -608,8 +608,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         => row != null && (ReferenceEquals(row, item) || ReferenceEquals(row.Entry, current));
 
     /// <summary>
-    /// Ends a change from outside the editor (the hex editor, Replace Resource, the text editor, a helper): sets the
-    /// status of the change, then, if the data of a resource was replaced, brings the editor up to date.
+    /// Ends a change from outside the editor (the hex editor, Replace Resource, the text editor, a helper, Add
+    /// Resource): sets the status of the change, then, if the data of a resource was replaced, brings the editor up to
+    /// date. The entry point of those changes calls it after a write that went on (OutsideChange.RunAsync, issue #241
+    /// point 1); the merge of names calls it too.
     /// </summary>
     /// <param name="item">The row of the resource, captured before the await of the change.</param>
     /// <param name="current">The entry whose data was replaced in place; null if no data was replaced in place (the
@@ -644,8 +646,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// before it replaces. That raises SelectedResourceChanging (lines 2609-2642), which asks whether to commit
     /// dirty edits; the replace then writes the new data and loads the resource again. This port asks too, before
     /// the data is written (<see cref="ChangeFromOutsideEditorAsync"/>, issue #227): Replace Resource, the hex
-    /// editor and the commit of the text editor or a helper. They call this method with no await after the question,
-    /// so the resource that they replaced normally has no uncommitted edits here, and the note is not added for them.
+    /// editor and the commit of the text editor or a helper. That method calls this one after the write, with no await
+    /// after the question, so the resource that they replaced normally has no uncommitted edits here, and the note is
+    /// not added for them.
     /// Two cases add the note. The merge of names into the name map (MergeNameMapCoreAsync) does not ask: legacy does
     /// not ask there either (legacy_references/Sims4Tools/s4pe/BrowserWidget/BrowserWidget.cs lines 209-210). And
     /// edits that no command can write stay after the answer Commit (<see cref="CommitResult.NothingToCommit"/>):
@@ -763,30 +766,37 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         private readonly bool _promptCancelled;
         private readonly string? _stopStatus;
 
-        private OutsideChangeTarget(IResourceIndexEntry? entry, EntryLookupFailure failure, bool promptCancelled,
-            string? stopStatus)
+        private OutsideChangeTarget(DbpfPackage? package, IResourceIndexEntry? entry, EntryLookupFailure failure,
+            bool promptCancelled, string? stopStatus)
         {
+            Package = package;
             Entry = entry;
             _failure = failure;
             _promptCancelled = promptCancelled;
             _stopStatus = stopStatus;
         }
 
+        /// <summary>The open package that holds <see cref="Entry"/>; null if the command stops.</summary>
+        public DbpfPackage? Package { get; }
+
         /// <summary>The entry to write into, with no await in between; null if the command stops.</summary>
         public IResourceIndexEntry? Entry { get; }
 
         /// <summary>The entry was found, and no uncommitted edits of its resource are left to ask about.</summary>
-        public static OutsideChangeTarget Found(IResourceIndexEntry entry) =>
-            new(entry, EntryLookupFailure.None, false, null);
+        /// <param name="package">The open package, in which the lookup found <paramref name="entry"/>.</param>
+        /// <param name="entry">The entry to write into.</param>
+        public static OutsideChangeTarget Found(DbpfPackage package, IResourceIndexEntry entry) =>
+            new(package, entry, EntryLookupFailure.None, false, null);
 
         /// <summary>The lookup found no entry, for the reason <paramref name="failure"/>.</summary>
-        public static OutsideChangeTarget NotFound(EntryLookupFailure failure) => new(null, failure, false, null);
+        public static OutsideChangeTarget NotFound(EntryLookupFailure failure) =>
+            new(null, null, failure, false, null);
 
         /// <summary>
         /// The user answered Cancel at the commit prompt of the uncommitted edits of the resource. The edits stay in
         /// the editor, unless they ended while the prompt was open (another command committed or dropped them).
         /// </summary>
-        public static OutsideChangeTarget PromptCancelled() => new(null, EntryLookupFailure.None, true, null);
+        public static OutsideChangeTarget PromptCancelled() => new(null, null, EntryLookupFailure.None, true, null);
 
         /// <summary>
         /// The uncommitted edits of the resource were not committed or discarded, because the answer could not be
@@ -794,21 +804,24 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         /// </summary>
         /// <param name="stopStatus">The status that the stop set to say why (<see cref="ResolvedEdits.StopStatus"/>).</param>
         public static OutsideChangeTarget EditsNotResolved(string stopStatus) =>
-            new(null, EntryLookupFailure.None, false, stopStatus);
+            new(null, null, EntryLookupFailure.None, false, stopStatus);
 
         /// <summary>
-        /// The end of the status "... not replaced", "... not applied" or "... not committed" when
-        /// <see cref="Entry"/> is null: <paramref name="describeLookupFailure"/> of the failure after ": ",
-        /// <see cref="CommitPromptCancelledReason"/> after ": ", or the status of the stop after ". ". It has no period
-        /// at its end.
+        /// The end of the status "... not replaced", "... not applied", "... not added" or "... not committed" when
+        /// <see cref="Entry"/> is null: the reason of the failure from <paramref name="reasons"/> after ": "
+        /// (<see cref="LookupFailureReason"/>), <see cref="CommitPromptCancelledReason"/> after ": ", or the status of
+        /// the stop after ". ". It has no period at its end. It is the one place that turns the stop of a change from
+        /// outside the editor into text (issue #241 point 2).
         /// </summary>
-        /// <param name="describeLookupFailure">The text of the command for a lookup that found no entry.</param>
-        public string StopReason(Func<EntryLookupFailure, string> describeLookupFailure)
+        /// <param name="reasons">The texts of the command for a lookup that found no entry.</param>
+        public string StopReason(LookupFailureReasons reasons)
         {
             if (_promptCancelled) return CommitPromptCancelledSuffix;
             if (_stopStatus is { } status) return StopStatusSuffix(status);
-            return ": " + describeLookupFailure(
-                _failure == EntryLookupFailure.None ? EntryLookupFailure.Gone : _failure);
+
+            // A default value has no failure and no entry: it counts as an entry that was not found.
+            return ": " + LookupFailureReason(
+                _failure == EntryLookupFailure.None ? EntryLookupFailure.Gone : _failure, reasons);
         }
     }
 
@@ -2434,13 +2447,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             {
                 // Source: MainForm.cs lines 3157-3161 (AfterEdit unless the helper is read only)
                 modified = result.ModifiedData;
-                var commit = await AfterEditAsync(item, entry, modified, packageSession);
-                if (commit.EndsTheEdit) modified = null;
 
-                // The data is in the package before the details are loaded again, so a load that fails does not
-                // make the edit count as not applied (as in the hex editor).
-                await EndOutsideChangeAsync(item, commit.ChangedInPlace,
-                    commit.Status($"Resource updated by {helper.Label}", $"{helper.Label} changes not committed"));
+                // AfterEditAsync sets the status. The edit ends (the data is applied or declined) before the details
+                // are loaded again, so a load that fails does not make the edit count as not applied (as in the hex
+                // editor).
+                await AfterEditAsync(item, entry, modified, packageSession,
+                    new EditStatusTexts($"Resource updated by {helper.Label}", $"{helper.Label} changes not committed"),
+                    editEnded: () => modified = null);
             }
             else
             {
@@ -3437,32 +3450,32 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // different one now. No legacy counterpart. If the resource has uncommitted edits in the built-in
             // editor, the user is asked about them first (issue #227). ChangeFromOutsideEditorAsync does these steps
             // and loads the row again if the change stops after a Discard emptied the editor area. If the change
-            // stops, modifiedData still holds the edit, and the finally block below keeps it.
-            var written = await ChangeFromOutsideEditorAsync(item, entry, packageSession,
+            // stops, modifiedData still holds the edit, and the finally block below keeps it. After the write it ends
+            // the change: the status, and the load of the new data.
+            await ChangeFromOutsideEditorAsync(item, entry, packageSession,
                 stop =>
                 {
-                    StatusMessage = "Hex editor changes not applied" + stop.StopReason(EditLookupFailureReason);
-                    return EntryWrite.None;
+                    StatusMessage = "Hex editor changes not applied" + stop.StopReason(EditLookupFailureReasons);
+                    return InPlaceWrite.None;
                 },
-                current =>
+                (package, current) =>
                 {
-                    // The lookup found the entry in the package of the session, with no await since: it is open.
-                    _package!.ReplaceResource(current, edited);
+                    // The write in place of Replace Resource too (issue #241 point 2). A resource that is only marked
+                    // deleted gets the data and keeps its mark (issue #168).
+                    if (ReplaceInPlace(package, item, current, edited, "Resource updated from hex editor") is not { } end)
+                    {
+                        // A package that is open read-only: the hex editor can be started on it, but the edit is not
+                        // applied. EnsureWritable set the reason. Before issue #241 the write threw in the package.
+                        StatusMessage = "Hex editor changes not applied" + StopStatusSuffix(StatusMessage);
+                        return InPlaceWrite.None;
+                    }
+
+                    // The data is applied before the load of the end step, so a load that fails does not make the edit
+                    // count as not applied.
                     modifiedData = null;
                     fileContent = EditorFileContent.Original;
-                    RefreshItemsFor(current);
-                    MarkPackageDirty();
-
-                    // A resource that is only marked deleted gets the data too and keeps its mark (issue #168). The
-                    // status says so, because the next save drops it. The mark is read before the await: the status
-                    // is about the state at the time of the change.
-                    return new EntryWrite(current, current.IsDeleted);
+                    return new InPlaceWrite(end);
                 });
-            if (written.Entry is { } changed)
-            {
-                await EndOutsideChangeAsync(item, changed,
-                    "Resource updated from hex editor" + MarkedDeletedNote(written.MarkedDeleted));
-            }
         }
         catch (Exception ex)
         {

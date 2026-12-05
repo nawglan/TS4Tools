@@ -326,11 +326,11 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
         var vm = await OpenAsync(await CreatePackageFileAsync());
         var row = await EditTheFirstStringTableAsync(vm);
 
-        var entry = vm.NewResource(StblKey, StringTable("new"), ImportDuplicateHandling.Replace, compress: false,
-            out var editsDroppedOf);
+        var added = vm.NewResourceForOutsideChange(StblKey, StringTable("new"), ImportDuplicateHandling.Replace,
+            compress: false, replacing: null);
 
-        entry.Should().NotBeNull();
-        editsDroppedOf.Should().BeSameAs(row);
+        added.Entry.Should().NotBeNull();
+        added.EditsDroppedOf.Should().BeSameAs(row);
         row.IsDeleted.Should().BeTrue();
         vm.IsResourceDirty.Should().BeFalse("the edits were dropped");
         vm.CurrentEditorViewModel.Should().BeNull("the editor of the dropped edits is gone");
@@ -347,10 +347,11 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
         var vm = await OpenAsync(await CreatePackageFileAsync());
         await SelectAsync(vm, StblKey);
 
-        vm.NewResource(StblKey, StringTable("new"), ImportDuplicateHandling.Replace, compress: false,
-            out var editsDroppedOf).Should().NotBeNull();
+        var added = vm.NewResourceForOutsideChange(StblKey, StringTable("new"), ImportDuplicateHandling.Replace,
+            compress: false, replacing: null);
+        added.Entry.Should().NotBeNull();
 
-        editsDroppedOf.Should().BeNull();
+        added.EditsDroppedOf.Should().BeNull();
         vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>("the editor stays as it was");
     }
 

@@ -378,8 +378,8 @@ public sealed class SaveProgressTests : IDisposable
         vm.ToggleCompressedCommand.Execute(null);
         await vm.DuplicateResourceCommand.ExecuteAsync(null);
         await vm.PasteResourceCommand.ExecuteAsync(null);
-        vm.NewResource(new ResourceKey(0x03B33DDF, 0, 0x9999), new byte[] { 1, 2, 3 }, ImportDuplicateHandling.Allow, compress: false, out _)
-            .Should().BeNull();
+        vm.NewResourceForOutsideChange(new ResourceKey(0x03B33DDF, 0, 0x9999), new byte[] { 1, 2, 3 }, ImportDuplicateHandling.Allow, compress: false, replacing: null)
+            .Entry.Should().BeNull();
 
         // A name map merge with no owner (Add Resource, Resource Details after their dialog) waits until the busy
         // state is released instead of dropping the names.

@@ -361,6 +361,66 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
         await vm.DisposeAsync();
     }
 
+    // Issue #241 point 2: Replace Resource and the hex editor write in place through one method, which refuses a
+    // package that is open read-only.
+
+    [Fact]
+    public async Task HexEditor_ReadOnlyPackage_TheEditIsNotApplied_SaysWhy_AndKeepsTheEditorFile()
+    {
+        // The hex editor can be started on a package that is open read-only. Before issue #241 its write went to the
+        // package with no check, and the package threw: the status said "Hex editor error: Package is read-only.".
+        byte[] edited = [9, 9];
+        var path = await CreatePackageFileAsync(1);
+        var package = await DbpfPackage.OpenAsync(path);
+        string? editorFile = null;
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, CreateView)
+        {
+            ResourceOpsDialogs = _ops,
+            SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
+            ShellSettings = new AppSettings { HexEditorCommand = "hexed" },
+            ProcessLauncher = new FakeLauncher(async file =>
+            {
+                editorFile = file;
+                await _fileSystem.WriteAllBytesAsync(file, edited);
+            }),
+        };
+        await AttachAsync(vm, package, path, readOnly: true);
+        await SelectAsync(vm, 0);
+
+        await vm.ExecuteHexEditorAsync();
+
+        _fileSystem.SingleFileWith(edited).Should().Be(editorFile, "the file of the editor holds the edit and is kept");
+        vm.StatusMessage.Should().Be(
+            $"Hex editor changes not applied. Package is read-only. The edited data was kept: {editorFile}");
+        (await package.GetResourceDataAsync(package.Resources[0])).ToArray().Should().Equal(1);
+        vm.IsPackageDirty.Should().BeFalse();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ReplaceResource_ReadOnlyPackage_IsRefused_AndChangesNothing()
+    {
+        var path = await CreatePackageFileAsync(1);
+        var package = await DbpfPackage.OpenAsync(path);
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, CreateView)
+        {
+            ResourceOpsDialogs = _ops,
+            SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
+        };
+        await AttachAsync(vm, package, path, readOnly: true);
+        await SelectAsync(vm, 0);
+        _ops.ReplaceFiles.Enqueue("/replacement.bin");
+        _fileSystem.SetupFile("/replacement.bin", [9, 9]);
+
+        await vm.ReplaceResourceCommand.ExecuteAsync(null);
+
+        vm.StatusMessage.Should().Be("Package is read-only");
+        _ops.ReplaceFiles.Should().ContainSingle("the picker was not shown");
+        (await package.GetResourceDataAsync(package.Resources[0])).ToArray().Should().Equal(1);
+        vm.IsPackageDirty.Should().BeFalse();
+        await vm.DisposeAsync();
+    }
+
     /// <summary>Starts a helper on the selected row and waits until it runs; the helper returns
     /// <paramref name="result"/> when the test completes it.</summary>
     private static async Task<Task> StartHelperAsync(MainWindowViewModel vm, TaskCompletionSource<byte[]?> result,

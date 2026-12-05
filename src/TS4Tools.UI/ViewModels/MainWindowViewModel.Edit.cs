@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using CommunityToolkit.Mvvm.Input;
+using TS4Tools.Package;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.ViewModels.Editors;
 using TS4Tools.UI.Views.Controls;
@@ -292,17 +293,16 @@ public partial class MainWindowViewModel
             }
 
             modified = await _fileSystem.ReadAllBytesAsync(file);
-            var commit = await AfterEditAsync(item, entry, modified, packageSession);
-            if (commit.EndsTheEdit)
-            {
-                modified = null;
-                fileContent = EditorFileContent.Original;
-            }
 
-            // The data is in the package before the details are loaded again, so a load that fails does not make
-            // the edit count as not applied (as in the hex editor).
-            await EndOutsideChangeAsync(item, commit.ChangedInPlace,
-                commit.Status("Resource updated from text editor", "Text editor changes not committed"));
+            // AfterEditAsync sets the status. The edit ends (the data is applied or declined) before the details are
+            // loaded again, so a load that fails does not make the edit count as not applied (as in the hex editor).
+            await AfterEditAsync(item, entry, modified, packageSession,
+                new EditStatusTexts("Resource updated from text editor", "Text editor changes not committed"),
+                editEnded: () =>
+                {
+                    modified = null;
+                    fileContent = EditorFileContent.Original;
+                });
         }
         catch (Exception ex)
         {
@@ -324,15 +324,10 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// Asks whether the data an external helper or editor produced should be committed and, if so,
-    /// replaces the resource with it.
+    /// replaces the resource with it. It sets the status of the edit in every case: after a commit the end step of
+    /// <see cref="ChangeFromOutsideEditorAsync"/> sets it and loads the details again, else this method sets it from
+    /// <paramref name="texts"/> and the reason.
     /// </summary>
-    /// <returns>
-    /// Whether the resource was replaced (<see cref="EditCommit.IsCommitted"/>), else why it was not
-    /// (<see cref="EditCommit.Status"/>). For <see cref="EditCommitResult.CommittedToMarkedDeleted"/>, also the entry
-    /// whose data was replaced (<see cref="EditCommit.ChangedInPlace"/>): the caller loads the details again with
-    /// <see cref="EndOutsideChangeAsync"/> after it has recorded that the edit is applied, so a load that fails does
-    /// not make the edit count as not applied.
-    /// </returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3217-3241 (AfterEdit: "Resource has been
     /// updated.  Commit changes?", then, at lines 3232-3239, NewResource(selected, data, Replace, Compressed != 0) and
@@ -348,8 +343,8 @@ public partial class MainWindowViewModel
     /// <item>A resource that is marked deleted gets the data in place and keeps its mark, and no entry is added.
     /// Legacy Package.Find skips deleted entries (legacy_references/Sims4Tools/s4pi/Package/Package.cs line 415,
     /// DeleteResource lines 478-487), so legacy would add a new live entry beside the deleted one. The user marked
-    /// the resource deleted on purpose, and a commit must not undo that without a word. The caller says in the
-    /// status that the mark stays.</item>
+    /// the resource deleted on purpose, and a commit must not undo that without a word. The status says that the
+    /// mark stays (<see cref="OutsideChangeEnd.InPlace"/>).</item>
     /// <item>If the resource has uncommitted edits in the built-in editor, the user is asked about them before the
     /// data is written, and Cancel stops the commit (issue #227, <see cref="ChangeFromOutsideEditorAsync"/>). Legacy
     /// asks only after the new entry was added and the old one marked deleted, and a Commit then writes the edits
@@ -371,8 +366,32 @@ public partial class MainWindowViewModel
     /// can close the package and open another one before it ends. The data belongs to the package it was read from
     /// and is never committed to a different one.
     /// </param>
-    private async Task<EditCommit> AfterEditAsync(
-        ResourceItemViewModel item, IResourceIndexEntry entry, byte[] data, int packageSession)
+    /// <param name="texts">The status texts of the caller.</param>
+    /// <param name="editEnded">Called when the data of the program is applied or declined: nothing of it is left to
+    /// keep in a file. After a commit it is called in the write, before the end step loads the details again, so a
+    /// load that fails does not make the edit count as not applied (issue #241 point 1).</param>
+    private async Task AfterEditAsync(ResourceItemViewModel item, IResourceIndexEntry entry, byte[] data,
+        int packageSession, EditStatusTexts texts, Action editEnded)
+    {
+        var commit = await DecideAndCommitAsync(item, entry, data, packageSession, texts.Committed, editEnded);
+
+        // A commit was ended by ChangeFromOutsideEditorAsync, which set its status. Every other result sets it here,
+        // with no await since the result.
+        if (!commit.IsCommitted) StatusMessage = texts.NotCommitted + commit.NotCommittedReason;
+    }
+
+    /// <summary>
+    /// The steps of <see cref="AfterEditAsync"/> up to the result: the question about the data of the program, and the
+    /// commit.
+    /// </summary>
+    /// <param name="item">The row of the resource that was edited.</param>
+    /// <param name="entry">The entry of the resource when the program started.</param>
+    /// <param name="data">The data that the program returned.</param>
+    /// <param name="packageSession"><see cref="_packageSession"/> when the program started.</param>
+    /// <param name="committedStatus">The status of the caller when the data is in the package.</param>
+    /// <param name="editEnded">As in <see cref="AfterEditAsync"/>.</param>
+    private async Task<EditCommit> DecideAndCommitAsync(ResourceItemViewModel item, IResourceIndexEntry entry,
+        byte[] data, int packageSession, string committedStatus, Action editEnded)
     {
         if (IsPackageGone(packageSession)) return EditCommit.PackageGone();
 
@@ -389,24 +408,30 @@ public partial class MainWindowViewModel
         // difference from legacy (see the remarks).
         var answer = await _dialogs.AskCommitExternalChangesAsync(GetResourceDisplayName(item));
         if (answer == CommitPromptResult.Cancel) return EditCommit.Cancelled();
-        if (answer != CommitPromptResult.Commit) return EditCommit.Declined();
+        if (answer != CommitPromptResult.Commit)
+        {
+            editEnded();
+            return EditCommit.Declined();
+        }
 
         // ChangeFromOutsideEditorAsync (in CommitEditedDataAsync) loads the row again if the commit stops after a
-        // Discard at the commit prompt of the built-in editor emptied the editor area.
-        return await CommitEditedDataAsync(item, entry, data, packageSession);
+        // Discard at the commit prompt of the built-in editor emptied the editor area, and it ends a commit.
+        return await CommitEditedDataAsync(item, entry, data, packageSession, committedStatus, editEnded);
     }
 
     /// <summary>
     /// The steps of <see cref="AfterEditAsync"/> after the user chose to commit the data of the program: the question
-    /// about uncommitted edits of the resource in the built-in editor, and the commit.
+    /// about uncommitted edits of the resource in the built-in editor, the commit and its end step.
     /// </summary>
     /// <param name="item">The row of the resource that was edited.</param>
     /// <param name="entry">The entry of the resource when the program started.</param>
     /// <param name="data">The data that the program returned.</param>
     /// <param name="packageSession"><see cref="_packageSession"/> when the program started.</param>
-    /// <returns>As <see cref="AfterEditAsync"/>.</returns>
-    private Task<EditCommit> CommitEditedDataAsync(
-        ResourceItemViewModel item, IResourceIndexEntry entry, byte[] data, int packageSession)
+    /// <param name="committedStatus">The status of the caller when the data is in the package.</param>
+    /// <param name="editEnded">As in <see cref="AfterEditAsync"/>.</param>
+    /// <returns>The result of the commit.</returns>
+    private Task<EditCommit> CommitEditedDataAsync(ResourceItemViewModel item, IResourceIndexEntry entry,
+        byte[] data, int packageSession, string committedStatus, Action editEnded)
     {
         // The helper or editor may finish while a batch or a save holds the busy state (started after it was
         // launched): wait until the state is released instead of changing the package during that operation, then
@@ -421,43 +446,52 @@ public partial class MainWindowViewModel
         return ChangeFromOutsideEditorAsync(item, entry, packageSession,
             stop => IsPackageGone(packageSession)
                 ? EditCommit.PackageGone()
-                : EditCommit.NotApplied(stop.StopReason(EditLookupFailureReason)),
-            current => WriteEditedData(current, data));
+                : EditCommit.NotApplied(stop.StopReason(EditLookupFailureReasons)),
+            (package, current) => WriteEditedData(package, item, current, data, committedStatus, editEnded));
     }
 
     /// <summary>
     /// The write of <see cref="CommitEditedDataAsync"/>: the data of the program goes into <paramref name="current"/>,
     /// with no await since the lookup and the question (<see cref="ChangeFromOutsideEditorAsync"/>).
     /// </summary>
+    /// <param name="package">The open package, from the entry point.</param>
+    /// <param name="item">The row of the resource that was edited.</param>
     /// <param name="current">The entry that the package holds now for the resource.</param>
     /// <param name="data">The data that the program returned.</param>
-    /// <returns>As <see cref="AfterEditAsync"/>.</returns>
-    private EditCommit WriteEditedData(IResourceIndexEntry current, byte[] data)
+    /// <param name="committedStatus">The status of the caller when the data is in the package.</param>
+    /// <param name="editEnded">Called when the data is in the package, before the end step.</param>
+    /// <returns>The result of the commit; a commit has the end step that the entry point runs.</returns>
+    private EditCommit WriteEditedData(DbpfPackage package, ResourceItemViewModel item, IResourceIndexEntry current,
+        byte[] data, string committedStatus, Action editEnded)
     {
         if (current.IsDeleted)
         {
-            // The resource is only marked deleted: the data goes into the marked entry, which keeps its mark (as in
-            // the hex editor and Replace Resource). EnsureWritable refuses if another operation holds the busy
-            // state, if a save runs, or if the package is read-only. The caller loads the details again.
-            if (!EnsureWritable()) return EditCommit.Failed(StatusMessage);
-            _package!.ReplaceResource(current, data);
-            RefreshItemsFor(current);
-            MarkPackageDirty();
-            return EditCommit.CommittedToMarkedDeleted(current);
+            // The resource is only marked deleted: the data goes into the marked entry, which keeps its mark, with the
+            // write in place of the hex editor and Replace Resource (issue #181 point 3, issue #241 point 2). It
+            // refuses if the package is read-only. The entry point loads the details again.
+            if (ReplaceInPlace(package, item, current, data, committedStatus) is not { } inPlace)
+            {
+                return EditCommit.Failed(StatusMessage);
+            }
+
+            editEnded();
+            return EditCommit.Committed(inPlace);
         }
 
         // The selection moves to the new row. If the old row is loaded, it normally has no uncommitted edits now:
         // they were committed or discarded above, with no await since, so the selection change asks nothing about
         // them. Edits that no command can write stay after the answer Commit (CommitResult.NothingToCommit). They were
-        // made on the data that the new entry replaces, so NewResource drops them (SupersedeEntry), as
-        // EndOutsideChangeAsync drops them for a change in place, and the status says so. Else the selection change
-        // would ask about them a second time. No legacy counterpart: legacy asks only after the new entry is selected.
-        var newEntry = NewResource(current.Key, data, ImportDuplicateHandling.Replace, current.CompressionType != 0,
-            out var editsDroppedOf, replacing: current);
-        if (newEntry == null) return EditCommit.Failed(StatusMessage);
+        // made on the data that the new entry replaces, so NewResourceForOutsideChange drops them (SupersedeEntry), as
+        // EndOutsideChangeAsync drops them for a change in place, and the end step says so in the status. Else the
+        // selection change would ask about them a second time. No legacy counterpart: legacy asks only after the new
+        // entry is selected.
+        var added = NewResourceForOutsideChange(current.Key, data, ImportDuplicateHandling.Replace,
+            current.CompressionType != 0, replacing: current);
+        if (added.Entry is not { } newEntry) return EditCommit.Failed(StatusMessage);
 
         AddResourceItem(newEntry, select: true);
-        return EditCommit.Committed(editsDroppedOf != null);
+        editEnded();
+        return EditCommit.Committed(OutsideChangeEnd.Added(added, committedStatus));
     }
 
     /// <summary>
@@ -701,110 +735,66 @@ public partial class MainWindowViewModel
     private static string MaybeKeptMessage(string path, string program = "editor") =>
         $". The file of the {program} was kept, because it can hold changes: {ErrorText.Redact(path)}";
 
-    /// <summary>The end of a commit of data from an external editor or helper (<see cref="AfterEditAsync"/>).</summary>
-    /// <remarks>
-    /// The zero value is <see cref="NotCommitted"/>: a value that is never set is then not a commit. No code depends on
-    /// the numbers of the members.
-    /// </remarks>
-    private enum EditCommitResult
-    {
-        /// <summary>
-        /// The data of the program is not in the package, and it is kept. The reason that the factory of
-        /// <see cref="EditCommit"/> gives follows the text of the caller in the status.
-        /// </summary>
-        NotCommitted,
-
-        /// <summary>The resource was replaced: its entry is marked deleted, and a new entry holds the data.</summary>
-        Committed,
-
-        /// <summary>
-        /// The resource is marked deleted: the data replaced the data of its entry, which stays marked deleted.
-        /// </summary>
-        CommittedToMarkedDeleted,
-
-        /// <summary>The user answered No at the question about the data of the program: the data is dropped.</summary>
-        Declined,
-    }
+    /// <summary>The status texts of the caller of <see cref="AfterEditAsync"/>.</summary>
+    /// <param name="Committed">The text when the data is in the package, such as "Resource updated from text editor".
+    /// The end step adds its notes.</param>
+    /// <param name="NotCommitted">The text when it is not; the reason follows it.</param>
+    private readonly record struct EditStatusTexts(string Committed, string NotCommitted);
 
     /// <summary>
-    /// The result of <see cref="AfterEditAsync"/>. Only the factories make a value, so the reason of the status always
-    /// matches the result.
+    /// The result of a commit of data from an external editor or helper (<see cref="AfterEditAsync"/>). Only the
+    /// factories make a value, so the reason of the status always matches the result, and a commit always has its end
+    /// step (issue #241).
     /// </summary>
     private readonly record struct EditCommit : IOutsideChangeResult
     {
-        private readonly string _notCommittedReason;
-        private readonly bool _editsInEditorDropped;
-
-        private EditCommit(EditCommitResult result, IResourceIndexEntry? changedInPlace, string notCommittedReason,
-            bool editsInEditorDropped)
+        private EditCommit(OutsideChangeEnd? end, string notCommittedReason)
         {
-            Result = result;
-            ChangedInPlace = changedInPlace;
-            _notCommittedReason = notCommittedReason;
-            _editsInEditorDropped = editsInEditorDropped;
+            End = end;
+            NotCommittedReason = notCommittedReason;
         }
 
-        /// <summary>What happened to the data of the program.</summary>
-        private EditCommitResult Result { get; }
-
         /// <summary>
-        /// Set only for <see cref="EditCommitResult.CommittedToMarkedDeleted"/>: the entry whose data was replaced in
-        /// place. The caller loads the details again with <see cref="EndOutsideChangeAsync"/>.
+        /// The end step of a commit, which <see cref="ChangeFromOutsideEditorAsync"/> runs: the data went into a new
+        /// entry, or into the entry of a resource that is marked deleted, which keeps its mark. Null if the data is
+        /// not in the package.
         /// </summary>
-        public IResourceIndexEntry? ChangedInPlace { get; }
+        public OutsideChangeEnd? End { get; }
 
         /// <summary>The data of the program is in the package.</summary>
-        public bool IsCommitted => Result is EditCommitResult.Committed or EditCommitResult.CommittedToMarkedDeleted;
-
-        /// <summary>The commit goes on only if the data of the program is in the package.</summary>
-        bool IOutsideChangeResult.GoesOn => IsCommitted;
+        public bool IsCommitted => End != null;
 
         /// <summary>
-        /// The data of the program was committed or declined: nothing of it is left to keep in a file.
+        /// The end of the status when the data is not in the package, after the text of the caller; empty for a
+        /// commit.
         /// </summary>
-        public bool EndsTheEdit => IsCommitted || Result == EditCommitResult.Declined;
+        public string NotCommittedReason { get; }
 
-        /// <summary>The data replaced the resource as a new entry.</summary>
-        /// <param name="editsInEditorDropped">Whether uncommitted edits in the built-in editor that no command can write
-        /// were dropped with the data that they were made on.</param>
-        public static EditCommit Committed(bool editsInEditorDropped) =>
-            new(EditCommitResult.Committed, null, string.Empty, editsInEditorDropped);
-
-        /// <summary>The data replaced the data of <paramref name="entry"/>, which stays marked deleted.</summary>
-        public static EditCommit CommittedToMarkedDeleted(IResourceIndexEntry entry) =>
-            new(EditCommitResult.CommittedToMarkedDeleted, entry, string.Empty, false);
+        /// <summary>The data is in the package.</summary>
+        /// <param name="end">The end step from <see cref="ReplaceInPlace"/> or <see cref="OutsideChangeEnd.Added"/>.</param>
+        public static EditCommit Committed(OutsideChangeEnd end) => new(end, string.Empty);
 
         /// <summary>
-        /// The user answered No at the question about the data of the program. The status says that the changes are
-        /// gone (<see cref="ChangesDroppedSuffix"/>), because the default answer used to drop them with no word.
+        /// The user answered No at the question about the data of the program: the data is dropped. The status says
+        /// that the changes are gone (<see cref="ChangesDroppedSuffix"/>), because the default answer used to drop
+        /// them with no word.
         /// </summary>
-        public static EditCommit Declined() => new(EditCommitResult.Declined, null, ChangesDroppedSuffix, false);
+        public static EditCommit Declined() => new(null, ChangesDroppedSuffix);
 
         /// <summary>The user answered Cancel at the question about the data of the program. The data is kept.</summary>
-        public static EditCommit Cancelled() =>
-            new(EditCommitResult.NotCommitted, null, CommitPromptCancelledSuffix, false);
+        public static EditCommit Cancelled() => new(null, CommitPromptCancelledSuffix);
 
-        /// <summary>The change was refused.</summary>
+        /// <summary>The change was refused. The data is kept.</summary>
         /// <param name="status">The status that the step that refused set to say why, such as "Package is
-        /// read-only". The status of the caller replaces it, so <see cref="Status"/> adds it after ". ".</param>
-        public static EditCommit Failed(string status) =>
-            new(EditCommitResult.NotCommitted, null, StopStatusSuffix(status), false);
+        /// read-only". The status of the caller replaces it, so it follows that status after ". ".</param>
+        public static EditCommit Failed(string status) => new(null, StopStatusSuffix(status));
 
-        /// <summary>The package that the data came from is no longer open.</summary>
-        public static EditCommit PackageGone() =>
-            new(EditCommitResult.NotCommitted, null, ": the package is no longer open", false);
+        /// <summary>The package that the data came from is no longer open. The data is kept.</summary>
+        public static EditCommit PackageGone() => new(null, ": the package is no longer open");
 
-        /// <summary>The change stopped at <see cref="ChangeFromOutsideEditorAsync"/>.</summary>
+        /// <summary>The change stopped at <see cref="ChangeFromOutsideEditorAsync"/>. The data is kept.</summary>
         /// <param name="reason">The end of the status (<see cref="OutsideChangeTarget.StopReason"/>).</param>
-        public static EditCommit NotApplied(string reason) => new(EditCommitResult.NotCommitted, null, reason, false);
-
-        /// <summary>The status of the edit.</summary>
-        /// <param name="committed">The text of the caller when the data is in the package.</param>
-        /// <param name="notCommitted">The text of the caller when it is not; the reason follows it.</param>
-        public string Status(string committed, string notCommitted) => IsCommitted
-            ? committed + MarkedDeletedNote(Result == EditCommitResult.CommittedToMarkedDeleted)
-                + (_editsInEditorDropped ? EditsDroppedNote : string.Empty)
-            : notCommitted + _notCommittedReason;
+        public static EditCommit NotApplied(string reason) => new(null, reason);
     }
 
     /// <summary>The end of the status after No at the question about the data of an external program.</summary>

@@ -335,6 +335,57 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         (await _package!.GetResourceDataAsync(row.Entry!)).ToArray().Should().Equal(replacement);
     }
 
+    // Issue #241 point 3: a change that adds a new entry drops edits that are left after the question, and the entry
+    // point puts the note in the status. The command itself has no value for the drop that it could forget to read.
+
+    [Fact]
+    public async Task Helper_EditsThatNoCommandCanWrite_Commit_TheNewEntryDropsThem_AndTheStatusSaysSo()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync(withDamagedTable: true));
+        await SelectAsync(vm, DamagedKey);
+        var row = vm.SelectedResource!;
+        vm.IsResourceDirty = true;
+        vm.HelperClipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>(StringTable("from the helper")));
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the data of the helper
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the edits: nothing can be written
+
+        await vm.ExecuteHelperAsync(Helper()).WaitAsync(TimeSpan.FromSeconds(30));
+        await vm.PendingSelectionTask;
+
+        _dialogs.CommitPrompts.Should().HaveCount(2, "Commit left the edits, and they were asked about once");
+        vm.StatusMessage.Should().Be("Resource updated by Test helper" + EditsDroppedNote,
+            "the new entry dropped the edits that stayed, and the end of the change says so");
+        row.IsDeleted.Should().BeTrue();
+        var newRow = vm.Resources.Single(r => r.Key == DamagedKey && !r.IsDeleted);
+        TheEditorShows(vm, newRow, "from the helper");
+    }
+
+    [Fact]
+    public async Task AddResource_ReplacesAResourceWithEditsThatNoCommandCanWrite_Commit_TheStatusSaysThatTheyWereDropped()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync(withDamagedTable: true));
+        await SelectAsync(vm, DamagedKey);
+        var row = vm.SelectedResource!;
+        vm.IsResourceDirty = true;
+        _ops.OnResourceDetails = d =>
+        {
+            d.SetKey(DamagedKey);
+            d.Settings.Replace = true;
+            return true;
+        };
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+
+        await vm.AddResourceCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(30));
+        await vm.PendingSelectionTask;
+
+        _dialogs.CommitPrompts.Should().ContainSingle();
+        vm.StatusMessage.Should().Be("Added resource: String Table (STBL)" + EditsDroppedNote);
+        row.IsDeleted.Should().BeTrue();
+        vm.SelectedResource!.Key.Should().Be(DamagedKey);
+        vm.SelectedResource.IsDeleted.Should().BeFalse("the new row is selected");
+        vm.IsResourceDirty.Should().BeFalse();
+    }
+
     [Fact]
     public async Task ReplaceResource_NoUncommittedEdits_DoesNotAsk()
     {

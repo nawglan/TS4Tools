@@ -348,16 +348,50 @@ public partial class MainWindowViewModel
     private const string SupersededReason = "another change replaced the resource";
 
     /// <summary>
-    /// The reason of a "not applied" status message of an edit (the text editor, a helper, the hex editor) whose
-    /// resource was not found.
+    /// The texts of one command for a lookup that found no entry, one for each failure (see
+    /// <see cref="LookupFailureReason"/>).
+    /// </summary>
+    /// <param name="Gone">For <see cref="EntryLookupFailure.Gone"/>.</param>
+    /// <param name="KeyNotUnique">For <see cref="EntryLookupFailure.KeyNotUnique"/>.</param>
+    /// <param name="Superseded">For <see cref="EntryLookupFailure.Superseded"/>.</param>
+    internal sealed record LookupFailureReasons(string Gone, string KeyNotUnique, string Superseded);
+
+    /// <summary>
+    /// The reasons of a "not applied" or "not committed" status message of an edit (the text editor, a helper, the hex
+    /// editor) whose resource was not found.
+    /// </summary>
+    internal static readonly LookupFailureReasons EditLookupFailureReasons = new(
+        Gone: "the resource is no longer in the open package",
+        KeyNotUnique: KeyNotUniqueReason,
+        Superseded: SupersededReason);
+
+    /// <summary>The reasons of a "Resource not replaced" status message of Replace Resource.</summary>
+    internal static readonly LookupFailureReasons ReplaceLookupFailureReasons = new(
+        Gone: "it is no longer in the open package",
+        KeyNotUnique: "more than one resource has its key, and it cannot be found after the save",
+        Superseded: "another change replaced it");
+
+    /// <summary>
+    /// The one mapping from a lookup failure to the reason in the status of a change from outside the editor
+    /// (<see cref="OutsideChangeTarget.StopReason"/>, issue #241 point 2). Before, Add Resource, Replace Resource and
+    /// the edits each had a switch with a <c>_</c> arm, and a new member of <see cref="EntryLookupFailure"/> got the
+    /// text of that arm with no warning. This switch names every member, and an unknown value throws: a test runs it
+    /// for every member (LookupFailureReasonTests).
     /// </summary>
     /// <param name="failure">Why the lookup found no entry.</param>
-    private static string EditLookupFailureReason(EntryLookupFailure failure) => failure switch
-    {
-        EntryLookupFailure.KeyNotUnique => KeyNotUniqueReason,
-        EntryLookupFailure.Superseded => SupersededReason,
-        _ => "the resource is no longer in the open package",
-    };
+    /// <param name="reasons">The texts of the command.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="failure"/> is
+    /// <see cref="EntryLookupFailure.None"/>: a lookup that found its entry has no reason.</exception>
+    internal static string LookupFailureReason(EntryLookupFailure failure, LookupFailureReasons reasons) =>
+        failure switch
+        {
+            EntryLookupFailure.None => throw new ArgumentOutOfRangeException(nameof(failure), failure,
+                "A lookup that found its entry has no reason."),
+            EntryLookupFailure.Gone => reasons.Gone,
+            EntryLookupFailure.KeyNotUnique => reasons.KeyNotUnique,
+            EntryLookupFailure.Superseded => reasons.Superseded,
+            _ => throw new UnreachableException($"Unknown lookup failure: {failure}"),
+        };
 
     /// <summary>
     /// The reason of a "not applied" status message when more than one resource has the key of the edited one and

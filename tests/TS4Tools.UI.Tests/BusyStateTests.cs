@@ -1334,8 +1334,8 @@ public sealed class BusyStateTests : IDisposable
         using (var busy = vm.TryBeginBusy("Importing", "packages")!)
         {
             busy.Report(1, 3);
-            vm.NewResource(new ResourceKey(0x03B33DDF, 0, 0x9999), new byte[] { 1 }, ImportDuplicateHandling.Allow, compress: false, out _)
-                .Should().BeNull("only the holder may add resources");
+            vm.NewResourceForOutsideChange(new ResourceKey(0x03B33DDF, 0, 0x9999), new byte[] { 1 }, ImportDuplicateHandling.Allow, compress: false, replacing: null)
+                .Entry.Should().BeNull("only the holder may add resources");
             vm.StatusMessage.Should().Be("Importing 1 of 3. Wait, or press Stop.");
 
             vm.SelectedResource = vm.Resources[1];
