@@ -6,13 +6,19 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// </summary>
 /// <remarks>
 /// <para>The main window cannot see the buffer. It decides from these signals whether the resource still has an
-/// uncommitted change, so an implementation must keep three rules. A break of the first or the third rule can make
-/// the main window drop edits without a question.</para>
+/// uncommitted change, so an implementation must keep three rules. A break of the first or the second rule can make
+/// the main window drop edits without a question. The main window makes sure of the third rule itself: it reads
+/// <see cref="HasPendingEdits"/> when the signal comes.</para>
 /// <list type="number">
 /// <item><see cref="IResourceEditorViewModel.ContentChanged"/> says only that the buffer holds edits that the wrapper
-/// does not have. It is raised with the editor as the sender.</item>
+/// does not have. It is raised with the editor as the sender. If it also stood for a write into the wrapper, the main
+/// window would take that write for an edit that a Revert drops. (A signal with another sender is on the safe side:
+/// the main window counts it as a change of the wrapper.)</item>
 /// <item>Each write that changes the wrapper is reported by the wrapper itself (<c>IResource.Changed</c>), on the
-/// wrapper that the main window subscribed to, before <see cref="PendingEditsEnded"/> is raised for that write.</item>
+/// wrapper that the main window subscribed to, before <see cref="PendingEditsEnded"/> is raised for that write. If an
+/// Apply changes the wrapper and the wrapper reports nothing, the main window takes the Apply for one that wrote
+/// nothing new, and it ends the change. An editor for a wrapper that does not report each change must not
+/// implement this interface.</item>
 /// <item><see cref="PendingEditsEnded"/> is raised only when <see cref="HasPendingEdits"/> is false.</item>
 /// </list>
 /// <para>Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 700-705 (resource_ResourceChanged) is the only

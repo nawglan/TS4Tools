@@ -250,9 +250,11 @@
                                ToolTip.Tip="{Binding StatusMessage, Converter={x:Static ctrl:NullWhenEmptyConverter.Instance}}" />
                 </DockPanel>
                 <!-- Hidden while busy: in a narrow window a long path leaves no room for "Saving <file>...".
-                     LeadingCharacterEllipsis keeps the end of the text, which holds the file name. -->
+                     LeadingCharacterEllipsis keeps the end of the text, which holds the file name. The text is
+                     at the right side of its width, so that a cut path still ends at the edge of the window. -->
                 <TextBlock x:Name="PackagePathTextBlock" Text="{Binding PackagePath}"
                            VerticalAlignment="Center" Opacity="0.7" TextTrimming="LeadingCharacterEllipsis"
+                           TextAlignment="Right"
                            ToolTip.Tip="{Binding PackagePath, Converter={x:Static ctrl:NullWhenEmptyConverter.Instance}}">
                     <TextBlock.IsVisible>
                         <MultiBinding Converter="{x:Static BoolConverters.And}">

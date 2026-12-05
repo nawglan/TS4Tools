@@ -278,6 +278,26 @@ public sealed class RevertedEditsTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task EditCommitThenEditAndRevert_ClearsTheChange()
+    {
+        // The commit writes the buffer into the wrapper itself (GetData), and the wrapper reports that write. The
+        // commit must end the record of the write after it, not before: the entry holds the wrapper's data then.
+        var vm = await OpenAsync();
+        var editor = await SelectTheTextAsync(vm);
+        editor.Text = "committed";
+        vm.CommitCommand.Execute(null);
+        (await PackageTextAsync()).Should().Be("committed");
+
+        editor.Text = "typed";
+        editor.RevertChangesCommand.Execute(null);
+
+        editor.Text.Should().Be("committed");
+        vm.IsResourceDirty.Should().BeFalse("the wrapper holds the committed text");
+        await SelectAsync(vm, StblKey);
+        _dialogs.CommitPrompts.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task EditApplyCommitThenEditAndRevert_ClearsTheChange()
     {
         // After the commit the wrapper and the package entry hold the same text again, so the earlier Apply is no
@@ -417,5 +437,69 @@ public sealed class RevertedEditsTests : IAsyncDisposable
         await SelectAsync(vm, StblKey);
         _dialogs.CommitPrompts.Should().ContainSingle();
         new TextResource(TextKey, await _package!.GetResourceDataAsync(restored)).Text.Should().Be("applied");
+    }
+
+    // The rules of IBufferedEditorViewModel, with an editor that can break them.
+
+    /// <summary>A buffered editor whose signals and state the test sets.</summary>
+    private sealed class FakeBufferedEditor(IResource wrapper) : IBufferedEditorViewModel
+    {
+        public event EventHandler? ContentChanged;
+        public event EventHandler? PendingEditsEnded;
+
+        public bool HasPendingEdits { get; set; }
+
+        public ReadOnlyMemory<byte> GetData() => wrapper.Data;
+
+        public void RaiseContentChanged(object? sender = null)
+        {
+            HasPendingEdits = true;
+            ContentChanged?.Invoke(sender ?? this, EventArgs.Empty);
+        }
+
+        public void RaisePendingEditsEnded() => PendingEditsEnded?.Invoke(this, EventArgs.Empty);
+    }
+
+    private async Task<(MainWindowViewModel Vm, FakeBufferedEditor Editor)> OpenWithFakeEditorAsync()
+    {
+        var vm = await OpenAsync();
+        FakeBufferedEditor? editor = null;
+        vm.ViewerSelectionForTesting = selection =>
+            selection.Wrapper is TextResource text ? selection with { EditorViewModel = editor = new FakeBufferedEditor(text) } : selection;
+        await SelectAsync(vm, TextKey);
+        vm.CurrentEditorViewModel.Should().BeSameAs(editor);
+        return (vm, editor!);
+    }
+
+    [Fact]
+    public async Task PendingEditsEnded_WhileTheBufferHoldsEdits_KeepsTheChange()
+    {
+        // Rule 3: the main window does not trust the signal alone. It asks the editor.
+        var (vm, editor) = await OpenWithFakeEditorAsync();
+        editor.RaiseContentChanged();
+        vm.IsResourceDirty.Should().BeTrue();
+
+        editor.RaisePendingEditsEnded();
+        vm.IsResourceDirty.Should().BeTrue("the buffer still holds edits");
+
+        editor.HasPendingEdits = false;
+        editor.RaisePendingEditsEnded();
+        vm.IsResourceDirty.Should().BeFalse("now the buffer holds none, and the wrapper was not changed");
+    }
+
+    [Fact]
+    public async Task ContentChanged_WithASenderThatIsNotTheLoadedEditor_CountsAsAChangeOfTheWrapper()
+    {
+        // Rule 1: only a signal that the loaded editor sends itself is an edit of its buffer. Another sender, also
+        // another buffered editor, is on the safe side: its edit stays after the buffer edits ended.
+        var (vm, editor) = await OpenWithFakeEditorAsync();
+        var other = new FakeBufferedEditor(vm.CurrentResourceWrapper.Should().BeAssignableTo<IResource>().Subject);
+
+        editor.RaiseContentChanged(sender: other);
+        vm.IsResourceDirty.Should().BeTrue();
+        editor.HasPendingEdits = false;
+        editor.RaisePendingEditsEnded();
+
+        vm.IsResourceDirty.Should().BeTrue();
     }
 }

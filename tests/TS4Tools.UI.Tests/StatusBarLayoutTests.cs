@@ -1,9 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Media;
-using Avalonia.VisualTree;
 using AwesomeAssertions;
-using TS4Tools.Package;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.Tests.Mocks;
 using TS4Tools.UI.ViewModels;
@@ -116,6 +113,26 @@ public sealed class StatusBarLayoutTests
         });
 
     /// <summary>
+    /// A status that grows while the path is already cut: the path must give way again. The side with the status
+    /// asks for the same width as before in the width that it has (it fills it both times), so only its need tells
+    /// the panel that the split is out of date.
+    /// </summary>
+    [Fact]
+    public Task StatusThatGrows_WhileThePathIsCut_MakesThePathGiveWayAgain() =>
+        WithWindowAsync(1270, IssueStatus, new string('x', 105), (window, status, path) =>
+        {
+            var before = path.Bounds.Width;
+            before.Should().BeLessThan(NeededWidth(path), "the path is cut already");
+            before.Should().BeGreaterThan(200, "and it is above its minimum, so it can give more");
+
+            ((MainWindowViewModel)window.DataContext!).StatusMessage = IssueStatus + " and some more";
+            window.UpdateLayout();
+
+            status.Bounds.Width.Should().BeGreaterThanOrEqualTo(NeededWidth(status) - 0.5, "the status is not trimmed");
+            path.Bounds.Width.Should().BeLessThan(before, "the path gave way again");
+        });
+
+    /// <summary>
     /// As in the layout before issue #251: the count is next to the path, not next to the status. The side that holds
     /// the status gets all the width that the path does not need.
     /// </summary>
@@ -140,9 +157,7 @@ public sealed class StatusBarLayoutTests
 
             // The path stops at its minimum, and the status gets the rest: the bar (500 less 8 of padding at each
             // side), less the path, less the count with its margin of 16 at each side.
-            // (A trimmed text asks for the width of the characters that fit, so the path can be a little narrower than
-            // its 160.)
-            path.Bounds.Width.Should().BeInRange(140, 160);
+            path.Bounds.Width.Should().BeApproximately(160, 1);
             var count = window.FindControl<TextBlock>("ResourceCountTextBlock")!;
             status.Bounds.Width.Should().BeApproximately(500 - 16 - 160 - (count.Bounds.Width + 32), 2);
             status.Bounds.Width.Should().BeGreaterThan(100);
@@ -157,6 +172,11 @@ public sealed class StatusBarLayoutTests
         {
             path.Bounds.Width.Should().BeLessThan(NeededWidth(path));
             ShownText(path).Should().StartWith("…").And.EndWith("/file.package");
+
+            // The cut text is narrower than the width of the path by less than one character. It is at the right
+            // side of that width, so the file name ends at the edge of the window.
+            var line = path.TextLayout.TextLines[0];
+            (line.Start + line.Width).Should().BeApproximately(path.Bounds.Width, 1);
         });
 
     [Fact]

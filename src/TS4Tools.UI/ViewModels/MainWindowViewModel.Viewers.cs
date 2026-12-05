@@ -64,9 +64,16 @@ public partial class MainWindowViewModel
     {
         IResourceHandlerRegistry registry = _package?.ResourceHandlers ?? ResourceHandlerRegistry.Shared;
         var selection = ResourceViewerFactory.Create(key, data, registry, ResourceViewerOptions.From(ShellSettings, forceHex));
+        if (ViewerSelectionForTesting is { } replace) selection = replace(selection);
         CurrentViewKind = selection.Kind;
         return selection;
     }
+
+    /// <summary>
+    /// For tests: replaces the editor that the factory chose, so that a test can load an editor of its own (for
+    /// example one that breaks a rule of <see cref="IBufferedEditorViewModel"/>).
+    /// </summary>
+    internal Func<ResourceViewerSelection, ResourceViewerSelection>? ViewerSelectionForTesting { get; set; }
 
     /// <summary>Views for the viewer view models added here.</summary>
     private static ValueViewerView? CreateViewerView(object viewModel) => viewModel switch
