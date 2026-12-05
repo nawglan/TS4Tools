@@ -291,6 +291,10 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
   The edited data was kept: <file>". The text editor says "Text editor changes not committed. Package is read-only.
   ...", and a helper "<helper> changes not committed. Package is read-only. ...". The package does not change. 0.5.0
   showed an error, for example "Hex editor error: Package is read-only." (#241).
+- Revert in the text editor now ends the uncommitted changes of the resource when the text editor was their only
+  source. Commit is then disabled, and a selection change, a save or a close does not ask "Commit changes to ...?".
+  If a change is still in the resource (Apply, the property grid, an import), the resource stays changed, as before.
+  0.5.0 kept the resource changed after every Revert (#252).
 
 ## 0.5.0
 

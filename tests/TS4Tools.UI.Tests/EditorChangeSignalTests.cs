@@ -92,6 +92,81 @@ public class EditorChangeSignalTests
         new TextResource(resource.Key, vm.GetData()).Text.Should().Be("new");
     }
 
+    // Issue #252: the text editor says when Revert drops the edits of its buffer, so that the main window can clear the
+    // flag of uncommitted changes when the buffer was their only source.
+
+    private static TextResource NewTextResource(string text) =>
+        new(new ResourceKey(0x03B33DDF, 0, 0), ReadOnlyMemory<byte>.Empty) { Text = text };
+
+    [Fact]
+    public void TextEditor_RevertAfterAnEdit_RaisesEditsReverted_AndWritesNothingIntoTheWrapper()
+    {
+        var resource = NewTextResource("old");
+        using var vm = new TextEditorViewModel();
+        vm.LoadResource(resource);
+        var reverted = 0;
+        var wrapperChanged = 0;
+        vm.EditsReverted += (_, _) => reverted++;
+        resource.Changed += (_, _) => wrapperChanged++;
+
+        vm.Text = "new";
+        vm.RevertChangesCommand.Execute(null);
+
+        reverted.Should().Be(1);
+        wrapperChanged.Should().Be(0, "Revert only drops the buffer");
+        vm.Text.Should().Be("old");
+        vm.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public void TextEditor_RevertOfAToggledBom_RaisesEditsReverted_AndRestoresTheBomOfTheWrapper()
+    {
+        var resource = NewTextResource("old");
+        using var vm = new TextEditorViewModel();
+        vm.LoadResource(resource);
+        var reverted = 0;
+        vm.EditsReverted += (_, _) => reverted++;
+
+        vm.HasBom = !resource.HasBom;
+        vm.IsModified.Should().BeTrue();
+        vm.RevertChangesCommand.Execute(null);
+
+        reverted.Should().Be(1);
+        vm.HasBom.Should().Be(resource.HasBom);
+        vm.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public void TextEditor_RevertWithNoEdits_DoesNotRaiseEditsReverted()
+    {
+        using var vm = new TextEditorViewModel();
+        vm.LoadResource(NewTextResource("old"));
+        var reverted = 0;
+        vm.EditsReverted += (_, _) => reverted++;
+
+        vm.RevertChangesCommand.Execute(null);
+
+        reverted.Should().Be(0, "no edits ended");
+    }
+
+    [Fact]
+    public void TextEditor_LoadAndApply_DoNotRaiseEditsReverted()
+    {
+        var resource = NewTextResource("old");
+        using var vm = new TextEditorViewModel();
+        var reverted = 0;
+        vm.EditsReverted += (_, _) => reverted++;
+
+        vm.LoadResource(resource);
+        vm.Text = "new";
+        vm.LoadResource(resource);
+        vm.Text = "newer";
+        vm.ApplyChangesCommand.Execute(null);
+
+        reverted.Should().Be(0, "a load replaces the editor's resource, and Apply writes the edits into the wrapper");
+        resource.Text.Should().Be("newer");
+    }
+
     [Fact]
     public void PropertyGrid_SettingValue_RaisesPropertyValueChanged()
     {

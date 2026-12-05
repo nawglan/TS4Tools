@@ -9,7 +9,8 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// <para>Change tracking source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 700-705
 /// (resource_ResourceChanged). The editor buffer is only applied to the wrapper on
 /// Apply, so becoming modified raises <see cref="ContentChanged"/> and
-/// <see cref="GetData"/> flushes the pending buffer before serializing.</para>
+/// <see cref="GetData"/> flushes the pending buffer before serializing. Revert drops the buffer and raises
+/// <see cref="EditsReverted"/> (issue #252, see <see cref="IBufferedEditorViewModel"/>).</para>
 /// <para>XML pretty print (issue #125) is a TS4Tools addition: s4pe shows the text verbatim
 /// (legacy_references/Sims4Tools/s4pe/BuiltInValueControl.cs lines 474-534, TextControl). It is a view only: showing
 /// or switching it is not an edit and writes nothing. The pretty text is computed only when that view is shown, and a
@@ -21,10 +22,13 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// reason for showing a text as stored, and <see cref="MalformedWarning"/> is shown while an edit in the pretty view
 /// cannot be collapsed, before Apply or Commit stores it as typed.</para>
 /// </remarks>
-public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewModel, IDisposable
+public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewModel, IDisposable
 {
     /// <inheritdoc />
     public event EventHandler? ContentChanged;
+
+    /// <inheritdoc />
+    public event EventHandler? EditsReverted;
 
     private bool _disposed;
     private TextResource? _resource;
@@ -276,10 +280,15 @@ public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewMod
     {
         if (_resource == null) return;
 
+        var hadEdits = IsModified;
         SyncStoredText();
         ShowView(IsPrettyPrinted);
         IsModified = false;
         UpdateStats();
+
+        // The editor shows the wrapper's text and BOM again, and nothing was written into the wrapper: the main
+        // window decides whether the resource still has uncommitted changes (issue #252).
+        if (hadEdits) EditsReverted?.Invoke(this, EventArgs.Empty);
     }
 
     /// <inheritdoc />
