@@ -1108,13 +1108,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (_loadedResourceItem is not { } row || _package is not { IsReadOnly: false }) return;
 
         // The same for the edits of a resource that a new resource replaced: the next save drops its entry. The status
-        // is set whenever it is not the current status, so that a later status (a copy, a mark on another row) does
-        // not leave the user with a disabled Commit and no reason, and a resource that is replaced, restored and
-        // replaced again in one load says why the second time too. A status that is current already is not set again,
-        // so that the edits that follow do not write the same text again.
+        // is set on each edit, so that a later status (a copy, a mark on another row) does not leave the user with a
+        // disabled Commit and no reason, and a resource that is replaced, restored and replaced again in one load
+        // says why the second time too. The setter raises no change for a text that is the status already.
         if (ResolveEntry(row) is { } entry && IsSuperseded(entry))
         {
-            if (StatusMessage != SupersededEditStatus) StatusMessage = SupersededEditStatus;
+            StatusMessage = SupersededEditStatus;
             return;
         }
 
@@ -2470,7 +2469,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         if (IsReadOnly || string.IsNullOrEmpty(PackagePath))
         {
-            await SavePackageAsAsync();
+            // The prompt above asked about the edits that the editor still holds (edits that no command can write
+            // stay after the answer Commit). No await since the prompt, so the token names those edits and no others.
+            await SavePackageAsAsync(owner: null, editsAsked: CurrentEditToken());
         }
         else
         {
@@ -2485,7 +2486,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         var editsResolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadNowAndStopIfItFails);
         if (editsResolved.Step != AwaitedStepResult.Done) return;
 
-        await SavePackageAsAsync();
+        // As in SaveAsync: the token of the edits that the prompt above left in the editor.
+        await SavePackageAsAsync(owner: null, editsAsked: CurrentEditToken());
     }
 
     /// <summary>
@@ -2505,7 +2507,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         _lastSaveFailure = null;
         if (_package == null) return false;
         if (RefuseWhileBusy(owner) || RefuseWhileSaving()) return SaveNotDone();
-        if (string.IsNullOrEmpty(PackagePath)) return await SavePackageAsAsync(owner);
+        if (string.IsNullOrEmpty(PackagePath)) return await SavePackageAsAsync(owner, editsAsked: null);
 
         var package = _package;
         var fileName = _fileSystem.GetFileName(PackagePath);
@@ -2558,6 +2560,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </summary>
     /// <param name="owner">The holder of a batch that saves while it holds the busy state; see
     /// <see cref="SavePackageAsync"/>.</param>
+    /// <param name="editsAsked">See <see cref="SavePackageAsWithResultAsync"/>.</param>
     /// <returns>True if the package was saved; false if the save was refused, cancelled, failed or was stopped.</returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 867-901 (FileSaveAs: same path
@@ -2568,17 +2571,21 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// runs as a phase of a batch, whose busy state lasts until the batch ends). A stop
     /// before the new file is moved into place writes nothing, and the package from before the save stays open.
     /// </remarks>
-    private async Task<bool> SavePackageAsAsync(BusyOperation? owner = null) =>
-        await SavePackageAsWithResultAsync(owner, CurrentEditToken()) == AwaitedStepResult.Done;
+    private async Task<bool> SavePackageAsAsync(BusyOperation? owner, EditToken? editsAsked) =>
+        await SavePackageAsWithResultAsync(owner, editsAsked) == AwaitedStepResult.Done;
 
     /// <summary>
     /// <see cref="SavePackageAsAsync"/>, with a result that tells a Save As that did not save because the package
     /// was gone after the file picker from one that was cancelled, refused, failed or stopped.
     /// </summary>
     /// <param name="owner">See <see cref="SavePackageAsync"/>.</param>
-    /// <param name="editsAsked">The token of the uncommitted edits that the user was asked about before this Save As
-    /// (<see cref="CurrentEditToken"/> after the commit prompt of the caller), or null if none stayed in the editor.
-    /// Other uncommitted edits that the editor holds after the file picker are asked about again.</param>
+    /// <param name="editsAsked">The token of the uncommitted edits that a commit prompt of the caller asked about and
+    /// left in the editor: edits that no command can write stay after the answer Commit
+    /// (<see cref="CommitResult.NothingToCommit"/>). The close passes <see cref="StoppableRun.EditsAsked"/>, and a
+    /// save from the menu passes <see cref="CurrentEditToken"/> right after its prompt. Null if no prompt of the
+    /// caller asked: the auto-save of an import. A caller must not pass the current token unless its own prompt just
+    /// asked: that would mark edits as asked about that nobody asked about. Save As asks about all other uncommitted
+    /// edits after the file picker, or refuses if it cannot ask (see the remarks).</param>
     /// <returns>
     /// <see cref="AwaitedStepResult.Done"/> if the package was saved. <see cref="AwaitedStepResult.PackageGone"/> if
     /// the package was closed, or another one opened, while the picker was open: the status says that it was not
@@ -2597,12 +2604,25 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// (<see cref="ReplaceWithSavedPackageAsync"/>), so with no question those edits would be lost. Cancel saves
     /// nothing and keeps the edits. A cancelled picker clears nothing, so it does not ask.
     /// </para>
+    /// <para>
+    /// A Save As with an <paramref name="owner"/> (the auto-save of an import into a package with no file) cannot ask:
+    /// the batch holds the busy state, and the commit prompt and the commit refuse under it. The import commands do not
+    /// ask about uncommitted edits before they start, so the editor can hold some. Save As then refuses before the
+    /// picker, with a status that says what to do, and the import reports that the auto-save did not save. Nothing is
+    /// lost: the edits stay in the editor, and the imported resources stay in the package. A planned difference from
+    /// legacy: legacy FileSaveAs (MainForm.cs lines 867-901) saves first. Its reopen then clears the selection, which
+    /// asks to commit the edits into the package that the reopen closes (the CurrentPackage setter, lines 627-683),
+    /// so the saved file never has them.
+    /// </para>
     /// </remarks>
     private async Task<AwaitedStepResult> SavePackageAsWithResultAsync(BusyOperation? owner, EditToken? editsAsked)
     {
         _lastSaveFailure = null;
         if (_package == null) return AwaitedStepResult.Stopped;
         if (RefuseWhileBusy(owner) || RefuseWhileSaving()) return Stopped();
+
+        // An owner save cannot ask about uncommitted edits (see the remarks), so it refuses before the picker.
+        if (owner != null && RefuseUncommittedEditsInOwnerSave()) return Stopped();
 
         var packageSession = _packageSession;
         var path = await _dialogs.PickSavePackagePathAsync("Save Package As");
@@ -2620,12 +2640,23 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // The prompt awaits, so the package is looked up again after it, as after the picker.
         if (CurrentEditToken() is { } edits && edits != editsAsked)
         {
+            // Not reachable from the window: it disables the editor while the batch of the owner holds the busy state.
+            if (owner != null && RefuseUncommittedEditsInOwnerSave()) return Stopped();
+
             var resolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadNowAndStopIfItFails);
             if (resolved.Step == AwaitedStepResult.Stopped)
             {
                 // Cancel sets no status and is no failure, as a cancelled picker. Any other stop set its status.
                 return resolved.StopStatus == null ? AwaitedStepResult.Stopped : Stopped();
             }
+
+            // The package was closed, or another one opened, while the prompt was open. The prompt sets no status
+            // then, so that the status of the other command stays (ResolvePendingResourceEditsCoreAsync), and a save
+            // from the menu stops in the same way (SaveAsync). The lookup below would write a status about the file
+            // picker over it.
+            if (resolved.Step == AwaitedStepResult.PackageGone) return AwaitedStepResult.PackageGone;
+
+            // Done: Discard loaded the resource again, and its read awaits.
             if (!TryGetPackageAfterPicker(packageSession, out package))
             {
                 SaveNotDone();
@@ -2691,6 +2722,23 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             return AwaitedStepResult.Stopped;
         }
     }
+
+    /// <summary>
+    /// The refusal of a Save As that runs as a phase of a batch (the auto-save of an import) while the editor has
+    /// uncommitted edits: sets the status and returns true. Such a save cannot ask about the edits, and it would
+    /// clear the editor (see the remarks of <see cref="SavePackageAsWithResultAsync"/>).
+    /// </summary>
+    private bool RefuseUncommittedEditsInOwnerSave()
+    {
+        if (CurrentEditToken() == null) return false;
+        StatusMessage = OwnerSaveRefusedForUncommittedEdits;
+        return true;
+    }
+
+    /// <summary>The status of <see cref="RefuseUncommittedEditsInOwnerSave"/>.</summary>
+    internal const string OwnerSaveRefusedForUncommittedEdits =
+        "Not saved: the editor has uncommitted changes, and the save of a package with no file clears the editor. " +
+        "Commit or discard the changes, then save the package.";
 
     /// <summary>
     /// The end of Save As, inside its save state: opens the file that was written and makes it the open package.

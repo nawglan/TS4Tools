@@ -260,6 +260,12 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
   in a close, while the save prompt was open. Save As opens the saved file again and clears the editor, and 0.5.0
   dropped those edits with no question. Commit and Discard work as for Save. Cancel saves nothing, keeps the edits in
   the editor, and stops the close. A cancelled file picker asks nothing and keeps the edits (#242).
+- The auto-save of an import of packages (for example Merge Packages or Import DBC) into a new package, which has no
+  file yet, is now refused while the editor has uncommitted changes. The import stops after the first source
+  package, and its message says "Not saved: the editor has uncommitted changes, and the save of a package with no file
+  clears the editor. Commit or discard the changes, then save the package." The changes stay in the editor, and the
+  imported resources stay in the package. 0.5.0 saved, and dropped those changes with no question. An import does not
+  ask about uncommitted changes before it starts, and no question can be asked while it runs (#242).
 
 ## 0.5.0
 

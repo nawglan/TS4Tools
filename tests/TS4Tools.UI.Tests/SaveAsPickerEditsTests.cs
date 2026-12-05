@@ -24,6 +24,7 @@ namespace TS4Tools.UI.Tests;
 public sealed class SaveAsPickerEditsTests : IAsyncDisposable
 {
     private static readonly ResourceKey StblKey = new(0x220557DA, 0, 0x1111);
+    private static readonly ResourceKey OtherKey = new(0x220557DA, 0, 0x2222);
 
     private readonly string _tempDir =
         Path.Combine(Path.GetTempPath(), "ts4tools-ui-save-as-picker-" + Guid.NewGuid().ToString("N"));
@@ -280,6 +281,92 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
 
         _dialogs.CommitPrompts.Should().BeEmpty();
         vm.PackagePath.Should().Be(SavedPath);
+        (await PackageValueAsync(vm)).Should().Be("committed");
+    }
+
+    [Fact]
+    public async Task SaveAsFromTheMenu_PackageClosedWhileThePromptAfterThePickerIsOpen_KeepsTheStatusOfTheClose()
+    {
+        // The prompt after the picker is an await too. A close of the package while it is open takes the edits with
+        // it, and Save As then stops with no status of its own: a text about the file picker would be wrong, and it
+        // would hide the status of the close.
+        var vm = await NewPackageWithCommittedEditAsync();
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        EditWhileThePickerIsOpen(vm, SavedPath);
+        _dialogs.WhileCommitPromptIsShown = async () =>
+        {
+            _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the commit prompt of the close
+            _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+            await vm.ClosePackageCommand.ExecuteAsync(null);
+        };
+
+        await vm.SaveAsCommand.ExecuteAsync(null);
+
+        vm.HasOpenPackage.Should().BeFalse();
+        File.Exists(SavedPath).Should().BeFalse("the package of the picker is gone, so nothing is saved");
+        vm.StatusMessage.Should().NotContain("file picker", "the package changed while the prompt was open");
+        vm.StatusMessage.Should().NotStartWith("Not saved");
+    }
+
+    [Fact]
+    public async Task MergeWithAutoSave_IntoANewPackageWithUncommittedEdits_RefusesTheSaveAndKeepsTheEdits()
+    {
+        // The auto-save of an import into a package with no file is a Save As, which clears the editor. It runs under
+        // the busy state of the import, where no commit prompt can run, and the import did not ask before it started.
+        // Before the fix it saved, and the edits went with the editor, with no question.
+        var vm = await NewPackageWithCommittedEditAsync();
+        EditStringTable(vm, "before the import");
+        var source = Path.Combine(_tempDir, "source.package");
+        await using (var package = DbpfPackage.CreateNew())
+        {
+            var other = new StblResource(OtherKey, ReadOnlyMemory<byte>.Empty);
+            other.Add(0x00000002, "from the source");
+            package.AddResource(OtherKey, other.Data);
+            await package.SaveAsAsync(source);
+        }
+        _fileSystem.SetupFile(source, []);
+        _ops.Packages.Enqueue([source]);
+        _ops.YesNoCancelAnswer = YesNoCancelResult.Yes; // auto-save after each package
+        _dialogs.SavePaths.Enqueue(SavedPath);
+
+        await vm.MergePackagesCommand.ExecuteAsync(null);
+
+        _dialogs.CommitPrompts.Should().BeEmpty("no commit prompt can run under the busy state of the import");
+        _dialogs.SavePathRequests.Should().BeEmpty("the save refuses before its file picker");
+        File.Exists(SavedPath).Should().BeFalse();
+        vm.PackagePath.Should().BeEmpty("the new package stays open");
+        vm.IsResourceDirty.Should().BeTrue("the edits stay in the editor");
+        EditorValue(vm).Should().Be("before the import");
+        vm.Resources.Should().Contain(r => r.Key == OtherKey, "the imported resource stays in the package");
+        _ops.Messages.Should().ContainSingle().Which.Should()
+            .Contain("the auto-save did not save the package")
+            .And.Contain(MainWindowViewModel.OwnerSaveRefusedForUncommittedEdits);
+        vm.IsBusy.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task MergeWithAutoSave_IntoANewPackageWithNoUncommittedEdits_Saves()
+    {
+        var vm = await NewPackageWithCommittedEditAsync();
+        var source = Path.Combine(_tempDir, "source.package");
+        await using (var package = DbpfPackage.CreateNew())
+        {
+            var other = new StblResource(OtherKey, ReadOnlyMemory<byte>.Empty);
+            other.Add(0x00000002, "from the source");
+            package.AddResource(OtherKey, other.Data);
+            await package.SaveAsAsync(source);
+        }
+        _fileSystem.SetupFile(source, []);
+        _ops.Packages.Enqueue([source]);
+        _ops.YesNoCancelAnswer = YesNoCancelResult.Yes;
+        _dialogs.SavePaths.Enqueue(SavedPath);
+
+        await vm.MergePackagesCommand.ExecuteAsync(null);
+
+        _dialogs.CommitPrompts.Should().BeEmpty();
+        vm.PackagePath.Should().Be(SavedPath);
+        vm.IsPackageDirty.Should().BeFalse();
+        vm.Resources.Should().Contain(r => r.Key == OtherKey);
         (await PackageValueAsync(vm)).Should().Be("committed");
     }
 

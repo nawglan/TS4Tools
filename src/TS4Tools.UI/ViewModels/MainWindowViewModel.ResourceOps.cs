@@ -327,7 +327,8 @@ public partial class MainWindowViewModel
             // (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3060-3073) commits into the selected resource also
             // when it is marked deleted, so the edits typed again here would go into the entry that the next save
             // drops, with no message.
-            RestoreEditorAfterStop(new EditorEmptiedByDiscard(row, drop.PackageSession, drop.LoadVersion), null);
+            RestoreEditorAfterStop(new EditorEmptiedByDiscard(row, drop.PackageSession, drop.LoadVersion),
+                statusBefore: null);
         }
 
         _replacedEditsNoticeTask = ShowReplacedEditsDroppedAsync(drop.ResourceName);
@@ -2785,7 +2786,9 @@ public partial class MainWindowViewModel
     /// <see cref="SavePackageAsync"/>).</param>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 841-865 (FileSave)</remarks>
     internal Task<bool> SaveCurrentPackageAsync(BusyOperation? owner = null) =>
-        !IsReadOnly && !string.IsNullOrEmpty(PackagePath) ? SavePackageAsync(owner) : SavePackageAsAsync(owner);
+        !IsReadOnly && !string.IsNullOrEmpty(PackagePath)
+            ? SavePackageAsync(owner)
+            : SavePackageAsAsync(owner, editsAsked: null); // an import has no commit prompt, so it asked about none
 
     #endregion
 
