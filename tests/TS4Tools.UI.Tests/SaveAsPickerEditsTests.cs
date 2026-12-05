@@ -420,8 +420,8 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
     public async Task SaveAsFromTheMenu_ChangedFlagWithNoLoadedResource_SavesWithNoPrompt()
     {
         // The flag for uncommitted edits with no loaded resource: no prompt can name such edits, and the prompt method
-        // returns at once, with no await. The window cannot make this state, so the test sets the flag itself. Save As
-        // must go on and must not wait for a change that cannot come.
+        // returns at once, with no await. It reports them as left in the editor, which ends the loop of Save As. The
+        // window cannot make this state, so the test sets the flag itself.
         var vm = await NewPackageWithCommittedEditAsync();
         _dialogs.SavePaths.Enqueue(SavedPath);
         _dialogs.WhileSavePathPickerIsShown = async () =>
@@ -431,7 +431,9 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
             vm.IsResourceDirty = true;
         };
 
-        await vm.SaveAsCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(30));
+        // On a thread pool thread: nothing awaits on this path, so a loop that does not end would spin inside
+        // ExecuteAsync and never return a task. The wait can then end and name this test.
+        await Task.Run(() => vm.SaveAsCommand.ExecuteAsync(null)).WaitAsync(TimeSpan.FromSeconds(30));
 
         _dialogs.CommitPrompts.Should().BeEmpty();
         vm.PackagePath.Should().Be(SavedPath);

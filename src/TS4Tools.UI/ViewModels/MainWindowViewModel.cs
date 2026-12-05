@@ -2696,11 +2696,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             if (IsPackageGone(packageSession) || _package is not { } current) return AwaitedStepResult.PackageGone;
             package = current;
 
-            // The edits that the prompt left in the editor were asked about. The loop must end without the help of
-            // the prompt: a turn can return Done with no await (edits with no loaded row), and a turn that left the
-            // edits of its start in the editor and reported none would ask the same question again, with no end.
-            // So the edits of the start of the turn that are still in the editor count as asked about in every case.
-            // Other edits were made after the answer, and the next turn asks about them.
+            // The edits that the prompt left in the editor were asked about. Today the prompt reports every such
+            // edit in EditsLeft (edits that no command can write, and edits with no loaded row, where it returns with
+            // no await), and that ends the loop. The part after ?? is a guard for a later change of the prompt: a
+            // Done that leaves the edits of the start of the turn and reports none would start the same turn again,
+            // with no end, and with no await it would stop the window. So those edits count as asked about also
+            // then. No path gets there today, so no test covers the guard alone. Other edits were made after the
+            // answer, and the next turn asks about them.
             asked = resolved.EditsLeft ?? (CurrentEditToken() == edits ? edits : null);
         }
 
@@ -2769,7 +2771,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// (<see cref="SavePackageAsWithResultAsync"/>, <see cref="EditedSinceCloseAsked"/>).
     /// </summary>
     /// <param name="editsAsked">The token of the edits that a prompt asked about and left in the editor
-    /// (<see cref="ResolvedEdits.EditsLeft"/>), or null.</param>
+    /// (<see cref="ResolvedEdits.EditsLeft"/>, or the edits that a turn of the loop of Save As left), or null.</param>
     private bool HasUnaskedEdits(EditToken? editsAsked) => CurrentEditToken() is { } edits && edits != editsAsked;
 
     /// <summary>
