@@ -278,10 +278,12 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
   Import DBC still runs its clean up after that Cancel, as in 0.5.0. If the clean up replaces a string table that
   has uncommitted changes in the editor, it drops them, and a message says so (see the entry above about "Replace
   duplicates" and Clean Up DBC Import).
-- The questions do not block the window. If an answer cannot be carried out, the import imports nothing, and the
-  status bar starts with "Import not started. " and says why (for example "Import not started. Nothing committed:
-  the changes were already committed or dropped while the prompt was open"). If the package is closed, or another
-  one is opened, while a question is open, the status bar says "Import stopped: the package is no longer open".
+- A question blocks the main window. A command that started before the import can still finish while the question
+  is open. An example is a file picker that was opened earlier, because on Linux a file picker does not block the
+  window. If an answer cannot be carried out after that, the import imports nothing, and the status bar starts with
+  "Import not started. " and says why (for example "Import not started. Nothing committed: the changes were already
+  committed or dropped while the prompt was open"). If the package is closed, or another one is opened, while a
+  question is open, the status bar says "Import stopped: the package is no longer open".
 - An import into a package that has a file asks as in 0.5.0: the auto-save question, and no commit prompt. Its
   auto-save is a save, which keeps the changes in the editor.
 - The hex editor, and the commit of the text editor or a helper, on a package that is open read-only now say that the
