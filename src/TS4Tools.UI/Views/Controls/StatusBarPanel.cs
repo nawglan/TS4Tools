@@ -36,7 +36,8 @@ public sealed class StatusBarPanel : Panel
 
     static StatusBarPanel()
     {
-        AffectsMeasure<StatusBarPanel>(MinTrailingWidthProperty);
+        // Only the arrange reads the minimum: the measure asks each child for its need and nothing more.
+        AffectsArrange<StatusBarPanel>(MinTrailingWidthProperty);
     }
 
     private Control? Leading => Children.Count > 0 ? Children[0] : null;

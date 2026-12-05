@@ -6,20 +6,24 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// </summary>
 /// <remarks>
 /// <para>The main window cannot see the buffer. It decides from these signals whether the resource still has an
-/// uncommitted change, so an implementation must keep three rules. A break of the first or the second rule can make
-/// the main window drop edits without a question. The main window makes sure of the third rule itself: it reads
-/// <see cref="HasPendingEdits"/> when the signal comes.</para>
+/// uncommitted change, so an implementation must keep four rules. Each rule says what its break does.</para>
 /// <list type="number">
 /// <item><see cref="IResourceEditorViewModel.ContentChanged"/> says only that the buffer holds edits that the wrapper
-/// does not have. It is raised with the editor as the sender. If it also stood for a write into the wrapper, the main
-/// window would take that write for an edit that a Revert drops. (A signal with another sender is on the safe side:
-/// the main window counts it as a change of the wrapper.)</item>
+/// does not have. It is raised with the editor as the sender. A break is on the safe side: the main window counts a
+/// signal with another sender as a change of the wrapper, and a write into the wrapper is reported by the wrapper too
+/// (rule 2), so the resource stays changed after a Revert that could have ended the change.</item>
+/// <item>The first edit of the buffer after a load, and the first edit after each <see cref="PendingEditsEnded"/>,
+/// raises <see cref="IResourceEditorViewModel.ContentChanged"/>. A break drops edits: the main window ended the
+/// change at the signal, and an editor that raises the signal only one time for each load never tells it about the
+/// edits that come after. The resource is then not changed, and a selection change drops those edits with no
+/// question.</item>
 /// <item>Each write that changes the wrapper is reported by the wrapper itself (<c>IResource.Changed</c>), on the
-/// wrapper that the main window subscribed to, before <see cref="PendingEditsEnded"/> is raised for that write. If an
-/// Apply changes the wrapper and the wrapper reports nothing, the main window takes the Apply for one that wrote
-/// nothing new, and it ends the change. An editor for a wrapper that does not report each change must not
-/// implement this interface.</item>
-/// <item><see cref="PendingEditsEnded"/> is raised only when <see cref="HasPendingEdits"/> is false.</item>
+/// wrapper that the main window subscribed to, before <see cref="PendingEditsEnded"/> is raised for that write. A
+/// break drops edits: if an Apply changes the wrapper and the wrapper reports nothing, the main window takes the
+/// Apply for one that wrote nothing new, and it ends the change. An editor for a wrapper that does not report each
+/// change must not implement this interface.</item>
+/// <item><see cref="PendingEditsEnded"/> is raised only when <see cref="HasPendingEdits"/> is false. The main window
+/// makes sure of this rule itself: it reads <see cref="HasPendingEdits"/> when the signal comes.</item>
 /// </list>
 /// <para>Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 700-705 (resource_ResourceChanged) is the only
 /// change signal of legacy. Legacy has no counterpart for <see cref="PendingEditsEnded"/> and

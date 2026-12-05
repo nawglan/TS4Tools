@@ -474,7 +474,7 @@ public sealed class RevertedEditsTests : IAsyncDisposable
     [Fact]
     public async Task PendingEditsEnded_WhileTheBufferHoldsEdits_KeepsTheChange()
     {
-        // Rule 3: the main window does not trust the signal alone. It asks the editor.
+        // Rule 4: the main window does not trust the signal alone. It asks the editor.
         var (vm, editor) = await OpenWithFakeEditorAsync();
         editor.RaiseContentChanged();
         vm.IsResourceDirty.Should().BeTrue();

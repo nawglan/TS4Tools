@@ -186,12 +186,59 @@ public sealed class StatusBarLayoutTests
             ToolTip.GetTip(status).Should().BeNull();
         });
 
-    // The panel alone, with two elements that ask for a known width (300 and 400) and take less, as a trimmed text does.
+    // The panel alone, with two elements that ask for a known width (300 and 400) and accept a narrower arrange, as a
+    // text with trimming does. The theory below proves the arithmetic of the split. It does not prove that the panel
+    // measures its children in the right way: Panel_AChildThatNeedsMore_... and the window test
+    // StatusThatGrows_... do that.
 
     private sealed class Elastic(double wanted) : Control
     {
-        protected override Size MeasureOverride(Size availableSize) => new(Math.Min(wanted, availableSize.Width), 20);
+        public double Wanted
+        {
+            get;
+            set
+            {
+                field = value;
+                InvalidateMeasure();
+            }
+        } = wanted;
+
+        protected override Size MeasureOverride(Size availableSize) => new(Math.Min(Wanted, availableSize.Width), 20);
     }
+
+    /// <summary>
+    /// The need of a child grows while the child fills its width already. In the width that it has, the child asks
+    /// for the same size before and after, so a panel that measured its children in those widths would not be
+    /// measured again, and the split would stay as it was.
+    /// </summary>
+    [Fact]
+    public Task Panel_AChildThatNeedsMore_WhileItFillsItsWidth_GetsTheWidthFromTheTrailingChild() =>
+        PreviewLayoutTests.InSessionAsync(() =>
+        {
+            var leading = new Elastic(400);
+            var trailing = new Elastic(400);
+            var panel = new StatusBarPanel { Children = { leading, trailing } };
+            var window = new Window { Width = 600, Height = 100, Content = panel };
+            try
+            {
+                window.Show();
+                window.UpdateLayout();
+                var width = panel.Bounds.Width;
+                width.Should().BeInRange(590, 800, "both children do not fit, and the trailing one is above its minimum");
+                leading.Bounds.Width.Should().Be(400);
+                trailing.Bounds.Width.Should().Be(width - 400);
+
+                leading.Wanted = 430;
+                window.UpdateLayout();
+
+                leading.Bounds.Width.Should().Be(430);
+                trailing.Bounds.Width.Should().Be(width - 430);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
 
     private static (Rect Leading, Rect Trailing) Arrange(double width, double minTrailingWidth = 160)
     {
