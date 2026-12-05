@@ -1645,18 +1645,42 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
 
         var resolve = typeof(MainWindowViewModel).GetMethod(
             "ResolvePendingResourceEditsAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var actionType = resolve.GetParameters().Single().ParameterType;
+        // The second parameter is the texts of a failed reload, which only the reload member takes: null here.
+        var parameters = resolve.GetParameters();
+        parameters.Should().HaveCount(2);
+        var actionType = parameters[0].ParameterType;
         actionType.IsEnum.Should().BeTrue();
         var notAMember = Enum.ToObject(actionType, 99);
         Enum.IsDefined(actionType, notAMember).Should().BeFalse();
 
-        var act = () => (Task)resolve.Invoke(vm, [notAMember])!;
+        var act = () => (Task)resolve.Invoke(vm, [notAMember, null])!;
 
         (await act.Should().ThrowAsync<ArgumentOutOfRangeException>()).Which.ParamName.Should().Be("afterDiscard");
         reads().Should().Be(0, "no reload of a save runs for a value that is not a member");
         vm.SelectedResource.Should().NotBeNull("the editor area was not emptied and the selection stays");
         vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>(
             "no action ran: the editor area is not emptied either");
+    }
+
+    [Fact]
+    public async Task ResolvePendingResourceEdits_TheReloadWithNoTextsOfAFailedReload_Throws_BeforeThePrompt()
+    {
+        // The second review of issue #245: one reload member, with the texts of a failed reload as data. The reload
+        // needs them, so a call without them is refused before anything is asked.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, StblKey);
+        EditStringTable(vm, "edited");
+
+        var resolve = typeof(MainWindowViewModel).GetMethod(
+            "ResolvePendingResourceEditsAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var actionType = resolve.GetParameters()[0].ParameterType;
+        var reload = Enum.Parse(actionType, "ReloadNowAndStopIfItFails");
+
+        var act = () => (Task)resolve.Invoke(vm, [reload, null])!;
+
+        (await act.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("reloadFailed");
+        _dialogs.CommitPrompts.Should().BeEmpty("the prompt did not open");
+        vm.IsResourceDirty.Should().BeTrue("the edits stay");
     }
 
     // Issue #236: edits made while the window close saves the settings. No dialog is open and no busy state is held

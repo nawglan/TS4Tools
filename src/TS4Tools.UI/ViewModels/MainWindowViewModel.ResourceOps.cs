@@ -201,7 +201,8 @@ public partial class MainWindowViewModel
     /// Marks an entry deleted because a new entry with its key replaces it, and records that
     /// (<see cref="_supersededEntries"/>): a change from outside the built-in editor that was started on the entry
     /// is refused from here on (<see cref="ChangeFromOutsideEditorAsync"/>). Every operation that replaces a resource with a
-    /// new entry marks the old one through this method (<see cref="NewResource"/>, the DBC clean up). If the entry is
+    /// new entry marks the old one through this method (the one add, <see cref="NewResourceResult.TryAdd"/>, which
+    /// <see cref="NewResource"/> and <see cref="NewResourceForOutsideChange"/> call, and the DBC clean up). If the entry is
     /// loaded with uncommitted edits, this method drops them, with no await (<see cref="DropEditsOfSupersededEntry"/>):
     /// a later commit would write them into the entry that the next save drops (issue #238 point 1).
     /// </summary>
@@ -221,7 +222,8 @@ public partial class MainWindowViewModel
     /// it is still selected (<see cref="EndReplacedEditsDrop"/>). Such a caller must do nothing more, also when it stops
     /// or fails later. A caller with no holder is the write of a change from outside the editor, and it adds the entry
     /// with <see cref="NewResourceForOutsideChange"/>. That method returns the entry and the row of the drop in one
-    /// result, and the end of the change is made from that result (<see cref="OutsideChangeEnd.Added"/>), which adds
+    /// result, which only a complete add makes (<see cref="NewResourceResult"/>), and the end of the change is made from
+    /// that result (<see cref="OutsideChangeEnd.Added"/>), which adds
     /// <see cref="EditsDroppedNote"/> to the status (issue #241 point 3). An end made that way cannot leave the note
     /// out. A caller that builds its status by hand from the entry can: that is a convention that the code review
     /// checks (see the remarks of <see cref="ChangeFromOutsideEditorAsync"/>).
@@ -505,19 +507,21 @@ public partial class MainWindowViewModel
     /// <param name="dups">What to do if a resource with the key exists.</param>
     /// <param name="compress">Whether to compress it (ZLIB) when the package is saved.</param>
     /// <param name="owner">The holder of the batch that adds the resource.</param>
-    /// <returns>The new entry, or null if a duplicate was rejected or another operation holds the busy state (the
-    /// status bar then says so).</returns>
+    /// <returns>The new entry, or null if nothing was added: a duplicate was rejected, or the package may not be
+    /// changed (no package is open, it is open read-only, another operation holds the busy state, or a save runs; the
+    /// status bar then says so, except for no package). Nothing was changed then.</returns>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1716-1742 (NewResource). A replaced
     /// duplicate is only marked deleted (Package.DeleteResource), so it stays listed until saved. The drop of
     /// uncommitted edits of the replaced resource is a planned difference from legacy (issue #238 point 1, see
     /// <see cref="SupersedeEntry"/>). Before issue #241 one method served both kinds of caller, with an out value for
     /// the drop: a caller with no holder that wrote <c>out _</c>, as the batches do, compiled and dropped the edits with
-    /// no message. A command with no holder now uses <see cref="NewResourceForOutsideChange"/>.
+    /// no message. A command with no holder now uses <see cref="NewResourceForOutsideChange"/>. Both run the one add
+    /// (<see cref="NewResourceResult.TryAdd"/>).
     /// </remarks>
     internal IResourceIndexEntry? NewResource(ResourceKey key, ReadOnlyMemory<byte> data, ImportDuplicateHandling dups,
         bool compress, BusyOperation owner) =>
-        NewResourceCore(key, data, dups, compress, owner, replacing: null)?.Entry;
+        NewResourceResult.TryAdd(this, key, data, dups, compress, owner, replacing: null)?.Entry;
 
     /// <summary>
     /// Adds a resource for the write of a change from outside the editor, which does not hold the busy state and
@@ -543,13 +547,14 @@ public partial class MainWindowViewModel
     /// </remarks>
     internal NewResourceResult? NewResourceForOutsideChange(ResourceKey key, ReadOnlyMemory<byte> data,
         ImportDuplicateHandling dups, bool compress, IResourceIndexEntry? replacing) =>
-        NewResourceCore(key, data, dups, compress, owner: null, replacing);
+        NewResourceResult.TryAdd(this, key, data, dups, compress, owner: null, replacing);
 
     /// <summary>
-    /// A resource that <see cref="NewResourceForOutsideChange"/> added. A class with a private constructor, not a
-    /// record: only <see cref="NewResourceCore"/> makes a value (through <see cref="Added"/>), after the entry was
-    /// added, and no caller can copy it with other values. So a value always has an entry, and the drop that it carries
-    /// is the drop of that add (issue #241 point 3).
+    /// A resource that was added, with the row whose uncommitted edits the add dropped. A class with a private
+    /// constructor, not a record: only <see cref="TryAdd"/> makes a value, and it makes one only after a complete add
+    /// (the checks, the mark of the replaced entry, the new entry, its compression and the changed flag of the
+    /// package). No caller can copy a value with other values. So a value always has an entry, and the drop that it
+    /// carries is the drop of that add (issue #241 point 3).
     /// </summary>
     internal sealed class NewResourceResult
     {
@@ -569,53 +574,62 @@ public partial class MainWindowViewModel
         public ResourceItemViewModel? EditsDroppedOf { get; }
 
         /// <summary>
-        /// Adds the resource (<see cref="NewResourceCore"/>'s add) and makes the result of it. The only way to make a
-        /// value: the add and the value are one step.
+        /// The one add of a new resource, for <see cref="NewResource"/> and <see cref="NewResourceForOutsideChange"/>.
+        /// It does every step, in this order: the check that the package may be changed, the test of a duplicate that
+        /// is rejected, the mark of the replaced entry (which drops its uncommitted edits), the new entry, its
+        /// compression and the changed flag of the package. Any member of the view model can call it, and every call
+        /// is a complete add: no step can be left out.
         /// </summary>
-        /// <param name="package">The open package, which may be changed.</param>
+        /// <param name="vm">The view model whose open package gets the resource.</param>
         /// <param name="key">The key of the new resource.</param>
         /// <param name="data">Its data.</param>
-        /// <param name="supersede">Marks the replaced resource deleted and returns the row whose edits it dropped, or
-        /// null; called before the add, as legacy NewResource does.</param>
-        internal static NewResourceResult Added(DbpfPackage package, ResourceKey key, ReadOnlyMemory<byte> data,
-            Func<ResourceItemViewModel?> supersede)
+        /// <param name="dups">What to do if a resource with the key exists.</param>
+        /// <param name="compress">Whether to compress it (ZLIB) when the package is saved.</param>
+        /// <param name="owner">The holder of the batch that adds the resource, or null for a command that does not hold
+        /// the busy state.</param>
+        /// <param name="replacing">The live entry with <paramref name="key"/> that counts as the existing resource, or
+        /// null: the first live entry with the key counts.</param>
+        /// <returns>The result, or null if nothing was added (no package is open, the package may not be changed, or
+        /// a duplicate was rejected). Nothing was changed then.</returns>
+        /// <remarks>
+        /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1716-1742 (NewResource: DeleteResource of the
+        /// replaced entry, AddResource, rie.Compressed at line 1737, IsPackageDirty). The check before the mark is a
+        /// planned difference from legacy, whose window is blocked while a helper runs: here the package can be open
+        /// read-only, and the package would refuse the mark with an exception. Before the review of issue #241 this
+        /// method took the mark as a callback and left the check, the compression and the changed flag to its
+        /// caller, so a value could come from an add that did not mark the package changed.
+        /// </remarks>
+        internal static NewResourceResult? TryAdd(MainWindowViewModel vm, ResourceKey key, ReadOnlyMemory<byte> data,
+            ImportDuplicateHandling dups, bool compress, BusyOperation? owner, IResourceIndexEntry? replacing)
         {
-            var editsDroppedOf = supersede();
+            Debug.Assert(replacing == null || (replacing.Key == key && !replacing.IsDeleted),
+                "the entry to replace is a live entry with the key");
+
+            // Only the holder of the busy state may add, and not while its own save writes the package. A package
+            // that is open read-only is refused here too, before the mark of the replaced entry, which the package
+            // would refuse with an exception: the commit of the text editor or a helper into a live entry then says
+            // that it was not committed, as its write in place does (ReplaceInPlace).
+            if (vm._package is not { } package || !vm.EnsureWritable(owner)) return null;
+
+            var existing = replacing ?? package.Find(key);
+            if (existing != null && dups == ImportDuplicateHandling.Reject) return null;
+
+            // Source: MainForm.cs lines 1725-1728 (the replaced entry is marked deleted before the add).
+            var editsDroppedOf = existing != null && dups == ImportDuplicateHandling.Replace
+                ? vm.SupersedeEntry(package, existing, owner)
+                : null;
 
             // DbpfPackage.AddResource returns null only for a rejected duplicate, and rejectDuplicates is false here.
             // If it ever did, an entry would be marked deleted with no new entry: throw, so that the state is not
             // reported as an add.
             var entry = package.AddResource(key, data, rejectDuplicates: false)
                 ?? throw new UnreachableException("AddResource returned no entry with rejectDuplicates: false");
+
+            // Source: MainForm.cs line 1737 (rie.Compressed = compress ? 0x5A42 : 0)
+            package.SetCompression(entry, compress ? ZlibCompression : (ushort)0);
+            vm.SetPackageDirty(true);
             return new(entry, editsDroppedOf);
         }
-    }
-
-    /// <summary>The body of <see cref="NewResource"/> and <see cref="NewResourceForOutsideChange"/>.</summary>
-    /// <returns>The new entry and the drop, or null if nothing was added (a duplicate was rejected, or the package may
-    /// not be changed; the status says so).</returns>
-    private NewResourceResult? NewResourceCore(ResourceKey key, ReadOnlyMemory<byte> data,
-        ImportDuplicateHandling dups, bool compress, BusyOperation? owner, IResourceIndexEntry? replacing)
-    {
-        Debug.Assert(replacing == null || (replacing.Key == key && !replacing.IsDeleted),
-            "the entry to replace is a live entry with the key");
-
-        // Only the holder of the busy state may add, and not while its own save writes the package. A package that is
-        // open read-only is refused here too, before the mark of the replaced entry, which the package would refuse
-        // with an exception: the commit of the text editor or a helper into a live entry then says that it was not
-        // committed, as its write in place does (ReplaceInPlace).
-        if (_package is not { } package || !EnsureWritable(owner)) return null;
-
-        var existing = replacing ?? package.Find(key);
-        if (existing != null && dups == ImportDuplicateHandling.Reject) return null;
-
-        var added = NewResourceResult.Added(package, key, data, () =>
-            existing != null && dups == ImportDuplicateHandling.Replace ? SupersedeEntry(package, existing, owner) : null);
-
-        // Source: MainForm.cs line 1737 (rie.Compressed = compress ? 0x5A42 : 0)
-        package.SetCompression(added.Entry, compress ? ZlibCompression : (ushort)0);
-        SetPackageDirty(true);
-        return added;
     }
 
     /// <summary>
@@ -857,8 +871,10 @@ public partial class MainWindowViewModel
                 return;
             }
 
-            // No await between the wait and NewResource below, so nothing can take the busy state again. This keeps
-            // the checks of EnsureWritable that do not depend on the busy state: the package is open read-write.
+            // No await between the wait and this check, so nothing can take the busy state in between. It refuses a
+            // package that is open read-only before the question below. The branch with no question adds with no
+            // await after this check. The branch with the question awaits it: the entry point waits for the busy state
+            // and looks the entry up again after it, and AddEmptyResource checks EnsureWritable again before the add.
             if (!EnsureWritable()) return;
 
             // A resource that the new one replaces can be loaded with uncommitted edits: ask about them first (see the
@@ -1596,8 +1612,9 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// The status of an import whose package was closed or replaced while its file picker (or a dialog before it)
-    /// was open, before the import took the busy state.
+    /// The status of an import whose package was closed or replaced before it imported anything: while its file
+    /// picker (or a dialog before it) was open, before the import took the busy state, or while the questions before
+    /// an import of packages were open (<see cref="AskBeforeAutoSaveAsNeededAsync"/>).
     /// </summary>
     private const string ImportStoppedStatus = "Import stopped: the package is no longer open";
 
@@ -1616,12 +1633,7 @@ public partial class MainWindowViewModel
     /// <returns>The holder; null if the import must not start (the status bar says why).</returns>
     private BusyOperation? TryBeginImport(string name, string? unit, int packageSession, bool canStop = true)
     {
-        if (IsPackageGone(packageSession))
-        {
-            StatusMessage = ImportStoppedStatus;
-            return null;
-        }
-        if (!EnsureWritable()) return null;
+        if (!ImportMayTakeTheBusyState(packageSession, refusalStart: string.Empty)) return null;
 
         var status = StatusMessage;
         if (TryBeginBusy(name, unit) is not { } busy) return null;
@@ -1630,14 +1642,37 @@ public partial class MainWindowViewModel
         return busy;
     }
 
+    /// <summary>
+    /// The checks before an import takes the busy state, the first time (<see cref="TryBeginImport"/>) or again after
+    /// its questions (<see cref="TryResumeImport"/>): the package of the import is still open, and it may be changed.
+    /// </summary>
+    /// <param name="packageSession">The <see cref="_packageSession"/> of the package the import is for.</param>
+    /// <param name="refusalStart">The text before the status of <see cref="EnsureWritable"/> if that refuses: empty
+    /// for the start, <see cref="ImportNotStartedStatus"/> after the questions.</param>
+    /// <returns>False if the import must not take the state: the package is gone
+    /// (<see cref="ImportStoppedStatus"/>), or it may not be changed (the status says why).</returns>
+    private bool ImportMayTakeTheBusyState(int packageSession, string refusalStart)
+    {
+        if (IsPackageGone(packageSession))
+        {
+            StatusMessage = ImportStoppedStatus;
+            return false;
+        }
+
+        if (EnsureWritable()) return true;
+        StatusMessage = refusalStart + StatusMessage;
+        return false;
+    }
+
     /// <summary>The question of an import of packages about its auto-save (legacy Import.cs lines 328-345).</summary>
     private const string AutoSaveQuestion = "Auto-save current package after each package imported?";
 
     /// <summary>
-    /// The auto-save of an import of packages, as <see cref="ImportPackagesCommonAsync"/> takes it, from
-    /// <see cref="AskBeforeAutoSaveAsNeededAsync"/>. Only the factories make a value, so each value is one of the
-    /// states that make sense: ask under the busy state, decided with or without a save (only a save carries the edits
-    /// that were asked about), or cancelled at the question.
+    /// The answer of the questions before an import of packages (<see cref="AskBeforeAutoSaveAsNeededAsync"/>), which
+    /// <see cref="ImportPackagesCommonAsync"/> asks at its start and then reads. No import command makes or passes a
+    /// value: a command passes its <see cref="AutoSaveState"/>, so it cannot skip the questions (issue #245). Only the
+    /// factories make a value, so each value is one of the states that make sense: ask under the busy state, decided
+    /// with or without a save (only a save carries the edits that were asked about), or cancelled at the question.
     /// </summary>
     private sealed class ImportAutoSave
     {
@@ -1687,21 +1722,33 @@ public partial class MainWindowViewModel
         /// <summary>The user answered Cancel at the auto-save question.</summary>
         public static ImportAutoSave CancelledAtQuestion() => new(Kind.Cancelled, false, null);
 
-        /// <summary>The auto-save of a command state, with no question asked yet and no edits asked about.</summary>
-        public static ImportAutoSave Of(AutoSaveState state) => state switch
+        /// <summary>
+        /// The auto-save of a state, with <paramref name="editsAsked"/> for a save. Each member of
+        /// <see cref="AutoSaveState"/> has its own case: a value that is not a member throws, so that it does not get
+        /// the auto-save of another member.
+        /// </summary>
+        /// <param name="state">The auto-save state.</param>
+        /// <param name="editsAsked">See <see cref="EditsAsked"/>; used only for <see cref="AutoSaveState.Always"/>.</param>
+        public static ImportAutoSave Of(AutoSaveState state, EditToken? editsAsked) => state switch
         {
             AutoSaveState.Ask => AskUnderBusy(),
-            AutoSaveState.Always => SaveAfterEach(editsAsked: null),
+            AutoSaveState.Always => SaveAfterEach(editsAsked),
             AutoSaveState.Never => NoSave(),
             _ => throw new ArgumentOutOfRangeException(nameof(state), state, "No auto-save is defined for this value."),
         };
     }
 
     /// <summary>
-    /// The start of the status when the questions before an import of packages stop it for a reason that is not a
-    /// Cancel of the user (issue #245): the reason that the prompt or the busy check set comes after it.
+    /// The start of the status when the questions before an import of packages stop it (issue #245): the reason
+    /// comes after it, the one that the prompt or the busy check set, or <see cref="ImportPromptCancelledReason"/>.
     /// </summary>
     internal const string ImportNotStartedStatus = "Import not started. ";
+
+    /// <summary>
+    /// The reason after <see cref="ImportNotStartedStatus"/> when the user answered Cancel at the commit prompt before
+    /// an import of packages. Add Resource says "Resource not added: the commit prompt was cancelled" in the same case.
+    /// </summary>
+    internal const string ImportPromptCancelledReason = "The commit prompt was cancelled";
 
     /// <summary>
     /// Whether an import of packages must ask about its auto-save and the uncommitted edits before it imports: the
@@ -1714,29 +1761,30 @@ public partial class MainWindowViewModel
         state != AutoSaveState.Never && AutoSaveIsSaveAs && HasUnaskedEdits(editsAsked);
 
     /// <summary>
-    /// Called by an import of packages under its busy state, just before <see cref="ImportPackagesCommonAsync"/>. If
-    /// the auto-save of the import would be a Save As and the editor has uncommitted edits (issue #245), it suspends
-    /// the busy state (<see cref="BusyOperation.Suspend"/>), asks the auto-save question if the state is Ask, then, for
-    /// Yes or Always, the commit prompt of a save, and takes the busy state again with the same holder
-    /// (<see cref="BusyOperation.TryResume"/>). In every other case it returns at once, with no await, and the import
-    /// asks the auto-save question under the busy state, as before.
+    /// The questions at the start of <see cref="ImportPackagesCommonAsync"/>, under the busy state of the import and
+    /// before it imports anything. If the auto-save of the import would be a Save As and the editor has uncommitted
+    /// edits (issue #245), it suspends the busy state (<see cref="BusyOperation.Suspend"/>), asks the auto-save
+    /// question if the state is Ask, then, for Yes or Always, the commit prompt of a save, and takes the busy state
+    /// again with the same holder (<see cref="BusyOperation.TryResume"/>). In every other case it returns at once,
+    /// with no await, and the import asks the auto-save question under the busy state, as before.
     /// </summary>
-    /// <param name="busy">The holder that the command took. The caller keeps it and disposes it in its finally block,
+    /// <param name="busy">The holder of the import. Its caller keeps it and disposes it in its finally block,
     /// whatever this method returns.</param>
     /// <param name="title">The title of the auto-save question (the command name).</param>
     /// <param name="autoSaveState">The auto-save state of the command.</param>
     /// <returns>
-    /// The auto-save to pass to <see cref="ImportPackagesCommonAsync"/>; <paramref name="busy"/> holds the busy state
-    /// then. Cancel at the auto-save question gives <see cref="ImportAutoSave.CancelledAtQuestion"/>: the import of
-    /// packages returns its Cancelled result for it, as after its own question, so a Batch Import still imports its
-    /// other files (as legacy, Import.cs lines 336-337 and 696-712).
+    /// The auto-save of the import; <paramref name="busy"/> holds the busy state then. Cancel at the auto-save
+    /// question gives <see cref="ImportAutoSave.CancelledAtQuestion"/>: the import of packages returns its Cancelled
+    /// result for it, as after its own question, so a Batch Import still imports its other files (as legacy, Import.cs
+    /// lines 336-337 and 696-712).
     /// <para>
-    /// Null if the command must stop and import nothing: Cancel at the commit prompt (the user said "do not do this",
-    /// so a Batch Import imports no other file either, and no status is set), or a stop that is not a Cancel of the
-    /// user. The status then says that the import did not start and why (<see cref="ImportNotStartedStatus"/>): a
-    /// commit that failed, a reload after Discard that failed, a Commit of edits that ended while the prompt was open,
-    /// another operation that holds the busy state. If the package was closed or replaced, the status is
-    /// <see cref="ImportStoppedStatus"/>. <paramref name="busy"/> stays released then.
+    /// Null if the import must not start, and the status says why: Cancel at the commit prompt
+    /// (<see cref="ImportNotStartedStatus"/> and <see cref="ImportPromptCancelledReason"/>; the user said "do not do
+    /// this", so a Batch Import imports no other file either), or a stop that is not a Cancel of the user
+    /// (<see cref="ImportNotStartedStatus"/> and the reason: a commit that failed, a reload after Discard that failed,
+    /// a Commit of edits that ended while the prompt was open, another operation that holds the busy state). If the
+    /// package was closed or replaced, the status is <see cref="ImportStoppedStatus"/>. <paramref name="busy"/> is
+    /// then released for good (a resume that failed ends it), or it never took the state again.
     /// </para>
     /// </returns>
     /// <remarks>
@@ -1749,15 +1797,14 @@ public partial class MainWindowViewModel
     /// (legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 328-345), and here it comes before the import takes
     /// the busy state again, in this one case. The question comes first, before the commit prompt: after No, no Save As
     /// runs, so a commit prompt would ask for nothing, and its Cancel would stop an import that can run. The order of
-    /// the dialogs stays as in legacy (the Import Batch dialog, then the question), because the method runs after the
-    /// dialog. Legacy has no model for the commit prompt: legacy FileSaveAs (MainForm.cs lines 867-901) saves first,
-    /// and its reopen then clears the selection, which asks to commit the edits into the package that the reopen
-    /// closes (the CurrentPackage setter, lines 627-683), so the saved file never has them.
+    /// the dialogs stays as in legacy (the Import Batch dialog, then the question), because the import of packages
+    /// runs after the dialog. Legacy has no model for the commit prompt: legacy FileSaveAs (MainForm.cs lines 867-901)
+    /// saves first, and its reopen then clears the selection, which asks to commit the edits into the package that the
+    /// reopen closes (the CurrentPackage setter, lines 627-683), so the saved file never has them.
     /// </para>
     /// <para>
     /// If the user pressed Stop before the questions (Batch Import holds the busy state with Stop during its folder
-    /// walk), nothing is asked: the method returns at once, and the import reports the stop before its first source
-    /// package. The holder is the same object, so the stop is not lost.
+    /// walk), the import of packages reports the stop before it calls this method, and nothing is asked.
     /// </para>
     /// <para>
     /// The questions await, and they do not block the window. Meanwhile the package can be closed or replaced, it can
@@ -1765,7 +1812,7 @@ public partial class MainWindowViewModel
     /// edits (for example in another row during the read of the reload after Discard). The commands that wait for the
     /// busy state (WaitUntilIdleAsync: the commit of a helper or an external editor, Add Resource, Resource Details)
     /// wake at the suspend, and one of them can open its own commit prompt about the same edits. No edits are lost:
-    /// the prompt that is answered second finds that its edits ended, as for two saves (see
+    /// the prompt that is answered second finds that its edits ended (see
     /// <see cref="ResolvePendingResourceEditsAsync"/>). So the method looks at the state again after each answer, asks
     /// again about edits that no prompt asked about, and takes the busy state with no await after its last look. The
     /// resume refuses if the package is gone or another operation holds the busy state. The refusal in Save As stays as
@@ -1775,10 +1822,11 @@ public partial class MainWindowViewModel
     private async Task<ImportAutoSave?> AskBeforeAutoSaveAsNeededAsync(BusyOperation busy, string title,
         AutoSaveState autoSaveState)
     {
-        Debug.Assert(ReferenceEquals(_busy, busy), "the command holds the busy state");
-        if (busy.IsStopRequested || !MustAskBeforeAutoSave(autoSaveState, editsAsked: null))
+        Debug.Assert(ReferenceEquals(_busy, busy) && !busy.IsStopRequested,
+            "the import holds the busy state, and it was not stopped");
+        if (!MustAskBeforeAutoSave(autoSaveState, editsAsked: null))
         {
-            return ImportAutoSave.Of(autoSaveState);
+            return ImportAutoSave.Of(autoSaveState, editsAsked: null);
         }
 
         // The questions cannot run under the busy state: the commit prompt and the commit refuse under it.
@@ -1804,19 +1852,17 @@ public partial class MainWindowViewModel
                 continue;
             }
 
-            var resolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadNowAndStopImportIfItFails);
+            var resolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadNowAndStopIfItFails,
+                ReloadFailureTexts.Import);
             if (resolved.Step != AwaitedStepResult.Done)
             {
-                // PackageGone: the package of the prompt was closed or replaced, and the prompt set no status. Cancel
-                // sets none either: the user chose to stop. Every other stop set a status that says why.
-                if (resolved.Step == AwaitedStepResult.PackageGone || IsPackageGone(packageSession))
-                {
-                    StatusMessage = ImportStoppedStatus;
-                }
-                else if (resolved.StopStatus is { } reason)
-                {
-                    StatusMessage = ImportNotStartedStatus + reason;
-                }
+                // PackageGone: the package of the prompt was closed or replaced, and the prompt set no status. A
+                // Cancel sets none either: the import says that it did not start because of it, as Add Resource does.
+                // Every other stop set a status that says why.
+                StatusMessage = resolved.Step == AwaitedStepResult.PackageGone || IsPackageGone(packageSession)
+                    ? ImportStoppedStatus
+                    : ImportNotStartedStatus + (resolved.StopStatus ?? ImportPromptCancelledReason);
+                busy.Abandon();
                 return null;
             }
 
@@ -1828,27 +1874,33 @@ public partial class MainWindowViewModel
         // No await since the last look at the state.
         if (!TryResumeImport(busy, packageSession)) return null;
         if (cancelled) return ImportAutoSave.CancelledAtQuestion();
-        return state == AutoSaveState.Never ? ImportAutoSave.NoSave() : ImportAutoSave.SaveAfterEach(asked);
+
+        // Each state has its own case (ImportAutoSave.Of). Ask is left only if no question was asked, which no path
+        // reaches today: the loop runs at least once after the suspend. Its import then asks under the busy state,
+        // and the refusal of Save As keeps the edits if the user answers Yes there.
+        return ImportAutoSave.Of(state, asked);
     }
 
     /// <summary>
-    /// The resume of <see cref="AskBeforeAutoSaveAsNeededAsync"/>: the checks of <see cref="TryBeginImport"/>, then
-    /// <see cref="BusyOperation.TryResume"/>.
+    /// The resume of <see cref="AskBeforeAutoSaveAsNeededAsync"/>: the checks of <see cref="TryBeginImport"/>
+    /// (<see cref="ImportMayTakeTheBusyState"/>), then <see cref="BusyOperation.TryResume"/>.
     /// </summary>
     /// <returns>False if the import must not start: the package is gone (<see cref="ImportStoppedStatus"/>), or it
     /// may not be changed now, for example because another operation holds the busy state (the status says so after
-    /// <see cref="ImportNotStartedStatus"/>).</returns>
+    /// <see cref="ImportNotStartedStatus"/>). <paramref name="busy"/> is then released for good.</returns>
     private bool TryResumeImport(BusyOperation busy, int packageSession)
     {
-        if (IsPackageGone(packageSession))
+        if (!ImportMayTakeTheBusyState(packageSession, ImportNotStartedStatus))
         {
-            StatusMessage = ImportStoppedStatus;
+            // The holder stays released, and it never takes the state again: a later resume would take the state
+            // after the status said that the import did not start.
+            busy.Abandon();
             return false;
         }
 
-        // EnsureWritable refuses for another operation that holds the busy state or a save, and then the resume cannot
-        // fail: no await between the two.
-        if (EnsureWritable() && busy.TryResume()) return true;
+        // EnsureWritable refused for another operation that holds the busy state or a save, so the resume cannot
+        // fail here: no await between the two. If it does, it ends the holder for good, and the status says why.
+        if (busy.TryResume()) return true;
         StatusMessage = ImportNotStartedStatus + StatusMessage;
         return false;
     }
@@ -1952,12 +2004,12 @@ public partial class MainWindowViewModel
             var batch = new ImportBatchViewModel(files, ImportBatchMode.Package, title);
             if (!await ResourceOpsDialogs.ShowImportBatchAsync(batch)) return;
 
-            // Issue #245: the auto-save of a package with no file cannot ask about uncommitted edits, so ask first.
-            if (await AskBeforeAutoSaveAsNeededAsync(busy, title, AutoSaveState.Ask) is not { } autoSave) return;
-
             var s = batch.Settings;
-            result = await ImportPackagesCommonAsync(busy, autoSave, [.. batch.Items], title, s.DuplicateHandling,
-                s.Compress, s.UseName, s.AllowRename);
+            result = await ImportPackagesCommonAsync(busy, AutoSaveState.Ask, [.. batch.Items], title,
+                s.DuplicateHandling, s.Compress, s.UseName, s.AllowRename);
+
+            // The questions at its start stopped it, and the status says why: nothing to report.
+            if (result.NotStarted) return;
         }
         finally
         {
@@ -2000,11 +2052,11 @@ public partial class MainWindowViewModel
             // Source: Import.cs lines 214-217 (AskDBCAutoSave: Ask, otherwise always save)
             var autoSave = SettingsService.Instance.Settings.PromptDbcAutosave ? AutoSaveState.Ask : AutoSaveState.Always;
 
-            // Issue #245: the auto-save of a package with no file cannot ask about uncommitted edits, so ask first.
-            if (await AskBeforeAutoSaveAsNeededAsync(busy, title, autoSave) is not { } autoSaveAnswer) return;
-
-            result = await ImportPackagesCommonAsync(busy, autoSaveAnswer, files, title, ImportDuplicateHandling.Allow,
+            result = await ImportPackagesCommonAsync(busy, autoSave, files, title, ImportDuplicateHandling.Allow,
                 compress: true, useNames: true, dupsList: DbcAllowedDuplicateTypes);
+
+            // The questions at its start stopped it, and the status says why: no clean up, nothing to report.
+            if (result.NotStarted) return;
 
             // A stop that came after the last source package was imported still comes before the clean up. After an
             // auto-save that failed, the clean up does not run: in legacy the save exception escapes
@@ -2444,11 +2496,12 @@ public partial class MainWindowViewModel
             var batch = new ImportBatchViewModel(files, ImportBatchMode.ReplaceFrom, title);
             if (!await ResourceOpsDialogs.ShowImportBatchAsync(batch)) return;
 
-            // Issue #245: as legacy (Import.cs lines 164-195), this import asks about the auto-save too.
-            if (await AskBeforeAutoSaveAsNeededAsync(busy, title, AutoSaveState.Ask) is not { } autoSave) return;
-
-            result = await ImportPackagesCommonAsync(busy, autoSave, [.. batch.Items], title,
+            // As legacy (Import.cs lines 164-195), this import asks about the auto-save too.
+            result = await ImportPackagesCommonAsync(busy, AutoSaveState.Ask, [.. batch.Items], title,
                 ImportDuplicateHandling.Replace, batch.Settings.Compress, selection: selection);
+
+            // The questions at its start stopped it, and the status says why: nothing to report.
+            if (result.NotStarted) return;
         }
         finally
         {
@@ -2500,15 +2553,12 @@ public partial class MainWindowViewModel
                 var batch = new ImportBatchViewModel([filename], ImportBatchMode.Package, title);
                 if (!await ResourceOpsDialogs.ShowImportBatchAsync(batch)) return;
 
-                // Issue #245: the auto-save of a package with no file cannot ask about uncommitted edits, so ask first.
-                if (await AskBeforeAutoSaveAsNeededAsync(packageBusy, title, AutoSaveState.Ask) is not { } autoSave)
-                {
-                    return;
-                }
-
                 var bs = batch.Settings;
-                result = await ImportPackagesCommonAsync(packageBusy, autoSave, [filename], title,
+                result = await ImportPackagesCommonAsync(packageBusy, AutoSaveState.Ask, [filename], title,
                     bs.DuplicateHandling, bs.Compress, bs.UseName);
+
+                // The questions at its start stopped it, and the status says why: nothing to report.
+                if (result.NotStarted) return;
             }
             finally
             {
@@ -2544,7 +2594,7 @@ public partial class MainWindowViewModel
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 654-709 (ImportBatch(string[], string)).
     /// The files imported are those left in the dialog's list (which can be edited). It holds the busy state from
-    /// before the folder walk, with one holder to the end (the questions of <see cref="AskBeforeAutoSaveAsNeededAsync"/>
+    /// before the folder walk, with one holder to the end (the questions at the start of the import of packages
     /// suspend it, and a Stop pressed before them stays): first the packages of the list are imported (see
     /// <see cref="ImportPackagesCommonAsync"/>), then the other files, and Stop takes effect between two of them.
     /// </remarks>
@@ -2592,18 +2642,15 @@ public partial class MainWindowViewModel
             {
                 if (packages.Count > 0)
                 {
-                    // Issue #245: the auto-save of a package with no file cannot ask about uncommitted edits, so ask
-                    // first. Only here: the list of the dialog says whether the batch holds packages. Nothing was
-                    // imported yet. Null (Cancel at the commit prompt, or a stop that the status explains) imports
-                    // nothing, also no other file. Cancel at the auto-save question skips the packages, and the other
-                    // files are imported (packageResult.Cancelled), as when the question is asked under the busy state.
-                    if (await AskBeforeAutoSaveAsNeededAsync(busy, title, AutoSaveState.Ask) is not { } autoSave)
-                    {
-                        return;
-                    }
-
-                    packageResult = await ImportPackagesCommonAsync(busy, autoSave, packages, title,
+                    packageResult = await ImportPackagesCommonAsync(busy, AutoSaveState.Ask, packages, title,
                         s.DuplicateHandling, s.Compress, s.UseName);
+
+                    // Issue #245: the questions at the start of the import of packages stopped it (Cancel at the
+                    // commit prompt, or a stop that the status explains). Nothing was imported, and no other file is
+                    // imported either. Cancel at the auto-save question is not this: it skips the packages, and the
+                    // other files are imported (packageResult.Cancelled), as when the question is asked under the busy
+                    // state.
+                    if (packageResult.NotStarted) return;
 
                     // After an auto-save that did not save, no other file is imported. Legacy does the same after a
                     // save error (the exception escapes ImportBatch); when no file was chosen it goes on with the
@@ -2769,7 +2816,15 @@ public partial class MainWindowViewModel
         public string? SaveFailure { get; set; }
 
         /// <summary>The source packages after the one whose save did not save: they were not imported.</summary>
-        public int NotStarted { get; set; }
+        public int SourcesNotStarted { get; set; }
+
+        /// <summary>
+        /// Whether the questions at the start of the import stopped it before it imported anything
+        /// (<see cref="AskBeforeAutoSaveAsNeededAsync"/>): Cancel at the commit prompt, the package is gone, or another
+        /// stop that the status explains. The status says why, and the caller reports nothing. A Batch Import then
+        /// imports no other file either. Cancel at the auto-save question is <see cref="Cancelled"/> instead.
+        /// </summary>
+        public bool NotStarted { get; set; }
     }
 
     /// <summary>"Stopped. 3 of 5 source packages imported."</summary>
@@ -2819,11 +2874,11 @@ public partial class MainWindowViewModel
     {
         var summary = PackageImportSaveFailedSummary(result) + otherFiles;
         var state = AutoSavedState(result);
-        if (result.NotStarted > 0)
+        if (result.SourcesNotStarted > 0)
         {
-            state += result.NotStarted == 1
+            state += result.SourcesNotStarted == 1
                 ? " The other source package was not imported."
-                : $" The other {result.NotStarted:N0} source packages were not imported.";
+                : $" The other {result.SourcesNotStarted:N0} source packages were not imported.";
         }
         var reason = result.SaveFailure ?? "No file was chosen for the save.";
         if (result.SaveFailure == null) StatusMessage = summary;
@@ -2877,7 +2932,10 @@ public partial class MainWindowViewModel
     /// </summary>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 314-503 (ImportPackagesCommon). It runs
-    /// inside the busy state of its caller, so nothing else can save, close or replace the package. One source
+    /// inside the busy state of its caller, so nothing else can save, close or replace the package while it imports.
+    /// At its start, before it imports anything, it can release that state for its questions and take it again
+    /// (<see cref="AskBeforeAutoSaveAsNeededAsync"/>, issue #245): the caller passes its auto-save state, not an
+    /// answer, so every import of packages asks these questions, and a new command cannot skip them. One source
     /// package (its read, its resources and its auto-save) is one item: Stop takes effect between two of them. A stop
     /// during the read of a source package drops what was read, so nothing of that package is added; for this the
     /// name maps of a source package are merged after its read, before its resources are added (legacy merges them
@@ -2885,12 +2943,15 @@ public partial class MainWindowViewModel
     /// auto-save cancels the save (until it replaces the file), and the resources of that package stay in the
     /// package, not saved.
     /// </remarks>
-    /// <param name="busy">The holder of the caller's busy state.</param>
-    /// <param name="autoSaveAnswer">The auto-save, from <see cref="AskBeforeAutoSaveAsNeededAsync"/>: ask under the
-    /// busy state, decided (with a save, also the edits that its commit prompt asked about, which the Save As of the
-    /// first auto-save may drop), or cancelled at its question (the result is then Cancelled, as after the question
-    /// here).</param>
-    private async Task<PackageImportResult> ImportPackagesCommonAsync(BusyOperation busy, ImportAutoSave autoSaveAnswer,
+    /// <param name="busy">The holder of the caller's busy state. The caller disposes it in its finally block, also
+    /// after a result that is <see cref="PackageImportResult.NotStarted"/>.</param>
+    /// <param name="autoSaveState">The auto-save state of the command: Ask, or Always for an Import DBC with its
+    /// question turned off (legacy Import.cs lines 214-217).</param>
+    /// <returns>The result. <see cref="PackageImportResult.NotStarted"/> if the questions at the start stopped the
+    /// import: nothing was imported, the status says why, and the caller ends with no report, and with
+    /// <paramref name="busy"/> released for good. <see cref="PackageImportResult.Cancelled"/> after Cancel at the
+    /// auto-save question.</returns>
+    private async Task<PackageImportResult> ImportPackagesCommonAsync(BusyOperation busy, AutoSaveState autoSaveState,
         IReadOnlyList<string> packageList, string title, ImportDuplicateHandling dups, bool compress,
         bool useNames = false, bool rename = false, IReadOnlyCollection<ResourceKey>? selection = null,
         HashSet<uint>? dupsList = null)
@@ -2898,7 +2959,6 @@ public partial class MainWindowViewModel
         Debug.Assert(ReferenceEquals(_busy, busy), "the import runs inside the busy state of its caller");
         var result = new PackageImportResult(packageList.Count);
         if (_package == null) return result;
-        var packageSession = _packageSession;
 
         // A stop that the user pressed before the import (during the folder walk of a Batch Import, or while the
         // Import Batch dialog was open) ends it before its first source package, as ContinueAsync(0) would: no
@@ -2909,9 +2969,18 @@ public partial class MainWindowViewModel
             return result;
         }
 
+        // Issue #245: the auto-save of a package with no file cannot ask about uncommitted edits under the busy
+        // state, so the questions come first, before anything is imported.
+        if (await AskBeforeAutoSaveAsNeededAsync(busy, title, autoSaveState) is not { } autoSaveAnswer)
+        {
+            result.NotStarted = true;
+            return result;
+        }
+        var packageSession = _packageSession;
+
         // Source: Import.cs lines 328-345 (Ask: Yes = auto-save, No = don't, Cancel = abort). With a package with no
-        // file and uncommitted edits, the question was asked before the busy state (AskBeforeAutoSaveAsNeededAsync),
-        // and the answer here is decided or cancelled. Both Cancels give the same result.
+        // file and uncommitted edits, the question was asked above with the busy state released, and the answer here
+        // is decided or cancelled. Both Cancels give the same result.
         bool autoSave;
         if (autoSaveAnswer.AskUnderBusyState)
         {
@@ -3090,7 +3159,7 @@ public partial class MainWindowViewModel
                     // Legacy ends the import there too; the caller says what was imported and saved.
                     result.SaveFailed = true;
                     result.SaveFailure = _lastSaveFailure;
-                    result.NotStarted = packageList.Count - (i + 1);
+                    result.SourcesNotStarted = packageList.Count - (i + 1);
                     if (sourceChanged) result.Unsaved = i + 1;
                     break;
                 }

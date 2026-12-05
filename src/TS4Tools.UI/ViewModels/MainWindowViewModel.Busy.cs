@@ -34,8 +34,8 @@ namespace TS4Tools.UI.ViewModels;
 /// (and <see cref="StoppedSummary"/>, <see cref="UnsavedNothingWritten"/>): a dialog if it changed the package,
 /// else the status bar.</item>
 /// <item>A batch that saves while it holds the state (an import with auto-save) passes its holder to the save:
-/// <c>SaveCurrentPackageAsync(busy, editsAsked)</c>, with the edits that a commit prompt asked about before the
-/// batch took the state (null if none), for a Save As. The save then runs as a phase of the same
+/// <c>SaveCurrentPackageAsync(busy, editsAsked)</c>, with the edits that a commit prompt asked about while the batch
+/// had released the state for its questions (null if none, see the next item), for a Save As. The save then runs as a phase of the same
 /// holder: <see cref="IsSaving"/> is set, the progress bar shows the save, Stop cancels the save (until it starts
 /// to replace the file) and the token of the batch, and the batch's own progress comes back after the save. A
 /// save without the holder is refused while the batch holds the state.</item>
@@ -43,9 +43,11 @@ namespace TS4Tools.UI.ViewModels;
 /// for the time of the question with <see cref="BusyOperation.Suspend"/> and takes it again with
 /// <see cref="BusyOperation.TryResume"/>, as the same object: its token, its Stop, its name and its record of dropped
 /// edits stay, and the caller keeps its variable and its <c>finally</c>. Only a holder that did not change the package
-/// yet may do this (today only AskBeforeAutoSaveAsNeededAsync, issue #245), and after the resume it looks at the state
-/// again. If the resume fails (another operation holds the state), the holder stays released and its Dispose does
-/// not touch the state of the other operation.</item>
+/// since it took the state, and whose save does not run, may do this: Suspend throws otherwise. Today only the import
+/// of packages does it, at its start (ImportPackagesCommonAsync and AskBeforeAutoSaveAsNeededAsync, issue #245), and
+/// after the resume it looks at the state again. If the resume fails (another operation holds the state), or the
+/// holder gives up the resume (<see cref="BusyOperation.Abandon"/>), the holder is released for good: it never takes
+/// the state again, and its Dispose does not touch the state of the other operation.</item>
 /// </list>
 /// <para>
 /// Inside the holder the package cannot be closed, replaced or saved by anything else, so the batch does not need to
@@ -155,6 +157,10 @@ public partial class MainWindowViewModel
     {
         _busy = operation;
         _busyStarted++;
+
+        // The count of package changes when the holder takes the state: a suspend tests that the holder did not
+        // change the package since (BusyOperation.Suspend).
+        operation.RecordTake(_packageChanges);
         try
         {
             ResetProgress();
@@ -176,9 +182,10 @@ public partial class MainWindowViewModel
     /// it, and reports a drop of uncommitted edits that it recorded.
     /// </summary>
     /// <remarks>
-    /// An operation that is suspended (<see cref="BusyOperation.Suspend"/>), or that could not take the state again,
-    /// does not hold the state: the state is released already, or another operation holds it now and keeps it. Its end
-    /// is still the end of the operation, so the drop is reported here and not at the suspend.
+    /// An operation that is suspended (<see cref="BusyOperation.Suspend"/>), or that is released for good (a resume
+    /// that failed, <see cref="BusyOperation.Abandon"/>), does not hold the state: the state is released already, or
+    /// another operation holds it now and keeps it. Its end is still the end of the operation, so the drop is reported
+    /// here and not at the suspend.
     /// </remarks>
     private void EndBusy(BusyOperation operation)
     {
@@ -204,8 +211,8 @@ public partial class MainWindowViewModel
     /// </summary>
     private void SuspendBusy(BusyOperation operation)
     {
-        Debug.Assert(_activeSave == null, "a holder is not suspended while its save runs");
-        if (ReferenceEquals(_busy, operation)) ReleaseBusy();
+        Debug.Assert(ReferenceEquals(_busy, operation) && _activeSave == null, "BusyOperation.Suspend checked this");
+        ReleaseBusy();
     }
 
     /// <summary>
@@ -354,9 +361,38 @@ public partial class MainWindowViewModel
         private readonly SynchronizationContext? _context = SynchronizationContext.Current;
         private TaskCompletionSource _finished = NewFinished();
         private bool _canStop = true;
-        private bool _disposed;
-        private bool _suspended;
+        private HolderState _state = HolderState.Holding;
+        private int _packageChangesAtTake;
         private long _lastYield = Stopwatch.GetTimestamp();
+
+        /// <summary>
+        /// Where the holder is in its life. Each transition is in one method: <see cref="Suspend"/> (Holding to
+        /// Suspended), <see cref="TryResume"/> (Suspended to Holding, or to Released if it fails),
+        /// <see cref="Abandon"/> (Suspended to Released) and <see cref="Dispose"/> (any state to Ended).
+        /// </summary>
+        private enum HolderState
+        {
+            /// <summary>It was made to hold the busy state (<see cref="TryBeginBusy"/>), or it took it again.</summary>
+            Holding,
+
+            /// <summary>It released the state for a time (<see cref="Suspend"/>), and can take it again.</summary>
+            Suspended,
+
+            /// <summary>
+            /// It released the state for good before its end: a resume failed, or it gave up the resume. It never takes
+            /// the state again. <see cref="Dispose"/> still ends it.
+            /// </summary>
+            Released,
+
+            /// <summary>It ended (<see cref="Dispose"/>).</summary>
+            Ended,
+        }
+
+        /// <summary>
+        /// Records the count of package changes when the holder takes the busy state (<see cref="BeginBusy"/>), for the
+        /// test in <see cref="Suspend"/>.
+        /// </summary>
+        internal void RecordTake(int packageChanges) => _packageChangesAtTake = packageChanges;
 
         internal BusyOperation(MainWindowViewModel owner, string name, string? unit)
         {
@@ -403,16 +439,40 @@ public partial class MainWindowViewModel
         /// </summary>
         /// <remarks>
         /// Only for a holder that must ask a question that cannot run under the busy state, before it changed the
-        /// package (today only AskBeforeAutoSaveAsNeededAsync, issue #245). After the resume it must look at the state
-        /// again: anything can happen while the state is released. No legacy counterpart: the legacy import runs on the
-        /// UI thread, and its questions block the window.
+        /// package (today only the import of packages, at its start: AskBeforeAutoSaveAsNeededAsync, issue #245). After
+        /// the resume it must look at the state again: anything can happen while the state is released. No legacy
+        /// counterpart: the legacy import runs on the UI thread, and its questions block the window.
+        /// <para>
+        /// Each rule is checked with a throw, before anything is released, so a call that breaks one leaves the state
+        /// as it was, held by this object, and its <c>finally</c> ends it. A <c>Debug.Assert</c> is not enough: a
+        /// Release build drops it. A suspend while a save of the holder runs would clear <see cref="IsBusy"/> while
+        /// <see cref="IsSaving"/> is set, and the commands that wait for the state would run during the save. A
+        /// suspend after the holder changed the package (it counts the changes since it took the state:
+        /// <see cref="_packageChanges"/>) would let a commit prompt and other commands run on a half-done batch, and
+        /// the import could no longer say that it imports every source package or none. These are defects of the
+        /// caller, not states that a user can reach, so the throw ends the command as a failure.
+        /// </para>
         /// </remarks>
+        /// <exception cref="InvalidOperationException">This object does not hold the busy state (it is suspended,
+        /// released or ended, or another operation holds the state), a save runs, or the holder changed the package
+        /// since it took the state.</exception>
         internal void Suspend()
         {
-            Debug.Assert(!_disposed && !_suspended && ReferenceEquals(_owner._busy, this),
-                "only the holder of the busy state is suspended, once");
-            if (_disposed || _suspended) return;
-            _suspended = true;
+            if (_state != HolderState.Holding || !ReferenceEquals(_owner._busy, this))
+            {
+                throw new InvalidOperationException("Only the operation that holds the busy state can be suspended.");
+            }
+            if (_owner._activeSave != null)
+            {
+                throw new InvalidOperationException("The busy state cannot be suspended while a save runs.");
+            }
+            if (_owner._packageChanges != _packageChangesAtTake)
+            {
+                throw new InvalidOperationException(
+                    "The busy state cannot be suspended after its holder changed the package.");
+            }
+
+            _state = HolderState.Suspended;
             _owner.SuspendBusy(this);
             _finished.TrySetResult();
         }
@@ -421,24 +481,46 @@ public partial class MainWindowViewModel
         /// Takes the busy state again after <see cref="Suspend"/>, as the same holder. Call it with no await after the
         /// last look at the state.
         /// </summary>
-        /// <returns>False if another operation holds the state now (the status bar then says so). This object then
-        /// stays released, and its <see cref="Dispose"/> does not touch the state of the other operation.</returns>
+        /// <returns>False if another operation holds the state now (the status bar then says so). This object is then
+        /// released for good: it never takes the state again, so a later call cannot take the state after its caller
+        /// reported that it stopped. Its <see cref="Dispose"/> still reports dropped edits once, and it does not touch
+        /// the state of the other operation.</returns>
+        /// <exception cref="InvalidOperationException">This object is not suspended.</exception>
         internal bool TryResume()
         {
-            Debug.Assert(_suspended && !_disposed, "only a suspended holder is resumed");
-            if (!_suspended || _disposed) return false;
+            if (_state != HolderState.Suspended)
+            {
+                throw new InvalidOperationException("Only a suspended operation can take the busy state again.");
+            }
 
             // The waiters of the suspend were released: the next waiters wait for the next release.
             var finished = _finished;
             _finished = NewFinished();
             if (!_owner.TryResumeBusy(this))
             {
+                // The task of the suspend is complete: the work that waits from now on does not wait for this object.
                 _finished = finished;
+                _state = HolderState.Released;
                 return false;
             }
 
-            _suspended = false;
+            _state = HolderState.Holding;
             return true;
+        }
+
+        /// <summary>
+        /// Gives up the resume after <see cref="Suspend"/>: the holder is released for good and never takes the busy
+        /// state again. A caller that stops after its questions calls it, so that no later call can take the state
+        /// after the status said that the operation did not start. <see cref="Dispose"/> still ends the operation.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">This object is not suspended.</exception>
+        internal void Abandon()
+        {
+            if (_state != HolderState.Suspended)
+            {
+                throw new InvalidOperationException("Only a suspended operation can give up the busy state for good.");
+            }
+            _state = HolderState.Released;
         }
 
         /// <summary>Cancelled when the user presses Stop. A save run as a phase of this holder uses it.</summary>
@@ -556,18 +638,18 @@ public partial class MainWindowViewModel
         /// <summary>Asks the operation to stop at its next safe point.</summary>
         internal void RequestStop()
         {
-            if (_disposed) return;
+            if (_state == HolderState.Ended) return;
             _stop.Cancel();
         }
 
         /// <summary>
-        /// Ends the operation (once): releases the busy state if this object holds it, also after a
-        /// <see cref="TryResume"/> that failed, where another operation holds it and keeps it.
+        /// Ends the operation (once): releases the busy state if this object holds it. A suspended or released holder
+        /// does not hold it (another operation can hold it now and keeps it), so then only the end is reported.
         /// </summary>
         public void Dispose()
         {
-            if (_disposed) return;
-            _disposed = true;
+            if (_state == HolderState.Ended) return;
+            _state = HolderState.Ended;
             try
             {
                 _owner.EndBusy(this);

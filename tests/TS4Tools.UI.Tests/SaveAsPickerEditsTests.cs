@@ -537,7 +537,8 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
     // Issue #245. The auto-save of an import into a package with no file is a Save As, which clears the editor. It
     // runs under the busy state of the import, where no commit prompt can run. Before #242 it saved and the edits went
     // with the editor; after #242 it refused, and the import stopped after the first source package. Now the import
-    // asks before it takes the busy state for the import: the auto-save question, then the commit prompt.
+    // asks at its start, before it imports anything, with the busy state released for the questions: the auto-save
+    // question, then the commit prompt.
 
     private static readonly ResourceKey SecondSourceKey = new(0x220557DA, 0, 0x5555);
 
@@ -585,7 +586,7 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
         await vm.MergePackagesCommand.ExecuteAsync(null);
 
         _autoSaveQuestions.Should().Equal([(0, false)],
-            "the import asks once, before the commit prompt and before it takes the busy state again");
+            "the import asks once, before the commit prompt, with the busy state released");
         _ops.Calls.IndexOf(nameof(IResourceOpsDialogService.ShowImportBatchAsync)).Should()
             .BeLessThan(_ops.Calls.IndexOf(nameof(IResourceOpsDialogService.AskYesNoCancelAsync)),
                 "the Import Batch dialog comes first, as in legacy");
@@ -618,8 +619,13 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
         vm.IsResourceDirty.Should().BeTrue("the edits stay in the editor");
         EditorValue(vm).Should().Be("before the import");
         _ops.Messages.Should().BeEmpty();
+        vm.StatusMessage.Should().Be(ImportCancelledAtTheCommitPrompt,
+            "the status says why nothing was imported, and does not keep an older text");
         vm.IsBusy.Should().BeFalse();
     }
+
+    /// <summary>The status after Cancel at the commit prompt before an import of packages.</summary>
+    private const string ImportCancelledAtTheCommitPrompt = "Import not started. The commit prompt was cancelled";
 
     [Fact]
     public async Task MergeWithAutoSave_IntoANewPackageWithUncommittedEdits_NoAutoSave_AsksNoCommitPromptAndImportsAll()
@@ -926,7 +932,7 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
 
         await vm.ImportBatchFilesAsync(await CreateBatchWithPackagesAndALooseFileAsync(), "Batch Import");
 
-        _autoSaveQuestions.Should().Equal([(0, false)], "the question is asked before the busy state");
+        _autoSaveQuestions.Should().Equal([(0, false)], "the question is asked with the busy state released");
         _dialogs.CommitPrompts.Should().BeEmpty();
         vm.Resources.Should().Contain(r => r.Key == LooseKey, "the loose file is imported");
         vm.Resources.Should().NotContain(r => r.Key == OtherKey || r.Key == SecondSourceKey,
@@ -954,6 +960,7 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
         vm.IsResourceDirty.Should().BeTrue("the edits stay in the editor");
         EditorValue(vm).Should().Be("before the import");
         _ops.Messages.Should().BeEmpty();
+        vm.StatusMessage.Should().Be(ImportCancelledAtTheCommitPrompt);
         vm.IsBusy.Should().BeFalse();
     }
 
@@ -1076,6 +1083,181 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
         vm.Resources.Should().NotContain(r => r.Key == OtherKey || r.Key == SecondSourceKey, "nothing was imported");
         vm.IsResourceDirty.Should().BeFalse("the edits were discarded");
         _dialogs.SavePathRequests.Should().BeEmpty();
+        vm.IsBusy.Should().BeFalse();
+    }
+
+    // The second review of issue #245: the commands that wait for the busy state wake while the questions of the
+    // import are open, and the window can close then.
+
+    /// <summary>A string table with the key <see cref="StblKey"/> that holds <paramref name="value"/>.</summary>
+    private static byte[] StringTable(string value)
+    {
+        var table = new StblResource(StblKey, ReadOnlyMemory<byte>.Empty);
+        table.Add(0x00000001, value);
+        return table.Data.ToArray();
+    }
+
+    [Theory]
+    [InlineData(CommitPromptResult.Discard)]
+    [InlineData(CommitPromptResult.Commit)]
+    public async Task MergeWithAutoSave_AHelperCommitWaitsForTheImport_ItAsksWhileTheQuestionIsOpen_NoEditsAreLost(
+        CommitPromptResult importAnswer)
+    {
+        // A helper ends while the import holds the busy state. Its commit waits for the state, wakes when the import
+        // releases it for its questions, and asks about the edits in the editor while the auto-save question is open.
+        // The import then asks about the same edits, while the prompt of the helper is still open. The prompt of the
+        // helper is answered first: Commit writes the edits, and the data of the helper replaces them. The prompt of
+        // the import is answered second and finds that its edits ended: Discard drops nothing and the import goes on,
+        // Commit commits nothing and the import does not start (as a save does after such a Commit).
+        var vm = await NewPackageWithCommittedEditAsync();
+        var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var clipboard = new GatedHelperClipboard(result.Task);
+        vm.HelperClipboard = clipboard;
+        var helper = vm.ExecuteHelperAsync(new HelperInstance(
+            new HelperDefinition { Id = "test", Label = "Test helper", Command = "sh", Arguments = "-c \"exit 0\"" },
+            StblKey.ResourceType, 0, 1));
+        await clipboard.WaitUntilTheHelperRunsAsync(helper, () => vm.StatusMessage);
+        EditStringTable(vm, "before the import");
+
+        _ops.Packages.Enqueue(await CreateTwoSourcePackagesAsync());
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the helper: commit the data of the program
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the helper: commit the edits in the editor
+        _dialogs.CommitAnswers.Enqueue(importAnswer); // the import: the same edits
+        _dialogs.SavePaths.Enqueue(SavedPath);
+
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var helperPromptShown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answerTheHelperPrompt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var busyAtTheHelperPrompt = true;
+        var helperStatus = string.Empty;
+        vm.WaitingForBusyForTesting = () =>
+        {
+            // The commit of the helper waits for the import. Its next prompt is the one about the edits.
+            _dialogs.WhileCommitPromptIsShown = async () =>
+            {
+                busyAtTheHelperPrompt = vm.IsBusy;
+                _dialogs.WhileCommitPromptIsShown = async () =>
+                {
+                    // The prompt of the import is open: the prompt of the helper is answered now, and the helper ends
+                    // before the prompt of the import is answered.
+                    answerTheHelperPrompt.SetResult();
+                    await helper.WaitAsync(TimeSpan.FromSeconds(30));
+                    helperStatus = vm.StatusMessage;
+                };
+                helperPromptShown.SetResult();
+                await answerTheHelperPrompt.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            };
+            waiting.TrySetResult();
+        };
+        _ops.WhileImportBatchIsShown = async () =>
+        {
+            // The helper ends while the import holds the busy state.
+            result.SetResult(StringTable("from the helper"));
+            await waiting.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            helper.IsCompleted.Should().BeFalse("the commit of the helper waits for the import");
+        };
+        _ops.YesNoCancelAnswer = YesNoCancelResult.Yes;
+        _ops.WhileYesNoCancelIsShown = async () =>
+        {
+            // The import released the busy state for its question: the waiting commit goes on and asks.
+            await helperPromptShown.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            _autoSaveQuestions.Add((_dialogs.CommitPrompts.Count, vm.IsBusy));
+        };
+
+        await vm.MergePackagesCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(30));
+        await helper.WaitAsync(TimeSpan.FromSeconds(30));
+
+        busyAtTheHelperPrompt.Should().BeFalse("the helper asks while the import has released the busy state");
+        _autoSaveQuestions.Should().Equal([(2, false)],
+            "the prompt of the helper was open while the auto-save question was open");
+        _dialogs.CommitQuestions.Should().Equal(
+            CommitQuestion.ExternalChanges, CommitQuestion.EditorEdits, CommitQuestion.EditorEdits);
+        _dialogs.CommitPrompts.Skip(1).Should().OnlyContain(name => name == _dialogs.CommitPrompts[1],
+            "both prompts asked about the same edits");
+        helperStatus.Should().Be("Resource updated by Test helper");
+        vm.IsBusy.Should().BeFalse();
+        vm.IsResourceDirty.Should().BeFalse("no edits are left, and none were dropped with no prompt");
+        if (importAnswer == CommitPromptResult.Discard)
+        {
+            vm.StatusMessage.Should().Be("Imported 2 resource(s)");
+            vm.PackagePath.Should().Be(SavedPath);
+            (await KeysOnDiskAsync(SavedPath)).Should().Contain([StblKey, OtherKey, SecondSourceKey]);
+        }
+        else
+        {
+            vm.StatusMessage.Should().Be("Import not started. "
+                + "Nothing committed: the changes were already committed or dropped while the prompt was open");
+            vm.PackagePath.Should().BeEmpty();
+            vm.Resources.Should().NotContain(r => r.Key == OtherKey || r.Key == SecondSourceKey);
+        }
+        var live = vm.Resources.Where(r => r.Key == StblKey && !r.IsDeleted).Should().ContainSingle().Subject;
+        vm.SelectedResource = null;
+        await vm.PendingSelectionTask;
+        vm.SelectedResource = live;
+        await vm.PendingSelectionTask;
+        EditorValue(vm).Should().Be("from the helper",
+            "the edits were committed first, and the data of the helper replaced them, as the user chose");
+        if (importAnswer == CommitPromptResult.Commit)
+        {
+            // The package has no file: the replaced entry is still listed, marked deleted, with the committed edits.
+            vm.Resources.Should().ContainSingle(r => r.Key == StblKey && r.IsDeleted);
+        }
+    }
+
+    /// <summary>How the window ends while a question of the import is open.</summary>
+    public enum WindowEnd
+    {
+        /// <summary>The close of the window (it asks about the edits and the save), then the dispose.</summary>
+        CloseThenDispose,
+
+        /// <summary>The dispose of the view model alone.</summary>
+        Dispose,
+    }
+
+    [Theory]
+    [InlineData(WindowEnd.CloseThenDispose)]
+    [InlineData(WindowEnd.Dispose)]
+    public async Task MergeWithAutoSave_TheWindowEndsWhileTheQuestionIsOpen_TheCloseIsNotRefused_NothingIsImported(
+        WindowEnd end)
+    {
+        // The import released the busy state for its question, so the close of the window is not refused (it is
+        // refused while an operation holds the state). After the answer the import finds the package gone: it does
+        // not start, nothing throws, and no busy state is left.
+        var vm = await NewPackageWithCommittedEditAsync();
+        EditStringTable(vm, "before the import");
+        _ops.Packages.Enqueue(await CreateTwoSourcePackagesAsync());
+        _ops.YesNoCancelAnswer = YesNoCancelResult.Yes;
+        bool? closed = null;
+        var busyAtTheClose = true;
+        _ops.WhileYesNoCancelIsShown = async () =>
+        {
+            _ops.WhileYesNoCancelIsShown = null;
+            busyAtTheClose = vm.IsBusy;
+            if (end == WindowEnd.CloseThenDispose)
+            {
+                _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the commit prompt of the close
+                _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+                closed = await vm.PrepareWindowCloseAsync().WaitAsync(TimeSpan.FromSeconds(30));
+            }
+            await vm.DisposeAsync();
+        };
+
+        var act = () => vm.MergePackagesCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(30));
+
+        await act.Should().NotThrowAsync();
+        busyAtTheClose.Should().BeFalse();
+        if (end == WindowEnd.CloseThenDispose) closed.Should().BeTrue("the close of the window is not refused");
+        vm.HasOpenPackage.Should().BeFalse();
+        vm.IsBusy.Should().BeFalse("no busy state is left");
+        vm.CanStopBusy.Should().BeFalse();
+        vm.StatusMessage.Should().Be("Import stopped: the package is no longer open");
+        _dialogs.SavePathRequests.Should().BeEmpty();
+        File.Exists(SavedPath).Should().BeFalse();
+        _ops.Messages.Should().BeEmpty();
+        using (var next = vm.TryBeginBusy("Importing"))
+        {
+            next.Should().NotBeNull("no holder of the import is left");
+        }
         vm.IsBusy.Should().BeFalse();
     }
 

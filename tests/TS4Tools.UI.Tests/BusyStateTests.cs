@@ -141,6 +141,159 @@ public sealed class BusyStateTests : IDisposable
         await vm.DisposeAsync();
     }
 
+    // The rules of Suspend, TryResume and Abandon (issue #245, second review): each illegal call throws, before it
+    // changes anything, also in a Release build.
+
+    [Fact]
+    public async Task Suspend_OfAnObjectThatDoesNotHoldTheState_Throws_AndChangesNothing()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync(1));
+        var busy = vm.TryBeginBusy("Importing", "files")!;
+        busy.Suspend();
+
+        busy.Invoking(b => b.Suspend()).Should().Throw<InvalidOperationException>("it is suspended already");
+        vm.IsBusy.Should().BeFalse();
+
+        var other = vm.TryBeginBusy("Duplicating", "resources")!;
+        busy.Invoking(b => b.Suspend()).Should().Throw<InvalidOperationException>("another operation holds the state");
+        vm.IsBusy.Should().BeTrue("the state of the other operation stays");
+
+        busy.Dispose();
+        busy.Invoking(b => b.Suspend()).Should().Throw<InvalidOperationException>("it ended");
+        vm.IsBusy.Should().BeTrue();
+        other.Finished.IsCompleted.Should().BeFalse("the other operation still holds the state");
+
+        other.Dispose();
+        vm.IsBusy.Should().BeFalse();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Suspend_AfterTheHolderChangedThePackage_Throws_AndTheHolderKeepsTheState()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync(1));
+        using (var busy = vm.TryBeginBusy("Importing", "packages")!)
+        {
+            vm.NewResource(new ResourceKey(0x03B33DDF, 0, 0x9999), new byte[] { 1 }, ImportDuplicateHandling.Allow,
+                compress: false, busy).Should().NotBeNull();
+
+            busy.Invoking(b => b.Suspend()).Should().Throw<InvalidOperationException>()
+                .WithMessage("*changed the package*");
+            vm.IsBusy.Should().BeTrue("the throw comes before anything is released");
+            busy.Finished.IsCompleted.Should().BeFalse("the work that waits for the state does not wake");
+        }
+
+        vm.IsBusy.Should().BeFalse("the end of the holder releases the state");
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Suspend_AfterAResume_ChangesOfOtherCommandsWhileSuspendedDoNotCount()
+    {
+        // The count is taken again when the holder takes the state again: a commit or an add of another command while
+        // the holder was suspended is not a change of the holder.
+        var vm = await OpenAsync(await CreatePackageFileAsync(1));
+        using var busy = vm.TryBeginBusy("Importing", "packages")!;
+        busy.Suspend();
+        vm.NewResourceForOutsideChange(new ResourceKey(0x03B33DDF, 0, 0x9999), new byte[] { 1 },
+            ImportDuplicateHandling.Allow, compress: false, replacing: null).Should().NotBeNull();
+        busy.TryResume().Should().BeTrue();
+
+        busy.Suspend();
+
+        vm.IsBusy.Should().BeFalse();
+        busy.TryResume().Should().BeTrue();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Suspend_WhileTheSaveOfTheHolderRuns_Throws_AndTheSaveEnds()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync(1));
+        using var busy = vm.TryBeginBusy("Importing", "packages")!;
+        Exception? thrown = null;
+        var busyDuringTheSave = false;
+        vm.SaveStartingForTesting = _ =>
+        {
+            thrown = Record.Exception(busy.Suspend);
+            busyDuringTheSave = vm.IsBusy && vm.IsSaving;
+            return Task.CompletedTask;
+        };
+
+        (await vm.SaveCurrentPackageAsync(busy)).Should().BeTrue("the save goes on");
+
+        thrown.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Contain("save");
+        busyDuringTheSave.Should().BeTrue("the state was not released while the save ran");
+        vm.IsBusy.Should().BeTrue("the holder still holds the state after its save");
+        vm.IsSaving.Should().BeFalse();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task TryResume_OfAHolderThatIsNotSuspended_Throws()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync(1));
+        var busy = vm.TryBeginBusy("Importing", "files")!;
+
+        busy.Invoking(b => b.TryResume()).Should().Throw<InvalidOperationException>("it holds the state");
+        busy.Invoking(b => b.Abandon()).Should().Throw<InvalidOperationException>("it holds the state");
+        vm.IsBusy.Should().BeTrue();
+
+        busy.Dispose();
+        busy.Invoking(b => b.TryResume()).Should().Throw<InvalidOperationException>("it ended");
+        busy.Invoking(b => b.Abandon()).Should().Throw<InvalidOperationException>("it ended");
+        vm.IsBusy.Should().BeFalse();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task TryResume_AfterAResumeThatFailed_Throws_TheHolderNeverTakesTheStateAgain_ItsEndReportsOnce()
+    {
+        // Before, a second TryResume was legal: it took the state after the import had said that it did not start.
+        var vm = await OpenAsync(await CreatePackageFileAsync(1));
+        var busy = vm.TryBeginBusy("Importing", "files")!;
+        busy.RecordReplacedEditsDropped(new("Some resource", null, vm.PackageSessionForTesting, 0));
+        busy.Suspend();
+        var other = vm.TryBeginBusy("Duplicating", "resources")!;
+        busy.TryResume().Should().BeFalse();
+        other.Dispose();
+        vm.IsBusy.Should().BeFalse();
+
+        busy.Invoking(b => b.TryResume()).Should().Throw<InvalidOperationException>(
+            "a resume that failed ends the holder for good");
+        busy.Invoking(b => b.Suspend()).Should().Throw<InvalidOperationException>();
+        busy.Invoking(b => b.Abandon()).Should().Throw<InvalidOperationException>();
+        vm.IsBusy.Should().BeFalse("the holder did not take the free state");
+
+        var next = vm.TryBeginBusy("Exporting")!;
+        busy.Dispose();
+        vm.IsBusy.Should().BeTrue("the end of the released holder does not touch the state of the next operation");
+        _ops.Messages.Should().ContainSingle("the end reports the drop once");
+        busy.Dispose();
+        _ops.Messages.Should().ContainSingle();
+
+        next.Dispose();
+        vm.IsBusy.Should().BeFalse();
+        await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Abandon_OfASuspendedHolder_ReleasesItForGood()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync(1));
+        var busy = vm.TryBeginBusy("Importing", "files")!;
+        busy.Suspend();
+
+        busy.Abandon();
+
+        busy.Invoking(b => b.TryResume()).Should().Throw<InvalidOperationException>();
+        vm.IsBusy.Should().BeFalse();
+        busy.Dispose();
+        vm.IsBusy.Should().BeFalse();
+        busy.Finished.IsCompleted.Should().BeTrue();
+        await vm.DisposeAsync();
+    }
+
     [Fact]
     public async Task WhileBusy_EveryCommandIsDisabled_ExceptTheReadOnlyAllowlist()
     {

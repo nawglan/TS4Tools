@@ -76,8 +76,8 @@ public partial class MainWindowViewModel
         /// The data went into a new entry that replaces the resource (<see cref="NewResourceForOutsideChange"/>). If
         /// that dropped uncommitted edits in the editor (<see cref="SupersedeEntry"/>), the status says so
         /// (<see cref="EditsDroppedNote"/>, issue #241 point 3). The drop is read from <paramref name="added"/>, a value
-        /// that only the add makes and that always has an entry, so this end is only made for an add, and it cannot
-        /// leave the note out.
+        /// that only a complete add makes (<see cref="NewResourceResult.TryAdd"/>) and that always has an entry, so this
+        /// end is only made for an add, and it cannot leave the note out.
         /// </summary>
         /// <param name="added">The result of <see cref="NewResourceForOutsideChange"/>.</param>
         /// <param name="status">The status of the command, such as "Added resource: ...".</param>
@@ -179,7 +179,8 @@ public partial class MainWindowViewModel
     /// <see cref="EndOutsideChangeAsync"/> with it: a write that returns the end of <see cref="ReplaceInPlace"/> gets
     /// the load of the new data. The drop of uncommitted edits by a new entry is part of the end too (issue #241 point
     /// 3): <see cref="OutsideChangeEnd.Added"/> takes the result of <see cref="NewResourceForOutsideChange"/>, which
-    /// only the add makes and which carries the drop, so an end of a new entry always has the note. The write gets the
+    /// only a complete add makes (<see cref="NewResourceResult.TryAdd"/>) and which carries the drop, so an end of a new
+    /// entry always has the note. The write gets the
     /// open package from here, so it does not test <see cref="_package"/> again.
     /// <para>
     /// The order of the text editor and a helper is kept: they record that their data is applied before the load, so a
@@ -220,7 +221,8 @@ public partial class MainWindowViewModel
     /// A replace that adds a new entry and marks the old one deleted (Add Resource, the commit of the text editor or a
     /// helper, an import, the DBC clean up) goes through <see cref="SupersedeEntry"/>, which drops uncommitted edits of
     /// the old entry with no await. The compiler does not enforce it, but every replace of that kind goes through
-    /// <see cref="NewResource"/>, <see cref="NewResourceForOutsideChange"/> or the DBC clean up, which call it. A
+    /// <see cref="NewResourceResult.TryAdd"/> (which <see cref="NewResource"/> and
+    /// <see cref="NewResourceForOutsideChange"/> call) or the DBC clean up, which call it. A
     /// command that asks here first keeps the question: the drop only catches edits that are left after it, and the
     /// end step says so in the status. An operation that holds the busy state (an import, the DBC clean up, a merge of
     /// names) cannot ask, because no commit is possible then: it drops the edits, and a message says so
@@ -371,7 +373,7 @@ public partial class MainWindowViewModel
                 }
 
                 var resolved = await vm.ResolvePendingResourceEditsCoreAsync(
-                    ActionAfterDiscard.EmptyEditorAndKeepSelection, EndedEditsAnswer.DecideAgain);
+                    ActionAfterDiscard.EmptyEditorAndKeepSelection, reloadFailed: null, EndedEditsAnswer.DecideAgain);
 
                 // Another command closed the package of the command, or opened another one, while the prompt was open.
                 // The command stops as if the resource were gone, for every answer: the reason of the status must be the

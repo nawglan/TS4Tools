@@ -1328,7 +1328,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private enum ActionAfterDiscard
     {
         /// <summary>
-        /// Load the selected resource again now, and stop the caller if that load fails (a save).
+        /// Load the selected resource again now, and stop the caller if that load fails (a save, and the questions
+        /// before an import of packages). The caller passes the texts of a failed load
+        /// (<see cref="ReloadFailureTexts"/>).
         /// </summary>
         ReloadNowAndStopIfItFails,
 
@@ -1340,13 +1342,27 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         /// again. <see cref="RunStoppableAsync"/> does this for its core.
         /// </summary>
         EmptyEditorAndKeepSelection,
+    }
+
+    /// <summary>
+    /// The texts of the status when the load again after Discard fails
+    /// (<see cref="ActionAfterDiscard.ReloadNowAndStopIfItFails"/>, see <see cref="ReloadAfterDiscardAsync"/>). The
+    /// action is the same for every caller. Only the texts differ, so they are data and not a member of
+    /// <see cref="ActionAfterDiscard"/>, as <see cref="LookupFailureReasons"/> are for a failed lookup.
+    /// </summary>
+    /// <param name="NotDone">The start of the status: what the caller did not do ("Not saved. " for a save). Empty
+    /// for an import, whose caller puts its own start before the status (AskBeforeAutoSaveAsNeededAsync).</param>
+    /// <param name="WhatToDo">The end of the status: what the user can do next.</param>
+    private sealed record ReloadFailureTexts(string NotDone, string WhatToDo)
+    {
+        /// <summary>The texts of a save: nothing was saved, and the user can save again.</summary>
+        public static readonly ReloadFailureTexts Save = new("Not saved. ", "Save again to save the package.");
 
         /// <summary>
-        /// As <see cref="ReloadNowAndStopIfItFails"/>, for the questions before an import of packages
-        /// (AskBeforeAutoSaveAsNeededAsync, issue #245). Only the text of a failed load differs: nothing was saved, and
-        /// what to do next is to run the import again (see <see cref="ReloadAfterDiscardAsync"/>).
+        /// The texts of the questions before an import of packages (issue #245): nothing was imported or saved, and
+        /// the user can run the import again.
         /// </summary>
-        ReloadNowAndStopImportIfItFails,
+        public static readonly ReloadFailureTexts Import = new(string.Empty, "Run the import again.");
     }
 
     /// <summary>
@@ -1476,8 +1492,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// (<see cref="ChangeFromOutsideEditorAsync"/>).
     /// </summary>
     /// <param name="afterDiscard">What to do after Discard:
-    /// <see cref="ActionAfterDiscard.ReloadNowAndStopIfItFails"/> for a save,
-    /// <see cref="ActionAfterDiscard.EmptyEditorAndKeepSelection"/> for a close.</param>
+    /// <see cref="ActionAfterDiscard.ReloadNowAndStopIfItFails"/> for a save and for the questions before an import of
+    /// packages, <see cref="ActionAfterDiscard.EmptyEditorAndKeepSelection"/> for a close.</param>
+    /// <param name="reloadFailed">The texts of the status if the load again after Discard fails: required with
+    /// <see cref="ActionAfterDiscard.ReloadNowAndStopIfItFails"/> (<see cref="ReloadFailureTexts.Save"/> or
+    /// <see cref="ReloadFailureTexts.Import"/>), null with <see cref="ActionAfterDiscard.EmptyEditorAndKeepSelection"/>,
+    /// which loads nothing.</param>
     /// <returns>
     /// <see cref="AwaitedStepResult.Done"/> if there were no edits, or they were committed or discarded. After Discard
     /// with <see cref="ActionAfterDiscard.EmptyEditorAndKeepSelection"/>, also the editor area that the Discard
@@ -1541,14 +1561,17 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// at its own busy check (TryBeginSave). No legacy counterpart: the legacy read blocks the UI thread.
     /// </para>
     /// </remarks>
-    private Task<ResolvedEdits> ResolvePendingResourceEditsAsync(ActionAfterDiscard afterDiscard) =>
-        ResolvePendingResourceEditsCoreAsync(afterDiscard, EndedEditsAnswer.StopAfterCommitAndAskAboutNewEdits);
+    private Task<ResolvedEdits> ResolvePendingResourceEditsAsync(ActionAfterDiscard afterDiscard,
+        ReloadFailureTexts? reloadFailed) =>
+        ResolvePendingResourceEditsCoreAsync(afterDiscard, reloadFailed,
+            EndedEditsAnswer.StopAfterCommitAndAskAboutNewEdits);
 
     /// <summary>
     /// The prompt of <see cref="ResolvePendingResourceEditsAsync"/>, with a choice of what the answer Commit or Discard
     /// does when the edits that the prompt asked about ended while it was open.
     /// </summary>
     /// <param name="afterDiscard">As in <see cref="ResolvePendingResourceEditsAsync"/>.</param>
+    /// <param name="reloadFailed">As in <see cref="ResolvePendingResourceEditsAsync"/>.</param>
     /// <param name="whenEditsEnded"><see cref="EndedEditsAnswer.StopAfterCommitAndAskAboutNewEdits"/> for a save and
     /// a close, <see cref="EndedEditsAnswer.DecideAgain"/> for a change from outside the editor.</param>
     /// <returns>As <see cref="ResolvePendingResourceEditsAsync"/>. With <see cref="EndedEditsAnswer.DecideAgain"/>, the
@@ -1562,8 +1585,16 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// drop them.
     /// </remarks>
     private async Task<ResolvedEdits> ResolvePendingResourceEditsCoreAsync(ActionAfterDiscard afterDiscard,
-        EndedEditsAnswer whenEditsEnded)
+        ReloadFailureTexts? reloadFailed, EndedEditsAnswer whenEditsEnded)
     {
+        // The reload needs its texts, and a caller that loads nothing passes none: a wrong pair is a defect of the
+        // caller, so it throws before the prompt opens.
+        if ((afterDiscard == ActionAfterDiscard.ReloadNowAndStopIfItFails) != (reloadFailed != null))
+        {
+            throw new ArgumentException(
+                "The texts of a failed reload go with ReloadNowAndStopIfItFails, and only with it.", nameof(reloadFailed));
+        }
+
         // Nothing to ask about. Uncommitted edits with no loaded row have no name for a prompt: they count as left in
         // the editor, so that a caller does not ask about them again without end.
         if (!IsResourceDirty || _loadedResourceItem == null) return ResolvedEdits.Done(editsLeft: CurrentEditToken());
@@ -1628,7 +1659,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
             // The result of the question about the new edits is the result of this call: its EditsLeft names the
             // edits that were asked about last, not the edits that this prompt asked about (issue #246).
-            return await ResolvePendingResourceEditsCoreAsync(afterDiscard, whenEditsEnded);
+            return await ResolvePendingResourceEditsCoreAsync(afterDiscard, reloadFailed, whenEditsEnded);
         }
 
         switch (choice)
@@ -1649,9 +1680,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 {
                     ActionAfterDiscard.EmptyEditorAndKeepSelection => EmptyEditorAfterDiscard(packageSession),
                     ActionAfterDiscard.ReloadNowAndStopIfItFails => await ReloadAfterDiscardAsync(packageSession,
-                        notDone: "Not saved. ", whatToDo: "Save again to save the package."),
-                    ActionAfterDiscard.ReloadNowAndStopImportIfItFails => await ReloadAfterDiscardAsync(packageSession,
-                        notDone: string.Empty, whatToDo: "Run the import again."),
+                        reloadFailed!),
                     _ => throw new ArgumentOutOfRangeException(
                         nameof(afterDiscard), afterDiscard, "No action is defined for this value after Discard."),
                 };
@@ -1696,12 +1725,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// and stops the caller if that load fails (see the remarks of <see cref="ResolvePendingResourceEditsAsync"/>).
     /// </summary>
     /// <param name="packageSession"><see cref="_packageSession"/> when the prompt opened.</param>
-    /// <param name="notDone">The start of the status of a failed load: what the caller did not do ("Not saved. " for a
-    /// save). Empty for an import, whose caller puts its own start before the status
-    /// (AskBeforeAutoSaveAsNeededAsync).</param>
-    /// <param name="whatToDo">The end of the status of a failed load: what the user can do next.</param>
+    /// <param name="texts">The texts of the status of a failed load.</param>
     /// <returns>Done, Stopped or PackageGone, as described in <see cref="ResolvePendingResourceEditsAsync"/>.</returns>
-    private async Task<ResolvedEdits> ReloadAfterDiscardAsync(int packageSession, string notDone, string whatToDo)
+    private async Task<ResolvedEdits> ReloadAfterDiscardAsync(int packageSession, ReloadFailureTexts texts)
     {
         // A save loads the selected resource again, so the row stays selected and the editor shows the data of the
         // package.
@@ -1724,8 +1750,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             var whatFailed = reloaded != null && ReferenceEquals(_loadedResourceItem, reloaded)
                 ? " and it was loaded again, but its property grid or helpers could not be loaded"
                 : ", but it could not be loaded again";
-            StatusMessage = $"{notDone}The changes to the resource were discarded{whatFailed}: "
-                + $"{AsSentence(ErrorText.Of(ex))} {whatToDo}";
+            StatusMessage = $"{texts.NotDone}The changes to the resource were discarded{whatFailed}: "
+                + $"{AsSentence(ErrorText.Of(ex))} {texts.WhatToDo}";
             return ResolvedEdits.Stopped(StatusMessage);
         }
 
@@ -1993,7 +2019,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // check. The emptied editor area goes to the exit of the caller, which loads the row again if the close
         // stops (RunStoppableAsync). The record is kept only in the StoppableRun of this call, so it cannot reach a
         // later close.
-        var editsResolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.EmptyEditorAndKeepSelection);
+        var editsResolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.EmptyEditorAndKeepSelection,
+            reloadFailed: null);
         run.EditorEmptied = editsResolved.EditorEmptied;
         if (TryEndCloseAfterAwait(packageSession, editsResolved.Step, out var resultAfterCommitPrompt))
             return resultAfterCommitPrompt;
@@ -2530,7 +2557,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // Stopped: Cancel, or the answer could not be carried out (its status says so). PackageGone: the package of the
         // prompt is no longer open, and a package that is open now is not the one the user was asked about.
-        var editsResolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadNowAndStopIfItFails);
+        var editsResolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadNowAndStopIfItFails,
+            ReloadFailureTexts.Save);
         if (editsResolved.Step != AwaitedStepResult.Done) return;
 
         if (IsReadOnly || string.IsNullOrEmpty(PackagePath))
@@ -2549,7 +2577,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private async Task SaveAsAsync()
     {
         if (_package == null || RefuseWhileBusy()) return;
-        var editsResolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadNowAndStopIfItFails);
+        var editsResolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadNowAndStopIfItFails,
+            ReloadFailureTexts.Save);
         if (editsResolved.Step != AwaitedStepResult.Done) return;
 
         // As in SaveAsync: the edits that the prompt above asked about and left in the editor.
@@ -2649,7 +2678,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// left in the editor (<see cref="ResolvedEdits.EditsLeft"/>): the close passes
     /// <see cref="StoppableRun.EditsAsked"/>, and a save from the menu passes the value of its prompt. Null if no
     /// prompt of the caller asked or the prompt left none. The auto-save of an import passes the value of the prompt
-    /// that it asked before it took the busy state (AskBeforeAutoSaveAsNeededAsync, issue #245). A caller must not pass
+    /// that it asked while it had released the busy state, before it imported anything (AskBeforeAutoSaveAsNeededAsync,
+    /// issue #245). A caller must not pass
     /// <see cref="CurrentEditToken"/>: that marks edits as asked about that nobody asked about. Save As asks about
     /// all other uncommitted edits after the file picker, or refuses if it cannot ask (see the remarks).</param>
     /// <returns>
@@ -2682,9 +2712,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </para>
     /// <para>
     /// A Save As with an <paramref name="owner"/> (the auto-save of an import into a package with no file) cannot ask:
-    /// the batch holds the busy state, and the commit prompt and the commit refuse under it. The import commands ask
-    /// about uncommitted edits before they take the busy state for the import (AskBeforeAutoSaveAsNeededAsync, issue
-    /// #245), and pass the edits that the prompt left as <paramref name="editsAsked"/>. If the editor still holds edits
+    /// the batch holds the busy state, and the commit prompt and the commit refuse under it. The import of packages
+    /// asks about uncommitted edits at its start, with the busy state released for the questions
+    /// (AskBeforeAutoSaveAsNeededAsync, issue #245), and passes the edits that the prompt left as
+    /// <paramref name="editsAsked"/>. If the editor still holds edits
     /// that nobody asked about (a caller that saves under the busy state with no question, or edits made while the
     /// batch holds the state, which the window does not allow), Save As refuses before the picker, with a status that
     /// says what to do, and the import reports that the auto-save did not save. Nothing is lost: the edits stay in the
@@ -2725,7 +2756,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         var asked = editsAsked;
         while (HasUnaskedEdits(asked))
         {
-            var resolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadNowAndStopIfItFails);
+            var resolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadNowAndStopIfItFails,
+                ReloadFailureTexts.Save);
             if (resolved.Step == AwaitedStepResult.Stopped)
             {
                 // Cancel sets no status and is no failure, as a cancelled picker. Any other stop set its status.

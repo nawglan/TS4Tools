@@ -260,13 +260,35 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
   in a close, while the save prompt was open. Save As opens the saved file again and clears the editor, and 0.5.0
   dropped those edits with no question. Commit and Discard work as for Save. Cancel saves nothing, keeps the edits in
   the editor, and stops the close. A cancelled file picker asks nothing and keeps the edits (#242).
-- The auto-save of an import of packages (for example Merge Packages or Import DBC) into a new package, which has no
-  file yet, is now refused while the editor has uncommitted changes. The import stops after the first source
-  package, and its message says "Not saved: the editor has uncommitted changes, and the save of a package with no file
-  clears the editor. Commit the changes, or select another resource and answer Discard. Then save the package." The
-  changes stay in the editor, and the imported resources stay in the package. 0.5.0 saved, and dropped those changes
-  with no question. An import does not ask about uncommitted changes before it starts, and no question can be asked
-  while it runs (#242).
+- An import of packages into a new package, which has no file yet, now asks about uncommitted changes in the
+  editor before it imports anything, when its auto-save can run. This applies to Merge Packages, Import from Package,
+  Replace Selected Resources from Package(s), Import DBC, and Import, Batch Import or a dropped file when they import
+  a package. The auto-save of a new package is a Save As, which opens the saved file again and clears the editor.
+  0.5.0 saved, and dropped those changes with no question (#242, #245).
+- The questions come after the Import Batch dialog (for Import DBC, after its file picker). First the import asks
+  "Auto-save current package after each package imported?". Import DBC asks it only if its setting says so, and
+  otherwise always saves. After Yes, or with no question, the import asks "Commit changes to ...?". Commit writes
+  the changes into the resource, and Discard drops them. Then the import imports every source package and saves
+  after each one. The first save asks for a file name. Cancel imports nothing: the changes stay in the editor, and
+  the status bar says "Import not started. The commit prompt was cancelled". Batch Import then imports none of its
+  other files either.
+- No at the auto-save question asks nothing more: every source package is imported, nothing is saved, and the
+  changes stay in the editor. Cancel at the auto-save question imports no source package, and the changes stay.
+  Batch Import still imports its other files after that Cancel, as it does after Cancel at the question in 0.5.0.
+- The questions do not block the window. If an answer cannot be carried out, the import imports nothing, and the
+  status bar starts with "Import not started. " and says why (for example "Import not started. Nothing committed:
+  the changes were already committed or dropped while the prompt was open"). If the package is closed, or another
+  one is opened, while a question is open, the status bar says "Import stopped: the package is no longer open".
+- An import into a package that has a file asks as in 0.5.0: the auto-save question, and no commit prompt. Its
+  auto-save is a save, which keeps the changes in the editor.
+- If the user presses Stop before an import of packages starts (during the folder walk of Batch Import, or while the
+  Import Batch dialog is open), the import asks no question and imports nothing, and the status bar reports the
+  stop, for example "Stopped. 0 of 2 source packages imported."
+- The hex editor, and the commit of the text editor or a helper, on a package that is open read-only now say that the
+  changes were not applied and keep the edited data in a file: "Hex editor changes not applied. Package is read-only.
+  The edited data was kept: <file>". The text editor says "Text editor changes not committed. Package is read-only.
+  ...", and a helper "<helper> changes not committed. Package is read-only. ...". The package does not change. 0.5.0
+  showed an error, for example "Hex editor error: Package is read-only." (#241).
 
 ## 0.5.0
 
