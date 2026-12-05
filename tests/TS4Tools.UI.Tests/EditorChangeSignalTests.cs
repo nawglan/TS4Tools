@@ -170,8 +170,8 @@ public class EditorChangeSignalTests
     [Fact]
     public void TextEditor_ApplyThatChangesTheWrapper_RaisesPendingEditsEnded_AfterTheWrapperReportedTheChange()
     {
-        // The order is the contract (IBufferedEditorViewModel rule 3): when the signal comes, the main window knows
-        // from the wrapper whether the wrapper holds a change.
+        // The order is the contract (IBufferedEditorViewModel, "the wrapper reports its changes"): when the signal
+        // comes, the main window knows from the wrapper whether the wrapper holds a change.
         var resource = NewTextResource("old");
         using var vm = new TextEditorViewModel();
         vm.LoadResource(resource);
@@ -235,8 +235,8 @@ public class EditorChangeSignalTests
     [Fact]
     public void TextEditor_FirstEditAfterEachEndOfTheEdits_RaisesContentChangedAgain()
     {
-        // IBufferedEditorViewModel rule 2: the main window ends the change at PendingEditsEnded, so it must hear of
-        // the next edit. One signal for each load is not enough.
+        // IBufferedEditorViewModel, "a signal for each start of edits": the main window ends the change at
+        // PendingEditsEnded and at a commit, so it must hear of the next edit. One signal for each load is not enough.
         var resource = NewTextResource("old");
         using var vm = new TextEditorViewModel();
         vm.LoadResource(resource);
@@ -251,9 +251,12 @@ public class EditorChangeSignalTests
         vm.ApplyChangesCommand.Execute(null);
         vm.Text = "typed after the apply";
         changed.Should().Be(3, "the first edit after an Apply");
+        vm.GetData();
+        vm.Text = "typed after the commit";
+        changed.Should().Be(4, "the first edit after GetData, the flush of a commit");
         vm.LoadResource(resource);
         vm.Text = "typed after the load";
-        changed.Should().Be(4, "the first edit after a load");
+        changed.Should().Be(5, "the first edit after a load");
     }
 
     [Fact]
@@ -276,7 +279,7 @@ public class EditorChangeSignalTests
     [Fact]
     public void TextEditor_BufferEditedAgainDuringRevert_DoesNotRaisePendingEditsEnded()
     {
-        // IBufferedEditorViewModel rule 4: the signal says that the buffer holds no edits. A handler that edits the
+        // IBufferedEditorViewModel, "the end signal is only for an empty buffer". A handler that edits the
         // buffer during the Revert leaves edits in it, so the signal must not come.
         var resource = NewTextResource("old");
         using var vm = new TextEditorViewModel();

@@ -287,8 +287,10 @@ public sealed class RevertedEditsTests : IAsyncDisposable
         editor.Text = "committed";
         vm.CommitCommand.Execute(null);
         (await PackageTextAsync()).Should().Be("committed");
+        vm.IsResourceDirty.Should().BeFalse();
 
         editor.Text = "typed";
+        vm.IsResourceDirty.Should().BeTrue("the first edit after a commit is reported");
         editor.RevertChangesCommand.Execute(null);
 
         editor.Text.Should().Be("committed");
@@ -474,7 +476,8 @@ public sealed class RevertedEditsTests : IAsyncDisposable
     [Fact]
     public async Task PendingEditsEnded_WhileTheBufferHoldsEdits_KeepsTheChange()
     {
-        // Rule 4: the main window does not trust the signal alone. It asks the editor.
+        // "The end signal is only for an empty buffer": the main window does not trust the signal alone. It asks the
+        // editor.
         var (vm, editor) = await OpenWithFakeEditorAsync();
         editor.RaiseContentChanged();
         vm.IsResourceDirty.Should().BeTrue();
@@ -490,7 +493,7 @@ public sealed class RevertedEditsTests : IAsyncDisposable
     [Fact]
     public async Task ContentChanged_WithASenderThatIsNotTheLoadedEditor_CountsAsAChangeOfTheWrapper()
     {
-        // Rule 1: only a signal that the loaded editor sends itself is an edit of its buffer. Another sender, also
+        // Only a signal that the loaded editor sends itself is an edit of its buffer. Another sender, also
         // another buffered editor, is on the safe side: its edit stays after the buffer edits ended.
         var (vm, editor) = await OpenWithFakeEditorAsync();
         var other = new FakeBufferedEditor(vm.CurrentResourceWrapper.Should().BeAssignableTo<IResource>().Subject);

@@ -271,8 +271,7 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
 
     /// <summary>
     /// Raises <see cref="PendingEditsEnded"/>, but not when a handler of an earlier change signal of the same action
-    /// edited the buffer again: the signal is only for a buffer with no edits (<see cref="IBufferedEditorViewModel"/>
-    /// rule 4).
+    /// edited the buffer again: the end signal is only for an empty buffer (see <see cref="IBufferedEditorViewModel"/>).
     /// </summary>
     private void RaisePendingEditsEnded()
     {

@@ -197,7 +197,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         _dialogs = dialogs ?? DialogService.Instance;
         _viewFactory = viewFactory ?? CreateDefaultView;
         // One handler for every change signal (the editor, the wrapper, the property grid). Only a signal that the
-        // loaded buffered editor sends itself is an edit of its buffer (IBufferedEditorViewModel rule 1). Every other
+        // loaded buffered editor sends itself is an edit of its buffer (see IBufferedEditorViewModel). Every other
         // sender counts as an edit of the wrapper, which is the safe side: such an edit is never dropped by a Revert.
         _resourceEditedHandler = (sender, _) =>
             OnResourceEdited(inEditorBuffer: sender is IBufferedEditorViewModel && ReferenceEquals(sender, _currentEditor));
