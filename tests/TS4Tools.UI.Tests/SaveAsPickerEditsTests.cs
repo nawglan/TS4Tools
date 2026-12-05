@@ -26,6 +26,7 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
     private static readonly ResourceKey StblKey = new(0x220557DA, 0, 0x1111);
     private static readonly ResourceKey OtherKey = new(0x220557DA, 0, 0x2222);
     private static readonly ResourceKey SecondKey = new(0x220557DA, 0, 0x3333);
+    private static readonly ResourceKey DamagedKey = new(0x220557DA, 0, 0x4444);
 
     private readonly string _tempDir =
         Path.Combine(Path.GetTempPath(), "ts4tools-ui-save-as-picker-" + Guid.NewGuid().ToString("N"));
@@ -50,7 +51,10 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
     /// </summary>
     /// <param name="withSecondTable">Whether the package also holds a second string table
     /// (<see cref="SecondKey"/>), for a test that edits another row.</param>
-    private async Task<MainWindowViewModel> NewPackageWithCommittedEditAsync(bool withSecondTable = false)
+    /// <param name="withDamagedTable">Whether the package also holds a string table that cannot be parsed
+    /// (<see cref="DamagedKey"/>): its view has no editor and no wrapper, so no command can write edits of it.</param>
+    private async Task<MainWindowViewModel> NewPackageWithCommittedEditAsync(bool withSecondTable = false,
+        bool withDamagedTable = false)
     {
         var vm = new MainWindowViewModel(_fileSystem, _dialogs, model => new Border { DataContext = model })
         {
@@ -70,6 +74,7 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
             second.Add(0x00000003, "Second");
             package.AddResource(SecondKey, second.Data);
         }
+        if (withDamagedTable) package.AddResource(DamagedKey, new byte[] { 1, 2, 3 });
         await vm.AttachPackageAsync(package, "");
 
         await SelectStringTableAsync(vm);
@@ -364,6 +369,72 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
         vm.SelectedResource!.Key.Should().Be(SecondKey);
         vm.IsResourceDirty.Should().BeTrue("the edits stay in the editor");
         EditorValue(vm).Should().Be("during the reload");
+    }
+
+    [Fact]
+    public async Task SaveAsFromTheMenu_EditsThatNoCommandCanWrite_CommitAfterThePicker_AsksOnceAndSaves()
+    {
+        // The view of a resource that cannot be parsed has no editor and no wrapper. It raises no edit signal, so the
+        // window cannot mark it as changed, and the test sets the flag itself. Commit finds nothing that it can write
+        // (CommitResult.NothingToCommit) and leaves the flag. Save As must take that for an answer: it must not ask the
+        // same question again with no end.
+        var vm = await NewPackageWithCommittedEditAsync(withDamagedTable: true);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.SavePaths.Enqueue(SavedPath);
+        _dialogs.WhileSavePathPickerIsShown = async () =>
+        {
+            vm.SelectedResource = vm.Resources.First(r => r.Key == DamagedKey);
+            await vm.PendingSelectionTask;
+            vm.CurrentEditorViewModel.Should().NotBeAssignableTo<IResourceEditorViewModel>();
+            vm.IsResourceDirty = true;
+        };
+
+        await vm.SaveAsCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(30));
+
+        _dialogs.CommitPrompts.Should().ContainSingle("Commit left the edits, and they were asked about");
+        vm.PackagePath.Should().Be(SavedPath, "Save As goes on after the answer");
+        vm.IsPackageDirty.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SaveFromTheMenu_EditsThatNoCommandCanWrite_CommitBeforeThePicker_DoesNotAskAgainAfterIt(bool saveAs)
+    {
+        // The prompt of the menu command asked about these edits, and Commit left them (see the test above). The
+        // command passes them to Save As as asked about, so the prompt after the picker does not ask a second time.
+        var vm = await NewPackageWithCommittedEditAsync(withDamagedTable: true);
+        vm.SelectedResource = vm.Resources.First(r => r.Key == DamagedKey);
+        await vm.PendingSelectionTask;
+        vm.IsResourceDirty = true;
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
+        _dialogs.SavePaths.Enqueue(SavedPath);
+
+        await (saveAs ? vm.SaveAsCommand : vm.SaveCommand).ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(30));
+
+        _dialogs.CommitPrompts.Should().ContainSingle("only the prompt of the menu command asks");
+        vm.PackagePath.Should().Be(SavedPath);
+    }
+
+    [Fact]
+    public async Task SaveAsFromTheMenu_ChangedFlagWithNoLoadedResource_SavesWithNoPrompt()
+    {
+        // The flag for uncommitted edits with no loaded resource: no prompt can name such edits, and the prompt method
+        // returns at once, with no await. The window cannot make this state, so the test sets the flag itself. Save As
+        // must go on and must not wait for a change that cannot come.
+        var vm = await NewPackageWithCommittedEditAsync();
+        _dialogs.SavePaths.Enqueue(SavedPath);
+        _dialogs.WhileSavePathPickerIsShown = async () =>
+        {
+            vm.SelectedResource = null;
+            await vm.PendingSelectionTask;
+            vm.IsResourceDirty = true;
+        };
+
+        await vm.SaveAsCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(30));
+
+        _dialogs.CommitPrompts.Should().BeEmpty();
+        vm.PackagePath.Should().Be(SavedPath);
     }
 
     [Fact]

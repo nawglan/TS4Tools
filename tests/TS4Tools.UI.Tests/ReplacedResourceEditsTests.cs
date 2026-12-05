@@ -557,7 +557,7 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
         };
 
         var merge = vm.MergePackagesCommand.ExecuteAsync(null);
-        await shown.Task;
+        await shown.Task.WaitAsync(TimeSpan.FromSeconds(30)); // a merge that never shows the message must not hang the run
 
         // Without the wait, the import goes on to its report at once and completes. With it, the import stays open
         // until the message is closed, so a wait that ends early shows that the import is held, not that it is slow.
