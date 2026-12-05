@@ -25,6 +25,7 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
 {
     private static readonly ResourceKey StblKey = new(0x220557DA, 0, 0x1111);
     private static readonly ResourceKey OtherKey = new(0x220557DA, 0, 0x2222);
+    private static readonly ResourceKey SecondKey = new(0x220557DA, 0, 0x3333);
 
     private readonly string _tempDir =
         Path.Combine(Path.GetTempPath(), "ts4tools-ui-save-as-picker-" + Guid.NewGuid().ToString("N"));
@@ -47,7 +48,9 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
     /// A new package (no file) with a string table whose value "committed" is committed, so that the package has
     /// unsaved changes and the editor has no uncommitted edits. The string table stays loaded.
     /// </summary>
-    private async Task<MainWindowViewModel> NewPackageWithCommittedEditAsync()
+    /// <param name="withSecondTable">Whether the package also holds a second string table
+    /// (<see cref="SecondKey"/>), for a test that edits another row.</param>
+    private async Task<MainWindowViewModel> NewPackageWithCommittedEditAsync(bool withSecondTable = false)
     {
         var vm = new MainWindowViewModel(_fileSystem, _dialogs, model => new Border { DataContext = model })
         {
@@ -61,6 +64,12 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
         var stbl = new StblResource(StblKey, ReadOnlyMemory<byte>.Empty);
         stbl.Add(0x00000001, "Hello");
         package.AddResource(StblKey, stbl.Data);
+        if (withSecondTable)
+        {
+            var second = new StblResource(SecondKey, ReadOnlyMemory<byte>.Empty);
+            second.Add(0x00000003, "Second");
+            package.AddResource(SecondKey, second.Data);
+        }
         await vm.AttachPackageAsync(package, "");
 
         await SelectStringTableAsync(vm);
@@ -106,6 +115,34 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
             EditStringTable(vm, "during the picker");
             return Task.CompletedTask;
         };
+    }
+
+    /// <summary>
+    /// While the next read of resource data waits (the load again after Discard), the user selects the second string
+    /// table and edits it. The editor is empty and has no uncommitted edits then, so the selection change asks nothing.
+    /// </summary>
+    private static void EditTheSecondTableDuringTheNextRead(MainWindowViewModel vm)
+    {
+        vm.ResourceReadStartingForTesting = async () =>
+        {
+            vm.ResourceReadStartingForTesting = null; // the load of the second table reads too
+            vm.SelectedResource = vm.Resources.First(r => r.Key == SecondKey);
+            await vm.PendingSelectionTask;
+            EditStringTable(vm, "during the reload");
+        };
+    }
+
+    /// <summary>A package file with one string table (<see cref="OtherKey"/>), the source of a merge.</summary>
+    private async Task<string> CreateSourcePackageAsync()
+    {
+        var path = Path.Combine(_tempDir, "source.package");
+        await using var package = DbpfPackage.CreateNew();
+        var other = new StblResource(OtherKey, ReadOnlyMemory<byte>.Empty);
+        other.Add(0x00000002, "from the source");
+        package.AddResource(OtherKey, other.Data);
+        await package.SaveAsAsync(path);
+        _fileSystem.SetupFile(path, []); // the recent-file existence check
+        return path;
     }
 
     /// <summary>The close of the package or of the window, as the tests run it.</summary>
@@ -285,6 +322,51 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task SaveAsFromTheMenu_DiscardAfterThePicker_EditOfAnotherRowDuringTheReload_AsksAboutIt()
+    {
+        // Discard at the prompt after the picker loads the resource again, and that read awaits. Edits that the user
+        // makes in another row during the read were not asked about. Before the fix Save As went on, and the saved
+        // file replaced the view with those edits in it.
+        var vm = await NewPackageWithCommittedEditAsync(withSecondTable: true);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the edits made while the picker was open
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel); // the edits made during the reload
+        EditWhileThePickerIsOpen(vm, SavedPath);
+        EditTheSecondTableDuringTheNextRead(vm);
+
+        await vm.SaveAsCommand.ExecuteAsync(null);
+
+        _dialogs.CommitPrompts.Should().HaveCount(2, "Save As asks again about the edits made during the reload");
+        File.Exists(SavedPath).Should().BeFalse("Cancel saves nothing");
+        vm.PackagePath.Should().BeEmpty();
+        vm.SelectedResource!.Key.Should().Be(SecondKey);
+        vm.IsResourceDirty.Should().BeTrue("the edits stay in the editor");
+        EditorValue(vm).Should().Be("during the reload");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SaveFromTheMenu_DiscardBeforeThePicker_EditOfAnotherRowDuringTheReload_AsksAfterThePicker(bool saveAs)
+    {
+        // The same read, after Discard at the prompt of the menu command, before the picker. The command must not
+        // pass the edits that the editor holds after that read as the edits that its prompt asked about.
+        var vm = await NewPackageWithCommittedEditAsync(withSecondTable: true);
+        EditStringTable(vm, "before the save");
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the prompt of the menu command
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel); // the edits made during the reload
+        _dialogs.SavePaths.Enqueue(SavedPath);
+        EditTheSecondTableDuringTheNextRead(vm);
+
+        await (saveAs ? vm.SaveAsCommand : vm.SaveCommand).ExecuteAsync(null);
+
+        _dialogs.CommitPrompts.Should().HaveCount(2, "Save As asks about the edits made during the reload");
+        File.Exists(SavedPath).Should().BeFalse("Cancel saves nothing");
+        vm.SelectedResource!.Key.Should().Be(SecondKey);
+        vm.IsResourceDirty.Should().BeTrue("the edits stay in the editor");
+        EditorValue(vm).Should().Be("during the reload");
+    }
+
+    [Fact]
     public async Task SaveAsFromTheMenu_PackageClosedWhileThePromptAfterThePickerIsOpen_KeepsTheStatusOfTheClose()
     {
         // The prompt after the picker is an await too. A close of the package while it is open takes the edits with
@@ -293,19 +375,21 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
         var vm = await NewPackageWithCommittedEditAsync();
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
         EditWhileThePickerIsOpen(vm, SavedPath);
+        string? statusOfTheClose = null;
         _dialogs.WhileCommitPromptIsShown = async () =>
         {
             _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the commit prompt of the close
             _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
             await vm.ClosePackageCommand.ExecuteAsync(null);
+            statusOfTheClose = vm.StatusMessage;
         };
 
         await vm.SaveAsCommand.ExecuteAsync(null);
 
         vm.HasOpenPackage.Should().BeFalse();
         File.Exists(SavedPath).Should().BeFalse("the package of the picker is gone, so nothing is saved");
-        vm.StatusMessage.Should().NotContain("file picker", "the package changed while the prompt was open");
-        vm.StatusMessage.Should().NotStartWith("Not saved");
+        statusOfTheClose.Should().NotBeNull("the close ran while the prompt was open");
+        vm.StatusMessage.Should().Be(statusOfTheClose, "Save As sets no status after the package is gone");
     }
 
     [Fact]
@@ -316,16 +400,7 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
         // Before the fix it saved, and the edits went with the editor, with no question.
         var vm = await NewPackageWithCommittedEditAsync();
         EditStringTable(vm, "before the import");
-        var source = Path.Combine(_tempDir, "source.package");
-        await using (var package = DbpfPackage.CreateNew())
-        {
-            var other = new StblResource(OtherKey, ReadOnlyMemory<byte>.Empty);
-            other.Add(0x00000002, "from the source");
-            package.AddResource(OtherKey, other.Data);
-            await package.SaveAsAsync(source);
-        }
-        _fileSystem.SetupFile(source, []);
-        _ops.Packages.Enqueue([source]);
+        _ops.Packages.Enqueue([await CreateSourcePackageAsync()]);
         _ops.YesNoCancelAnswer = YesNoCancelResult.Yes; // auto-save after each package
         _dialogs.SavePaths.Enqueue(SavedPath);
 
@@ -345,19 +420,35 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task MergeWithAutoSave_EditDuringThePickerOfTheAutoSave_RefusesTheSaveAndKeepsTheEdits()
+    {
+        // The window disables the editor while the import holds the busy state, so a user cannot do this. The view
+        // model still must not open a commit prompt there: the prompt and the commit refuse under the busy state, and
+        // the report of the import would then give the busy state as the reason.
+        var vm = await NewPackageWithCommittedEditAsync();
+        _ops.Packages.Enqueue([await CreateSourcePackageAsync()]);
+        _ops.YesNoCancelAnswer = YesNoCancelResult.Yes; // auto-save after each package
+        EditWhileThePickerIsOpen(vm, SavedPath);
+
+        await vm.MergePackagesCommand.ExecuteAsync(null);
+
+        _dialogs.SavePathRequests.Should().ContainSingle("the editor had no edits before the picker");
+        _dialogs.CommitPrompts.Should().BeEmpty("no commit prompt can run under the busy state of the import");
+        File.Exists(SavedPath).Should().BeFalse();
+        vm.PackagePath.Should().BeEmpty();
+        vm.IsResourceDirty.Should().BeTrue("the edits stay in the editor");
+        EditorValue(vm).Should().Be("during the picker");
+        _ops.Messages.Should().ContainSingle().Which.Should()
+            .Contain("the auto-save did not save the package")
+            .And.Contain(MainWindowViewModel.OwnerSaveRefusedForUncommittedEdits);
+        vm.IsBusy.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task MergeWithAutoSave_IntoANewPackageWithNoUncommittedEdits_Saves()
     {
         var vm = await NewPackageWithCommittedEditAsync();
-        var source = Path.Combine(_tempDir, "source.package");
-        await using (var package = DbpfPackage.CreateNew())
-        {
-            var other = new StblResource(OtherKey, ReadOnlyMemory<byte>.Empty);
-            other.Add(0x00000002, "from the source");
-            package.AddResource(OtherKey, other.Data);
-            await package.SaveAsAsync(source);
-        }
-        _fileSystem.SetupFile(source, []);
-        _ops.Packages.Enqueue([source]);
+        _ops.Packages.Enqueue([await CreateSourcePackageAsync()]);
         _ops.YesNoCancelAnswer = YesNoCancelResult.Yes;
         _dialogs.SavePaths.Enqueue(SavedPath);
 

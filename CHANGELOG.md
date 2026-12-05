@@ -263,9 +263,10 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
 - The auto-save of an import of packages (for example Merge Packages or Import DBC) into a new package, which has no
   file yet, is now refused while the editor has uncommitted changes. The import stops after the first source
   package, and its message says "Not saved: the editor has uncommitted changes, and the save of a package with no file
-  clears the editor. Commit or discard the changes, then save the package." The changes stay in the editor, and the
-  imported resources stay in the package. 0.5.0 saved, and dropped those changes with no question. An import does not
-  ask about uncommitted changes before it starts, and no question can be asked while it runs (#242).
+  clears the editor. Commit the changes, or select another resource and answer Discard. Then save the package." The
+  changes stay in the editor, and the imported resources stay in the package. 0.5.0 saved, and dropped those changes
+  with no question. An import does not ask about uncommitted changes before it starts, and no question can be asked
+  while it runs (#242).
 
 ## 0.5.0
 

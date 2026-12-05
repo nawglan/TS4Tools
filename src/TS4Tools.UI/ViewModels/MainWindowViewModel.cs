@@ -1375,16 +1375,19 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// The result of <see cref="ResolvePendingResourceEditsAsync"/> and of
     /// <see cref="ResolvePendingResourceEditsCoreAsync"/>, which <see cref="ChangeFromOutsideEditorAsync"/> calls.
     /// Only the factories make a value, so a stop
-    /// always says whether the user cancelled or which status it set, and only Done carries an emptied editor area.
+    /// always says whether the user cancelled or which status it set, and only Done carries an emptied editor area
+    /// or the edits that stayed in the editor.
     /// The default value is a stop with no status, as after Cancel.
     /// </summary>
     private readonly record struct ResolvedEdits
     {
-        private ResolvedEdits(AwaitedStepResult step, EditorEmptiedByDiscard? editorEmptied, string? stopStatus)
+        private ResolvedEdits(AwaitedStepResult step, EditorEmptiedByDiscard? editorEmptied, string? stopStatus,
+            EditToken? editsLeft = null)
         {
             Step = step;
             EditorEmptied = editorEmptied;
             StopStatus = stopStatus;
+            EditsLeft = editsLeft;
         }
 
         /// <summary>Whether the caller goes on (see the method).</summary>
@@ -1405,10 +1408,24 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         /// </summary>
         public string? StopStatus { get; }
 
+        /// <summary>
+        /// Set only with Done: the token of the uncommitted edits that the method knows about and left in the editor.
+        /// These are edits that no command can write, after the answer Commit
+        /// (<see cref="CommitResult.NothingToCommit"/>), or edits with no loaded row, which no prompt can name. Null
+        /// if it left none: nothing was uncommitted, a Commit wrote the edits, or a Discard dropped them. The method
+        /// takes the token with no await after the commit. A caller that later drops what the editor holds (Save As,
+        /// a close) compares the edits of that moment with this token: edits with another token were made after the
+        /// answer, for example in another row while the load after a Discard read its data, and nobody asked about
+        /// them. Such a caller must not read <see cref="CurrentEditToken"/> after the method returns and take that
+        /// for the edits that were asked about.
+        /// </summary>
+        public EditToken? EditsLeft { get; }
+
         /// <summary>No edits are left to ask about, or they were committed or discarded.</summary>
         /// <param name="editorEmptied">The editor area that a Discard emptied, if any.</param>
-        public static ResolvedEdits Done(EditorEmptiedByDiscard? editorEmptied = null) =>
-            new(AwaitedStepResult.Done, editorEmptied, null);
+        /// <param name="editsLeft">See <see cref="EditsLeft"/>.</param>
+        public static ResolvedEdits Done(EditorEmptiedByDiscard? editorEmptied = null, EditToken? editsLeft = null) =>
+            new(AwaitedStepResult.Done, editorEmptied, null, editsLeft);
 
         /// <summary>The package of the prompt is no longer open.</summary>
         public static ResolvedEdits PackageGone() => new(AwaitedStepResult.PackageGone, null, null);
@@ -1515,7 +1532,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private async Task<ResolvedEdits> ResolvePendingResourceEditsCoreAsync(ActionAfterDiscard afterDiscard,
         EndedEditsAnswer whenEditsEnded)
     {
-        if (!IsResourceDirty || _loadedResourceItem == null) return ResolvedEdits.Done();
+        // Nothing to ask about. Uncommitted edits with no loaded row have no name for a prompt: they count as left in
+        // the editor, so that a caller does not ask about them again without end.
+        if (!IsResourceDirty || _loadedResourceItem == null) return ResolvedEdits.Done(editsLeft: CurrentEditToken());
 
         var asked = _editState;
         var packageSession = _packageSession;
@@ -1583,10 +1602,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 return ResolvedEdits.Cancelled();
             case CommitPromptResult.Commit:
                 // A failed commit set its status and kept the edits: stop as after Cancel. NothingToCommit: no
-                // command can write these edits, so asking again would not help.
+                // command can write these edits, so asking again would not help. They stay in the editor, and their
+                // token goes to the caller (no await since the commit, so it names these edits and no others).
                 return CommitCurrentResource() == CommitResult.Failed
                     ? ResolvedEdits.Stopped(StatusMessage)
-                    : ResolvedEdits.Done();
+                    : ResolvedEdits.Done(editsLeft: CurrentEditToken());
             default:
                 // Discard. Each action has its own case. A value that is not a member throws, so that it cannot
                 // take the action of another member (issue #234 point 4).
@@ -1933,7 +1953,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // The edits that the commit prompt left in the editor (CommitResult.NothingToCommit): the user was asked about
         // them. Edits made later, during the save prompt or the save below, were not asked about.
-        run.EditsAsked = CurrentEditToken();
+        run.EditsAsked = editsResolved.EditsLeft;
 
         if (_isPackageDirty)
         {
@@ -2469,9 +2489,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         if (IsReadOnly || string.IsNullOrEmpty(PackagePath))
         {
-            // The prompt above asked about the edits that the editor still holds (edits that no command can write
-            // stay after the answer Commit). No await since the prompt, so the token names those edits and no others.
-            await SavePackageAsAsync(owner: null, editsAsked: CurrentEditToken());
+            // The edits that the prompt above asked about and left in the editor. Not CurrentEditToken(): the load
+            // after Discard awaits its read, and edits made in another row meanwhile were not asked about.
+            await SavePackageAsAsync(owner: null, editsAsked: editsResolved.EditsLeft);
         }
         else
         {
@@ -2486,8 +2506,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         var editsResolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadNowAndStopIfItFails);
         if (editsResolved.Step != AwaitedStepResult.Done) return;
 
-        // As in SaveAsync: the token of the edits that the prompt above left in the editor.
-        await SavePackageAsAsync(owner: null, editsAsked: CurrentEditToken());
+        // As in SaveAsync: the edits that the prompt above asked about and left in the editor.
+        await SavePackageAsAsync(owner: null, editsAsked: editsResolved.EditsLeft);
     }
 
     /// <summary>
@@ -2580,16 +2600,17 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </summary>
     /// <param name="owner">See <see cref="SavePackageAsync"/>.</param>
     /// <param name="editsAsked">The token of the uncommitted edits that a commit prompt of the caller asked about and
-    /// left in the editor: edits that no command can write stay after the answer Commit
-    /// (<see cref="CommitResult.NothingToCommit"/>). The close passes <see cref="StoppableRun.EditsAsked"/>, and a
-    /// save from the menu passes <see cref="CurrentEditToken"/> right after its prompt. Null if no prompt of the
-    /// caller asked: the auto-save of an import. A caller must not pass the current token unless its own prompt just
-    /// asked: that would mark edits as asked about that nobody asked about. Save As asks about all other uncommitted
-    /// edits after the file picker, or refuses if it cannot ask (see the remarks).</param>
+    /// left in the editor (<see cref="ResolvedEdits.EditsLeft"/>): the close passes
+    /// <see cref="StoppableRun.EditsAsked"/>, and a save from the menu passes the value of its prompt. Null if no
+    /// prompt of the caller asked (the auto-save of an import) or the prompt left none. A caller must not pass
+    /// <see cref="CurrentEditToken"/>: that marks edits as asked about that nobody asked about. Save As asks about
+    /// all other uncommitted edits after the file picker, or refuses if it cannot ask (see the remarks).</param>
     /// <returns>
     /// <see cref="AwaitedStepResult.Done"/> if the package was saved. <see cref="AwaitedStepResult.PackageGone"/> if
     /// the package was closed, or another one opened, while the picker was open: the status says that it was not
-    /// saved. <see cref="AwaitedStepResult.Stopped"/> in every other case where nothing was saved.
+    /// saved. Also PackageGone if that happened while the commit prompt after the picker was open: no status is set
+    /// then and <see cref="_lastSaveFailure"/> stays null, so that the status of the other command stays.
+    /// <see cref="AwaitedStepResult.Stopped"/> in every other case where nothing was saved.
     /// </returns>
     /// <remarks>
     /// The close of the package (<see cref="ConfirmClosePackageAsync"/>) needs the difference: after PackageGone it
@@ -2603,6 +2624,14 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// prompt of a close is open before it. Save As opens the saved file again and clears the editor
     /// (<see cref="ReplaceWithSavedPackageAsync"/>), so with no question those edits would be lost. Cancel saves
     /// nothing and keeps the edits. A cancelled picker clears nothing, so it does not ask.
+    /// </para>
+    /// <para>
+    /// The prompt is the one of a save, so Discard loads the resource again and awaits its read. The reopen then
+    /// throws that load away, but a Save As that stops after the prompt (a failed write, a file that cannot be told
+    /// from the open one) leaves the editor with the data of the package, with no more work. During the read the
+    /// user can select another resource and edit it. Nobody asked about those edits, so Save As asks again, until the
+    /// editor holds no edits but the ones that a prompt asked about and left there
+    /// (<see cref="ResolvedEdits.EditsLeft"/>).
     /// </para>
     /// <para>
     /// A Save As with an <paramref name="owner"/> (the auto-save of an import into a package with no file) cannot ask:
@@ -2622,7 +2651,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (RefuseWhileBusy(owner) || RefuseWhileSaving()) return Stopped();
 
         // An owner save cannot ask about uncommitted edits (see the remarks), so it refuses before the picker.
-        if (owner != null && RefuseUncommittedEditsInOwnerSave()) return Stopped();
+        if (owner != null && RefuseUnaskedEditsInOwnerSave(editsAsked)) return Stopped();
 
         var packageSession = _packageSession;
         var path = await _dialogs.PickSavePackagePathAsync("Save Package As");
@@ -2636,12 +2665,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
 
         // Edits that the user made while the picker (or, in a close, the save prompt) was open: ask about them before
-        // the save clears the editor (see the remarks). Discard loads the resource again, as for a save from the menu.
-        // The prompt awaits, so the package is looked up again after it, as after the picker.
-        if (CurrentEditToken() is { } edits && edits != editsAsked)
+        // the save clears the editor (see the remarks). Discard loads the resource again, as for a save from the menu,
+        // and edits made in another row during that read are asked about in the next turn of the loop. Each turn
+        // waits for an answer of the user, and it ends the loop unless the user made new edits after that answer.
+        while (HasUnaskedEdits(editsAsked))
         {
             // Not reachable from the window: it disables the editor while the batch of the owner holds the busy state.
-            if (owner != null && RefuseUncommittedEditsInOwnerSave()) return Stopped();
+            if (owner != null && RefuseUnaskedEditsInOwnerSave(editsAsked)) return Stopped();
 
             var resolved = await ResolvePendingResourceEditsAsync(ActionAfterDiscard.ReloadNowAndStopIfItFails);
             if (resolved.Step == AwaitedStepResult.Stopped)
@@ -2652,16 +2682,16 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
             // The package was closed, or another one opened, while the prompt was open. The prompt sets no status
             // then, so that the status of the other command stays (ResolvePendingResourceEditsCoreAsync), and a save
-            // from the menu stops in the same way (SaveAsync). The lookup below would write a status about the file
-            // picker over it.
+            // from the menu stops in the same way (SaveAsync). A status about the file picker would be wrong here.
             if (resolved.Step == AwaitedStepResult.PackageGone) return AwaitedStepResult.PackageGone;
 
-            // Done: Discard loaded the resource again, and its read awaits.
-            if (!TryGetPackageAfterPicker(packageSession, out package))
-            {
-                SaveNotDone();
-                return AwaitedStepResult.PackageGone;
-            }
+            // Done: the package of the prompt is still open. The prompt makes sure of that after its answer and
+            // after the read of a Discard, so the test here cannot fail today. It stops with no status, as above, if
+            // that ever changes. The package object is taken again: a Save As that ran while the prompt was open
+            // replaced the object and kept the session (see TryGetPackageAfterPicker).
+            if (IsPackageGone(packageSession) || _package is not { } current) return AwaitedStepResult.PackageGone;
+            package = current;
+            editsAsked = resolved.EditsLeft;
         }
 
         var match = string.IsNullOrEmpty(PackagePath) ? FileMatch.Different : FileIdentity.Compare(path, PackagePath);
@@ -2724,21 +2754,30 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     }
 
     /// <summary>
-    /// The refusal of a Save As that runs as a phase of a batch (the auto-save of an import) while the editor has
-    /// uncommitted edits: sets the status and returns true. Such a save cannot ask about the edits, and it would
-    /// clear the editor (see the remarks of <see cref="SavePackageAsWithResultAsync"/>).
+    /// True if the editor has uncommitted edits that no prompt asked about: edits whose token is not
+    /// <paramref name="editsAsked"/>. Save As must not drop them with no question.
     /// </summary>
-    private bool RefuseUncommittedEditsInOwnerSave()
+    /// <param name="editsAsked">As in <see cref="SavePackageAsWithResultAsync"/>.</param>
+    private bool HasUnaskedEdits(EditToken? editsAsked) => CurrentEditToken() is { } edits && edits != editsAsked;
+
+    /// <summary>
+    /// The refusal of a Save As that runs as a phase of a batch (the auto-save of an import) while the editor has
+    /// uncommitted edits that no prompt asked about (<see cref="HasUnaskedEdits"/>): sets the status and returns
+    /// true. Such a save cannot ask about the edits, and it would clear the editor (see the remarks of
+    /// <see cref="SavePackageAsWithResultAsync"/>).
+    /// </summary>
+    /// <param name="editsAsked">As in <see cref="SavePackageAsWithResultAsync"/>.</param>
+    private bool RefuseUnaskedEditsInOwnerSave(EditToken? editsAsked)
     {
-        if (CurrentEditToken() == null) return false;
+        if (!HasUnaskedEdits(editsAsked)) return false;
         StatusMessage = OwnerSaveRefusedForUncommittedEdits;
         return true;
     }
 
-    /// <summary>The status of <see cref="RefuseUncommittedEditsInOwnerSave"/>.</summary>
+    /// <summary>The status of <see cref="RefuseUnaskedEditsInOwnerSave"/>.</summary>
     internal const string OwnerSaveRefusedForUncommittedEdits =
         "Not saved: the editor has uncommitted changes, and the save of a package with no file clears the editor. " +
-        "Commit or discard the changes, then save the package.";
+        "Commit the changes, or select another resource and answer Discard. Then save the package.";
 
     /// <summary>
     /// The end of Save As, inside its save state: opens the file that was written and makes it the open package.

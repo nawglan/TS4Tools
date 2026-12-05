@@ -75,7 +75,8 @@ public sealed class FakeDialogService : IDialogService
 
     /// <summary>
     /// Awaited while the next save-path picker is shown: what happens in the window before the user picks a file. It
-    /// runs for one picker only, as <see cref="WhileCommitPromptIsShown"/> does.
+    /// runs for one picker only, as <see cref="WhileCommitPromptIsShown"/> does. The picker takes its path before it
+    /// runs the action, as the commit prompt takes its answer, so a picker that the action opens gets the next path.
     /// </summary>
     public Func<Task>? WhileSavePathPickerIsShown { get; set; }
 
@@ -83,10 +84,11 @@ public sealed class FakeDialogService : IDialogService
     {
         SavePathRequests.Add(title);
         if (SavePathGate is { } gate) await gate;
+        var path = SavePaths.Count > 0 ? SavePaths.Dequeue() : null;
         var action = WhileSavePathPickerIsShown;
         WhileSavePathPickerIsShown = null;
         if (action != null) await action();
-        return SavePaths.Count > 0 ? SavePaths.Dequeue() : null;
+        return path;
     }
 }
 
