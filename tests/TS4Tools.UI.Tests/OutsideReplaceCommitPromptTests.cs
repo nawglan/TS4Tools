@@ -960,6 +960,63 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Import_MergesNamesIntoTheLoadedNameMapWithANameSetAndSetBack_SaysNothing()
+    {
+        // Issue #254: the data to commit is the stored data, so the merge drops no edits, and no note or message says
+        // that it did.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, NameMapKey);
+        var editor = vm.CurrentEditorViewModel.Should().BeOfType<NameMapEditorViewModel>().Subject;
+        editor.Entries.Single().Name = "edited";
+        editor.Entries.Single().Name = "original";
+        vm.IsResourceDirty.Should().BeTrue("nothing compares the data on each change of the wrapper");
+
+        await ImportThumbnailWithNameAsync(vm);
+
+        _ops.Messages.Should().BeEmpty();
+        vm.StatusMessage.Should().Be("Imported 1 thumbnail");
+        vm.CurrentEditorViewModel.Should().BeOfType<NameMapEditorViewModel>()
+            .Which.Entries.Select(e => e.Name).Should().BeEquivalentTo(["original", "thumb"], "the editor loaded the merged map");
+        vm.IsResourceDirty.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ResourceDetails_MergesANameIntoTheLoadedNameMapWithANameSetAndSetBack_TheStatusHasNoNote()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, NameMapKey);
+        var editor = vm.CurrentEditorViewModel.Should().BeOfType<NameMapEditorViewModel>().Subject;
+        editor.Entries.Single().Name = "edited";
+        editor.Entries.Single().Name = "original";
+        var statuses = new List<string>();
+        vm.PropertyChanged += OnStatusChanged;
+        void OnStatusChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.StatusMessage)) statuses.Add(vm.StatusMessage);
+        }
+        _ops.OnResourceDetails = d =>
+        {
+            d.ResourceName = "named";
+            d.Settings.UseName = true;
+            return true;
+        };
+
+        try
+        {
+            await vm.ResourceDetailsCommand.ExecuteAsync(null);
+        }
+        finally
+        {
+            vm.PropertyChanged -= OnStatusChanged;
+        }
+
+        statuses.Should().NotContain(status => status.EndsWith(EditsDroppedNote, StringComparison.Ordinal));
+        _ops.Messages.Should().BeEmpty();
+        vm.StatusMessage.Should().Be("Resource details updated");
+        vm.IsResourceDirty.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task Import_MergesNamesIntoTheLoadedNameMapWithNoEdits_SaysNothing()
     {
         var vm = await OpenAsync(await CreatePackageFileAsync());

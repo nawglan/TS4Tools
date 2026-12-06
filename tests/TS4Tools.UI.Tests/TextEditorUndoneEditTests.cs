@@ -134,7 +134,7 @@ public sealed class TextEditorUndoneEditTests
         w.Editor.Text = Plain + "x";
         w.Editor.Text = Plain;
 
-        w.Editor.IsModified.Should().BeTrue("the BOM still differs from the wrapper's");
+        w.Editor.IsModified.Should().BeTrue("the BOM still differs from the one that the editor showed");
         w.Ended.Should().Be(0);
 
         w.Editor.HasBom = false;
@@ -142,6 +142,44 @@ public sealed class TextEditorUndoneEditTests
         w.Editor.IsModified.Should().BeFalse();
         w.Ended.Should().Be(1);
         w.Started.Should().Be(1, "the buffer held edits from the first change to the last");
+    }
+
+    // The property grid edits the same wrapper and does not refresh the editor. The BOM of the buffer is compared with
+    // the BOM that the editor showed, as its text is compared with the text that it showed.
+
+    [Fact]
+    public void BomChangedInTheWrapper_ThenTypeAndDelete_EndsTheEdits()
+    {
+        var resource = Resource(Plain);
+        using var w = new Watched(resource);
+        resource.HasBom = true; // as the property grid does
+
+        w.Editor.Text = Plain + "x";
+        w.Editor.Text = Plain;
+
+        w.Editor.IsModified.Should().BeFalse("the buffer is what the editor showed");
+        w.Ended.Should().Be(1);
+        resource.HasBom.Should().BeTrue("the editor wrote nothing");
+    }
+
+    [Fact]
+    public void BomChangedInTheWrapper_ThenTheCheckBoxToggled_IsAnEdit_AndApplyEndsIt()
+    {
+        var resource = Resource(Plain);
+        using var w = new Watched(resource);
+        resource.HasBom = true; // as the property grid does
+
+        w.Editor.HasBom = true;
+
+        w.Editor.IsModified.Should().BeTrue("the user changed the BOM that the editor showed");
+        w.Started.Should().Be(1);
+
+        w.Editor.ApplyChangesCommand.Execute(null);
+
+        w.Editor.IsModified.Should().BeFalse();
+        w.Editor.HasPendingEdits.Should().BeFalse();
+        w.Ended.Should().Be(1);
+        resource.HasBom.Should().BeTrue();
     }
 
     [Fact]

@@ -438,7 +438,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // resource was replaced from there meanwhile, the change asked about the same edits first and they were
             // committed or discarded then (ChangeFromOutsideEditorAsync), or a merge of names dropped them with the
             // data they were made on (EndOutsideChangeAsync). A save or a close can also ask about them meanwhile.
-            // Then the editor no longer holds what this prompt asked about.
+            // The edits also end when the user drops them in the editor (a Revert, an Apply that leaves no change, an
+            // undo by hand, see OnEditorPendingEditsEnded); the modal prompt keeps the user from that, so only code
+            // reaches it. Then the editor no longer holds what this prompt asked about.
             var editsAreLoaded = _editState == asked;
 
             // If another command closed the package of the prompt, or opened another one, while the prompt was open,
@@ -550,8 +552,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <summary>
     /// The status after a commit prompt whose edits ended while it was open. The text is true for every way in which
     /// they can end: another prompt committed them (a save, a close, a change from outside the editor), another prompt
-    /// discarded them, a replace of the data wrote over them, or a merge of names dropped them.
+    /// discarded them, a replace of the data wrote over them, a merge of names dropped them, or the user dropped them in
+    /// the editor (a Revert, an Apply that leaves no change, an undo by hand: see OnEditorPendingEditsEnded).
     /// </summary>
+    /// <remarks>
+    /// The commit prompt is a modal dialog (DialogService shows it with ShowDialog), so the user cannot use the editor
+    /// while it is open, and only code and tests reach the last case.
+    /// </remarks>
     private const string EditsEndedWhilePromptOpen =
         "Nothing committed: the changes were already committed or dropped while the prompt was open";
 
@@ -627,8 +634,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// set.</param>
     /// <param name="status">The status of the change, such as "Resource updated from hex editor".</param>
     /// <returns>True if the change dropped uncommitted edits of the resource (the status then ends with
-    /// <see cref="EditsDroppedNote"/>): the resource is loaded with uncommitted edits, whether it is selected or
-    /// not.</returns>
+    /// <see cref="EditsDroppedNote"/>): the resource is loaded with uncommitted edits whose data to commit is not the
+    /// data that the entry held before the change, whether it is selected or not. Edits that were set back end with no
+    /// note (issue #254, see <see cref="EndChangeIfNothingToCommit"/>).</returns>
     /// <remarks>
     /// The status is set before the load: the data is in the package and the package is marked changed, so a load
     /// that fails must not make the change look failed. A failed load is reported after the status of the change.
@@ -698,7 +706,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         var selected = IsRowOf(SelectedResource, item, current);
         var loaded = IsRowOf(_loadedResourceItem, item, current);
-        var editsDropped = loaded && IsResourceDirty;
+        // The comparison runs first, so that a change whose data to commit is the stored data is not reported as
+        // dropped edits (issue #254, see EndChangeIfNothingToCommit). The entry holds the new data already, but
+        // _entryData is still the data from before the change: the comparison answers whether the user held real
+        // edits of the data that was replaced.
+        var editsDropped = loaded && IsResourceDirty && !EndChangeIfNothingToCommit();
         if (editsDropped) status += EditsDroppedNote;
         StatusMessage = status;
 
@@ -802,7 +814,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         /// <summary>
         /// The user answered Cancel at the commit prompt of the uncommitted edits of the resource. The edits stay in
-        /// the editor, unless they ended while the prompt was open (another command committed or dropped them).
+        /// the editor, unless they ended while the prompt was open (another command committed or dropped them, or the
+        /// user dropped them in the editor, which only code can do while the modal prompt is open).
         /// </summary>
         public static OutsideChangeTarget PromptCancelled() => new(null, null, EntryLookupFailure.None, true, null);
 
@@ -857,8 +870,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// a reload after a replace from outside, a clear: <see cref="SetResourceEditState"/> and
     /// <see cref="ClearResourceEditState"/>, the only methods that change the loaded resource) and each time the
     /// edits end (<see cref="IsResourceDirty"/> becomes false: a commit, a discard, a Revert, an Apply or an edit undone
-    /// by hand in the editor that leaves no change, see <see cref="OnEditorPendingEditsEnded"/>, and a prompt path that
-    /// finds the stored data to commit, see <see cref="EndChangeIfNothingToCommit"/>). Code that awaits with edits
+    /// by hand in the editor that leaves no change, see <see cref="OnEditorPendingEditsEnded"/>, and a prompt path or a
+    /// path that drops edits that finds the stored data to commit, see <see cref="EndChangeIfNothingToCommit"/>). Code that awaits with edits
     /// pending (a commit prompt) takes it before the await: if it is the same after the await, the editor holds
     /// exactly the edits it had then, and they are still uncommitted. No legacy counterpart (legacy prompts block).
     /// </summary>
@@ -973,8 +986,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             object? wrapper = selection.Wrapper;
 
             // A repaired read is not the data of the entry as a save keeps it: the stored stream is damaged, and a
-            // commit stores the data with a correct checksum. Such a resource has no stored data to compare with, so it
-            // stays changed after an edit until a commit, as before issue #254.
+            // commit stores the data with a correct checksum. Such a resource has no stored data to compare with, so an
+            // edit of its wrapper (an Apply, the STBL, NameMap or SimData editor, the property grid) keeps it changed
+            // until a commit, as before issue #254. An edit that is only in the buffer of the text editor needs no
+            // stored data: a Revert or an undo by hand ends it, as for any resource (OnEditorPendingEditsEnded).
             SetResourceEditState(item, editorViewModel, wrapper, read.Repair.IsRepaired ? null : data);
             EditorContent = ApplyAutoChoice(_currentEditorView, data);
         }
@@ -1202,11 +1217,17 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </summary>
     /// <remarks>
     /// The entry's data is read with an await (a stored entry is read from the file), and a commit and the end of the
-    /// edits of a buffer cannot await, so the data is kept here. The memory is the array that the read returned, and
-    /// nothing writes into it: <see cref="DbpfPackage.ReplaceResource(IResourceIndexEntry, ReadOnlyMemory{byte})"/>
-    /// stores a copy of its data. Every path that changes the entry of the loaded resource without a commit also loads
-    /// the resource again or empties the editor area (EndOutsideChangeAsync, DropEditsOfSupersededEntry), which
-    /// replaces or clears this value.
+    /// edits of a buffer cannot await, so the data is kept here.
+    /// <list type="bullet">
+    /// <item>After a load it is the memory that the read returned. For an entry that was replaced in this session, that
+    /// is the package's own array. Nothing writes into that array: the package stores a copy of the data that it is
+    /// given (<see cref="DbpfPackage.ReplaceResource(IResourceIndexEntry, ReadOnlyMemory{byte})"/>) and replaces the
+    /// array, and a wrapper gets the data as read-only memory.</item>
+    /// <item>After a commit it is a private copy of the committed bytes (<see cref="CommitCurrentResource"/>). Only this
+    /// field holds that array.</item>
+    /// </list>
+    /// Every path that changes the entry of the loaded resource without a commit also loads the resource again or
+    /// empties the editor area (EndOutsideChangeAsync, DropEditsOfSupersededEntry), which replaces or clears this value.
     /// </remarks>
     private ReadOnlyMemory<byte>? _entryData;
 
@@ -1296,9 +1317,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     }
 
     /// <summary>
-    /// Before a commit prompt asks about the loaded resource: if the resource is changed, but a commit would write the
-    /// data that the package entry holds already (<see cref="DataToCommitEqualsEntry"/>), ends the change with no
-    /// question (issue #254).
+    /// Before a commit prompt asks about the loaded resource, or before a path drops its edits with no question: if the
+    /// resource is changed, but a commit would write the data that the package entry holds already
+    /// (<see cref="DataToCommitEqualsEntry"/>), ends the change with no question (issue #254).
     /// </summary>
     /// <returns>True if the change ended: the caller asks nothing. False if the resource stays changed, or was not
     /// changed.</returns>
@@ -1306,8 +1327,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// The change ends as after a commit or a Revert: <see cref="OnIsResourceDirtyChanged(bool)"/> counts it in
     /// <see cref="_editState"/>. The prompt paths that call it: a selection change
     /// (<see cref="HandleSelectedResourceChangedAsync"/>) and <see cref="ResolvePendingResourceEditsCoreAsync"/>, which
-    /// a save, Save As, a close, a change from outside the editor and an import of packages share. A planned difference
-    /// from legacy: see <see cref="DataToCommitEqualsEntry"/>.
+    /// a save, Save As, a close, a change from outside the editor and an import of packages share. The paths that drop
+    /// edits with no question call it too, so that they do not report a drop of edits that the user set back:
+    /// <see cref="EndOutsideChangeAsync"/> (a merge of names) and DropEditsOfSupersededEntry (a replace by a new
+    /// resource). A planned difference from legacy: see <see cref="DataToCommitEqualsEntry"/>.
     /// </remarks>
     private bool EndChangeIfNothingToCommit()
     {
@@ -1478,25 +1501,15 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             }
 
             _package.ReplaceResource(entry, data);
+
+            // The data that the entry holds now, for the next comparison: a private copy of the committed bytes. The
+            // package stores the data that it is given as it is (it stores a copy), so no read back is needed.
+            _entryData = data.ToArray();
         }
         catch (Exception ex) when (ex is InvalidOperationException or ResourceFormatException)
         {
             StatusMessage = $"Commit error: {ErrorText.Of(ex)}";
             return CommitResult.Failed;
-        }
-
-        // The data that the entry holds now, for the next comparison: the entry's own copy, which is in memory after
-        // the replace, so the read completes at once. If it ever did not, the data stays unknown, and the resource
-        // stays changed after later edits until a commit, as before issue #254.
-        var written = _package.GetResourceDataAsync(entry);
-        if (written.IsCompletedSuccessfully)
-        {
-            _entryData = written.Result;
-        }
-        else
-        {
-            _entryData = null;
-            _ = written.AsTask();
         }
 
         // Entry FileSize is only recalculated on save; show the new data size meanwhile.
@@ -1903,7 +1916,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // As in HandleSelectedResourceChangedAsync: the edits may have ended while the prompt was open. Another
         // command asked about them and they were committed or discarded (a save, a close, or a change from outside
-        // the editor, such as the hex editor or Replace Resource), or a merge of names dropped them. The edits the
+        // the editor, such as the hex editor or Replace Resource), a merge of names dropped them, or the user dropped
+        // them in the editor (a Revert, an Apply that leaves no change, an undo by hand; the modal prompt keeps the user
+        // from that, so only code reaches it). The edits the
         // prompt asked about are gone, and the answer is not used for anything else. Cancel stops the caller, as
         // always. For a save and a close, Commit stops the caller, so that the message stays in the status bar: the
         // user asked for a commit that did not happen, and a save or a close that goes on would hide that. The editor

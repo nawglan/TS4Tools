@@ -256,8 +256,9 @@ public partial class MainWindowViewModel
     /// Cancel stops the change. This is a planned difference from legacy: legacy ResourceReplace ignores the Cancel
     /// of SelectedResourceChanging and replaces the resource anyway (MainForm.cs lines 1680-1688), so the edits that
     /// the user just chose to keep are lost. Here Cancel means "do not do this": the edits stay, and the command does
-    /// not write. If the edits ended while the prompt was open (another command committed or dropped them), Cancel
-    /// still stops the command, but no edits are left to stay.
+    /// not write. If the edits ended while the prompt was open (another command committed or dropped them, or the user
+    /// dropped them in the editor, which only code can do while the modal prompt is open), Cancel still stops the
+    /// command, but no edits are left to stay.
     /// </para>
     /// <para>
     /// A planned difference from legacy for the commit of the text editor or a helper, and for Add Resource: legacy

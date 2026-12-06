@@ -12,7 +12,9 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// <see cref="GetData"/> flushes the pending buffer before serializing. Apply and Revert end the edits of the buffer
 /// and raise <see cref="PendingEditsEnded"/> (issue #252, see <see cref="IBufferedEditorViewModel"/>).</para>
 /// <para>A planned difference from legacy (issue #254): <see cref="IsModified"/> is true only while the text or the BOM
-/// differs from what the editor shows for the wrapper. An edit that the user undoes by hand (a character typed and
+/// differs from what the editor showed for the wrapper (at the load, the last Apply, a Revert or a switch of the view).
+/// The property grid edits the same wrapper and does not refresh the editor, so the buffer is compared with what the
+/// editor showed, and not with the wrapper of now. An edit that the user undoes by hand (a character typed and
 /// deleted, the BOM toggled and toggled back) ends the edits of the buffer and raises <see cref="PendingEditsEnded"/>,
 /// as a Revert does. Legacy has no counterpart: its text control is read-only, and its dirty flag is cleared only by a
 /// load or a commit (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 700-705, 2669 and 3071). Kept set, the flag
@@ -55,6 +57,11 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
     // Set while the editor takes the BOM flag from the wrapper (a load, a Revert, a switch of the view): that is not an
     // edit of the user, so it neither starts nor ends the edits of the buffer.
     private bool _readingBom;
+
+    // The BOM flag that the editor showed for the wrapper: read at a load, a Revert and a switch of the view, and
+    // written by an Apply. An edit of the BOM is a difference from it, as an edit of the text is a difference from
+    // _shownText. The wrapper's own flag can differ: the property grid changes it and does not refresh the editor.
+    private bool _shownBom;
 
     [ObservableProperty]
     private string _text = string.Empty;
@@ -176,11 +183,15 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
         }
     }
 
-    /// <summary>Shows the wrapper's BOM flag. Not an edit (see <see cref="_readingBom"/>).</summary>
+    /// <summary>Shows the wrapper's BOM flag, and records it as shown. Not an edit (see <see cref="_readingBom"/>).</summary>
     private void ReadBom()
     {
         _readingBom = true;
-        try { HasBom = _resource?.HasBom ?? false; }
+        try
+        {
+            _shownBom = _resource?.HasBom ?? false;
+            HasBom = _shownBom;
+        }
         finally { _readingBom = false; }
     }
 
@@ -253,8 +264,8 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
     private bool IsTextEdited() => !string.Equals(Text, _shownText, StringComparison.Ordinal);
 
     /// <summary>
-    /// After an edit of the user (the text or the BOM): the buffer holds edits while the text differs from the shown
-    /// text or the BOM differs from the wrapper's. When an edit makes the buffer equal to them again, the edits end
+    /// After an edit of the user (the text or the BOM): the buffer holds edits while the text or the BOM differs from
+    /// what the editor showed for the wrapper (<see cref="_shownText"/>, <see cref="_shownBom"/>). When an edit makes the buffer equal to them again, the edits end
     /// and <see cref="PendingEditsEnded"/> is raised, as after a Revert: nothing was written into the wrapper (issue
     /// #254). A change made by the editor itself (a load, a view switch, an Apply, a Revert) is not an edit: those
     /// set <see cref="IsModified"/> themselves.
@@ -268,7 +279,7 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
     {
         if (_resource == null || _switchingView || _readingBom) return;
 
-        if (textEdited || HasBom != _resource.HasBom)
+        if (textEdited || HasBom != _shownBom)
         {
             // A start of edits raises ContentChanged (OnIsModifiedChanged); more edits raise nothing.
             IsModified = true;
@@ -343,6 +354,7 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
 
         _resource.Text = text;
         _resource.HasBom = HasBom;
+        _shownBom = _resource.HasBom;
 
         // Show what is now stored: pretty-printed again in the pretty view (or as stored if it has no pretty form).
         SetStoredText(_resource.Text);

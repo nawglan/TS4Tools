@@ -28,6 +28,10 @@ public sealed class RevertedEditsTests : IAsyncDisposable
 {
     private static readonly ResourceKey TextKey = new(0x03B33DDF, 0, 0x3333);
     private static readonly ResourceKey StblKey = new(0x220557DA, 0, 0x1111);
+    private static readonly ResourceKey XmlKey = new(0x03B33DDF, 0, 0x5555);
+
+    // Single-line XML, so that the editor shows it pretty-printed (the PrettyPrintXml setting is on by default).
+    private const string StoredXml = "<I c=\"Aspiration\" n=\"x\" s=\"1\"><T n=\"display_name\">0xE48E6A4E</T></I>";
 
     // Plain text, so that the editor shows it as stored (no pretty-printed XML view).
     private const string StoredText = "original text";
@@ -53,6 +57,7 @@ public sealed class RevertedEditsTests : IAsyncDisposable
         var path = Path.Combine(_tempDir, "test.package");
         await using var package = DbpfPackage.CreateNew();
         package.AddResource(TextKey, new TextResource(TextKey, ReadOnlyMemory<byte>.Empty) { Text = StoredText }.Data);
+        package.AddResource(XmlKey, new TextResource(XmlKey, ReadOnlyMemory<byte>.Empty) { Text = StoredXml }.Data);
         var stbl = new StblResource(StblKey, ReadOnlyMemory<byte>.Empty);
         stbl.Add(1, "Hello");
         package.AddResource(StblKey, stbl.Data);
@@ -154,18 +159,43 @@ public sealed class RevertedEditsTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task EditBackToTheStoredTextThenApply_ClearsTheChange_AndASelectionChangeAsksNothing()
+    public async Task EditTypedBackByHand_ClearsTheChange_AndASelectionChangeAsksNothing()
     {
-        // A character typed and deleted ends the edits of the buffer at once (issue #254), and an Apply after it writes
-        // nothing new into the wrapper: no change is left, as after a Revert.
+        // A character typed and deleted ends the edits of the buffer at once (issue #254): no change is left, as after
+        // a Revert.
         var vm = await OpenAsync();
         var editor = await SelectTheTextAsync(vm);
 
         editor.Text = StoredText + "x";
+        vm.IsResourceDirty.Should().BeTrue();
         editor.Text = StoredText;
-        vm.IsResourceDirty.Should().BeFalse("the buffer shows the stored text again");
+
+        HasNoUncommittedChange(vm);
+        await SelectAsync(vm, StblKey);
+        _dialogs.CommitPrompts.Should().BeEmpty("the buffer shows the stored text again");
+        vm.IsPackageDirty.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task EditOfLayoutWhitespaceInThePrettyViewThenApply_ClearsTheChange_AndASelectionChangeAsksNothing()
+    {
+        // The buffer still differs from the text that the editor showed, so only the Apply ends its edits. The Apply
+        // writes the collapsed text, which is the stored text: the wrapper reports nothing, and the end of the edits
+        // leaves no change (issue #252).
+        var vm = await OpenAsync();
+        await SelectAsync(vm, XmlKey);
+        var editor = TextEditor(vm);
+        editor.IsPrettyPrinted.Should().BeTrue("the test needs the pretty view");
+        var pretty = editor.Text;
+        pretty.Should().Contain("\n  <T");
+
+        editor.Text = pretty.Replace("\n  <T", "\n      <T", StringComparison.Ordinal);
+        editor.IsModified.Should().BeTrue();
+        vm.IsResourceDirty.Should().BeTrue();
+
         editor.ApplyChangesCommand.Execute(null);
 
+        editor.Text.Should().Be(pretty, "the editor shows the stored text again");
         HasNoUncommittedChange(vm);
         await SelectAsync(vm, StblKey);
         _dialogs.CommitPrompts.Should().BeEmpty("the wrapper holds the stored text");

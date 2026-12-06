@@ -196,6 +196,14 @@ Application (`TS4Tools.UI`), status bar:
 - In a narrow window the status keeps 120 pixels (or less, when the status is shorter) before the path of the package
   keeps its 160 pixels. Before, the count, the filter hint and the path could take the whole width, and the status
   was not shown at all (#253).
+- In a narrow window the count, the filter hint and the progress are no longer drawn over one another or over the
+  path. They keep their width, and in a window too narrow for them the end of them is cut: the count first, then the
+  hint (#253).
+- The status shows one line. A status with line breaks, for example an error text, no longer makes the status bar
+  taller and takes no height from the main content. The tooltip and Copy Status Line give all lines. The status bar
+  shows no ellipsis for the lines that it does not show (#253).
+- A right-click anywhere on the width of the status, also to the right of a short status, opens the context menu of
+  the status. Before, only a click on the text itself opened it (#253).
 - Edit > Copy Status Line (Ctrl+Shift+L), and Copy in the context menu of the status, put the full status on the
   clipboard, also when the status bar cuts it. The status does not change (#253).
 
@@ -313,11 +321,18 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
   covers a value that is set and set back in the STBL, NameMap or SimData editor or in the property grid, and an
   Apply of "X" followed by an Apply of the stored text. If the data cannot be compared, the resource stays changed
   and the prompt opens, as before. The comparison never writes the text of the editor into the resource (#254).
+- In the STBL, NameMap and SimData editors and in the property grid, a value that is set and set back still shows the
+  resource as changed (`*`, Commit enabled) until the next commit prompt or Commit. Then no prompt opens, and Commit
+  writes nothing. Only the text editor ends the change at once (#254).
+- A merge of names into the name map, and a new resource that replaces the loaded one, no longer say that they dropped
+  the uncommitted changes in the editor when those changes were set back to the data in the package (#254).
 - Commit does not write data that is the same as the data in the package. The package does not become changed, and
   the status bar says "No changes to commit: the data is the same as the data in the package". 0.5.0 wrote the same
   data, marked the package changed, and said "Changes committed" (#254).
-- A resource that was read from a damaged zlib stream keeps the behavior of 0.5.0: it stays changed after an edit
-  until a commit, and the commit stores its data with a correct checksum (#254).
+- A resource that was read from a damaged zlib stream has no data in the package to compare with. After an edit of
+  its wrapper (an Apply, the STBL, NameMap or SimData editor, the property grid) it keeps the behavior of 0.5.0: it
+  stays changed until a commit, and the commit stores its data with a correct checksum. An edit that is only in the
+  text editor, and not applied, ends with a Revert or an undo by hand, as for any resource (#254).
 
 ## 0.5.0
 

@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.LogicalTree;
 using AwesomeAssertions;
@@ -335,6 +336,65 @@ public sealed class StatusBarLayoutTests
                 .GroupBy(item => item.InputGesture!.ToString());
             foreach (var gesture in gestures)
                 gesture.Select(item => item.Command).Distinct().Should().ContainSingle("{0} runs one command", gesture.Key);
+        });
+
+    /// <summary>
+    /// Issue #253, the comment on the issue, point 4: a status with line breaks (an error text, for example) showed
+    /// each line and made the bar taller, which took height from the main content. The status shows one line. The
+    /// tooltip and Copy Status Line give all lines.
+    /// </summary>
+    [Fact]
+    public Task StatusWithLineBreaks_KeepsTheBarAtTheHeightOfOneLine_AndTheTooltipAndTheCopyHaveAllLines() =>
+        WithWindowAsync(1270, "Ready", LongPath, (window, status, _) =>
+        {
+            var viewModel = (MainWindowViewModel)window.DataContext!;
+            var panel = window.FindControl<StatusBarPanel>("StatusBar")!;
+            var oneLineHeight = panel.Bounds.Height;
+            var oneLineStatusHeight = status.Bounds.Height;
+            const string lines = "Commit error: the data cannot be written.\nThe second line.\nThe third line.";
+
+            viewModel.StatusMessage = lines;
+            window.UpdateLayout();
+
+            panel.Bounds.Height.Should().Be(oneLineHeight, "the bar keeps the height of one line");
+            status.Bounds.Height.Should().Be(oneLineStatusHeight);
+            status.TextLayout.TextLines.Should().ContainSingle("the status shows one line");
+            // The first line fits, and Avalonia marks no cut there: the text shows no ellipsis for the lines after it.
+            ShownText(status).Should().StartWith("Commit error: the data cannot be written.");
+            ToolTip.GetTip(status).Should().Be(lines, "the tooltip has all lines");
+
+            var ops = (FakeResourceOpsDialogService)viewModel.ResourceOpsDialogs;
+            var copy = viewModel.CopyStatusCommand.ExecuteAsync(null);
+            copy.IsCompleted.Should().BeTrue("the fake clipboard does not wait");
+            copy.GetAwaiter().GetResult();
+            ops.ClipboardText.Should().Be(lines, "the copy has all lines");
+        });
+
+    /// <summary>
+    /// The whole width that the panel gives the status takes the pointer, also to the right of a short status: a
+    /// right-click there opens the context menu of the status (seen in the real window, where it did not).
+    /// </summary>
+    [Fact]
+    public Task RightClickToTheRightOfAShortStatus_HitsTheStatus_AndOpensItsContextMenu() =>
+        WithWindowAsync(1270, "Ready", "/a/b.package", (window, status, _) =>
+        {
+            NeededWidth(status).Should().BeLessThan(status.Bounds.Width - 100, "the status has empty width to its right");
+            var empty = status.TranslatePoint(new Point(status.Bounds.Width - 20, status.Bounds.Height / 2), window)!.Value;
+            // The hit test reads the scene that the renderer built: render the laid-out window first.
+            window.CaptureRenderedFrame()?.Dispose();
+
+            window.InputHitTest(empty).Should().BeSameAs(status, "the empty part of the status takes the pointer");
+
+            window.MouseDown(empty, MouseButton.Right);
+            window.MouseUp(empty, MouseButton.Right);
+            try
+            {
+                status.ContextMenu!.IsOpen.Should().BeTrue("a right-click there opens the context menu of the status");
+            }
+            finally
+            {
+                status.ContextMenu!.Close();
+            }
         });
 
     private static IEnumerable<MenuItem> AllMenuItems(IEnumerable<object?> items)

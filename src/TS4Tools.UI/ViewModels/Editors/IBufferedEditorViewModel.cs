@@ -27,8 +27,17 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// the wrapper reports nothing, the main window takes the Apply for one that wrote nothing new, and it ends the
 /// change. An editor for a wrapper that does not report each change must not implement this interface.</item>
 /// <item>The end signal is only for an empty buffer. <see cref="PendingEditsEnded"/> is raised only when
-/// <see cref="HasPendingEdits"/> is false. The main window makes sure of this rule itself: it reads
+/// <see cref="HasPendingEdits"/> is false. The main window makes sure of this part itself: it reads
 /// <see cref="HasPendingEdits"/> when the signal comes.</item>
+/// <item>The end signal comes after the write. The main window reads <see cref="HasPendingEdits"/> and calls
+/// <see cref="IResourceEditorViewModel.GetData"/> from inside the handler of <see cref="PendingEditsEnded"/>, to
+/// compare the data to commit with the data in the package (issue #254). So the editor raises the signal only when
+/// the wrapper holds all that the buffer wrote and <see cref="HasPendingEdits"/> is false, and
+/// <see cref="IResourceEditorViewModel.GetData"/> then writes nothing (see the rules of
+/// <see cref="IResourceEditorViewModel"/>). A break can drop edits: a signal raised half way through an Apply makes
+/// the main window compare a wrapper that is half updated. If that half equals the data in the package, the main
+/// window ends the change, and a real edit counts as no change. Only a report of the wrapper for the rest of the write
+/// makes the resource changed again.</item>
 /// </list>
 /// <para>Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 700-705 (resource_ResourceChanged) is the only
 /// change signal of legacy. Legacy has no counterpart for <see cref="PendingEditsEnded"/> and
@@ -43,15 +52,17 @@ public interface IBufferedEditorViewModel : IResourceEditorViewModel
     /// <summary>
     /// Whether the buffer holds edits that the wrapper does not have. True from the first edit until an Apply, a
     /// Revert, <see cref="IResourceEditorViewModel.GetData"/> or a load ends the edits, or until an edit of the user
-    /// makes the buffer show the wrapper's data again (a character typed and deleted). An editor that cannot tell the
+    /// makes the buffer show again what the editor showed for the wrapper (a character typed and deleted). Another
+    /// view of the same wrapper, such as the property grid, can change the wrapper meanwhile: the main window takes
+    /// such a change from the report of the wrapper. An editor that cannot tell the
     /// last case may stay true then: that keeps the resource changed, and drops nothing.
     /// </summary>
     bool HasPendingEdits { get; }
 
     /// <summary>
     /// Raised when the buffer stops holding edits through an action of the user in the editor: a Revert (the editor
-    /// shows the wrapper's data again, and nothing was written), an edit that makes the buffer show the wrapper's data
-    /// again (nothing was written either), or an Apply (the buffer was written into the wrapper; if the write changed
+    /// shows the wrapper's data again, and nothing was written), an edit that makes the buffer show again what the
+    /// editor showed for the wrapper (nothing was written either), or an Apply (the buffer was written into the wrapper; if the write changed
     /// nothing, the wrapper reports nothing). Not raised for a load, when there were no edits to end, or by
     /// <see cref="IResourceEditorViewModel.GetData"/>, whose caller commits the data.
     /// </summary>

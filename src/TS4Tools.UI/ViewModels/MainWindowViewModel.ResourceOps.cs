@@ -255,7 +255,8 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// The drop of <see cref="SupersedeEntry"/>: if <paramref name="entry"/> is the entry of the row that is loaded with
-    /// uncommitted edits, empties the editor area and records the drop on <paramref name="owner"/>.
+    /// uncommitted edits, empties the editor area and records the drop on <paramref name="owner"/>. A change whose data
+    /// to commit is the data of the entry is no real edit: it ends with no drop (issue #254).
     /// </summary>
     /// <param name="entry">The entry that is superseded.</param>
     /// <param name="owner">The holder of the operation, or null.</param>
@@ -279,6 +280,10 @@ public partial class MainWindowViewModel
     private ResourceItemViewModel? DropEditsOfSupersededEntry(IResourceIndexEntry entry, BusyOperation? owner)
     {
         if (!IsResourceDirty || _loadedResourceItem is not { } row || !ReferenceEquals(row.Entry, entry)) return null;
+
+        // A change whose data to commit is the stored data holds no real edits: it ends here, and nothing is dropped
+        // or reported (issue #254, see EndChangeIfNothingToCommit). The editor stays, as for a resource with no edits.
+        if (EndChangeIfNothingToCommit()) return null;
 
         var selected = ReferenceEquals(SelectedResource, row);
         var name = GetResourceDisplayName(row);

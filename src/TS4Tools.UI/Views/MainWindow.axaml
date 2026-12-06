@@ -220,8 +220,13 @@
                  No legacy counterpart: s4pe has no status bar for these texts (its progress label is lbProgress,
                  legacy_references/Sims4Tools/s4pe/MainForm.cs lines 107, 1985, 2056, 2064). -->
             <ctrl:StatusBarPanel x:Name="StatusBar">
+                <!-- One line (MaxLines): a status with line breaks, such as an error text, does not make the bar taller
+                     and take height from the main content. The tooltip and Copy Status Line give all lines (issue
+                     #253). The transparent background makes the whole width of the status take the pointer, also to
+                     the right of a short text, so that a right-click there opens the context menu and the tooltip
+                     shows. No legacy counterpart: s4pe has no status bar for these texts. -->
                 <TextBlock x:Name="StatusTextBlock" Text="{Binding StatusMessage}" VerticalAlignment="Center"
-                           TextTrimming="CharacterEllipsis"
+                           TextTrimming="CharacterEllipsis" MaxLines="1" Background="Transparent"
                            ToolTip.Tip="{Binding StatusMessage, Converter={x:Static ctrl:NullWhenEmptyConverter.Instance}}">
                     <TextBlock.ContextMenu>
                         <ContextMenu x:Name="StatusContextMenu">

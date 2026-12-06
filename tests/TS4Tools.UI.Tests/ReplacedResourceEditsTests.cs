@@ -347,6 +347,50 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task NewResource_ReplaceOfAResourceWithAValueSetAndSetBack_DropsNothing()
+    {
+        // Issue #254: the data to commit is the stored data, so the replace drops no edits, and it does not say that it
+        // did.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, StblKey);
+        var row = vm.SelectedResource!;
+        var editor = vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>().Subject;
+        editor.Entries.Single().Value = "edited";
+        editor.Entries.Single().Value = "Hello";
+        vm.IsResourceDirty.Should().BeTrue("nothing compares the data on each change of the wrapper");
+
+        var added = vm.NewResourceForOutsideChange(StblKey, StringTable("new"), ImportDuplicateHandling.Replace,
+            compress: false, replacing: null);
+
+        added.Should().NotBeNull();
+        added!.EditsDroppedOf.Should().BeNull();
+        row.IsDeleted.Should().BeTrue();
+        vm.IsResourceDirty.Should().BeFalse();
+        vm.CurrentEditorViewModel.Should().BeSameAs(editor, "the editor stays as it was, as for a resource with no edits");
+    }
+
+    [Fact]
+    public async Task ImportSingleFile_Replace_TheResourceWithAValueSetAndSetBack_ShowsNoMessage()
+    {
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, StblKey);
+        var editor = vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>().Subject;
+        editor.Entries.Single().Value = "edited";
+        editor.Entries.Single().Value = "Hello";
+        var file = ImportFile();
+
+        await vm.ImportSingleFileAsync(file, "test");
+        await vm.PendingSelectionTask;
+        await vm.EditorRestoreTask;
+        await vm.ReplacedEditsNoticeTask;
+
+        _dialogs.CommitPrompts.Should().BeEmpty();
+        _ops.Messages.Should().BeEmpty("no edits were dropped");
+        vm.StatusMessage.Should().Be($"Imported {StringTable("imported").Length:N0} bytes");
+        TheEditorShows(vm, NewRow(vm), "imported");
+    }
+
+    [Fact]
     public async Task NewResource_ReplaceOfAResourceWithNoEdits_DropsNothing()
     {
         var vm = await OpenAsync(await CreatePackageFileAsync());

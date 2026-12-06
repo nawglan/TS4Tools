@@ -356,19 +356,17 @@ public sealed class UndoneEditsTests : IAsyncDisposable
         vm.IsResourceDirty.Should().BeTrue();
     }
 
-    [Fact]
-    public async Task DamagedStoredStream_ValueSetAndSetBack_StaysChanged_AndTheCommitWrites()
+    /// <summary>
+    /// Opens a package whose only resource (<paramref name="key"/>, <paramref name="data"/>) is stored with a damaged
+    /// zlib stream (a wrong Adler-32 trailer), and loads it.
+    /// </summary>
+    private async Task<MainWindowViewModel> OpenDamagedAsync(ResourceKey key, ReadOnlyMemory<byte> data)
     {
-        // Data read from a damaged zlib stream is not the entry's data as a save keeps it: a commit stores it with a
-        // correct checksum. Such a resource keeps the behavior from before issue #254.
-        var key = new ResourceKey(0x220557DA, 0, 0x7777);
-        var stbl = new StblResource(key, ReadOnlyMemory<byte>.Empty);
-        stbl.Add(1, new string('A', 400));
         var path = Path.Combine(_tempDir, "damaged.package");
         uint end;
         await using (var source = DbpfPackage.CreateNew())
         {
-            source.SetCompression(source.AddResource(key, stbl.Data)!, 0x5A42);
+            source.SetCompression(source.AddResource(key, data)!, 0x5A42);
             await source.SaveAsAsync(path);
         }
         await using (var check = await DbpfPackage.OpenAsync(path))
@@ -399,10 +397,23 @@ public sealed class UndoneEditsTests : IAsyncDisposable
             await package.DisposeAsync();
             throw;
         }
+        _package = package;
 
         vm.SelectedResource = vm.Resources.Single();
         await vm.PendingSelectionTask;
         vm.SelectedResourceInfo.Should().Contain("Damaged zlib stream");
+        return vm;
+    }
+
+    [Fact]
+    public async Task DamagedStoredStream_ValueSetAndSetBack_StaysChanged_AndTheCommitWrites()
+    {
+        // Data read from a damaged zlib stream is not the entry's data as a save keeps it: a commit stores it with a
+        // correct checksum. An edit of the wrapper of such a resource keeps the behavior from before issue #254.
+        var key = new ResourceKey(0x220557DA, 0, 0x7777);
+        var stbl = new StblResource(key, ReadOnlyMemory<byte>.Empty);
+        stbl.Add(1, new string('A', 400));
+        var vm = await OpenDamagedAsync(key, stbl.Data);
         var editor = vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>().Subject;
         editor.Entries.Single().Value = "changed";
         editor.Entries.Single().Value = new string('A', 400);
@@ -411,6 +422,34 @@ public sealed class UndoneEditsTests : IAsyncDisposable
 
         vm.StatusMessage.Should().Be("Changes committed");
         vm.IsPackageDirty.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task DamagedStoredStream_TextTypedBack_EndsTheChange_ButAnApplyOfTheStoredTextStaysChanged()
+    {
+        // An edit that is only in the buffer of the text editor needs no stored data to end: the buffer shows the
+        // wrapper's text again. An Apply writes into the wrapper, and then only a commit ends the change.
+        var key = new ResourceKey(0x03B33DDF, 0, 0x7777);
+        var stored = new string('A', 400);
+        var vm = await OpenDamagedAsync(key, new TextResource(key, ReadOnlyMemory<byte>.Empty) { Text = stored }.Data);
+        var editor = vm.CurrentEditorViewModel.Should().BeOfType<TextEditorViewModel>().Subject;
+
+        editor.Text = stored + "x";
+        vm.IsResourceDirty.Should().BeTrue();
+        editor.Text = stored;
+        HasNoUncommittedChange(vm);
+
+        editor.Text = "applied";
+        editor.ApplyChangesCommand.Execute(null);
+        editor.Text = stored;
+        editor.ApplyChangesCommand.Execute(null);
+        vm.IsResourceDirty.Should().BeTrue("there is no stored data to compare with");
+
+        vm.CommitCommand.Execute(null);
+
+        vm.StatusMessage.Should().Be("Changes committed");
+        vm.IsPackageDirty.Should().BeTrue();
+        new TextResource(key, await _package!.GetResourceDataAsync(_package.Find(key)!)).Text.Should().Be(stored);
     }
 
     // ---- A prompt that is open while the change ends ----
@@ -453,6 +492,9 @@ public sealed class UndoneEditsTests : IAsyncDisposable
         _dialogs.CommitPrompts.Should().ContainSingle();
         vm.IsPackageDirty.Should().BeFalse();
         (await PackageTextAsync()).Should().Be(StoredText);
+        vm.StatusMessage.Should().Be(
+            "Nothing committed: the changes were already committed or dropped while the prompt was open",
+            "the user dropped the edits by hand (only code and tests reach this: the prompt is a modal dialog)");
     }
 
     [Fact]
