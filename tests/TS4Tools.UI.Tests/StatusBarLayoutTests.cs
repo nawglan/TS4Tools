@@ -1,5 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.LogicalTree;
 using AwesomeAssertions;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.Tests.Mocks;
@@ -29,7 +31,8 @@ public sealed class StatusBarLayoutTests
     private const string LongPath =
         "/mnt/games/The Sims 4/Mods/Creators/Some Creator Name/Hair Collection Of The Year/Hair Collection Of The Year.package";
 
-    private static Task WithWindowAsync(double width, string status, string path, Action<MainWindow, TextBlock, TextBlock> test) =>
+    private static Task WithWindowAsync(double width, string status, string path, Action<MainWindow, TextBlock, TextBlock> test,
+        bool filterHint = false) =>
         PreviewLayoutTests.InSessionAsync(() =>
         {
             var settings = new AppSettings
@@ -58,6 +61,12 @@ public sealed class StatusBarLayoutTests
                 created.GetAwaiter().GetResult();
                 viewModel.PackagePath = path;
                 viewModel.StatusMessage = status;
+                if (filterHint)
+                {
+                    // The hint shows while the filter strip is hidden and the filter is on.
+                    viewModel.ShowBottomPanel = false;
+                    viewModel.Filter.IsEnabled = true;
+                }
                 window.UpdateLayout();
                 test(window, window.FindControl<TextBlock>("StatusTextBlock")!, window.FindControl<TextBlock>("PackagePathTextBlock")!);
             }
@@ -179,6 +188,113 @@ public sealed class StatusBarLayoutTests
             (line.Start + line.Width).Should().BeApproximately(path.Bounds.Width, 1);
         });
 
+    /// <summary>
+    /// Issue #253: in a narrow window the count, the filter hint and the minimum of the path used the whole width, and
+    /// the status got none. A text with no width has no tooltip either. Now the items of fixed width keep their width,
+    /// the status gets its minimum (or what is left), and the path gets what is left after that, up to its minimum.
+    /// </summary>
+    [Theory]
+    [InlineData(300)]
+    [InlineData(350)]
+    [InlineData(400)]
+    public Task NarrowWindow_WithTheFilterHint_GivesTheStatusAWidth(double width) =>
+        WithWindowAsync(width, LongStatus, LongPath, (window, status, path) =>
+        {
+            var hint = window.FindControl<TextBlock>("HiddenFilterHint")!;
+            var count = window.FindControl<TextBlock>("ResourceCountTextBlock")!;
+            var items = window.FindControl<StackPanel>("StatusFixedItems")!;
+            var panel = window.FindControl<StatusBarPanel>("StatusBar")!;
+            hint.IsVisible.Should().BeTrue("the test needs the filter hint");
+
+            hint.Bounds.Width.Should().BeApproximately(NeededWidth(hint), 1, "the hint keeps its width");
+            count.Bounds.Width.Should().BeApproximately(NeededWidth(count), 1, "the count keeps its width");
+            var fixedWidth = items.Bounds.Width;
+            fixedWidth.Should().BeApproximately(hint.Bounds.Width + 16 + count.Bounds.Width + 32, 1);
+
+            var room = panel.Bounds.Width - fixedWidth;
+            room.Should().BeGreaterThan(0, "the items of fixed width fit in these windows");
+            status.Bounds.Width.Should().BeGreaterThan(0);
+            status.Bounds.Width.Should().BeApproximately(Math.Min(panel.MinStatusWidth, room), 1,
+                "the status gets its minimum before the path gets its minimum");
+            path.Bounds.Width.Should().BeApproximately(Math.Min(panel.MinTrailingWidth, room - status.Bounds.Width), 1,
+                "the path gets what is left, up to its minimum");
+            ToolTip.GetTip(status).Should().Be(LongStatus, "a cut status has its full text as a tooltip");
+
+            foreach (var child in new Control[] { status, items, path })
+            {
+                child.Bounds.X.Should().BeGreaterThanOrEqualTo(0, "{0} is inside the panel", child.Name);
+                child.Bounds.Right.Should().BeLessThanOrEqualTo(panel.Bounds.Width + 0.5, "{0} is inside the panel", child.Name);
+            }
+            // The visual order: status, hint, count, path.
+            items.Bounds.X.Should().BeApproximately(status.Bounds.Right, 0.5);
+            path.Bounds.X.Should().BeGreaterThanOrEqualTo(items.Bounds.Right - 0.5);
+        }, filterHint: true);
+
+    /// <summary>
+    /// While busy the progress (a bar of 160 pixels, its count and Stop) is in the items of fixed width, and the path is
+    /// hidden. In a window too narrow for the items, they get the whole width and clip their end; the status and the
+    /// path get none, and every child stays inside the panel.
+    /// </summary>
+    [Theory]
+    [InlineData(1270)]
+    [InlineData(250)]
+    public Task Busy_ProgressKeepsItsWidth_AndThePathIsHidden(double width) =>
+        WithWindowAsync(width, "Ready", LongPath, (window, status, path) =>
+        {
+            var viewModel = (MainWindowViewModel)window.DataContext!;
+            using var busy = viewModel.TryBeginBusy("Duplicating", "resources");
+            busy.Should().NotBeNull();
+            busy!.Report(12, 40);
+            window.UpdateLayout();
+
+            var items = window.FindControl<StackPanel>("StatusFixedItems")!;
+            var progress = window.FindControl<StackPanel>("BusyProgressPanel")!;
+            var panel = window.FindControl<StatusBarPanel>("StatusBar")!;
+            path.IsVisible.Should().BeFalse("the path is hidden while busy");
+            progress.IsVisible.Should().BeTrue();
+            items.ClipToBounds.Should().BeTrue("what does not fit is cut, not drawn over the window edge");
+
+            var itemsNeed = progress.Bounds.Width + 16 + window.FindControl<TextBlock>("ResourceCountTextBlock")!.Bounds.Width + 32;
+            if (panel.Bounds.Width >= itemsNeed)
+            {
+                items.Bounds.Width.Should().BeApproximately(itemsNeed, 1, "the progress and the count keep their width");
+                status.Bounds.Width.Should().BeApproximately(panel.Bounds.Width - itemsNeed, 1, "the status has the rest");
+                ShownText(status).Should().StartWith("Duplicating");
+            }
+            else
+            {
+                items.Bounds.Width.Should().BeApproximately(panel.Bounds.Width, 0.5, "the items get the whole width");
+                status.Bounds.Width.Should().Be(0);
+                items.Bounds.X.Should().Be(0);
+            }
+
+            foreach (var child in new Control[] { status, items })
+            {
+                child.Bounds.X.Should().BeGreaterThanOrEqualTo(0);
+                child.Bounds.Right.Should().BeLessThanOrEqualTo(panel.Bounds.Width + 0.5);
+            }
+        });
+
+    /// <summary>The split follows a status that grows and then shrinks again, in a narrow window.</summary>
+    [Fact]
+    public Task NarrowWindow_StatusThatGrowsAndShrinks_MovesTheSplitBothWays() =>
+        WithWindowAsync(560, "Ready", LongPath, (window, status, path) =>
+        {
+            var viewModel = (MainWindowViewModel)window.DataContext!;
+            var readyPath = path.Bounds.Width;
+            status.Bounds.Width.Should().BeGreaterThanOrEqualTo(NeededWidth(status) - 0.5, "a short status is not cut");
+            readyPath.Should().BeGreaterThan(200, "the path has more than its minimum next to a short status");
+
+            viewModel.StatusMessage = LongStatus;
+            window.UpdateLayout();
+            path.Bounds.Width.Should().BeApproximately(160, 1, "the path gave way down to its minimum");
+            path.Bounds.Width.Should().BeLessThan(readyPath);
+
+            viewModel.StatusMessage = "Ready";
+            window.UpdateLayout();
+            path.Bounds.Width.Should().BeApproximately(readyPath, 0.5, "the path gets its width back");
+        });
+
     [Fact]
     public Task EmptyStatus_HasNoTooltip() =>
         WithWindowAsync(1270, "", LongPath, (_, status, _) =>
@@ -186,10 +302,53 @@ public sealed class StatusBarLayoutTests
             ToolTip.GetTip(status).Should().BeNull();
         });
 
-    // The panel alone, with two elements that ask for a known width (300 and 400) and accept a narrower arrange, as a
-    // text with trimming does. The theory below proves the arithmetic of the split. It does not prove that the panel
-    // measures its children in the right way: Panel_AChildThatNeedsMore_... and the window test
-    // StatusThatGrows_... do that.
+    /// <summary>
+    /// Issue #253: Edit > Copy Status Line and the context menu of the status run the copy command, the tooltip stays,
+    /// and Ctrl+Shift+L is the gesture of no other menu item.
+    /// </summary>
+    [Fact]
+    public Task CopyStatus_IsOnTheEditMenu_AndOnTheContextMenuOfTheStatus_WithAGestureOfItsOwn() =>
+        WithWindowAsync(500, LongStatus, LongPath, (window, status, _) =>
+        {
+            var viewModel = (MainWindowViewModel)window.DataContext!;
+            ToolTip.GetTip(status).Should().Be(LongStatus, "the tooltip stays");
+
+            var menuItem = window.FindControl<MenuItem>("CopyStatusMenuItem")!;
+            menuItem.Command.Should().BeSameAs(viewModel.CopyStatusCommand);
+            menuItem.InputGesture.Should().Be(new KeyGesture(Key.L, KeyModifiers.Control | KeyModifiers.Shift));
+            menuItem.FindLogicalAncestorOfType<MenuItem>()!.Header.Should().Be("_Edit");
+
+            // The binding of a context menu resolves when it opens, as after a right-click.
+            status.ContextMenu!.Open(status);
+            var contextItem = status.ContextMenu.Items.OfType<MenuItem>().Should().ContainSingle().Subject;
+            contextItem.Header.Should().Be("_Copy");
+            contextItem.Command.Should().BeSameAs(viewModel.CopyStatusCommand);
+            contextItem.IsEffectivelyEnabled.Should().BeTrue("the status is not empty");
+            status.ContextMenu.Close();
+            contextItem.InputGesture.Should().Be(menuItem.InputGesture);
+
+            // Each gesture of the main menu belongs to one command. The browser context menu repeats some of them for
+            // the same commands, so it does not count.
+            var gestures = AllMenuItems(window.FindControl<Menu>("MainMenu")!.Items)
+                .Concat([contextItem])
+                .Where(item => item.InputGesture != null)
+                .GroupBy(item => item.InputGesture!.ToString());
+            foreach (var gesture in gestures)
+                gesture.Select(item => item.Command).Distinct().Should().ContainSingle("{0} runs one command", gesture.Key);
+        });
+
+    private static IEnumerable<MenuItem> AllMenuItems(IEnumerable<object?> items)
+    {
+        foreach (var item in items.OfType<MenuItem>())
+        {
+            yield return item;
+            foreach (var child in AllMenuItems(item.Items)) yield return child;
+        }
+    }
+
+    // The panel alone, with elements that ask for a known width and accept a narrower arrange, as a text with trimming
+    // does. The theories below prove the arithmetic of the split. They do not prove that the panel measures its
+    // children in the right way: Panel_AChildThatNeedsMore_... and the window test StatusThatGrows_... do that.
 
     private sealed class Elastic(double wanted) : Control
     {
@@ -206,17 +365,31 @@ public sealed class StatusBarLayoutTests
         protected override Size MeasureOverride(Size availableSize) => new(Math.Min(Wanted, availableSize.Width), 20);
     }
 
+    private static Elastic Trailing(double wanted)
+    {
+        var element = new Elastic(wanted);
+        StatusBarPanel.SetRole(element, StatusBarRole.Trailing);
+        return element;
+    }
+
+    private static Elastic Fixed(double wanted)
+    {
+        var element = new Elastic(wanted);
+        StatusBarPanel.SetRole(element, StatusBarRole.Fixed);
+        return element;
+    }
+
     /// <summary>
     /// The need of a child grows while the child fills its width already. In the width that it has, the child asks
     /// for the same size before and after, so a panel that measured its children in those widths would not be
-    /// measured again, and the split would stay as it was.
+    /// measured again, and the split would stay as it was. The need then shrinks again, and the split follows.
     /// </summary>
     [Fact]
     public Task Panel_AChildThatNeedsMore_WhileItFillsItsWidth_GetsTheWidthFromTheTrailingChild() =>
         PreviewLayoutTests.InSessionAsync(() =>
         {
             var leading = new Elastic(400);
-            var trailing = new Elastic(400);
+            var trailing = Trailing(400);
             var panel = new StatusBarPanel { Children = { leading, trailing } };
             var window = new Window { Width = 600, Height = 100, Content = panel };
             try
@@ -233,6 +406,12 @@ public sealed class StatusBarLayoutTests
 
                 leading.Bounds.Width.Should().Be(430);
                 trailing.Bounds.Width.Should().Be(width - 430);
+
+                leading.Wanted = 100;
+                window.UpdateLayout();
+
+                trailing.Bounds.Width.Should().Be(400, "the trailing child gets its need back");
+                leading.Bounds.Width.Should().Be(width - 400, "and the status side has the spare width");
             }
             finally
             {
@@ -243,8 +422,9 @@ public sealed class StatusBarLayoutTests
     private static (Rect Leading, Rect Trailing) Arrange(double width, double minTrailingWidth = 160)
     {
         var leading = new Elastic(300);
-        var trailing = new Elastic(400);
-        var panel = new StatusBarPanel { MinTrailingWidth = minTrailingWidth, Children = { leading, trailing } };
+        var trailing = Trailing(400);
+        // No minimum for the status: these rows are the rules of issue #251, from when the panel had two children.
+        var panel = new StatusBarPanel { MinTrailingWidth = minTrailingWidth, MinStatusWidth = 0, Children = { leading, trailing } };
         panel.Measure(new Size(width, 20));
         panel.Arrange(new Rect(0, 0, width, 20));
         return (leading.Bounds, trailing.Bounds);
@@ -274,15 +454,140 @@ public sealed class StatusBarLayoutTests
             trailing.Width.Should().Be(trailingWidth);
         });
 
-    [Fact]
-    public Task Panel_WithAThirdChild_Throws() =>
+    private static (Rect Status, Rect Fixed, Rect Trailing) ArrangeThree(double width, double statusNeed)
+    {
+        var status = new Elastic(statusNeed);
+        var items = Fixed(100);
+        var trailing = Trailing(400);
+        // The order in the markup does not matter: the role does.
+        var panel = new StatusBarPanel { Children = { trailing, items, status } };
+        panel.MinStatusWidth.Should().Be(120);
+        panel.MinTrailingWidth.Should().Be(160);
+        panel.Measure(new Size(width, 20));
+        panel.Arrange(new Rect(0, 0, width, 20));
+        return (status.Bounds, items.Bounds, trailing.Bounds);
+    }
+
+    /// <summary>
+    /// Issue #253, the order with three roles (a status that needs 300, items of fixed width that need 100, a path
+    /// that needs 400; the minimums are 120 for the status and 160 for the path): the items of fixed width, the
+    /// minimum of the status, the minimum of the path, the rest of the status, the rest of the path. Each group of
+    /// rows is one step of giving way. The status is at 0, the items of fixed width follow it, and the path is at the
+    /// right edge.
+    /// </summary>
+    [Theory]
+    // Everything fits: the status has the spare width, so the items are next to the path.
+    [InlineData(1000, 500, 100, 400)]
+    [InlineData(800, 300, 100, 400)]
+    // The path gives way first, down to its minimum.
+    [InlineData(700, 300, 100, 300)]
+    [InlineData(560, 300, 100, 160)]
+    // Then the status gives way, down to its minimum.
+    [InlineData(500, 240, 100, 160)]
+    [InlineData(380, 120, 100, 160)]
+    // Then the path gives way below its minimum.
+    [InlineData(300, 120, 100, 80)]
+    [InlineData(220, 120, 100, 0)]
+    // Then the status gives way below its minimum.
+    [InlineData(150, 50, 100, 0)]
+    [InlineData(100, 0, 100, 0)]
+    // Less room than the items of fixed width need: they get the whole width (and clip in the window).
+    [InlineData(60, 0, 60, 0)]
+    [InlineData(0, 0, 0, 0)]
+    public Task Panel_WithThreeRoles_GivesTheWidthInTheOrderOfTheRules(
+        double width, double statusWidth, double fixedWidth, double trailingWidth) =>
         PreviewLayoutTests.InSessionAsync(() =>
         {
-            var panel = new StatusBarPanel { Children = { new Border(), new Border(), new Border() } };
+            var (status, items, trailing) = ArrangeThree(width, 300);
+
+            status.Should().Be(new Rect(0, 0, statusWidth, 20));
+            items.Should().Be(new Rect(statusWidth, 0, fixedWidth, 20));
+            trailing.Should().Be(new Rect(width - trailingWidth, 0, trailingWidth, 20));
+            (statusWidth + fixedWidth + trailingWidth).Should().Be(width, "the three fill the panel");
+        });
+
+    [Theory]
+    // A status shorter than its minimum keeps only its own width, and the path gets the rest.
+    [InlineData(50, 300, 50, 150)]
+    [InlineData(50, 200, 50, 50)]
+    // An empty status needs no minimum.
+    [InlineData(0, 300, 0, 200)]
+    [InlineData(0, 150, 0, 50)]
+    public Task Panel_AStatusThatNeedsLessThanItsMinimum_KeepsOnlyItsNeed(
+        double statusNeed, double width, double statusWidth, double trailingWidth) =>
+        PreviewLayoutTests.InSessionAsync(() =>
+        {
+            var (status, items, trailing) = ArrangeThree(width, statusNeed);
+
+            items.Width.Should().Be(100, "the items of fixed width keep their width");
+            trailing.Width.Should().Be(trailingWidth);
+            trailing.Right.Should().Be(width);
+            // The status has its need, and nothing is spare: the items follow the status.
+            status.Width.Should().Be(statusWidth);
+            items.X.Should().Be(statusWidth);
+        });
+
+    [Fact]
+    public Task Panel_WithTwoChildrenOfOneRole_Throws() =>
+        PreviewLayoutTests.InSessionAsync(() =>
+        {
+            // The first and the last child have no role set, so both have the role Status.
+            var panel = new StatusBarPanel { Children = { new Border(), Trailing(10), new Border() } };
 
             var measure = () => panel.Measure(new Size(100, 20));
 
-            measure.Should().Throw<InvalidOperationException>("a third child would never be shown");
+            measure.Should().Throw<InvalidOperationException>("only one of the two status children would be shown")
+                .WithMessage("*Status*");
+        });
+
+    [Fact]
+    public Task Panel_WithAMissingRole_GivesTheOthersTheirWidth() =>
+        PreviewLayoutTests.InSessionAsync(() =>
+        {
+            var items = Fixed(100);
+            var trailing = Trailing(400);
+            var panel = new StatusBarPanel { Children = { items, trailing } };
+            panel.Measure(new Size(1000, 20));
+            panel.Arrange(new Rect(0, 0, 1000, 20));
+
+            items.Bounds.Should().Be(new Rect(500, 0, 100, 20), "the items are next to the path, as with a status");
+            trailing.Bounds.Should().Be(new Rect(600, 0, 400, 20));
+        });
+
+    [Fact]
+    public Task Panel_AChangedMinimumOrRole_LaysThePanelOutAgain() =>
+        PreviewLayoutTests.InSessionAsync(() =>
+        {
+            var status = new Elastic(300);
+            var trailing = Trailing(400);
+            var panel = new StatusBarPanel { Children = { status, trailing } };
+            var window = new Window { Width = 400, Height = 100, Content = panel };
+            try
+            {
+                window.Show();
+                window.UpdateLayout();
+                var width = panel.Bounds.Width;
+                trailing.Bounds.Width.Should().Be(160);
+
+                panel.MinStatusWidth = width - 100;
+                window.UpdateLayout();
+                status.Bounds.Width.Should().Be(width - 100, "the status minimum comes before the path minimum");
+                trailing.Bounds.Width.Should().Be(100);
+
+                panel.MinStatusWidth = 0;
+                panel.MinTrailingWidth = 300;
+                window.UpdateLayout();
+                trailing.Bounds.Width.Should().Be(300);
+
+                StatusBarPanel.SetRole(trailing, StatusBarRole.Fixed);
+                window.UpdateLayout();
+                trailing.Bounds.Width.Should().Be(width, "items of fixed width get all that they need, up to the whole width");
+                trailing.Bounds.X.Should().Be(0, "with no room left for the status");
+            }
+            finally
+            {
+                window.Close();
+            }
         });
 
     [Theory]
@@ -292,7 +597,18 @@ public sealed class StatusBarLayoutTests
     public Task Panel_RefusesAMinimumThatIsNotAWidth(double width) =>
         PreviewLayoutTests.InSessionAsync(() =>
         {
-            var set = () => new StatusBarPanel { MinTrailingWidth = width };
+            var setTrailing = () => new StatusBarPanel { MinTrailingWidth = width };
+            var setStatus = () => new StatusBarPanel { MinStatusWidth = width };
+
+            setTrailing.Should().Throw<ArgumentException>();
+            setStatus.Should().Throw<ArgumentException>();
+        });
+
+    [Fact]
+    public Task Panel_RefusesARoleThatIsNotDefined() =>
+        PreviewLayoutTests.InSessionAsync(() =>
+        {
+            var set = () => StatusBarPanel.SetRole(new Border(), (StatusBarRole)7);
 
             set.Should().Throw<ArgumentException>();
         });

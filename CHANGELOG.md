@@ -191,6 +191,14 @@ Application (`TS4Tools.UI`), paths in error text:
   with `%USERPROFILE%`, so you can paste it into Explorer. Other text, for example the window title, the recent
   files list and "Saved" or "Exported" messages, does not change.
 
+Application (`TS4Tools.UI`), status bar:
+
+- In a narrow window the status keeps 120 pixels (or less, when the status is shorter) before the path of the package
+  keeps its 160 pixels. Before, the count, the filter hint and the path could take the whole width, and the status
+  was not shown at all (#253).
+- Edit > Copy Status Line (Ctrl+Shift+L), and Copy in the context menu of the status, put the full status on the
+  clipboard, also when the status bar cuts it. The status does not change (#253).
+
 Application (`TS4Tools.UI`), uncommitted edits and a change from outside the editor:
 
 - Replace Resource, the hex editor, and the commit of the text editor or a helper now ask "Commit changes to ...?"

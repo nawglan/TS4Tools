@@ -66,6 +66,11 @@
                           IsChecked="{Binding IsSelectionDeleted, Mode=OneWay}" IsEnabled="{Binding HasSelectedResource}" />
                 <Separator />
                 <MenuItem Header="Copy Resource _Key" Command="{Binding CopyResourceKeyCommand}" InputGesture="Ctrl+Shift+C" IsEnabled="{Binding HasSelectedResource}" />
+                <!-- The full text of the status bar, also when it is cut (issue #253). No legacy counterpart: s4pe
+                     has no status bar for these texts. The legacy Edit menu has no mnemonic L, and legacy has no
+                     Ctrl+Shift+L (s4pe/MenuBarWidget/MenuBarWidget.Designer.cs lines 342-375, 401-590). Its Resource
+                     menu has De&leted, which is Dele_ted in this menu. -->
+                <MenuItem x:Name="CopyStatusMenuItem" Header="Copy Status _Line" Command="{Binding CopyStatusCommand}" InputGesture="Ctrl+Shift+L" />
                 <Separator />
                 <!-- Source: legacy_references/Sims4Tools/s4pe/MainForm.cs keyboard shortcuts -->
                 <!-- Insert or Ctrl+Shift+M to import resource -->
@@ -206,20 +211,45 @@
 
         <!-- Status Bar -->
         <Border DockPanel.Dock="Bottom" Background="{DynamicResource SystemControlBackgroundChromeMediumBrush}" Padding="8,4">
-            <!-- Leading side: the status, the progress, the filter hint and the count. Trailing side: the path.
-                 When both do not fit, the path gives way first (it is trimmed at its start, so the file name stays),
-                 then the status is trimmed with an ellipsis; each trimmed text has its full text as a tooltip (issue
-                 #251). The progress, the hint and the count keep their width.
+            <!-- Three roles (StatusBarPanel.Role): the status at the left, then the items that keep their width (the
+                 progress, the filter hint and the count), then the path at the right edge. When they do not fit, the
+                 path gives way first, down to 160 pixels, then the status, down to 120 pixels, then the path, then
+                 the status (issues #251 and #253). The path is cut at its start (the file name stays), the status
+                 with an ellipsis at its end, and each cut text has its full text as a tooltip. Edit > Copy Status
+                 Line and the context menu of the status put the full status on the clipboard (issue #253).
                  No legacy counterpart: s4pe has no status bar for these texts (its progress label is lbProgress,
                  legacy_references/Sims4Tools/s4pe/MainForm.cs lines 107, 1985, 2056, 2064). -->
-            <ctrl:StatusBarPanel>
-                <DockPanel>
-                    <TextBlock x:Name="ResourceCountTextBlock" DockPanel.Dock="Right"
-                               Text="{Binding ResourceCount, StringFormat='Resources: {0}'}"
-                               Margin="16,0" VerticalAlignment="Center" IsVisible="{Binding HasOpenPackage}" />
+            <ctrl:StatusBarPanel x:Name="StatusBar">
+                <TextBlock x:Name="StatusTextBlock" Text="{Binding StatusMessage}" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           ToolTip.Tip="{Binding StatusMessage, Converter={x:Static ctrl:NullWhenEmptyConverter.Instance}}">
+                    <TextBlock.ContextMenu>
+                        <ContextMenu x:Name="StatusContextMenu">
+                            <MenuItem Header="_Copy" Command="{Binding CopyStatusCommand}" InputGesture="Ctrl+Shift+L" />
+                        </ContextMenu>
+                    </TextBlock.ContextMenu>
+                </TextBlock>
+                <!-- In a window too narrow for these items, the end of them is cut (ClipToBounds): the count first,
+                     then the hint. -->
+                <StackPanel x:Name="StatusFixedItems" ctrl:StatusBarPanel.Role="Fixed" Orientation="Horizontal"
+                            ClipToBounds="True">
+                    <!-- Progress of the operation that holds the busy state (a save or a batch): its count (resources
+                         written, the file being replaced, items done), or a busy bar without a count, and Stop (also
+                         Escape). Stop is disabled while a save replaces the file. No legacy counterpart: s4pe only shows a
+                         wait cursor (MainForm.cs lines 853-863) and cannot stop. -->
+                    <StackPanel x:Name="BusyProgressPanel" Orientation="Horizontal" Spacing="8"
+                                Margin="16,0,0,0" VerticalAlignment="Center" IsVisible="{Binding IsBusy}">
+                        <ProgressBar x:Name="BusyProgressBar" Width="160" MinWidth="160" VerticalAlignment="Center"
+                                     Minimum="0" Maximum="{Binding ProgressMaximum}" Value="{Binding ProgressValue}"
+                                     IsIndeterminate="{Binding IsProgressIndeterminate}" />
+                        <TextBlock Text="{Binding ProgressText}" VerticalAlignment="Center" />
+                        <Button x:Name="StopBusyButton" Content="Stop" Command="{Binding StopBusyCommand}"
+                                Cursor="Hand" Padding="8,0" VerticalAlignment="Center"
+                                ToolTip.Tip="Stop after the current item (Esc). What was done before is kept." />
+                    </StackPanel>
                     <!-- With the bottom strip hidden (View menu) nothing else says that the list is filtered.
                          No legacy counterpart: the s4pe filter strip cannot be hidden. -->
-                    <TextBlock x:Name="HiddenFilterHint" DockPanel.Dock="Right"
+                    <TextBlock x:Name="HiddenFilterHint"
                                Text="{Binding VisibleCount, StringFormat='Filter on: {0} shown'}"
                                ToolTip.Tip="The resource filter is on. Show it with View > Package Info and Filter (F8)."
                                Margin="16,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold">
@@ -231,28 +261,14 @@
                             </MultiBinding>
                         </TextBlock.IsVisible>
                     </TextBlock>
-                    <!-- Progress of the operation that holds the busy state (a save or a batch): its count (resources
-                         written, the file being replaced, items done), or a busy bar without a count, and Stop (also
-                         Escape). Stop is disabled while a save replaces the file. No legacy counterpart: s4pe only shows a
-                         wait cursor (MainForm.cs lines 853-863) and cannot stop. -->
-                    <StackPanel x:Name="BusyProgressPanel" DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8"
-                                Margin="16,0,0,0" VerticalAlignment="Center" IsVisible="{Binding IsBusy}">
-                        <ProgressBar x:Name="BusyProgressBar" Width="160" MinWidth="160" VerticalAlignment="Center"
-                                     Minimum="0" Maximum="{Binding ProgressMaximum}" Value="{Binding ProgressValue}"
-                                     IsIndeterminate="{Binding IsProgressIndeterminate}" />
-                        <TextBlock Text="{Binding ProgressText}" VerticalAlignment="Center" />
-                        <Button x:Name="StopBusyButton" Content="Stop" Command="{Binding StopBusyCommand}"
-                                Cursor="Hand" Padding="8,0" VerticalAlignment="Center"
-                                ToolTip.Tip="Stop after the current item (Esc). What was done before is kept." />
-                    </StackPanel>
-                    <TextBlock x:Name="StatusTextBlock" Text="{Binding StatusMessage}" VerticalAlignment="Center"
-                               TextTrimming="CharacterEllipsis"
-                               ToolTip.Tip="{Binding StatusMessage, Converter={x:Static ctrl:NullWhenEmptyConverter.Instance}}" />
-                </DockPanel>
+                    <TextBlock x:Name="ResourceCountTextBlock"
+                               Text="{Binding ResourceCount, StringFormat='Resources: {0}'}"
+                               Margin="16,0" VerticalAlignment="Center" IsVisible="{Binding HasOpenPackage}" />
+                </StackPanel>
                 <!-- Hidden while busy: in a narrow window a long path leaves no room for "Saving <file>...".
                      LeadingCharacterEllipsis keeps the end of the text, which holds the file name. The text is
                      at the right side of its width, so that a cut path still ends at the edge of the window. -->
-                <TextBlock x:Name="PackagePathTextBlock" Text="{Binding PackagePath}"
+                <TextBlock x:Name="PackagePathTextBlock" ctrl:StatusBarPanel.Role="Trailing" Text="{Binding PackagePath}"
                            VerticalAlignment="Center" Opacity="0.7" TextTrimming="LeadingCharacterEllipsis"
                            TextAlignment="Right"
                            ToolTip.Tip="{Binding PackagePath, Converter={x:Static ctrl:NullWhenEmptyConverter.Instance}}">

@@ -50,6 +50,8 @@ The original s4pe (Sims 4 Package Editor), based on the s4pi (Sims 4 Package Int
   and the choice is kept between runs. The resource list and the preview panel cannot both be hidden: hiding the second one
   shows the first again. While the filter strip is hidden and the filter is on, the status bar says so and gives the
   number of resources shown
+- Copy the status (a TS4Tools addition): Edit > Copy Status Line (Ctrl+Shift+L), or Copy in the context menu of the
+  status, puts the full status on the clipboard, also when the status bar cuts it
 - `TS4Tools.Compatibility`: the s4pi public API (`s4pi.Interfaces`, `s4pi.Package`, `s4pi.WrapperDealer`, …) for recompiled plugins.
   Legacy-style wrapper plugins (`AResourceHandler` + `AResource`) placed in the `Wrappers` folder are used by the app's Value
   view, property grid and commit for resource types no built-in wrapper handles. **Binary compatibility with the original
