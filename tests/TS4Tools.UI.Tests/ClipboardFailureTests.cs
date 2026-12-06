@@ -489,9 +489,12 @@ public sealed class ClipboardFailureTests
             {
                 var button = dialog.GetLogicalDescendants().OfType<Button>().ElementAt(index);
                 button.Content.Should().Be(label);
+                dialog.IsVisible.Should().BeTrue();
 
                 button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
 
+                // A click that left the window open would make every commit and save question wait forever.
+                dialog.IsVisible.Should().BeFalse("a click closes the dialog");
                 result().Should().Be(index);
                 DialogService.ToCommitPromptResult(result()).Should().Be(expected);
             }

@@ -25,14 +25,18 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// document <see cref="XmlLayout.TryPrettyPrint(string, out string)"/> refuses is shown as stored with the toggle disabled. An edit made
 /// in the pretty view is collapsed back to the single-line form on Apply (<see cref="XmlLayout.TryCollapse(string, out string)"/>), or
 /// written as typed if it is no longer well-formed XML; an edit made in the as-stored view is written as typed. After
-/// Apply the editor shows the newly stored text, pretty-printed again in the pretty view.</para>
+/// Apply the editor shows the newly stored text, pretty-printed again in the pretty view. While an edit typed in the
+/// pretty view lasts, the view stays pretty even after the grid wrote a text with no pretty form, and Apply collapses
+/// that edit. As soon as the text holds no edit, the view goes back to as stored (<see cref="UpdateStats"/>).</para>
 /// <para>The editor says why: <see cref="PrettyPrintUnavailableReason"/> (in the toggle's tooltip) is the formatter's
 /// reason for showing a text as stored, and <see cref="MalformedWarning"/> is shown while an edit in the pretty view
 /// cannot be collapsed, before Apply or Commit stores it as typed.</para>
 /// <para>A planned difference from legacy (issue #258): the property grid edits the same wrapper, and the editor
 /// follows those edits (<see cref="OnResourceChanged"/>). A field that the user did not edit in the editor (the text,
 /// the BOM) shows the new value. A text that the user edited stays as typed, and <see cref="OutsideChangeWarning"/>
-/// says that Apply or Commit writes it over the change. A change of the grid that makes the buffer equal to the wrapper
+/// says that Apply or Commit writes it over the change. A text typed in the pretty view keeps that view, also when the
+/// new text has no pretty form: Apply collapses the typed text, and the view goes back to as stored as soon as the text
+/// holds no edit. A change of the grid that makes the buffer equal to the wrapper
 /// ends the edits of the buffer with no <see cref="PendingEditsEnded"/>: the wrapper reports the write itself. Legacy has no such case: its text control is read-only
 /// (legacy_references/Sims4Tools/s4pe/BuiltInValueControl.cs lines 474-534, TextControl), so only the grid edits a
 /// text. Before this, the editor kept its old copy, and an Apply or a Commit wrote it over the edit of the grid with no
@@ -280,7 +284,7 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
             {
                 // Keep the typed text and the view it was typed in: Apply collapses an edit made in the pretty view.
                 // That holds also when the new text has no pretty form: the shown text is then the text as stored,
-                // and the view goes back to as stored when the edits end (UpdateModified).
+                // and the view goes back to as stored as soon as the text holds no edit (UpdateStats).
                 _shownText = IsPrettyPrinted && EnsurePrettyText() ? _prettyText! : _storedText;
                 OutsideChangeWarning = OutsideTextChangeWarning;
             }
@@ -397,16 +401,14 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
 
         if (!IsModified) return false;
         IsModified = false;
-        // The pretty view stays set while an edit typed in it lasts, also when the grid wrote a text with no pretty
-        // form (OnResourceChanged). With the edit gone, show that text as stored: the text is the same, and a later
-        // edit is made in the as-stored view, so Apply writes it as typed.
-        if (IsPrettyPrinted && !EnsurePrettyText()) ShowView(false);
         return true;
     }
 
     /// <summary>
     /// Updates the counts and the warnings after a change of the text, and follows the buffer with
-    /// <see cref="UpdateModified"/>.
+    /// <see cref="UpdateModified"/>. The pretty view of a stored text with no pretty form lasts only while the text
+    /// holds an edit typed in that view (Apply collapses that edit). As soon as the text holds no edit, this shows the
+    /// text as stored.
     /// </summary>
     /// <returns>The result of <see cref="UpdateModified"/>: true when this call ended the edits of the buffer.</returns>
     private bool UpdateStats()
@@ -420,6 +422,15 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
         // The editor sets IsModified itself for its own changes of the text; for an edit of the user it follows the
         // buffer (UpdateModified).
         var textEdited = IsTextEdited();
+
+        // The pretty view stays set while an edit typed in it lasts, also when the grid wrote a text with no pretty
+        // form (OnResourceChanged). As soon as the text holds no edit (a BOM edit can still last), show that text as
+        // stored: the text is the same, and a later edit is made in the as-stored view, so Apply writes it as typed.
+        if (!textEdited && _resource != null && !_switchingView && IsPrettyPrinted && !EnsurePrettyText())
+        {
+            ShowView(false);
+        }
+
         var edited = _resource != null && !_switchingView && textEdited;
         var ended = UpdateModified(textEdited);
 

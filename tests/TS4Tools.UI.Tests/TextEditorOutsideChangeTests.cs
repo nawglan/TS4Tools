@@ -440,6 +440,47 @@ public sealed class TextEditorOutsideChangeTests
         resource.Text.Should().Be(SingleLineXml.Replace("0xE48E6A4E", "0x12345678", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void PrettyView_Conflict_NewTextWithNoPrettyForm_TextEditEndsWhileBomEditLasts_ApplyKeepsTheLineBreaks()
+    {
+        // The BOM edit keeps the edits of the buffer, but the text holds no edit: the view goes back to as stored,
+        // and Apply writes the grid's text as it is, with the toggled BOM.
+        var multiLine = Pretty(OtherSingleLineXml);
+        var resource = Resource(SingleLineXml);
+        using var w = new Watched(resource, prettyPrint: true);
+        w.Editor.Text = w.Editor.Text.Replace("0xE48E6A4E", "0x12345678", StringComparison.Ordinal);
+        w.Editor.HasBom = true;
+        resource.Text = multiLine;
+        XmlLayout.TryPrettyPrint(multiLine, out _, out _).Should().BeFalse("the test needs a text with no pretty form");
+
+        w.Editor.Text = multiLine;
+
+        w.Editor.IsModified.Should().BeTrue("the BOM edit lasts");
+        w.Editor.IsPrettyPrinted.Should().BeFalse("the text holds no edit and has no pretty form");
+
+        w.Editor.ApplyChangesCommand.Execute(null);
+
+        resource.Text.Should().Be(multiLine, "the only edit left was the BOM");
+        resource.HasBom.Should().BeTrue();
+    }
+
+    [Fact]
+    public void PrettyView_GridWritesTheTypedTextWithNoPrettyForm_ViewGoesBackToAsStored_Silently()
+    {
+        var resource = Resource(SingleLineXml);
+        using var w = new Watched(resource, prettyPrint: true);
+        w.Editor.Text = w.Editor.Text.Replace("0xE48E6A4E", "0x12345678", StringComparison.Ordinal);
+        var typed = w.Editor.Text;
+        XmlLayout.TryPrettyPrint(typed, out _, out _).Should().BeFalse("the test needs a text with no pretty form");
+
+        resource.Text = typed;
+
+        w.Editor.IsPrettyPrinted.Should().BeFalse();
+        w.Editor.IsModified.Should().BeFalse();
+        w.Editor.Text.Should().Be(typed);
+        w.Ended.Should().Be(0, "the wrapper reports the write of the grid itself");
+    }
+
     // ---- The editor's own writes, and the subscription ----
 
     [Fact]
