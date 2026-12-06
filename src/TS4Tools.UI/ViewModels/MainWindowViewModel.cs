@@ -439,9 +439,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             // resource was replaced from there meanwhile, the change asked about the same edits first and they were
             // committed or discarded then (ChangeFromOutsideEditorAsync), or a merge of names dropped them with the
             // data they were made on (EndOutsideChangeAsync). A save or a close can also ask about them meanwhile.
-            // The edits also end when the user drops them in the editor (a Revert, an Apply that leaves no change, an
-            // undo by hand, see OnEditorPendingEditsEnded); the modal prompt keeps the user from that, so only code
-            // reaches it. Then the editor no longer holds what this prompt asked about.
+            // The edits can also end in the editor (see EditsEndedWhilePromptOpen for every way). Then the editor no
+            // longer holds what this prompt asked about.
             var editsAreLoaded = _editState == asked;
 
             // If another command closed the package of the prompt, or opened another one, while the prompt was open,
@@ -815,8 +814,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         /// <summary>
         /// The user answered Cancel at the commit prompt of the uncommitted edits of the resource. The edits stay in
-        /// the editor, unless they ended while the prompt was open (another command committed or dropped them, or the
-        /// user dropped them in the editor, which only code can do while the modal prompt is open).
+        /// the editor, unless they ended while the prompt was open (see <see cref="EditsEndedWhilePromptOpen"/>).
         /// </summary>
         public static OutsideChangeTarget PromptCancelled() => new(null, null, EntryLookupFailure.None, true, null);
 
@@ -1205,9 +1203,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// read-only package or of a superseded resource can change, and <see cref="OnResourceEdited"/> does not make
     /// those edits committable (until a restore of the resource, see <see cref="ReportEditsOfRestoredResource"/>). It is
     /// cleared only where the wrapper and the entry become the same again: <see cref="SetResourceEditState"/> and
-    /// <see cref="ClearResourceEditState"/> (another wrapper, or none), a commit that wrote the wrapper into the entry or
-    /// found that the entry holds its data already (<see cref="CommitCurrentResource"/>), and a comparison that found
-    /// the data to commit equal to the entry's data (<see cref="DataToCommitEqualsEntry"/>, issue #254).
+    /// <see cref="ClearResourceEditState"/> (another wrapper, or none), and <see cref="EndChange"/>. These call
+    /// <see cref="EndChange"/>: <see cref="OnEditorPendingEditsEnded"/> and <see cref="EndChangeIfNothingToCommit"/>
+    /// (after a comparison that found the data to commit equal to the entry's data, issue #254), and both success paths
+    /// of <see cref="CommitCurrentResource"/> (a commit that wrote the wrapper into the entry, or that found that the
+    /// entry holds its data already). <see cref="ReportEditsOfRestoredResource"/> also clears it directly, when the
+    /// comparison finds the data equal after a restore: the resource is not changed there, so there is no change to
+    /// end. <see cref="DataToCommitEqualsEntry"/> only answers, and it does not clear the field.
     /// </remarks>
     private bool _wrapperEdited;
 
@@ -1236,8 +1238,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
     /// <summary>
     /// Called when the buffer of the editor stopped holding edits (<see cref="IBufferedEditorViewModel.PendingEditsEnded"/>:
-    /// a Revert, an Apply, or an edit that the user undid by hand). If the wrapper was not changed since the load or the last commit, it holds the data of
-    /// the package entry, and the resource has no change left: the flag is cleared, so that Commit is disabled and no
+    /// a Revert, an Apply, or an edit that the user undid by hand). If <see cref="_wrapperEdited"/> is false (no write
+    /// into the wrapper since the load, the last commit, or the last comparison that found the data equal), the wrapper
+    /// holds the data of the package entry, and the resource has no change left: the flag is cleared, so that Commit is disabled and no
     /// command asks "Commit changes to ...?" about it. Otherwise (<see cref="_wrapperEdited"/>: an Apply that wrote a
     /// change, the property grid, an import) the wrapper can differ from the entry: the data are compared
     /// (<see cref="DataToCommitEqualsEntry"/>), and the resource stays changed unless they are the same (issue #254:
@@ -1277,8 +1280,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
     /// <summary>
     /// Ends the change of the loaded resource: the wrapper holds the data of the package entry, and the resource has no
-    /// uncommitted change. <see cref="_wrapperEdited"/> is cleared first, so that a subscriber of
-    /// <see cref="IsResourceDirty"/> sees the whole new state.
+    /// uncommitted change. It clears <see cref="_wrapperEdited"/>, then <see cref="IsResourceDirty"/>. The callers
+    /// that end a change use this method, so that the order of the two writes is fixed in one place.
     /// </summary>
     private void EndChange()
     {
@@ -1305,9 +1308,15 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// buffer into the wrapper, and a Cancel at the prompt after this test must leave the buffer as the user had it.
     /// An unchanged wrapper can serialize to other bytes than the stored ones (a legacy writer that recomputes a
     /// field): that answers false too, as before this comparison. Any exception of the serializer answers false: a
-    /// wrapper of a plugin can throw any type, and the commit reports the error when the user commits. An
-    /// <see cref="OutOfMemoryException"/> is not caught: the process cannot go on safely after it, as in
-    /// CopyStatusAsync.
+    /// wrapper of a plugin can throw any type, and the commit reports the error when the user commits.
+    /// </para>
+    /// <para>
+    /// The comparison answers false for every exception, also for one that says that memory ran out. Several callers
+    /// run under a handler that catches every exception (RunGuardedAsync), so an exception that left the comparison
+    /// would not end the process there. A selection change would stop half way: the list would show the new row, and
+    /// the editor would keep the old resource with its edits, with no prompt. An answer of false keeps the resource
+    /// changed, and the prompt asks. The commit then meets the same failure, and it reports or throws it as it did
+    /// before this comparison existed.
     /// </para>
     /// </remarks>
     private bool DataToCommitEqualsEntry()
@@ -1320,7 +1329,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         {
             if (!TryGetDataToCommit(out data)) return false;
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex)
         {
             Debug.WriteLine($"[TS4Tools] The data to commit could not be compared with the stored data: {ErrorText.Full(ex)}");
             return false;
@@ -1340,6 +1349,14 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// It throws what the serializer throws. <see cref="IResourceEditorViewModel.GetData"/> of a buffered editor with
     /// pending edits writes the buffer into the wrapper: a caller that must change nothing does not call it then
     /// (<see cref="DataToCommitEqualsEntry"/>).
+    /// <para>
+    /// The comparison also reads <see cref="IResource.Data"/> of a viewer that has no editor: the property grid of a
+    /// built-in wrapper, or a wrapper of a legacy plugin through LegacyResourceAdapter. The rule: a read of
+    /// <see cref="IResource.Data"/> must not raise <see cref="IResource.Changed"/>. If a wrapper breaks this rule, the
+    /// comparison reports an edit that the user did not make. The resource then stays changed (or becomes changed on a
+    /// restore), and the next prompt asks. A break never drops an edit. No test holds the wrappers of plugins to this
+    /// rule.
+    /// </para>
     /// </remarks>
     private bool TryGetDataToCommit(out ReadOnlyMemory<byte> data)
     {
@@ -1960,10 +1977,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         // As in HandleSelectedResourceChangedAsync: the edits may have ended while the prompt was open. Another
         // command asked about them and they were committed or discarded (a save, a close, or a change from outside
-        // the editor, such as the hex editor or Replace Resource), a merge of names dropped them, or the user dropped
-        // them in the editor (a Revert, an Apply that leaves no change, an undo by hand; the modal prompt keeps the user
-        // from that, so only code reaches it). The edits the
-        // prompt asked about are gone, and the answer is not used for anything else. Cancel stops the caller, as
+        // the editor, such as the hex editor or Replace Resource), a merge of names dropped them, or they ended in the
+        // editor (see EditsEndedWhilePromptOpen for every way). The edits the prompt asked about are gone, and the answer is not used for anything else. Cancel stops the caller, as
         // always. For a save and a close, Commit stops the caller, so that the message stays in the status bar: the
         // user asked for a commit that did not happen, and a save or a close that goes on would hide that. The editor
         // can hold new edits, made on the data that was loaded again before the answer: the prompt did not show them,

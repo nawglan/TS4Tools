@@ -262,7 +262,9 @@ public partial class MainWindowViewModel
     /// removes an entry from the table, so that no end of the superseded state can leave out the report.
     /// </summary>
     /// <param name="entry">The entry whose mark (<see cref="ToggleDeleted"/>) or key (Resource Details) the user
-    /// changed. Call it after that change, so that the report sees the new state of the entry.</param>
+    /// changed. The order of the call and that change is free: the method removes the entry from the table before it
+    /// reports, so <see cref="IsSuperseded"/> is false in the report whatever the mark is, and the report reads nothing
+    /// else of the entry.</param>
     private void EndSuperseded(IResourceIndexEntry entry)
     {
         if (_supersededEntries.Remove(entry)) ReportEditsOfRestoredResource(entry);

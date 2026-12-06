@@ -9,8 +9,9 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// Legacy s4pe listens to IResource.ResourceChanged to enable Commit, then writes the
 /// (edited) resource back with IPackage.ReplaceResource.</para>
 /// <para>The main window calls <see cref="GetData"/> for a commit, and also to compare the data to commit with the
-/// data in the package (issue #254): before a commit prompt that the user can cancel, and at the end of the edits of a
-/// buffer. It can call it more than one time for the same edits. So an implementation must keep the rules below.
+/// data in the package (issue #254): before a commit prompt that the user can cancel, before a path that drops the
+/// edits with no question (a merge of names, a replace by a new resource), at the end of the edits of a buffer, and
+/// when a superseded resource is restored. It can call it more than one time for the same edits. So an implementation must keep the rules below.
 /// Each rule says what its break does.</para>
 /// <list type="bullet">
 /// <item>Pending state is buffered state. An editor that keeps pending state of its own (edits that are not in the

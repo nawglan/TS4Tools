@@ -49,48 +49,72 @@ public sealed class GetDataContractTests
         second.Should().Equal(first, "a second call gives the same data");
     }
 
-    [Fact]
-    public void StblEditor_GetData_ChangesNothing()
+    /// <summary>
+    /// Every editor that this class holds to the contract, with a factory that loads the editor and gives it and its
+    /// wrapper. <see cref="Editor_GetData_ChangesNothing"/> runs for each type here, and
+    /// <see cref="EveryEditor_HasAContractTest"/> counts a type as covered only if it is here. So a type is covered
+    /// only if the theory runs for it.
+    /// </summary>
+    private static readonly Dictionary<Type, Func<(IResourceEditorViewModel Editor, IResource Wrapper)>> EditorFactories =
+        new()
+        {
+            [typeof(StblEditorViewModel)] = LoadStblEditor,
+            [typeof(NameMapEditorViewModel)] = LoadNameMapEditor,
+            [typeof(SimDataViewerViewModel)] = LoadSimDataEditor,
+            [typeof(TextEditorViewModel)] = () => LoadTextEditor(prettyPrint: false),
+        };
+
+    /// <summary>The editor types of <see cref="EditorFactories"/>, one row each.</summary>
+    public static TheoryData<Type> EditorTypes => new(EditorFactories.Keys);
+
+    /// <summary>
+    /// The common contract test: each editor, loaded with a resource and with no edits, changes nothing in
+    /// <see cref="IResourceEditorViewModel.GetData"/>.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(EditorTypes))]
+    public void Editor_GetData_ChangesNothing(Type editorType)
+    {
+        var (editor, wrapper) = EditorFactories[editorType]();
+        using var disposable = editor as IDisposable;
+        editor.Should().BeOfType(editorType, "the factory of a type loads an editor of that type");
+
+        GetDataChangesNothing(editor, wrapper);
+    }
+
+    private static (IResourceEditorViewModel Editor, IResource Wrapper) LoadStblEditor()
     {
         var resource = new StblResource(new ResourceKey(0x220557DA, 0, 0x1), ReadOnlyMemory<byte>.Empty);
         resource.Add(1, "Hello");
         resource.Add(2, "World");
         var stbl = new StblResource(resource.Key, resource.Data);
-        using var editor = new StblEditorViewModel();
+        var editor = new StblEditorViewModel();
         editor.LoadResource(stbl);
-
-        GetDataChangesNothing(editor, stbl);
+        return (editor, stbl);
     }
 
-    [Fact]
-    public void NameMapEditor_GetData_ChangesNothing()
+    private static (IResourceEditorViewModel Editor, IResource Wrapper) LoadNameMapEditor()
     {
         var resource = new NameMapResource(new ResourceKey(0x0166038C, 0, 0x1), ReadOnlyMemory<byte>.Empty);
         resource.Add(7, "seven");
         resource.Add(8, "eight");
         var nameMap = new NameMapResource(resource.Key, resource.Data);
-        using var editor = new NameMapEditorViewModel();
+        var editor = new NameMapEditorViewModel();
         editor.LoadResource(nameMap);
-
-        GetDataChangesNothing(editor, nameMap);
+        return (editor, nameMap);
     }
 
-    [Fact]
-    public void SimDataEditor_GetData_ChangesNothing()
+    private static (IResourceEditorViewModel Editor, IResource Wrapper) LoadSimDataEditor()
     {
         var simData = new SimDataResource(new ResourceKey(0x545AC67A, 0, 0x1), OneRowSimData());
         simData.IsValid.Should().BeTrue("the test needs a resource that parses");
-        using var editor = new SimDataViewerViewModel();
+        var editor = new SimDataViewerViewModel();
         editor.LoadResource(simData);
         editor.Tables.Should().ContainSingle();
-
-        GetDataChangesNothing(editor, simData);
+        return (editor, simData);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void TextEditor_WithNoPendingEdits_GetData_ChangesNothing(bool prettyPrint)
+    private static (TextEditorViewModel Editor, TextResource Wrapper) LoadTextEditor(bool prettyPrint)
     {
         var key = new ResourceKey(0x03B33DDF, 0, 0x1);
         var text = new TextResource(key, ReadOnlyMemory<byte>.Empty)
@@ -99,9 +123,23 @@ public sealed class GetDataContractTests
             HasBom = true,
         };
         var resource = new TextResource(key, text.Data);
-        using var editor = new TextEditorViewModel();
+        var editor = new TextEditorViewModel();
         editor.LoadResource(resource, prettyPrint);
         editor.IsPrettyPrinted.Should().Be(prettyPrint);
+        return (editor, resource);
+    }
+
+    /// <summary>
+    /// The cases of the text editor that the common theory does not run: both views, and an edit that the user typed
+    /// and deleted.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TextEditor_WithNoPendingEdits_GetData_ChangesNothing(bool prettyPrint)
+    {
+        var (editor, resource) = LoadTextEditor(prettyPrint);
+        using var ownedEditor = editor;
 
         // An edit that the user undid by hand leaves no pending edits either.
         editor.Text += "x";
@@ -113,19 +151,8 @@ public sealed class GetDataContractTests
     }
 
     /// <summary>
-    /// The editors that this class holds to the contract. Add a new editor here only with a test above.
-    /// </summary>
-    private static readonly Type[] CoveredEditors =
-    [
-        typeof(StblEditorViewModel),
-        typeof(NameMapEditorViewModel),
-        typeof(SimDataViewerViewModel),
-        typeof(TextEditorViewModel),
-    ];
-
-    /// <summary>
-    /// Every concrete editor of the application is covered by a test of this class, so that a new editor cannot skip
-    /// the contract.
+    /// Every concrete editor of the application is covered by the contract theory of this class, so that a new editor
+    /// cannot skip the contract. The covered set is the data of that theory (<see cref="EditorFactories"/>).
     /// </summary>
     [Fact]
     public void EveryEditor_HasAContractTest()
@@ -135,10 +162,10 @@ public sealed class GetDataContractTests
             .ToList();
         editors.Should().NotBeEmpty("the application has editors");
 
-        var uncovered = editors.Except(CoveredEditors).Select(t => t.FullName).ToList();
+        var uncovered = editors.Except(EditorFactories.Keys).Select(t => t.FullName).ToList();
         uncovered.Should().BeEmpty(
-            "every editor needs a test in GetDataContractTests that holds its GetData to the contract (a buffered "
-            + "editor with no pending edits): add a test and the type to CoveredEditors");
+            "every editor needs a factory in EditorFactories, so that Editor_GetData_ChangesNothing holds its GetData "
+            + "to the contract (a buffered editor with no pending edits)");
     }
 
     /// <summary>
