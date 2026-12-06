@@ -395,6 +395,51 @@ public sealed class TextEditorOutsideChangeTests
         w.Ended.Should().Be(1);
     }
 
+    [Fact]
+    public void PrettyView_Conflict_NewTextWithNoPrettyForm_EditsEnd_ViewGoesBackToAsStored_AndApplyKeepsTheLineBreaks()
+    {
+        // The grid writes a text that is laid out over several lines already: it has no pretty form. When the buffer
+        // becomes equal to it, the editor shows the text as stored. A later edit is made in the as-stored view, so
+        // Apply writes it as typed.
+        var multiLine = Pretty(OtherSingleLineXml);
+        var resource = Resource(SingleLineXml);
+        using var w = new Watched(resource, prettyPrint: true);
+        w.Editor.Text = w.Editor.Text.Replace("0xE48E6A4E", "0x12345678", StringComparison.Ordinal);
+        resource.Text = multiLine;
+        XmlLayout.TryPrettyPrint(multiLine, out _, out _).Should().BeFalse("the test needs a text with no pretty form");
+
+        w.Editor.Text = multiLine;
+
+        w.Editor.IsModified.Should().BeFalse();
+        w.Editor.IsPrettyPrinted.Should().BeFalse("the text has no pretty form, so it is shown as stored");
+        w.Editor.Text.Should().Be(multiLine);
+
+        var typed = multiLine.Replace("0x00000001", "0x00000002", StringComparison.Ordinal);
+        w.Editor.Text = typed;
+        w.Editor.ApplyChangesCommand.Execute(null);
+
+        resource.Text.Should().Be(typed, "an edit made in the as-stored view is written as typed");
+    }
+
+    [Fact]
+    public void PrettyView_Conflict_NewTextWithNoPrettyForm_EditKept_ApplyCollapsesTheEdit()
+    {
+        // The buffer still holds the edit typed in the pretty view: Apply collapses it, as for every edit made in
+        // that view.
+        var resource = Resource(SingleLineXml);
+        using var w = new Watched(resource, prettyPrint: true);
+        w.Editor.Text = w.Editor.Text.Replace("0xE48E6A4E", "0x12345678", StringComparison.Ordinal);
+
+        resource.Text = Pretty(OtherSingleLineXml);
+
+        w.Editor.IsModified.Should().BeTrue();
+        w.Editor.IsPrettyPrinted.Should().BeTrue("the edit was typed in the pretty view");
+
+        w.Editor.ApplyChangesCommand.Execute(null);
+
+        resource.Text.Should().Be(SingleLineXml.Replace("0xE48E6A4E", "0x12345678", StringComparison.Ordinal));
+    }
+
     // ---- The editor's own writes, and the subscription ----
 
     [Fact]

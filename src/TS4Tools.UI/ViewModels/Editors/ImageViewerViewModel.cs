@@ -79,7 +79,8 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
     /// A bitmap that is not shared (never handed out, or already taken back) is left as it is, so no bitmap is
     /// disposed twice, and the shown bitmap is never disposed here.
     /// </summary>
-    /// <param name="share">The share that <see cref="ShareImage"/> returned.</param>
+    /// <param name="share">The share that <see cref="ShareImage"/> returned. A share built by hand is outside these
+    /// rules: one that claims to own a bitmap that an earlier consumer still holds takes that bitmap back.</param>
     /// <remarks>
     /// Without this, nothing owns the bitmap after a failed copy, and its native memory stays until a finalizer runs
     /// (see <see cref="OnImageChanged(Bitmap?, Bitmap?)"/>). Legacy has no counterpart: EditCopy
@@ -709,8 +710,10 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
 
 /// <summary>
 /// A bitmap that <see cref="ImageViewerViewModel.ShareImage"/> handed out, and whether that share owns it. Only an owned
-/// share may give the bitmap back to the viewer (<see cref="ImageViewerViewModel.UnshareImage"/>), so a caller cannot
-/// take back a bitmap that an earlier consumer still holds.
+/// share may give the bitmap back to the viewer (<see cref="ImageViewerViewModel.UnshareImage"/>). So a caller that gives
+/// back the share that <see cref="ImageViewerViewModel.ShareImage"/> returned cannot take back a bitmap that an earlier
+/// consumer still holds. The type does not enforce this: a share built by hand (with its constructor or <c>with</c>)
+/// is outside the rule.
 /// </summary>
 /// <param name="Bitmap">The shared bitmap.</param>
 /// <param name="Owned">False when an earlier share handed out the same bitmap and still holds it.</param>

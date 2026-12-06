@@ -474,5 +474,32 @@ public sealed class ClipboardFailureTests
             }
         });
 
+    [Theory]
+    [InlineData(0, "_Yes", CommitPromptResult.Commit)]
+    [InlineData(1, "_No", CommitPromptResult.Discard)]
+    [InlineData(2, "Cancel", CommitPromptResult.Cancel)]
+    public Task QuestionDialog_EachButtonGivesItsAnswer(int index, string label, CommitPromptResult expected) =>
+        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
+        {
+            // DialogService maps the index of the clicked button to the answer: Yes commits (or saves), No discards
+            // (or does not save), Cancel cancels. A change of the button order would turn No into a commit.
+            var (dialog, result) = DialogService.BuildYesNoCancelDialog("Commit changes to x?", 1);
+            dialog.Show();
+            try
+            {
+                var button = dialog.GetLogicalDescendants().OfType<Button>().ElementAt(index);
+                button.Content.Should().Be(label);
+
+                button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+
+                result().Should().Be(index);
+                DialogService.ToCommitPromptResult(result()).Should().Be(expected);
+            }
+            finally
+            {
+                dialog.Close();
+            }
+        });
+
     #endregion
 }

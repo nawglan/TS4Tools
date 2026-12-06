@@ -224,8 +224,10 @@ Application (`TS4Tools.UI`), clipboard:
 - A helper that takes the resource on the clipboard reports "Helper error: The clipboard is not available" in the
   status when it cannot read the result from the clipboard. In 0.5.0 it reported the run as one with no changes
   (#257).
-- The text of a message dialog, and of a Yes/No/Cancel question such as "Commit changes to ...?" or "Save now?", can
-  be selected and copied. Tab moves to the text, Ctrl+A selects it, and Ctrl+C copies it (#257).
+- The text of the messages and the Yes/No/Cancel questions of the main window can be selected and copied. Examples
+  are a clipboard failure, an import or export message, "Commit changes to ...?" and "Save now?". Tab moves to the
+  text, Ctrl+A selects it, and Ctrl+C copies it (#257). The messages of the thumbnail helper, of the update check and
+  of the helper information in the settings do not have selectable text yet.
 
 Application (`TS4Tools.UI`), uncommitted edits and a change from outside the editor:
 

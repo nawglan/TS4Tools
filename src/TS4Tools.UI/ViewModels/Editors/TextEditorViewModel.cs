@@ -279,6 +279,8 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
             if (textEdited)
             {
                 // Keep the typed text and the view it was typed in: Apply collapses an edit made in the pretty view.
+                // That holds also when the new text has no pretty form: the shown text is then the text as stored,
+                // and the view goes back to as stored when the edits end (UpdateModified).
                 _shownText = IsPrettyPrinted && EnsurePrettyText() ? _prettyText! : _storedText;
                 OutsideChangeWarning = OutsideTextChangeWarning;
             }
@@ -395,6 +397,10 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
 
         if (!IsModified) return false;
         IsModified = false;
+        // The pretty view stays set while an edit typed in it lasts, also when the grid wrote a text with no pretty
+        // form (OnResourceChanged). With the edit gone, show that text as stored: the text is the same, and a later
+        // edit is made in the as-stored view, so Apply writes it as typed.
+        if (IsPrettyPrinted && !EnsurePrettyText()) ShowView(false);
         return true;
     }
 
