@@ -9,18 +9,17 @@ namespace TS4Tools.UI.Services;
 /// </summary>
 /// <remarks>
 /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1052-1092 (EditCopy:
-/// Clipboard.SetImage for a picture, Clipboard.SetText for text). Both methods throw
-/// <see cref="InvalidOperationException"/> with <see cref="ClipboardCall.NotAvailable"/> when there is no clipboard,
-/// and pass on what the clipboard throws; the caller tells the user (issue #257).
+/// Clipboard.SetImage for a picture, Clipboard.SetText for text). Both methods keep the contract of every clipboard
+/// seam: see the remarks of <see cref="ClipboardCall"/> (issue #257).
 /// </remarks>
 public interface IPreviewClipboard
 {
     /// <summary>Places text on the clipboard.</summary>
-    /// <exception cref="InvalidOperationException">There is no clipboard.</exception>
+    /// <remarks>Throws as <see cref="ClipboardCall"/> says.</remarks>
     Task SetTextAsync(string text);
 
     /// <summary>Places an image on the clipboard.</summary>
-    /// <exception cref="InvalidOperationException">There is no clipboard.</exception>
+    /// <remarks>Throws as <see cref="ClipboardCall"/> says.</remarks>
     Task SetBitmapAsync(Bitmap bitmap);
 }
 

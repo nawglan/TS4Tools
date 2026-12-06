@@ -214,7 +214,7 @@ public sealed class TextEditorOutsideChangeTests
     }
 
     [Fact]
-    public void PendingBomEdit_GridSetsTheSameBom_EndsTheEdits()
+    public void PendingBomEdit_GridSetsTheSameBom_EndsTheEdits_WithNoEndSignal()
     {
         var resource = Resource(Plain);
         using var w = new Watched(resource);
@@ -223,7 +223,7 @@ public sealed class TextEditorOutsideChangeTests
         resource.HasBom = true;
 
         w.Editor.IsModified.Should().BeFalse("the buffer is what the wrapper holds");
-        w.Ended.Should().Be(1);
+        w.Ended.Should().Be(0, "the wrapper reports the write of the grid itself");
         w.Editor.OutsideChangeWarning.Should().BeNull();
     }
 
@@ -316,7 +316,7 @@ public sealed class TextEditorOutsideChangeTests
     }
 
     [Fact]
-    public void GridSetsTheTextToTheBuffer_EndsTheEdits_WithOneEndSignal()
+    public void GridSetsTheTextToTheBuffer_EndsTheEdits_WithNoEndSignal()
     {
         var resource = Resource(Plain);
         using var w = new Watched(resource);
@@ -327,7 +327,7 @@ public sealed class TextEditorOutsideChangeTests
         w.Editor.IsModified.Should().BeFalse("the buffer is what the wrapper holds");
         w.Editor.HasPendingEdits.Should().BeFalse();
         w.Editor.OutsideChangeWarning.Should().BeNull();
-        w.Ended.Should().Be(1);
+        w.Ended.Should().Be(0, "the wrapper reports the write of the grid itself");
         w.Started.Should().Be(1);
     }
 

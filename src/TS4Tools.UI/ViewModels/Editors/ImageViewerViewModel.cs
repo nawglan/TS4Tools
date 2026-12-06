@@ -57,6 +57,26 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
         return _sharedImage;
     }
 
+    /// <summary>
+    /// Takes back a bitmap that <see cref="ShareImage"/> handed out and that the consumer did not keep (a copy to the
+    /// clipboard that failed). The viewer disposes it again as usual: on the next image, or on <see cref="Dispose"/>.
+    /// If the viewer no longer shows it (the image changed, or the viewer was disposed, while the copy ran), it is
+    /// disposed at once. A bitmap that is no longer the shared one is left as it is: a later share handed out another
+    /// bitmap, and the consumer of that one keeps it.
+    /// </summary>
+    /// <param name="bitmap">The bitmap that <see cref="ShareImage"/> returned.</param>
+    /// <remarks>
+    /// Without this, nothing owns the bitmap after a failed copy, and its native memory stays until a finalizer runs
+    /// (see <see cref="OnImageChanged(Bitmap?, Bitmap?)"/>). Legacy has no counterpart: EditCopy
+    /// (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1052-1092) calls Clipboard.SetImage with no catch.
+    /// </remarks>
+    public void UnshareImage(Bitmap bitmap)
+    {
+        if (!ReferenceEquals(_sharedImage, bitmap)) return;
+        _sharedImage = null;
+        if (!ReferenceEquals(Image, bitmap)) bitmap.Dispose();
+    }
+
     /// <summary>Releases the displayed bitmap and the decoded pixels.</summary>
     public void Dispose()
     {

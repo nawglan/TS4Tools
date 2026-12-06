@@ -216,8 +216,9 @@ Application (`TS4Tools.UI`), clipboard:
   "Copied: ...". Copy Resource, Copy Resource Key and Copy Preview did not catch a clipboard error (#257).
 - After a Copy Resource that failed, Paste Resource does not paste the resources of that copy (#257).
 - Paste Resource and the paste of a key into the filter (Ctrl+Shift+V) show a message when they cannot read the
-  clipboard, and paste nothing. In 0.5.0, Paste Resource with no clipboard pasted the last copy of the session, and
-  the filter paste did nothing (#257).
+  clipboard, and paste nothing. This is so when there is no clipboard, and when the clipboard gives an error (on
+  Windows, for example, when another program holds it). In 0.5.0, Paste Resource pasted the last copy of the session
+  when there was no clipboard or when the clipboard gave a COM error, and the filter paste did nothing (#257).
 - In the Resource Details dialog, Copy RK and Paste RK show the cause in the dialog when the clipboard fails. In the
   Search dialog, Copy Keys says in its status line that the copy failed (#257).
 - A helper that takes the resource on the clipboard reports "Helper error: The clipboard is not available" in the

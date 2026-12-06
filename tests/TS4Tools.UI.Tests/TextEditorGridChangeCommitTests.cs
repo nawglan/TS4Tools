@@ -167,7 +167,7 @@ public sealed class TextEditorGridChangeCommitTests : IAsyncDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task GridSetsTheTextToTheBuffer_EndsTheEditorEdits_AndTheResourceStaysChanged(bool editorAfterMainWindow)
+    public async Task GridSetsTheTextToTheBuffer_EndsTheEditorEdits_WithNoEndSignal_AndTheResourceStaysChanged(bool editorAfterMainWindow)
     {
         var vm = await OpenAsync();
         var editor = await SelectTheTextWithTheGridAsync(vm);
@@ -182,7 +182,7 @@ public sealed class TextEditorGridChangeCommitTests : IAsyncDisposable
             Row(vm, nameof(TextResource.Text)).Value = "typed";
 
             editor.HasPendingEdits.Should().BeFalse();
-            ended.Should().Be(1);
+            ended.Should().Be(0, "the wrapper reports the write of the grid itself");
             vm.IsResourceDirty.Should().BeTrue("the wrapper differs from the entry");
             vm.CommitCommand.CanExecute(null).Should().BeTrue();
             vm.CommitCommand.Execute(null);
@@ -193,6 +193,40 @@ public sealed class TextEditorGridChangeCommitTests : IAsyncDisposable
         finally
         {
             editor.PendingEditsEnded -= OnEnded;
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GridSetsTheStoredText_AfterTheUserTypedIt_TheResourceStaysChanged_AndDoesNotFlip(bool editorAfterMainWindow)
+    {
+        // Load "A", the grid sets "X", the user types "A", the grid sets "A". The wrapper then holds the stored text,
+        // but the resource stays changed, as after every edit in the grid: the next prompt compares the data. It must
+        // not go false and true again inside the last write of the grid, in either order of the handlers.
+        var vm = await OpenAsync();
+        var editor = await SelectTheTextWithTheGridAsync(vm);
+        if (editorAfterMainWindow) editor.LoadResource((TextResource)vm.CurrentResourceWrapper!);
+        Row(vm, nameof(TextResource.Text)).Value = "X";
+        editor.Text = StoredText;
+        vm.IsResourceDirty.Should().BeTrue();
+        var flips = new List<bool>();
+        void OnChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(MainWindowViewModel.IsResourceDirty)) flips.Add(vm.IsResourceDirty);
+        }
+        vm.PropertyChanged += OnChanged;
+        try
+        {
+            Row(vm, nameof(TextResource.Text)).Value = StoredText;
+
+            editor.HasPendingEdits.Should().BeFalse();
+            flips.Should().BeEmpty("the resource stays changed through the write of the grid");
+            vm.IsResourceDirty.Should().BeTrue();
+        }
+        finally
+        {
+            vm.PropertyChanged -= OnChanged;
         }
     }
 

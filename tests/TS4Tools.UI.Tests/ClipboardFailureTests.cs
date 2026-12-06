@@ -320,11 +320,66 @@ public sealed class ClipboardFailureTests
     }
 
     [Fact]
+    public Task PreviewSeam_SetBitmap_WithNoMainWindow_Throws() => BitmapLifetimeTests.InSessionAsync(async () =>
+    {
+        // A bitmap needs the platform, so this call runs in a headless session, which has no main window either.
+        AvaloniaStorageService.Instance.MainWindow.Should().BeNull();
+        using var stream = new MemoryStream(BitmapLifetimeTests.Png(2, 2, SkiaSharp.SKColors.Red));
+        using var bitmap = new Bitmap(stream);
+
+        Func<Task> copy = () => new AvaloniaPreviewClipboard().SetBitmapAsync(bitmap);
+
+        (await copy.Should().ThrowAsync<InvalidOperationException>()).WithMessage(ClipboardCall.NotAvailable);
+    });
+
+    [Fact]
+    public async Task ClipboardCall_ReadOrNoData_AnswersNoData_WhenThePlatformCannotHoldTheData()
+    {
+        (await ClipboardCall.ReadOrNoDataAsync<byte[]?>(() => throw new NotSupportedException("no such format"), null))
+            .Should().BeNull();
+        (await ClipboardCall.ReadOrNoDataAsync(() => Task.FromResult("data"), "none")).Should().Be("data");
+    }
+
+    /// <summary>The failures of a read that are not "no data": each one reaches the caller, which tells the user.</summary>
+    public static TheoryData<string> ReadFailures => ["invalid", "com", "timeout"];
+
+    [Theory]
+    [MemberData(nameof(ReadFailures))]
+    public async Task ClipboardCall_ReadOrNoData_PassesOnEveryOtherFailure(string kind)
+    {
+        // CA2201: the test makes the COM error that the clipboard of Windows throws when another program holds it.
+#pragma warning disable CA2201
+        Exception failure = kind switch
+        {
+            "invalid" => new InvalidOperationException(ClipboardCall.NotAvailable),
+            "com" => new System.Runtime.InteropServices.COMException("The clipboard is held by another program", unchecked((int)0x800401D0)),
+            _ => new TimeoutException("busy")
+        };
+#pragma warning restore CA2201
+
+        Func<Task> read = () => ClipboardCall.ReadOrNoDataAsync<byte[]?>(() => throw failure, null);
+
+        (await read.Should().ThrowAsync<Exception>()).Which.Should().BeSameAs(failure);
+    }
+
+    [Fact]
     public async Task ClipboardCall_TryAsync_ReturnsTheFailure_AndNullWhenTheCallRan()
     {
         (await ClipboardCall.TryAsync(() => Task.CompletedTask)).Should().BeNull();
         (await ClipboardCall.TryAsync(() => Task.FromException(new TimeoutException("busy"))))
             .Should().BeOfType<TimeoutException>();
+    }
+
+    #endregion
+
+    #region Search dialog
+
+    [Fact]
+    public void SearchCopyKeys_StatusSaysWhetherTheCopyRan()
+    {
+        TS4Tools.UI.Views.Dialogs.SearchWindow.CopyKeysStatus(3, null).Should().Be("Copied 3 key(s)");
+        TS4Tools.UI.Views.Dialogs.SearchWindow.CopyKeysStatus(3, Failure("timeout")).Should()
+            .Be("The keys could not be copied to the clipboard: The clipboard is held by another program.");
     }
 
     #endregion

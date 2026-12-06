@@ -55,8 +55,9 @@ public interface IBufferedEditorViewModel : IResourceEditorViewModel
     /// makes the buffer show again what the editor showed for the wrapper (a character typed and deleted). Another
     /// view of the same wrapper, such as the property grid, can change the wrapper meanwhile: the main window takes
     /// such a change from the report of the wrapper. An editor that follows such a change (the text editor, issue #258)
-    /// also ends the edits when the change makes the wrapper equal to the buffer. An editor that cannot tell the
-    /// last case may stay true then: that keeps the resource changed, and drops nothing.
+    /// also ends the edits when the change makes the wrapper equal to the buffer, with no
+    /// <see cref="PendingEditsEnded"/> (see there). An editor that cannot tell the last case may stay true then: that
+    /// keeps the resource changed, and drops nothing.
     /// </summary>
     bool HasPendingEdits { get; }
 
@@ -64,10 +65,13 @@ public interface IBufferedEditorViewModel : IResourceEditorViewModel
     /// Raised when the buffer stops holding edits through an action of the user in the editor: a Revert (the editor
     /// shows the wrapper's data again, and nothing was written), an edit that makes the buffer show again what the
     /// editor showed for the wrapper (nothing was written either), or an Apply (the buffer was written into the wrapper; if the write changed
-    /// nothing, the wrapper reports nothing). Also raised when another view of the same wrapper (the property grid)
-    /// writes into the wrapper the value that the buffer holds: the editor that follows the change has no edit left,
-    /// and the wrapper reports that write itself. Not raised for a load, when there were no edits to end, or by
+    /// nothing, the wrapper reports nothing). Not raised for a load, when there were no edits to end, or by
     /// <see cref="IResourceEditorViewModel.GetData"/>, whose caller commits the data.
+    /// <para>Not raised either when another view of the same wrapper (the property grid) writes into the wrapper the
+    /// value that the buffer holds, and an editor that follows the change has no edit left. That end is silent, and
+    /// that is safe: the wrapper reports the write itself, so the main window keeps the resource changed, as after
+    /// every edit in the grid. It reads <see cref="HasPendingEdits"/> itself when it needs it, and the next prompt
+    /// compares the data. A signal there only made the main window compare the data before it knew of the write.</para>
     /// </summary>
     event EventHandler? PendingEditsEnded;
 }

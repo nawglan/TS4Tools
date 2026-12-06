@@ -35,8 +35,8 @@ public partial class MainWindowViewModel
     {
         if (await ClipboardCall.TryAsync(copy) is not { } failure) return true;
 
-        if (setStatus) StatusMessage = $"{what} could not be copied to the clipboard";
-        var message = $"{what} could not be copied to the clipboard: {ErrorText.Of(failure)}";
+        if (setStatus) StatusMessage = ClipboardCall.NotCopied(what);
+        var message = ClipboardCall.CopyFailed(what, failure);
         if (shownText != null) message += $"\n\n{what}:\n{shownText}";
         await ResourceOpsDialogs.ShowMessageAsync(message, title);
         return false;
@@ -55,7 +55,7 @@ public partial class MainWindowViewModel
         if (await ClipboardCall.TryAsync(read) is not { } failure) return true;
 
         StatusMessage = failureStatus;
-        await ResourceOpsDialogs.ShowMessageAsync($"The clipboard could not be read: {ErrorText.Of(failure)}", title);
+        await ResourceOpsDialogs.ShowMessageAsync(ClipboardCall.ReadFailed(failure), title);
         return false;
     }
 }

@@ -32,7 +32,8 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// <para>A planned difference from legacy (issue #258): the property grid edits the same wrapper, and the editor
 /// follows those edits (<see cref="OnResourceChanged"/>). A field that the user did not edit in the editor (the text,
 /// the BOM) shows the new value. A text that the user edited stays as typed, and <see cref="OutsideChangeWarning"/>
-/// says that Apply or Commit writes it over the change. Legacy has no such case: its text control is read-only
+/// says that Apply or Commit writes it over the change. A change of the grid that makes the buffer equal to the wrapper
+/// ends the edits of the buffer with no <see cref="PendingEditsEnded"/>: the wrapper reports the write itself. Legacy has no such case: its text control is read-only
 /// (legacy_references/Sims4Tools/s4pe/BuiltInValueControl.cs lines 474-534, TextControl), so only the grid edits a
 /// text. Before this, the editor kept its old copy, and an Apply or a Commit wrote it over the edit of the grid with no
 /// message.</para>
@@ -242,22 +243,22 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
     /// </list>
     /// To show the wrapper is not an edit of the user: it raises no <see cref="ContentChanged"/>. If the change makes
     /// the buffer equal to the wrapper (the grid wrote what the user typed, or the BOM that the user chose), the edits
-    /// of the buffer end, and <see cref="PendingEditsEnded"/> is raised as for an undo by hand, so that the main window
-    /// compares the data.
+    /// of the buffer end with no <see cref="PendingEditsEnded"/>.
     /// </summary>
     /// <remarks>
     /// <para>A planned difference from legacy (issue #258): legacy has no editor that holds a text while the grid
     /// changes it. Its text control is read-only (legacy_references/Sims4Tools/s4pe/BuiltInValueControl.cs lines
     /// 474-534, TextControl), so only the grid edits a text.</para>
-    /// <para>The order of the handlers of the wrapper's Changed signal: the editor subscribes in
-    /// <see cref="LoadResource(TextResource, bool)"/>, before the main window subscribes in SetResourceEditState, so
-    /// this handler runs first. The result does not depend on the order. When the editor runs first and the edits end,
-    /// the main window can end the change at <see cref="PendingEditsEnded"/>, because it does not know of the write
-    /// yet. Its own handler of the same signal runs next and marks the resource changed again, and the grid reports its
-    /// edit after the write too (PropertyValueChanged). When the main window runs first, it marks the resource changed,
-    /// and the comparison at <see cref="PendingEditsEnded"/> keeps it changed unless the wrapper holds the stored data.
-    /// In both orders the resource stays changed with the write recorded, as after every edit in the grid
-    /// (TextEditorGridChangeCommitTests tests both orders).</para>
+    /// <para>Why the end is silent. The change is a write into the wrapper, and the wrapper reports it itself: the main
+    /// window takes that report as an edit (its handler of the wrapper's Changed signal), and the grid reports its edit
+    /// after the write too (PropertyValueChanged). The main window reads <see cref="HasPendingEdits"/> itself when it
+    /// needs it. So the resource stays changed, as after every edit in the grid, and the next prompt path compares the
+    /// data (MainWindowViewModel.EndChangeIfNothingToCommit). A <see cref="PendingEditsEnded"/> here gave nothing more.
+    /// It made the result depend on the order of the handlers of the wrapper's Changed signal, which no code enforces
+    /// (the editor subscribes in <see cref="LoadResource(TextResource, bool)"/>, before the main window subscribes in
+    /// SetResourceEditState). With the editor first, the main window compared the data before it knew of the write,
+    /// and the resource went changed, not changed, changed within one write of the grid. TextEditorGridChangeCommitTests
+    /// tests both orders.</para>
     /// </remarks>
     private void OnResourceChanged(object? sender, EventArgs e)
     {
@@ -282,9 +283,9 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
             }
         }
 
-        // Ends the edits (and the warning) if the buffer equals the wrapper now. It starts none: a field that held no
-        // edit shows the wrapper.
-        UpdateStats();
+        // Ends the edits (and the warning) if the buffer equals the wrapper now, with no end signal (see the remarks).
+        // It starts none: a field that held no edit shows the wrapper.
+        UpdateStats(raiseEnd: false);
     }
 
     /// <summary>Computes the pretty text of the stored text once; false when it has none.</summary>
@@ -363,11 +364,13 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
     /// set <see cref="IsModified"/> themselves.
     /// </summary>
     /// <param name="textEdited">The result of <see cref="IsTextEdited"/> for the current text.</param>
+    /// <param name="raiseEnd">False when the edits end because the editor follows a change of the wrapper from
+    /// outside (<see cref="OnResourceChanged"/>): that end raises no <see cref="PendingEditsEnded"/>.</param>
     /// <remarks>
     /// The caller passes the text compare, so that a keystroke compares the text once, as it did before issue #254: an
     /// ordinal compare that stops at the first difference, and at once for a text of another length.
     /// </remarks>
-    private void UpdateModified(bool textEdited)
+    private void UpdateModified(bool textEdited, bool raiseEnd = true)
     {
         if (_resource == null || _switchingView) return;
 
@@ -379,11 +382,15 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
         else if (IsModified)
         {
             IsModified = false;
-            RaisePendingEditsEnded();
+            if (raiseEnd) RaisePendingEditsEnded();
         }
     }
 
-    private void UpdateStats()
+    /// <summary>
+    /// Updates the counts and the warnings after a change of the text, and follows the buffer with
+    /// <see cref="UpdateModified"/> (<paramref name="raiseEnd"/> is passed to it).
+    /// </summary>
+    private void UpdateStats(bool raiseEnd = true)
     {
         // A line ends at each LF (alone or in a CRLF). Counted without copying the text: this runs on every
         // keystroke, and a pretty-printed document has many lines.
@@ -395,7 +402,7 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
         // buffer (UpdateModified).
         var textEdited = IsTextEdited();
         var edited = _resource != null && !_switchingView && textEdited;
-        UpdateModified(textEdited);
+        UpdateModified(textEdited, raiseEnd);
 
         // The conflict with a change of the grid ends with the edit of the text: an Apply, a Revert, GetData, a load,
         // or a text that equals the wrapper's text again.

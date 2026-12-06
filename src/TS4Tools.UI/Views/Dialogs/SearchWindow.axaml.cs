@@ -401,14 +401,20 @@ public partial class SearchWindow : Window, IDisposable
 
         var count = ResultsListBox.SelectedItems.Count;
 
-        // Planned difference from legacy: SearchForm.cs calls Clipboard.SetText with no catch. A copy that cannot run
-        // (no clipboard, or the clipboard throws) says so in the status line of this dialog, where a copy that worked
-        // says "Copied" (issue #257).
         var failure = await ClipboardCall.TryAsync(() => ClipboardCall.Require(TopLevel.GetTopLevel(this)?.Clipboard).SetTextAsync(text));
-        StatusText.Text = failure == null
-            ? $"Copied {count} key(s)"
-            : $"The keys could not be copied to the clipboard: {ErrorText.Of(failure)}";
+        StatusText.Text = CopyKeysStatus(count, failure);
     }
+
+    /// <summary>The status line of the dialog after Copy Keys.</summary>
+    /// <param name="count">How many keys the copy took.</param>
+    /// <param name="failure">What the clipboard call threw; null when the copy ran.</param>
+    /// <remarks>
+    /// Planned difference from legacy: btnCopy_Click (legacy_references/Sims4Tools/s4pe/Tools/SearchForm.cs line 338)
+    /// calls Clipboard.SetText with no catch. A copy that cannot run (no clipboard, or the clipboard throws) says so in
+    /// the status line of this dialog, where a copy that worked says "Copied" (issue #257).
+    /// </remarks>
+    internal static string CopyKeysStatus(int count, Exception? failure) =>
+        failure == null ? $"Copied {count} key(s)" : ClipboardCall.CopyFailed("The keys", failure);
 
     private void CancelButton_Click(object? sender, RoutedEventArgs e)
     {

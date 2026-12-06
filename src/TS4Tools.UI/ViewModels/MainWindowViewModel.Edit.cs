@@ -133,10 +133,15 @@ public partial class MainWindowViewModel
     {
         if (PreviewModel is ImageViewerViewModel { Image: not null } viewer && viewer.ShareImage() is { } bitmap)
         {
-            // The clipboard keeps the bitmap and serves it on paste, so the viewer must not release it.
+            // The clipboard keeps the bitmap and serves it on paste, so the viewer must not release it. After a copy
+            // that failed, the clipboard does not hold it, and the viewer takes it back to release it as usual.
             if (await CopyToClipboardAsync(() => PreviewClipboard.SetBitmapAsync(bitmap), "The image", "Copy Preview"))
             {
                 StatusMessage = "Image copied to the clipboard";
+            }
+            else
+            {
+                viewer.UnshareImage(bitmap);
             }
 
             return;

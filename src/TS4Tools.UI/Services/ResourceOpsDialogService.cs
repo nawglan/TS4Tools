@@ -219,29 +219,15 @@ public sealed class ResourceOpsDialogService : IResourceOpsDialogService
     public async Task<byte[]?> GetClipboardResourcesAsync()
     {
         var clipboard = ClipboardCall.Require(GetMainWindow()?.Clipboard);
-        try
-        {
-            return await clipboard.TryGetValueAsync(ResourcesFormat);
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or COMException)
-        {
-            return null;
-        }
+        return await ClipboardCall.ReadOrNoDataAsync(() => clipboard.TryGetValueAsync(ResourcesFormat), null);
     }
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<string>> GetClipboardFilesAsync()
     {
         var clipboard = ClipboardCall.Require(GetMainWindow()?.Clipboard);
-        try
-        {
-            var files = await clipboard.TryGetFilesAsync();
-            return files == null ? [] : LocalPaths(files);
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or COMException)
-        {
-            return [];
-        }
+        var files = await ClipboardCall.ReadOrNoDataAsync(clipboard.TryGetFilesAsync, null);
+        return files == null ? [] : LocalPaths(files);
     }
 
     /// <inheritdoc />

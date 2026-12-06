@@ -144,7 +144,7 @@ public sealed partial class ResourceDetailsViewModel : ViewModelBase
     {
         var key = KeyText;
         ClipboardMessage = await ClipboardCall.TryAsync(() => setText(key)) is { } failure
-            ? $"The key could not be copied to the clipboard: {ErrorText.Of(failure)}"
+            ? ClipboardCall.CopyFailed("The key", failure)
             : string.Empty;
     }
 
@@ -159,7 +159,7 @@ public sealed partial class ResourceDetailsViewModel : ViewModelBase
         string? text = null;
         if (await ClipboardCall.TryAsync(async () => text = await getText()) is { } failure)
         {
-            ClipboardMessage = $"The clipboard could not be read: {ErrorText.Of(failure)}";
+            ClipboardMessage = ClipboardCall.ReadFailed(failure);
             return;
         }
 

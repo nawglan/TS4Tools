@@ -105,27 +105,25 @@ public interface IResourceOpsDialogService
     /// <summary>Shows a message.</summary>
     Task ShowMessageAsync(string message, string title);
 
-    // The clipboard calls below throw InvalidOperationException with ClipboardCall.NotAvailable when there is no
-    // clipboard (no main window), and pass on what the clipboard throws (on Windows a TimeoutException when another
-    // program holds it, or a COM error). The caller tells the user, see ClipboardCall (issue #257).
+    // The clipboard calls below keep the contract of every clipboard seam: see the remarks of ClipboardCall (issue #257).
 
     /// <summary>Puts text on the system clipboard.</summary>
-    /// <exception cref="InvalidOperationException">There is no clipboard.</exception>
+    /// <remarks>Throws as <see cref="ClipboardCall"/> says.</remarks>
     Task SetClipboardTextAsync(string text);
 
     /// <summary>Puts copied resources (serialized) and their keys (text) on the system clipboard.</summary>
-    /// <exception cref="InvalidOperationException">There is no clipboard.</exception>
+    /// <remarks>Throws as <see cref="ClipboardCall"/> says.</remarks>
     Task SetClipboardResourcesAsync(byte[] payload, string keysText);
 
     /// <summary>Gets copied resources (serialized) from the system clipboard, or null when it holds none.</summary>
-    /// <exception cref="InvalidOperationException">There is no clipboard.</exception>
+    /// <remarks>Throws as <see cref="ClipboardCall"/> says.</remarks>
     Task<byte[]?> GetClipboardResourcesAsync();
 
     /// <summary>Gets file paths from the system clipboard; empty when it holds none.</summary>
-    /// <exception cref="InvalidOperationException">There is no clipboard.</exception>
+    /// <remarks>Throws as <see cref="ClipboardCall"/> says.</remarks>
     Task<IReadOnlyList<string>> GetClipboardFilesAsync();
 
     /// <summary>Gets the text on the system clipboard, or null when it holds none.</summary>
-    /// <exception cref="InvalidOperationException">There is no clipboard.</exception>
+    /// <remarks>Throws as <see cref="ClipboardCall"/> says.</remarks>
     Task<string?> GetClipboardTextAsync();
 }
