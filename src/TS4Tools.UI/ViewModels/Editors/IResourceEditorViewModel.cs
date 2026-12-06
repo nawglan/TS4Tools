@@ -9,7 +9,8 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// Legacy s4pe listens to IResource.ResourceChanged to enable Commit, then writes the
 /// (edited) resource back with IPackage.ReplaceResource. Editors that keep pending state
 /// of their own (e.g. the text editor buffer) raise <see cref="ContentChanged"/> and
-/// flush that state in <see cref="GetData"/>.
+/// flush that state in <see cref="GetData"/>. Such an editor implements <see cref="IBufferedEditorViewModel"/>
+/// when it can keep the rules there (its wrapper must report each change), so that a Revert can end the change.
 /// </remarks>
 public interface IResourceEditorViewModel
 {

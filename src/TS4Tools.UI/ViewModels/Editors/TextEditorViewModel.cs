@@ -9,7 +9,8 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// <para>Change tracking source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 700-705
 /// (resource_ResourceChanged). The editor buffer is only applied to the wrapper on
 /// Apply, so becoming modified raises <see cref="ContentChanged"/> and
-/// <see cref="GetData"/> flushes the pending buffer before serializing.</para>
+/// <see cref="GetData"/> flushes the pending buffer before serializing. Apply and Revert end the edits of the buffer
+/// and raise <see cref="PendingEditsEnded"/> (issue #252, see <see cref="IBufferedEditorViewModel"/>).</para>
 /// <para>XML pretty print (issue #125) is a TS4Tools addition: s4pe shows the text verbatim
 /// (legacy_references/Sims4Tools/s4pe/BuiltInValueControl.cs lines 474-534, TextControl). It is a view only: showing
 /// or switching it is not an edit and writes nothing. The pretty text is computed only when that view is shown, and a
@@ -21,10 +22,16 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// reason for showing a text as stored, and <see cref="MalformedWarning"/> is shown while an edit in the pretty view
 /// cannot be collapsed, before Apply or Commit stores it as typed.</para>
 /// </remarks>
-public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewModel, IDisposable
+public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewModel, IDisposable
 {
     /// <inheritdoc />
     public event EventHandler? ContentChanged;
+
+    /// <inheritdoc />
+    public event EventHandler? PendingEditsEnded;
+
+    /// <inheritdoc />
+    public bool HasPendingEdits => IsModified;
 
     private bool _disposed;
     private TextResource? _resource;
@@ -253,6 +260,32 @@ public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewMod
         // Nothing edited: write nothing, so the stored bytes stay exactly as they were.
         if (_resource == null || !IsModified) return;
 
+        WriteBufferToResource();
+
+        // The buffer holds no edits now. If the write changed the wrapper, the wrapper reported that itself before
+        // this line. If it did not (the text and the BOM were the wrapper's already: a character typed and deleted,
+        // or only layout whitespace in the pretty view), nothing reported anything, and without this signal the
+        // main window would keep a change that no longer exists (issue #252).
+        RaisePendingEditsEnded();
+    }
+
+    /// <summary>
+    /// Raises <see cref="PendingEditsEnded"/>, but not when a handler of an earlier change signal of the same action
+    /// edited the buffer again: the end signal is only for an empty buffer (see <see cref="IBufferedEditorViewModel"/>).
+    /// </summary>
+    private void RaisePendingEditsEnded()
+    {
+        if (!IsModified) PendingEditsEnded?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Writes the edited text and BOM into the resource and shows what is stored then. The wrapper raises its
+    /// change signal only for a value that differs from its own.
+    /// </summary>
+    private void WriteBufferToResource()
+    {
+        if (_resource == null) return;
+
         var text = Text;
         // Edited in the pretty view: write it back in single-line form (only layout whitespace is removed). Text
         // that is no longer well-formed cannot be collapsed safely and is written as typed.
@@ -276,20 +309,28 @@ public partial class TextEditorViewModel : ViewModelBase, IResourceEditorViewMod
     {
         if (_resource == null) return;
 
+        var hadEdits = IsModified;
         SyncStoredText();
         ShowView(IsPrettyPrinted);
         IsModified = false;
         UpdateStats();
+
+        // The editor shows the wrapper's text and BOM again, and nothing was written into the wrapper: the main
+        // window decides whether the resource still has uncommitted changes (issue #252).
+        if (hadEdits) RaisePendingEditsEnded();
     }
 
     /// <inheritdoc />
-    /// <remarks>Applies any pending (un-applied) editor text before serializing.</remarks>
+    /// <remarks>
+    /// Applies any pending (un-applied) editor text before serializing. It does not raise
+    /// <see cref="PendingEditsEnded"/>: the caller commits the returned data, and the commit ends the changes.
+    /// </remarks>
     public ReadOnlyMemory<byte> GetData()
     {
         if (_resource == null) return ReadOnlyMemory<byte>.Empty;
         if (IsModified)
         {
-            ApplyChanges();
+            WriteBufferToResource();
         }
         return _resource.Data;
     }
