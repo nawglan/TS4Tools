@@ -1,5 +1,3 @@
-using Avalonia;
-using Avalonia.Headless;
 using Avalonia.Media.Imaging;
 using AwesomeAssertions;
 using SkiaSharp;
@@ -30,43 +28,11 @@ public sealed class BitmapLifetimeTests
     private static readonly ResourceKey OtherPngKey = new(0x2F7D0004, 0, 2);
     private static readonly ResourceKey DdsKey = new(ImageResourceFactory.DstType, 0, 3);
 
-    /// <summary>Entry point of the headless session.</summary>
-    public sealed class HeadlessApp : Application
-    {
-        public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<HeadlessApp>()
-            .UseSkia()
-            .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });
-    }
+    private static Task InSessionAsync(Func<Task> test) => HeadlessSession.RunAsync<HeadlessSession.PlainApp>(test);
 
-    private static async Task InSessionAsync(Func<Task> test)
-    {
-        var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
-        try
-        {
-            await session.Dispatch(test, CancellationToken.None);
-        }
-        finally
-        {
-            // The code after the await can run inline on the session's own thread (xUnit v3 installs no
-            // synchronization context that would move it elsewhere). Disposing the session there waits for that
-            // thread to finish, which never happens, so dispose from a thread-pool thread instead.
-            await Task.Run(session.Dispose);
-        }
-    }
+    private static Task InSessionAsync(Action test) => HeadlessSession.RunAsync<HeadlessSession.PlainApp>(test);
 
-    private static Task InSessionAsync(Action test) => InSessionAsync(() =>
-    {
-        test();
-        return Task.CompletedTask;
-    });
-
-    private static byte[] Png(int width, int height, SKColor color)
-    {
-        using var bitmap = new SKBitmap(width, height);
-        bitmap.Erase(color);
-        using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
-        return data.ToArray();
-    }
+    private static byte[] Png(int width, int height, SKColor color) => HeadlessSession.Png(width, height, color);
 
     private static byte[] Dds() => ViewerRoutingTests.CreateDds();
 
@@ -157,14 +123,235 @@ public sealed class BitmapLifetimeTests
     {
         var vm = new ImageViewerViewModel();
         vm.LoadResource(new ImageResource(PngKey, Png(16, 16, SKColors.Red)));
-        var shared = vm.ShareImage();
-        shared.Should().BeSameAs(vm.Image);
+        var share = vm.ShareImage()!.Value;
+        share.Bitmap.Should().BeSameAs(vm.Image);
+        share.Owned.Should().BeTrue();
 
         vm.Reload();
         vm.Dispose();
 
-        IsReleased(shared!).Should().BeFalse("the clipboard serves the bitmap later, on paste");
-        shared!.Dispose();
+        IsReleased(share.Bitmap).Should().BeFalse("the clipboard serves the bitmap later, on paste");
+        share.Bitmap.Dispose();
+    });
+
+    [Fact]
+    public Task ImageViewer_UnshareImage_TakesTheBitmapBack_AndReleasesItAsUsual() => InSessionAsync(() =>
+    {
+        var vm = new ImageViewerViewModel();
+        vm.LoadResource(new ImageResource(PngKey, Png(16, 16, SKColors.Red)));
+        var share = vm.ShareImage()!.Value;
+
+        vm.UnshareImage(share);
+
+        IsReleased(share.Bitmap).Should().BeFalse("the bitmap is still on screen");
+        vm.Dispose();
+        IsReleased(share.Bitmap).Should().BeTrue("the clipboard did not take the bitmap, so the viewer owns it again");
+    });
+
+    [Fact]
+    public Task ImageViewer_UnshareImage_OfABitmapNoLongerShown_ReleasesItAtOnce() => InSessionAsync(() =>
+    {
+        // The image changed while the copy ran: the viewer left the shared bitmap alone then.
+        var vm = new ImageViewerViewModel();
+        vm.LoadResource(new ImageResource(PngKey, Png(16, 16, SKColors.Red)));
+        var share = vm.ShareImage()!.Value;
+        vm.Reload();
+        IsReleased(share.Bitmap).Should().BeFalse();
+
+        vm.UnshareImage(share);
+
+        IsReleased(share.Bitmap).Should().BeTrue();
+        IsReleased(vm.Image!).Should().BeFalse();
+        vm.Dispose();
+    });
+
+    [Fact]
+    public Task ImageViewer_UnshareImage_OfABitmapThatALaterShareReplaced_ReleasesIt() => InSessionAsync(() =>
+    {
+        // Copy Preview cannot reach this today (its command does not run twice at once): the copy of the first
+        // bitmap fails after a share of the next image. Nothing else owns the first bitmap then.
+        var vm = new ImageViewerViewModel();
+        vm.LoadResource(new ImageResource(PngKey, Png(16, 16, SKColors.Red)));
+        var first = vm.ShareImage()!.Value;
+        vm.Reload();
+        var second = vm.ShareImage()!.Value;
+
+        vm.UnshareImage(first);
+
+        IsReleased(first.Bitmap).Should().BeTrue("neither the viewer nor the clipboard owns it");
+        IsReleased(second.Bitmap).Should().BeFalse();
+        vm.Dispose();
+        IsReleased(second.Bitmap).Should().BeFalse("the clipboard keeps the bitmap of the later share");
+        second.Bitmap.Dispose();
+    });
+
+    [Fact]
+    public Task ImageViewer_UnshareImage_TwoTimes_ReleasesTheBitmapOnce_AndNeverTheShownOne() => InSessionAsync(() =>
+    {
+        var vm = new ImageViewerViewModel();
+        vm.LoadResource(new ImageResource(PngKey, Png(16, 16, SKColors.Red)));
+        var share = vm.ShareImage()!.Value;
+
+        vm.UnshareImage(share);
+        vm.UnshareImage(share);
+
+        IsReleased(share.Bitmap).Should().BeFalse("the shown bitmap is never released by a take-back");
+        vm.Reload();
+        IsReleased(share.Bitmap).Should().BeTrue();
+        vm.UnshareImage(share); // Not shared any more: a no-op, not a second dispose.
+        vm.Dispose();
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ImageViewer_AFailedShareOfABitmapThatTheClipboardHolds_LeavesItShared(bool disposeViewer) => InSessionAsync(() =>
+    {
+        // A copy that worked gives the bitmap to the clipboard. A second copy of the same image fails, and a failed
+        // set leaves the old content of the clipboard: that same bitmap, which a paste still reads.
+        var vm = new ImageViewerViewModel();
+        vm.LoadResource(new ImageResource(PngKey, Png(16, 16, SKColors.Red)));
+        var first = vm.ShareImage()!.Value;
+        var again = vm.ShareImage()!.Value;
+
+        first.Owned.Should().BeTrue();
+        again.Bitmap.Should().BeSameAs(first.Bitmap);
+        again.Owned.Should().BeFalse("the earlier copy shared this bitmap and keeps it");
+
+        if (disposeViewer) vm.Dispose();
+        else vm.Reload();
+
+        IsReleased(first.Bitmap).Should().BeFalse("the clipboard still serves the bitmap on paste");
+        if (!disposeViewer) vm.Dispose();
+        first.Bitmap.Dispose();
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ImageViewer_UnshareImage_OfAShareThatIsNotOwned_ReleasesNothing(bool imageChanges) => InSessionAsync(() =>
+    {
+        // A caller that takes back every failed share, with no check: the share of a bitmap that an earlier copy gave
+        // to the clipboard is not owned, so the take-back leaves that bitmap to the clipboard.
+        var vm = new ImageViewerViewModel();
+        vm.LoadResource(new ImageResource(PngKey, Png(16, 16, SKColors.Red)));
+        var first = vm.ShareImage()!.Value;
+        var again = vm.ShareImage()!.Value;
+
+        if (imageChanges) vm.Reload();
+        vm.UnshareImage(again);
+        if (!imageChanges) vm.Reload();
+
+        IsReleased(first.Bitmap).Should().BeFalse("the clipboard still serves the bitmap on paste");
+        vm.Dispose();
+        IsReleased(first.Bitmap).Should().BeFalse();
+        first.Bitmap.Dispose();
+    });
+
+    private sealed class FailingPreviewClipboard : IPreviewClipboard
+    {
+        public Bitmap? Offered { get; private set; }
+
+        public Task SetTextAsync(string text) => Task.FromException(new TimeoutException("busy"));
+
+        public Task SetBitmapAsync(Bitmap bitmap)
+        {
+            Offered = bitmap;
+            return Task.FromException(new TimeoutException("busy"));
+        }
+    }
+
+    [Fact]
+    public Task MainWindow_CopyPreviewOfAnImage_ClipboardFails_ShowsAMessage_AndTheViewerReleasesTheBitmap() => InSessionAsync(async () =>
+    {
+        var package = DbpfPackage.CreateNew();
+        package.AddResource(PngKey, Png(16, 16, SKColors.Red));
+        package.AddResource(OtherPngKey, Png(16, 16, SKColors.Blue));
+        var ops = new FakeResourceOpsDialogService();
+        var clipboard = new FailingPreviewClipboard();
+        // Copy Preview reads the preview from the data context of the shown editor view.
+        var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(),
+            model => new Avalonia.Controls.Border { DataContext = model })
+        {
+            ShellSettings = new AppSettings(),
+            ResourceOpsDialogs = ops,
+            PreviewClipboard = clipboard
+        };
+        await vm.AttachPackageAsync(package, "");
+        vm.SelectedResource = vm.Resources.Single(r => r.Key == PngKey);
+        await vm.PendingSelectionTask;
+        var bitmap = vm.CurrentEditorViewModel.Should().BeOfType<ImageViewerViewModel>().Subject.Image;
+        bitmap.Should().NotBeNull();
+
+        await vm.CopyPreviewCommand.ExecuteAsync(null);
+
+        clipboard.Offered.Should().BeSameAs(bitmap);
+        ops.Messages.Should().ContainSingle().Which.Should()
+            .StartWith(ClipboardCall.CopyFailed("The image", new TimeoutException("busy")));
+        vm.StatusMessage.Should().Be(ClipboardCall.NotCopied("The image"));
+
+        vm.SelectedResource = vm.Resources.Single(r => r.Key == OtherPngKey);
+        await vm.PendingSelectionTask;
+
+        IsReleased(bitmap!).Should().BeTrue("the clipboard did not take the bitmap, so the viewer releases it");
+        await vm.DisposeAsync();
+    });
+
+    /// <summary>A clipboard whose bitmap sets work or fail in the order of <see cref="Failures"/>.</summary>
+    private sealed class SequencedPreviewClipboard : IPreviewClipboard
+    {
+        public Queue<Exception?> Failures { get; } = new();
+
+        public Bitmap? Held { get; private set; }
+
+        public Task SetTextAsync(string text) => Task.CompletedTask;
+
+        public Task SetBitmapAsync(Bitmap bitmap)
+        {
+            // A failed set leaves the old content of the clipboard.
+            if (Failures.Count > 0 && Failures.Dequeue() is { } failure) return Task.FromException(failure);
+            Held = bitmap;
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public Task MainWindow_CopyPreviewOfAnImage_WorksThenFails_TheClipboardStillServesTheBitmap() => InSessionAsync(async () =>
+    {
+        var package = DbpfPackage.CreateNew();
+        package.AddResource(PngKey, Png(16, 16, SKColors.Red));
+        package.AddResource(OtherPngKey, Png(16, 16, SKColors.Blue));
+        var ops = new FakeResourceOpsDialogService();
+        var clipboard = new SequencedPreviewClipboard();
+        clipboard.Failures.Enqueue(null);
+        clipboard.Failures.Enqueue(new TimeoutException("busy"));
+        // Copy Preview reads the preview from the data context of the shown editor view.
+        var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(),
+            model => new Avalonia.Controls.Border { DataContext = model })
+        {
+            ShellSettings = new AppSettings(),
+            ResourceOpsDialogs = ops,
+            PreviewClipboard = clipboard
+        };
+        await vm.AttachPackageAsync(package, "");
+        vm.SelectedResource = vm.Resources.Single(r => r.Key == PngKey);
+        await vm.PendingSelectionTask;
+        var bitmap = vm.CurrentEditorViewModel.Should().BeOfType<ImageViewerViewModel>().Subject.Image;
+        bitmap.Should().NotBeNull();
+
+        await vm.CopyPreviewCommand.ExecuteAsync(null);
+        await vm.CopyPreviewCommand.ExecuteAsync(null);
+
+        clipboard.Held.Should().BeSameAs(bitmap);
+        ops.Messages.Should().ContainSingle("only the second copy failed");
+
+        vm.SelectedResource = vm.Resources.Single(r => r.Key == OtherPngKey);
+        await vm.PendingSelectionTask;
+
+        IsReleased(bitmap!).Should().BeFalse("the clipboard still holds the bitmap of the first copy and serves it on paste");
+        await vm.DisposeAsync();
+        IsReleased(bitmap!).Should().BeFalse();
+        bitmap!.Dispose();
     });
 
     [Fact]

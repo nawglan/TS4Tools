@@ -1732,7 +1732,7 @@ public sealed class BusyStateTests : IDisposable
     }
 
     [Fact]
-    public Task ContinueAsync_OnTheUiThread_YieldsToInputBeforeTheNextItem() => PreviewLayoutTests.InSessionAsync(() =>
+    public Task ContinueAsync_OnTheUiThread_YieldsToInputBeforeTheNextItem() => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
     {
         // The real yield, with the dispatcher of the window: a key press or click that waits in the queue (here a
         // Stop posted with the priority of input) runs before the batch starts its next item.
@@ -1756,7 +1756,7 @@ public sealed class BusyStateTests : IDisposable
     });
 
     [Fact]
-    public Task Window_WhileABatchIsBusy_ShowsProgressAndStop_AndDisablesTheContent() => PreviewLayoutTests.InSessionAsync(() =>
+    public Task Window_WhileABatchIsBusy_ShowsProgressAndStop_AndDisablesTheContent() => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
     {
         var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(), _ => null)
         {

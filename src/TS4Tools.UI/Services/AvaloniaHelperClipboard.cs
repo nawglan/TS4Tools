@@ -19,7 +19,7 @@ public sealed class AvaloniaHelperClipboard : IHelperClipboard
 
     public async Task SetResourceAsync(byte[] data)
     {
-        if (Clipboard is not { } clipboard) throw new InvalidOperationException("The clipboard is not available");
+        var clipboard = ClipboardCall.Require(Clipboard);
 
         var transfer = new DataTransfer();
         transfer.Add(DataTransferItem.Create(ResourceFormat, data));
@@ -28,7 +28,9 @@ public sealed class AvaloniaHelperClipboard : IHelperClipboard
 
     public async Task<byte[]?> TryGetResourceAsync()
     {
-        if (Clipboard is not { } clipboard) return null;
+        // Throws with no clipboard (issue #257). A null here means "the helper made no change", so a missing
+        // clipboard reported the run as one with no changes and the changes of the helper were lost without a word.
+        var clipboard = ClipboardCall.Require(Clipboard);
 
         using var data = await clipboard.TryGetDataAsync();
         return data == null ? null : await data.TryGetValueAsync(ResourceFormat);

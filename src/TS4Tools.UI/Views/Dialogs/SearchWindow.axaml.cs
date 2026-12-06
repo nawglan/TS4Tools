@@ -3,6 +3,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using TS4Tools.Package;
+using TS4Tools.UI.Services;
 using TS4Tools.UI.ViewModels;
 
 namespace TS4Tools.UI.Views.Dialogs;
@@ -398,12 +399,22 @@ public partial class SearchWindow : Window, IDisposable
 
         var text = string.Join(Environment.NewLine, keys);
 
-        if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
-        {
-            await clipboard.SetTextAsync(text);
-            StatusText.Text = $"Copied {ResultsListBox.SelectedItems.Count} key(s)";
-        }
+        var count = ResultsListBox.SelectedItems.Count;
+
+        var failure = await ClipboardCall.TryAsync(() => ClipboardCall.Require(TopLevel.GetTopLevel(this)?.Clipboard).SetTextAsync(text));
+        StatusText.Text = CopyKeysStatus(count, failure);
     }
+
+    /// <summary>The status line of the dialog after Copy Keys.</summary>
+    /// <param name="count">How many keys the copy took.</param>
+    /// <param name="failure">What the clipboard call threw; null when the copy ran.</param>
+    /// <remarks>
+    /// Planned difference from legacy: btnCopy_Click (legacy_references/Sims4Tools/s4pe/Tools/SearchForm.cs line 338)
+    /// calls Clipboard.SetText with no catch. A copy that cannot run (no clipboard, or the clipboard throws) says so in
+    /// the status line of this dialog, where a copy that worked says "Copied" (issue #257).
+    /// </remarks>
+    internal static string CopyKeysStatus(int count, Exception? failure) =>
+        failure == null ? $"Copied {count} key(s)" : ClipboardCall.CopyFailed("The keys", failure);
 
     private void CancelButton_Click(object? sender, RoutedEventArgs e)
     {

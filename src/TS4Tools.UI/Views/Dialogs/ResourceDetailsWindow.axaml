@@ -52,6 +52,9 @@
                 <Button x:Name="PasteKeyButton" Content="_Paste RK" Padding="12,4" />
                 <Button Content="Set _High Bit" Command="{Binding HighBitCommand}" Padding="12,4" />
             </StackPanel>
+            <!-- Not in legacy: a Copy RK or Paste RK that cannot run says why here (issue #257). -->
+            <SelectableTextBlock Text="{Binding ClipboardMessage}" TextWrapping="Wrap"
+                                 IsVisible="{Binding ClipboardMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
 
             <!-- Source: legacy_references/Sims4Tools/s4pe/Import/ImportSettings.Designer.cs lines 56-135 -->
             <Border BorderBrush="{DynamicResource SystemControlForegroundBaseMediumLowBrush}" BorderThickness="1" CornerRadius="4" Padding="12">

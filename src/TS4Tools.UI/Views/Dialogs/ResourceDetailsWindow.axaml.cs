@@ -62,21 +62,21 @@ public partial class ResourceDetailsWindow : Window
         Closed -= OnClosed;
     }
 
-    // Source: ResourceDetails.cs lines 214-219 (Copy RK)
+    // Source: ResourceDetails.cs lines 214-219 (Copy RK). A failure shows in the dialog (issue #257).
     private async void CopyKeyButton_Click(object? sender, RoutedEventArgs e)
     {
-        if (_viewModel != null && Clipboard is { } clipboard)
+        if (_viewModel != null)
         {
-            await clipboard.SetTextAsync(_viewModel.KeyText);
+            await _viewModel.CopyKeyAsync(text => ClipboardCall.Require(Clipboard).SetTextAsync(text));
         }
     }
 
-    // Source: ResourceDetails.cs lines 225-238 (Paste RK)
+    // Source: ResourceDetails.cs lines 225-238 (Paste RK). A failure shows in the dialog (issue #257).
     private async void PasteKeyButton_Click(object? sender, RoutedEventArgs e)
     {
-        if (_viewModel != null && Clipboard is { } clipboard)
+        if (_viewModel != null)
         {
-            _viewModel.TryPasteKey(await clipboard.TryGetTextAsync());
+            await _viewModel.PasteKeyAsync(() => ClipboardCall.Require(Clipboard).TryGetTextAsync());
         }
     }
 

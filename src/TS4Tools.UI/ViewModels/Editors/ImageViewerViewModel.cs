@@ -24,7 +24,12 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
     private ThumbnailResource? _thumbnailResource;
     private byte[]? _decodedPixels;
     private bool _isRleFormat;
-    private Bitmap? _sharedImage;
+
+    // The bitmaps that ShareImage handed out and that no UnshareImage took back: their consumer (the clipboard) owns
+    // them, so the viewer never disposes them. Weak keys: the table keeps no bitmap alive, and a bitmap that its
+    // consumer drops goes to the finalizer as before. More than one entry is normal: each copy of another image that
+    // worked leaves its bitmap to the clipboard, and the viewer cannot see when the clipboard drops it.
+    private readonly ConditionalWeakTable<Bitmap, object> _sharedImages = new();
 
     [ObservableProperty]
     private Bitmap? _image;
@@ -41,7 +46,7 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
     /// </remarks>
     partial void OnImageChanged(Bitmap? oldValue, Bitmap? newValue)
     {
-        if (oldValue != null && !ReferenceEquals(oldValue, newValue) && !ReferenceEquals(oldValue, _sharedImage))
+        if (oldValue != null && !ReferenceEquals(oldValue, newValue) && !_sharedImages.TryGetValue(oldValue, out _))
         {
             oldValue.Dispose();
         }
@@ -49,12 +54,42 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
 
     /// <summary>
     /// Returns the displayed bitmap for a consumer that keeps it after this call (the clipboard serves it later, on
-    /// paste). The viewer stops disposing that bitmap; the garbage collector releases it.
+    /// paste). The viewer stops disposing that bitmap; the garbage collector releases it. Null when no image is shown.
     /// </summary>
-    public Bitmap? ShareImage()
+    /// <returns>The bitmap, and whether this share owns it. A share does not own a bitmap that an earlier share handed
+    /// out and that no <see cref="UnshareImage"/> took back: the consumer of that earlier share may still hold it (an
+    /// earlier copy to the clipboard that worked).</returns>
+    public ImageShare? ShareImage()
     {
-        _sharedImage = Image;
-        return _sharedImage;
+        var image = Image;
+        if (image == null) return null;
+        var alreadyShared = _sharedImages.TryGetValue(image, out _);
+        _sharedImages.AddOrUpdate(image, image);
+        return new ImageShare(image, Owned: !alreadyShared);
+    }
+
+    /// <summary>
+    /// Takes back a bitmap that <see cref="ShareImage"/> handed out and that the consumer did not keep (a copy to the
+    /// clipboard that failed). A share that does not own its bitmap is left as it is: an earlier consumer keeps that
+    /// bitmap. The viewer disposes the bitmap again as usual: on the next image, or on <see cref="Dispose"/>. If the
+    /// viewer no longer shows it, it is disposed at once. That is the case when the image changed, or the viewer was
+    /// disposed, while the copy ran. It is also the case when a later share handed out another bitmap before this
+    /// call: nothing else owns the first bitmap then. Copy Preview cannot reach that last case today, because its
+    /// command does not run twice at once.
+    /// A bitmap that is not shared (never handed out, or already taken back) is left as it is, so no bitmap is
+    /// disposed twice, and the shown bitmap is never disposed here.
+    /// </summary>
+    /// <param name="share">The share that <see cref="ShareImage"/> returned. A share built by hand is outside these
+    /// rules: one that claims to own a bitmap that an earlier consumer still holds takes that bitmap back.</param>
+    /// <remarks>
+    /// Without this, nothing owns the bitmap after a failed copy, and its native memory stays until a finalizer runs
+    /// (see <see cref="OnImageChanged(Bitmap?, Bitmap?)"/>). Legacy has no counterpart: EditCopy
+    /// (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1052-1092) calls Clipboard.SetImage with no catch.
+    /// </remarks>
+    public void UnshareImage(ImageShare share)
+    {
+        if (!share.Owned || !_sharedImages.Remove(share.Bitmap)) return;
+        if (!ReferenceEquals(Image, share.Bitmap)) share.Bitmap.Dispose();
     }
 
     /// <summary>Releases the displayed bitmap and the decoded pixels.</summary>
@@ -672,3 +707,14 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
         return ReadOnlyMemory<byte>.Empty;
     }
 }
+
+/// <summary>
+/// A bitmap that <see cref="ImageViewerViewModel.ShareImage"/> handed out, and whether that share owns it. Only an owned
+/// share may give the bitmap back to the viewer (<see cref="ImageViewerViewModel.UnshareImage"/>). So a caller that gives
+/// back the share that <see cref="ImageViewerViewModel.ShareImage"/> returned cannot take back a bitmap that an earlier
+/// consumer still holds. The type does not enforce this: a share built by hand (with its constructor or <c>with</c>)
+/// is outside the rule.
+/// </summary>
+/// <param name="Bitmap">The shared bitmap.</param>
+/// <param name="Owned">False when an earlier share handed out the same bitmap and still holds it.</param>
+public readonly record struct ImageShare(Bitmap Bitmap, bool Owned);

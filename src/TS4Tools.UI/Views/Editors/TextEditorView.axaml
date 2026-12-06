@@ -50,6 +50,12 @@
             <TextBlock x:Name="MalformedWarningText" Text="{Binding MalformedWarning}" TextWrapping="Wrap" Foreground="Orange" />
         </Border>
 
+        <!-- Shown while the text holds an edit and the property grid changed the text of the resource (issue #258) -->
+        <Border DockPanel.Dock="Top" Padding="8,4" IsVisible="{Binding OutsideChangeWarning, Converter={x:Static ObjectConverters.IsNotNull}}"
+                Background="{DynamicResource SystemControlBackgroundChromeMediumBrush}">
+            <TextBlock x:Name="OutsideChangeWarningText" Text="{Binding OutsideChangeWarning}" TextWrapping="Wrap" Foreground="Orange" />
+        </Border>
+
         <!-- Text Editor -->
         <TextBox Text="{Binding Text}"
                  AcceptsReturn="True"

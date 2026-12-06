@@ -34,7 +34,7 @@ public sealed class StatusBarLayoutTests
 
     private static Task WithWindowAsync(double width, string status, string path, Action<MainWindow, TextBlock, TextBlock> test,
         bool filterHint = false) =>
-        PreviewLayoutTests.InSessionAsync(() =>
+        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
         {
             var settings = new AppSettings
             {
@@ -449,7 +449,7 @@ public sealed class StatusBarLayoutTests
     /// </summary>
     [Fact]
     public Task Panel_AChildThatNeedsMore_WhileItFillsItsWidth_GetsTheWidthFromTheTrailingChild() =>
-        PreviewLayoutTests.InSessionAsync(() =>
+        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
         {
             var leading = new Elastic(400);
             var trailing = Trailing(400);
@@ -507,7 +507,7 @@ public sealed class StatusBarLayoutTests
     [InlineData(100, 0, 0, 0, 100)]
     public Task Panel_GivesTheWidthInTheOrderOfTheRules(
         double width, double leadingX, double leadingWidth, double trailingX, double trailingWidth) =>
-        PreviewLayoutTests.InSessionAsync(() =>
+        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
         {
             var (leading, trailing) = Arrange(width);
 
@@ -559,7 +559,7 @@ public sealed class StatusBarLayoutTests
     [InlineData(0, 0, 0, 0)]
     public Task Panel_WithThreeRoles_GivesTheWidthInTheOrderOfTheRules(
         double width, double statusWidth, double fixedWidth, double trailingWidth) =>
-        PreviewLayoutTests.InSessionAsync(() =>
+        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
         {
             var (status, items, trailing) = ArrangeThree(width, 300);
 
@@ -578,7 +578,7 @@ public sealed class StatusBarLayoutTests
     [InlineData(0, 150, 0, 50)]
     public Task Panel_AStatusThatNeedsLessThanItsMinimum_KeepsOnlyItsNeed(
         double statusNeed, double width, double statusWidth, double trailingWidth) =>
-        PreviewLayoutTests.InSessionAsync(() =>
+        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
         {
             var (status, items, trailing) = ArrangeThree(width, statusNeed);
 
@@ -592,7 +592,7 @@ public sealed class StatusBarLayoutTests
 
     [Fact]
     public Task Panel_WithTwoChildrenOfOneRole_Throws() =>
-        PreviewLayoutTests.InSessionAsync(() =>
+        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
         {
             // The first and the last child have no role set, so both have the role Status.
             var panel = new StatusBarPanel { Children = { new Border(), Trailing(10), new Border() } };
@@ -605,7 +605,7 @@ public sealed class StatusBarLayoutTests
 
     [Fact]
     public Task Panel_WithAMissingRole_GivesTheOthersTheirWidth() =>
-        PreviewLayoutTests.InSessionAsync(() =>
+        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
         {
             var items = Fixed(100);
             var trailing = Trailing(400);
@@ -619,7 +619,7 @@ public sealed class StatusBarLayoutTests
 
     [Fact]
     public Task Panel_AChangedMinimumOrRole_LaysThePanelOutAgain() =>
-        PreviewLayoutTests.InSessionAsync(() =>
+        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
         {
             var status = new Elastic(300);
             var trailing = Trailing(400);
@@ -658,7 +658,7 @@ public sealed class StatusBarLayoutTests
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
     public Task Panel_RefusesAMinimumThatIsNotAWidth(double width) =>
-        PreviewLayoutTests.InSessionAsync(() =>
+        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
         {
             var setTrailing = () => new StatusBarPanel { MinTrailingWidth = width };
             var setStatus = () => new StatusBarPanel { MinStatusWidth = width };
@@ -669,7 +669,7 @@ public sealed class StatusBarLayoutTests
 
     [Fact]
     public Task Panel_RefusesARoleThatIsNotDefined() =>
-        PreviewLayoutTests.InSessionAsync(() =>
+        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
         {
             var set = () => StatusBarPanel.SetRole(new Border(), (StatusBarRole)7);
 
