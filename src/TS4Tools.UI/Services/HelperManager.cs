@@ -820,13 +820,18 @@ public sealed class HelperInstance
 /// GetData with DataFormats.Serializable) and RunHelper.cs lines 54-117 (the helper reads and clears it,
 /// then puts its result back). The data is a binary clipboard format named
 /// <see cref="HelperClipboardFormat.Name"/>.
+/// <para>Both methods throw <see cref="InvalidOperationException"/> with <see cref="ClipboardCall.NotAvailable"/> when
+/// there is no clipboard, and pass on what the clipboard throws. <see cref="HelperInstance.ExecuteAsync"/> returns that
+/// as a failed run, which the caller shows in the status as "Helper error: ..." (issue #257).</para>
 /// </remarks>
 public interface IHelperClipboard
 {
     /// <summary>Places the resource data on the clipboard.</summary>
+    /// <exception cref="InvalidOperationException">There is no clipboard.</exception>
     Task SetResourceAsync(byte[] data);
 
-    /// <summary>Reads resource data from the clipboard, or null when there is none.</summary>
+    /// <summary>Reads resource data from the clipboard, or null when it holds none.</summary>
+    /// <exception cref="InvalidOperationException">There is no clipboard.</exception>
     Task<byte[]?> TryGetResourceAsync();
 }
 

@@ -3,6 +3,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using TS4Tools.Package;
+using TS4Tools.UI.Services;
 using TS4Tools.UI.ViewModels;
 
 namespace TS4Tools.UI.Views.Dialogs;
@@ -398,11 +399,15 @@ public partial class SearchWindow : Window, IDisposable
 
         var text = string.Join(Environment.NewLine, keys);
 
-        if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
-        {
-            await clipboard.SetTextAsync(text);
-            StatusText.Text = $"Copied {ResultsListBox.SelectedItems.Count} key(s)";
-        }
+        var count = ResultsListBox.SelectedItems.Count;
+
+        // Planned difference from legacy: SearchForm.cs calls Clipboard.SetText with no catch. A copy that cannot run
+        // (no clipboard, or the clipboard throws) says so in the status line of this dialog, where a copy that worked
+        // says "Copied" (issue #257).
+        var failure = await ClipboardCall.TryAsync(() => ClipboardCall.Require(TopLevel.GetTopLevel(this)?.Clipboard).SetTextAsync(text));
+        StatusText.Text = failure == null
+            ? $"Copied {count} key(s)"
+            : $"The keys could not be copied to the clipboard: {ErrorText.Of(failure)}";
     }
 
     private void CancelButton_Click(object? sender, RoutedEventArgs e)

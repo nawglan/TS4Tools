@@ -207,6 +207,25 @@ Application (`TS4Tools.UI`), status bar:
   clipboard, also when the status bar cuts it. The status does not change. A right-click anywhere on the width of
   the status, also to the right of a short status, opens that context menu (#253).
 
+Application (`TS4Tools.UI`), clipboard:
+
+- A copy to the clipboard that cannot run shows a message with the cause. This is so when there is no clipboard, and
+  when the clipboard gives an error (on Windows, for example, when another program holds it). It applies to Copy
+  Resource, Copy Resource Key, Copy Preview, Copy Status Line and Copy List after Export to Folder. No status then
+  says that the copy worked. In 0.5.0 a copy with no clipboard did nothing and Copy Resource Key still showed
+  "Copied: ...". Copy Resource, Copy Resource Key and Copy Preview did not catch a clipboard error (#257).
+- After a Copy Resource that failed, Paste Resource does not paste the resources of that copy (#257).
+- Paste Resource and the paste of a key into the filter (Ctrl+Shift+V) show a message when they cannot read the
+  clipboard, and paste nothing. In 0.5.0, Paste Resource with no clipboard pasted the last copy of the session, and
+  the filter paste did nothing (#257).
+- In the Resource Details dialog, Copy RK and Paste RK show the cause in the dialog when the clipboard fails. In the
+  Search dialog, Copy Keys says in its status line that the copy failed (#257).
+- A helper that takes the resource on the clipboard reports "Helper error: The clipboard is not available" in the
+  status when it cannot read the result from the clipboard. In 0.5.0 it reported the run as one with no changes
+  (#257).
+- The text of a message dialog can be selected and copied. Tab moves to the text, Ctrl+A selects it, and Ctrl+C
+  copies it (#257).
+
 Application (`TS4Tools.UI`), uncommitted edits and a change from outside the editor:
 
 - Replace Resource, the hex editor, and the commit of the text editor or a helper now ask "Commit changes to ...?"

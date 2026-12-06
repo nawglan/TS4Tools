@@ -45,6 +45,13 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     /// <summary>The errors that the next calls of SetClipboardTextAsync throw, in order; when it is empty, none.</summary>
     public Queue<Exception> ClipboardTextErrors { get; } = new();
 
+    /// <summary>
+    /// The errors that the next clipboard calls (each write and each read) throw, in order, after
+    /// <see cref="ClipboardTextErrors"/>; when it is empty, none. An <see cref="InvalidOperationException"/> here is
+    /// what the real service throws when there is no clipboard.
+    /// </summary>
+    public Queue<Exception> ClipboardErrors { get; } = new();
+
     public bool DbcWarningAnswer { get; set; } = true;
 
     public int DbcWarningsShown { get; private set; }
@@ -230,6 +237,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     {
         Calls.Add(nameof(SetClipboardTextAsync));
         if (ClipboardTextErrors.Count > 0) return Task.FromException(ClipboardTextErrors.Dequeue());
+        if (ClipboardErrors.Count > 0) return Task.FromException(ClipboardErrors.Dequeue());
         ClipboardText = text;
         ClipboardPayload = null;
         return Task.CompletedTask;
@@ -238,6 +246,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     public Task SetClipboardResourcesAsync(byte[] payload, string keysText)
     {
         Calls.Add(nameof(SetClipboardResourcesAsync));
+        if (ClipboardErrors.Count > 0) return Task.FromException(ClipboardErrors.Dequeue());
         ClipboardPayload = payload;
         ClipboardText = keysText;
         return Task.CompletedTask;
@@ -246,12 +255,21 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     public Task<byte[]?> GetClipboardResourcesAsync()
     {
         Calls.Add(nameof(GetClipboardResourcesAsync));
+        if (ClipboardErrors.Count > 0) return Task.FromException<byte[]?>(ClipboardErrors.Dequeue());
         return Task.FromResult(ClipboardPayload);
     }
 
     public Task<IReadOnlyList<string>> GetClipboardFilesAsync()
     {
         Calls.Add(nameof(GetClipboardFilesAsync));
+        if (ClipboardErrors.Count > 0) return Task.FromException<IReadOnlyList<string>>(ClipboardErrors.Dequeue());
         return Task.FromResult(ClipboardFiles);
+    }
+
+    public Task<string?> GetClipboardTextAsync()
+    {
+        Calls.Add(nameof(GetClipboardTextAsync));
+        if (ClipboardErrors.Count > 0) return Task.FromException<string?>(ClipboardErrors.Dequeue());
+        return Task.FromResult(ClipboardText);
     }
 }

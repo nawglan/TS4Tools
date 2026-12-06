@@ -1418,8 +1418,11 @@ public partial class MainWindowViewModel
         if (items.Count != 1) return;
 
         var keyString = ResourceDetailsViewModel.FormatKey(items[0].Key);
-        await ResourceOpsDialogs.SetClipboardTextAsync(keyString);
-        StatusMessage = $"Copied: {keyString}";
+        if (await CopyToClipboardAsync(() => ResourceOpsDialogs.SetClipboardTextAsync(keyString), "The resource key",
+            "Copy Resource Key", shownText: keyString))
+        {
+            StatusMessage = $"Copied: {keyString}";
+        }
     }
 
     /// <summary>
@@ -1450,11 +1453,18 @@ public partial class MainWindowViewModel
 
             if (copied.Count == 0) return;
 
+            var keys = string.Join("\r\n", copied.Select(c => ResourceDetailsViewModel.FormatKey(c.Tgin.Key)));
+            var payload = ResourceClipboardFormat.Serialize(copied);
+            // The copy of this session is kept only when the clipboard took it: after a copy that the user was told
+            // failed, a paste must not add these resources (issue #257).
+            if (!await CopyToClipboardAsync(() => ResourceOpsDialogs.SetClipboardResourcesAsync(payload, keys),
+                    copied.Count == 1 ? "The resource" : "The resources", "Copy Resource"))
+            {
+                return;
+            }
+
             _copiedResources = copied;
             OnPropertyChanged(nameof(HasClipboardResource));
-
-            var keys = string.Join("\r\n", copied.Select(c => ResourceDetailsViewModel.FormatKey(c.Tgin.Key)));
-            await ResourceOpsDialogs.SetClipboardResourcesAsync(ResourceClipboardFormat.Serialize(copied), keys);
 
             StatusMessage = copied.Count == 1 ? $"Copied resource: {items[0].TypeName}" : $"Copied {copied.Count} resources";
         }
@@ -1474,12 +1484,23 @@ public partial class MainWindowViewModel
     {
         if (_package == null || RefuseWhileBusy()) return;
 
-        IReadOnlyList<CopiedResource>? resources =
-            ResourceClipboardFormat.TryDeserialize(await ResourceOpsDialogs.GetClipboardResourcesAsync());
+        // A read of the clipboard that cannot run (no clipboard, or the clipboard throws) pastes nothing and tells
+        // the user (issue #257). It does not fall back to the copy of this session: the user may have put something
+        // else on the clipboard since (files, or resources from another window), and a paste of the older copy
+        // would add resources that the user did not ask for.
+        IReadOnlyList<CopiedResource>? resources = null;
+        IReadOnlyList<string> files = [];
+        if (!await ReadClipboardAsync(async () =>
+            {
+                resources = ResourceClipboardFormat.TryDeserialize(await ResourceOpsDialogs.GetClipboardResourcesAsync());
+                if (resources == null || resources.Count == 0) files = await ResourceOpsDialogs.GetClipboardFilesAsync();
+            }, "Paste Resource", "Nothing was pasted: the clipboard could not be read"))
+        {
+            return;
+        }
 
         if (resources == null || resources.Count == 0)
         {
-            var files = await ResourceOpsDialogs.GetClipboardFilesAsync();
             if (files.Count == 1)
             {
                 await ImportSingleFileAsync(files[0], "Resource->Paste");
@@ -1492,7 +1513,7 @@ public partial class MainWindowViewModel
                 return;
             }
 
-            // The system clipboard may be unavailable (or hold no resources): use this session's copy.
+            // The system clipboard holds no resources and no files: use this session's copy.
             resources = _copiedResources;
         }
 
@@ -3472,15 +3493,12 @@ public partial class MainWindowViewModel
         while (await ResourceOpsDialogs.AskChoiceAsync(prompt, "Export", ["_Copy List", "Close"],
             defaultIndex: 1, cancelIndex: 1) == 0)
         {
-            try
+            // The catch of ClipboardCall is broad on purpose (it also takes "no clipboard", issue #257): the list must
+            // not be lost to the crash handler. The failure goes in this dialog, not in a message of its own: the
+            // dialog comes back with it, because it holds the only copy of the list.
+            if (await ClipboardCall.TryAsync(() => ResourceOpsDialogs.SetClipboardTextAsync(list)) is { } failure)
             {
-                await ResourceOpsDialogs.SetClipboardTextAsync(list);
-            }
-            // Broad on purpose: what the clipboard throws depends on the platform (on Windows a TimeoutException when
-            // another program holds it, or a COM error), and the list must not be lost to the crash handler.
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                prompt = $"The list could not be copied to the clipboard: {ErrorText.Of(ex)}\n\n{message}";
+                prompt = $"The list could not be copied to the clipboard: {ErrorText.Of(failure)}\n\n{message}";
                 StatusMessage = $"The list of failed files could not be copied to the clipboard. {exportStatus}";
                 continue;
             }

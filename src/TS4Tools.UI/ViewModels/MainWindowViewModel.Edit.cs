@@ -134,8 +134,11 @@ public partial class MainWindowViewModel
         if (PreviewModel is ImageViewerViewModel { Image: not null } viewer && viewer.ShareImage() is { } bitmap)
         {
             // The clipboard keeps the bitmap and serves it on paste, so the viewer must not release it.
-            await PreviewClipboard.SetBitmapAsync(bitmap);
-            StatusMessage = "Image copied to the clipboard";
+            if (await CopyToClipboardAsync(() => PreviewClipboard.SetBitmapAsync(bitmap), "The image", "Copy Preview"))
+            {
+                StatusMessage = "Image copied to the clipboard";
+            }
+
             return;
         }
 
@@ -147,8 +150,12 @@ public partial class MainWindowViewModel
             return;
         }
 
-        await PreviewClipboard.SetTextAsync(NormaliseLines(text));
-        StatusMessage = "Text copied to the clipboard";
+        // The text is not shown in the message: a preview can be very long (the hex view of a large resource).
+        var normalised = NormaliseLines(text);
+        if (await CopyToClipboardAsync(() => PreviewClipboard.SetTextAsync(normalised), "The text", "Copy Preview"))
+        {
+            StatusMessage = "Text copied to the clipboard";
+        }
     }
 
     /// <summary>Whether Edit > Copy Status Line has a status to copy.</summary>
@@ -164,8 +171,8 @@ public partial class MainWindowViewModel
     /// lbProgress, legacy_references/Sims4Tools/s4pe/MainForm.cs lines 107, 1985, 2056, 2064). The command takes the
     /// clipboard seam of Copy Resource Key (MainWindowViewModel.ResourceOps.cs).
     /// <para>The status stays as it is after a copy: a text such as "Status copied" would replace the text that the
-    /// user just copied and may still want to read. A failure of the clipboard shows a message with the status in it,
-    /// for the same reason.</para>
+    /// user just copied and may still want to read. A failure of the clipboard (also no clipboard, issue #257) shows a
+    /// message with the status in it, for the same reason. The text of that message is selectable.</para>
     /// <para>The command can run while an operation holds the busy state: it writes nothing to the package.</para>
     /// </remarks>
     [RelayCommand(CanExecute = nameof(CanCopyStatus))]
@@ -174,17 +181,8 @@ public partial class MainWindowViewModel
         var status = StatusMessage;
         if (string.IsNullOrEmpty(status)) return;
 
-        try
-        {
-            await ResourceOpsDialogs.SetClipboardTextAsync(status);
-        }
-        // Broad on purpose, as for the list of failed files: what the clipboard throws depends on the platform (on
-        // Windows a TimeoutException when another program holds it, or a COM error).
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            await ResourceOpsDialogs.ShowMessageAsync(
-                $"The status could not be copied to the clipboard: {ErrorText.Of(ex)}\n\nThe status:\n{status}", "Copy Status Line");
-        }
+        await CopyToClipboardAsync(() => ResourceOpsDialogs.SetClipboardTextAsync(status), "The status", "Copy Status Line",
+            shownText: status, setStatus: false);
     }
 
     /// <summary>Saves an image preview as a PNG file.</summary>
