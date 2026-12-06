@@ -198,7 +198,8 @@ Application (`TS4Tools.UI`), status bar:
   was not shown at all (#253).
 - In a narrow window the count, the filter hint and the progress are no longer drawn over one another or over the
   path. They keep their width, and in a window too narrow for them the end of them is cut: the count first, then the
-  hint (#253).
+  hint. In a window narrower than the progress, the Stop button can be cut too. Escape still stops the operation
+  (#253).
 - The status shows one line. A status with line breaks, for example an error text, no longer makes the status bar
   taller and takes no height from the main content. The tooltip and Copy Status Line give all lines. The status bar
   shows no ellipsis for the lines that it does not show (#253).

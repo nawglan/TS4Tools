@@ -154,8 +154,6 @@ public partial class MainWindowViewModel
     /// <summary>Whether Edit > Copy Status Line has a status to copy.</summary>
     private bool CanCopyStatus => !string.IsNullOrEmpty(StatusMessage);
 
-    partial void OnStatusMessageChanged(string value) => CopyStatusCommand.NotifyCanExecuteChanged();
-
     /// <summary>
     /// Puts the full text of the status bar on the clipboard (issue #253). The status bar cuts a long status, and its
     /// tooltip needs the mouse and cannot be copied, but the status can hold a path that the user needs, for example

@@ -236,10 +236,12 @@ public sealed class StatusBarLayoutTests
     /// hidden. In a window too narrow for the items, they get the whole width and clip their end; the status and the
     /// path get none, and every child stays inside the panel.
     /// </summary>
+    /// <param name="width">The width of the window.</param>
+    /// <param name="fits">Whether the items fit in that width: each row tests its half of the assertions.</param>
     [Theory]
-    [InlineData(1270)]
-    [InlineData(250)]
-    public Task Busy_ProgressKeepsItsWidth_AndThePathIsHidden(double width) =>
+    [InlineData(1270, true)]
+    [InlineData(250, false)]
+    public Task Busy_ProgressKeepsItsWidth_AndThePathIsHidden(double width, bool fits) =>
         WithWindowAsync(width, "Ready", LongPath, (window, status, path) =>
         {
             var viewModel = (MainWindowViewModel)window.DataContext!;
@@ -256,7 +258,8 @@ public sealed class StatusBarLayoutTests
             items.ClipToBounds.Should().BeTrue("what does not fit is cut, not drawn over the window edge");
 
             var itemsNeed = progress.Bounds.Width + 16 + window.FindControl<TextBlock>("ResourceCountTextBlock")!.Bounds.Width + 32;
-            if (panel.Bounds.Width >= itemsNeed)
+            (panel.Bounds.Width >= itemsNeed).Should().Be(fits, "the row tests the half of the assertions that it names");
+            if (fits)
             {
                 items.Bounds.Width.Should().BeApproximately(itemsNeed, 1, "the progress and the count keep their width");
                 status.Bounds.Width.Should().BeApproximately(panel.Bounds.Width - itemsNeed, 1, "the status has the rest");

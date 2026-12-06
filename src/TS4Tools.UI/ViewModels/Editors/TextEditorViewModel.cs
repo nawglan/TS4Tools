@@ -55,7 +55,8 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
     private bool _switchingView;
 
     // Set while the editor takes the BOM flag from the wrapper (a load, a Revert, a switch of the view): that is not an
-    // edit of the user, so it neither starts nor ends the edits of the buffer.
+    // edit of the user, so it neither starts nor ends the edits of the buffer. Only OnHasBomChanged tests it: ReadBom
+    // changes no other bound property, so no other change handler runs while it is set.
     private bool _readingBom;
 
     // The BOM flag that the editor showed for the wrapper: read at a load, a Revert and a switch of the view, and
@@ -277,7 +278,7 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
     /// </remarks>
     private void UpdateModified(bool textEdited)
     {
-        if (_resource == null || _switchingView || _readingBom) return;
+        if (_resource == null || _switchingView) return;
 
         if (textEdited || HasBom != _shownBom)
         {

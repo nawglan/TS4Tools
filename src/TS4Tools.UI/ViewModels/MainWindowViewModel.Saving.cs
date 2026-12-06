@@ -232,8 +232,10 @@ public partial class MainWindowViewModel
     /// one: the next save drops it, and if the user restored it, two live resources would have one key. An entry
     /// leaves the table when the user changes its mark (<see cref="ToggleDeleted"/>): from then on the mark is the
     /// user's. It also leaves when the user changes its key (Resource Details): the entry that replaced it then has
-    /// a different key. The table holds its keys weakly, so the entries of a package that was saved or closed drop out. The
-    /// value is not used (<see cref="SupersededMarker"/>).
+    /// a different key. Both go through <see cref="EndSuperseded"/>, the only code that removes an entry: it also makes
+    /// the edits of a loaded resource a change again. No code clears the table. It holds its keys weakly, so the entries
+    /// of a package that was saved or closed drop out with the package. The value is not used
+    /// (<see cref="SupersededMarker"/>).
     /// </summary>
     private readonly ConditionalWeakTable<IResourceIndexEntry, object> _supersededEntries = [];
 
@@ -252,6 +254,19 @@ public partial class MainWindowViewModel
     /// <param name="entry">The entry.</param>
     private bool IsSuperseded(IResourceIndexEntry entry) =>
         entry.IsDeleted && _supersededEntries.TryGetValue(entry, out _);
+
+    /// <summary>
+    /// Ends the superseded state of <paramref name="entry"/>, if it has one: removes it from
+    /// <see cref="_supersededEntries"/>, and if its resource is loaded, makes the edits that were made while it was
+    /// superseded a change (<see cref="ReportEditsOfRestoredResource"/>, issue #254 point 3). This is the only code that
+    /// removes an entry from the table, so that no end of the superseded state can leave out the report.
+    /// </summary>
+    /// <param name="entry">The entry whose mark (<see cref="ToggleDeleted"/>) or key (Resource Details) the user
+    /// changed. Call it after that change, so that the report sees the new state of the entry.</param>
+    private void EndSuperseded(IResourceIndexEntry entry)
+    {
+        if (_supersededEntries.Remove(entry)) ReportEditsOfRestoredResource(entry);
+    }
 
     /// <summary>
     /// The entry of the open package for a resource captured earlier, or null. A caller that must say why there is

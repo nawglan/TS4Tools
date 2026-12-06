@@ -113,6 +113,35 @@ public sealed class GetDataContractTests
     }
 
     /// <summary>
+    /// The editors that this class holds to the contract. Add a new editor here only with a test above.
+    /// </summary>
+    private static readonly Type[] CoveredEditors =
+    [
+        typeof(StblEditorViewModel),
+        typeof(NameMapEditorViewModel),
+        typeof(SimDataViewerViewModel),
+        typeof(TextEditorViewModel),
+    ];
+
+    /// <summary>
+    /// Every concrete editor of the application is covered by a test of this class, so that a new editor cannot skip
+    /// the contract.
+    /// </summary>
+    [Fact]
+    public void EveryEditor_HasAContractTest()
+    {
+        var editors = typeof(IResourceEditorViewModel).Assembly.GetTypes()
+            .Where(t => t is { IsClass: true, IsAbstract: false } && typeof(IResourceEditorViewModel).IsAssignableFrom(t))
+            .ToList();
+        editors.Should().NotBeEmpty("the application has editors");
+
+        var uncovered = editors.Except(CoveredEditors).Select(t => t.FullName).ToList();
+        uncovered.Should().BeEmpty(
+            "every editor needs a test in GetDataContractTests that holds its GetData to the contract (a buffered "
+            + "editor with no pending edits): add a test and the type to CoveredEditors");
+    }
+
+    /// <summary>
     /// One table (1 row of a 4-byte schema with one FloatValue field at offset 0) laid out as
     /// header (0x00) | data entry (0x18) | row data (0x34) | structure entry (0x38) | field entry (0x50).
     /// Offsets are relative to the position they are read from (legacy_references/Sims4Tools/s4pi Wrappers/

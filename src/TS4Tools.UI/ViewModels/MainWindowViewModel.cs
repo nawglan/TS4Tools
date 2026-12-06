@@ -111,6 +111,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private string _title = "TS4Tools";
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CopyStatusCommand))]
     private string _statusMessage = "Ready";
 
     [ObservableProperty]
@@ -1226,14 +1227,16 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <item>After a commit it is a private copy of the committed bytes (<see cref="CommitCurrentResource"/>). Only this
     /// field holds that array.</item>
     /// </list>
-    /// Every path that changes the entry of the loaded resource without a commit also loads the resource again or
-    /// empties the editor area (EndOutsideChangeAsync, DropEditsOfSupersededEntry), which replaces or clears this value.
+    /// Every path that changes the data of the loaded entry without a commit also loads the resource again or empties
+    /// the editor area, which replaces or clears this value: a change from outside the editor and a merge of names,
+    /// both through EndOutsideChangeAsync. A replace by a new resource (DropEditsOfSupersededEntry) marks the old entry
+    /// deleted and does not change its data, so an editor that it keeps still compares with the right bytes.
     /// </remarks>
     private ReadOnlyMemory<byte>? _entryData;
 
     /// <summary>
     /// Called when the buffer of the editor stopped holding edits (<see cref="IBufferedEditorViewModel.PendingEditsEnded"/>:
-    /// a Revert, or an Apply). If the wrapper was not changed since the load or the last commit, it holds the data of
+    /// a Revert, an Apply, or an edit that the user undid by hand). If the wrapper was not changed since the load or the last commit, it holds the data of
     /// the package entry, and the resource has no change left: the flag is cleared, so that Commit is disabled and no
     /// command asks "Commit changes to ...?" about it. Otherwise (<see cref="_wrapperEdited"/>: an Apply that wrote a
     /// change, the property grid, an import) the wrapper can differ from the entry: the data are compared
@@ -1269,6 +1272,16 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // The comparison serializes the wrapper once. It runs only here, at the end of the edits of a buffer (a Revert,
         // an Apply, an edit undone by hand), and not on each change of the wrapper.
         if (_wrapperEdited && !DataToCommitEqualsEntry()) return;
+        EndChange();
+    }
+
+    /// <summary>
+    /// Ends the change of the loaded resource: the wrapper holds the data of the package entry, and the resource has no
+    /// uncommitted change. <see cref="_wrapperEdited"/> is cleared first, so that a subscriber of
+    /// <see cref="IsResourceDirty"/> sees the whole new state.
+    /// </summary>
+    private void EndChange()
+    {
         _wrapperEdited = false;
         IsResourceDirty = false;
     }
@@ -1292,29 +1305,65 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// buffer into the wrapper, and a Cancel at the prompt after this test must leave the buffer as the user had it.
     /// An unchanged wrapper can serialize to other bytes than the stored ones (a legacy writer that recomputes a
     /// field): that answers false too, as before this comparison. Any exception of the serializer answers false: a
-    /// wrapper of a plugin can throw any type, and the commit reports the error when the user commits.
+    /// wrapper of a plugin can throw any type, and the commit reports the error when the user commits. An
+    /// <see cref="OutOfMemoryException"/> is not caught: the process cannot go on safely after it, as in
+    /// CopyStatusAsync.
     /// </para>
     /// </remarks>
     private bool DataToCommitEqualsEntry()
     {
-        if (_entryData is not { } stored) return false;
+        if (_entryData is null) return false;
         if (_currentEditor is IBufferedEditorViewModel { HasPendingEdits: true }) return false;
 
         ReadOnlyMemory<byte> data;
         try
         {
-            if (_currentEditor != null) data = _currentEditor.GetData();
-            else if (_currentResourceWrapper is IResource resource) data = resource.Data;
-            else return false;
+            if (!TryGetDataToCommit(out data)) return false;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Debug.WriteLine($"[TS4Tools] The data to commit could not be compared with the stored data: {ErrorText.Full(ex)}");
             return false;
         }
 
-        return data.Span.SequenceEqual(stored.Span);
+        return EqualsEntryData(data.Span);
     }
+
+    /// <summary>
+    /// Gets the data that a commit writes: the data of the editor (<see cref="IResourceEditorViewModel.GetData"/>),
+    /// else the data of the wrapper (<see cref="IResource.Data"/>, for edits in the property grid of a viewer with no
+    /// editor state).
+    /// </summary>
+    /// <param name="data">The data to commit, or empty when there is none.</param>
+    /// <returns>False when the viewer has no editor and no wrapper that can write itself: there is no data to commit.</returns>
+    /// <remarks>
+    /// It throws what the serializer throws. <see cref="IResourceEditorViewModel.GetData"/> of a buffered editor with
+    /// pending edits writes the buffer into the wrapper: a caller that must change nothing does not call it then
+    /// (<see cref="DataToCommitEqualsEntry"/>).
+    /// </remarks>
+    private bool TryGetDataToCommit(out ReadOnlyMemory<byte> data)
+    {
+        if (_currentEditor != null)
+        {
+            data = _currentEditor.GetData();
+            return true;
+        }
+
+        if (_currentResourceWrapper is IResource resource)
+        {
+            data = resource.Data;
+            return true;
+        }
+
+        data = default;
+        return false;
+    }
+
+    /// <summary>Whether <paramref name="data"/> is the data of the package entry (<see cref="_entryData"/>). False when
+    /// that data is not known.</summary>
+    /// <param name="data">The data to commit.</param>
+    private bool EqualsEntryData(ReadOnlySpan<byte> data) =>
+        _entryData is { } stored && data.SequenceEqual(stored.Span);
 
     /// <summary>
     /// Before a commit prompt asks about the loaded resource, or before a path drops its edits with no question: if the
@@ -1335,15 +1384,14 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private bool EndChangeIfNothingToCommit()
     {
         if (!IsResourceDirty || !DataToCommitEqualsEntry()) return false;
-        _wrapperEdited = false;
-        IsResourceDirty = false;
+        EndChange();
         return true;
     }
 
     /// <summary>
     /// After the superseded state of an entry ended (<see cref="IsSuperseded"/> is false again: a toggle of its deleted
     /// mark, a change of its key): if it is the entry of the loaded resource, the edits that were made while it was
-    /// superseded become a change now (issue #254 point 3).
+    /// superseded become a change now (issue #254 point 3). Only <see cref="EndSuperseded"/> calls it.
     /// </summary>
     /// <param name="entry">The entry whose superseded state ended.</param>
     /// <remarks>
@@ -1471,20 +1519,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             return CommitResult.Failed;
         }
 
+        bool unchanged;
         try
         {
-            ReadOnlyMemory<byte> data;
-            if (_currentEditor != null)
-            {
-                data = _currentEditor.GetData();
-            }
-            else if (_currentResourceWrapper is IResource resource)
-            {
-                // Property-grid-only edits on a viewer without its own editor state. Serializing can refuse the
-                // edited state (e.g. a version with no known layout), which is reported like any commit error.
-                data = resource.Data;
-            }
-            else
+            // Serializing can refuse the edited state (e.g. a version with no known layout), which is reported like any
+            // commit error.
+            if (!TryGetDataToCommit(out var data))
             {
                 // A viewer with no editor and no wrapper that can write itself: no command can ever write such
                 // edits, so a caller can go on (legacy CommitClick returns too when it has no resource).
@@ -1492,19 +1532,16 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             }
 
             // The entry holds this data already: write nothing, so the package does not become changed (issue #254).
-            // GetData above wrote the buffer of a buffered editor into the wrapper, so the wrapper holds it too.
-            if (_entryData is { } stored && data.Span.SequenceEqual(stored.Span))
+            // TryGetDataToCommit wrote the buffer of a buffered editor into the wrapper, so the wrapper holds it too.
+            unchanged = EqualsEntryData(data.Span);
+            if (!unchanged)
             {
-                IsResourceDirty = false;
-                _wrapperEdited = false;
-                return CommitResult.Unchanged;
+                _package.ReplaceResource(entry, data);
+
+                // The data that the entry holds now, for the next comparison: a private copy of the committed bytes.
+                // The package stores the data that it is given as it is (it stores a copy), so no read back is needed.
+                _entryData = data.ToArray();
             }
-
-            _package.ReplaceResource(entry, data);
-
-            // The data that the entry holds now, for the next comparison: a private copy of the committed bytes. The
-            // package stores the data that it is given as it is (it stores a copy), so no read back is needed.
-            _entryData = data.ToArray();
         }
         catch (Exception ex) when (ex is InvalidOperationException or ResourceFormatException)
         {
@@ -1512,11 +1549,18 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             return CommitResult.Failed;
         }
 
+        // The state changes come after the try, so that an exception of a subscriber of IsResourceDirty is not
+        // reported as a commit error.
+        if (unchanged)
+        {
+            EndChange();
+            return CommitResult.Unchanged;
+        }
+
         // Entry FileSize is only recalculated on save; show the new data size meanwhile.
         _loadedResourceItem.FileSize = entry.MemorySize;
-        IsResourceDirty = false;
         // The entry holds the data of the wrapper now.
-        _wrapperEdited = false;
+        EndChange();
         SetPackageDirty(true);
         return CommitResult.Committed;
     }
