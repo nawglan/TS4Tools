@@ -255,7 +255,8 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// The drop of <see cref="SupersedeEntry"/>: if <paramref name="entry"/> is the entry of the row that is loaded with
-    /// uncommitted edits, empties the editor area and records the drop on <paramref name="owner"/>.
+    /// uncommitted edits, empties the editor area and records the drop on <paramref name="owner"/>. A change whose data
+    /// to commit is the data of the entry is no real edit: it ends with no drop (issue #254).
     /// </summary>
     /// <param name="entry">The entry that is superseded.</param>
     /// <param name="owner">The holder of the operation, or null.</param>
@@ -264,7 +265,8 @@ public partial class MainWindowViewModel
     /// The edits are dropped with the data that they were made on, as EndOutsideChangeAsync drops them after a change
     /// in place. No await: the package, the rows and the editor stay consistent at every await of the caller.
     /// <para>
-    /// What the editor area shows. If the row is selected, the selection stays, and the details show the type and the
+    /// What the editor area shows. If the data to commit is the stored data, the change ends and the editor stays as
+    /// it is, as for a resource with no edits. Otherwise, if the row is selected, the selection stays, and the details show the type and the
     /// key of the row with no info, as while a load runs (as EmptyEditorAfterDiscard does). A caller with no holder
     /// selects the new row next, and that loads it. A holder that selects the new row (an import of one resource)
     /// loads it the same way, so the replaced row is never loaded first. A batch selects nothing, and it holds the busy
@@ -279,6 +281,10 @@ public partial class MainWindowViewModel
     private ResourceItemViewModel? DropEditsOfSupersededEntry(IResourceIndexEntry entry, BusyOperation? owner)
     {
         if (!IsResourceDirty || _loadedResourceItem is not { } row || !ReferenceEquals(row.Entry, entry)) return null;
+
+        // A change whose data to commit is the stored data holds no real edits: it ends here, and nothing is dropped
+        // or reported (issue #254, see EndChangeIfNothingToCommit). The editor stays, as for a resource with no edits.
+        if (EndChangeIfNothingToCommit()) return null;
 
         var selected = ReferenceEquals(SelectedResource, row);
         var name = GetResourceDisplayName(row);
@@ -1280,9 +1286,12 @@ public partial class MainWindowViewModel
             // When the toggle changes the mark of an entry that a replace superseded, the mark is the user's from
             // here on. A selection of marked and live rows marks them all: an entry that is marked already does not
             // change, and it stays superseded.
-            if (entry.IsDeleted != target) _supersededEntries.Remove(entry);
+            var markChanged = entry.IsDeleted != target;
             entry.IsDeleted = target;
             item.Refresh();
+
+            // Edits of the loaded resource that were made while it was superseded become a change (issue #254 point 3).
+            if (markChanged) EndSuperseded(entry);
         }
 
         SetPackageDirty(true);
@@ -1350,8 +1359,9 @@ public partial class MainWindowViewModel
                 mutable.Key = key;
 
                 // An entry that a replace superseded has a new key now: the entry that replaced it no longer has
-                // its key, so it is not superseded any more.
-                _supersededEntries.Remove(current);
+                // its key, so it is not superseded any more. Edits of the loaded resource that were made while it was
+                // superseded become a change (issue #254 point 3).
+                EndSuperseded(current);
             }
             _package.SetCompression(current, details.Settings.Compress ? ZlibCompression : (ushort)0);
 

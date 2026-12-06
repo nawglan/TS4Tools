@@ -39,6 +39,10 @@ public static class MainWindowShortcuts
         new(Key.B, CtrlShift, false, vm => vm.AddCurrentToBookmarksCommand, vm => vm.HasOpenPackage),
         new(Key.M, CtrlShift, false, vm => vm.ImportResourceCommand, vm => vm.HasOpenPackage),
         new(Key.X, CtrlShift, false, vm => vm.ExportResourceCommand, vm => vm.HasSelectedResource),
+        // Edit > Copy Status Line (issue #253, no legacy counterpart; legacy has no Ctrl+Shift+L). It also fires in a
+        // text input: a text box has no Ctrl+Shift+L of its own. As for F6-F8, the command can run while busy (from the
+        // context menu of the status) but the gesture cannot: while busy only Escape resolves.
+        new(Key.L, CtrlShift, false, vm => vm.CopyStatusCommand),
 
         // Browser shortcuts (BrowserWidget has the focus in legacy)
         new(Key.C, Ctrl, true, vm => vm.CopyResourceCommand, vm => vm.HasSelectedResource),

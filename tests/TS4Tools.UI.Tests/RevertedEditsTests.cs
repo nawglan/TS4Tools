@@ -28,6 +28,10 @@ public sealed class RevertedEditsTests : IAsyncDisposable
 {
     private static readonly ResourceKey TextKey = new(0x03B33DDF, 0, 0x3333);
     private static readonly ResourceKey StblKey = new(0x220557DA, 0, 0x1111);
+    private static readonly ResourceKey XmlKey = new(0x03B33DDF, 0, 0x5555);
+
+    // Single-line XML, so that the editor shows it pretty-printed (the PrettyPrintXml setting is on by default).
+    private const string StoredXml = "<I c=\"Aspiration\" n=\"x\" s=\"1\"><T n=\"display_name\">0xE48E6A4E</T></I>";
 
     // Plain text, so that the editor shows it as stored (no pretty-printed XML view).
     private const string StoredText = "original text";
@@ -53,6 +57,7 @@ public sealed class RevertedEditsTests : IAsyncDisposable
         var path = Path.Combine(_tempDir, "test.package");
         await using var package = DbpfPackage.CreateNew();
         package.AddResource(TextKey, new TextResource(TextKey, ReadOnlyMemory<byte>.Empty) { Text = StoredText }.Data);
+        package.AddResource(XmlKey, new TextResource(XmlKey, ReadOnlyMemory<byte>.Empty) { Text = StoredXml }.Data);
         var stbl = new StblResource(StblKey, ReadOnlyMemory<byte>.Empty);
         stbl.Add(1, "Hello");
         package.AddResource(StblKey, stbl.Data);
@@ -154,18 +159,43 @@ public sealed class RevertedEditsTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task EditBackToTheStoredTextThenApply_ClearsTheChange_AndASelectionChangeAsksNothing()
+    public async Task EditTypedBackByHand_ClearsTheChange_AndASelectionChangeAsksNothing()
     {
-        // Apply ends the edits of the buffer too. When it writes nothing new into the wrapper (a character typed and
-        // deleted), no change is left, as after a Revert.
+        // A character typed and deleted ends the edits of the buffer at once (issue #254): no change is left, as after
+        // a Revert.
         var vm = await OpenAsync();
         var editor = await SelectTheTextAsync(vm);
 
         editor.Text = StoredText + "x";
+        vm.IsResourceDirty.Should().BeTrue();
         editor.Text = StoredText;
-        vm.IsResourceDirty.Should().BeTrue("the editor still counts as modified");
+
+        HasNoUncommittedChange(vm);
+        await SelectAsync(vm, StblKey);
+        _dialogs.CommitPrompts.Should().BeEmpty("the buffer shows the stored text again");
+        vm.IsPackageDirty.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task EditOfLayoutWhitespaceInThePrettyViewThenApply_ClearsTheChange_AndASelectionChangeAsksNothing()
+    {
+        // The buffer still differs from the text that the editor showed, so only the Apply ends its edits. The Apply
+        // writes the collapsed text, which is the stored text: the wrapper reports nothing, and the end of the edits
+        // leaves no change (issue #252).
+        var vm = await OpenAsync();
+        await SelectAsync(vm, XmlKey);
+        var editor = TextEditor(vm);
+        editor.IsPrettyPrinted.Should().BeTrue("the test needs the pretty view");
+        var pretty = editor.Text;
+        pretty.Should().Contain("\n  <T");
+
+        editor.Text = pretty.Replace("\n  <T", "\n      <T", StringComparison.Ordinal);
+        editor.IsModified.Should().BeTrue();
+        vm.IsResourceDirty.Should().BeTrue();
+
         editor.ApplyChangesCommand.Execute(null);
 
+        editor.Text.Should().Be(pretty, "the editor shows the stored text again");
         HasNoUncommittedChange(vm);
         await SelectAsync(vm, StblKey);
         _dialogs.CommitPrompts.Should().BeEmpty("the wrapper holds the stored text");
@@ -451,7 +481,10 @@ public sealed class RevertedEditsTests : IAsyncDisposable
 
         public bool HasPendingEdits { get; set; }
 
-        public ReadOnlyMemory<byte> GetData() => wrapper.Data;
+        /// <summary>Data that <see cref="GetData"/> returns in place of the wrapper's, or null.</summary>
+        public ReadOnlyMemory<byte>? Data { get; set; }
+
+        public ReadOnlyMemory<byte> GetData() => Data ?? wrapper.Data;
 
         public void RaiseContentChanged(object? sender = null)
         {
@@ -494,9 +527,11 @@ public sealed class RevertedEditsTests : IAsyncDisposable
     public async Task ContentChanged_WithASenderThatIsNotTheLoadedEditor_CountsAsAChangeOfTheWrapper()
     {
         // Only a signal that the loaded editor sends itself is an edit of its buffer. Another sender, also
-        // another buffered editor, is on the safe side: its edit stays after the buffer edits ended.
+        // another buffered editor, is on the safe side: its edit stays after the buffer edits ended. The data to commit
+        // differs from the stored data here: data that equals it ends the change whatever the sender was (issue #254).
         var (vm, editor) = await OpenWithFakeEditorAsync();
         var other = new FakeBufferedEditor(vm.CurrentResourceWrapper.Should().BeAssignableTo<IResource>().Subject);
+        editor.Data = new byte[] { 1, 2, 3 };
 
         editor.RaiseContentChanged(sender: other);
         vm.IsResourceDirty.Should().BeTrue();

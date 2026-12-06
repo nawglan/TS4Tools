@@ -151,6 +151,42 @@ public partial class MainWindowViewModel
         StatusMessage = "Text copied to the clipboard";
     }
 
+    /// <summary>Whether Edit > Copy Status Line has a status to copy.</summary>
+    private bool CanCopyStatus => !string.IsNullOrEmpty(StatusMessage);
+
+    /// <summary>
+    /// Puts the full text of the status bar on the clipboard (issue #253). The status bar cuts a long status, and its
+    /// tooltip needs the mouse and cannot be copied, but the status can hold a path that the user needs, for example
+    /// "The edited data was kept: &lt;file&gt;".
+    /// </summary>
+    /// <remarks>
+    /// No legacy counterpart: s4pe has no status bar for these texts (its only status text is the progress label
+    /// lbProgress, legacy_references/Sims4Tools/s4pe/MainForm.cs lines 107, 1985, 2056, 2064). The command takes the
+    /// clipboard seam of Copy Resource Key (MainWindowViewModel.ResourceOps.cs).
+    /// <para>The status stays as it is after a copy: a text such as "Status copied" would replace the text that the
+    /// user just copied and may still want to read. A failure of the clipboard shows a message with the status in it,
+    /// for the same reason.</para>
+    /// <para>The command can run while an operation holds the busy state: it writes nothing to the package.</para>
+    /// </remarks>
+    [RelayCommand(CanExecute = nameof(CanCopyStatus))]
+    private async Task CopyStatusAsync()
+    {
+        var status = StatusMessage;
+        if (string.IsNullOrEmpty(status)) return;
+
+        try
+        {
+            await ResourceOpsDialogs.SetClipboardTextAsync(status);
+        }
+        // Broad on purpose, as for the list of failed files: what the clipboard throws depends on the platform (on
+        // Windows a TimeoutException when another program holds it, or a COM error).
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            await ResourceOpsDialogs.ShowMessageAsync(
+                $"The status could not be copied to the clipboard: {ErrorText.Of(ex)}\n\nThe status:\n{status}", "Copy Status Line");
+        }
+    }
+
     /// <summary>Saves an image preview as a PNG file.</summary>
     private async Task SavePreviewImageAsync()
     {
