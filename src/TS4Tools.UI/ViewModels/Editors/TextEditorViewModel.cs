@@ -58,6 +58,12 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
     // that the write raises are the editor's own, not a change from outside (OnResourceChanged).
     private bool _writingResource;
 
+    // Set while the editor follows a change of the wrapper from outside (OnResourceChanged). A change of Text that it
+    // causes is the editor showing the wrapper, not an edit of the user, so it raises no PendingEditsEnded (see the
+    // remarks of OnResourceChanged). Today OnResourceChanged sets Text only through ShowView, which _switchingView
+    // already guards. This flag keeps the end signal silent also for a later change that sets Text another way.
+    private bool _followingResource;
+
     // The text of the wrapper (as loaded, applied, or changed from outside, see OnResourceChanged); its pretty form once
     // computed (null when not yet computed or when it has none); and the text that the editor shows for it: an edit is a
     // difference from that text.
@@ -156,9 +162,11 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
     {
         _propertyChangedHandler = (_, e) =>
         {
-            if (e.PropertyName == nameof(Text))
+            // A change of the text by the user. Only an edit of the user ends the edits of the buffer with the end
+            // signal (see UpdateModified).
+            if (e.PropertyName == nameof(Text) && UpdateStats() && !_followingResource)
             {
-                UpdateStats();
+                RaisePendingEditsEnded();
             }
         };
         PropertyChanged += _propertyChangedHandler;
@@ -182,7 +190,7 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
         ReadBom();
         ShowView(prettyPrintXml);
         IsModified = false;
-        UpdateStats();
+        _ = UpdateStats();
     }
 
     /// <summary>Records the stored text; its pretty form is computed when first needed.</summary>
@@ -264,9 +272,23 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
     {
         if (_writingResource || _resource == null || !ReferenceEquals(sender, _resource)) return;
 
-        if (_resource.HasBom != _shownBom) ReadBom();
+        _followingResource = true;
+        try
+        {
+            FollowResource(_resource);
+        }
+        finally
+        {
+            _followingResource = false;
+        }
+    }
 
-        var text = _resource.Text;
+    /// <summary>The body of <see cref="OnResourceChanged"/>, while <see cref="_followingResource"/> is set.</summary>
+    private void FollowResource(TextResource resource)
+    {
+        if (resource.HasBom != _shownBom) ReadBom();
+
+        var text = resource.Text;
         if (!string.Equals(text, _storedText, StringComparison.Ordinal))
         {
             var textEdited = IsTextEdited();
@@ -283,9 +305,10 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
             }
         }
 
-        // Ends the edits (and the warning) if the buffer equals the wrapper now, with no end signal (see the remarks).
-        // It starts none: a field that held no edit shows the wrapper.
-        UpdateStats(raiseEnd: false);
+        // Ends the edits (and the warning) if the buffer equals the wrapper now. The result is not used: this end
+        // raises no end signal (see the remarks of OnResourceChanged). It starts none: a field that held no edit shows
+        // the wrapper.
+        _ = UpdateStats();
     }
 
     /// <summary>Computes the pretty text of the stored text once; false when it has none.</summary>
@@ -350,47 +373,54 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
 
     partial void OnHasBomChanged(bool value)
     {
-        if (!_readingBom) UpdateModified(IsTextEdited());
+        // A toggle by the user. Only an edit of the user ends the edits of the buffer with the end signal.
+        if (!_readingBom && UpdateModified(IsTextEdited()) && !_followingResource) RaisePendingEditsEnded();
     }
 
     /// <summary>Whether the text differs from the text that the editor showed for the wrapper.</summary>
     private bool IsTextEdited() => !string.Equals(Text, _shownText, StringComparison.Ordinal);
 
     /// <summary>
-    /// After an edit of the user (the text or the BOM): the buffer holds edits while the text or the BOM differs from
-    /// what the editor showed for the wrapper (<see cref="_shownText"/>, <see cref="_shownBom"/>). When an edit makes the buffer equal to them again, the edits end
-    /// and <see cref="PendingEditsEnded"/> is raised, as after a Revert: nothing was written into the wrapper (issue
-    /// #254). A change made by the editor itself (a load, a view switch, an Apply, a Revert) is not an edit: those
-    /// set <see cref="IsModified"/> themselves.
+    /// Follows the buffer: it holds edits while the text or the BOM differs from what the editor showed for the wrapper
+    /// (<see cref="_shownText"/>, <see cref="_shownBom"/>). A change made by the editor itself (a load, a view switch,
+    /// an Apply, a Revert) is not an edit: those set <see cref="IsModified"/> themselves.
     /// </summary>
     /// <param name="textEdited">The result of <see cref="IsTextEdited"/> for the current text.</param>
-    /// <param name="raiseEnd">False when the edits end because the editor follows a change of the wrapper from
-    /// outside (<see cref="OnResourceChanged"/>): that end raises no <see cref="PendingEditsEnded"/>.</param>
+    /// <returns>
+    /// True when this call ended the edits of the buffer (the buffer equals the wrapper again). It raises no
+    /// <see cref="PendingEditsEnded"/> itself. Only the callers that stand for an edit of the user raise it, as after a
+    /// Revert, because nothing was written into the wrapper (issue #254): the handler of a change of
+    /// <see cref="Text"/>, and <see cref="OnHasBomChanged(bool)"/>. An end because the editor follows a change of the wrapper
+    /// from outside (<see cref="OnResourceChanged"/>) stays silent.
+    /// </returns>
     /// <remarks>
     /// The caller passes the text compare, so that a keystroke compares the text once, as it did before issue #254: an
     /// ordinal compare that stops at the first difference, and at once for a text of another length.
+    /// <para>The end signal is the caller's decision, so that a new call site cannot raise it by default (inside a
+    /// write of the grid, for example).</para>
     /// </remarks>
-    private void UpdateModified(bool textEdited, bool raiseEnd = true)
+    private bool UpdateModified(bool textEdited)
     {
-        if (_resource == null || _switchingView) return;
+        if (_resource == null || _switchingView) return false;
 
         if (textEdited || HasBom != _shownBom)
         {
             // A start of edits raises ContentChanged (OnIsModifiedChanged); more edits raise nothing.
             IsModified = true;
+            return false;
         }
-        else if (IsModified)
-        {
-            IsModified = false;
-            if (raiseEnd) RaisePendingEditsEnded();
-        }
+
+        if (!IsModified) return false;
+        IsModified = false;
+        return true;
     }
 
     /// <summary>
     /// Updates the counts and the warnings after a change of the text, and follows the buffer with
-    /// <see cref="UpdateModified"/> (<paramref name="raiseEnd"/> is passed to it).
+    /// <see cref="UpdateModified"/>.
     /// </summary>
-    private void UpdateStats(bool raiseEnd = true)
+    /// <returns>The result of <see cref="UpdateModified"/>: true when this call ended the edits of the buffer.</returns>
+    private bool UpdateStats()
     {
         // A line ends at each LF (alone or in a CRLF). Counted without copying the text: this runs on every
         // keystroke, and a pretty-printed document has many lines.
@@ -402,7 +432,7 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
         // buffer (UpdateModified).
         var textEdited = IsTextEdited();
         var edited = _resource != null && !_switchingView && textEdited;
-        UpdateModified(textEdited, raiseEnd);
+        var ended = UpdateModified(textEdited);
 
         // The conflict with a change of the grid ends with the edit of the text: an Apply, a Revert, GetData, a load,
         // or a text that equals the wrapper's text again.
@@ -413,6 +443,7 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
             ? $"This edit cannot be written back in single-line form: {problem.Message}. "
                 + "Apply or Commit will store the text as typed, with this view's line breaks and indentation."
             : null;
+        return ended;
     }
 
     [RelayCommand]
@@ -471,7 +502,7 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
         SetStoredText(_resource.Text);
         ShowView(IsPrettyPrinted);
         IsModified = false;
-        UpdateStats();
+        _ = UpdateStats();
     }
 
     [RelayCommand]
@@ -483,7 +514,7 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
         SyncStoredText();
         ShowView(IsPrettyPrinted);
         IsModified = false;
-        UpdateStats();
+        _ = UpdateStats();
 
         // The editor shows the wrapper's text and BOM again, and nothing was written into the wrapper: the main
         // window decides whether the resource still has uncommitted changes (issue #252).

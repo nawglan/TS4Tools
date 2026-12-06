@@ -1,7 +1,5 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Headless;
-using Avalonia.Themes.Fluent;
 using Avalonia.LogicalTree;
 using Avalonia.VisualTree;
 using AwesomeAssertions;
@@ -30,34 +28,8 @@ public sealed class PreviewLayoutTests
     private const double WindowWidth = 1210;
     private const double WindowHeight = 643;
 
-    /// <summary>Entry point of the headless session, with the app's theme and font so controls measure as in the app.</summary>
-    public sealed class ThemedHeadlessApp : Application
-    {
-        public override void Initialize() => Styles.Add(new FluentTheme());
-
-        public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<ThemedHeadlessApp>()
-            .UseSkia()
-            .WithInterFont()
-            .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });
-    }
-
-    internal static async Task InSessionAsync(Action test)
-    {
-        var session = HeadlessUnitTestSession.StartNew(typeof(ThemedHeadlessApp));
-        try
-        {
-            await session.Dispatch(() =>
-            {
-                test();
-                return Task.CompletedTask;
-            }, CancellationToken.None);
-        }
-        finally
-        {
-            // See BitmapLifetimeTests.InSessionAsync: dispose from a thread-pool thread.
-            await Task.Run(session.Dispose);
-        }
-    }
+    /// <summary>Runs <paramref name="test"/> in a headless session with the app's theme and font.</summary>
+    internal static Task InSessionAsync(Action test) => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(test);
 
     /// <summary>Shows <paramref name="view"/> in a copy of the main window's preview area and lays it out.</summary>
     private static (Window Window, Control Host) ShowInPreviewHost(Control view, double zoom)

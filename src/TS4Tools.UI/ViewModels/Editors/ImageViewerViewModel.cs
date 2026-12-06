@@ -24,7 +24,12 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
     private ThumbnailResource? _thumbnailResource;
     private byte[]? _decodedPixels;
     private bool _isRleFormat;
-    private Bitmap? _sharedImage;
+
+    // The bitmaps that ShareImage handed out and that no UnshareImage took back: their consumer (the clipboard) owns
+    // them, so the viewer never disposes them. Weak keys: the table keeps no bitmap alive, and a bitmap that its
+    // consumer drops goes to the finalizer as before. More than one entry is normal: each copy of another image that
+    // worked leaves its bitmap to the clipboard, and the viewer cannot see when the clipboard drops it.
+    private readonly ConditionalWeakTable<Bitmap, object> _sharedImages = new();
 
     [ObservableProperty]
     private Bitmap? _image;
@@ -41,7 +46,7 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
     /// </remarks>
     partial void OnImageChanged(Bitmap? oldValue, Bitmap? newValue)
     {
-        if (oldValue != null && !ReferenceEquals(oldValue, newValue) && !ReferenceEquals(oldValue, _sharedImage))
+        if (oldValue != null && !ReferenceEquals(oldValue, newValue) && !_sharedImages.TryGetValue(oldValue, out _))
         {
             oldValue.Dispose();
         }
@@ -51,18 +56,27 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
     /// Returns the displayed bitmap for a consumer that keeps it after this call (the clipboard serves it later, on
     /// paste). The viewer stops disposing that bitmap; the garbage collector releases it.
     /// </summary>
-    public Bitmap? ShareImage()
+    /// <param name="alreadyShared">True when an earlier share handed out the same bitmap and no
+    /// <see cref="UnshareImage"/> took it back. The consumer of that share may still hold it (an earlier copy to the
+    /// clipboard that worked), so a failure of this share must not take it back.</param>
+    public Bitmap? ShareImage(out bool alreadyShared)
     {
-        _sharedImage = Image;
-        return _sharedImage;
+        var image = Image;
+        alreadyShared = image != null && _sharedImages.TryGetValue(image, out _);
+        if (image != null) _sharedImages.AddOrUpdate(image, image);
+        return image;
     }
 
     /// <summary>
     /// Takes back a bitmap that <see cref="ShareImage"/> handed out and that the consumer did not keep (a copy to the
-    /// clipboard that failed). The viewer disposes it again as usual: on the next image, or on <see cref="Dispose"/>.
-    /// If the viewer no longer shows it (the image changed, or the viewer was disposed, while the copy ran), it is
-    /// disposed at once. A bitmap that is no longer the shared one is left as it is: a later share handed out another
-    /// bitmap, and the consumer of that one keeps it.
+    /// clipboard that failed). Call it only for a share that reported <c>alreadyShared</c> false: an earlier consumer
+    /// keeps a bitmap that was already shared. The viewer disposes the bitmap again as usual: on the next image, or on
+    /// <see cref="Dispose"/>. If the viewer no longer shows it, it is disposed at once. That is the case when the image
+    /// changed, or the viewer was disposed, while the copy ran. It is also the case when a later share handed out
+    /// another bitmap before this call: nothing else owns the first bitmap then. Copy Preview cannot reach that last
+    /// case today, because its command does not run twice at once.
+    /// A bitmap that is not shared (never handed out, or already taken back) is left as it is, so no bitmap is
+    /// disposed twice, and the shown bitmap is never disposed here.
     /// </summary>
     /// <param name="bitmap">The bitmap that <see cref="ShareImage"/> returned.</param>
     /// <remarks>
@@ -72,8 +86,7 @@ public partial class ImageViewerViewModel : ViewModelBase, IDisposable
     /// </remarks>
     public void UnshareImage(Bitmap bitmap)
     {
-        if (!ReferenceEquals(_sharedImage, bitmap)) return;
-        _sharedImage = null;
+        if (!_sharedImages.Remove(bitmap)) return;
         if (!ReferenceEquals(Image, bitmap)) bitmap.Dispose();
     }
 

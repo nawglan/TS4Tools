@@ -116,14 +116,17 @@ public interface IResourceOpsDialogService
     Task SetClipboardResourcesAsync(byte[] payload, string keysText);
 
     /// <summary>Gets copied resources (serialized) from the system clipboard, or null when it holds none.</summary>
-    /// <remarks>Throws as <see cref="ClipboardCall"/> says.</remarks>
+    /// <remarks>Throws as <see cref="ClipboardCall"/> says. Null also when the platform cannot hold that kind of data
+    /// (<see cref="ClipboardCall.ReadOrNoDataAsync"/>).</remarks>
     Task<byte[]?> GetClipboardResourcesAsync();
 
     /// <summary>Gets file paths from the system clipboard; empty when it holds none.</summary>
-    /// <remarks>Throws as <see cref="ClipboardCall"/> says.</remarks>
+    /// <remarks>Throws as <see cref="ClipboardCall"/> says. Empty also when the platform cannot hold file paths
+    /// (<see cref="ClipboardCall.ReadOrNoDataAsync"/>).</remarks>
     Task<IReadOnlyList<string>> GetClipboardFilesAsync();
 
     /// <summary>Gets the text on the system clipboard, or null when it holds none.</summary>
-    /// <remarks>Throws as <see cref="ClipboardCall"/> says.</remarks>
+    /// <remarks>Throws as <see cref="ClipboardCall"/> says. It passes on every exception, also a
+    /// <see cref="NotSupportedException"/>.</remarks>
     Task<string?> GetClipboardTextAsync();
 }

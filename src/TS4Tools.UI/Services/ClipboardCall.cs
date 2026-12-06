@@ -13,17 +13,28 @@ namespace TS4Tools.UI.Services;
 /// failure reaches the default handler of WinForms. Here every caller gets the failure back and tells the user, and
 /// no status says that a copy or a paste worked.
 /// <para>The contract of every clipboard seam (<see cref="IResourceOpsDialogService"/>, <see cref="IPreviewClipboard"/>,
-/// <see cref="IHelperClipboard"/>):</para>
+/// <see cref="IHelperClipboard"/>, and the calls of the Resource Details dialog and the Search dialog on the clipboard
+/// of their window):</para>
 /// <list type="bullet">
 /// <item>With no clipboard (no main window, or a window with no clipboard), a call throws
 /// <see cref="InvalidOperationException"/> with <see cref="NotAvailable"/> (<see cref="Require"/>). It never returns
 /// as if it ran: a copy would be reported as done, and a read as one that found nothing.</item>
 /// <item>A call passes on what the clipboard of the platform throws (on Windows a <see cref="TimeoutException"/> when
 /// another program holds the clipboard, or a COM error).</item>
-/// <item>One exception: a read that gets <see cref="NotSupportedException"/> answers "no data of that kind"
-/// (<see cref="ReadOrNoDataAsync"/>). A platform whose clipboard cannot hold that kind of data has none of it.</item>
-/// <item>The callers run each call through <see cref="TryAsync"/> and tell the user, with the texts of
-/// <see cref="CopyFailed"/> and <see cref="ReadFailed"/>.</item>
+/// <item>One exception, for the two reads of Paste Resource only:
+/// <see cref="IResourceOpsDialogService.GetClipboardResourcesAsync"/> and
+/// <see cref="IResourceOpsDialogService.GetClipboardFilesAsync"/> answer "no data of that kind" for a
+/// <see cref="NotSupportedException"/> (<see cref="ReadOrNoDataAsync"/>). A platform whose clipboard cannot hold that
+/// kind of data has none of it, and Paste Resource reads both kinds each time: without this, it would fail on such a
+/// platform. The other reads pass on every exception: <see cref="IResourceOpsDialogService.GetClipboardTextAsync"/>,
+/// <see cref="IHelperClipboard.TryGetResourceAsync"/> and the read of Paste RK in the Resource Details dialog. Each of
+/// them reads one kind of data that a clipboard holds when the command can run: text, which every platform holds, or
+/// the data of a helper, which the helper path wrote itself just before. A <see cref="NotSupportedException"/> there
+/// is a fault, and an answer of "no data" would hide it (for a helper, as a run with no changes).</item>
+/// <item>The callers tell the user. The commands of the main window and the two dialogs run each call through
+/// <see cref="TryAsync"/> and show the texts of <see cref="CopyFailed"/> and <see cref="ReadFailed"/>. The helper
+/// path does not: <see cref="HelperInstance.ExecuteAsync"/> catches the failure of its clipboard calls itself and
+/// returns a failed run, which the main window shows in the status as "Helper error: ...".</item>
 /// </list>
 /// </remarks>
 public static class ClipboardCall

@@ -156,6 +156,28 @@ public sealed class ClipboardFailureTests
         vm.StatusMessage.Should().NotContain("Pasted").And.NotContain("Imported");
     }
 
+    [Theory]
+    [MemberData(nameof(Failures))]
+    public async Task PasteResource_NoResources_TheReadOfTheFilesFails_ShowsOneMessage_AndDoesNotPasteTheSessionCopy(string kind)
+    {
+        var vm = await CreateAsync();
+        await vm.CopyResourceCommand.ExecuteAsync(null);
+        vm.HasClipboardResource.Should().BeTrue("a fallback to the copy of this session would paste it");
+        _ops.ClipboardPayload = null;
+        _ops.ClipboardErrorsByCall[nameof(FakeResourceOpsDialogService.GetClipboardFilesAsync)] = Failure(kind);
+        var before = vm.Resources.Count;
+
+        await vm.PasteResourceCommand.ExecuteAsync(null);
+
+        _ops.Calls.Should().Contain(nameof(FakeResourceOpsDialogService.GetClipboardFilesAsync));
+        _ops.DetailsShown.Should().BeEmpty("the clipboard may hold files that the user wants, not the older copy");
+        _ops.BatchesShown.Should().BeEmpty();
+        vm.Resources.Should().HaveCount(before);
+        _ops.Messages.Should().ContainSingle().Which.Should()
+            .Contain("could not be read").And.Contain(Cause(kind));
+        vm.StatusMessage.Should().NotContain("Pasted").And.NotContain("Imported");
+    }
+
     [Fact]
     public async Task FilterPasteKey_FillsTheFilterFromTheKeyOnTheClipboard()
     {
@@ -320,11 +342,11 @@ public sealed class ClipboardFailureTests
     }
 
     [Fact]
-    public Task PreviewSeam_SetBitmap_WithNoMainWindow_Throws() => BitmapLifetimeTests.InSessionAsync(async () =>
+    public Task PreviewSeam_SetBitmap_WithNoMainWindow_Throws() => HeadlessSession.RunAsync<HeadlessSession.PlainApp>(async () =>
     {
         // A bitmap needs the platform, so this call runs in a headless session, which has no main window either.
         AvaloniaStorageService.Instance.MainWindow.Should().BeNull();
-        using var stream = new MemoryStream(BitmapLifetimeTests.Png(2, 2, SkiaSharp.SKColors.Red));
+        using var stream = new MemoryStream(HeadlessSession.Png(2, 2, SkiaSharp.SKColors.Red));
         using var bitmap = new Bitmap(stream);
 
         Func<Task> copy = () => new AvaloniaPreviewClipboard().SetBitmapAsync(bitmap);
@@ -387,7 +409,7 @@ public sealed class ClipboardFailureTests
     #region The message dialog
 
     [Fact]
-    public Task MessageDialog_TheTextCanBeSelectedAndCopied_WithTheKeyboard() => PreviewLayoutTests.InSessionAsync(() =>
+    public Task MessageDialog_TheTextCanBeSelectedAndCopied_WithTheKeyboard() => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
     {
         const string message = "The status could not be copied to the clipboard: busy\n\nThe status:\nA long status";
         var (dialog, _) = ResourceOpsDialogService.BuildButtonsDialog(message, "Copy Status Line", ["OK"], 0, 0);

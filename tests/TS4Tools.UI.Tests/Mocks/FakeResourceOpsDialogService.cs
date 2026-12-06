@@ -52,6 +52,12 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     /// </summary>
     public Queue<Exception> ClipboardErrors { get; } = new();
 
+    /// <summary>
+    /// The error that the next call of one clipboard method throws, by the name of the method (for example
+    /// <c>nameof(GetClipboardFilesAsync)</c>), before <see cref="ClipboardErrors"/>. Each entry fails one call.
+    /// </summary>
+    public Dictionary<string, Exception> ClipboardErrorsByCall { get; } = [];
+
     public bool DbcWarningAnswer { get; set; } = true;
 
     public int DbcWarningsShown { get; private set; }
@@ -236,6 +242,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     public Task SetClipboardTextAsync(string text)
     {
         Calls.Add(nameof(SetClipboardTextAsync));
+        if (ClipboardErrorsByCall.Remove(nameof(SetClipboardTextAsync), out var byCall)) return Task.FromException(byCall);
         if (ClipboardTextErrors.Count > 0) return Task.FromException(ClipboardTextErrors.Dequeue());
         if (ClipboardErrors.Count > 0) return Task.FromException(ClipboardErrors.Dequeue());
         ClipboardText = text;
@@ -246,6 +253,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     public Task SetClipboardResourcesAsync(byte[] payload, string keysText)
     {
         Calls.Add(nameof(SetClipboardResourcesAsync));
+        if (ClipboardErrorsByCall.Remove(nameof(SetClipboardResourcesAsync), out var byCall)) return Task.FromException(byCall);
         if (ClipboardErrors.Count > 0) return Task.FromException(ClipboardErrors.Dequeue());
         ClipboardPayload = payload;
         ClipboardText = keysText;
@@ -255,6 +263,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     public Task<byte[]?> GetClipboardResourcesAsync()
     {
         Calls.Add(nameof(GetClipboardResourcesAsync));
+        if (ClipboardErrorsByCall.Remove(nameof(GetClipboardResourcesAsync), out var byCall)) return Task.FromException<byte[]?>(byCall);
         if (ClipboardErrors.Count > 0) return Task.FromException<byte[]?>(ClipboardErrors.Dequeue());
         return Task.FromResult(ClipboardPayload);
     }
@@ -262,6 +271,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     public Task<IReadOnlyList<string>> GetClipboardFilesAsync()
     {
         Calls.Add(nameof(GetClipboardFilesAsync));
+        if (ClipboardErrorsByCall.Remove(nameof(GetClipboardFilesAsync), out var byCall)) return Task.FromException<IReadOnlyList<string>>(byCall);
         if (ClipboardErrors.Count > 0) return Task.FromException<IReadOnlyList<string>>(ClipboardErrors.Dequeue());
         return Task.FromResult(ClipboardFiles);
     }
@@ -269,6 +279,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     public Task<string?> GetClipboardTextAsync()
     {
         Calls.Add(nameof(GetClipboardTextAsync));
+        if (ClipboardErrorsByCall.Remove(nameof(GetClipboardTextAsync), out var byCall)) return Task.FromException<string?>(byCall);
         if (ClipboardErrors.Count > 0) return Task.FromException<string?>(ClipboardErrors.Dequeue());
         return Task.FromResult(ClipboardText);
     }

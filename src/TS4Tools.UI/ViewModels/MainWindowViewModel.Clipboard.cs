@@ -10,7 +10,9 @@ namespace TS4Tools.UI.ViewModels;
 /// ResourceCopyRk and FilterPaste in legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1052-1092, 1484-1538,
 /// 1624-1632 and 2593-2601, ResourcePaste in legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 512-559), so a
 /// failure reaches the default handler of WinForms. Here the user gets a message with the cause, and no status says
-/// that a copy or a paste worked. The catch is in <see cref="ClipboardCall.TryAsync"/>, for every caller.
+/// that a copy or a paste worked. The catch is in <see cref="ClipboardCall.TryAsync"/>, for every caller here. The
+/// helper commands do not come here: <see cref="HelperInstance.ExecuteAsync"/> catches the failure of their clipboard
+/// calls and returns a failed run (see the remarks of <see cref="ClipboardCall"/>).
 /// </remarks>
 public partial class MainWindowViewModel
 {
