@@ -28,9 +28,6 @@ public sealed class PreviewLayoutTests
     private const double WindowWidth = 1210;
     private const double WindowHeight = 643;
 
-    /// <summary>Runs <paramref name="test"/> in a headless session with the app's theme and font.</summary>
-    internal static Task InSessionAsync(Action test) => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(test);
-
     /// <summary>Shows <paramref name="view"/> in a copy of the main window's preview area and lays it out.</summary>
     private static (Window Window, Control Host) ShowInPreviewHost(Control view, double zoom)
     {
@@ -145,7 +142,7 @@ public sealed class PreviewLayoutTests
 
     [Theory]
     [MemberData(nameof(HostCases))]
-    public Task Editor_FillsThePreviewRow(string kind, double zoom) => InSessionAsync(() =>
+    public Task Editor_FillsThePreviewRow(string kind, double zoom) => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
     {
         var view = CreateView(kind);
         var (window, host) = ShowInPreviewHost(view, zoom);
@@ -177,7 +174,7 @@ public sealed class PreviewLayoutTests
     });
 
     [Fact]
-    public Task ZoomHost_ClearsItsScale_FromAReplacedChild() => InSessionAsync(() =>
+    public Task ZoomHost_ClearsItsScale_FromAReplacedChild() => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
     {
         var first = new Border();
         var host = new PreviewZoomHost { Zoom = 2, Child = first };
@@ -191,7 +188,7 @@ public sealed class PreviewLayoutTests
     });
 
     [Fact]
-    public Task ZoomHost_HonoursPadding() => InSessionAsync(() =>
+    public Task ZoomHost_HonoursPadding() => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
     {
         var child = new Border();
         var host = new PreviewZoomHost { Zoom = 2, Padding = new Thickness(10, 20, 30, 40), Child = child };
@@ -270,7 +267,7 @@ public sealed class PreviewLayoutTests
 
     [Theory]
     [MemberData(nameof(HeaderCases))]
-    public Task EditorHeader_ItemsDoNotOverlap_At450Pixels(string kind) => InSessionAsync(() =>
+    public Task EditorHeader_ItemsDoNotOverlap_At450Pixels(string kind) => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
     {
         var view = CreateHeaderView(kind);
         var window = new Window { Width = HeaderTestWidth, Height = 500, Content = view };
@@ -312,7 +309,7 @@ public sealed class PreviewLayoutTests
     /// </summary>
     [Theory]
     [MemberData(nameof(WideHeaderCases))]
-    public Task EditorHeader_ControlsAreRightAligned_At900Pixels(string kind) => InSessionAsync(() =>
+    public Task EditorHeader_ControlsAreRightAligned_At900Pixels(string kind) => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
     {
         var view = CreateHeaderView(kind);
         var window = new Window { Width = 900, Height = 500, Content = view };
@@ -348,7 +345,7 @@ public sealed class PreviewLayoutTests
     /// The information row must not wrap an item below the one-row height the header reported.
     /// </summary>
     [Fact]
-    public Task HeaderBar_ArrangedSlightlyNarrowerThanMeasured_KeepsTheInformationOnOneRow() => InSessionAsync(() =>
+    public Task HeaderBar_ArrangedSlightlyNarrowerThanMeasured_KeepsTheInformationOnOneRow() => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
     {
         Border Item(double width) => new() { Width = width, Height = 20, UseLayoutRounding = false };
         var first = Item(100.15);
@@ -371,7 +368,7 @@ public sealed class PreviewLayoutTests
     /// tooltip (the reason a text is shown as stored) also opens while the toggle is disabled.
     /// </summary>
     [Fact]
-    public Task TextEditor_ShowsTheMalformedWarningUnderTheHeader_OnlyWhileThereIsOne() => InSessionAsync(() =>
+    public Task TextEditor_ShowsTheMalformedWarningUnderTheHeader_OnlyWhileThereIsOne() => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
     {
         var view = TextView("<I><T>1</T><U>2</U></I>", prettyPrint: true);
         var vm = (TextEditorViewModel)view.DataContext!;

@@ -58,12 +58,6 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
     // that the write raises are the editor's own, not a change from outside (OnResourceChanged).
     private bool _writingResource;
 
-    // Set while the editor follows a change of the wrapper from outside (OnResourceChanged). A change of Text that it
-    // causes is the editor showing the wrapper, not an edit of the user, so it raises no PendingEditsEnded (see the
-    // remarks of OnResourceChanged). Today OnResourceChanged sets Text only through ShowView, which _switchingView
-    // already guards. This flag keeps the end signal silent also for a later change that sets Text another way.
-    private bool _followingResource;
-
     // The text of the wrapper (as loaded, applied, or changed from outside, see OnResourceChanged); its pretty form once
     // computed (null when not yet computed or when it has none); and the text that the editor shows for it: an edit is a
     // difference from that text.
@@ -164,7 +158,7 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
         {
             // A change of the text by the user. Only an edit of the user ends the edits of the buffer with the end
             // signal (see UpdateModified).
-            if (e.PropertyName == nameof(Text) && UpdateStats() && !_followingResource)
+            if (e.PropertyName == nameof(Text) && UpdateStats())
             {
                 RaisePendingEditsEnded();
             }
@@ -272,23 +266,12 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
     {
         if (_writingResource || _resource == null || !ReferenceEquals(sender, _resource)) return;
 
-        _followingResource = true;
-        try
-        {
-            FollowResource(_resource);
-        }
-        finally
-        {
-            _followingResource = false;
-        }
-    }
+        // Rule for this method: change Text only through ShowView and HasBom only through ReadBom. Their guards
+        // (_switchingView, _readingBom) keep such a change from counting as an edit of the user, which would start
+        // edits or raise PendingEditsEnded.
+        if (_resource.HasBom != _shownBom) ReadBom();
 
-    /// <summary>The body of <see cref="OnResourceChanged"/>, while <see cref="_followingResource"/> is set.</summary>
-    private void FollowResource(TextResource resource)
-    {
-        if (resource.HasBom != _shownBom) ReadBom();
-
-        var text = resource.Text;
+        var text = _resource.Text;
         if (!string.Equals(text, _storedText, StringComparison.Ordinal))
         {
             var textEdited = IsTextEdited();
@@ -374,7 +357,7 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
     partial void OnHasBomChanged(bool value)
     {
         // A toggle by the user. Only an edit of the user ends the edits of the buffer with the end signal.
-        if (!_readingBom && UpdateModified(IsTextEdited()) && !_followingResource) RaisePendingEditsEnded();
+        if (!_readingBom && UpdateModified(IsTextEdited())) RaisePendingEditsEnded();
     }
 
     /// <summary>Whether the text differs from the text that the editor showed for the wrapper.</summary>

@@ -1,5 +1,4 @@
 using Avalonia.Controls;
-using Avalonia.Layout;
 using Avalonia.Platform.Storage;
 
 namespace TS4Tools.UI.Services;
@@ -108,55 +107,18 @@ public sealed class DialogService : IDialogService
         var owner = GetMainWindow();
         if (owner == null) return 2;
 
-        var result = 2;
-        var dialog = new Window
-        {
-            Title = AppName,
-            SizeToContent = SizeToContent.WidthAndHeight,
-            MinWidth = 320,
-            CanResize = false,
-            ShowInTaskbar = false,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner
-        };
-
-        var buttons = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Spacing = 8,
-            Margin = new Avalonia.Thickness(0, 16, 0, 0)
-        };
-
-        string[] labels = ["_Yes", "_No", "Cancel"];
-        for (int i = 0; i < labels.Length; i++)
-        {
-            var index = i;
-            var button = new Button
-            {
-                Content = labels[i],
-                MinWidth = 72,
-                IsDefault = i == defaultIndex,
-                IsCancel = i == 2
-            };
-            button.Click += (_, _) =>
-            {
-                result = index;
-                dialog.Close();
-            };
-            buttons.Children.Add(button);
-        }
-
-        dialog.Content = new StackPanel
-        {
-            Margin = new Avalonia.Thickness(16),
-            Children =
-            {
-                new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap, MaxWidth = 480 },
-                buttons
-            }
-        };
-
+        var (dialog, result) = BuildYesNoCancelDialog(message, defaultIndex);
         await dialog.ShowDialog(owner);
-        return result;
+        return result();
     }
+
+    /// <summary>
+    /// Builds the window of <see cref="ShowYesNoCancelAsync"/>: the window of the message dialog
+    /// (<see cref="ResourceOpsDialogService.BuildButtonsDialog"/>) with the buttons Yes, No and Cancel. Its text can be
+    /// selected and copied (issue #257), as legacy: s4pe asks its questions in CopyableMessageBox, whose text is a
+    /// read-only TextBox (legacy_references/Sims4Tools/s4pi Extras/CustomForms/CopyableMessageBox/
+    /// CopyableMessageBoxInternal.designer.cs lines 95-103).
+    /// </summary>
+    internal static (Window Dialog, Func<int> Result) BuildYesNoCancelDialog(string message, int defaultIndex) =>
+        ResourceOpsDialogService.BuildButtonsDialog(message, AppName, ["_Yes", "_No", "Cancel"], defaultIndex, cancelIndex: 2);
 }

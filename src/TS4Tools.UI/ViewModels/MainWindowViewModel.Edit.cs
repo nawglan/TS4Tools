@@ -132,19 +132,19 @@ public partial class MainWindowViewModel
     private async Task CopyPreviewAsync()
     {
         if (PreviewModel is ImageViewerViewModel { Image: not null } viewer
-            && viewer.ShareImage(out var alreadyShared) is { } bitmap)
+            && viewer.ShareImage() is { } share)
         {
             // The clipboard keeps the bitmap and serves it on paste, so the viewer must not release it. After a copy
             // that failed, the clipboard does not hold it, and the viewer takes it back to release it as usual. But a
-            // bitmap that an earlier copy shared stays shared: a failed set leaves the old content of the clipboard,
-            // and that can be this same bitmap, which a paste then reads.
-            if (await CopyToClipboardAsync(() => PreviewClipboard.SetBitmapAsync(bitmap), "The image", "Copy Preview"))
+            // bitmap that an earlier copy shared stays shared (the share does not own it, so UnshareImage leaves it):
+            // a failed set leaves the old content of the clipboard, and that can be this same bitmap.
+            if (await CopyToClipboardAsync(() => PreviewClipboard.SetBitmapAsync(share.Bitmap), "The image", "Copy Preview"))
             {
                 StatusMessage = "Image copied to the clipboard";
             }
-            else if (!alreadyShared)
+            else
             {
-                viewer.UnshareImage(bitmap);
+                viewer.UnshareImage(share);
             }
 
             return;

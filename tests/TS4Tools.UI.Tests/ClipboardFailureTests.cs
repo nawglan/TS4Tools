@@ -436,5 +436,43 @@ public sealed class ClipboardFailureTests
         }
     });
 
+    [Theory]
+    [InlineData("Commit changes to x?", 1)]
+    [InlineData("An external program changed x.\nCommit its changes?", DialogService.ExternalChangesDefaultIndex)]
+    [InlineData("Current package has unsaved changes.\nSave now?", 2)]
+    public Task QuestionDialog_TheTextCanBeSelectedAndCopied_WithTheKeyboard(string message, int defaultIndex) =>
+        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
+        {
+            // The Yes/No/Cancel questions of DialogService (commit, external changes, save) use the window of the
+            // message dialog, so their text is selectable too.
+            var (dialog, result) = DialogService.BuildYesNoCancelDialog(message, defaultIndex);
+            dialog.Show();
+            try
+            {
+                dialog.Title.Should().Be("TS4Tools");
+                var buttons = dialog.GetLogicalDescendants().OfType<Button>().ToList();
+                buttons.Select(b => b.Content).Should().Equal("_Yes", "_No", "Cancel");
+                buttons.Select(b => b.IsDefault).Should().Equal(Enumerable.Range(0, 3).Select(i => i == defaultIndex));
+                buttons.Select(b => b.IsCancel).Should().Equal(false, false, true);
+                result().Should().Be(2, "closing the window with no button is Cancel");
+
+                var text = dialog.GetLogicalDescendants().OfType<SelectableTextBlock>().Single();
+                text.Text.Should().Be(message);
+                text.Focusable.Should().BeTrue("a keyboard user reaches the text with Tab");
+                text.Focus().Should().BeTrue();
+                text.RaiseEvent(new KeyEventArgs
+                {
+                    RoutedEvent = InputElement.KeyDownEvent,
+                    Key = Key.A,
+                    KeyModifiers = KeyModifiers.Control
+                });
+                text.SelectedText.Should().Be(message, "Ctrl+A selects the whole question, and Ctrl+C copies it");
+            }
+            finally
+            {
+                dialog.Close();
+            }
+        });
+
     #endregion
 }

@@ -123,15 +123,15 @@ public sealed class BitmapLifetimeTests
     {
         var vm = new ImageViewerViewModel();
         vm.LoadResource(new ImageResource(PngKey, Png(16, 16, SKColors.Red)));
-        var shared = vm.ShareImage(out var alreadyShared);
-        shared.Should().BeSameAs(vm.Image);
-        alreadyShared.Should().BeFalse();
+        var share = vm.ShareImage()!.Value;
+        share.Bitmap.Should().BeSameAs(vm.Image);
+        share.Owned.Should().BeTrue();
 
         vm.Reload();
         vm.Dispose();
 
-        IsReleased(shared!).Should().BeFalse("the clipboard serves the bitmap later, on paste");
-        shared!.Dispose();
+        IsReleased(share.Bitmap).Should().BeFalse("the clipboard serves the bitmap later, on paste");
+        share.Bitmap.Dispose();
     });
 
     [Fact]
@@ -139,13 +139,13 @@ public sealed class BitmapLifetimeTests
     {
         var vm = new ImageViewerViewModel();
         vm.LoadResource(new ImageResource(PngKey, Png(16, 16, SKColors.Red)));
-        var shared = vm.ShareImage(out _)!;
+        var share = vm.ShareImage()!.Value;
 
-        vm.UnshareImage(shared);
+        vm.UnshareImage(share);
 
-        IsReleased(shared).Should().BeFalse("the bitmap is still on screen");
+        IsReleased(share.Bitmap).Should().BeFalse("the bitmap is still on screen");
         vm.Dispose();
-        IsReleased(shared).Should().BeTrue("the clipboard did not take the bitmap, so the viewer owns it again");
+        IsReleased(share.Bitmap).Should().BeTrue("the clipboard did not take the bitmap, so the viewer owns it again");
     });
 
     [Fact]
@@ -154,13 +154,13 @@ public sealed class BitmapLifetimeTests
         // The image changed while the copy ran: the viewer left the shared bitmap alone then.
         var vm = new ImageViewerViewModel();
         vm.LoadResource(new ImageResource(PngKey, Png(16, 16, SKColors.Red)));
-        var shared = vm.ShareImage(out _)!;
+        var share = vm.ShareImage()!.Value;
         vm.Reload();
-        IsReleased(shared).Should().BeFalse();
+        IsReleased(share.Bitmap).Should().BeFalse();
 
-        vm.UnshareImage(shared);
+        vm.UnshareImage(share);
 
-        IsReleased(shared).Should().BeTrue();
+        IsReleased(share.Bitmap).Should().BeTrue();
         IsReleased(vm.Image!).Should().BeFalse();
         vm.Dispose();
     });
@@ -172,17 +172,17 @@ public sealed class BitmapLifetimeTests
         // bitmap fails after a share of the next image. Nothing else owns the first bitmap then.
         var vm = new ImageViewerViewModel();
         vm.LoadResource(new ImageResource(PngKey, Png(16, 16, SKColors.Red)));
-        var first = vm.ShareImage(out _)!;
+        var first = vm.ShareImage()!.Value;
         vm.Reload();
-        var second = vm.ShareImage(out _)!;
+        var second = vm.ShareImage()!.Value;
 
         vm.UnshareImage(first);
 
-        IsReleased(first).Should().BeTrue("neither the viewer nor the clipboard owns it");
-        IsReleased(second).Should().BeFalse();
+        IsReleased(first.Bitmap).Should().BeTrue("neither the viewer nor the clipboard owns it");
+        IsReleased(second.Bitmap).Should().BeFalse();
         vm.Dispose();
-        IsReleased(second).Should().BeFalse("the clipboard keeps the bitmap of the later share");
-        second.Dispose();
+        IsReleased(second.Bitmap).Should().BeFalse("the clipboard keeps the bitmap of the later share");
+        second.Bitmap.Dispose();
     });
 
     [Fact]
@@ -190,15 +190,15 @@ public sealed class BitmapLifetimeTests
     {
         var vm = new ImageViewerViewModel();
         vm.LoadResource(new ImageResource(PngKey, Png(16, 16, SKColors.Red)));
-        var shared = vm.ShareImage(out _)!;
+        var share = vm.ShareImage()!.Value;
 
-        vm.UnshareImage(shared);
-        vm.UnshareImage(shared);
+        vm.UnshareImage(share);
+        vm.UnshareImage(share);
 
-        IsReleased(shared).Should().BeFalse("the shown bitmap is never released by a take-back");
+        IsReleased(share.Bitmap).Should().BeFalse("the shown bitmap is never released by a take-back");
         vm.Reload();
-        IsReleased(shared).Should().BeTrue();
-        vm.UnshareImage(shared); // Not shared any more: a no-op, not a second dispose.
+        IsReleased(share.Bitmap).Should().BeTrue();
+        vm.UnshareImage(share); // Not shared any more: a no-op, not a second dispose.
         vm.Dispose();
     });
 
@@ -211,19 +211,41 @@ public sealed class BitmapLifetimeTests
         // set leaves the old content of the clipboard: that same bitmap, which a paste still reads.
         var vm = new ImageViewerViewModel();
         vm.LoadResource(new ImageResource(PngKey, Png(16, 16, SKColors.Red)));
-        var first = vm.ShareImage(out var firstAlreadyShared)!;
-        var again = vm.ShareImage(out var againAlreadyShared)!;
+        var first = vm.ShareImage()!.Value;
+        var again = vm.ShareImage()!.Value;
 
-        firstAlreadyShared.Should().BeFalse();
-        again.Should().BeSameAs(first);
-        againAlreadyShared.Should().BeTrue("the earlier copy shared this bitmap");
+        first.Owned.Should().BeTrue();
+        again.Bitmap.Should().BeSameAs(first.Bitmap);
+        again.Owned.Should().BeFalse("the earlier copy shared this bitmap and keeps it");
 
         if (disposeViewer) vm.Dispose();
         else vm.Reload();
 
-        IsReleased(first).Should().BeFalse("the clipboard still serves the bitmap on paste");
+        IsReleased(first.Bitmap).Should().BeFalse("the clipboard still serves the bitmap on paste");
         if (!disposeViewer) vm.Dispose();
-        first.Dispose();
+        first.Bitmap.Dispose();
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ImageViewer_UnshareImage_OfAShareThatIsNotOwned_ReleasesNothing(bool imageChanges) => InSessionAsync(() =>
+    {
+        // A caller that takes back every failed share, with no check: the share of a bitmap that an earlier copy gave
+        // to the clipboard is not owned, so the take-back leaves that bitmap to the clipboard.
+        var vm = new ImageViewerViewModel();
+        vm.LoadResource(new ImageResource(PngKey, Png(16, 16, SKColors.Red)));
+        var first = vm.ShareImage()!.Value;
+        var again = vm.ShareImage()!.Value;
+
+        if (imageChanges) vm.Reload();
+        vm.UnshareImage(again);
+        if (!imageChanges) vm.Reload();
+
+        IsReleased(first.Bitmap).Should().BeFalse("the clipboard still serves the bitmap on paste");
+        vm.Dispose();
+        IsReleased(first.Bitmap).Should().BeFalse();
+        first.Bitmap.Dispose();
     });
 
     private sealed class FailingPreviewClipboard : IPreviewClipboard

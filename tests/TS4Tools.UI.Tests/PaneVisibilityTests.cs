@@ -71,7 +71,7 @@ public sealed class PaneVisibilityTests
         Splitter2Position = BottomHeight
     };
 
-    private static Task WithShellAsync(AppSettings settings, Action<Shell> test) => PreviewLayoutTests.InSessionAsync(() =>
+    private static Task WithShellAsync(AppSettings settings, Action<Shell> test) => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
     {
         var shell = new Shell(settings);
         try
