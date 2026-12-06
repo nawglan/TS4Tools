@@ -1280,9 +1280,12 @@ public partial class MainWindowViewModel
             // When the toggle changes the mark of an entry that a replace superseded, the mark is the user's from
             // here on. A selection of marked and live rows marks them all: an entry that is marked already does not
             // change, and it stays superseded.
-            if (entry.IsDeleted != target) _supersededEntries.Remove(entry);
+            var supersedeEnded = entry.IsDeleted != target && _supersededEntries.Remove(entry);
             entry.IsDeleted = target;
             item.Refresh();
+
+            // Edits of the loaded resource that were made while it was superseded become a change (issue #254 point 3).
+            if (supersedeEnded) ReportEditsOfRestoredResource(entry);
         }
 
         SetPackageDirty(true);
@@ -1350,8 +1353,9 @@ public partial class MainWindowViewModel
                 mutable.Key = key;
 
                 // An entry that a replace superseded has a new key now: the entry that replaced it no longer has
-                // its key, so it is not superseded any more.
-                _supersededEntries.Remove(current);
+                // its key, so it is not superseded any more. Edits of the loaded resource that were made while it was
+                // superseded become a change (issue #254 point 3).
+                if (_supersededEntries.Remove(current)) ReportEditsOfRestoredResource(current);
             }
             _package.SetCompression(current, details.Settings.Compress ? ZlibCompression : (ushort)0);
 

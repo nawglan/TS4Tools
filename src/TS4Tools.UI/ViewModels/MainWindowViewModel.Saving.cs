@@ -246,7 +246,8 @@ public partial class MainWindowViewModel
     /// (OutsideChange.LookUpEntryToChange), and not from the built-in editor (<see cref="OnResourceEdited"/>,
     /// <see cref="CommitCurrentResource"/>). It is one test, so that both sides follow the same rule. When the user
     /// changes the mark of the entry (<see cref="ToggleDeleted"/>) or its key, the entry leaves the table, and it takes
-    /// changes again.
+    /// changes again. If its resource is loaded, edits made while it was superseded become a change then
+    /// (<see cref="ReportEditsOfRestoredResource"/>).
     /// </summary>
     /// <param name="entry">The entry.</param>
     private bool IsSuperseded(IResourceIndexEntry entry) =>

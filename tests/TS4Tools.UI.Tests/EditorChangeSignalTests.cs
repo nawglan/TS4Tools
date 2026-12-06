@@ -187,10 +187,11 @@ public class EditorChangeSignalTests
     }
 
     [Fact]
-    public void TextEditor_ApplyOfTheStoredTextTypedAgain_RaisesPendingEditsEnded_AndTheWrapperReportsNothing()
+    public void TextEditor_StoredTextTypedAgain_RaisesPendingEditsEnded_AndTheWrapperReportsNothing()
     {
-        // A character typed and deleted: the editor counts as modified, but the write changes nothing, so the wrapper
-        // is silent. Only this signal tells the main window that the edits ended.
+        // A character typed and deleted: the buffer shows the stored text again, so its edits end at once (issue #254),
+        // and nothing was written, so the wrapper is silent. Only this signal tells the main window that the edits
+        // ended. An Apply after it has nothing to write and raises nothing.
         var resource = NewTextResource("old");
         using var vm = new TextEditorViewModel();
         vm.LoadResource(resource);
@@ -201,7 +202,8 @@ public class EditorChangeSignalTests
 
         vm.Text = "oldx";
         vm.Text = "old";
-        vm.IsModified.Should().BeTrue("the editor does not compare the buffer with the stored text on each key");
+        vm.IsModified.Should().BeFalse("the buffer equals the shown text");
+        ended.Should().Be(1);
         vm.ApplyChangesCommand.Execute(null);
 
         ended.Should().Be(1);

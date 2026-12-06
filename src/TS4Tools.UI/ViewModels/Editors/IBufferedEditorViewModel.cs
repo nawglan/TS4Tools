@@ -11,9 +11,10 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// <list type="bullet">
 /// <item>A signal for each start of edits. Each time <see cref="HasPendingEdits"/> goes from false to true, the
 /// editor raises <see cref="IResourceEditorViewModel.ContentChanged"/> with itself as the sender. It does not matter
-/// what made it false before: a load, an Apply, a Revert or <see cref="IResourceEditorViewModel.GetData"/>. A break
-/// drops edits: the main window ends the change at <see cref="PendingEditsEnded"/> and at a commit, and it hears of
-/// later edits of the buffer only through this signal. Without it the resource is not changed, and a selection
+/// what made it false before: a load, an Apply, a Revert, <see cref="IResourceEditorViewModel.GetData"/> or an edit
+/// that the user undid by hand. A break drops edits: the main window ends the change at
+/// <see cref="PendingEditsEnded"/> and at a commit, and it hears of later edits of the buffer only through this
+/// signal. Without it the resource is not changed, and a selection
 /// change drops those edits with no question.</item>
 /// <item>The signal is only for the buffer. <see cref="IResourceEditorViewModel.ContentChanged"/> is raised for
 /// nothing but the start of edits in the buffer. A break alone never drops edits: a signal too many (while the
@@ -33,21 +34,26 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// change signal of legacy. Legacy has no counterpart for <see cref="PendingEditsEnded"/> and
 /// <see cref="HasPendingEdits"/>: its text control is read-only
 /// (legacy_references/Sims4Tools/s4pe/BuiltInValueControl.cs lines 474-534, TextControl), so no legacy editor has a
-/// buffer to apply or revert. Added for issue #252, see MainWindowViewModel.OnEditorPendingEditsEnded.</para>
+/// buffer to apply or revert. Added for issue #252, see MainWindowViewModel.OnEditorPendingEditsEnded. The end of
+/// the edits by an undo by hand is a planned difference from legacy for issue #254: legacy never clears its dirty flag
+/// for an edit that the user undid (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 700-705).</para>
 /// </remarks>
 public interface IBufferedEditorViewModel : IResourceEditorViewModel
 {
     /// <summary>
     /// Whether the buffer holds edits that the wrapper does not have. True from the first edit until an Apply, a
-    /// Revert, <see cref="IResourceEditorViewModel.GetData"/> or a load ends the edits.
+    /// Revert, <see cref="IResourceEditorViewModel.GetData"/> or a load ends the edits, or until an edit of the user
+    /// makes the buffer show the wrapper's data again (a character typed and deleted). An editor that cannot tell the
+    /// last case may stay true then: that keeps the resource changed, and drops nothing.
     /// </summary>
     bool HasPendingEdits { get; }
 
     /// <summary>
     /// Raised when the buffer stops holding edits through an action of the user in the editor: a Revert (the editor
-    /// shows the wrapper's data again, and nothing was written), or an Apply (the buffer was written into the
-    /// wrapper; if the write changed nothing, the wrapper reports nothing). Not raised for a load, when there were
-    /// no edits to end, or by <see cref="IResourceEditorViewModel.GetData"/>, whose caller commits the data.
+    /// shows the wrapper's data again, and nothing was written), an edit that makes the buffer show the wrapper's data
+    /// again (nothing was written either), or an Apply (the buffer was written into the wrapper; if the write changed
+    /// nothing, the wrapper reports nothing). Not raised for a load, when there were no edits to end, or by
+    /// <see cref="IResourceEditorViewModel.GetData"/>, whose caller commits the data.
     /// </summary>
     event EventHandler? PendingEditsEnded;
 }

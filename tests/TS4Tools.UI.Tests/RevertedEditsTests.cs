@@ -156,14 +156,14 @@ public sealed class RevertedEditsTests : IAsyncDisposable
     [Fact]
     public async Task EditBackToTheStoredTextThenApply_ClearsTheChange_AndASelectionChangeAsksNothing()
     {
-        // Apply ends the edits of the buffer too. When it writes nothing new into the wrapper (a character typed and
-        // deleted), no change is left, as after a Revert.
+        // A character typed and deleted ends the edits of the buffer at once (issue #254), and an Apply after it writes
+        // nothing new into the wrapper: no change is left, as after a Revert.
         var vm = await OpenAsync();
         var editor = await SelectTheTextAsync(vm);
 
         editor.Text = StoredText + "x";
         editor.Text = StoredText;
-        vm.IsResourceDirty.Should().BeTrue("the editor still counts as modified");
+        vm.IsResourceDirty.Should().BeFalse("the buffer shows the stored text again");
         editor.ApplyChangesCommand.Execute(null);
 
         HasNoUncommittedChange(vm);
@@ -451,7 +451,10 @@ public sealed class RevertedEditsTests : IAsyncDisposable
 
         public bool HasPendingEdits { get; set; }
 
-        public ReadOnlyMemory<byte> GetData() => wrapper.Data;
+        /// <summary>Data that <see cref="GetData"/> returns in place of the wrapper's, or null.</summary>
+        public ReadOnlyMemory<byte>? Data { get; set; }
+
+        public ReadOnlyMemory<byte> GetData() => Data ?? wrapper.Data;
 
         public void RaiseContentChanged(object? sender = null)
         {
@@ -494,9 +497,11 @@ public sealed class RevertedEditsTests : IAsyncDisposable
     public async Task ContentChanged_WithASenderThatIsNotTheLoadedEditor_CountsAsAChangeOfTheWrapper()
     {
         // Only a signal that the loaded editor sends itself is an edit of its buffer. Another sender, also
-        // another buffered editor, is on the safe side: its edit stays after the buffer edits ended.
+        // another buffered editor, is on the safe side: its edit stays after the buffer edits ended. The data to commit
+        // differs from the stored data here: data that equals it ends the change whatever the sender was (issue #254).
         var (vm, editor) = await OpenWithFakeEditorAsync();
         var other = new FakeBufferedEditor(vm.CurrentResourceWrapper.Should().BeAssignableTo<IResource>().Subject);
+        editor.Data = new byte[] { 1, 2, 3 };
 
         editor.RaiseContentChanged(sender: other);
         vm.IsResourceDirty.Should().BeTrue();

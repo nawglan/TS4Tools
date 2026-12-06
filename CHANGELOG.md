@@ -256,8 +256,9 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
   says "A new resource replaced this one, and the next save drops it. Changes to it cannot be committed: edit the new
   resource." 0.5.0 committed them into the resource that the next save drops, and the changes were lost with no
   message. A resource that the user marked deleted can still be edited and committed, as before. If the user removes
-  the deleted mark of a replaced resource, the next change makes the editor committable again. That commit writes
-  everything in the editor, also the text that the user typed before the mark was removed.
+  the deleted mark of a replaced resource, or gives it a new key, the changes that are in the editor become
+  committable at once (#254). That commit writes everything in the editor, also the text that the user typed before
+  the mark was removed.
 - Closing the window, or the package (Close Package, New, Open), is now refused if the user edited a resource while the
   close was in progress, for example while the save prompt or the save was open. The status bar says "A resource was
   edited while the close was in progress. Try again: the new edits are not committed." The edits stay in the editor,
@@ -304,6 +305,19 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
   Apply does the same when it writes nothing new, for example after a character that was typed and deleted. If a
   change is still in the resource (an Apply that wrote new text, the property grid, an import), the resource stays
   changed, as before. 0.5.0 kept the resource changed after every Revert and every Apply (#252).
+- An edit that the user undoes by hand now ends the change. In the text editor, a character that is typed and
+  deleted, or the BOM flag set and set back, removes the `*` at once. Commit is then disabled, and the next command
+  does not ask "Commit changes to ...?". 0.5.0 kept the resource changed until an Apply, a Revert or a commit (#254).
+- The data of a changed resource is compared with the data in the package when the edits of the text editor end and
+  before a commit prompt. If they are the same, the resource has no change left, and the prompt does not open. This
+  covers a value that is set and set back in the STBL, NameMap or SimData editor or in the property grid, and an
+  Apply of "X" followed by an Apply of the stored text. If the data cannot be compared, the resource stays changed
+  and the prompt opens, as before. The comparison never writes the text of the editor into the resource (#254).
+- Commit does not write data that is the same as the data in the package. The package does not become changed, and
+  the status bar says "No changes to commit: the data is the same as the data in the package". 0.5.0 wrote the same
+  data, marked the package changed, and said "Changes committed" (#254).
+- A resource that was read from a damaged zlib stream keeps the behavior of 0.5.0: it stays changed after an edit
+  until a commit, and the commit stores its data with a correct checksum (#254).
 
 ## 0.5.0
 

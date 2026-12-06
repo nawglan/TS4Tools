@@ -425,7 +425,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
 
-        if (IsResourceDirty && previous != null && !ReferenceEquals(previous, target))
+        // The test of the data runs last, only when the prompt would ask: a change whose data to commit is the stored
+        // data ends here with no question (issue #254, see EndChangeIfNothingToCommit).
+        if (IsResourceDirty && previous != null && !ReferenceEquals(previous, target) && !EndChangeIfNothingToCommit())
         {
             var asked = _editState;
             var packageSession = _packageSession;
@@ -854,8 +856,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// Identifies the uncommitted edits in the editor. It changes each time the editor gets other content (a load,
     /// a reload after a replace from outside, a clear: <see cref="SetResourceEditState"/> and
     /// <see cref="ClearResourceEditState"/>, the only methods that change the loaded resource) and each time the
-    /// edits end (<see cref="IsResourceDirty"/> becomes false: a commit, a discard, a Revert or an Apply in the editor
-    /// that leaves no change, see <see cref="OnEditorPendingEditsEnded"/>). Code that awaits with edits
+    /// edits end (<see cref="IsResourceDirty"/> becomes false: a commit, a discard, a Revert, an Apply or an edit undone
+    /// by hand in the editor that leaves no change, see <see cref="OnEditorPendingEditsEnded"/>, and a prompt path that
+    /// finds the stored data to commit, see <see cref="EndChangeIfNothingToCommit"/>). Code that awaits with edits
     /// pending (a commit prompt) takes it before the await: if it is the same after the await, the editor holds
     /// exactly the edits it had then, and they are still uncommitted. No legacy counterpart (legacy prompts block).
     /// </summary>
@@ -969,7 +972,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             var editorViewModel = selection.EditorViewModel;
             object? wrapper = selection.Wrapper;
 
-            SetResourceEditState(item, editorViewModel, wrapper);
+            // A repaired read is not the data of the entry as a save keeps it: the stored stream is damaged, and a
+            // commit stores the data with a correct checksum. Such a resource has no stored data to compare with, so it
+            // stays changed after an edit until a commit, as before issue #254.
+            SetResourceEditState(item, editorViewModel, wrapper, read.Repair.IsRepaired ? null : data);
             EditorContent = ApplyAutoChoice(_currentEditorView, data);
         }
         catch (Exception ex) when (reading != null && IsOutOfDate(version, reading))
@@ -1050,13 +1056,20 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <summary>
     /// Records the loaded resource's editor and wrapper and subscribes to their change signals.
     /// </summary>
+    /// <param name="item">The row of the resource.</param>
+    /// <param name="editorViewModel">The editor or viewer of the resource.</param>
+    /// <param name="wrapper">The wrapper of the resource, or null.</param>
+    /// <param name="entryData">The data that the load read from the package entry, or null when it is not known as
+    /// stored (<see cref="_entryData"/>).</param>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2663-2669
     /// (resource.ResourceChanged += resource_ResourceChanged; resourceIsDirty = false)
     /// </remarks>
-    private void SetResourceEditState(ResourceItemViewModel item, object editorViewModel, object? wrapper)
+    private void SetResourceEditState(ResourceItemViewModel item, object editorViewModel, object? wrapper,
+        ReadOnlyMemory<byte>? entryData)
     {
         _editState++;
+        _entryData = entryData;
         _loadedResourceItem = item;
         _currentEditorViewModel = editorViewModel;
         _currentResourceWrapper = wrapper;
@@ -1114,6 +1127,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         _currentEditorView = null;
         _currentResourceWrapper = null;
         _loadedResourceItem = null;
+        _entryData = null;
         IsResourceDirty = false;
         _wrapperEdited = false;
         OnViewerStateChanged();
@@ -1140,8 +1154,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private void OnResourceEdited(bool inEditorBuffer = false)
     {
         // Recorded before the two returns below: the wrapper changed, also when the change cannot become committable
-        // now. A superseded resource can be restored while it stays loaded (ToggleDeleted), and a Revert after that
-        // must not take the wrapper for the stored data.
+        // now. A superseded resource can be restored while it stays loaded (ToggleDeleted): the restore makes the
+        // change committable then (ReportEditsOfRestoredResource), and a Revert after it must not take the wrapper
+        // for the stored data.
         if (!inEditorBuffer) _wrapperEdited = true;
 
         // A package opened read-only cannot accept ReplaceResource, so edits there are
@@ -1172,18 +1187,37 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <remarks>
     /// It is not a part of <see cref="IsResourceDirty"/>, and it can be true while that is false: the wrapper of a
     /// read-only package or of a superseded resource can change, and <see cref="OnResourceEdited"/> does not make
-    /// those edits committable. It is cleared only where the wrapper and the entry become the same again:
-    /// <see cref="SetResourceEditState"/> and <see cref="ClearResourceEditState"/> (another wrapper, or none) and a
-    /// commit that wrote the wrapper into the entry (<see cref="CommitCurrentResource"/>).
+    /// those edits committable (until a restore of the resource, see <see cref="ReportEditsOfRestoredResource"/>). It is
+    /// cleared only where the wrapper and the entry become the same again: <see cref="SetResourceEditState"/> and
+    /// <see cref="ClearResourceEditState"/> (another wrapper, or none), a commit that wrote the wrapper into the entry or
+    /// found that the entry holds its data already (<see cref="CommitCurrentResource"/>), and a comparison that found
+    /// the data to commit equal to the entry's data (<see cref="DataToCommitEqualsEntry"/>, issue #254).
     /// </remarks>
     private bool _wrapperEdited;
+
+    /// <summary>
+    /// The data of the package entry of the loaded resource: what the load read, or what the last commit wrote. Null
+    /// when nothing is loaded, or when the load read repaired data from a damaged zlib stream (the entry does not hold
+    /// that data as stored). <see cref="DataToCommitEqualsEntry"/> compares with it.
+    /// </summary>
+    /// <remarks>
+    /// The entry's data is read with an await (a stored entry is read from the file), and a commit and the end of the
+    /// edits of a buffer cannot await, so the data is kept here. The memory is the array that the read returned, and
+    /// nothing writes into it: <see cref="DbpfPackage.ReplaceResource(IResourceIndexEntry, ReadOnlyMemory{byte})"/>
+    /// stores a copy of its data. Every path that changes the entry of the loaded resource without a commit also loads
+    /// the resource again or empties the editor area (EndOutsideChangeAsync, DropEditsOfSupersededEntry), which
+    /// replaces or clears this value.
+    /// </remarks>
+    private ReadOnlyMemory<byte>? _entryData;
 
     /// <summary>
     /// Called when the buffer of the editor stopped holding edits (<see cref="IBufferedEditorViewModel.PendingEditsEnded"/>:
     /// a Revert, or an Apply). If the wrapper was not changed since the load or the last commit, it holds the data of
     /// the package entry, and the resource has no change left: the flag is cleared, so that Commit is disabled and no
     /// command asks "Commit changes to ...?" about it. Otherwise (<see cref="_wrapperEdited"/>: an Apply that wrote a
-    /// change, the property grid, an import) the wrapper differs from the entry, and the resource stays changed.
+    /// change, the property grid, an import) the wrapper can differ from the entry: the data are compared
+    /// (<see cref="DataToCommitEqualsEntry"/>), and the resource stays changed unless they are the same (issue #254:
+    /// an Apply of "X", then an Apply of the stored text).
     /// </summary>
     /// <remarks>
     /// A planned difference from legacy (issue #252). Legacy sets resourceIsDirty on each IResource.ResourceChanged
@@ -1208,9 +1242,112 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </remarks>
     private void OnEditorPendingEditsEnded()
     {
-        if (!IsResourceDirty || _wrapperEdited) return;
+        if (!IsResourceDirty) return;
         if (_currentEditor is IBufferedEditorViewModel { HasPendingEdits: true }) return;
+
+        // The comparison serializes the wrapper once. It runs only here, at the end of the edits of a buffer (a Revert,
+        // an Apply, an edit undone by hand), and not on each change of the wrapper.
+        if (_wrapperEdited && !DataToCommitEqualsEntry()) return;
+        _wrapperEdited = false;
         IsResourceDirty = false;
+    }
+
+    /// <summary>
+    /// Whether a commit now would write the data that the package entry holds already (<see cref="_entryData"/>):
+    /// then the resource has no uncommitted change, whatever edits were made and undone.
+    /// </summary>
+    /// <returns>True only when the data to commit is known and equal to the entry's data. False when the buffer of the
+    /// editor holds edits, when the entry's data is not known, when the viewer has no data to write, and when the data
+    /// cannot be serialized.</returns>
+    /// <remarks>
+    /// A planned difference from legacy (issue #254). Legacy sets resourceIsDirty on each IResource.ResourceChanged
+    /// (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 700-705), and controlPanel1_CommitClick (lines 3060-3073)
+    /// writes the wrapper with no comparison. A value set and set back (an STBL string, a property in the grid, an
+    /// Apply of the stored text) then keeps the resource changed: the next command asks "Commit changes to ...?", and
+    /// a Commit writes the same data and marks the package changed.
+    /// <para>
+    /// A comparison must never drop an edit, so every doubt answers false, and the resource stays changed. It does not
+    /// call <see cref="IResourceEditorViewModel.GetData"/> of a buffered editor that holds edits: that writes the
+    /// buffer into the wrapper, and a Cancel at the prompt after this test must leave the buffer as the user had it.
+    /// An unchanged wrapper can serialize to other bytes than the stored ones (a legacy writer that recomputes a
+    /// field): that answers false too, as before this comparison. Any exception of the serializer answers false: a
+    /// wrapper of a plugin can throw any type, and the commit reports the error when the user commits.
+    /// </para>
+    /// </remarks>
+    private bool DataToCommitEqualsEntry()
+    {
+        if (_entryData is not { } stored) return false;
+        if (_currentEditor is IBufferedEditorViewModel { HasPendingEdits: true }) return false;
+
+        ReadOnlyMemory<byte> data;
+        try
+        {
+            if (_currentEditor != null) data = _currentEditor.GetData();
+            else if (_currentResourceWrapper is IResource resource) data = resource.Data;
+            else return false;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[TS4Tools] The data to commit could not be compared with the stored data: {ErrorText.Full(ex)}");
+            return false;
+        }
+
+        return data.Span.SequenceEqual(stored.Span);
+    }
+
+    /// <summary>
+    /// Before a commit prompt asks about the loaded resource: if the resource is changed, but a commit would write the
+    /// data that the package entry holds already (<see cref="DataToCommitEqualsEntry"/>), ends the change with no
+    /// question (issue #254).
+    /// </summary>
+    /// <returns>True if the change ended: the caller asks nothing. False if the resource stays changed, or was not
+    /// changed.</returns>
+    /// <remarks>
+    /// The change ends as after a commit or a Revert: <see cref="OnIsResourceDirtyChanged(bool)"/> counts it in
+    /// <see cref="_editState"/>. The prompt paths that call it: a selection change
+    /// (<see cref="HandleSelectedResourceChangedAsync"/>) and <see cref="ResolvePendingResourceEditsCoreAsync"/>, which
+    /// a save, Save As, a close, a change from outside the editor and an import of packages share. A planned difference
+    /// from legacy: see <see cref="DataToCommitEqualsEntry"/>.
+    /// </remarks>
+    private bool EndChangeIfNothingToCommit()
+    {
+        if (!IsResourceDirty || !DataToCommitEqualsEntry()) return false;
+        _wrapperEdited = false;
+        IsResourceDirty = false;
+        return true;
+    }
+
+    /// <summary>
+    /// After the superseded state of an entry ended (<see cref="IsSuperseded"/> is false again: a toggle of its deleted
+    /// mark, a change of its key): if it is the entry of the loaded resource, the edits that were made while it was
+    /// superseded become a change now (issue #254 point 3).
+    /// </summary>
+    /// <param name="entry">The entry whose superseded state ended.</param>
+    /// <remarks>
+    /// <see cref="OnResourceEdited"/> does not make the edits of a superseded resource committable, but they stay in
+    /// the editor: an Apply recorded its write into the wrapper (<see cref="_wrapperEdited"/>), and typed text stays in
+    /// the buffer. The restore keeps the row loaded, and the buffer reports more typing only at a new start of edits.
+    /// Without this, Commit stays disabled, and a selection change drops those edits with no question. The change goes
+    /// through <see cref="OnResourceEdited"/>, so that the same rules apply (a writable package, the count of reported
+    /// edits). The reverse needs nothing here: a replace that supersedes the loaded resource drops its changes
+    /// (DropEditsOfSupersededEntry).
+    /// <para>
+    /// A planned difference from legacy: legacy has no superseded state (its commit writes into a deleted entry, see
+    /// <see cref="OnResourceEdited"/>), so it has nothing to restore.
+    /// </para>
+    /// </remarks>
+    private void ReportEditsOfRestoredResource(IResourceIndexEntry entry)
+    {
+        if (IsResourceDirty || _loadedResourceItem is not { } row || !ReferenceEquals(ResolveEntry(row), entry)) return;
+        if (IsSuperseded(entry)) return;
+
+        var bufferEdited = _currentEditor is IBufferedEditorViewModel { HasPendingEdits: true };
+
+        // An edit of the wrapper that was undone while superseded (an Apply of "X", then an Apply of the stored text)
+        // is no change. The comparison serializes the wrapper once, and only on a restore.
+        if (_wrapperEdited && !bufferEdited && DataToCommitEqualsEntry()) _wrapperEdited = false;
+        if (!_wrapperEdited && !bufferEdited) return;
+        OnResourceEdited(inEditorBuffer: !_wrapperEdited);
     }
 
     /// <summary>The status after an edit of a resource that a new resource replaced (<see cref="IsSuperseded"/>).</summary>
@@ -1244,17 +1381,28 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     private void Commit()
     {
         if (RefuseWhileBusy()) return;
-        if (CommitCurrentResource() == CommitResult.Committed)
+        switch (CommitCurrentResource())
         {
-            StatusMessage = "Changes committed";
+            case CommitResult.Committed:
+                StatusMessage = "Changes committed";
+                break;
+            case CommitResult.Unchanged:
+                StatusMessage = NoChangesToCommitStatus;
+                break;
         }
     }
+
+    /// <summary>The status after the Commit command found that the data to commit is the stored data.</summary>
+    private const string NoChangesToCommitStatus =
+        "No changes to commit: the data is the same as the data in the package";
 
     /// <summary>
     /// Commits the current resource.
     /// </summary>
     /// <returns>
-    /// <see cref="CommitResult.Committed"/> if the edits are in the package. <see cref="CommitResult.NothingToCommit"/>
+    /// <see cref="CommitResult.Committed"/> if the edits are in the package. <see cref="CommitResult.Unchanged"/> if the
+    /// data to write is the data that the entry holds already: nothing was written, and the change ended.
+    /// <see cref="CommitResult.NothingToCommit"/>
     /// if no package is open, no resource is loaded, or the viewer of the resource holds no data that can be written.
     /// <see cref="CommitResult.Failed"/> if the edits could not be written: the status bar says why, and the edits
     /// stay in the editor.
@@ -1268,6 +1416,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// exceptions that a wrapper throws for data that it cannot write, and sets a status instead of a crash dialog.
     /// Its callers stop on <see cref="CommitResult.Failed"/>, as legacy does (issue #229). The refusal of a resource
     /// that a new one replaced is a planned difference from legacy (see <see cref="OnResourceEdited"/>).
+    /// <para>
+    /// A planned difference from legacy (issue #254): when the data to write equals the data of the entry
+    /// (<see cref="_entryData"/>), nothing is written and the package is not marked changed. Legacy CommitClick writes
+    /// the wrapper and sets IsPackageDirty with no comparison, so a value set and set back makes the package changed
+    /// with no change in it. See <see cref="DataToCommitEqualsEntry"/>.
+    /// </para>
     /// </remarks>
     private CommitResult CommitCurrentResource()
     {
@@ -1314,12 +1468,35 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 return CommitResult.NothingToCommit;
             }
 
+            // The entry holds this data already: write nothing, so the package does not become changed (issue #254).
+            // GetData above wrote the buffer of a buffered editor into the wrapper, so the wrapper holds it too.
+            if (_entryData is { } stored && data.Span.SequenceEqual(stored.Span))
+            {
+                IsResourceDirty = false;
+                _wrapperEdited = false;
+                return CommitResult.Unchanged;
+            }
+
             _package.ReplaceResource(entry, data);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ResourceFormatException)
         {
             StatusMessage = $"Commit error: {ErrorText.Of(ex)}";
             return CommitResult.Failed;
+        }
+
+        // The data that the entry holds now, for the next comparison: the entry's own copy, which is in memory after
+        // the replace, so the read completes at once. If it ever did not, the data stays unknown, and the resource
+        // stays changed after later edits until a commit, as before issue #254.
+        var written = _package.GetResourceDataAsync(entry);
+        if (written.IsCompletedSuccessfully)
+        {
+            _entryData = written.Result;
+        }
+        else
+        {
+            _entryData = null;
+            _ = written.AsTask();
         }
 
         // Entry FileSize is only recalculated on save; show the new data size meanwhile.
@@ -1352,6 +1529,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         /// <summary>The edits are in the package.</summary>
         Committed,
+
+        /// <summary>
+        /// The data to write is the data that the package entry holds already (issue #254): nothing was written, the
+        /// package was not marked changed, and the change of the resource ended. A commit prompt goes on, as after
+        /// <see cref="Committed"/>.
+        /// </summary>
+        Unchanged,
 
         /// <summary>
         /// Nothing was written, and nothing can be: no package is open, no resource is loaded, or the viewer of the
@@ -1679,8 +1863,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
 
         // Nothing to ask about. Uncommitted edits with no loaded row have no name for a prompt: they count as left in
-        // the editor, so that a caller does not ask about them again without end.
-        if (!IsResourceDirty || _loadedResourceItem == null) return ResolvedEdits.Done(editsLeft: CurrentEditToken());
+        // the editor, so that a caller does not ask about them again without end. A change whose data to commit is the
+        // stored data ends here with no question, and leaves no edits (issue #254, see EndChangeIfNothingToCommit).
+        if (!IsResourceDirty || _loadedResourceItem == null || EndChangeIfNothingToCommit())
+            return ResolvedEdits.Done(editsLeft: CurrentEditToken());
 
         var asked = _editState;
         var packageSession = _packageSession;
