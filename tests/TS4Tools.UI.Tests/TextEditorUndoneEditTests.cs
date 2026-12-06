@@ -144,8 +144,8 @@ public sealed class TextEditorUndoneEditTests
         w.Started.Should().Be(1, "the buffer held edits from the first change to the last");
     }
 
-    // The property grid edits the same wrapper and does not refresh the editor. The BOM of the buffer is compared with
-    // the BOM that the editor showed, as its text is compared with the text that it showed.
+    // The property grid edits the same wrapper, and the editor follows it (issue #258, see TextEditorOutsideChangeTests).
+    // The BOM of the buffer is compared with the BOM that the editor shows for the wrapper of now, as its text is.
 
     [Fact]
     public void BomChangedInTheWrapper_ThenTypeAndDelete_EndsTheEdits()
@@ -157,7 +157,7 @@ public sealed class TextEditorUndoneEditTests
         w.Editor.Text = Plain + "x";
         w.Editor.Text = Plain;
 
-        w.Editor.IsModified.Should().BeFalse("the buffer is what the editor showed");
+        w.Editor.IsModified.Should().BeFalse("the buffer is what the editor shows");
         w.Ended.Should().Be(1);
         resource.HasBom.Should().BeTrue("the editor wrote nothing");
     }
@@ -168,10 +168,11 @@ public sealed class TextEditorUndoneEditTests
         var resource = Resource(Plain);
         using var w = new Watched(resource);
         resource.HasBom = true; // as the property grid does
+        w.Editor.HasBom.Should().BeTrue("the editor shows the BOM of the wrapper");
 
-        w.Editor.HasBom = true;
+        w.Editor.HasBom = false;
 
-        w.Editor.IsModified.Should().BeTrue("the user changed the BOM that the editor showed");
+        w.Editor.IsModified.Should().BeTrue("the user changed the BOM that the editor shows");
         w.Started.Should().Be(1);
 
         w.Editor.ApplyChangesCommand.Execute(null);
@@ -179,7 +180,7 @@ public sealed class TextEditorUndoneEditTests
         w.Editor.IsModified.Should().BeFalse();
         w.Editor.HasPendingEdits.Should().BeFalse();
         w.Ended.Should().Be(1);
-        resource.HasBom.Should().BeTrue();
+        resource.HasBom.Should().BeFalse();
     }
 
     [Fact]

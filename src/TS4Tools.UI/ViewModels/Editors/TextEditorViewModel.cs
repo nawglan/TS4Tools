@@ -12,11 +12,10 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// <see cref="GetData"/> flushes the pending buffer before serializing. Apply and Revert end the edits of the buffer
 /// and raise <see cref="PendingEditsEnded"/> (issue #252, see <see cref="IBufferedEditorViewModel"/>).</para>
 /// <para>A planned difference from legacy (issue #254): <see cref="IsModified"/> is true only while the text or the BOM
-/// differs from what the editor showed for the wrapper (at the load, the last Apply, a Revert or a switch of the view).
-/// The property grid edits the same wrapper and does not refresh the editor, so the buffer is compared with what the
-/// editor showed, and not with the wrapper of now. An edit that the user undoes by hand (a character typed and
-/// deleted, the BOM toggled and toggled back) ends the edits of the buffer and raises <see cref="PendingEditsEnded"/>,
-/// as a Revert does. Legacy has no counterpart: its text control is read-only, and its dirty flag is cleared only by a
+/// differs from what the editor shows for the wrapper. That is the wrapper of now: the editor follows each change of
+/// the wrapper that it did not make itself (issue #258, see <see cref="OnResourceChanged"/>). An edit that the user
+/// undoes by hand (a character typed and deleted, the BOM toggled and toggled back) ends the edits of the buffer and
+/// raises <see cref="PendingEditsEnded"/>, as a Revert does. Legacy has no counterpart: its text control is read-only, and its dirty flag is cleared only by a
 /// load or a commit (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 700-705, 2669 and 3071). Kept set, the flag
 /// would enable Commit and make the next command ask "Commit changes to ...?" about data that is the stored data, and
 /// a Commit there would mark the package changed.</para>
@@ -30,6 +29,13 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// <para>The editor says why: <see cref="PrettyPrintUnavailableReason"/> (in the toggle's tooltip) is the formatter's
 /// reason for showing a text as stored, and <see cref="MalformedWarning"/> is shown while an edit in the pretty view
 /// cannot be collapsed, before Apply or Commit stores it as typed.</para>
+/// <para>A planned difference from legacy (issue #258): the property grid edits the same wrapper, and the editor
+/// follows those edits (<see cref="OnResourceChanged"/>). A field that the user did not edit in the editor (the text,
+/// the BOM) shows the new value. A text that the user edited stays as typed, and <see cref="OutsideChangeWarning"/>
+/// says that Apply or Commit writes it over the change. Legacy has no such case: its text control is read-only
+/// (legacy_references/Sims4Tools/s4pe/BuiltInValueControl.cs lines 474-534, TextControl), so only the grid edits a
+/// text. Before this, the editor kept its old copy, and an Apply or a Commit wrote it over the edit of the grid with no
+/// message.</para>
 /// </remarks>
 public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewModel, IDisposable
 {
@@ -45,9 +51,15 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
     private bool _disposed;
     private TextResource? _resource;
     private readonly PropertyChangedEventHandler _propertyChangedHandler;
+    private readonly EventHandler _resourceChangedHandler;
 
-    // The resource text as last loaded or applied; its pretty form once computed (null when not yet computed or
-    // when it has none); and the text the editor showed for it: an edit is a difference from that text.
+    // Set while the editor writes its buffer into the wrapper (WriteBufferToResource): the change signals of the wrapper
+    // that the write raises are the editor's own, not a change from outside (OnResourceChanged).
+    private bool _writingResource;
+
+    // The text of the wrapper (as loaded, applied, or changed from outside, see OnResourceChanged); its pretty form once
+    // computed (null when not yet computed or when it has none); and the text that the editor shows for it: an edit is a
+    // difference from that text.
     private string _storedText = string.Empty;
     private string? _prettyText;
     private bool _prettyComputed;
@@ -59,9 +71,9 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
     // changes no other bound property, so no other change handler runs while it is set.
     private bool _readingBom;
 
-    // The BOM flag that the editor showed for the wrapper: read at a load, a Revert and a switch of the view, and
-    // written by an Apply. An edit of the BOM is a difference from it, as an edit of the text is a difference from
-    // _shownText. The wrapper's own flag can differ: the property grid changes it and does not refresh the editor.
+    // The BOM flag of the wrapper, as the editor shows it: read at a load, a Revert, a switch of the view and a change
+    // of the wrapper from outside (OnResourceChanged), and written by an Apply. An edit of the BOM is a difference from
+    // it, as an edit of the text is a difference from _shownText.
     private bool _shownBom;
 
     [ObservableProperty]
@@ -127,6 +139,18 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
     [ObservableProperty]
     private string? _malformedWarning;
 
+    /// <summary>
+    /// Shown while the text in the editor holds an edit and the property grid changed the text of the wrapper after the
+    /// edit started (issue #258): Apply or Commit writes the editor's text over that change, and Revert shows it. Null
+    /// otherwise.
+    /// </summary>
+    [ObservableProperty]
+    private string? _outsideChangeWarning;
+
+    private const string OutsideTextChangeWarning =
+        "The property grid changed this text after your edit started. Apply or Commit writes the text in this editor "
+        + "over that change. Revert shows the changed text.";
+
     public TextEditorViewModel()
     {
         _propertyChangedHandler = (_, e) =>
@@ -137,6 +161,7 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
             }
         };
         PropertyChanged += _propertyChangedHandler;
+        _resourceChangedHandler = OnResourceChanged;
     }
 
     /// <summary>Shows <paramref name="resource"/> as stored.</summary>
@@ -149,7 +174,9 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
     public void LoadResource(TextResource resource, bool prettyPrintXml)
     {
         ArgumentNullException.ThrowIfNull(resource);
+        if (_resource != null) _resource.Changed -= _resourceChangedHandler;
         _resource = resource;
+        resource.Changed += _resourceChangedHandler;
         SetStoredText(resource.Text);
         ReadBom();
         ShowView(prettyPrintXml);
@@ -171,8 +198,9 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
     }
 
     /// <summary>
-    /// Reads the resource again: the property grid edits the same wrapper, so its text and BOM may have changed
-    /// since this editor loaded or applied them. A computed pretty form is kept when the text is unchanged.
+    /// Reads the resource again. The editor follows each change of the wrapper (<see cref="OnResourceChanged"/>), so
+    /// after a load this changes nothing unless the wrapper changed with no report. A computed pretty form is kept when
+    /// the text is unchanged.
     /// </summary>
     private void SyncStoredText()
     {
@@ -194,6 +222,69 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
             HasBom = _shownBom;
         }
         finally { _readingBom = false; }
+    }
+
+    /// <summary>
+    /// The wrapper changed. A change that the editor made itself (<see cref="_writingResource"/>) is not handled here.
+    /// Any other change comes from outside the editor: the property grid, which edits the same wrapper. Each field is
+    /// handled on its own:
+    /// <list type="bullet">
+    /// <item>The BOM: the editor takes the wrapper's flag as the shown flag. If the user did not toggle the BOM, the
+    /// check box shows the new flag. If the user toggled it, the check box already holds the new flag (the flag has two
+    /// values), so the BOM is no longer an edit.</item>
+    /// <item>The text, when the user did not edit it: the editor shows the new text (pretty-printed in the pretty
+    /// view, if it has a pretty form).</item>
+    /// <item>The text, when the user edited it: the typed text stays, so that no typed text is dropped with no
+    /// question. The shown text becomes the new text of the wrapper, so that the buffer is compared with what the
+    /// wrapper holds now: an undo by hand back to the old text keeps the edits (Apply stays possible), and a buffer
+    /// that equals the new text holds no edit. While the edit lasts, <see cref="OutsideChangeWarning"/> says that
+    /// Apply or Commit writes the typed text over the change.</item>
+    /// </list>
+    /// To show the wrapper is not an edit of the user: it raises no <see cref="ContentChanged"/>. If the change makes
+    /// the buffer equal to the wrapper (the grid wrote what the user typed, or the BOM that the user chose), the edits
+    /// of the buffer end, and <see cref="PendingEditsEnded"/> is raised as for an undo by hand, so that the main window
+    /// compares the data.
+    /// </summary>
+    /// <remarks>
+    /// <para>A planned difference from legacy (issue #258): legacy has no editor that holds a text while the grid
+    /// changes it. Its text control is read-only (legacy_references/Sims4Tools/s4pe/BuiltInValueControl.cs lines
+    /// 474-534, TextControl), so only the grid edits a text.</para>
+    /// <para>The order of the handlers of the wrapper's Changed signal: the editor subscribes in
+    /// <see cref="LoadResource(TextResource, bool)"/>, before the main window subscribes in SetResourceEditState, so
+    /// this handler runs first. The result does not depend on the order. When the editor runs first and the edits end,
+    /// the main window can end the change at <see cref="PendingEditsEnded"/>, because it does not know of the write
+    /// yet. Its own handler of the same signal runs next and marks the resource changed again, and the grid reports its
+    /// edit after the write too (PropertyValueChanged). When the main window runs first, it marks the resource changed,
+    /// and the comparison at <see cref="PendingEditsEnded"/> keeps it changed unless the wrapper holds the stored data.
+    /// In both orders the resource stays changed with the write recorded, as after every edit in the grid
+    /// (TextEditorGridChangeCommitTests tests both orders).</para>
+    /// </remarks>
+    private void OnResourceChanged(object? sender, EventArgs e)
+    {
+        if (_writingResource || _resource == null || !ReferenceEquals(sender, _resource)) return;
+
+        if (_resource.HasBom != _shownBom) ReadBom();
+
+        var text = _resource.Text;
+        if (!string.Equals(text, _storedText, StringComparison.Ordinal))
+        {
+            var textEdited = IsTextEdited();
+            SetStoredText(text);
+            if (textEdited)
+            {
+                // Keep the typed text and the view it was typed in: Apply collapses an edit made in the pretty view.
+                _shownText = IsPrettyPrinted && EnsurePrettyText() ? _prettyText! : _storedText;
+                OutsideChangeWarning = OutsideTextChangeWarning;
+            }
+            else
+            {
+                ShowView(IsPrettyPrinted);
+            }
+        }
+
+        // Ends the edits (and the warning) if the buffer equals the wrapper now. It starts none: a field that held no
+        // edit shows the wrapper.
+        UpdateStats();
     }
 
     /// <summary>Computes the pretty text of the stored text once; false when it has none.</summary>
@@ -306,6 +397,10 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
         var edited = _resource != null && !_switchingView && textEdited;
         UpdateModified(textEdited);
 
+        // The conflict with a change of the grid ends with the edit of the text: an Apply, a Revert, GetData, a load,
+        // or a text that equals the wrapper's text again.
+        if (!textEdited) OutsideChangeWarning = null;
+
         // Warn before Apply or Commit: an edit in the pretty view that cannot be collapsed is stored as typed.
         MalformedWarning = edited && IsPrettyPrinted && !XmlLayout.CanCollapse(Text, out var problem)
             ? $"This edit cannot be written back in single-line form: {problem.Message}. "
@@ -353,8 +448,16 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
             text = collapsed;
         }
 
-        _resource.Text = text;
-        _resource.HasBom = HasBom;
+        _writingResource = true;
+        try
+        {
+            _resource.Text = text;
+            _resource.HasBom = HasBom;
+        }
+        finally
+        {
+            _writingResource = false;
+        }
         _shownBom = _resource.HasBom;
 
         // Show what is now stored: pretty-printed again in the pretty view (or as stored if it has no pretty form).
@@ -401,6 +504,7 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
         _disposed = true;
 
         PropertyChanged -= _propertyChangedHandler;
+        if (_resource != null) _resource.Changed -= _resourceChangedHandler;
         GC.SuppressFinalize(this);
     }
 }

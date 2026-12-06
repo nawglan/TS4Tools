@@ -334,6 +334,12 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
   its wrapper (an Apply, the STBL, NameMap or SimData editor, the property grid) it keeps the behavior of 0.5.0: it
   stays changed until a commit, and the commit stores its data with a correct checksum. An edit that is only in the
   text editor, and not applied, ends with a Revert or an undo by hand, as for any resource (#254).
+- The text editor now follows a change of its resource in the property grid. If the user did not edit the text or
+  the BOM flag in the editor, the editor shows the new value. If the user edited the text, the typed text stays, and
+  a warning says that Apply or Commit writes it over the change of the grid, and that Revert shows the changed text.
+  The BOM flag never conflicts: an edit of it in the editor either equals the new flag or is not an edit. 0.5.0 kept
+  the old text and BOM in the editor, and the next Apply or Commit wrote them over the change of the grid with no
+  message (#258).
 
 ## 0.5.0
 
