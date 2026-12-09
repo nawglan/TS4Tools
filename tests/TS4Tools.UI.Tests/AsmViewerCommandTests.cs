@@ -86,6 +86,20 @@ public sealed class AsmViewerCommandTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task OpenAsmViewer_PassesTheInstanceOfTheKey_SoThatAnInstanceThatIsNotTheHashOfTheNameIsANote()
+    {
+        var otherKey = new ResourceKey(AsmDocument.TypeId, 0, 0x1234_5678UL);
+        otherKey.Instance.Should().NotBe(AsmDocument.InstanceOf("Test_Wave"));
+        _package.AddResource(otherKey, Encoding.UTF8.GetBytes(AsmViewerViewModelTests.Machine));
+        var vm = await OpenAsync();
+        await SelectAsync(vm, otherKey);
+
+        await vm.OpenAsmViewerCommand.ExecuteAsync(null);
+
+        _opened.Should().ContainSingle().Which.Problems.Should().ContainSingle(p => p.Rule == "ASM060");
+    }
+
+    [Fact]
     public async Task OpenAsmViewer_UsesTextThatIsNotCommitted_AndDoesNotCommit()
     {
         var vm = await OpenAsync();
@@ -117,12 +131,15 @@ public sealed class AsmViewerCommandTests : IAsyncDisposable
         var viewer = _opened.Should().ContainSingle().Subject;
         viewer.GameScanEnded.Should().BeFalse();
         viewer.Problems.Should().NotContain(p => p.Rule == "ASM041" && p.Message.Contains("c_wave_x", StringComparison.Ordinal));
+        viewer.Problems.Should().Contain(p => p.Rule == "ASM041" && p.Message.Contains("a_wave_x", StringComparison.Ordinal),
+            "the clip is not in the package, and the game is not checked yet");
 
         scan.SetResult(new Dictionary<ulong, string> { [AsmDocument.InstanceOf("a_wave_x")] = "EP01" });
         await vm.AsmGameClipsTask;
 
         viewer.GameScanEnded.Should().BeTrue();
         viewer.ProblemsNote.Should().Be("Clips are checked in this package and in the installed game.");
+        viewer.Problems.Should().NotContain(p => p.Message.Contains("a_wave_x", StringComparison.Ordinal), "the game has the clip");
     }
 
     [Fact]

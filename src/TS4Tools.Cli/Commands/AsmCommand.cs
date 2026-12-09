@@ -5,7 +5,6 @@
 using TS4Tools.Package;
 using TS4Tools.Privacy;
 using TS4Tools.Wrappers;
-using TS4Tools.Wrappers.Hashing;
 
 namespace TS4Tools.Cli.Commands;
 
@@ -453,14 +452,11 @@ internal static class AsmCommand
             }
         }
 
-        /// <summary>
-        /// The game finds a clip by the FNV-64 hash of its lower-case name. Some clip resources have that hash with
-        /// the top bit set (the same rule as for tuning instance IDs), so both forms count.
-        /// </summary>
+        /// <summary>True when a clip resource has one of the two instance IDs of the name (see <see cref="AsmDocument.ClipInstancesOf"/>).</summary>
         public bool ClipExists(string name)
         {
-            ulong hash = FnvHash.Fnv64Lower(name);
-            return Clips.Contains(hash) || Clips.Contains(hash | 0x8000_0000_0000_0000UL);
+            var (hash, withTopBit) = AsmDocument.ClipInstancesOf(name);
+            return Clips.Contains(hash) || Clips.Contains(withTopBit);
         }
     }
 

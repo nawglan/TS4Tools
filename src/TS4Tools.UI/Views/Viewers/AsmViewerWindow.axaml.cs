@@ -18,7 +18,7 @@ namespace TS4Tools.UI.Views.Viewers;
 /// <remarks>
 /// The bindings do most of the work. The code here handles what needs the visual tree: the zoom that fits the diagram
 /// when the window opens, a click on the empty diagram, Ctrl with the mouse wheel, a double click or Enter on a
-/// reference, and the selection of a problem.
+/// reference (and bringing its target into view), and the pick of a problem.
 /// </remarks>
 public partial class AsmViewerWindow : Window
 {
@@ -33,6 +33,9 @@ public partial class AsmViewerWindow : Window
         // Also when a tree item has handled the key.
         ContentTree.AddHandler(KeyDownEvent, OnContentTreeKeyDown, RoutingStrategies.Bubble, handledEventsToo: true);
         ProblemList.SelectionChanged += OnProblemListSelectionChanged;
+        // Also when the list item has handled the event.
+        ProblemList.AddHandler(PointerReleasedEvent, OnProblemListPointerReleased, RoutingStrategies.Bubble, handledEventsToo: true);
+        ProblemList.AddHandler(KeyDownEvent, OnProblemListKeyDown, RoutingStrategies.Bubble, handledEventsToo: true);
     }
 
     public AsmViewerWindow(AsmViewerViewModel viewModel)
@@ -51,6 +54,8 @@ public partial class AsmViewerWindow : Window
         ContentTree.DoubleTapped -= OnContentTreeDoubleTapped;
         ContentTree.RemoveHandler(KeyDownEvent, OnContentTreeKeyDown);
         ProblemList.SelectionChanged -= OnProblemListSelectionChanged;
+        ProblemList.RemoveHandler(PointerReleasedEvent, OnProblemListPointerReleased);
+        ProblemList.RemoveHandler(KeyDownEvent, OnProblemListKeyDown);
         base.OnClosed(e);
     }
 
@@ -109,15 +114,45 @@ public partial class AsmViewerWindow : Window
         if (item.Kind != AsmTreeItemKind.Reference || ViewModel is not { } viewModel)
             return false;
         viewModel.GoToReferenceCommand.Execute(item);
+        BringSelectedTreeItemIntoView();
         return true;
     }
 
-    private void OnProblemListSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    /// <summary>Scrolls the content tree so that the selected item shows. The command may have opened its branch.</summary>
+    private void BringSelectedTreeItemIntoView()
     {
-        if (ProblemList.SelectedItem is not AsmProblemViewModel problem)
-            return;
-        ViewModel?.SelectProblemCommand.Execute(problem);
-        // Clear the list selection, so that the same problem selects its state again after a click elsewhere.
-        ProblemList.SelectedItem = null;
+        ContentTree.UpdateLayout();
+        ContentTree.GetVisualDescendants().OfType<TreeViewItem>()
+            .FirstOrDefault(t => t.DataContext is AsmTreeItemViewModel { IsSelected: true })
+            ?.BringIntoView();
+    }
+
+    // The list keeps its selection, so that the arrow keys work. A new selection picks its problem; a click or Enter
+    // on the selected problem picks it again (after a click on another box, it selects its state again).
+    private void OnProblemListSelectionChanged(object? sender, SelectionChangedEventArgs e) => PickSelectedProblem();
+
+    private void OnProblemListPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (e.InitialPressMouseButton == MouseButton.Left
+            && e.Source is Visual source
+            && source.FindAncestorOfType<ListBoxItem>(includeSelf: true) is { IsSelected: true })
+        {
+            PickSelectedProblem();
+        }
+    }
+
+    private void OnProblemListKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && ProblemList.SelectedItem is AsmProblemViewModel)
+        {
+            PickSelectedProblem();
+            e.Handled = true;
+        }
+    }
+
+    private void PickSelectedProblem()
+    {
+        if (ProblemList.SelectedItem is AsmProblemViewModel problem)
+            ViewModel?.SelectProblemCommand.Execute(problem);
     }
 }

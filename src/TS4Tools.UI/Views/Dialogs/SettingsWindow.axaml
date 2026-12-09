@@ -108,7 +108,8 @@
                         <!-- TS4Tools addition: the state machine viewer looks for clips here. No legacy counterpart. -->
                         <Grid ColumnDefinitions="100,*,Auto">
                             <TextBlock Text="Game folder:" VerticalAlignment="Center" />
-                            <TextBox Grid.Column="1" x:Name="GameFolderTextBox" PlaceholderText="Empty: find the game automatically" />
+                            <TextBox Grid.Column="1" x:Name="GameFolderTextBox" PlaceholderText="Empty: look for The Sims 4 in the usual places"
+                                     ToolTip.Tip="The Sims 4 folder that holds Data/Client. Empty: the state machine viewer looks in the usual places of EA app, Origin and Steam. A game in another place needs this setting." />
                             <Button Grid.Column="2" x:Name="BrowseGameFolderButton" Content="..." Padding="12,4" Margin="4,0,0,0" />
                         </Grid>
 

@@ -2,7 +2,6 @@
 // Legacy has no counterpart for this file: it answers whether a clip named by a state machine exists.
 
 using TS4Tools.Wrappers;
-using TS4Tools.Wrappers.Hashing;
 
 namespace TS4Tools.UI.Services;
 
@@ -22,8 +21,6 @@ public enum AsmClipSource
 /// <summary>The clips of the open package and, when it was scanned, of the installed game.</summary>
 public sealed class AsmClipIndex
 {
-    private const ulong TopBit = 0x8000_0000_0000_0000UL;
-
     private readonly HashSet<ulong> _package;
     private readonly IReadOnlyDictionary<ulong, string>? _game;
 
@@ -39,12 +36,12 @@ public sealed class AsmClipIndex
     public bool GameChecked => _game is not null;
 
     /// <summary>
-    /// Finds a clip by name. The package wins over the game. The pack label is set for the game only.
+    /// Finds a clip by name, by both instance IDs of <see cref="AsmDocument.ClipInstancesOf"/>. The package wins over
+    /// the game. The pack label is set for the game only.
     /// </summary>
     public (AsmClipSource Source, string? Pack) Find(string clipName)
     {
-        ulong hash = FnvHash.Fnv64Lower(clipName);
-        ulong top = hash | TopBit;
+        var (hash, top) = AsmDocument.ClipInstancesOf(clipName);
         if (_package.Contains(hash) || _package.Contains(top)) return (AsmClipSource.Package, null);
         if (_game is not null)
         {

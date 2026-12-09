@@ -264,12 +264,14 @@ public partial class MainWindowViewModel
         switch (_currentEditor)
         {
             case TextEditorViewModel { HasPendingEdits: true } text:
+                // State machine XML is UTF-8.
                 return Encoding.UTF8.GetBytes(text.Text);
             case IBufferedEditorViewModel { HasPendingEdits: true }:
                 break;
             case { } editor:
                 return editor.GetData();
         }
+        // On purpose before the wrapper: the viewer shows what the preview shows, not what a commit would write.
         return _entryData ?? (_currentResourceWrapper as IResource)?.Data;
     }
 

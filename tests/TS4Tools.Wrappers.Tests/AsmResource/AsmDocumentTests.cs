@@ -112,6 +112,14 @@ public class AsmDocumentTests
     }
 
     [Fact]
+    public void ClipInstancesOf_GivesTheHashOfTheLowerCaseName_AndThatHashWithTheTopBitSet()
+    {
+        ulong hash = AsmDocument.InstanceOf("a_wave_x");
+        AsmDocument.ClipInstancesOf("A_Wave_X").Should().Be((hash, hash | 0x8000_0000_0000_0000UL));
+        AsmDocument.ClipInstancesOf("").Should().Be((0xCBF29CE484222325UL, 0xCBF29CE484222325UL));
+    }
+
+    [Fact]
     public void RenameState_ChangesTheStateElementsAndTheConnections_AndNothingElse()
     {
         var data = AsmTestData.Bytes(AsmTestData.Valid);

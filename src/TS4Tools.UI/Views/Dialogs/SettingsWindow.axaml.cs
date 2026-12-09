@@ -91,8 +91,10 @@ public partial class SettingsWindow : Window
         BookmarksListBox.ItemsSource = _bookmarks;
     }
 
-    private async Task SaveSettingsAsync()
+    internal async Task SaveSettingsAsync()
     {
+        string? gameFolder = _settings.GameInstallFolder;
+
         // Display options
         _settings.UseNames = UseNamesCheckBox.IsChecked == true;
         _settings.UseTags = UseTagsCheckBox.IsChecked == true;
@@ -131,6 +133,10 @@ public partial class SettingsWindow : Window
         _wrappersViewModel.Apply(_settings);
 
         await SettingsService.Instance.SaveAsync();
+
+        // The next state machine viewer scans the new game folder. A viewer that is open keeps its result.
+        if (!string.Equals(gameFolder, _settings.GameInstallFolder, StringComparison.Ordinal))
+            AsmGameClipScan.ResetShared();
     }
 
     private async void OkButton_Click(object? sender, RoutedEventArgs e)
@@ -146,11 +152,14 @@ public partial class SettingsWindow : Window
 
     private async void ResetButton_Click(object? sender, RoutedEventArgs e)
     {
+        string? gameFolder = _settings.GameInstallFolder;
         await SettingsService.Instance.ResetAsync();
 
         // Reset installs a new settings object; show and edit that one from now on.
         _settings = SettingsService.Instance.Settings;
         LoadSettings();
+        if (!string.Equals(gameFolder, _settings.GameInstallFolder, StringComparison.Ordinal))
+            AsmGameClipScan.ResetShared();
     }
 
     private async void BrowseHexEditorButton_Click(object? sender, RoutedEventArgs e)

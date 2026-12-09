@@ -709,7 +709,8 @@ The library has the same functions for your own tools: `AsmDocument` (the model 
 `AsmChoice` and `AsmChoiceEdit` for the selector edits; `ReferenceTargets` gives the elements that a `Reference` points
 at, `ReferencesTo` the references that point at an element, and `IsEditorData` tells the `SwingPrivate` element),
 `AsmGraph` and `AsmGraphOptions` (the diagram; `AsmGraph.ControllersOf` gives the controllers of a state, and
-`AsmGraph.ClipsOf` the clips that they play), `AsmValidator` (the rules), `AsmTuningReference` (the references from
+`AsmGraph.ClipsOf` the clips that they play; `AsmDocument.ClipInstancesOf` gives the two instance IDs that a clip of
+a name can have), `AsmValidator` (the rules), `AsmTuningReference` (the references from
 tuning) and `StyledXml` (an `XDocument` that is written back in the style it was read in), all in `TS4Tools.Wrappers`.
 
 The app shows a state machine in a read-only viewer. Select the resource and use Edit > Viewer Tools > "State Machine
@@ -718,10 +719,20 @@ It shows the text in the editor, also text that is not committed. It does not co
 The viewer checks each clip in the open package and in the installed game. A clip that is in neither is a warning.
 
 The setting `GameInstallFolder` tells the viewer where the game is. In the settings dialog it is the row "Game folder".
-The viewer then reads all `*.package` files below that folder. When the setting is empty, the tool looks for the game
-install itself (the game file table). When it finds no game, it checks the clips in the open package only, and a
-missing clip is a note. The scan of the game runs one time for each run of the app. A changed folder takes effect at
-the next start of the app.
+The viewer then reads all `*.package` files below that folder. On macOS it also reads the packs folder beside the app
+(see "Game folders"). When the setting is empty, the tool looks for The Sims 4 in the usual places. It takes the first
+folder that holds `Data/Client`:
+
+- Windows: the registry value `Install Dir` of `HKLM\SOFTWARE\Maxis\The Sims 4` (then of the `WOW6432Node` key), then
+  `%ProgramFiles%\EA Games\The Sims 4`, `%ProgramFiles(x86)%\Origin Games\The Sims 4` and
+  `%ProgramFiles(x86)%\Steam\steamapps\common\The Sims 4`.
+- macOS: `/Applications/EA Games/The Sims 4.app/Contents`.
+- Linux: `~/.steam/steam/steamapps/common/The Sims 4`, then `~/.local/share/Steam/steamapps/common/The Sims 4`.
+
+A game in another place, for example a Steam library on another disk, needs the setting. When the tool finds no game,
+it checks the clips in the open package only, and a missing clip is a note. The scan of the game runs one time and the
+result is kept. A changed folder takes effect for the next viewer window. A viewer window that is open keeps its
+result.
 
 #### Batch edits: `scripts/asm_batch.py`
 

@@ -181,6 +181,16 @@ public sealed partial class AsmDocument
     /// <summary>The instance ID that the game computes for a state machine name: FNV-64 of the lower-case name.</summary>
     public static ulong InstanceOf(string name) => FnvHash.Fnv64Lower(name);
 
+    /// <summary>
+    /// The two instance IDs that a clip resource of this name can have: FNV-64 of the lower-case name, and that value
+    /// with the top bit set (the same rule as for tuning instance IDs). The game finds the clip by either one.
+    /// </summary>
+    public static (ulong Hash, ulong WithTopBit) ClipInstancesOf(string clipName)
+    {
+        ulong hash = FnvHash.Fnv64Lower(clipName);
+        return (hash, hash | 0x8000_0000_0000_0000UL);
+    }
+
     /// <summary>The actors, in document order.</summary>
     public IReadOnlyList<AsmActor> Actors =>
         [.. Root.Elements("Actor").Select(e => new AsmActor(Attr(e, "name"), (string?)e.Attribute("type"), e))];

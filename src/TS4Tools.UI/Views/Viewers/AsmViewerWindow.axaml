@@ -233,7 +233,7 @@
             <TextBlock DockPanel.Dock="Top" Text="{Binding ProblemsNote}" TextWrapping="Wrap" Opacity="0.7"
                        Margin="0,0,0,4" />
             <TextBlock DockPanel.Dock="Top" Text="No problems found" IsVisible="{Binding HasNoProblems}" />
-            <!-- Selecting a problem selects its state, and the list selection is cleared (code-behind). -->
+            <!-- Selecting a problem selects its state. A click or Enter on the selected problem does it again (code-behind). -->
             <ListBox Name="ProblemList" ItemsSource="{Binding Problems}" SelectionMode="Single"
                      IsVisible="{Binding !HasNoProblems}">
                 <ListBox.ItemTemplate>

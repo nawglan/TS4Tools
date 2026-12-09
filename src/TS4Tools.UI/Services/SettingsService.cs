@@ -234,7 +234,8 @@ public sealed class AppSettings
 
     /// <summary>
     /// The Sims 4 install folder. The state machine viewer scans its *.package files to tell if a clip exists in
-    /// the game. When empty, the game is looked for as the file table does. No legacy counterpart.
+    /// the game. When empty, the viewer looks for The Sims 4 in the usual places of the system
+    /// (<see cref="AsmGameClipScan.FindGameFolder()"/>). No legacy counterpart.
     /// </summary>
     public string? GameInstallFolder { get; set; }
 

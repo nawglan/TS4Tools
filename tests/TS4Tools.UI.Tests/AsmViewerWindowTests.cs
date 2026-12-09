@@ -197,19 +197,96 @@ public sealed class AsmViewerWindowTests
             TreeItemOf(window, target).IsSelected.Should().BeTrue();
         });
 
+    private static ListBox ProblemList(Window window) =>
+        window.GetVisualDescendants().OfType<ListBox>().Single(l => l.Name == "ProblemList");
+
+    private static void Press(Window window, Key key, PhysicalKey physicalKey)
+    {
+        window.KeyPress(key, RawInputModifiers.None, physicalKey, null);
+        window.KeyRelease(key, RawInputModifiers.None, physicalKey, null);
+        window.UpdateLayout();
+    }
+
     [Fact]
     public Task PickingTheSameProblemAgain_SelectsItsStateAgain() =>
         WithMachineWindowAsync((window, viewModel) =>
         {
-            var list = window.GetVisualDescendants().OfType<ListBox>().Single(l => l.Name == "ProblemList");
+            var list = ProblemList(window);
             var problem = viewModel.Problems.First(p => p.States is ["Wave"]);
 
             list.SelectedItem = problem;
             viewModel.SelectedNode!.Name.Should().Be("Wave");
             viewModel.SelectStateCommand.Execute("Bow");
-            list.SelectedItem = problem;
+            window.UpdateLayout();
+            // The list keeps its selection. A click on the selected problem picks it again.
+            list.SelectedItem.Should().BeSameAs(problem);
+            window.CaptureRenderedFrame()?.Dispose();
+            var point = MiddleOf((Control)list.ContainerFromItem(problem)!, window);
+            window.MouseDown(point, MouseButton.Left);
+            window.MouseUp(point, MouseButton.Left);
 
             viewModel.SelectedNode!.Name.Should().Be("Wave", "the same problem selects its state again");
+
+            viewModel.SelectStateCommand.Execute("Bow");
+            list.ContainerFromItem(problem)!.Focus().Should().BeTrue();
+            Press(window, Key.Enter, PhysicalKey.Enter);
+
+            viewModel.SelectedNode!.Name.Should().Be("Wave", "Enter on the selected problem selects its state again");
+        });
+
+    [Fact]
+    public Task ArrowKeys_MoveTheSelectionOfTheProblemList_AndSelectTheStateOfTheProblem() =>
+        WithMachineWindowAsync((window, viewModel) =>
+        {
+            var list = ProblemList(window);
+            viewModel.Problems.Should().HaveCountGreaterThan(1);
+            list.SelectedIndex = 0;
+            window.UpdateLayout();
+            list.ContainerFromIndex(0)!.Focus().Should().BeTrue();
+
+            Press(window, Key.Down, PhysicalKey.ArrowDown);
+
+            list.SelectedIndex.Should().Be(1);
+            if (viewModel.Problems[1].States is [var state, ..])
+                viewModel.SelectedNode!.Name.Should().Be(state);
+
+            Press(window, Key.Up, PhysicalKey.ArrowUp);
+
+            list.SelectedIndex.Should().Be(0);
+        });
+
+    [Fact]
+    public Task GoToReference_BringsTheTargetIntoView() =>
+        WithMachineWindowAsync((window, viewModel) =>
+        {
+            var (reference, target) = SelectWave(window, viewModel);
+            var tree = window.GetVisualDescendants().OfType<TreeView>().Single(t => t.Name == "ContentTree");
+            // A short tree, so that the target and the reference do not fit in it together, and the branch of the
+            // target closed: the target has no tree item until the command opens the branch.
+            tree.Height = 80;
+            var branch = Flatten(viewModel.Tree).Single(i => i.Children.Contains(target));
+            branch.IsExpanded = false;
+            window.UpdateLayout();
+            var scroller = tree.GetVisualDescendants().OfType<ScrollViewer>().First();
+            scroller.Offset = new Vector(0, scroller.Extent.Height - scroller.Viewport.Height);
+            window.UpdateLayout();
+            bool InView(AsmTreeItemViewModel item)
+            {
+                if (!window.GetVisualDescendants().OfType<TreeViewItem>().Any(t => ReferenceEquals(t.DataContext, item) && t.IsEffectivelyVisible))
+                    return false;
+                var header = TreeItemOf(window, item).GetVisualDescendants().OfType<TextBlock>().First();
+                var top = header.TranslatePoint(new Point(0, 0), scroller)!.Value.Y;
+                return top >= 0 && top + header.Bounds.Height <= scroller.Viewport.Height;
+            }
+            InView(target).Should().BeFalse("the test starts with the target above the visible part of the tree");
+
+            reference.IsSelected = true;
+            window.UpdateLayout();
+            TreeItemOf(window, reference).Focus().Should().BeTrue();
+            Press(window, Key.Enter, PhysicalKey.Enter);
+
+            target.IsSelected.Should().BeTrue();
+            InView(target).Should().BeTrue();
         });
 
     [Fact]
