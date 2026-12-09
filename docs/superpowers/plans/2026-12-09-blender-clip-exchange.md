@@ -400,13 +400,14 @@ CLI:
 
 ```
 ts4tools blender export <package> <clip> <out.blend> [--rig <name|key>] [--rigs <path>[,..]] [--blender <path>] [--timeout <seconds>] [--force]
-ts4tools blender export-rig <rig> <out.blend> --rigs <path>[,..] [--blender <path>] [--timeout <seconds>] [--force]
+ts4tools blender export-rig <rig> <out.blend> [--rigs <path>[,..]] [--blender <path>] [--timeout <seconds>] [--force]
 ```
 
 - `<clip>` is a key in any form that `KeyFormat` accepts, or a clip name. A name gives type `0x6B20C4F3` and instance `FNV64CLIP.GetHash(name)`.
 - `<rig>` and `--rig` are a key, or a rig name. A name gives type `0x8EAF13DE` and instance `FnvHash.Fnv64Lower(name)`.
 - Without `--rig`, the rig comes from the letters of the clip name before its first `_`: `a` gives `auRig`, `c` gives `cuRig`. Any other start is a usage error that asks for `--rig`.
 - The rig is looked for in `<package>` first, then in each `--rigs` path, in order. A path is a package or a folder that is searched for `*.package`, as `asm --clips` does. Reuse the code that `AsmCommand` uses for `--clips`.
+- Without `--rigs`, the search goes on in the game install that `GameInstallLocator.Find()` gives (Task 10), if there is one: first `Data/Client/ClientFullBuild0.package` of the game folder, then each other package of `GameInstall.Roots`. When the rig comes from there, print `note: rig <name> from the game folder <path> (<source>)` on stderr. `export-rig` takes `--rigs` as optional by the same rule. When no rig is found, the error names the places that were searched and says `give --rigs <path> or set TS4TOOLS_GAME_DIR`.
 - An existing `<out.blend>` is refused without `--force`. `--timeout` is a whole number of seconds from 1 to 86400, default 600.
 - Failures (exit code 1, one `error:` line): clip not found, rig not found (name the places that were searched), a channel type that cannot be decoded (name the type), Blender not found, script failure.
 - On success, print to stdout `Wrote <out.blend>: <n> bones, <m> bones with curves, <ticks> ticks`.
@@ -419,7 +420,7 @@ ts4tools blender export-rig <rig> <out.blend> --rigs <path>[,..] [--blender <pat
 - [ ] **Step 2: Run them and make sure that they fail.**
 - [ ] **Step 3: Implement mode `build` and `BuildAsync`.**
 - [ ] **Step 4: Run the library tests.** Expected: PASS.
-- [ ] **Step 5: Write the failing CLI tests**: `Export_GameClip_WritesBlend` (dance clip by key, `--rigs` unused because the rig is in the same package, output in a temporary folder named `my files é`. Assert the stdout line and that `ReadAsync` of the result has 166 ticks), `Export_ByClipName`, `Export_ExistingOutput_NeedsForce`, `Export_UnknownPrefix_AsksForRig` (a package built in the test with a clip named `zz_x`), `Export_RigNotFound_NamesThePlaces`, `Export_UndecodableChannel_NamesTheType` (a clip built in the test with a channel of type `F4HighPrecisionNormalizedQuaternion` and a two-bone rig), `ExportRig_WritesRig` (`cuRig` with `--rigs` set to the game package).
+- [ ] **Step 5: Write the failing CLI tests**: `Export_GameClip_WritesBlend` (dance clip by key, `--rigs` unused because the rig is in the same package, output in a temporary folder named `my files é`. Assert the stdout line and that `ReadAsync` of the result has 166 ticks), `Export_ByClipName`, `Export_ExistingOutput_NeedsForce`, `Export_UnknownPrefix_AsksForRig` (a package built in the test with a clip named `zz_x`), `Export_RigNotFound_NamesThePlaces`, `Export_UndecodableChannel_NamesTheType` (a clip built in the test with a channel of type `F4HighPrecisionNormalizedQuaternion` and a two-bone rig), `ExportRig_WritesRig` (`cuRig` with `--rigs` set to the game package), `ExportRig_WithoutRigs_FindsTheGameInstall` (needs the game: no `--rigs`, `TS4TOOLS_GAME_DIR` set in the environment of the test run, stderr has the `note:` line), `Export_NoRigAnywhere_NamesTheOptionAndTheVariable` (use the internal overload of the command that takes a `Func<GameInstall?>`, so that the test does not depend on the machine).
 - [ ] **Step 6: Run them and make sure that they fail. Implement the two actions. Run all Blender tests.** Run: `TS4TOOLS_BLENDER=... TS4TOOLS_GAME_DIR=... dotnet test tests/TS4Tools.Blender.Tests tests/TS4Tools.Cli.Tests --filter "FullyQualifiedName~Blend"`. Expected: PASS.
 - [ ] **Step 7: Commit** (`feat(cli): export a clip or a rig to a .blend`).
 
@@ -492,21 +493,25 @@ Encoding, the same for both functions with `max` 1023 or 4095: over all componen
 - Consumes: `BlenderClipExchange.ReadAsync` (Task 5), `ClipAnimation.ApplyTo` and `ApplyToHeader` (Task 7), `FNV64CLIP.GetHash`, the save pattern of `ResourceCommands.ReplaceAsync` (copy to `--output`, then change the copy).
 
 ```
-ts4tools blender import <in.blend> <package> <clip> --output <new.package> [--name <clip name>] [--action <name>] [--armature <object>] [--keep-ik] [--blender <path>] [--timeout <seconds>] [--force]
+ts4tools blender import <in.blend> <package> <clip> --output <new.package> [--base <path>[,..]] [--name <clip name>] [--action <name>] [--armature <object>] [--keep-ik] [--blender <path>] [--timeout <seconds>] [--force]
 ```
+
+`<package>` is the package that receives the clip. `<clip>` is the base clip: the existing clip whose events and other data the result keeps.
 
 1. `--output` is required (usage error without it). It must not be the same file as `<package>`. An existing output is refused without `--force`.
 2. Read the `.blend` with `ReadAsync`. A file with no action is an error (`error: the armature '<name>' has no action; use --action`).
-3. Read `<clip>` from `<package>` (key or name, as in Task 6). Apply the animation with `ClipApplyOptions(KeepIk: args.Has("--keep-ik"))`.
+3. Read `<clip>` (key or name, as in Task 6) from `<package>`. If it is not there, read it from each `--base` path in order (a package, or a folder that is searched for `*.package`, as `--rigs` in Task 6). This is the case of a mod package that gets a changed copy of a game clip. Without `--base`, the search goes on in the game install of `GameInstallLocator.Find()` (Task 10), with a `note:` line on stderr that names the folder. A clip that is in none of these places is an error that names the places. Apply the animation with `ClipApplyOptions(KeepIk: args.Has("--keep-ik"))`.
 4. With `--name`: set `clip.ClipName` and `clip.CodecData.ClipName` to the name, and store the clip under the instance `FNV64CLIP.GetHash(name)`. The output then holds the old clip and the new clip.
-5. If the package has a clip header (type `0xBC4A5044`) with the instance of the clip, apply `ApplyToHeader` to it. With `--name`, store the header under the new instance too, with the new names.
-6. Copy `<package>` to `--output` and store the resources there with `ReplaceResource` or `AddResource`. A new entry gets compression `0x5A42`.
+5. If the package where the clip was found has a clip header (type `0xBC4A5044`) with the instance of the clip, apply `ApplyToHeader` to it and store it with the clip. For a base path that is a game folder, also look in the `ClipHeader.package` files of that folder. With `--name`, store the header under the new instance too, with the new names.
+6. Copy `<package>` to `--output` and store the resources there with `ReplaceResource` or `AddResource`. A new entry gets compression `0x5A42`. The output never holds other resources of a `--base` path.
 7. Print to stdout `Wrote <new.package>: <key>, <ticks> ticks, <n> bone channels`. Print to stderr `note: removed <k> IK channels (use --keep-ik to keep them)` when `k > 0`, and `warning: kept <j> channels of bones that the armature does not have` when `j > 0`. Pass each `TS4TOOLS-WARNING: ` line of the script on to stderr as `warning: ...`.
 
 - [ ] **Step 1: Write the failing tests** (each needs Blender and the game package. Each copies the game clip, the header if one exists, and `auRig` into a small package in a temporary folder first, and works on that package):
   - `ExportThenImport_KeepsTheBoneValues` (dance clip): export, import into `--output`, decode the result. Each bone value equals the original within 1e-3, the output has no IK channel, and stderr has the `note:` line with the count 45.
   - `Import_KeepIk_KeepsTheIkChannels`
   - `Import_Name_AddsTheClipUnderTheNewInstance` (`--name c_test_blender_import_x`: the output has a clip with instance `FNV64CLIP.GetHash` of that name and that `ClipName`, and still has the old clip)
+  - `Import_Base_AddsTheGameClipToAnotherPackage`: `<package>` is a small package with one string table and no clip, `--base` is the game package, `--name c_test_blender_base_x`. The output holds the string table, the new clip and nothing else from the game package (its resource count is 2, or 3 with a clip header), and the game package is unchanged (same length and write time).
+  - `Import_ClipInNeitherPlace_NamesThePlaces`
   - `Import_Output_PassesScanRoundtrip` (`ts4tools scan <output> --roundtrip --json <file>`: `parse-error` and `roundtrip-mismatch` are 0)
   - `Import_StudioFile_Works` (needs the dance sample: import `a_motive_bladder_idle_dance.blend` over the game dance clip. Values equal the game clip within 2e-3, eyelid bones skipped)
   - `Import_WithoutOutput_IsUsageError`, `Import_OutputSameAsPackage_IsUsageError`, `Import_ExistingOutput_NeedsForce`
@@ -540,10 +545,11 @@ Write the text by the rules of the `simple-english` skill. Take each command, op
     $T blender export game.package a_some_clip_x adult.blend     # 2. clip and rig -> .blend
     $T blender export-rig cuRig child.blend --rigs "<game folder>"   # 3. a target rig, if you move to another rig
     #                                                              4. edit in Blender, or run a transfer script on the files
-    $T blender import result.blend game.package a_some_clip_x --name c_some_clip_x --output out.package
+    $T blender import result.blend mymod.package a_some_clip_x --base "<game folder>" --name c_some_clip_x --output out.package
     $T scan out.package --roundtrip                              # 5. the result still parses and round-trips
     ```
   - What the `.blend` holds: one armature named `rig` with the game bone names, one action with the clip name, 30 frames per second, frame 0 is tick 0, no body mesh.
+  - How the packages relate: `<package>` receives the clip, `--base` says where the base clip comes from when it is not in `<package>` (for a mod, the game folder), and `--output` is the copy of `<package>` that import writes.
   - What import does: it reads the final pose of each frame (constraints applied, so no "Bake Action" is needed), keeps the events and all other data of `<clip>`, removes IK channels unless `--keep-ik`, and writes only to `--output`.
   - The limits: no body mesh, `--rig` is needed for a clip name that does not start with `a_` or `c_`, a `.blend` opens only in the Blender version that saved it or a later one, and Sims 4 Studio changes four eyelid bones on export where TS4Tools keeps the game values.
 - [ ] **Step 4: `AGENTS.md`, "Common tasks".** Add the rows "Edit an animation in Blender" and "Move an animation to another rig (for example adult to child)", each pointing at the new section.
@@ -552,3 +558,50 @@ Write the text by the rules of the `simple-english` skill. Take each command, op
 - [ ] **Step 7: `docs/real-data-validation.md`.** Add the three environment variables of the Global Constraints and the one command that runs the Blender tests.
 - [ ] **Step 8: Check.** Run `dotnet test tests/TS4Tools.Core.Tests --filter "FullyQualifiedName~DocSamplesTests"`, `python3 scripts/third_party_notices.py check` and `scripts/check-format.sh`. Expected: all pass.
 - [ ] **Step 9: Commit** (`docs: how to use the Blender clip exchange`).
+
+### Task 10: Find the game install (run this task after Task 5 and before Task 6)
+
+The user asked on 2026-12-09 whether the rigs folder can be inferred from the game install. No code finds a Sims 4 install today: the embedded `GameFolders.xml` is the legacy table of The Sims 3 folders. Tasks 6 and 8 use this locator as the default for `--rigs` and `--base`.
+
+**Files:**
+- Create: `src/TS4Tools.Core/FileTable/GameInstallLocator.cs`
+- Test: `tests/TS4Tools.Core.Tests/GameInstallLocatorTests.cs`
+
+**Interfaces:**
+- Produces:
+
+```csharp
+namespace TS4Tools.FileTable;
+
+/// Path: the folder that holds Data/Client. Roots: Path and, on macOS, the separate packs folder.
+/// Source: "TS4TOOLS_GAME_DIR", "Steam", "EA app" or "default folder".
+public sealed record GameInstall(string Path, IReadOnlyList<string> Roots, string Source);
+
+public static class GameInstallLocator
+{
+    public const string EnvironmentVariable = "TS4TOOLS_GAME_DIR";
+    public const string SteamAppId = "1222670";
+    public static GameInstall? Find();
+    /// For tests: every outside fact comes through the arguments.
+    internal static GameInstall? Find(Func<string, string?> environment, IReadOnlyList<string> steamRoots,
+        IReadOnlyList<string> defaultFolders, Func<string?> registryInstallDir);
+    internal static IReadOnlyList<string> ReadSteamLibraries(string libraryFoldersVdf);
+}
+```
+
+A folder is a game folder if it holds `Data/Client/ClientFullBuild0.package`. The order of the search, where the first valid folder wins:
+
+1. The environment variable `TS4TOOLS_GAME_DIR`. If it is set and is not a game folder, the result is null: the user named a folder, so do not use another one in silence.
+2. Steam: for each Steam root, read `steamapps/libraryfolders.vdf`, take each `"path"` value, and test `<path>/steamapps/common/The Sims 4`. Steam roots: `~/.steam/steam` and `~/.local/share/Steam` on Linux, `~/Library/Application Support/Steam` on macOS, `C:/Program Files (x86)/Steam` on Windows. Read the `.vdf` file as text with a regular expression for `"path"` lines, with a size limit of 1 MB, and undo its `\\` escapes.
+3. EA app, Windows only: the registry value `Install Dir` of `HKEY_LOCAL_MACHINE\SOFTWARE\Maxis\The Sims 4` (also under `WOW6432Node`). Follow the registry code that `GameFolders.cs` has.
+4. Default folders: `C:/Program Files/EA Games/The Sims 4` and `C:/Program Files (x86)/Origin Games/The Sims 4` on Windows, `/Applications/The Sims 4.app/Contents` and `~/Applications/The Sims 4.app/Contents` on macOS.
+
+On macOS the packs are in a sibling folder `The Sims 4 Packs`. `tests/TS4Tools.Wrappers.Tests/RealData/RealDataCorpus.cs` (`MacPacksDir`) and "Game folders" in `docs/agent-guide.md` have the rule. Put that folder in `Roots` when it exists.
+
+Legacy has no counterpart for The Sims 4 (`legacy_references/Sims4Tools/s4pi Extras/Filetable/` finds Sims 3 folders through `GameFolders.xml`). Say so in the header comment. Only the Steam search on Linux can be tested on the build machine. Say in a comment that the Windows and macOS locations are not tested on a real install.
+
+- [ ] **Step 1: Write the failing tests**, each with temporary folders and the internal `Find` overload: `Find_EnvironmentVariable_Wins`, `Find_EnvironmentVariableThatIsNoGameFolder_GivesNull`, `Find_SteamLibrary_IsFoundThroughTheLibraryList` (a fake Steam root whose `libraryfolders.vdf` names a second library that holds the game), `Find_DefaultFolder_IsLast`, `Find_Nothing_GivesNull`, `Find_MacLayout_AddsThePacksFolder` (a fake `The Sims 4.app/Contents` with a sibling `The Sims 4 Packs`), `ReadSteamLibraries_ReadsEachPathAndUndoesEscapes`, `ReadSteamLibraries_FileTooLargeOrMissing_GivesNone`. One more test needs the real machine and skips when `~/.steam/steam/steamapps/libraryfolders.vdf` is absent: `Find_OnThisMachine_FindsAFolderWithTheBasePackage`.
+- [ ] **Step 2: Run them and make sure that they fail.** Run: `dotnet test tests/TS4Tools.Core.Tests --filter "FullyQualifiedName~GameInstallLocatorTests"`.
+- [ ] **Step 3: Implement `GameInstallLocator`.**
+- [ ] **Step 4: Run the tests.** Expected: PASS. On the build machine the last test finds `/mnt/ai/SteamLibrary/steamapps/common/The Sims 4` with the source `Steam`.
+- [ ] **Step 5: Commit** (`feat(core): find the Sims 4 game install`).

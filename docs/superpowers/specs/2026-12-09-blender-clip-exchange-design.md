@@ -171,7 +171,10 @@ JSON comes from `System.Text.Json`, which is part of .NET. The design adds no pa
 `ts4tools blender export <package> <clip> <out.blend> [--rig <name|key>] [--rigs <path>[,..]] [--blender <path>] [--force]`
 
 1. Read the clip. Find the rig: by `--rig`, or else by the age letter at the start of the clip name. Look for the rig
-   in `<package>` first, then in `--rigs` (packages or folders, as `asm --clips` takes them).
+   in `<package>` first, then in `--rigs` (packages or folders, as `asm --clips` takes them). Without `--rigs`,
+   look in the game install. TS4Tools finds it through `TS4TOOLS_GAME_DIR`, the Steam library list, the EA app
+   entry in the Windows registry, or the default folders (the user asked for this on 2026-12-09). Import does the
+   same for `--base`. The tool prints which game folder it used.
 2. Decode each bone channel to real values. A channel belongs to the bone whose `RigBone.Hash` is the channel target.
 3. Write the exchange file: the bones of the rig in game coordinates, and the keys of each bone. As in a
    Sims 4 Studio export, only a bone that has a channel gets curves, with one key for each frame of the channel
@@ -190,15 +193,18 @@ from the rest pose. The script does that conversion with Blender's own matrix fu
 
 ### Import
 
-`ts4tools blender import <in.blend> <package> <clip> --output <new.package> [--name <clip name>] [--action <name>] [--armature <object>] [--blender <path>] [--force]`
+`ts4tools blender import <in.blend> <package> <clip> --output <new.package> [--base <path>[,..]] [--name <clip name>] [--action <name>] [--armature <object>] [--keep-ik] [--blender <path>] [--force]`
 
 1. Start Blender with `read_blend.py`. The script selects the armature (`--armature`, or the only one in the file)
    and the action (`--action`, or the one that the armature uses). If the choice is not unique, the command stops
    and lists the candidates.
 2. For each frame, the script reads the final matrix of each pose bone, with constraints applied. It converts the
    matrix to a transform relative to the parent bone, in game coordinates, and writes the exchange file.
-3. TS4Tools reads `<clip>` from `<package>` as the base clip. It replaces the translation, rotation and scale
-   channels of the bones, and the tick count and the duration. It keeps all other data of the base clip: events,
+3. TS4Tools reads `<clip>` as the base clip, from `<package>` or, if it is not there, from a `--base` path (a
+   package or the game folder). `<package>` is the package that receives the result. With `--base`, a mod package
+   gets a changed copy of a game clip, and the output does not become a copy of the game package (the user asked
+   about this case on 2026-12-09). It replaces the translation, rotation and scale channels of the bones, and
+   the tick count and the duration. It keeps all other data of the base clip: events,
    slot assignments, namespaces and flags. The duration is `(ticks - 1) * tick length`, as in the two game clips
    (13 ticks give 0.4000 seconds). Sims 4 Studio writes `ticks * tick length`. The builder makes sure that the game
    rule holds for all game clips before it is used.
