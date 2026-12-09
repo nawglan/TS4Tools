@@ -97,7 +97,8 @@ earlier contain only the GUI.
 
 Keep it that way: the CLI must stay publishable as a self-contained single file (`SelfContained` + `PublishSingleFile` in
 `src/TS4Tools.Cli/Properties/PublishProfiles/`). Do not add anything to `TS4Tools.Cli` that needs an installed .NET
-runtime or SDK, a display, or files outside the executable at run time.
+runtime or SDK, a display, or files outside the executable at run time. The one exception is the `blender` command,
+which needs a Blender install (4.5 or later). No other command may depend on Blender.
 
 | Command | Purpose |
 |---|---|

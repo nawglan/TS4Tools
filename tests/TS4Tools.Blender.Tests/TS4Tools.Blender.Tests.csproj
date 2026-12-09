@@ -31,6 +31,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The rule that finds the Sims 4 Studio samples, shared with the real-data tests of the wrappers. -->
+    <Compile Include="..\TS4Tools.Wrappers.Tests\RealData\S4sSamples.cs" Link="S4sSamples.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\TS4Tools.Blender\TS4Tools.Blender.csproj" />
   </ItemGroup>
 

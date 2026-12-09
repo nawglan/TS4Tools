@@ -11,6 +11,13 @@
     <Using Include="System.Diagnostics" />
     <Using Include="System.Globalization" />
     <Using Include="System.Reflection" />
+    <Using Include="System.ComponentModel" />
+    <Using Include="System.Text.RegularExpressions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The script that TS4Tools runs inside Blender. It is embedded, so that the CLI stays one file. -->
+    <EmbeddedResource Include="Scripts\ts4tools_blender.py" LogicalName="TS4Tools.Blender.Scripts.ts4tools_blender.py" />
   </ItemGroup>
 
   <ItemGroup>
