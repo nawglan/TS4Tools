@@ -495,6 +495,10 @@ ts4tools scan    <path>... [--json <file>] [--markdown <file>] [--roundtrip] [--
 ts4tools extract <package> <key> <file>
 ts4tools replace <package> <key> <file> [--output <package>] [--force]
 ts4tools asm     <action> <path>... [--clips <path>[,..]] [--asm <name|key>] [--json] [--dry-run] [--force] [--no-tuning]
+ts4tools blender check
+ts4tools blender export [<package>] <clip> <out.blend> [--rig <name|key>] [--rigs <path>[,..]] [--force]
+ts4tools blender export-rig <rig> <out.blend> [--rigs <path>[,..]] [--force]
+ts4tools blender import <in.blend> <package> <clip> --output <new.package> [--base <path>[,..]] [--name <clip name>] [--action <name>] [--armature <object>] [--keep-ik] [--force]
 ```
 
 `<key>` accepts every `ResourceKey.Parse` form (for example `0x220557DA-0x00000000-0x00000000DEADBEEF`).
@@ -931,6 +935,68 @@ that file in the folder first.
 The script works on a copy. It runs `ts4tools asm check` before and after the edits, and it copies the changed files
 back only when the edits add no error. With `--clips`, a clip that the edits add and that is not found counts as an
 error too. An edit that selects or changes nothing stops the batch, because it is probably a mistake in the list.
+
+### Animations in Blender
+
+`ts4tools blender` turns an animation clip and its rig into a Blender `.blend` file and back. `ts4tools blender --help`
+lists the options and the rules, and wins over this section if they disagree. `AGENTS.md`, "Animations in Blender",
+has the workflow, the real output lines and the limits. This section adds what a library user needs.
+
+The CLI is the supported way to use the feature. The library entry points below can change. There is no "Sample N"
+block for them, because `TS4Tools.Core.Tests` does not reference `TS4Tools.Blender`.
+
+#### Library entry points
+
+```csharp
+// TS4Tools.Wrappers
+ClipAnimation ClipAnimation.FromClip(ClipResource clip, RigResource rig);          // decode the bone channels
+ClipApplyResult ClipAnimation.ApplyTo(ClipResource clip, ClipApplyOptions options);  // write an animation into a clip
+// TS4Tools.Blender
+Task<BlenderInstall> BlenderLocator.FindAsync(string? explicitPath, CancellationToken ct);
+Task BlenderClipExchange.BuildAsync(BlenderRunner runner, ClipAnimation animation, string blendPath,
+    TimeSpan timeout, CancellationToken ct);                                         // animation -> .blend
+Task<BlendContent> BlenderClipExchange.ReadAsync(BlenderRunner runner, string blendPath, string? armature,
+    string? action, TimeSpan timeout, CancellationToken ct);                         // .blend -> animation
+```
+
+`BlenderLocator.FindAsync` uses the explicit path, else `TS4TOOLS_BLENDER`, else `PATH`, and throws
+`BlenderNotFoundException` when there is no Blender of version 4.5 or later. A failed Blender run throws
+`BlenderScriptException`. `GameInstallLocator.Find()` (`TS4Tools.Core`) finds the game install.
+
+#### The exchange file
+
+`BlenderExchange.Write` and `Read` handle one UTF-8 JSON file that holds a rig and, optionally, one animation. The
+Blender script reads and writes the same file. All values are in game coordinates, relative to the parent bone. A
+quaternion is x, y, z, w.
+
+| Property | Meaning |
+|---|---|
+| `format`, `version` | `ts4tools-blender-exchange` and `1` |
+| `clipName` | The clip name, or null |
+| `tickCount`, `tickLength` | The number of ticks, and the length of one tick in seconds (1/30 in the game clips) |
+| `bones` | In rig order: `name`, `parent` (index), and the rest pose as `t` (3 values), `r` (4 values) and `s` (3 values) |
+| `tracks` | One per animated bone: `bone` (index) and the keys `t`, `r`, `s` |
+
+`Read` ignores properties that it does not know. It refuses more than 4096 bones, more than 65535 ticks, and values
+out of range.
+
+#### How a clip becomes curves
+
+- Decoding: `value[i] = Offset + sign[i] * Scale * index[i] / max`. `sign[i]` is -1 if bit `i` of the frame flags is
+  set, else +1. `max` is 1023 for `F3HighPrecisionNormalized` and 4095 for `F4SuperHighPrecisionQuaternion`. A channel
+  with no frames (`F3Zero`, `F4Zero`) has each component equal to `Offset`. `F4QuaternionIdentity` is (0, 0, 0, 1).
+  `F3` reads `palette[index]` in place of `index / max`.
+- A value holds until the next frame, so the curves in Blender use constant interpolation.
+- The channel target of a bone is `FnvHash.Fnv32Lower(name)`. Channels whose target is no bone of the rig are ignored.
+- Conversion to Blender: game (x, y, z) is Blender (x, -z, y). The Blender matrix of a bone, in armature space, is
+  `Translation(0, 0, -0.001) * C * W`. `C` is that axis change and `W` is the game matrix of the bone from the root.
+  A bone is 0.001 long.
+- The pose value of a bone is `inverse(L_rest) * L_pose`, with both matrices in game coordinates and relative to the
+  parent. Its translation is the `location` curve and its rotation is the `rotation_quaternion` curve. No axis change
+  applies to them.
+- `Duration = (ticks - 1) * tick length`, as in all clips of `ClientFullBuild0.package`. Import encodes rotations as
+  `F4SuperHighPrecisionQuaternion` and translations as `F3HighPrecisionNormalized`, and drops a key that repeats the
+  value before it.
 
 ### extract / replace
 
