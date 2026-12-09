@@ -1,0 +1,109 @@
+"""Tests for the command lines that scripts/asm_batch.py builds for `ts4tools asm`.
+
+Run: python3 -m unittest discover -s scripts/tests
+
+The tests put a recorder in the place of the tool, so they need no build of ts4tools and no lxml.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+
+import asm_batch  # noqa: E402
+
+MACHINE = b'<?xml version="1.0" encoding="utf-8"?>\n<ASM name="My_ASM">\n</ASM>\n'
+
+
+class ToolEditTests(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.work = pathlib.Path(folder.name)
+        self.machine = self.work / "02D5DF13_00000000_0123456789ABCDEF.jazz"
+        self.machine.write_bytes(MACHINE)
+        self.calls: list[list[str]] = []
+        self.stdout = "x.jazz: changed: something\n"
+        self.returncode = 0
+        original = asm_batch.run_tool
+        asm_batch.run_tool = self.record
+        self.addCleanup(setattr, asm_batch, "run_tool", original)
+
+    def record(self, tool: list[str], *args: str) -> subprocess.CompletedProcess:
+        self.calls.append(list(args))
+        return subprocess.CompletedProcess(args, self.returncode, stdout=self.stdout, stderr="tool error")
+
+    def apply(self, edit: dict) -> list[str]:
+        asm_batch.apply_edit(0, edit, [self.machine], self.work, ["ts4tools"], [])
+        self.assertEqual(len(self.calls), 1)
+        return self.calls[0]
+
+    def tail(self, *names: str) -> list[str]:
+        """The end of each command line: the state machine, the end of the options, the folder and the names."""
+        return ["--asm", self.machine.name, "--", str(self.work), *names]
+
+    def test_names_come_after_the_end_of_the_options(self) -> None:
+        args = self.apply({"op": "set-choice-clip", "state": "Wave", "choice": "-sit-FullBody", "clip": "a_sit_x",
+                           "selector": "x:posture", "old-clip": "a_stand_x"})
+        self.assertEqual(args, ["asm", "set-choice-clip", "--clip", "a_sit_x", "--selector", "x:posture",
+                                "--old-clip", "a_stand_x", *self.tail("Wave", "-sit-FullBody")])
+
+    def test_add_choice_takes_its_options_and_a_weight_as_a_number(self) -> None:
+        args = self.apply({"op": "add-choice", "state": "Wave", "value": 5, "selector": "random", "like": "#1",
+                           "clip": "new_x"})
+        self.assertEqual(args, ["asm", "add-choice", "--selector", "random", "--like", "#1", "--clip", "new_x",
+                                *self.tail("Wave", "5")])
+
+    def test_remove_choice_and_unshare_choice(self) -> None:
+        self.assertEqual(self.apply({"op": "remove-choice", "state": "Wave", "choice": "teen"}),
+                         ["asm", "remove-choice", *self.tail("Wave", "teen")])
+        self.calls.clear()
+        self.assertEqual(self.apply({"op": "unshare-choice", "state": "Wave", "choice": "teen", "selector": "x:age"}),
+                         ["asm", "unshare-choice", "--selector", "x:age", *self.tail("Wave", "teen")])
+
+    def test_add_selector_joins_the_values(self) -> None:
+        args = self.apply({"op": "add-selector", "state": "Bow", "parameter": "x:age", "values": ["child", "adult"]})
+        self.assertEqual(args, ["asm", "add-selector", "--values", "child,adult", *self.tail("Bow", "x:age")])
+
+    def test_add_selector_refuses_a_value_with_a_comma(self) -> None:
+        with self.assertRaisesRegex(asm_batch.BatchError, "has a comma"):
+            self.apply({"op": "add-selector", "state": "Bow", "parameter": "x:age", "values": ["child,teen", "adult"]})
+        self.assertEqual(self.calls, [])
+
+    def test_an_option_that_is_not_a_text_is_refused(self) -> None:
+        with self.assertRaisesRegex(asm_batch.BatchError, '"like" is a text'):
+            self.apply({"op": "add-choice", "state": "Wave", "value": "teen", "like": 2})
+        with self.assertRaisesRegex(asm_batch.BatchError, '"selector" is a text'):
+            self.apply({"op": "remove-choice", "state": "Wave", "choice": "teen", "selector": ["x:age"]})
+        self.assertEqual(self.calls, [])
+
+    def test_a_missing_name_is_refused(self) -> None:
+        with self.assertRaisesRegex(asm_batch.BatchError, 'needs "state", "choice", "clip"'):
+            self.apply({"op": "set-choice-clip", "state": "Wave", "choice": "teen"})
+
+    def test_the_older_edits_keep_their_options(self) -> None:
+        args = self.apply({"op": "add-state", "name": "Bow", "actor": "x", "clip": "a_bow_x", "from": ["Wave"], "to": "exit"})
+        self.assertEqual(args, ["asm", "add-state", "--actor", "x", "--clip", "a_bow_x", "--from", "Wave", "--to", "exit",
+                                *self.tail("Bow")])
+        self.calls.clear()
+        args = self.apply({"op": "clone-state", "source": "Wave", "new": "WaveFast", "connections": False,
+                           "swap-clips": {"a_x": "b_x"}})
+        self.assertEqual(args, ["asm", "clone-state", "--no-connections", "--swap-clip", "a_x=b_x",
+                                *self.tail("Wave", "WaveFast")])
+
+    def test_a_tool_error_and_an_edit_without_a_change_stop_the_batch(self) -> None:
+        self.stdout = "x.jazz: no change: something\n"
+        with self.assertRaisesRegex(asm_batch.BatchError, "changed nothing"):
+            self.apply({"op": "unshare-choice", "state": "Wave", "choice": "teen"})
+        self.returncode = 1
+        with self.assertRaisesRegex(asm_batch.BatchError, "tool error"):
+            self.apply({"op": "unshare-choice", "state": "Wave", "choice": "teen"})
+
+
+if __name__ == "__main__":
+    unittest.main()

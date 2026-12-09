@@ -93,7 +93,7 @@ public sealed class AsmEditException : Exception
 /// class does not write the binary form: <see cref="ToBytes"/> gives the source bytes for a document without a
 /// change, and XML for a changed one. The game reads both forms of the resource type.
 /// </remarks>
-public sealed class AsmDocument
+public sealed partial class AsmDocument
 {
     /// <summary>The resource type of an animation state machine.</summary>
     public const uint TypeId = 0x02D5DF13;

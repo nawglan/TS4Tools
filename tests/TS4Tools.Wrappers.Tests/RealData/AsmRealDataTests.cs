@@ -95,6 +95,100 @@ public class AsmRealDataTests(ITestOutputHelper output)
         (xml + binary + empty).Should().Be(entries.Count);
     }
 
+    /// <summary>
+    /// The selector edits on the game's state machines: a choice that is added and removed leaves an XML file byte
+    /// for byte as it was, and a new clip in each choice, a new choice and a new selector add no error.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Packages))]
+    public async Task SelectorEdits_AddNoError_AndAddThenRemoveIsExact(string relative)
+    {
+        var path = RealDataCorpus.GamePath(relative);
+        Assert.SkipUnless(File.Exists(path), $"{relative} not found");
+
+        await using var package = await DbpfPackage.OpenAsync(path);
+        var entries = package.FindAll(e => e.Key.ResourceType == AsmDocument.TypeId).ToList();
+        Assert.SkipWhen(entries.Count == 0, $"no state machine in {relative}");
+
+        int clipsSet = 0, clipsSkipped = 0, choicesAdded = 0, selectorsAdded = 0, exact = 0;
+        var skipReasons = new Dictionary<string, int>(StringComparer.Ordinal);
+        var failures = new List<string>();
+        foreach (var entry in entries)
+        {
+            var data = (await package.GetResourceDataAsync(entry)).ToArray();
+            if (data.Length == 0)
+                continue;
+            var document = AsmDocument.Parse(data);
+            bool isXml = document.SourceForm == AsmForm.Xml && document.Xml.IsExact;
+
+            foreach (var state in document.States.Where(s => s.Bodies.Count == 1).Take(4).Select(s => s.Name))
+            {
+                var selectors = document.SelectorsOf(state);
+                if (selectors.Count == 0)
+                {
+                    // A state without a selector: branch it on the first enum parameter.
+                    if (document.Parameters.FirstOrDefault(p => p.Type == "enum" && p.Labels is { Count: > 0 } && p.Labels.All(l => l.Length > 0)) is { } parameter
+                        && document.Root.Elements("State").Single(e => (string?)e.Attribute("name") == state && e.HasElements)
+                            .Elements().Any(e => e.Name != "description" && e.Name != "SwingPrivate"))
+                    {
+                        document.AddSelector(state, parameter.Name);
+                        selectorsAdded++;
+                    }
+                    continue;
+                }
+
+                if (isXml)
+                {
+                    var fresh = AsmDocument.Parse(data);
+                    int added = fresh.AddChoice(state, "#1", "7").Choice;
+                    fresh.RemoveChoice(state, "#1", $"#{added}");
+                    if (!fresh.ToBytes().AsSpan().SequenceEqual(data))
+                        failures.Add($"{entry.Key}: state '{state}': a choice that was added and removed changed the bytes");
+                    exact++;
+                }
+
+                foreach (var selector in selectors.Take(3))
+                {
+                    foreach (var choice in selector.Choices.Take(3))
+                    {
+                        try
+                        {
+                            document.SetChoiceClip(state, $"#{selector.Index}", $"#{choice.Index}", "zz_ts4tools_clip", choice.Clips.Count > 0 ? choice.Clips[0] : null);
+                            clipsSet++;
+                        }
+                        catch (AsmEditException ex)
+                        {
+                            // A choice without a clip, with several, or with a reference that the file does not resolve.
+                            clipsSkipped++;
+                            string reason = ex.Message.Split(' ', 4) is [var a, var b, var c, ..] ? $"{a} {b} {c}" : ex.Message;
+                            skipReasons[reason] = skipReasons.GetValueOrDefault(reason) + 1;
+                        }
+                    }
+                }
+                document.AddChoice(state, "#1", "7");
+                choicesAdded++;
+            }
+
+            if (!document.Xml.IsModified)
+                continue;
+            foreach (var issue in AsmValidator.Validate(document).Where(i => i.Severity == AsmSeverity.Error))
+                failures.Add($"{entry.Key}: after the edits: {issue.Rule} {issue.Message} (line {issue.Line})");
+            try
+            {
+                AsmDocument.Parse(document.ToBytes());
+            }
+            catch (ResourceFormatException ex)
+            {
+                failures.Add($"{entry.Key}: the edited document does not parse: {ex.Message}");
+            }
+        }
+
+        output.WriteLine($"{relative}: {clipsSet} clips set, {clipsSkipped} skipped, {choicesAdded} choices added, {selectorsAdded} selectors added, {exact} exact checks, failures {failures.Count}");
+        foreach (var (reason, count) in skipReasons.OrderByDescending(r => r.Value))
+            output.WriteLine($"  skipped {count}: {reason}...");
+        failures.Take(40).Should().BeEmpty();
+    }
+
     /// <summary>The number of attributes that hold the state name: its <c>State</c> elements and connection ends.</summary>
     private static int Occurrences(AsmDocument document, string state) =>
         document.Root.Elements("State").Count(s => (string?)s.Attribute("name") == state)

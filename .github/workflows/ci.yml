@@ -33,6 +33,11 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: python3 scripts/third_party_notices.py check
 
+      # The command lines that scripts/asm_batch.py builds for `ts4tools asm`.
+      - name: Test the scripts
+        if: matrix.os == 'ubuntu-latest'
+        run: python3 -m unittest discover -s scripts/tests
+
       # Fails when a C# file does not match .editorconfig; fix with scripts/check-format.sh --fix.
       - name: Check formatting
         if: matrix.os == 'ubuntu-latest'
