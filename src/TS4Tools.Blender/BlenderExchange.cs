@@ -1,0 +1,295 @@
+// Source: no legacy counterpart (s4pe has no Blender support). Nearest legacy code:
+// legacy_references/Sims4Tools/s4pi Wrappers/AnimationResources/S3CLIP.cs (the channel container, lines 232-906).
+// This file defines the JSON file through which TS4Tools and the Blender script exchange a rig and its animation.
+// All values are in game coordinates, relative to the parent bone. A quaternion is x, y, z, w.
+
+using TS4Tools.Wrappers;
+
+namespace TS4Tools.Blender;
+
+/// <summary>
+/// The JSON exchange file for a rig and one animation. <see cref="Read"/> ignores properties that it does not know, at
+/// every level, so that the Blender script can add information (for example the curve key counts) without a new version.
+/// </summary>
+public static class BlenderExchange
+{
+    /// <summary>The value of the <c>format</c> property.</summary>
+    public const string FormatName = "ts4tools-blender-exchange";
+
+    /// <summary>The value of the <c>version</c> property.</summary>
+    public const int FormatVersion = 1;
+
+    /// <summary>The most bones that a file may hold.</summary>
+    public const int MaxBones = 4096;
+
+    /// <summary>The most ticks that a clip may have (a key tick is a 16-bit value).</summary>
+    public const int MaxTicks = 65535;
+
+    /// <summary>Writes the animation as an exchange file (UTF-8, no byte order mark).</summary>
+    public static void Write(Stream stream, ClipAnimation animation)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        ArgumentNullException.ThrowIfNull(animation);
+        using var w = new Utf8JsonWriter(stream);
+        w.WriteStartObject();
+        w.WriteString("format", FormatName);
+        w.WriteNumber("version", FormatVersion);
+        if (animation.ClipName is null)
+            w.WriteNull("clipName");
+        else
+            w.WriteString("clipName", animation.ClipName);
+        w.WriteNumber("tickCount", animation.TickCount);
+        w.WriteNumber("tickLength", animation.TickLength);
+
+        w.WriteStartArray("bones");
+        foreach (var b in animation.Bones)
+        {
+            w.WriteStartObject();
+            w.WriteString("name", b.Name);
+            w.WriteNumber("parent", b.Parent);
+            WriteFloats(w, "t", b.Tx, b.Ty, b.Tz);
+            WriteFloats(w, "r", b.Rx, b.Ry, b.Rz, b.Rw);
+            WriteFloats(w, "s", b.Sx, b.Sy, b.Sz);
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+
+        w.WriteStartArray("tracks");
+        foreach (var track in animation.Tracks)
+        {
+            w.WriteStartObject();
+            w.WriteNumber("bone", track.Bone);
+            WriteKeys(w, "t", track.Translation, withW: false);
+            WriteKeys(w, "r", track.Rotation, withW: true);
+            WriteKeys(w, "s", track.Scale, withW: false);
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+        w.WriteEndObject();
+    }
+
+    /// <summary>Reads an exchange file.</summary>
+    /// <exception cref="InvalidDataException">The file is not valid JSON, or a value is missing or out of range.</exception>
+    public static ClipAnimation Read(Stream stream)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(stream);
+        }
+        catch (JsonException e)
+        {
+            throw new InvalidDataException($"The exchange file is not valid JSON: {e.Message}", e);
+        }
+
+        using (document)
+        {
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                throw Bad("the document is not an object");
+            if (Required(root, "format", JsonValueKind.String, "").GetString() != FormatName)
+                throw Bad($"the format is not {FormatName}");
+            if (!Required(root, "version", JsonValueKind.Number, "").TryGetInt32(out int version) || version != FormatVersion)
+                throw Bad($"the version is not {FormatVersion}");
+
+            string? clipName = null;
+            if (root.TryGetProperty("clipName", out var nameElement) && nameElement.ValueKind != JsonValueKind.Null)
+            {
+                if (nameElement.ValueKind != JsonValueKind.String)
+                    throw Bad("clipName is not a string or null");
+                clipName = nameElement.GetString();
+            }
+
+            int tickCount = ToInt(Required(root, "tickCount", JsonValueKind.Number, ""), "tickCount");
+            if (tickCount < 0 || tickCount > MaxTicks)
+                throw Bad($"tickCount {tickCount} is not in 0 to {MaxTicks}");
+            float tickLength = ToFloat(Required(root, "tickLength", JsonValueKind.Number, ""), "tickLength");
+            if (!(tickLength > 0))
+                throw Bad($"tickLength {tickLength} is not positive");
+
+            var bones = ReadBones(Required(root, "bones", JsonValueKind.Array, ""));
+            var tracks = new List<ClipBoneTrack>();
+            if (root.TryGetProperty("tracks", out var tracksElement))
+            {
+                if (tracksElement.ValueKind != JsonValueKind.Array)
+                    throw Bad("tracks is not an array");
+                var seen = new HashSet<int>();
+                int n = 0;
+                foreach (var track in tracksElement.EnumerateArray())
+                    tracks.Add(ReadTrack(track, n++, bones.Length, tickCount, seen));
+            }
+
+            return new ClipAnimation
+            {
+                ClipName = clipName,
+                TickCount = tickCount,
+                TickLength = tickLength,
+                Bones = bones,
+                Tracks = tracks,
+            };
+        }
+    }
+
+    private static ClipRestBone[] ReadBones(JsonElement array)
+    {
+        int count = array.GetArrayLength();
+        if (count > MaxBones)
+            throw Bad($"{count} bones is more than {MaxBones}");
+        var bones = new ClipRestBone[count];
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        int i = 0;
+        foreach (var e in array.EnumerateArray())
+        {
+            string where = $"bone {i}";
+            if (e.ValueKind != JsonValueKind.Object)
+                throw Bad($"{where} is not an object");
+            string name = Required(e, "name", JsonValueKind.String, where).GetString() ?? "";
+            if (name.Length == 0)
+                throw Bad($"{where} has an empty name");
+            if (!names.Add(name))
+                throw Bad($"the bone name {name} is used twice");
+            int parent = ToInt(Required(e, "parent", JsonValueKind.Number, where), $"{where} parent");
+            if (parent < -1 || parent >= count || parent == i)
+                throw Bad($"{where} has the parent {parent}, which is not -1 or the index of another bone");
+            var t = Floats(Required(e, "t", JsonValueKind.Array, where), 3, $"{where} t");
+            var r = Floats(Required(e, "r", JsonValueKind.Array, where), 4, $"{where} r");
+            var s = Floats(Required(e, "s", JsonValueKind.Array, where), 3, $"{where} s");
+            bones[i++] = new ClipRestBone(name, parent, t[0], t[1], t[2], r[0], r[1], r[2], r[3], s[0], s[1], s[2]);
+        }
+
+        // A parent chain that has no end must not reach the same bone twice. Each bone has one parent, so a walk of at
+        // most `count` steps from any bone ends at -1 when there is no cycle.
+        for (int b = 0; b < count; b++)
+        {
+            int cursor = b;
+            for (int steps = 0; cursor != -1; steps++)
+            {
+                if (steps > count)
+                    throw Bad($"the parent chain of bone {b} has a cycle");
+                cursor = bones[cursor].Parent;
+            }
+        }
+        return bones;
+    }
+
+    private static ClipBoneTrack ReadTrack(JsonElement e, int index, int boneCount, int tickCount, HashSet<int> seen)
+    {
+        string where = $"track {index}";
+        if (e.ValueKind != JsonValueKind.Object)
+            throw Bad($"{where} is not an object");
+        int bone = ToInt(Required(e, "bone", JsonValueKind.Number, where), $"{where} bone");
+        if (bone < 0 || bone >= boneCount)
+            throw Bad($"{where} names the bone {bone}, which is not in the bone list");
+        if (!seen.Add(bone))
+            throw Bad($"the bone {bone} has two tracks");
+        return new ClipBoneTrack(bone,
+            ReadKeys(e, "t", 3, tickCount, where),
+            ReadKeys(e, "r", 4, tickCount, where),
+            ReadKeys(e, "s", 3, tickCount, where));
+    }
+
+    private static ClipKey[]? ReadKeys(JsonElement track, string property, int values, int tickCount, string where)
+    {
+        if (!track.TryGetProperty(property, out var array) || array.ValueKind == JsonValueKind.Null)
+            return null;
+        string name = $"{where} {property}";
+        if (array.ValueKind != JsonValueKind.Array)
+            throw Bad($"{name} is not an array");
+        var keys = new List<ClipKey>(array.GetArrayLength());
+        int previous = -1;
+        foreach (var k in array.EnumerateArray())
+        {
+            if (k.ValueKind != JsonValueKind.Array || k.GetArrayLength() != values + 1)
+                throw Bad($"a key of {name} does not have {values + 1} numbers");
+            var numbers = Floats(k, values + 1, name, keepFirstAsDouble: true, out double tickValue);
+            if (tickValue != Math.Floor(tickValue) || tickValue < 0 || tickValue >= tickCount)
+                throw Bad($"a key of {name} has the tick {tickValue.ToString(CultureInfo.InvariantCulture)}, which is not an integer in 0 to {tickCount - 1}");
+            int tick = (int)tickValue;
+            if (tick <= previous)
+                throw Bad($"a key of {name} has the tick {tick}, which is not above the tick before it");
+            previous = tick;
+            keys.Add(new ClipKey((ushort)tick, numbers[1], numbers[2], numbers[3], values == 4 ? numbers[4] : 0f));
+        }
+        if (keys.Count == 0)
+            throw Bad($"{name} has no keys; leave the list out instead");
+        return keys.ToArray();
+    }
+
+    private static float[] Floats(JsonElement array, int count, string name) =>
+        Floats(array, count, name, keepFirstAsDouble: false, out _);
+
+    private static float[] Floats(JsonElement array, int count, string name, bool keepFirstAsDouble, out double first)
+    {
+        first = 0;
+        if (array.GetArrayLength() != count)
+            throw Bad($"{name} does not have {count} numbers");
+        var result = new float[count];
+        int i = 0;
+        foreach (var n in array.EnumerateArray())
+        {
+            if (n.ValueKind != JsonValueKind.Number || !n.TryGetDouble(out double d) || !double.IsFinite(d))
+                throw Bad($"{name} has a value that is not a finite number");
+            if (i == 0 && keepFirstAsDouble)
+                first = d;
+            float f = (float)d;
+            if (!float.IsFinite(f))
+                throw Bad($"{name} has a value that is too big for a float");
+            result[i++] = f;
+        }
+        return result;
+    }
+
+    private static JsonElement Required(JsonElement parent, string property, JsonValueKind kind, string where)
+    {
+        string name = where.Length == 0 ? property : $"{where} {property}";
+        if (!parent.TryGetProperty(property, out var value))
+            throw Bad($"{name} is missing");
+        if (value.ValueKind != kind)
+            throw Bad($"{name} is not a {kind.ToString().ToLowerInvariant()}");
+        return value;
+    }
+
+    private static int ToInt(JsonElement number, string name)
+    {
+        if (!number.TryGetDouble(out double d) || !double.IsFinite(d) || d != Math.Floor(d) || d < int.MinValue || d > int.MaxValue)
+            throw Bad($"{name} is not an integer");
+        return (int)d;
+    }
+
+    private static float ToFloat(JsonElement number, string name)
+    {
+        if (!number.TryGetDouble(out double d) || !float.IsFinite((float)d))
+            throw Bad($"{name} is not a finite number");
+        return (float)d;
+    }
+
+    private static InvalidDataException Bad(string reason) => new($"The exchange file is not valid: {reason}.");
+
+    private static void WriteFloats(Utf8JsonWriter w, string name, params float[] values)
+    {
+        w.WriteStartArray(name);
+        foreach (var v in values)
+            w.WriteNumberValue(v);
+        w.WriteEndArray();
+    }
+
+    private static void WriteKeys(Utf8JsonWriter w, string name, IReadOnlyList<ClipKey>? keys, bool withW)
+    {
+        if (keys is null)
+            return;
+        w.WriteStartArray(name);
+        foreach (var k in keys)
+        {
+            w.WriteStartArray();
+            w.WriteNumberValue(k.Tick);
+            w.WriteNumberValue(k.X);
+            w.WriteNumberValue(k.Y);
+            w.WriteNumberValue(k.Z);
+            if (withW)
+                w.WriteNumberValue(k.W);
+            w.WriteEndArray();
+        }
+        w.WriteEndArray();
+    }
+}

@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>TS4Tools.Blender</RootNamespace>
+    <Description>Exchange of rigs and animations between TS4Tools and Blender</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="System.Text" />
+    <Using Include="System.Text.Json" />
+    <Using Include="System.Diagnostics" />
+    <Using Include="System.Globalization" />
+    <Using Include="System.Reflection" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TS4Tools.Interfaces\TS4Tools.Interfaces.csproj" />
+    <ProjectReference Include="..\TS4Tools.Core\TS4Tools.Core.csproj" />
+    <ProjectReference Include="..\TS4Tools.Wrappers\TS4Tools.Wrappers.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="TS4Tools.Blender.Tests" />
+    <InternalsVisibleTo Include="ts4tools" />
+  </ItemGroup>
+
+</Project>
