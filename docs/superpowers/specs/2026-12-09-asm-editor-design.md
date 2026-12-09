@@ -1,6 +1,6 @@
 # Editing in the state machine viewer: design
 
-Date: 2026-12-09. Status: waiting for approval.
+Date: 2026-12-09. Status: approved by the owner on 2026-12-09.
 
 ## Intent
 
