@@ -185,19 +185,26 @@ The results:
 - Found in neither: a warning, "not found in this package or in the installed game". The cause is a pack that
   is not installed, or a clip in another package of the same mod. The message names both.
 
-The scan of the game reads package indexes only. It runs in the background. Its result is kept, and the next
-viewer windows use it. A change of the game folder in the settings starts a new scan for the next viewer window.
-When the game is not found, the next viewer window looks again. The window opens at once with the result of the open package, and the problems and the marks
-update when the scan ends. Until then, and when the game is not found, a clip that is not in the package is a
-note and marks no state. A line above the list says which of the three cases holds: both checked, the game scan
-is running, or the game was not found.
+The scan of the game reads package indexes only. It runs in the background. The window opens at once with the
+result of the open package, and the problems and the marks update when the scan ends.
 
-The game folder comes from a new setting (empty at the start). When the setting is empty, the tool looks for The
-Sims 4 in the usual places of the system. On Windows these are the registry value `Install Dir` of the Maxis key
-and the folders of the EA app, Origin and Steam. On macOS it is the app in `/Applications/EA Games`. On Linux these
-are the two usual Steam folders. The tool takes the first folder that holds `Data/Client`. A game in another place
-needs the setting. On macOS the scan also reads the packs folder beside the app. The viewer never writes to the
-game folder.
+The scan has an explicit outcome, and a line above the list shows it:
+
+- Found: the game folder, the number of package files and the number of clips.
+- Not found: no folder is set and the tool found no game.
+- Not a game folder: the folder of the setting has no `Data/Client`. The tool does not use another folder in
+  silence.
+- Failed: the reason. A scan that reads no clip is a failed scan, not a check of the game.
+
+Until the scan ends, and in each case but "found", a clip that is not in the package is a note and marks no state.
+A scan that found the game is kept, and the next viewer windows use it. Each other outcome is not kept, so the next
+viewer window scans again. A change of the game folder in the settings starts a new scan for the next viewer window.
+
+The game folder comes from a new setting (not set at the start). A folder that ends in `.app` stands for its
+`Contents` folder. When the setting is empty, the tool looks for The Sims 4 with `GameInstallLocator.Find()` in
+`TS4Tools.Core`: the variable `TS4TOOLS_GAME_DIR`, the Steam libraries, the EA app entry in the Windows registry,
+and the default folders. On macOS the scan also reads the packs folder beside the app. The viewer never writes to
+the game folder.
 
 ### Copy as Mermaid
 

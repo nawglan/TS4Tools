@@ -55,6 +55,7 @@ public sealed partial class AsmViewerViewModel : ObservableObject
 
     private AsmClipIndex _clips;
     private bool _gameScanEnded;
+    private AsmGameScan? _gameScan;
     private string _stateHeader = "";
     private string _actorsText = "";
     private IReadOnlyList<string> _connectionsFrom = [];
@@ -106,6 +107,29 @@ public sealed partial class AsmViewerViewModel : ObservableObject
         RefreshProblems();
     }
 
+    /// <summary>What the clip check covers: one text for each way that the scan of the game can end.</summary>
+    private string ClipCheckNote()
+    {
+        if (_clips.GameChecked)
+        {
+            // The folder is shown without the profile folder of the user, as other paths in the application are.
+            return _gameScan is { Folder: { } folder }
+                ? string.Create(CultureInfo.InvariantCulture,
+                    $"Clips are checked in this package and in the installed game. Game folder: {ErrorText.Redact(folder)} ({_gameScan.Packages} package files, {_gameScan.Clips?.Count ?? 0} clips{(_gameScan.Skipped > 0 ? $", {_gameScan.Skipped} files not readable" : "")}).")
+                : "Clips are checked in this package and in the installed game.";
+        }
+        if (!GameScanEnded)
+            return "Clips are checked in this package. The check of the installed game is running.";
+        return _gameScan?.Status switch
+        {
+            AsmGameScanStatus.NotAGameFolder =>
+                $"The game folder of the settings ({ErrorText.Redact(_gameScan.Folder)}) is not the game: it has no Data/Client folder. Clips are checked in this package only. Correct the game folder in the settings.",
+            AsmGameScanStatus.Failed =>
+                $"The scan of the installed game failed ({_gameScan.Detail ?? "no detail"}), so clips are checked in this package only.",
+            _ => "The installed game was not found, so clips are checked in this package only. Set the game folder in the settings.",
+        };
+    }
+
     /// <summary>True when the scan of the game ended, with or without a game. Also true when the index had the game at the start.</summary>
     public bool GameScanEnded
     {
@@ -150,9 +174,18 @@ public sealed partial class AsmViewerViewModel : ObservableObject
     /// <see cref="ProblemsNote"/>.
     /// </summary>
     /// <param name="gameClips">The clips of the game with their pack folder, or null when the game was not found.</param>
-    public void SetGameClips(IReadOnlyDictionary<ulong, string>? gameClips)
+    public void SetGameClips(IReadOnlyDictionary<ulong, string>? gameClips) =>
+        SetGameScan(gameClips is null ? AsmGameScan.NotFound : AsmGameScan.Of(gameClips));
+
+    /// <summary>
+    /// The scan of the game ended. Updates the clip check: the problems, the marks, the tooltips and
+    /// <see cref="ProblemsNote"/>, which says how the scan ended.
+    /// </summary>
+    public void SetGameScan(AsmGameScan scan)
     {
-        _clips = _clips.WithGame(gameClips);
+        ArgumentNullException.ThrowIfNull(scan);
+        _gameScan = scan;
+        _clips = _clips.WithGame(scan.Status == AsmGameScanStatus.Found ? scan.Clips : null);
         GameScanEnded = true;
         RefreshProblems();
         foreach (var item in Flatten(_tree))
@@ -368,11 +401,7 @@ public sealed partial class AsmViewerViewModel : ObservableObject
                 : new AsmProblemViewModel(AsmSeverity.Note, ClipRule, $"clip '{name}' is not in this package", issue.States));
         }
         Problems = problems;
-        ProblemsNote = _clips.GameChecked
-            ? "Clips are checked in this package and in the installed game."
-            : GameScanEnded
-                ? "The installed game was not found, so clips are checked in this package only. Set the game folder in the settings."
-                : "Clips are checked in this package. The check of the installed game is running.";
+        ProblemsNote = ClipCheckNote();
 
         foreach (var node in Nodes)
         {

@@ -1,115 +1,98 @@
 // Source: legacy_references/Sims4Tools/s4pi Wrappers/TextResource/TextResources.txt line 4 (0x02D5DF13 "JAZZ tuning")
 // Legacy has no counterpart for this file: it lists the clips of the installed game for the state machine viewer.
 
-using Microsoft.Win32;
-using System.Runtime.Versioning;
+using TS4Tools.FileTable;
 using TS4Tools.Package;
-using TS4Tools.Wrappers;
 
 namespace TS4Tools.UI.Services;
+
+/// <summary>How a scan of the game clips ended.</summary>
+public enum AsmGameScanStatus
+{
+    /// <summary>The game was found and its clips were read.</summary>
+    Found,
+
+    /// <summary>No game folder is set and the tool found no game.</summary>
+    NotFound,
+
+    /// <summary>The game folder of the settings does not hold <c>Data/Client</c>, so it is not the game.</summary>
+    NotAGameFolder,
+
+    /// <summary>The game folder was found, but its clips were not read.</summary>
+    Failed,
+}
+
+/// <summary>The outcome of a scan of the game clips.</summary>
+/// <param name="Status">How the scan ended.</param>
+/// <param name="Clips">Clip instance to pack label. Null unless the status is <see cref="AsmGameScanStatus.Found"/>.</param>
+/// <param name="Folder">The game folder that was used, or null when none was found.</param>
+/// <param name="Packages">The number of package files below the game folder.</param>
+/// <param name="Skipped">The number of package files that were not readable.</param>
+/// <param name="Detail">Why a scan failed, without the profile folder of the user. Null for the other states.</param>
+public sealed record AsmGameScan(AsmGameScanStatus Status, IReadOnlyDictionary<ulong, string>? Clips, string? Folder,
+    int Packages, int Skipped, string? Detail)
+{
+    /// <summary>A scan that found the game, for a caller that has the clips already (tests).</summary>
+    public static AsmGameScan Of(IReadOnlyDictionary<ulong, string> clips)
+    {
+        ArgumentNullException.ThrowIfNull(clips);
+        return new(AsmGameScanStatus.Found, clips, null, 0, 0, null);
+    }
+
+    /// <summary>No game folder is set, and the tool found no game.</summary>
+    public static AsmGameScan NotFound { get; } = new(AsmGameScanStatus.NotFound, null, null, 0, 0, null);
+}
 
 /// <summary>Finds the clips of the installed game. It only reads: it never writes to the game folder.</summary>
 public static class AsmGameClipScan
 {
     private static readonly Lock SharedLock = new();
-    private static Task<IReadOnlyDictionary<ulong, string>?>? s_shared;
+    private static Task<AsmGameScan>? s_shared;
 
     /// <summary>
-    /// The package files of the game: all *.package files below the game folder. The game folder is the folder of the
-    /// settings when it is set and exists, else the folder that <see cref="FindGameFolder()"/> finds. No game folder
-    /// gives no package.
+    /// Scans the game: all *.package files below the game folder. The game folder is the folder of the settings
+    /// when one is set, else the folder that <see cref="GameInstallLocator.Find()"/> finds.
     /// </summary>
     /// <remarks>
-    /// On macOS the packs are not in the game folder <c>&lt;dir&gt;/The Sims 4.app/Contents</c>, but in
-    /// <c>&lt;dir&gt;/The Sims 4 Packs</c>. When that folder exists, its packages are in the list too.
+    /// A folder of the settings must hold <c>Data/Client</c>. When it does not, the tool does not use another folder
+    /// in silence: the scan ends as <see cref="AsmGameScanStatus.NotAGameFolder"/>. A folder that ends in
+    /// <c>.app</c> (macOS) stands for its <c>Contents</c> folder. On macOS the packs are in
+    /// <c>&lt;dir&gt;/The Sims 4 Packs</c> beside <c>&lt;dir&gt;/The Sims 4.app</c>, and the scan reads them too.
     /// </remarks>
-    public static IReadOnlyList<(string Path, string Pack)> GamePackages(AppSettings settings) =>
-        GamePackages(settings, FindGameFolder);
+    public static Task<AsmGameScan> ScanAsync(AppSettings settings, CancellationToken cancellationToken) =>
+        ScanAsync(settings, GameInstallLocator.Find, cancellationToken);
 
     /// <summary>
-    /// Like <see cref="GamePackages(AppSettings)"/>, with the lookup of the game replaced (tests pass one, so that
-    /// they do not read the registry or a real install). A lookup that throws gives no package.
+    /// Like <see cref="ScanAsync(AppSettings, CancellationToken)"/>, with the lookup of the game replaced (tests pass
+    /// one, so that they do not read the registry or a real install).
     /// </summary>
-    internal static IReadOnlyList<(string Path, string Pack)> GamePackages(AppSettings settings, Func<string?> findGame)
+    internal static async Task<AsmGameScan> ScanAsync(AppSettings settings, Func<GameInstall?> findGame, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(findGame);
 
-        string? folder = settings.GameInstallFolder;
-        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
+        string? folder;
+        IReadOnlyList<string> roots;
+        if (!string.IsNullOrWhiteSpace(settings.GameInstallFolder))
         {
-            try
-            {
-                folder = findGame();
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                folder = null;
-            }
+            folder = Path.GetFullPath(settings.GameInstallFolder);
+            if (folder.EndsWith(".app", StringComparison.Ordinal))
+                folder = Path.Combine(folder, "Contents");
+            if (!Directory.Exists(Path.Combine(folder, "Data", "Client")))
+                return new AsmGameScan(AsmGameScanStatus.NotAGameFolder, null, folder, 0, 0, null);
+            roots = MacPacksFolder(folder) is { } packs ? [folder, packs] : [folder];
         }
-        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
-            return [];
-
-        string game = Path.GetFullPath(folder);
-        var packages = FromFolder(game);
-        if (MacPacksFolder(game) is { } packs)
-            packages.AddRange(FromFolder(packs));
-        return packages;
-    }
-
-    /// <summary>
-    /// Looks for The Sims 4 in the usual places of this system. Gives the first folder that exists and holds
-    /// <c>Data/Client</c>, or null. A game in another place (for example a Steam library on another disk) needs the
-    /// setting <see cref="AppSettings.GameInstallFolder"/>.
-    /// </summary>
-    /// <remarks>
-    /// Windows: the value <c>Install Dir</c> of the registry key <c>HKLM\SOFTWARE\Maxis\The Sims 4</c>, then of
-    /// <c>HKLM\SOFTWARE\WOW6432Node\Maxis\The Sims 4</c>, then <c>%ProgramFiles%\EA Games\The Sims 4</c>,
-    /// <c>%ProgramFiles(x86)%\Origin Games\The Sims 4</c> and
-    /// <c>%ProgramFiles(x86)%\Steam\steamapps\common\The Sims 4</c>. macOS:
-    /// <c>/Applications/EA Games/The Sims 4.app/Contents</c>. Linux: <c>~/.steam/steam/steamapps/common/The Sims 4</c>,
-    /// then <c>~/.local/share/Steam/steamapps/common/The Sims 4</c>.
-    /// </remarks>
-    public static string? FindGameFolder() => FindGameFolder(Candidates, Directory.Exists);
-
-    /// <summary>
-    /// <see cref="FindGameFolder()"/> with the candidate folders and the test "folder exists" replaced (for tests).
-    /// A lookup that throws gives null (not found).
-    /// </summary>
-    internal static string? FindGameFolder(Func<IEnumerable<string?>> candidates, Func<string, bool> folderExists)
-    {
-        ArgumentNullException.ThrowIfNull(candidates);
-        ArgumentNullException.ThrowIfNull(folderExists);
-        try
+        else
         {
-            foreach (string? candidate in candidates())
-            {
-                if (!string.IsNullOrWhiteSpace(candidate)
-                    && folderExists(candidate)
-                    && folderExists(Path.Combine(candidate, "Data", "Client")))
-                {
-                    return candidate;
-                }
-            }
+            if (findGame() is not { } install)
+                return AsmGameScan.NotFound;
+            folder = install.Path;
+            roots = install.Roots;
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            // No access to the registry or to a folder: the game was not found.
-        }
-        return null;
-    }
 
-    /// <summary>
-    /// Reads the index of each package and gives clip instance to pack label. A package that cannot be read is
-    /// skipped. Null when the list is empty (the game was not found).
-    /// </summary>
-    public static async Task<IReadOnlyDictionary<ulong, string>?> ScanAsync(
-        IReadOnlyList<(string Path, string Pack)> packages, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(packages);
-        if (packages.Count == 0) return null;
-
+        var packages = roots.SelectMany(FromFolder).ToList();
         var clips = new Dictionary<ulong, string>();
+        int skipped = 0;
         foreach (var (path, pack) in packages)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -122,45 +105,57 @@ public static class AsmGameClipScan
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
                                           or PackageFormatException or NotSupportedException)
             {
-                // Not a readable package: skip it.
+                // Not a readable package: count it and go on.
+                skipped++;
             }
         }
-        return clips;
+
+        // The game has clips. A scan that read none did not check the game, so it must not count as a check.
+        if (clips.Count == 0)
+        {
+            string detail = string.Create(CultureInfo.InvariantCulture,
+                $"no clip was read from {packages.Count} package file(s), of which {skipped} could not be read");
+            return new AsmGameScan(AsmGameScanStatus.Failed, null, folder, packages.Count, skipped, detail);
+        }
+        return new AsmGameScan(AsmGameScanStatus.Found, clips, folder, packages.Count, skipped, null);
     }
 
     /// <summary>
-    /// The shared scan: the first call starts it on a thread pool thread, later calls get the same task. A result
-    /// is kept until <see cref="ResetShared"/>. A null result (the game was not found, or the scan failed) is not
-    /// kept, so that the next call scans again.
+    /// The shared scan: the first call starts it on a thread pool thread, later calls get the same task. A scan
+    /// that found the game is kept until <see cref="ResetShared"/>. Each other outcome is not kept, so that the next
+    /// call scans again. The task never fails: an error gives <see cref="AsmGameScanStatus.Failed"/>.
     /// </summary>
-    public static Task<IReadOnlyDictionary<ulong, string>?> Shared(AppSettings settings)
+    public static Task<AsmGameScan> Shared(AppSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        return Shared(() => GamePackages(settings));
+        return Shared(() => ScanAsync(settings, CancellationToken.None));
     }
 
-    /// <summary><see cref="Shared(AppSettings)"/> with the package list replaced (for tests).</summary>
-    internal static Task<IReadOnlyDictionary<ulong, string>?> Shared(Func<IReadOnlyList<(string Path, string Pack)>> packages)
+    /// <summary><see cref="Shared(AppSettings)"/> with the scan replaced (for tests).</summary>
+    internal static Task<AsmGameScan> Shared(Func<Task<AsmGameScan>> scanGame)
     {
+        ArgumentNullException.ThrowIfNull(scanGame);
         lock (SharedLock)
         {
             if (s_shared is { } running)
                 return running;
 
-            Task<IReadOnlyDictionary<ulong, string>?>? scan = null;
-            var start = new Task<Task<IReadOnlyDictionary<ulong, string>?>>(async () =>
+            Task<AsmGameScan>? scan = null;
+            var start = new Task<Task<AsmGameScan>>(async () =>
             {
-                IReadOnlyDictionary<ulong, string>? result;
+                AsmGameScan result;
                 try
                 {
-                    result = await ScanAsync(packages(), CancellationToken.None).ConfigureAwait(false);
+                    result = await scanGame().ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    result = null;
+                    Debug.WriteLine($"[TS4Tools] The scan of the game clips failed: {ErrorText.Full(ex)}");
+                    result = new AsmGameScan(AsmGameScanStatus.Failed, null, null, 0, 0, ErrorText.Of(ex));
                 }
-                // Forget a null result, but only if the cache still holds this scan (a reset may have started another).
-                if (result is null)
+                // Keep only a scan that found the game. Forget another outcome, but only if the cache still holds
+                // this scan (a reset may have started another).
+                if (result.Status != AsmGameScanStatus.Found)
                     _ = Interlocked.CompareExchange(ref s_shared, null, scan);
                 return result;
             });
@@ -180,51 +175,10 @@ public static class AsmGameClipScan
         lock (SharedLock) s_shared = null;
     }
 
-    private static IEnumerable<string?> Candidates()
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            yield return RegistryInstallDir(@"SOFTWARE\Maxis\The Sims 4");
-            yield return RegistryInstallDir(@"SOFTWARE\WOW6432Node\Maxis\The Sims 4");
-            yield return Below(Environment.SpecialFolder.ProgramFiles, "EA Games", "The Sims 4");
-            yield return Below(Environment.SpecialFolder.ProgramFilesX86, "Origin Games", "The Sims 4");
-            yield return Below(Environment.SpecialFolder.ProgramFilesX86, "Steam", "steamapps", "common", "The Sims 4");
-        }
-        else if (OperatingSystem.IsMacOS())
-        {
-            yield return "/Applications/EA Games/The Sims 4.app/Contents";
-        }
-        else if (OperatingSystem.IsLinux())
-        {
-            yield return Below(Environment.SpecialFolder.UserProfile, ".steam", "steam", "steamapps", "common", "The Sims 4");
-            yield return Below(Environment.SpecialFolder.UserProfile, ".local", "share", "Steam", "steamapps", "common", "The Sims 4");
-        }
-    }
-
-    [SupportedOSPlatform("windows")]
-    private static string? RegistryInstallDir(string keyPath)
-    {
-        try
-        {
-            using var key = Registry.LocalMachine.OpenSubKey(keyPath);
-            return key?.GetValue("Install Dir") as string;
-        }
-        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException)
-        {
-            return null;
-        }
-    }
-
-    private static string? Below(Environment.SpecialFolder root, params string[] parts)
-    {
-        string folder = Environment.GetFolderPath(root);
-        return string.IsNullOrEmpty(folder) ? null : Path.Combine([folder, .. parts]);
-    }
-
     /// <summary>
     /// The packs folder of a macOS install: <c>&lt;dir&gt;/The Sims 4 Packs</c> for the game folder
-    /// <c>&lt;dir&gt;/The Sims 4.app/Contents</c>, when it exists. The same rule as "Game folders" in
-    /// <c>docs/agent-guide.md</c>.
+    /// <c>&lt;dir&gt;/The Sims 4.app/Contents</c>, when it exists. <see cref="GameInstallLocator"/> has the same rule
+    /// for a game that it finds; this one is for the folder of the settings.
     /// </summary>
     private static string? MacPacksFolder(string game)
     {

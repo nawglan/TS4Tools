@@ -719,20 +719,22 @@ It shows the text in the editor, also text that is not committed. It does not co
 The viewer checks each clip in the open package and in the installed game. A clip that is in neither is a warning.
 
 The setting `GameInstallFolder` tells the viewer where the game is. In the settings dialog it is the row "Game folder".
-The viewer then reads all `*.package` files below that folder. On macOS it also reads the packs folder beside the app
-(see "Game folders"). When the setting is empty, the tool looks for The Sims 4 in the usual places. It takes the first
-folder that holds `Data/Client`:
+The folder must hold `Data/Client`. A folder that ends in `.app` (macOS) stands for its `Contents` folder. The viewer
+reads all `*.package` files below that folder. On macOS it also reads the packs folder beside the app (see "Game
+folders"). When the folder of the setting is not the game, the viewer does not use another folder: the line above the
+problems says that the folder is not the game.
 
-- Windows: the registry value `Install Dir` of `HKLM\SOFTWARE\Maxis\The Sims 4` (then of the `WOW6432Node` key), then
-  `%ProgramFiles%\EA Games\The Sims 4`, `%ProgramFiles(x86)%\Origin Games\The Sims 4` and
-  `%ProgramFiles(x86)%\Steam\steamapps\common\The Sims 4`.
-- macOS: `/Applications/EA Games/The Sims 4.app/Contents`.
-- Linux: `~/.steam/steam/steamapps/common/The Sims 4`, then `~/.local/share/Steam/steamapps/common/The Sims 4`.
+When the setting is empty, the tool looks for The Sims 4 with `GameInstallLocator.Find()` (`TS4Tools.Core`). The
+order is: the variable `TS4TOOLS_GAME_DIR`, the Steam libraries (also a library on another disk, from Steam's
+`libraryfolders.vdf`), the EA app entry in the Windows registry, and the default folders. A variable that names a
+folder that is not the game gives "not found".
 
-A game in another place, for example a Steam library on another disk, needs the setting. When the tool finds no game,
-it checks the clips in the open package only, and a missing clip is a note. The scan of the game runs one time and the
-result is kept. A changed folder takes effect for the next viewer window. A viewer window that is open keeps its
-result.
+The line above the problems says how the scan ended: the game folder with the number of package files and clips, the
+game was not found, the folder is not the game, or the scan failed with its reason. A scan that reads no clip counts
+as failed, not as a check of the game. Until the scan ends, and in each case but the first, the viewer checks the clips
+in the open package only, and a missing clip is a note. A scan that found the game is kept, and the next viewer
+windows use it. Each other result is not kept, so the next viewer window scans again. A changed game folder applies
+to the next viewer window. A viewer window that is open keeps its result.
 
 #### Batch edits: `scripts/asm_batch.py`
 

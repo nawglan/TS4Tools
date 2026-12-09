@@ -310,6 +310,33 @@ public sealed class AsmViewerViewModelTests
     }
 
     [Fact]
+    public void TheNote_SaysHowTheScanOfTheGameEnded()
+    {
+        AsmViewerViewModel New() => Open(Machine, clips: new AsmClipIndex([Id("c_wave_x")]));
+        var games = new Dictionary<ulong, string> { [Id("a_wave_x")] = "EP01" };
+
+        var found = New();
+        found.SetGameScan(new AsmGameScan(AsmGameScanStatus.Found, games, "/games/The Sims 4", 3227, 0, null));
+        found.ProblemsNote.Should().Be(
+            "Clips are checked in this package and in the installed game. Game folder: /games/The Sims 4 (3227 package files, 1 clips).");
+
+        var notGame = New();
+        notGame.SetGameScan(new AsmGameScan(AsmGameScanStatus.NotAGameFolder, null, "/docs/The Sims 4", 0, 0, null));
+        notGame.ProblemsNote.Should().Be(
+            "The game folder of the settings (/docs/The Sims 4) is not the game: it has no Data/Client folder. Clips are checked in this package only. Correct the game folder in the settings.");
+        notGame.Problems.Where(p => p.Rule == "ASM041").Should().OnlyContain(p => p.Severity == AsmSeverity.Note,
+            "a folder that is not the game does not make a missing clip a warning");
+
+        var failed = New();
+        failed.SetGameScan(new AsmGameScan(AsmGameScanStatus.Failed, null, "/games/The Sims 4", 2, 2,
+            "no clip was read from 2 package file(s), of which 2 could not be read"));
+        failed.ProblemsNote.Should().Be(
+            "The scan of the installed game failed (no clip was read from 2 package file(s), of which 2 could not be read), so clips are checked in this package only.");
+        failed.GameScanEnded.Should().BeTrue();
+        failed.Nodes.Should().OnlyContain(n => n.Mark == AsmNodeMark.None);
+    }
+
+    [Fact]
     public void WhenTheGameIsNotFound_TheNoteSaysSo_AndTheClipStaysANote()
     {
         var vm = Open(Machine, clips: new AsmClipIndex([Id("c_wave_x"), Id("a_wave_x")]));

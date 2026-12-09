@@ -5,7 +5,6 @@
 // Source: legacy_references/Sims4Tools/s4pi Wrappers/TextResource/TextResources.txt line 4 (0x02D5DF13 "JAZZ tuning")
 // Legacy has no counterpart for the state machine viewer (it shows a state machine as text): a TS4Tools addition.
 
-using System.Xml;
 using Avalonia.Controls;
 using Avalonia.Platform.Storage;
 using CommunityToolkit.Mvvm.Input;
@@ -206,8 +205,8 @@ public partial class MainWindowViewModel
     /// </summary>
     internal Func<AsmViewerViewModel, bool>? AsmViewerOpener { get; set; }
 
-    /// <summary>For tests: gives the clips of the game in place of <see cref="AsmGameClipScan.Shared(AppSettings)"/>.</summary>
-    internal Func<Task<IReadOnlyDictionary<ulong, string>?>>? AsmGameClipsSource { get; set; }
+    /// <summary>For tests: gives the scan of the game in place of <see cref="AsmGameClipScan.Shared(AppSettings)"/>.</summary>
+    internal Func<Task<AsmGameScan>>? AsmGameClipsSource { get; set; }
 
     /// <summary>For tests: ends when the last viewer that the command opened has the result of the scan of the game.</summary>
     internal Task AsmGameClipsTask { get; private set; } = Task.CompletedTask;
@@ -277,22 +276,23 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// Waits for the scan of the game and gives its result to the viewer. The scan runs on a thread pool thread, and
-    /// the await comes back on the UI thread, so the view model changes there. A scan that fails counts as no game.
+    /// the await comes back on the UI thread, so the view model changes there. The shared scan does not fail: it
+    /// reports a failure in its result. The catch is for a source of a test that fails.
     /// A viewer whose window is closed takes the result too: it is not shown, and nothing fails.
     /// </summary>
     private async Task SetGameClipsWhenScannedAsync(AsmViewerViewModel viewer)
     {
-        IReadOnlyDictionary<ulong, string>? gameClips;
+        AsmGameScan scan;
         try
         {
-            gameClips = await (AsmGameClipsSource?.Invoke() ?? AsmGameClipScan.Shared(ShellSettings));
+            scan = await (AsmGameClipsSource?.Invoke() ?? AsmGameClipScan.Shared(ShellSettings));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Debug.WriteLine($"[TS4Tools] The scan of the game clips failed: {ErrorText.Full(ex)}");
-            gameClips = null;
+            scan = new AsmGameScan(AsmGameScanStatus.Failed, null, null, 0, 0, ErrorText.Of(ex));
         }
-        viewer.SetGameClips(gameClips);
+        viewer.SetGameScan(scan);
     }
 
     [RelayCommand(CanExecute = nameof(IsIdle))]

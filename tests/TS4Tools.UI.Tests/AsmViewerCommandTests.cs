@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using AwesomeAssertions;
 using TS4Tools.Package;
 using TS4Tools.UI.Tests.Mocks;
+using TS4Tools.UI.Services;
 using TS4Tools.UI.ViewModels;
 using TS4Tools.UI.ViewModels.Editors;
 using TS4Tools.UI.ViewModels.Editors.AsmViewer;
@@ -30,7 +31,7 @@ public sealed class AsmViewerCommandTests : IAsyncDisposable
         if (_vm != null) await _vm.DisposeAsync();
     }
 
-    private async Task<MainWindowViewModel> OpenAsync(Func<Task<IReadOnlyDictionary<ulong, string>?>>? gameClips = null)
+    private async Task<MainWindowViewModel> OpenAsync(Func<Task<AsmGameScan>>? gameClips = null)
     {
         _package.AddResource(AsmKey, Encoding.UTF8.GetBytes(AsmViewerViewModelTests.Machine));
         _package.AddResource(ClipKey, new byte[] { 1, 2, 3 });
@@ -43,7 +44,7 @@ public sealed class AsmViewerCommandTests : IAsyncDisposable
                 _opened.Add(viewModel);
                 return true;
             },
-            AsmGameClipsSource = gameClips ?? (() => Task.FromResult<IReadOnlyDictionary<ulong, string>?>(new Dictionary<ulong, string>())),
+            AsmGameClipsSource = gameClips ?? (() => Task.FromResult(AsmGameScan.Of(new Dictionary<ulong, string>()))),
         };
         await _vm.AttachPackageAsync(_package, "");
         return _vm;
@@ -122,7 +123,7 @@ public sealed class AsmViewerCommandTests : IAsyncDisposable
     [Fact]
     public async Task OpenAsmViewer_ChecksTheClipsOfThePackage_AndTakesTheGameClipsWhenTheScanEnds()
     {
-        var scan = new TaskCompletionSource<IReadOnlyDictionary<ulong, string>?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scan = new TaskCompletionSource<AsmGameScan>(TaskCreationOptions.RunContinuationsAsynchronously);
         var vm = await OpenAsync(() => scan.Task);
         await SelectAsync(vm, AsmKey);
 
@@ -134,18 +135,20 @@ public sealed class AsmViewerCommandTests : IAsyncDisposable
         viewer.Problems.Should().Contain(p => p.Rule == "ASM041" && p.Message.Contains("a_wave_x", StringComparison.Ordinal),
             "the clip is not in the package, and the game is not checked yet");
 
-        scan.SetResult(new Dictionary<ulong, string> { [AsmDocument.InstanceOf("a_wave_x")] = "EP01" });
+        scan.SetResult(new AsmGameScan(AsmGameScanStatus.Found,
+            new Dictionary<ulong, string> { [AsmDocument.InstanceOf("a_wave_x")] = "EP01" }, "/games/The Sims 4", 12, 1, null));
         await vm.AsmGameClipsTask;
 
         viewer.GameScanEnded.Should().BeTrue();
-        viewer.ProblemsNote.Should().Be("Clips are checked in this package and in the installed game.");
+        viewer.ProblemsNote.Should().Be(
+            "Clips are checked in this package and in the installed game. Game folder: /games/The Sims 4 (12 package files, 1 clips, 1 files not readable).");
         viewer.Problems.Should().NotContain(p => p.Message.Contains("a_wave_x", StringComparison.Ordinal), "the game has the clip");
     }
 
     [Fact]
-    public async Task OpenAsmViewer_WhenTheScanThrows_TheGameIsNotFound()
+    public async Task OpenAsmViewer_WhenTheScanThrows_TheNoteSaysThatTheScanFailed()
     {
-        var scan = new TaskCompletionSource<IReadOnlyDictionary<ulong, string>?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scan = new TaskCompletionSource<AsmGameScan>(TaskCreationOptions.RunContinuationsAsynchronously);
         var vm = await OpenAsync(() => scan.Task);
         await SelectAsync(vm, AsmKey);
         await vm.OpenAsmViewerCommand.ExecuteAsync(null);
@@ -155,7 +158,7 @@ public sealed class AsmViewerCommandTests : IAsyncDisposable
 
         var viewer = _opened.Should().ContainSingle().Subject;
         viewer.GameScanEnded.Should().BeTrue();
-        viewer.ProblemsNote.Should().StartWith("The installed game was not found");
+        viewer.ProblemsNote.Should().Be("The scan of the installed game failed (disk gone), so clips are checked in this package only.");
     }
 
     [Fact]
