@@ -648,10 +648,13 @@ parameter (for example `x:age`), a `PostureSelector` by the posture of an actor,
 has `Choice` elements, and a choice can hold a controller, another selector, or a `Reference` to content of another
 choice (shared content). `ts4tools asm selectors <path>... [--asm <name|key>] [--state <state>] [--json]` lists the
 selectors of each state with a number (`#n`) and, for each choice, its value and what it holds. With `--json`, the
-output is an array with one object for each state machine: `source`, `key`, `name` and `states`. A state has `name`
-and `selectors`. A selector has `index`, `kind`, `parameter`, `uniqueId`, `depth` and `choices`. A choice has `index`,
-`value` or `weight`, `clips`, `references` (the `unique_id` values that its `Reference` elements point at) and
-`selectors` (the `index` of each selector directly below it). A script reads this form, not the text.
+output is an array with one object for each state machine: `source`, `key`, `name` and `states`. A state machine
+that cannot be read has `source`, `key` and `error`, with no `name` and no `states`, and the exit code is 1. A state
+has `name` and `selectors`. A selector has `index`, `kind`, `parameter`, `uniqueId`, `depth` and `choices`. A choice
+has `index`, `value` or `weight`, `clips`, `references` (the `unique_id` values that its `Reference` elements point
+at) and `nestedSelectors` (the `index` of each selector directly below it). `key` is absent for a file whose name is
+not a resource key, `parameter` for a `RandomSelector`, and `uniqueId` for a selector without an ID. A script reads
+this form, not the text.
 
 - `ts4tools asm add-selector <path> <state> <parameter> [--values <value>[,..]]`: puts the content of a state into a
   new `ParameterSelector` with one choice for each label of the parameter, or for each of `--values`. Each choice
@@ -675,8 +678,9 @@ and `selectors`. A selector has `index`, `kind`, `parameter`, `uniqueId`, `depth
   than one.
 - `ts4tools asm remove-choice <path> <state> <choice> [--selector <selector>]`: removes a choice. It refuses the only
   choice of a selector, a choice that a `Reference` of another choice points into, and a choice of a selector that
-  another choice plays through a `Reference`. The message names the choice with the `Reference`. Run `unshare-choice`
-  on that choice first.
+  another choice plays through a `Reference`. The message names the state, the selector and the choice with the
+  `Reference`. Run `unshare-choice` on that choice first. A `Reference` that is not in a choice has no such action:
+  remove it, or replace it with its content by hand.
 - `ts4tools asm unshare-choice <path> <state> <choice> [--selector <selector>]`: gives a choice its own copy of all
   content that it plays through a `Reference`. The choice plays the same as before, and no other choice changes.
 

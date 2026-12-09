@@ -40,7 +40,9 @@ names the selector (its parameter, its unique_id, "random" or "#n") and is not n
 in a RandomSelector is its weight, as a number or a text.
 
 A number ("#n") is a position, and an edit that adds or removes a choice can change the numbers. In a file with
-more than one edit, name a selector by its unique_id or parameter and a choice by its value, which do not change.
+more than one edit, name a selector by its unique_id and a choice by its value, which do not change. A parameter
+names one selector only until an edit copies a shared selector: after that copy, the parameter names two or more,
+and the tool refuses the name.
 Each of "values" is one label. For a choice with several labels, use "add-choice" with a "value" such as "child,teen".
 A posture value that starts with a dash ("-stand-FullBody") needs nothing special here. On the command line of the
 tool, put "--" before the path and the names (see docs/agent-guide.md).

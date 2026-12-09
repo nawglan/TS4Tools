@@ -159,7 +159,7 @@ public class AsmSelectorTests
     {
         var document = AsmTestData.Parse(Machine);
 
-        FluentActions.Invoking(() => document.RemoveChoice("Wave", "x:age", "child")).Should().Throw<AsmEditException>().WithMessage("*Reference in choice #2 of a RandomSelector points at unique_id '1' inside the choice to remove*");
+        FluentActions.Invoking(() => document.RemoveChoice("Wave", "x:age", "child")).Should().Throw<AsmEditException>().WithMessage("*Reference in choice '#2' of selector '4' in state 'Wave' points at unique_id '1', inside the choice to remove*");
         document.RemoveChoice("Wave", "random", "#2");
         FluentActions.Invoking(() => document.RemoveChoice("Wave", "random", "#1")).Should().Throw<AsmEditException>().WithMessage("*only one*");
     }
@@ -341,12 +341,28 @@ public class AsmSelectorTests
         var document = AsmTestData.Parse(SharedSelectorMachine);
 
         FluentActions.Invoking(() => document.RemoveChoice("Wave", "random", "#1"))
-            .Should().Throw<AsmEditException>().WithMessage("*a Reference in choice 'teen' points at unique_id '4'*unshare-choice*");
+            .Should().Throw<AsmEditException>().WithMessage("*a Reference in choice 'teen' of selector '3' in state 'Wave' points at unique_id '4'*unshare-choice with state 'Wave', choice 'teen', selector '3'*");
 
         // The advice works: after it, the choice can be removed. The copy of the selector holds a Reference too,
         // so two references get a copy.
         document.UnshareChoice("Wave", "x:age", "teen").Should().Be(2);
         document.RemoveChoice("Wave", "4", "#1");
+    }
+
+    [Fact]
+    public void RemoveChoice_Refusal_ForAReferenceThatIsNotInAChoice_GivesNoUnshareAdvice()
+    {
+        // The state 'Bow' plays the RandomSelector of 'Wave' through a Reference directly in its body.
+        var document = AsmTestData.Parse(Machine.Replace(
+            "<State name=\"Bow\" type=\"public\">\n    <description />".ReplaceLineEndings(),
+            "<State name=\"Bow\" type=\"public\">\n    <description /><Reference target=\"4\" />".ReplaceLineEndings(),
+            StringComparison.Ordinal));
+        Edited(document).Should().Contain("<description /><Reference target=\"4\" />", "the fixture has the Reference");
+
+        FluentActions.Invoking(() => document.RemoveChoice("Wave", "random", "#1")).Should().Throw<AsmEditException>()
+            .WithMessage("*a Reference in state 'Bow' (not in a choice) points at unique_id '4'*no action gives that Reference a copy*")
+            .Which.Message.Should().NotContain("unshare-choice");
+        document.Xml.IsModified.Should().BeFalse();
     }
 
     [Fact]

@@ -186,11 +186,15 @@ public sealed partial class AsmDocument
         {
             var (reference, targets) = shared[0];
             string id = Attr(reference, "target");
-            string place = Place(reference);
+            var (place, unshare) = Place(reference);
             string more = shared.Count > 1 ? string.Create(CultureInfo.InvariantCulture, $" ({shared.Count} such references)") : "";
-            throw new AsmEditException(targets.Any(t => Holds(t, target))
-                ? $"a Reference {place} points at unique_id '{id}', an element that holds the choice to remove, so that choice is shared{more}; give the choice with the Reference its own copy first (unshare-choice)"
-                : $"a Reference {place} points at unique_id '{id}' inside the choice to remove{more}; give the choice with the Reference its own copy first (unshare-choice)");
+            string what = targets.Any(t => Holds(t, target))
+                ? $"an element that holds the choice to remove, so that choice is shared{more}"
+                : $"inside the choice to remove{more}";
+            string advice = unshare is null
+                ? "no action gives that Reference a copy: remove it, or replace it with its content by hand"
+                : $"give the choice with the Reference its own copy first ({unshare})";
+            throw new AsmEditException($"a Reference {place} points at unique_id '{id}', {what}; {advice}");
         }
         RemoveWithIndent(target);
     }
@@ -232,7 +236,8 @@ public sealed partial class AsmDocument
 
     /// <summary>
     /// Gives a choice its own copy of all content that it plays through a <c>Reference</c>, also behind a
-    /// <c>Reference</c> in that content. After it, the choice shares no content, and what it plays is the same.
+    /// <c>Reference</c> in that content. After it, the choice plays no content through a <c>Reference</c>, and
+    /// what it plays is the same. A <c>Reference</c> of another choice into this choice stays.
     /// </summary>
     /// <param name="state">The state that holds the selector.</param>
     /// <param name="selector">Which selector (see <see cref="AddChoice"/>).</param>
@@ -601,16 +606,30 @@ public sealed partial class AsmDocument
         return copies;
     }
 
-    /// <summary>Where a <c>Reference</c> is, for a message: its choice, or its state.</summary>
-    private static string Place(XElement reference)
+    /// <summary>
+    /// Where a <c>Reference</c> is, for a message, and the names that <c>unshare-choice</c> takes for its choice.
+    /// The names are null when the reference is not in a choice of a selector: no action gives it a copy then.
+    /// </summary>
+    private (string Where, string? Unshare) Place(XElement reference)
     {
-        if (reference.Ancestors("Choice").FirstOrDefault() is { } choice)
-        {
-            return (string?)choice.Attribute("value") is { } value
-                ? $"in choice '{value}'"
-                : string.Create(CultureInfo.InvariantCulture, $"in choice #{choice.ElementsBeforeSelf("Choice").Count() + 1} of a {choice.Parent?.Name.LocalName}");
-        }
-        return reference.Ancestors("State").LastOrDefault() is { } state ? $"in state '{Attr(state, "name")}'" : "in the state machine";
+        string state = reference.Ancestors("State").LastOrDefault() is { } body ? Attr(body, "name") : "";
+        string inState = state.Length > 0 ? $"in state '{state}'" : "in the state machine";
+        if (state.Length == 0 || reference.Ancestors("Choice").FirstOrDefault() is not { Parent: { } selector } choice)
+            return ($"{inState} (not in a choice)", null);
+        var selectors = SelectorElementsOf(state);
+        int number = selectors.IndexOf(selector) + 1;
+        if (number == 0)
+            return ($"{inState} (not in a choice of a selector)", null);
+
+        // The unique_id does not change with an edit, so it is the name when one selector of the state has it.
+        string id = Attr(selector, "unique_id");
+        string selectorName = id.Length > 0 && selectors.Count(e => Attr(e, "unique_id") == id) == 1
+            ? id
+            : string.Create(CultureInfo.InvariantCulture, $"#{number}");
+        string choiceName = (string?)choice.Attribute("value")
+            ?? string.Create(CultureInfo.InvariantCulture, $"#{choice.ElementsBeforeSelf("Choice").Count() + 1}");
+        return ($"in choice '{choiceName}' of selector '{selectorName}' {inState}",
+            $"unshare-choice with state '{state}', choice '{choiceName}', selector '{selectorName}'");
     }
 
     /// <summary>True when <paramref name="element"/> is the choice or an element above it.</summary>

@@ -117,7 +117,7 @@ internal static class AsmCommand
                                finds more than one state machine.
           --output <folder>    to-xml and graph: the folder for the files. It is created when missing.
           --no-clips           graph: do not write the clip names into the states.
-          --json               'list' and 'check': write JSON.
+          --json               'list', 'check' and 'selectors': write JSON.
           --dry-run            Edit actions: report the changes and write nothing.
           --force              Edit actions: write also when the edit adds an error.
           --no-tuning          rename-state and rename-actor: do not change tuning files.
@@ -132,7 +132,8 @@ internal static class AsmCommand
           --clip <clip>        add-state, add-choice, set-choice-clip: the clip.
           --from <state>[,..]  add-state: add a connection from each of these states to the new one.
           --to <state>[,..]    add-state: add a connection from the new state to each of these.
-          --selector <selector> add-choice, remove-choice, set-choice-clip: the selector of the state.
+          --selector <selector> add-choice, remove-choice, set-choice-clip, unshare-choice: the
+                               selector of the state.
           --like <choice>      add-choice: the choice to copy.
           --old-clip <clip>    add-choice, set-choice-clip: the clip to replace, when the choice plays
                                more than one.
@@ -760,7 +761,8 @@ internal static class AsmCommand
 
     /// <summary>
     /// The selectors as JSON: one object for each state machine, with its states that have a selector (or the state
-    /// of --state), their selectors and the choices. The numbers are those that the edit actions take as '#n'.
+    /// of --state), their selectors and the choices. The numbers are those that the edit actions take as '#n'. A
+    /// state machine that cannot be read has 'error' in the place of 'name' and 'states'.
     /// </summary>
     private static int SelectorsJson(IReadOnlyList<Machine> machines, string? only, CliContext context)
     {
@@ -813,7 +815,7 @@ internal static class AsmCommand
                             w.WriteStartArray("references");
                             foreach (var reference in choice.References) w.WriteStringValue(reference);
                             w.WriteEndArray();
-                            w.WriteStartArray("selectors");
+                            w.WriteStartArray("nestedSelectors");
                             foreach (int nested in choice.NestedSelectors) w.WriteNumberValue(nested);
                             w.WriteEndArray();
                             w.WriteEndObject();

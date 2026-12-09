@@ -191,6 +191,8 @@ public class AsmCommandTests
         choices.Select(c => c.GetProperty("value").GetString()).Should().Equal("adult", "child");
         choices[0].GetProperty("clips").EnumerateArray().Select(c => c.GetString()).Should().Equal("a_wave_x");
         choices[1].GetProperty("references").EnumerateArray().Select(c => c.GetString()).Should().Equal("1");
+        choices[0].GetProperty("nestedSelectors").GetArrayLength().Should().Be(0);
+        choices[0].TryGetProperty("selectors", out _).Should().BeFalse("'selectors' is the key of a state only");
     }
 
     [Fact]
@@ -317,7 +319,7 @@ public class AsmCommandTests
         var run = await CliRunner.RunAsync("asm", "remove-choice", dir, "Wave", "#2");
 
         refused.ExitCode.Should().NotBe(0);
-        refused.Err.Should().Contain("a Reference in choice 'child' points at unique_id '1' inside the choice to remove");
+        refused.Err.Should().Contain("a Reference in choice 'child' of selector '3' in state 'Wave' points at unique_id '1', inside the choice to remove; give the choice with the Reference its own copy first (unshare-choice with state 'Wave', choice 'child', selector '3')");
         run.ExitCode.Should().Be(0, run.Out + run.Err);
         (await File.ReadAllTextAsync(machineFile, TestContext.Current.CancellationToken)).Should().NotContain("value=\"child\"");
     }
