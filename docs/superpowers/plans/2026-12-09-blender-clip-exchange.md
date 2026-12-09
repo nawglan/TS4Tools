@@ -399,10 +399,11 @@ Script mode `build <in.json> <out.blend>`:
 CLI:
 
 ```
-ts4tools blender export <package> <clip> <out.blend> [--rig <name|key>] [--rigs <path>[,..]] [--blender <path>] [--timeout <seconds>] [--force]
+ts4tools blender export [<package>] <clip> <out.blend> [--rig <name|key>] [--rigs <path>[,..]] [--blender <path>] [--timeout <seconds>] [--force]
 ts4tools blender export-rig <rig> <out.blend> [--rigs <path>[,..]] [--blender <path>] [--timeout <seconds>] [--force]
 ```
 
+- With three positionals, the first is the package that holds the clip. With two, the clip is looked for in the game install of `GameInstallLocator.Find()` (Task 10): first in `Data/Client/ClientFullBuild0.package`, then in each other package of `GameInstall.Roots`. Print `note: clip <key> from <package path>` on stderr. With no game install, the error says `give the package of the clip, or set TS4TOOLS_GAME_DIR`.
 - `<clip>` is a key in any form that `KeyFormat` accepts, or a clip name. A name gives type `0x6B20C4F3` and instance `FNV64CLIP.GetHash(name)`.
 - `<rig>` and `--rig` are a key, or a rig name. A name gives type `0x8EAF13DE` and instance `FnvHash.Fnv64Lower(name)`.
 - Without `--rig`, the rig comes from the letters of the clip name before its first `_`: `a` gives `auRig`, `c` gives `cuRig`. Any other start is a usage error that asks for `--rig`.
@@ -420,7 +421,7 @@ ts4tools blender export-rig <rig> <out.blend> [--rigs <path>[,..]] [--blender <p
 - [ ] **Step 2: Run them and make sure that they fail.**
 - [ ] **Step 3: Implement mode `build` and `BuildAsync`.**
 - [ ] **Step 4: Run the library tests.** Expected: PASS.
-- [ ] **Step 5: Write the failing CLI tests**: `Export_GameClip_WritesBlend` (dance clip by key, `--rigs` unused because the rig is in the same package, output in a temporary folder named `my files é`. Assert the stdout line and that `ReadAsync` of the result has 166 ticks), `Export_ByClipName`, `Export_ExistingOutput_NeedsForce`, `Export_UnknownPrefix_AsksForRig` (a package built in the test with a clip named `zz_x`), `Export_RigNotFound_NamesThePlaces`, `Export_UndecodableChannel_NamesTheType` (a clip built in the test with a channel of type `F4HighPrecisionNormalizedQuaternion` and a two-bone rig), `ExportRig_WritesRig` (`cuRig` with `--rigs` set to the game package), `ExportRig_WithoutRigs_FindsTheGameInstall` (needs the game: no `--rigs`, `TS4TOOLS_GAME_DIR` set in the environment of the test run, stderr has the `note:` line), `Export_NoRigAnywhere_NamesTheOptionAndTheVariable` (use the internal overload of the command that takes a `Func<GameInstall?>`, so that the test does not depend on the machine).
+- [ ] **Step 5: Write the failing CLI tests**: `Export_GameClip_WritesBlend` (dance clip by key, `--rigs` unused because the rig is in the same package, output in a temporary folder named `my files é`. Assert the stdout line and that `ReadAsync` of the result has 166 ticks), `Export_ByClipName`, `Export_WithoutPackage_FindsTheClipInTheGameInstall` (needs the game: two positionals, the dance clip by name, stderr has the `note: clip` line), `Export_ExistingOutput_NeedsForce`, `Export_UnknownPrefix_AsksForRig` (a package built in the test with a clip named `zz_x`), `Export_RigNotFound_NamesThePlaces`, `Export_UndecodableChannel_NamesTheType` (a clip built in the test with a channel of type `F4HighPrecisionNormalizedQuaternion` and a two-bone rig), `ExportRig_WritesRig` (`cuRig` with `--rigs` set to the game package), `ExportRig_WithoutRigs_FindsTheGameInstall` (needs the game: no `--rigs`, `TS4TOOLS_GAME_DIR` set in the environment of the test run, stderr has the `note:` line), `Export_NoRigAnywhere_NamesTheOptionAndTheVariable` (use the internal overload of the command that takes a `Func<GameInstall?>`, so that the test does not depend on the machine).
 - [ ] **Step 6: Run them and make sure that they fail. Implement the two actions. Run all Blender tests.** Run: `TS4TOOLS_BLENDER=... TS4TOOLS_GAME_DIR=... dotnet test tests/TS4Tools.Blender.Tests tests/TS4Tools.Cli.Tests --filter "FullyQualifiedName~Blend"`. Expected: PASS.
 - [ ] **Step 7: Commit** (`feat(cli): export a clip or a rig to a .blend`).
 
@@ -538,14 +539,15 @@ Write the text by the rules of the `simple-english` skill. Take each command, op
 - [ ] **Step 2: `AGENTS.md`, the command table.** Add one row for each of `blender check`, `blender export`, `blender export-rig` and `blender import`, with the usage line and a purpose of under 15 words.
 - [ ] **Step 3: `AGENTS.md`, a new section "Animations in Blender"** after "Common tasks". It tells an agent how to use the feature:
   - What it needs: Blender 4.5 or later, found by `--blender`, `TS4TOOLS_BLENDER` or `PATH`. `$T blender check` shows what the tool found.
+  - Where game data comes from: the tool finds the game install by `TS4TOOLS_GAME_DIR`, Steam's library list, the EA app registry entry or the default folders, and prints which folder it used. `--rigs`, `--base` and the package argument of `export` name other places.
   - The workflow as a command block, run for real before it goes in:
 
     ```bash
     $T blender check                                             # 1. is Blender there?
-    $T blender export game.package a_some_clip_x adult.blend     # 2. clip and rig -> .blend
-    $T blender export-rig cuRig child.blend --rigs "<game folder>"   # 3. a target rig, if you move to another rig
+    $T blender export a_some_clip_x adult.blend                  # 2. clip and rig -> .blend (the clip and the rig come from the game install)
+    $T blender export-rig cuRig child.blend                      # 3. a target rig, if you move to another rig
     #                                                              4. edit in Blender, or run a transfer script on the files
-    $T blender import result.blend mymod.package a_some_clip_x --base "<game folder>" --name c_some_clip_x --output out.package
+    $T blender import result.blend mymod.package a_some_clip_x --name c_some_clip_x --output out.package
     $T scan out.package --roundtrip                              # 5. the result still parses and round-trips
     ```
   - What the `.blend` holds: one armature named `rig` with the game bone names, one action with the clip name, 30 frames per second, frame 0 is tick 0, no body mesh.
