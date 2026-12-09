@@ -9,47 +9,113 @@ namespace TS4Tools.UI.Services;
 /// <summary>How a scan of the game clips ended.</summary>
 public enum AsmGameScanStatus
 {
-    /// <summary>The game was found and its clips were read.</summary>
+    /// <summary>
+    /// The game was found and clips were read. <see cref="AsmGameScan.Skipped"/> tells how many package files were
+    /// not readable: when it is above 0, the clips are not complete.
+    /// </summary>
     Found,
 
-    /// <summary>No game folder is set and the tool found no game.</summary>
+    /// <summary>No game folder is named and the tool found no game.</summary>
     NotFound,
 
-    /// <summary>The game folder of the settings does not hold the base package of the game, so it is not the game.</summary>
+    /// <summary>
+    /// The folder that the user named (in the settings, or in the variable TS4TOOLS_GAME_DIR) does not hold the base
+    /// package of the game, so it is not the game.
+    /// </summary>
     NotAGameFolder,
 
     /// <summary>The game folder was found, but its clips were not read.</summary>
     Failed,
 }
 
-/// <summary>The outcome of a scan of the game clips.</summary>
-/// <param name="Status">How the scan ended.</param>
-/// <param name="Clips">Clip instance to pack label. Null unless the status is <see cref="AsmGameScanStatus.Found"/>.</param>
-/// <param name="Folder">The game folder that was used, or null when none was found.</param>
-/// <param name="Packages">The number of package files below the game folder.</param>
-/// <param name="Skipped">The number of package files that were not readable.</param>
-/// <param name="Detail">Why a scan failed, without the profile folder of the user. Null for the other states.</param>
-public sealed record AsmGameScan(AsmGameScanStatus Status, IReadOnlyDictionary<ulong, string>? Clips, string? Folder,
-    int Packages, int Skipped, string? Detail)
+/// <summary>
+/// The outcome of a scan of the game clips. Each outcome is made by one of the four members
+/// <see cref="Found"/>, <see cref="NotFound"/>, <see cref="NotAGameFolder"/> and <see cref="Failed"/>, so that an
+/// outcome always has what its status needs.
+/// </summary>
+public sealed class AsmGameScan
 {
-    /// <summary>A scan that found the game, for a caller that has the clips already (tests).</summary>
-    public static AsmGameScan Of(IReadOnlyDictionary<ulong, string> clips)
+    private static readonly IReadOnlyDictionary<ulong, string> NoClips = new Dictionary<ulong, string>();
+
+    private AsmGameScan(AsmGameScanStatus status, IReadOnlyDictionary<ulong, string> clips, string? folder, int packages,
+        int skipped, string? detail, bool fromVariable)
     {
-        ArgumentNullException.ThrowIfNull(clips);
-        return new(AsmGameScanStatus.Found, clips, null, 0, 0, null);
+        Status = status;
+        Clips = clips;
+        Folder = folder;
+        Packages = packages;
+        Skipped = skipped;
+        Detail = detail;
+        FromVariable = fromVariable;
     }
 
-    /// <summary>No game folder is set, and the tool found no game.</summary>
-    public static AsmGameScan NotFound { get; } = new(AsmGameScanStatus.NotFound, null, null, 0, 0, null);
+    /// <summary>How the scan ended.</summary>
+    public AsmGameScanStatus Status { get; }
+
+    /// <summary>Clip instance to pack label. Empty unless the status is <see cref="AsmGameScanStatus.Found"/>.</summary>
+    public IReadOnlyDictionary<ulong, string> Clips { get; }
+
+    /// <summary>The game folder that was used or refused, or null when none is known.</summary>
+    public string? Folder { get; }
+
+    /// <summary>The number of package files below the game folder.</summary>
+    public int Packages { get; }
+
+    /// <summary>The number of package files that were not readable. Above 0, the clips of a found game are not complete.</summary>
+    public int Skipped { get; }
+
+    /// <summary>Why a scan failed, without the profile folder of the user. Null for the other states.</summary>
+    public string? Detail { get; }
+
+    /// <summary>
+    /// For <see cref="AsmGameScanStatus.NotAGameFolder"/>: true when the folder comes from the variable
+    /// TS4TOOLS_GAME_DIR, false when it comes from the settings.
+    /// </summary>
+    public bool FromVariable { get; }
+
+    /// <summary>No game folder is named, and the tool found no game.</summary>
+    public static AsmGameScan NotFound { get; } = new(AsmGameScanStatus.NotFound, NoClips, null, 0, 0, null, false);
+
+    /// <summary>The game was found and clips were read.</summary>
+    /// <exception cref="ArgumentException">
+    /// There is no clip. The game has clips, so a scan that read none is <see cref="Failed"/>, not a check.
+    /// </exception>
+    public static AsmGameScan Found(IReadOnlyDictionary<ulong, string> clips, string? folder = null, int packages = 0, int skipped = 0)
+    {
+        ArgumentNullException.ThrowIfNull(clips);
+        if (clips.Count == 0)
+            throw new ArgumentException("A scan that found the game has clips.", nameof(clips));
+        return new(AsmGameScanStatus.Found, clips, folder, packages, skipped, null, false);
+    }
+
+    /// <summary>The folder that the user named is not the game.</summary>
+    /// <param name="folder">The folder.</param>
+    /// <param name="fromVariable">True when the variable TS4TOOLS_GAME_DIR named it, false for the settings.</param>
+    public static AsmGameScan NotAGameFolder(string folder, bool fromVariable = false)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(folder);
+        return new(AsmGameScanStatus.NotAGameFolder, NoClips, folder, 0, 0, null, fromVariable);
+    }
+
+    /// <summary>The clips of the game were not read.</summary>
+    /// <param name="detail">Why, without the profile folder of the user.</param>
+    /// <param name="folder">The game folder, when one was found.</param>
+    /// <param name="packages">The number of package files below it.</param>
+    /// <param name="skipped">The number of package files that were not readable.</param>
+    public static AsmGameScan Failed(string detail, string? folder = null, int packages = 0, int skipped = 0)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(detail);
+        return new(AsmGameScanStatus.Failed, NoClips, folder, packages, skipped, detail, false);
+    }
 }
 
 /// <summary>Finds the clips of the installed game. It only reads: it never writes to the game folder.</summary>
 public static class AsmGameClipScan
 {
     /// <summary>
-    /// The file that makes a folder the game folder, below the folder. <see cref="GameInstallLocator"/> has the
-    /// same test for a game that it finds (its <c>IsGameFolder</c> is private). Keep the two the same, so that a
-    /// folder gets one answer in the settings and in TS4TOOLS_GAME_DIR.
+    /// The file that makes a folder the game folder, below the folder. This is a copy of a private rule of
+    /// <see cref="GameInstallLocator"/> (<c>IsGameFolder</c>), so that a folder gets one answer in the settings and
+    /// in TS4TOOLS_GAME_DIR. Replace it when the locator has a public entry for a named folder.
     /// </summary>
     private static readonly string BasePackage = Path.Combine("Data", "Client", "ClientFullBuild0.package");
 
@@ -61,44 +127,65 @@ public static class AsmGameClipScan
     /// when one is set, else the folder that <see cref="GameInstallLocator.Find()"/> finds.
     /// </summary>
     /// <remarks>
-    /// A folder of the settings must hold <c>Data/Client/ClientFullBuild0.package</c>. When it does not, the tool
-    /// does not use another folder in silence: the scan ends as <see cref="AsmGameScanStatus.NotAGameFolder"/>. A
-    /// folder that ends in <c>.app</c> (macOS, in any letter case, with or without a separator at its end) stands
-    /// for its <c>Contents</c> folder. On macOS the packs are in
-    /// <c>&lt;dir&gt;/The Sims 4 Packs</c> beside <c>&lt;dir&gt;/The Sims 4.app</c>, and the scan reads them too.
+    /// <para>A folder of the settings must be a full path and must hold
+    /// <c>Data/Client/ClientFullBuild0.package</c>. When it does not, the tool does not use another folder in
+    /// silence: the scan ends as <see cref="AsmGameScanStatus.NotAGameFolder"/>. A folder that ends in <c>.app</c>
+    /// (macOS, in any letter case, with or without a separator at its end) stands for its <c>Contents</c> folder.
+    /// On macOS the packs are in <c>&lt;dir&gt;/The Sims 4 Packs</c> beside <c>&lt;dir&gt;/The Sims 4.app</c>, and
+    /// the scan reads them too.</para>
+    /// <para>The locator gives no game when the variable TS4TOOLS_GAME_DIR names a folder that is not the game. The
+    /// scan then ends as <see cref="AsmGameScanStatus.NotAGameFolder"/> for that folder, so that the user learns
+    /// which name was refused.</para>
+    /// <para>The scan does not follow a link to a folder or to a file, so it does not leave the game folder and
+    /// cannot run in a circle.</para>
+    /// <para>The method lists the folder before its first await. Call it from a thread pool thread, as
+    /// <see cref="Shared(AppSettings)"/> does.</para>
     /// </remarks>
-    public static Task<AsmGameScan> ScanAsync(AppSettings settings, CancellationToken cancellationToken) =>
-        ScanAsync(settings, GameInstallLocator.Find, cancellationToken);
+    internal static Task<AsmGameScan> ScanAsync(AppSettings settings, CancellationToken cancellationToken) =>
+        ScanAsync(settings, GameInstallLocator.Find, Environment.GetEnvironmentVariable, cancellationToken);
 
     /// <summary>
-    /// Like <see cref="ScanAsync(AppSettings, CancellationToken)"/>, with the lookup of the game replaced (tests pass
-    /// one, so that they do not read the registry or a real install).
+    /// Like <see cref="ScanAsync(AppSettings, CancellationToken)"/>, with the lookup of the game and the read of an
+    /// environment variable replaced (tests pass them, so that they do not read the registry, a real install or the
+    /// variables of the machine).
     /// </summary>
-    internal static async Task<AsmGameScan> ScanAsync(AppSettings settings, Func<GameInstall?> findGame, CancellationToken cancellationToken)
+    internal static async Task<AsmGameScan> ScanAsync(AppSettings settings, Func<GameInstall?> findGame,
+        Func<string, string?> environment, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(findGame);
+        ArgumentNullException.ThrowIfNull(environment);
 
-        string? folder;
+        string folder;
         IReadOnlyList<string> roots;
         if (!string.IsNullOrWhiteSpace(settings.GameInstallFolder))
         {
+            // A path that is not full depends on the folder that the application was started in.
+            if (!Path.IsPathFullyQualified(settings.GameInstallFolder))
+                return AsmGameScan.NotAGameFolder(settings.GameInstallFolder);
             folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(settings.GameInstallFolder));
             if (folder.EndsWith(".app", StringComparison.OrdinalIgnoreCase))
                 folder = Path.Combine(folder, "Contents");
             if (!File.Exists(Path.Combine(folder, BasePackage)))
-                return new AsmGameScan(AsmGameScanStatus.NotAGameFolder, null, folder, 0, 0, null);
+                return AsmGameScan.NotAGameFolder(folder);
             roots = MacPacksFolder(folder) is { } packs ? [folder, packs] : [folder];
         }
         else
         {
             if (findGame() is not { } install)
-                return AsmGameScan.NotFound;
+            {
+                // The locator refuses a variable that names a folder that is not the game, and gives null.
+                string? named = environment(GameInstallLocator.EnvironmentVariable);
+                return string.IsNullOrWhiteSpace(named) ? AsmGameScan.NotFound : AsmGameScan.NotAGameFolder(named, fromVariable: true);
+            }
             folder = install.Path;
             roots = install.Roots;
         }
 
         var packages = roots.SelectMany(FromFolder).ToList();
+        if (packages.Count == 0)
+            return AsmGameScan.Failed("no package file was found below the game folder", folder);
+
         var clips = new Dictionary<ulong, string>();
         int skipped = 0;
         foreach (var (path, pack) in packages)
@@ -122,27 +209,36 @@ public static class AsmGameClipScan
         if (clips.Count == 0)
         {
             string detail = string.Create(CultureInfo.InvariantCulture,
-                $"no clip was read from {packages.Count} package file(s), of which {skipped} could not be read");
-            return new AsmGameScan(AsmGameScanStatus.Failed, null, folder, packages.Count, skipped, detail);
+                $"no clip was read from {Count(packages.Count, "package file")}, of which {skipped} could not be read");
+            return AsmGameScan.Failed(detail, folder, packages.Count, skipped);
         }
-        return new AsmGameScan(AsmGameScanStatus.Found, clips, folder, packages.Count, skipped, null);
+        return AsmGameScan.Found(clips, folder, packages.Count, skipped);
     }
+
+    /// <summary>A number with its noun, for a message: "1 package file", "2 package files".</summary>
+    internal static string Count(int number, string noun) =>
+        string.Create(CultureInfo.InvariantCulture, $"{number} {noun}{(number == 1 ? "" : "s")}");
 
     /// <summary>
     /// The shared scan: the first call starts it on a thread pool thread, later calls get the same task. A scan
     /// that found the game and read each package is kept until <see cref="ResetShared"/>. Each other outcome is not
     /// kept, so that the next call scans again: also a scan that found the game and could not read some packages
-    /// (a drive that went away in the middle), because its clips are not complete. The task never fails: an error
-    /// gives <see cref="AsmGameScanStatus.Failed"/>.
+    /// (a drive that went away in the middle), because its clips are not complete. A package file that is never
+    /// readable makes each call scan again; the outcome gives the number of such files. The task never fails: an
+    /// error gives <see cref="AsmGameScanStatus.Failed"/> and one entry in the crash log.
     /// </summary>
     public static Task<AsmGameScan> Shared(AppSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        return Shared(() => ScanAsync(settings, CancellationToken.None));
+        return Shared(() => ScanAsync(settings, CancellationToken.None),
+            ex => CrashLog.Write("AsmGameClipScan", ex, terminating: false));
     }
 
-    /// <summary><see cref="Shared(AppSettings)"/> with the scan replaced (for tests).</summary>
-    internal static Task<AsmGameScan> Shared(Func<Task<AsmGameScan>> scanGame)
+    /// <summary>
+    /// <see cref="Shared(AppSettings)"/> with the scan and the log of an error replaced (for tests, which must not
+    /// write to the crash log of the user).
+    /// </summary>
+    internal static Task<AsmGameScan> Shared(Func<Task<AsmGameScan>> scanGame, Action<Exception>? logError = null)
     {
         ArgumentNullException.ThrowIfNull(scanGame);
         lock (SharedLock)
@@ -160,8 +256,8 @@ public static class AsmGameClipScan
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    Debug.WriteLine($"[TS4Tools] The scan of the game clips failed: {ErrorText.Full(ex)}");
-                    result = new AsmGameScan(AsmGameScanStatus.Failed, null, null, 0, 0, ErrorText.Of(ex));
+                    logError?.Invoke(ex);
+                    result = AsmGameScan.Failed(ErrorText.Of(ex));
                 }
                 // Keep only a complete scan of the game. Forget another outcome, but only if the cache still holds
                 // this scan (a reset may have started another).
@@ -187,15 +283,17 @@ public static class AsmGameClipScan
 
     /// <summary>
     /// The packs folder of a macOS install: <c>&lt;dir&gt;/The Sims 4 Packs</c> for the game folder
-    /// <c>&lt;dir&gt;/The Sims 4.app/Contents</c>, when it exists. <see cref="GameInstallLocator"/> has the same rule
-    /// for a game that it finds; this one is for the folder of the settings.
+    /// <c>&lt;dir&gt;/The Sims 4.app/Contents</c>, when it exists. The names are compared without letter case, as
+    /// the test for <c>.app</c> is, because the folder of the settings is text that a user types. This is a copy of
+    /// a private rule of <see cref="GameInstallLocator"/> (<c>MacPacksFolder</c>), for the folder of the settings.
+    /// Replace it when the locator has a public entry for a named folder.
     /// </summary>
     private static string? MacPacksFolder(string game)
     {
         string contents = Path.TrimEndingDirectorySeparator(game);
-        if (!Path.GetFileName(contents).Equals("Contents", StringComparison.Ordinal)) return null;
+        if (!Path.GetFileName(contents).Equals("Contents", StringComparison.OrdinalIgnoreCase)) return null;
         string? app = Path.GetDirectoryName(contents);
-        if (app is null || !app.EndsWith(".app", StringComparison.Ordinal)) return null;
+        if (app is null || !app.EndsWith(".app", StringComparison.OrdinalIgnoreCase)) return null;
         string? parent = Path.GetDirectoryName(app);
         if (parent is null) return null;
         string packs = Path.Combine(parent, Path.GetFileNameWithoutExtension(app) + " Packs");
@@ -205,7 +303,14 @@ public static class AsmGameClipScan
     private static List<(string Path, string Pack)> FromFolder(string root)
     {
         var result = new List<(string, string)>();
-        var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, MatchCasing = MatchCasing.CaseInsensitive };
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            MatchCasing = MatchCasing.CaseInsensitive,
+            // A link can point out of the game folder or back into it. The game has none of its own.
+            AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint,
+        };
         foreach (string file in Directory.EnumerateFiles(root, "*.package", options).Order(StringComparer.Ordinal))
             result.Add((file, PackLabel(root, file)));
         return result;

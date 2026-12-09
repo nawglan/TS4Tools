@@ -44,7 +44,9 @@ public sealed class AsmViewerCommandTests : IAsyncDisposable
                 _opened.Add(viewModel);
                 return true;
             },
-            AsmGameClipsSource = gameClips ?? (() => Task.FromResult(AsmGameScan.Of(new Dictionary<ulong, string>()))),
+            // The default is a game that has none of the clips of the fixture.
+            AsmGameClipsSource = gameClips ?? (() => Task.FromResult(
+                AsmGameScan.Found(new Dictionary<ulong, string> { [AsmDocument.InstanceOf("some_game_clip_x")] = "Data" }))),
         };
         await _vm.AttachPackageAsync(_package, "");
         return _vm;
@@ -135,13 +137,13 @@ public sealed class AsmViewerCommandTests : IAsyncDisposable
         viewer.Problems.Should().Contain(p => p.Rule == "ASM041" && p.Message.Contains("a_wave_x", StringComparison.Ordinal),
             "the clip is not in the package, and the game is not checked yet");
 
-        scan.SetResult(new AsmGameScan(AsmGameScanStatus.Found,
-            new Dictionary<ulong, string> { [AsmDocument.InstanceOf("a_wave_x")] = "EP01" }, "/games/The Sims 4", 12, 1, null));
+        scan.SetResult(AsmGameScan.Found(
+            new Dictionary<ulong, string> { [AsmDocument.InstanceOf("a_wave_x")] = "EP01" }, "/games/The Sims 4", 12, 1));
         await vm.AsmGameClipsTask;
 
         viewer.GameScanEnded.Should().BeTrue();
         viewer.ProblemsNote.Should().Be(
-            "Clips are checked in this package and in the installed game. Game folder: /games/The Sims 4 (12 package files, 1 clips, 1 files not readable).");
+            "Clips are checked in this package and in the installed game. Game folder: /games/The Sims 4 (12 package files, 1 clip, 1 file not readable).");
         viewer.Problems.Should().NotContain(p => p.Message.Contains("a_wave_x", StringComparison.Ordinal), "the game has the clip");
     }
 
@@ -158,7 +160,8 @@ public sealed class AsmViewerCommandTests : IAsyncDisposable
 
         var viewer = _opened.Should().ContainSingle().Subject;
         viewer.GameScanEnded.Should().BeTrue();
-        viewer.ProblemsNote.Should().Be("The scan of the installed game failed (disk gone), so clips are checked in this package only.");
+        viewer.ProblemsNote.Should().Be(
+            "The scan of the installed game failed (disk gone), so clips are checked in this package only. Make sure that the game folder is readable, then open the viewer again.");
     }
 
     [Fact]

@@ -52,7 +52,7 @@ public class AsmViewerRealDataTests(ITestOutputHelper output)
                 var vm = new AsmViewerViewModel(AsmDocument.Parse(data), entry.Key.ToString(), new AsmClipIndex([]));
                 foreach (var node in vm.Nodes)
                     vm.SelectStateCommand.Execute(node.Name);
-                vm.SetGameClips(null);
+                vm.SetGameScan(AsmGameScan.NotFound);
                 if (vm.Nodes.Count < 2)
                     failures.Add($"{entry.Key}: {vm.Nodes.Count} boxes");
                 opened++;

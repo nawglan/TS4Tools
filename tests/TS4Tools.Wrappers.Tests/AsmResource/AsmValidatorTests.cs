@@ -109,6 +109,24 @@ public class AsmValidatorTests
     }
 
     [Fact]
+    public void TheFindingsOfTwoRunsOnTheSameDocument_AreEqual_AlsoWithStates()
+    {
+        string xml = Edit("parameter=\"x:age\"", "parameter=\"x:nope\"");
+
+        var first = Check(xml);
+        var second = Check(xml);
+
+        first.Should().Contain(i => i.States.Count > 0, "the test needs a finding with a state");
+        first.SequenceEqual(second).Should().BeTrue("a finding compares its states by content");
+        first.Select(i => i.GetHashCode()).Should().Equal(second.Select(i => i.GetHashCode()));
+        new HashSet<AsmIssue>(first).IsSupersetOf(second).Should().BeTrue();
+
+        var withState = first.First(i => i.States.Count > 0);
+        (withState with { States = ["Other"] }).Should().NotBe(withState, "another state is another finding");
+        (withState with { States = [.. withState.States] }).Should().Be(withState);
+    }
+
+    [Fact]
     public void Validate_GivesNoStateForAConnectionProblem()
     {
         Check(Edit("<Connection from=\"Sit\" to=\"exit\" />", "<Connection from=\"Sit\" to=\"Gone\" />"))

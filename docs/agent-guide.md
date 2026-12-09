@@ -719,26 +719,30 @@ It shows the text in the editor, also text that is not committed. It does not co
 The viewer checks each clip in the open package and in the installed game. A clip that is in neither is a warning.
 
 The setting `GameInstallFolder` tells the viewer where the game is. In the settings dialog it is the row "Game folder".
-The folder must hold `Data/Client/ClientFullBuild0.package`, the same test as for a game that the tool finds. A folder
-that ends in `.app` (macOS) stands for its `Contents` folder. The viewer
-reads all `*.package` files below that folder. On macOS it also reads the packs folder beside the app (see "Game
-folders"). When the folder of the setting is not the game, the viewer does not use another folder: the line above the
-problems says that the folder is not the game.
+The folder must be a full path and must hold `Data/Client/ClientFullBuild0.package`, the same test as for a game that
+the tool finds. A folder that ends in `.app` (macOS) stands for its `Contents` folder. The viewer reads all
+`*.package` files below that folder. It does not follow a link to a folder or a file, so it reads the game folder
+only. On macOS it also reads the packs folder beside the app (see "Game folders"). When the folder of the setting is
+not the game, the viewer does not use another folder: the line above the problems says that the folder is not the game.
 
 When the setting is empty, the tool looks for The Sims 4 with `GameInstallLocator.Find()` (`TS4Tools.Core`). The
 order is: the variable `TS4TOOLS_GAME_DIR`, the Steam libraries (also a library on another disk, from Steam's
-`libraryfolders.vdf`), the EA app entry in the Windows registry, and the default folders. A variable that names a
-folder that is not the game gives "not found". On macOS the default folders are `/Applications/The Sims 4.app` and
-`~/Applications/The Sims 4.app`. An EA app install in `/Applications/EA Games` (see "Game folders") is not among them,
-so it needs the setting or the variable.
+`libraryfolders.vdf`), the EA app entry in the Windows registry, and the default folders. When the variable names a
+folder that is not the game, the tool does not look further, and the line above the problems names the variable. On
+macOS the default folders are `/Applications/The Sims 4.app` and `~/Applications/The Sims 4.app`. An EA app install in
+`/Applications/EA Games` (see "Game folders") is not among them, so it needs the setting or the variable.
 
 The line above the problems says how the scan ended: the game folder with the number of package files and clips, the
-game was not found, the folder is not the game, or the scan failed with its reason. A scan that reads no clip counts
-as failed, not as a check of the game. Until the scan ends, and in each case but the first, the viewer checks the clips
-in the open package only, and a missing clip is a note. A scan that found the game and read each package file is kept,
-and the next viewer windows use it. Each other result is not kept, so the next viewer window scans again. That
-includes a scan that could not read some package files: the note gives their number. A changed game folder applies
-to the next viewer window. A viewer window that is open keeps its result.
+game was not found, the named folder is not the game, or the scan failed with its reason. A scan that reads no clip
+counts as failed, not as a check of the game. An error in the scan also gets one entry in the crash log of the
+application. Until the scan ends, and in each case but the first, the viewer checks the clips in the open package only,
+and a missing clip is a note.
+
+A scan that found the game and read each package file is kept, and the next viewer windows use it. Each other result
+is not kept, so the next viewer window scans again. That includes a scan that could not read some package files: the
+note gives their number. A package file that is never readable therefore makes each viewer window scan again (about
+one to two seconds in the background for a full install). A changed game folder applies to the next viewer window. A
+viewer window that is open keeps its result.
 
 #### Batch edits: `scripts/asm_batch.py`
 

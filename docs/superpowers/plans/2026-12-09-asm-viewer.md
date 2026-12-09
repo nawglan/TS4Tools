@@ -1,5 +1,9 @@
 # State Machine Viewer Implementation Plan
 
+> **Status: built.** Reviews changed the clip scan after this plan was written: the game lookup, the outcome of
+> the scan, its cache and the texts of the note. The design document (section "Clip check") and
+> `docs/agent-guide.md` describe the code as it is. Do not build from the scan parts of this plan.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A read-only window in TS4Tools.UI that shows one animation state machine as a diagram, with an inspector for the selected state and the list of problems from the checker.

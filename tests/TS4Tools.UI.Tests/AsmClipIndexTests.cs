@@ -78,8 +78,9 @@ public sealed class AsmClipIndexTests : IDisposable
 
     private static readonly CancellationToken None = CancellationToken.None;
 
-    private static Task<AsmGameScan> ScanAsync(AppSettings settings, GameInstall? found = null) =>
-        AsmGameClipScan.ScanAsync(settings, () => found, None);
+    // No test reads the registry, a real install or the variables of the machine: all three come from here.
+    private static Task<AsmGameScan> ScanAsync(AppSettings settings, GameInstall? found = null, string? variable = null) =>
+        AsmGameClipScan.ScanAsync(settings, () => found, name => name == GameInstallLocator.EnvironmentVariable ? variable : null, None);
 
     [Fact]
     public async Task Scan_OfTheFolderOfTheSettings_ReadsTheClips_WithThePackLabel_AndCountsWhatItRead()
@@ -109,7 +110,7 @@ public sealed class AsmClipIndexTests : IDisposable
         var missing = await ScanAsync(new AppSettings { GameInstallFolder = Path.Combine(_temp, "nope") }, realGame);
 
         notGame.Status.Should().Be(AsmGameScanStatus.NotAGameFolder);
-        notGame.Clips.Should().BeNull("the clips of mods must not count as game clips");
+        notGame.Clips.Should().BeEmpty("the clips of mods must not count as game clips");
         notGame.Folder.Should().Be(Path.GetFullPath(mods));
         missing.Status.Should().Be(AsmGameScanStatus.NotAGameFolder, "a folder that does not exist is not replaced by the lookup");
     }
@@ -117,23 +118,71 @@ public sealed class AsmClipIndexTests : IDisposable
     [Fact]
     public async Task Scan_WithoutASetting_UsesTheGameThatTheLookupFinds_WithAllItsRoots()
     {
+        // The game and its second root are two folders in the folder of the test.
+        string game = Path.Combine(_temp, "game");
+        string packs = Path.Combine(_temp, "packs");
+        await WritePackageAsync(Path.Combine(game, "Data", "Client", "ClientFullBuild0.package"),
+            new ResourceKey(AsmDocument.ClipTypeId, 0, Id("a_stand_x")));
+        await WritePackageAsync(Path.Combine(packs, "EP02", "Clips.package"), new ResourceKey(AsmDocument.ClipTypeId, 0, Id("a_ski_x")));
+
+        var found = await ScanAsync(new AppSettings(), new GameInstall(game, [game, packs], "Steam"));
+        var none = await ScanAsync(new AppSettings());
+
+        found.Status.Should().Be(AsmGameScanStatus.Found);
+        found.Clips.Should().BeEquivalentTo(new Dictionary<ulong, string> { [Id("a_ski_x")] = "EP02", [Id("a_stand_x")] = "Data" });
+        found.Folder.Should().Be(game);
+        none.Should().BeSameAs(AsmGameScan.NotFound);
+    }
+
+    [Fact]
+    public async Task Scan_WithAVariableThatNamesAFolderThatIsNotTheGame_NamesTheVariable()
+    {
+        // The locator gives no game for such a variable. The scan says which name was refused.
+        var scan = await ScanAsync(new AppSettings(), found: null, variable: "/somewhere/else");
+
+        scan.Status.Should().Be(AsmGameScanStatus.NotAGameFolder);
+        scan.FromVariable.Should().BeTrue();
+        scan.Folder.Should().Be("/somewhere/else");
+    }
+
+    [Fact]
+    public async Task Scan_WithAFolderOfTheSettingsThatIsNotAFullPath_IsNotTheGame()
+    {
+        var scan = await ScanAsync(new AppSettings { GameInstallFolder = Path.Combine("relative", "game") });
+
+        scan.Status.Should().Be(AsmGameScanStatus.NotAGameFolder);
+        scan.FromVariable.Should().BeFalse();
+        scan.Folder.Should().Be(Path.Combine("relative", "game"), "a path that is not full is not resolved against the start folder");
+    }
+
+    [Fact]
+    public async Task Scan_DoesNotFollowALinkToAFolder()
+    {
         await MakeGameFolderAsync();
-        string packs = Path.Combine(_temp, "..", Path.GetFileName(_temp) + "-packs");
+        string outside = Path.Combine(_temp + "-outside");
         try
         {
-            await WritePackageAsync(Path.Combine(packs, "EP02", "Clips.package"), new ResourceKey(AsmDocument.ClipTypeId, 0, Id("a_ski_x")));
+            await WritePackageAsync(Path.Combine(outside, "mod.package"), new ResourceKey(AsmDocument.ClipTypeId, 0, Id("mod_clip_x")));
+            try
+            {
+                // A link out of the game folder, and a link back to the game folder (a circle).
+                Directory.CreateSymbolicLink(Path.Combine(_temp, "Mods"), outside);
+                Directory.CreateSymbolicLink(Path.Combine(_temp, "Data", "loop"), _temp);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+            {
+                Assert.Skip("this system does not let the test make a link to a folder");
+            }
 
-            var found = await ScanAsync(new AppSettings(), new GameInstall(_temp, [_temp, packs], "Steam"));
-            var none = await ScanAsync(new AppSettings());
+            var scan = await ScanAsync(new AppSettings { GameInstallFolder = _temp });
 
-            found.Status.Should().Be(AsmGameScanStatus.Found);
-            found.Clips.Should().Contain(Id("a_ski_x"), "EP02").And.Contain(Id("a_stand_x"), "Data");
-            found.Folder.Should().Be(_temp);
-            none.Should().BeSameAs(AsmGameScan.NotFound);
+            scan.Status.Should().Be(AsmGameScanStatus.Found);
+            scan.Packages.Should().Be(3, "the three package files of the game, each one time");
+            scan.Clips.Should().NotContainKey(Id("mod_clip_x"), "a file behind a link is not in the game folder");
         }
         finally
         {
-            if (Directory.Exists(packs)) Directory.Delete(packs, recursive: true);
+            if (Directory.Exists(outside)) Directory.Delete(outside, recursive: true);
         }
     }
 
@@ -156,6 +205,16 @@ public sealed class AsmClipIndexTests : IDisposable
         fromApp.Folder.Should().Be(Path.Combine(Path.GetFullPath(app), "Contents"));
         fromApp.Clips.Should().BeEquivalentTo(new Dictionary<ulong, string> { [Id("a_stand_x")] = "Data", [Id("a_swim_x")] = "EP01" });
         fromContents.Clips.Should().BeEquivalentTo(fromApp.Clips);
+        // Text that a user types can have another letter case. The packs folder must be read then too.
+        string upper = Path.Combine(_temp, "Upper", "The Sims 4.APP");
+        await WritePackageAsync(Path.Combine(upper, "Contents", "Data", "Client", "ClientFullBuild0.package"),
+            new ResourceKey(AsmDocument.ClipTypeId, 0, Id("a_stand_x")));
+        await WritePackageAsync(Path.Combine(_temp, "Upper", "The Sims 4 Packs", "EP01", "Clips.package"),
+            new ResourceKey(AsmDocument.ClipTypeId, 0, Id("a_swim_x")));
+        var otherCase = await ScanAsync(new AppSettings { GameInstallFolder = upper });
+        otherCase.Status.Should().Be(AsmGameScanStatus.Found);
+        otherCase.Clips.Should().BeEquivalentTo(fromApp.Clips, "the packs folder beside The Sims 4.APP is read");
+
         withSeparator.Status.Should().Be(AsmGameScanStatus.Found);
         withSeparator.Folder.Should().Be(fromApp.Folder);
         withSeparator.Clips.Should().BeEquivalentTo(fromApp.Clips);
@@ -230,10 +289,37 @@ public sealed class AsmClipIndexTests : IDisposable
         var unreadable = await ScanAsync(new AppSettings { GameInstallFolder = _temp });
 
         unreadable.Status.Should().Be(AsmGameScanStatus.Failed);
-        unreadable.Clips.Should().BeNull();
+        unreadable.Clips.Should().BeEmpty();
+        unreadable.Folder.Should().Be(Path.GetFullPath(_temp));
         unreadable.Packages.Should().Be(1);
         unreadable.Skipped.Should().Be(1);
-        unreadable.Detail.Should().Be("no clip was read from 1 package file(s), of which 1 could not be read");
+        unreadable.Detail.Should().Be("no clip was read from 1 package file, of which 1 could not be read");
+
+        // Packages that are readable and hold no clip: a stripped install must not count as a check either.
+        await WritePackageAsync(Path.Combine(_temp, "Data", "Client", "ClientFullBuild0.package"), new ResourceKey(0x220557DA, 0, 1));
+        await WritePackageAsync(Path.Combine(_temp, "Data", "Client", "Other.package"), new ResourceKey(0x220557DA, 0, 2));
+
+        var noClip = await ScanAsync(new AppSettings { GameInstallFolder = _temp });
+
+        noClip.Status.Should().Be(AsmGameScanStatus.Failed);
+        noClip.Skipped.Should().Be(0);
+        noClip.Detail.Should().Be("no clip was read from 2 package files, of which 0 could not be read");
+    }
+
+    [Fact]
+    public void AnOutcome_AlwaysHasWhatItsStatusNeeds()
+    {
+        var clips = new Dictionary<ulong, string> { [1] = "EP01" };
+
+        AsmGameScan.Found(clips, "/game", 3, 1).Should().BeEquivalentTo(new { Status = AsmGameScanStatus.Found, Folder = "/game", Packages = 3, Skipped = 1 });
+        AsmGameScan.NotFound.Clips.Should().BeEmpty();
+        AsmGameScan.NotAGameFolder("/docs").Folder.Should().Be("/docs");
+        AsmGameScan.Failed("the reason").Detail.Should().Be("the reason");
+
+        // The round 1 fault must not come back through a hand-made outcome: a found game has clips.
+        FluentActions.Invoking(() => AsmGameScan.Found(new Dictionary<ulong, string>())).Should().Throw<ArgumentException>();
+        FluentActions.Invoking(() => AsmGameScan.Failed("")).Should().Throw<ArgumentException>();
+        FluentActions.Invoking(() => AsmGameScan.NotAGameFolder("")).Should().Throw<ArgumentException>();
     }
 
     [Fact]
@@ -256,17 +342,26 @@ public sealed class AsmClipIndexTests : IDisposable
         }
     }
 
+    public static TheoryData<AsmGameScanStatus> OutcomesWithoutTheGame =>
+        [AsmGameScanStatus.NotFound, AsmGameScanStatus.NotAGameFolder, AsmGameScanStatus.Failed];
+
+    private static AsmGameScan OutcomeOf(AsmGameScanStatus status) => status switch
+    {
+        AsmGameScanStatus.NotFound => AsmGameScan.NotFound,
+        AsmGameScanStatus.NotAGameFolder => AsmGameScan.NotAGameFolder("/docs/The Sims 4"),
+        _ => AsmGameScan.Failed("the drive went away", "/games/The Sims 4"),
+    };
+
     [Theory]
-    [InlineData(AsmGameScanStatus.NotFound)]
-    [InlineData(AsmGameScanStatus.NotAGameFolder)]
-    [InlineData(AsmGameScanStatus.Failed)]
+    [MemberData(nameof(OutcomesWithoutTheGame))]
     public async Task Shared_DoesNotKeepAScanThatDidNotFindTheGame(AsmGameScanStatus status)
     {
         await MakeGameFolderAsync();
+        File.Delete(Path.Combine(_temp, "broken.package"));
         AsmGameClipScan.ResetShared();
         try
         {
-            var first = AsmGameClipScan.Shared(() => Task.FromResult(new AsmGameScan(status, null, null, 0, 0, null)));
+            var first = AsmGameClipScan.Shared(() => Task.FromResult(OutcomeOf(status)));
             (await first).Status.Should().Be(status);
 
             var retry = AsmGameClipScan.Shared(new AppSettings { GameInstallFolder = _temp });
@@ -286,10 +381,13 @@ public sealed class AsmClipIndexTests : IDisposable
         AsmGameClipScan.ResetShared();
         try
         {
-            var failed = AsmGameClipScan.Shared(() => throw new InvalidOperationException("the index is damaged"));
+            // The test gives its own log: the real one writes to the crash log of the user.
+            var logged = new List<Exception>();
+            var failed = AsmGameClipScan.Shared(() => throw new InvalidOperationException("the index is damaged"), logged.Add);
             var result = await failed;
             result.Status.Should().Be(AsmGameScanStatus.Failed);
             result.Detail.Should().Contain("the index is damaged");
+            logged.Should().ContainSingle().Which.Should().BeOfType<InvalidOperationException>();
 
             AsmGameClipScan.Shared(new AppSettings { GameInstallFolder = _temp }).Should().NotBeSameAs(failed);
         }

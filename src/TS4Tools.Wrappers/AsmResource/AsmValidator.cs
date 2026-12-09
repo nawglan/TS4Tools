@@ -31,6 +31,27 @@ public sealed record AsmIssue(string Rule, AsmSeverity Severity, string Message,
     /// a connection, an actor, a parameter or the root.
     /// </summary>
     public IReadOnlyList<string> States { get; init; } = [];
+
+    /// <summary>
+    /// Two findings are equal when all their values are equal. The states are compared name by name, so that the
+    /// findings of two runs on the same document are equal (a record compares a list by reference, not by content).
+    /// </summary>
+    public bool Equals(AsmIssue? other) =>
+        other is not null && Rule == other.Rule && Severity == other.Severity && Message == other.Message
+        && Line == other.Line && Column == other.Column && States.SequenceEqual(other.States, StringComparer.Ordinal);
+
+    /// <inheritdoc />
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Rule, StringComparer.Ordinal);
+        hash.Add(Severity);
+        hash.Add(Message, StringComparer.Ordinal);
+        hash.Add(Line);
+        hash.Add(Column);
+        foreach (string state in States) hash.Add(state, StringComparer.Ordinal);
+        return hash.ToHashCode();
+    }
 }
 
 /// <summary>What <see cref="AsmValidator.Validate"/> can use besides the document.</summary>
