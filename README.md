@@ -35,6 +35,11 @@ The original s4pe (Sims 4 Package Editor), based on the s4pi (Sims 4 Package Int
 - Validated against a real game install and mod packages: every wrapped resource must parse and re-serialise byte-identically.
   In the latest scan all 156 resource types found in the game are wrapped, with no parse errors or round-trip
   mismatches (`docs/real-data-validation.md`, `docs/unsupported-resources.md`)
+- Animation state machines (a TS4Tools addition): `ts4tools asm` lists and checks the state machines of a package or
+  an unpack folder (states, connections, actors, parameters, clips, and the tuning that names them), in the XML form and
+  in the binary packed XML form, and edits them with their references kept consistent (rename, connect, clone a state,
+  add a state, swap a clip). `asm to-xml` writes a binary state machine as XML. `scripts/asm_batch.py` applies a list of edits and checks the result
+  (`docs/agent-guide.md`, "asm")
 - `ts4tools` command-line tool: inspect, list, extract and replace resources, unpack and pack packages, compare packages and
   scan folders for wrapper coverage, without a display (`docs/agent-guide.md`)
 - s4pe GUI parity: multi-column browser and filter, editors/viewers for every wrapped type, property grid, commit/save workflow,

@@ -109,6 +109,10 @@ runtime or SDK, a display, or files outside the executable at run time.
 | `$T extract <package> <key> <file>` | write one resource's decompressed bytes |
 | `$T replace <package> <key> <file> [--output <new.package>] [--force]` | replace one resource (in place unless `--output`) |
 | `$T scan <path>... [--roundtrip] [--json f] [--markdown f] [--types 0xT,..] [--parallel N] [--all] [--quiet]` | report types/versions the wrappers cannot handle |
+| `$T asm list\|check <path>... [--clips <path>[,..]] [--json]` | list the animation state machines (type `0x02D5DF13`, XML or binary form) of a package, an unpack folder or a file, or check their references; `check` exits 1 on an error |
+| `$T asm to-xml <path>... --output <folder> [--force]` | write each state machine as XML (decodes the binary form) |
+| `$T asm rename-state\|rename-actor\|replace-clip\|connect\|disconnect\|clone-state <path> <a> <b> [--asm <name>] [--dry-run] [--force]` | edit a state machine in an unpack folder or a file, in place, and keep its references consistent |
+| `$T asm add-state <path> <new> --actor <actor> --clip <clip> [--from s,..] [--to s,..]` | add a state that plays one clip |
 
 Keys: `TTTTTTTT:GGGGGGGG:IIIIIIIIIIIIIIII`, `0xT-0xG-0xI`, `'T:0x.. G:0x.. I:0x..'`, or an unpack file name (with or
 without its extension). Leading zeros may be omitted in the first three forms. Exit codes: 0 ok, 1 failure / differences /
@@ -140,6 +144,7 @@ $T scan out.package --roundtrip       # 5. every wrapped resource still parses a
 | Change a resource's key | `unpack`, rename the file, `pack`: the old entry is dropped and the renamed file is added |
 | Create a package from nothing | put key-named files in `new/resources/` (no `manifest.json`), then `$T pack new/ out.package` |
 | Check the result | `$T compare in.package out.package` lists every difference; `$T scan out.package --roundtrip` |
+| Check or edit animation state machines | `$T asm check work/ --clips <game folder>`; `$T asm rename-state work/ <old> <new> --asm <name>`; many edits at once: `python3 scripts/asm_batch.py work/ edits.json` (see `docs/agent-guide.md`, "asm") |
 
 There is no single-resource `add` or `delete` command: use `unpack`/`pack`, or the library. `pack` ignores (with a
 warning) files in `resources/` whose names are not keys. `scan` exits 1 when a package holds any type without a wrapper,

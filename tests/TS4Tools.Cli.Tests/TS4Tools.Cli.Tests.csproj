@@ -30,6 +30,7 @@
     <Using Include="System.Diagnostics" />
     <Using Include="System.Text" />
     <Using Include="System.Text.Json" />
+    <Using Include="System.Xml.Linq" />
   </ItemGroup>
 
   <ItemGroup>
@@ -40,6 +41,7 @@
     <!-- Fixtures shared by several test projects (one copy of the bytes). -->
     <Compile Include="..\Shared\EqualSizeZlibFixture.cs" Link="Shared\EqualSizeZlibFixture.cs" />
     <Compile Include="..\Shared\LegacyNormalizationFixtures.cs" Link="Shared\LegacyNormalizationFixtures.cs" />
+    <Compile Include="..\Shared\PackedXmlFixture.cs" Link="Shared\PackedXmlFixture.cs" />
     <Compile Include="..\Shared\FileSystemTestSetups.cs" Link="Shared\FileSystemTestSetups.cs" />
     <Using Include="TS4Tools.TestShared" />
   </ItemGroup>

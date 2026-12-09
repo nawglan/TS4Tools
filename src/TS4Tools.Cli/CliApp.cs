@@ -85,6 +85,7 @@ internal static class CliApp
         (ScanCommand.Spec, ScanCommand.RunAsync),
         (ResourceCommands.ExtractSpec, ResourceCommands.ExtractAsync),
         (ResourceCommands.ReplaceSpec, ResourceCommands.ReplaceAsync),
+        (AsmCommand.Spec, AsmCommand.RunAsync),
     ];
 
     /// <summary>

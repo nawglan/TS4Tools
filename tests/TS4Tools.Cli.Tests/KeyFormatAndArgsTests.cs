@@ -108,7 +108,7 @@ public class KeyFormatAndArgsTests
     {
         var run = await CliRunner.RunAsync("--help");
         run.ExitCode.Should().Be(0);
-        foreach (var name in new[] { "info", "list", "unpack", "pack", "scan", "extract", "replace", "compare" })
+        foreach (var name in new[] { "info", "list", "unpack", "pack", "scan", "extract", "replace", "compare", "asm" })
             run.Out.Should().Contain("  " + name);
     }
 

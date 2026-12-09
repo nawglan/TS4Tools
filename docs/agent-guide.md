@@ -492,6 +492,7 @@ ts4tools compare <a.package> <b.package> [--parallel N]
 ts4tools scan    <path>... [--json <file>] [--markdown <file>] [--roundtrip] [--parallel N] [--types 0xT,0xT] [--all] [--quiet]
 ts4tools extract <package> <key> <file>
 ts4tools replace <package> <key> <file> [--output <package>] [--force]
+ts4tools asm     <action> <path>... [--clips <path>[,..]] [--asm <name|key>] [--json] [--dry-run] [--force] [--no-tuning]
 ```
 
 `<key>` accepts every `ResourceKey.Parse` form (for example `0x220557DA-0x00000000-0x00000000DEADBEEF`).
@@ -569,6 +570,115 @@ The real-data tests find the packs folder themselves: when `TS4TOOLS_GAME_DIR` i
 they also read `<dir>/The Sims 4 Packs`. Set `TS4TOOLS_PACKS_DIR` for a packs folder in another place.
 The macOS paths come from an install of game version 1.130 (2026-12-01): 2,618 packages in the base game folder and
 2,598 in the packs folder.
+
+### asm
+
+`ts4tools asm` reads and edits animation state machines (resource type `0x02D5DF13`, tag `JAZZ`). A state machine tells
+the game which clips to play: it has actors, parameters, states, connections between the states and, in each state, the
+controllers that play a clip. `ts4tools asm --help` lists the actions, the options and the rules.
+
+The resource has two forms, and `asm` reads both into the same model:
+
+- XML text with an `ASM` root. The full builds of the base game, EP01, GP01 and SP01 and most mods use it.
+- A binary form: the `DATA` container of SimData with a packed XML document (the structures `PackedXmlDocument`,
+  `PackedXmlNode` and `PackedXmlAttribute`). All later packs and all delta builds use it, also for the state machines
+  of the base game. It holds the same tree: element names, attributes and text are indexes into a string table, and
+  equal subtrees are stored once. `PackedXml` in `TS4Tools.Wrappers` reads it.
+
+`asm` does not write the binary form. An edit of a binary state machine writes it as XML, which the game reads for
+this resource type. `ts4tools asm to-xml <path>... --output <folder>` writes each state machine of a package, a folder
+or a file as XML, named by its key. For a binary state machine, a line number in `check` is a line of that XML. A
+delta build removes a resource with an entry that has no data; `asm` counts those and skips them.
+
+Actions that read. A `<path>` is a package, an unpack folder or one state machine file:
+
+- `ts4tools asm list <path>... [--json]`: one line per state machine with its key, form, name and counts. `--json` adds
+  the names of the actors, parameters, states, connections and clips.
+- `ts4tools asm check <path>... [--clips <path>[,..]] [--json]`: reports each reference that does not resolve. It exits
+  1 when there is an error, and 0 when there are only warnings and notes.
+
+`check` reports these things:
+
+- A connection that names a state that does not exist (`ASM010`), and a state that cannot be reached from `entry`
+  (`ASM013`). `entry` and `exit` are built-in states that no file declares.
+- A `target`, a `MapNamespace` or a `PostureManifest` that names an actor that does not exist (`ASM021`).
+- A `ParameterSelector` that uses a parameter that is not declared (`ASM031`), and a `Choice` value that is not a label
+  of its parameter (`ASM032`). The posture parameter `<actor>:posture` is built in.
+- A `controller` expression that cannot be read (`ASM040`).
+- With `--clips`: a clip that is in none of the given packages or folders and not in the checked paths (`ASM041`). Give
+  the game folder. The game finds a clip (type `0x6B20C4F3`) by the FNV-64 hash of its lower-case name.
+- Tuning that names a state (`begin_states`, `end_states`) or an actor (`actor_name`, `target_name`, ...) that the
+  state machine of its `asm_key` does not have (`ASM071`, `ASM072`). This needs the tuning and the state machine in the
+  checked paths.
+
+Each rule that is an error holds for all XML state machines of the game. A warning is a probable defect that some game
+files have. The line of output is `<source>(<line>,<column>): <severity> <rule>: <message>`.
+
+Actions that edit. The `<path>` is an unpack folder or one state machine file, and the files change in place. To edit a
+package, `unpack` it, edit the folder and `pack` it:
+
+- `ts4tools asm rename-state <path> <old> <new>`: the `State` elements and each `Connection`.
+- `ts4tools asm rename-actor <path> <old> <new>`: the `Actor`, each `target`, `MapNamespace`, `PostureManifest`, the
+  parameters `old:...` and the selectors that use them.
+- `ts4tools asm replace-clip <path> <old> <new>`: each controller that plays `<old>`, in all state machines of the path.
+  With `--clips`, a new clip that is not found is refused.
+- `ts4tools asm connect <path> <from> <to>` and `ts4tools asm disconnect <path> <from> <to>`.
+- `ts4tools asm clone-state <path> <state> <new> [--swap-clip <old>=<new>[,..]] [--set <attribute>=<value>[,..]]
+  [--no-connections]`: copies a state with its declaration, its content and its connections (each `X -> state` gets a
+  `X -> new`, each `state -> Y` a `new -> Y`). The copy gets new `unique_id` values. `--swap-clip` and `--set` change
+  the copy only. To change more of the copy later, use `replace-clip --state <new>` or a `set-attr` of the batch
+  script. Tuning does not change: name the new state in `begin_states` yourself.
+- `ts4tools asm add-state <path> <new> --actor <actor> --clip <clip> [--from <state>[,..]] [--to <state>[,..]]`: adds
+  a state that plays one clip on one actor. The new `State` takes its attributes from the last state of the file, and
+  the new `Controller` is a copy of the first controller of the file (with its transitions) with the new target and
+  clip. A file with no state or no controller gets the attributes that each one of the game has.
+- `replace-clip` takes `--state <state>` to change the controllers of one state only.
+
+In an unpack folder, `rename-state` and `rename-actor` also change the tuning files that name the state machine
+(`--no-tuning` stops that). When the path has more than one XML state machine, give `--asm <name|key|file name>` for
+each action but `replace-clip`. `--dry-run` reports the changes and writes nothing. An edit that adds an error to a
+state machine is not written, unless you give `--force`.
+
+An edit changes only the attribute values that it names. All other bytes of the file stay: the byte order mark, the
+XML declaration, line ends, quotes and `<X/>` or `<X />`. The data of the authoring tool (`SwingPrivate`, in some
+game files) is not read by the game, and `asm` does not check or change it.
+
+The library has the same functions for your own tools: `AsmDocument` (the model and the edits), `AsmValidator` (the
+rules), `AsmTuningReference` (the references from tuning) and `StyledXml` (an `XDocument` that is written back in the
+style it was read in), all in `TS4Tools.Wrappers`.
+
+#### Batch edits: `scripts/asm_batch.py`
+
+`python3 scripts/asm_batch.py <folder> <edits.json> [--dry-run] [--diff] [--clips <path>[,..]]` applies a list of edits
+to the state machines of an unpack folder. It needs Python 3.9 or later, `lxml` (`pip install lxml`) and a `ts4tools`
+executable (`--ts4tools <path>`, the `TS4TOOLS` variable, `PATH`, or a build of the checkout).
+
+```json
+[
+  {"op": "replace-clip", "old": "a_old_x", "new": "a_new_x"},
+  {"op": "rename-state", "asm": "My_ASM", "old": "Wave", "new": "Greet"},
+  {"op": "clone-state", "asm": "My_ASM", "source": "Greet", "new": "GreetFast",
+   "swap-clips": {"a_greet_x": "a_greet_fast_x"}, "set": {"skippable": "true"}},
+  {"op": "set-attr", "asm": "My_ASM", "select": "./State[@name='GreetFast']//Controller", "attr": "timescale", "value": "2"},
+  {"op": "add-state", "asm": "My_ASM", "name": "Bow", "actor": "x", "clip": "a_bow_x", "from": ["Greet"], "to": ["exit"]},
+  {"op": "set-attr", "asm": "My_*", "select": ".//Controller[@target='x']", "attr": "mask", "value": "UpperBody"},
+  {"op": "set-attr", "select": ".//Controller", "attr": "controller", "pattern": "loop_count=#1", "replace": "loop_count=#2"},
+  {"op": "remove", "asm": "My_ASM", "select": "./State/description"}
+]
+```
+
+`replace-clip`, `rename-state`, `rename-actor`, `connect`, `disconnect`, `clone-state` and `add-state` are made by
+`ts4tools asm`. `set-attr` and
+`remove` are made with lxml on the elements that the XPath expression `select` gives. `asm` is a pattern for the name
+of the state machine with `*` and `?`. `--edit-module <file.py>` calls your function `edit(asm, name, path)` for each
+state machine, for an edit that needs code.
+
+The script edits state machines in the XML form. For a binary one, write its XML with `ts4tools asm to-xml` and put
+that file in the folder first.
+
+The script works on a copy. It runs `ts4tools asm check` before and after the edits, and it copies the changed files
+back only when the edits add no error. With `--clips`, a clip that the edits add and that is not found counts as an
+error too. An edit that selects or changes nothing stops the batch, because it is probably a mistake in the list.
 
 ### extract / replace
 
