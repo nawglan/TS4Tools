@@ -27,6 +27,7 @@ internal static class AsmCommand
                                 named by its key, with the extension .mmd.
           asm selectors <path>... List the selectors of each state (the elements that choose which
                                 clip plays) with their choices. --asm and --state narrow the list.
+                                --json writes the list as JSON.
 
         Actions that edit (the <path> is an unpack folder or one state machine file, changed in place):
           asm rename-state <path> <old> <new>   Rename a state, in its connections too.
@@ -44,9 +45,14 @@ internal static class AsmCommand
                                                 Add a choice to a selector as a copy of one of its
                                                 choices (--like, default the last). --clip sets its clip.
           asm remove-choice   <path> <state> <choice>
-                                                Remove a choice from a selector.
+                                                Remove a choice from a selector. It refuses a choice
+                                                that another choice shares through a Reference.
           asm set-choice-clip <path> <state> <choice> --clip <clip>
-                                                Play another clip in one choice.
+                                                Play another clip in one choice. Shared content gets
+                                                a copy, and the output gives the number of copies.
+          asm unshare-choice  <path> <state> <choice>
+                                                Give a choice its own copy of all content that it
+                                                plays through a Reference. What it plays stays the same.
 
         A selector is in a state. A ParameterSelector chooses by the value of a parameter, a
         PostureSelector by the posture of an actor, a RandomSelector by chance. --selector names the
@@ -58,6 +64,9 @@ internal static class AsmCommand
         Choices can share content with a Reference. set-choice-clip first gives the choice its own
         copy of that content, and gives a choice that points into the changed choice, or at a
         selector that holds it, a copy with the old clip, so that no other choice changes.
+        add-choice gives a choice that plays the selector through a Reference its own copy first.
+        A posture value starts with a dash ('-stand-FullBody'). Give the options first, then '--',
+        then the path and the names: asm remove-choice --selector x:posture -- <path> Wave -sit-FullBody
 
         clone-state gives the copy new unique_id values. Change the copy with --swap-clip and --set, or
         later with replace-clip --state <new>. add-state copies the attributes of the last state and
@@ -148,6 +157,7 @@ internal static class AsmCommand
         ["add-selector"] = ["--values"],
         ["add-choice"] = ["--clips", "--selector", "--like", "--clip", "--old-clip"],
         ["remove-choice"] = ["--selector"],
+        ["unshare-choice"] = ["--selector"],
         ["set-choice-clip"] = ["--clips", "--selector", "--clip", "--old-clip"],
     };
 
@@ -177,7 +187,7 @@ internal static class AsmCommand
             }
             case "selectors":
             {
-                RejectOptions(args, action, [.. Spec.Flags.Concat(Spec.ValueOptions).Except(["--asm", "--state"])]);
+                RejectOptions(args, action, [.. Spec.Flags.Concat(Spec.ValueOptions).Except(["--asm", "--state", "--json"])]);
                 var source = await Workspace.LoadAsync(rest, withTuning: false, context).ConfigureAwait(false);
                 return Selectors(source, args, context);
             }
@@ -201,8 +211,14 @@ internal static class AsmCommand
             case "add-choice":
             case "remove-choice":
             case "set-choice-clip":
+            case "unshare-choice":
                 if (action == "set-choice-clip" && args.Get("--clip") is null)
                     throw new UsageException("'asm set-choice-clip' needs --clip <clip>");
+                if (action == "add-choice" && args.Get("--old-clip") is not null && args.Get("--clip") is null)
+                    throw new UsageException("option --old-clip of 'asm add-choice' needs --clip <clip>");
+                // An empty value would be dropped, and no value at all means "each label of the parameter".
+                if (action == "add-selector" && args.Get("--values") is { } valueList && valueList.Split(',').Any(string.IsNullOrWhiteSpace))
+                    throw new UsageException("option --values of 'asm add-selector' has an empty value");
                 if (action == "add-state")
                 {
                     if (rest.Count != 2)
@@ -220,7 +236,7 @@ internal static class AsmCommand
                 return await EditAsync(action, rest[0], rest[1], rest[2], args, context).ConfigureAwait(false);
             default:
                 throw new UsageException(
-                    $"unknown action '{action}' for 'asm' (list, check, graph, selectors, to-xml, rename-state, rename-actor, replace-clip, connect, disconnect, clone-state, add-state, add-selector, add-choice, remove-choice, set-choice-clip)");
+                    $"unknown action '{action}' for 'asm' (list, check, graph, selectors, to-xml, rename-state, rename-actor, replace-clip, connect, disconnect, clone-state, add-state, add-selector, add-choice, remove-choice, set-choice-clip, unshare-choice)");
         }
     }
 
@@ -685,21 +701,6 @@ internal static class AsmCommand
 
     // ---- selectors ----
 
-    /// <summary>
-    /// The selector that a choice was added to, as '#n'. A copied choice can hold selectors, so a parameter or the
-    /// word 'random' that named one selector before the copy can name two after it.
-    /// </summary>
-    private static string? SelectorOfNewChoice(AsmDocument document, string state, string? selector)
-    {
-        if (selector is null || selector.StartsWith('#'))
-            return selector;
-        var all = document.SelectorsOf(state);
-        var first = all.FirstOrDefault(s => s.Id == selector)
-            ?? all.FirstOrDefault(s => s.Parameter == selector)
-            ?? all.FirstOrDefault(s => s.Kind == "RandomSelector" && selector.Equals("random", StringComparison.OrdinalIgnoreCase));
-        return first is null ? selector : string.Create(CultureInfo.InvariantCulture, $"#{first.Index}");
-    }
-
     private static int Selectors(Workspace workspace, ParsedArgs args, CliContext context)
     {
         var machines = workspace.Machines;
@@ -710,6 +711,8 @@ internal static class AsmCommand
                 throw new CliException($"no state machine matches --asm '{filter}'");
         }
         string? only = args.Get("--state");
+        if (args.Has("--json"))
+            return SelectorsJson(machines, only, context);
         int failed = 0, shown = 0;
         foreach (var machine in machines)
         {
@@ -720,7 +723,7 @@ internal static class AsmCommand
                 continue;
             }
             bool header = false;
-            foreach (var state in document.States.Where(s => only is null || s.Name == only))
+            foreach (var state in document.States.Where(s => s.Name.Length > 0 && (only is null || s.Name == only)))
             {
                 var selectors = document.SelectorsOf(state.Name);
                 if (selectors.Count == 0 && only is null)
@@ -754,6 +757,86 @@ internal static class AsmCommand
             throw new CliException($"no state '{only}' in the given paths");
         return failed > 0 ? ExitCodes.Failure : ExitCodes.Success;
     }
+
+    /// <summary>
+    /// The selectors as JSON: one object for each state machine, with its states that have a selector (or the state
+    /// of --state), their selectors and the choices. The numbers are those that the edit actions take as '#n'.
+    /// </summary>
+    private static int SelectorsJson(IReadOnlyList<Machine> machines, string? only, CliContext context)
+    {
+        int failed = 0, shown = 0;
+        using (var json = new JsonOutput(context.Out))
+        {
+            var w = json.Writer;
+            w.WriteStartArray();
+            foreach (var machine in machines)
+            {
+                w.WriteStartObject();
+                w.WriteString("source", machine.Source);
+                if (machine.Key is { } key) w.WriteString("key", KeyFormat.Compact(key));
+                if (machine.Document is not { } document)
+                {
+                    failed++;
+                    w.WriteString("error", machine.Error ?? "not readable");
+                    w.WriteEndObject();
+                    continue;
+                }
+                w.WriteString("name", document.Name);
+                w.WriteStartArray("states");
+                foreach (var state in document.States.Where(s => s.Name.Length > 0 && (only is null || s.Name == only)))
+                {
+                    var selectors = document.SelectorsOf(state.Name);
+                    if (selectors.Count == 0 && only is null)
+                        continue;
+                    shown++;
+                    w.WriteStartObject();
+                    w.WriteString("name", state.Name);
+                    w.WriteStartArray("selectors");
+                    foreach (var selector in selectors)
+                    {
+                        w.WriteStartObject();
+                        w.WriteNumber("index", selector.Index);
+                        w.WriteString("kind", selector.Kind);
+                        if (selector.Parameter is not null) w.WriteString("parameter", selector.Parameter);
+                        if (selector.Id is not null) w.WriteString("uniqueId", selector.Id);
+                        w.WriteNumber("depth", selector.Depth);
+                        w.WriteStartArray("choices");
+                        foreach (var choice in selector.Choices)
+                        {
+                            w.WriteStartObject();
+                            w.WriteNumber("index", choice.Index);
+                            if (choice.Value is not null) w.WriteString("value", choice.Value);
+                            if (choice.Weight is not null) w.WriteString("weight", choice.Weight);
+                            w.WriteStartArray("clips");
+                            foreach (var clip in choice.Clips) w.WriteStringValue(clip);
+                            w.WriteEndArray();
+                            w.WriteStartArray("references");
+                            foreach (var reference in choice.References) w.WriteStringValue(reference);
+                            w.WriteEndArray();
+                            w.WriteStartArray("selectors");
+                            foreach (int nested in choice.NestedSelectors) w.WriteNumberValue(nested);
+                            w.WriteEndArray();
+                            w.WriteEndObject();
+                        }
+                        w.WriteEndArray();
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
+                    w.WriteEndObject();
+                }
+                w.WriteEndArray();
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+        }
+        if (only is not null && shown == 0 && failed == 0)
+            throw new CliException($"no state '{only}' in the given paths");
+        return failed > 0 ? ExitCodes.Failure : ExitCodes.Success;
+    }
+
+    /// <summary>The part of an edit line that gives the copies of shared content, or nothing when there is none.</summary>
+    private static string CopiesText(int copies) =>
+        copies == 0 ? "" : string.Create(CultureInfo.InvariantCulture, $", {copies} Reference(s) replaced by a copy of the shared content");
 
     // ---- graph ----
 
@@ -919,14 +1002,11 @@ internal static class AsmCommand
                         break;
                     case "add-choice":
                     {
-                        int index = document.AddChoice(first, args.Get("--selector"), second, args.Get("--like"));
-                        what = string.Create(CultureInfo.InvariantCulture, $"state '{first}': added choice '{second}' (#{index})");
+                        var edit = document.AddChoice(first, args.Get("--selector"), second, args.Get("--like"), args.Get("--clip"), args.Get("--old-clip"));
+                        what = string.Create(CultureInfo.InvariantCulture, $"state '{first}': added choice '{second}' (#{edit.Choice})");
                         if (args.Get("--clip") is { } clip)
-                        {
-                            string choice = string.Create(CultureInfo.InvariantCulture, $"#{index}");
-                            int controllers = document.SetChoiceClip(first, SelectorOfNewChoice(document, first, args.Get("--selector")), choice, clip, args.Get("--old-clip"));
-                            what += string.Create(CultureInfo.InvariantCulture, $", clip '{clip}' in {controllers} controller(s)");
-                        }
+                            what += string.Create(CultureInfo.InvariantCulture, $", clip '{clip}' in {edit.Controllers} controller(s)");
+                        what += CopiesText(edit.Copies);
                         break;
                     }
                     case "remove-choice":
@@ -934,8 +1014,15 @@ internal static class AsmCommand
                         what = $"state '{first}': removed choice '{second}'";
                         break;
                     case "set-choice-clip":
+                    {
+                        var edit = document.SetChoiceClip(first, args.Get("--selector"), second, args.Get("--clip")!, args.Get("--old-clip"));
                         what = string.Create(CultureInfo.InvariantCulture,
-                            $"state '{first}': choice '{second}' plays '{args.Get("--clip")}' in {document.SetChoiceClip(first, args.Get("--selector"), second, args.Get("--clip")!, args.Get("--old-clip"))} controller(s)");
+                            $"state '{first}': choice '{second}' plays '{args.Get("--clip")}' in {edit.Controllers} controller(s)") + CopiesText(edit.Copies);
+                        break;
+                    }
+                    case "unshare-choice":
+                        what = string.Create(CultureInfo.InvariantCulture,
+                            $"state '{first}': choice '{second}' has its own content") + CopiesText(document.UnshareChoice(first, args.Get("--selector"), second));
                         break;
                     case "connect":
                         document.AddConnection(first, second);

@@ -24,6 +24,7 @@ Edits that `ts4tools asm` makes (they keep the references in the file and in the
      "like": "adult", "clip": "t_bow_x"}
     {"op": "set-choice-clip", "asm": "My_ASM", "state": "Bow", "choice": "child", "clip": "c_bow_x"}
     {"op": "remove-choice",   "asm": "My_ASM", "state": "Bow", "choice": "teen"}
+    {"op": "unshare-choice",  "asm": "My_ASM", "state": "Bow", "choice": "child"}
 
 "clone-state" copies a state with its content and, unless "connections" is false, its connections. "swap-clips"
 and "set" change the copy only. After it, a "set-attr" or "remove" with a "select" such as
@@ -32,12 +33,17 @@ and "set" change the copy only. After it, a "set-attr" or "remove" with a "selec
 A selector is the element of a state that chooses which clip plays. "add-selector" puts the content of a state into
 a new selector on a parameter, with one choice for each of "values" (default: each label of the parameter).
 "add-choice" copies a choice ("like", default the last) under a new value. "set-choice-clip" plays another clip in
-one choice. "selector" names the selector (its parameter, its unique_id, "random" or "#n") and is not needed when the
-state has one. "old-clip" names the clip to replace when a choice plays more than one.
+one choice. "unshare-choice" gives a choice its own copy of the content that it shares through a Reference.
+"remove-choice" refuses a choice that another choice shares, and names the choice to unshare first. "selector"
+names the selector (its parameter, its unique_id, "random" or "#n") and is not needed when the state has one.
+"old-clip" names the clip to replace when a choice plays more than one. In "add-choice", the "value" of a choice
+in a RandomSelector is its weight, as a number or a text.
 
 A number ("#n") is a position, and an edit that adds or removes a choice can change the numbers. In a file with
 more than one edit, name a selector by its unique_id or parameter and a choice by its value, which do not change.
 Each of "values" is one label. For a choice with several labels, use "add-choice" with a "value" such as "child,teen".
+A posture value that starts with a dash ("-stand-FullBody") needs nothing special here. On the command line of the
+tool, put "--" before the path and the names (see docs/agent-guide.md).
 
 Edits that this script makes with lxml ("select" is an XPath expression, relative to the ASM root):
 
@@ -88,7 +94,10 @@ TOOL_OPS = {"replace-clip": ("old", "new"), "rename-state": ("old", "new"), "ren
             "connect": ("from", "to"), "disconnect": ("from", "to"), "clone-state": ("source", "new"),
             "add-state": ("name", "actor", "clip"), "add-selector": ("state", "parameter"),
             "add-choice": ("state", "value"), "remove-choice": ("state", "choice"),
-            "set-choice-clip": ("state", "choice", "clip")}
+            "set-choice-clip": ("state", "choice", "clip"), "unshare-choice": ("state", "choice")}
+# The options that an edit of a choice takes, as keys of the edit. Each value is a text.
+CHOICE_OPTIONS = {"add-choice": ("selector", "like", "clip", "old-clip"), "remove-choice": ("selector",),
+                  "set-choice-clip": ("selector", "old-clip"), "unshare-choice": ("selector",)}
 LXML_OPS = {"set-attr", "remove"}
 BOM = b"\xef\xbb\xbf"
 EMPTY_SOURCE = re.compile(rb"<([\w:.-]+)(?:\s[^<>]*?)?(/>|></\1>)")
@@ -240,16 +249,18 @@ def apply_edit(index: int, edit: dict, machines: list[pathlib.Path], work: pathl
 
     if op in TOOL_OPS:
         values = [edit.get(key) for key in TOOL_OPS[op]]
+        if op == "add-choice" and isinstance(values[1], int) and not isinstance(values[1], bool):
+            values[1] = str(values[1])  # The weight of a choice in a RandomSelector is a number.
         if not all(isinstance(value, str) and value for value in values):
-            raise BatchError(f"{where} ({op}): needs " + ", ".join(f'"{key}"' for key in TOOL_OPS[op]))
+            raise BatchError(f"{where} ({op}): needs " + ", ".join(f'"{key}"' for key in TOOL_OPS[op]) + ", each as a text")
         first = values[0]
         if op == "add-state":
-            arguments = [first, "--actor", values[1], "--clip", values[2]]
+            names, arguments = [first], ["--actor", values[1], "--clip", values[2]]
             for key in ("from", "to"):
                 if edit.get(key):
                     arguments += [f"--{key}", ",".join(as_list(edit[key], where, key))]
         else:
-            arguments = [first, values[1]]
+            names, arguments = [first, values[1]], []
         if op == "clone-state":
             if edit.get("connections", True) is False:
                 arguments.append("--no-connections")
@@ -268,19 +279,21 @@ def apply_edit(index: int, edit: dict, machines: list[pathlib.Path], work: pathl
                 raise BatchError(f"{where} ({op}): a value in \"values\" has a comma; add-selector makes one choice "
                                  "for each label (use add-choice for a choice with several labels)")
             arguments += ["--values", ",".join(choice_values)]
-        if op in ("add-choice", "remove-choice", "set-choice-clip"):
-            options = {"add-choice": ("selector", "like", "clip", "old-clip"), "remove-choice": ("selector",),
-                       "set-choice-clip": ("selector", "old-clip")}[op]
-            for key in options:
-                if edit.get(key):
-                    arguments += [f"--{key}", str(edit[key])]
+        for key in CHOICE_OPTIONS.get(op, ()):
+            if edit.get(key) is None:
+                continue
+            if not isinstance(edit[key], str) or not edit[key]:
+                raise BatchError(f"{where} ({op}): \"{key}\" is a text (for a number, write it in quotes: \"#2\")")
+            arguments += [f"--{key}", edit[key]]
         if op == "replace-clip" and edit.get("state"):
             arguments += ["--state", str(edit["state"])]
         changed = 0
         for machine in targets:
             if op == "replace-clip" and not re.search(rb"clip=" + re.escape(first.encode()) + rb"[,)\s]", machine.read_bytes(), re.I):
                 continue  # A clip swap over '*' names all state machines; most do not play the clip.
-            result = run_tool(tool, "asm", op, str(work), *arguments, "--asm", machine.name)
+            # The names come after "--": a posture value such as "-stand-FullBody" starts with a dash, and the tool
+            # reads a word with a dash as an option unless it comes after "--".
+            result = run_tool(tool, "asm", op, *arguments, "--asm", machine.name, "--", str(work), *names)
             if result.returncode != 0:
                 raise BatchError(f"{where} ({op}) on '{machine_name(machine)}': {result.stderr.strip() or result.stdout.strip()}")
             if ": changed:" in result.stdout:

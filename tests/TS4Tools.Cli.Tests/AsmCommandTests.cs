@@ -145,6 +145,93 @@ public class AsmCommandTests
         listOption.ExitCode.Should().Be(2);
     }
 
+    [Fact]
+    public async Task ChoiceEdits_WithAPostureValueThatStartsWithADash_WorkAfterTheOptionEnd()
+    {
+        using var scratch = new Scratch();
+        string machine = SelectorMachine
+            .Replace("<ParameterSelector parameter=\"x:age\" unique_id=\"3\">", "<PostureSelector parameter=\"x:posture\" unique_id=\"3\">", StringComparison.Ordinal)
+            .Replace("</ParameterSelector>", "</PostureSelector>", StringComparison.Ordinal)
+            .Replace("<Choice value=\"adult\">", "<Choice value=\"-stand-FullBody\">", StringComparison.Ordinal)
+            .Replace("<Choice value=\"child\">", "<Choice value=\"-sit-FullBody\">", StringComparison.Ordinal);
+        var (dir, machineFile, _) = Folder(scratch, machine);
+
+        var asOption = await CliRunner.RunAsync("asm", "set-choice-clip", dir, "Wave", "-sit-FullBody", "--clip", "a_sit_x");
+        var set = await CliRunner.RunAsync("asm", "set-choice-clip", "--clip", "a_sit_x", "--", dir, "Wave", "-sit-FullBody");
+        var add = await CliRunner.RunAsync("asm", "add-choice", "--like", "-sit-FullBody", "--", dir, "Wave", "-kneel-FullBody");
+        var remove = await CliRunner.RunAsync("asm", "remove-choice", "--", dir, "Wave", "-kneel-FullBody");
+
+        asOption.ExitCode.Should().Be(2, "a word that starts with a dash is an option before '--'");
+        set.ExitCode.Should().Be(0, set.Out + set.Err);
+        set.Out.Should().Contain("choice '-sit-FullBody' plays 'a_sit_x' in 1 controller(s)");
+        add.ExitCode.Should().Be(0, add.Out + add.Err);
+        remove.ExitCode.Should().Be(0, remove.Out + remove.Err);
+        string text = await File.ReadAllTextAsync(machineFile, TestContext.Current.CancellationToken);
+        text.Should().Contain("clip=a_sit_x").And.Contain("clip=a_wave_x").And.NotContain("-kneel-FullBody");
+    }
+
+    [Fact]
+    public async Task Selectors_AsJson_GivesTheNumbersThatTheEditsTake()
+    {
+        using var scratch = new Scratch();
+        var (dir, _, _) = Folder(scratch, SelectorMachine);
+
+        var run = await CliRunner.RunAsync("asm", "selectors", dir, "--json");
+
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        using var json = System.Text.Json.JsonDocument.Parse(run.Out);
+        var machine = json.RootElement.EnumerateArray().Single();
+        machine.GetProperty("name").GetString().Should().Be("Test_Wave");
+        var selector = machine.GetProperty("states").EnumerateArray().Single().GetProperty("selectors").EnumerateArray().Single();
+        selector.GetProperty("index").GetInt32().Should().Be(1);
+        selector.GetProperty("kind").GetString().Should().Be("ParameterSelector");
+        selector.GetProperty("parameter").GetString().Should().Be("x:age");
+        selector.GetProperty("uniqueId").GetString().Should().Be("3");
+        var choices = selector.GetProperty("choices").EnumerateArray().ToList();
+        choices.Select(c => c.GetProperty("value").GetString()).Should().Equal("adult", "child");
+        choices[0].GetProperty("clips").EnumerateArray().Select(c => c.GetString()).Should().Equal("a_wave_x");
+        choices[1].GetProperty("references").EnumerateArray().Select(c => c.GetString()).Should().Equal("1");
+    }
+
+    [Fact]
+    public async Task UnshareChoice_ReplacesTheReference_AndSetChoiceClipReportsItsCopies()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, _) = Folder(scratch, SelectorMachine);
+
+        // 'child' points at the controller of 'adult': the edit of 'adult' gives 'child' a copy.
+        var set = await CliRunner.RunAsync("asm", "set-choice-clip", dir, "Wave", "adult", "--clip", "big_x", "--dry-run");
+        var same = await CliRunner.RunAsync("asm", "set-choice-clip", dir, "Wave", "adult", "--clip", "a_wave_x");
+        var unshare = await CliRunner.RunAsync("asm", "unshare-choice", dir, "Wave", "child");
+        var again = await CliRunner.RunAsync("asm", "unshare-choice", dir, "Wave", "child");
+
+        set.Out.Should().Contain("plays 'big_x' in 1 controller(s), 1 Reference(s) replaced by a copy of the shared content");
+        same.ExitCode.Should().Be(0, same.Out + same.Err);
+        same.Out.Should().Contain("no change");
+        unshare.ExitCode.Should().Be(0, unshare.Out + unshare.Err);
+        unshare.Out.Should().Contain("choice 'child' has its own content, 1 Reference(s) replaced");
+        again.Out.Should().Contain("no change");
+        string text = await File.ReadAllTextAsync(machineFile, TestContext.Current.CancellationToken);
+        text.Should().NotContain("Reference").And.NotContain("big_x");
+    }
+
+    [Fact]
+    public async Task SelectorEdits_RejectAnOptionThatDoesNothing()
+    {
+        using var scratch = new Scratch();
+        var (dir, _, _) = Folder(scratch, SelectorMachine);
+
+        var oldClip = await CliRunner.RunAsync("asm", "add-choice", dir, "Wave", "teen", "--old-clip", "a_wave_x");
+        var noValue = await CliRunner.RunAsync("asm", "add-selector", dir, "Wave", "x:age", "--values", ",");
+        var gap = await CliRunner.RunAsync("asm", "add-selector", dir, "Wave", "x:age", "--values", "child,,adult");
+
+        oldClip.ExitCode.Should().Be(2);
+        oldClip.Err.Should().Contain("--old-clip of 'asm add-choice' needs --clip");
+        noValue.ExitCode.Should().Be(2);
+        gap.ExitCode.Should().Be(2);
+        gap.Err.Should().Contain("--values of 'asm add-selector' has an empty value");
+    }
+
     private const string SelectorMachine = """
         <?xml version="1.0" encoding="utf-8"?>
         <ASM name="Test_Wave" dcc="sage">
@@ -230,7 +317,7 @@ public class AsmCommandTests
         var run = await CliRunner.RunAsync("asm", "remove-choice", dir, "Wave", "#2");
 
         refused.ExitCode.Should().NotBe(0);
-        refused.Err.Should().Contain("a Reference outside the choice points at unique_id '1'");
+        refused.Err.Should().Contain("a Reference in choice 'child' points at unique_id '1' inside the choice to remove");
         run.ExitCode.Should().Be(0, run.Out + run.Err);
         (await File.ReadAllTextAsync(machineFile, TestContext.Current.CancellationToken)).Should().NotContain("value=\"child\"");
     }

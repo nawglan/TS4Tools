@@ -1,5 +1,5 @@
 // Source: legacy_references/Sims4Tools/s4pi Wrappers/TextResource/TextResources.txt line 4 (0x02D5DF13 "JAZZ tuning")
-// Source: legacy_references/Sims4Tools/s4pi Wrappers/JazzResource/JazzResource.cs lines 135-1189
+// Source: legacy_references/Sims4Tools/s4pi Wrappers/JazzResource/JazzResource.cs lines 1267-1606
 // Legacy has no counterpart for this file: it shows a Sims 4 animation state machine as text. Its JazzResource.cs
 // (The Sims 3) names the same concepts: "select on parameter" and "random" nodes with their cases. The XML layout
 // of the selectors comes from game data (ParameterSelector, PostureSelector, RandomSelector, Choice, Reference).
@@ -31,9 +31,21 @@ public sealed record AsmChoice(int Index, string? Value, string? Weight, IReadOn
 public sealed record AsmSelector(int Index, string Kind, string? Parameter, string? Id, int Depth,
     IReadOnlyList<AsmChoice> Choices, XElement Element);
 
+/// <summary>The result of an edit of a choice.</summary>
+/// <param name="Choice">The <see cref="AsmChoice.Index"/> of the choice.</param>
+/// <param name="Controllers">The number of controllers that play another clip now.</param>
+/// <param name="Copies">
+/// The number of <c>Reference</c> elements that the edit replaced by a copy of what they pointed at, in the choice
+/// and in other choices. The file grows by these copies.
+/// </param>
+public readonly record struct AsmChoiceEdit(int Choice, int Controllers, int Copies);
+
 public sealed partial class AsmDocument
 {
     private const string RandomSelectorName = "RandomSelector";
+
+    /// <summary>The most levels of <c>Reference</c> that an edit follows. Game files have two.</summary>
+    private const int MaxReferenceDepth = 32;
 
     private static readonly FrozenSet<string> SelectorElements =
         new[] { "ParameterSelector", "PostureSelector", RandomSelectorName }.ToFrozenSet(StringComparer.Ordinal);
@@ -78,7 +90,9 @@ public sealed partial class AsmDocument
 
     /// <summary>
     /// Adds a choice to a selector as a copy of one of its choices. The copy gets new <c>unique_id</c> values. Change
-    /// what it plays with <see cref="SetChoiceClip"/>.
+    /// what it plays with <paramref name="clip"/> or with <see cref="SetChoiceClip"/>. A <c>Reference</c> outside
+    /// the selector to the selector, or to an element that holds it (a shared selector), is first replaced by a copy
+    /// of what it points at, so that the other choice does not get the new choice.
     /// </summary>
     /// <param name="state">The state that holds the selector.</param>
     /// <param name="selector">
@@ -92,13 +106,22 @@ public sealed partial class AsmDocument
     /// the weight of the copied choice.
     /// </param>
     /// <param name="like">The choice to copy: its full value (<c>child,teen</c>) or <c>#n</c>. Null for the last choice.</param>
-    /// <returns>The <see cref="AsmChoice.Index"/> of the new choice.</returns>
+    /// <param name="clip">The clip that the new choice plays, or null to keep what the copied choice plays.</param>
+    /// <param name="oldClip">The clip that <paramref name="clip"/> replaces. Needed when the copied choice plays several clips.</param>
+    /// <returns>The <see cref="AsmChoice.Index"/> of the new choice, with the controllers and copies that changed.</returns>
     /// <exception cref="AsmEditException">
-    /// The state, the selector or the choice to copy is not found, the selector has no choice, or it has a choice
-    /// with the value already.
+    /// The state, the selector or the choice to copy is not found, the selector has no choice, it has a choice
+    /// with the value already, or a <c>Reference</c> outside the selector points at a <c>unique_id</c> that the
+    /// selector or an element that holds it shares with another element. With <paramref name="clip"/>, also each
+    /// error of <see cref="SetChoiceClip"/>; an error about the clips of the copied choice is thrown after the
+    /// choice was added, so do not write the document then.
     /// </exception>
-    public int AddChoice(string state, string? selector, string? value, string? like = null)
+    public AsmChoiceEdit AddChoice(string state, string? selector, string? value, string? like = null, string? clip = null, string? oldClip = null)
     {
+        if (clip is not null && !IsClipName(clip))
+            throw new AsmEditException($"'{clip}' is not a valid clip name");
+        if (clip is null && oldClip is not null)
+            throw new AsmEditException("the clip to replace needs the new clip");
         var element = FindSelector(state, selector);
         var choices = element.Elements("Choice").ToList();
         if (choices.Count == 0)
@@ -119,12 +142,27 @@ public sealed partial class AsmDocument
         }
         var source = like is null ? choices[^1] : FindChoice(element, like);
 
+        // A Reference outside the selector to the selector, or to an element that holds it, shares the selector.
+        // Each such reference first gets its own copy of what it points at, so that only this place gets the choice.
+        var shared = SharedWith(element, withContent: false);
+        foreach (var (reference, targets) in shared)
+        {
+            if (targets.Count > 1)
+            {
+                throw new AsmEditException(
+                    $"a Reference outside the selector points at unique_id '{Attr(reference, "target")}', which {targets.Count} elements have; give them different unique_id values first");
+            }
+        }
+        foreach (var (reference, targets) in shared)
+            ReplaceWithCopy(reference, targets[0]);
+
         var copy = new XElement(source);
         if (value is not null)
             copy.SetAttributeValue(random ? "weight" : "value", value);
         InsertAfter(choices[^1], copy);
         Renumber(copy);
-        return choices.Count + 1;
+        var (controllers, copies) = clip is null ? (0, 0) : SetClip(copy, clip, oldClip);
+        return new AsmChoiceEdit(choices.Count + 1, controllers, shared.Count + copies);
     }
 
     /// <summary>Removes a choice from a selector, with the white space before it.</summary>
@@ -148,9 +186,11 @@ public sealed partial class AsmDocument
         {
             var (reference, targets) = shared[0];
             string id = Attr(reference, "target");
+            string place = Place(reference);
+            string more = shared.Count > 1 ? string.Create(CultureInfo.InvariantCulture, $" ({shared.Count} such references)") : "";
             throw new AsmEditException(targets.Any(t => Holds(t, target))
-                ? $"a Reference outside the choice points at unique_id '{id}', an element that holds the choice, so the choice is shared; change the choice with that Reference first (set-choice-clip gives it its own copy)"
-                : $"a Reference outside the choice points at unique_id '{id}' inside it; change that choice first (set-choice-clip gives it its own copy)");
+                ? $"a Reference {place} points at unique_id '{id}', an element that holds the choice to remove, so that choice is shared{more}; give the choice with the Reference its own copy first (unshare-choice)"
+                : $"a Reference {place} points at unique_id '{id}' inside the choice to remove{more}; give the choice with the Reference its own copy first (unshare-choice)");
         }
         RemoveWithIndent(target);
     }
@@ -158,8 +198,8 @@ public sealed partial class AsmDocument
     /// <summary>
     /// Sets the clip that a choice plays, in all that is below the choice (also in a selector inside it). A
     /// <c>Reference</c> in the choice to content that plays the clip (content shared with another choice) is first
-    /// replaced by a copy of what it points at, so that only this choice changes. A <c>Reference</c> outside the
-    /// choice to content inside it that plays the clip, or to an element that holds the choice (a shared selector),
+    /// replaced by a copy of what it points at, also behind a <c>Reference</c> in that content, so that only this
+    /// choice changes. A <c>Reference</c> outside the choice to content inside it that plays the clip, or to an element that holds the choice (a shared selector),
     /// is replaced by a copy too, which keeps the old clip. To change a clip in all places, use
     /// <see cref="ReplaceClip"/>.
     /// </summary>
@@ -168,51 +208,67 @@ public sealed partial class AsmDocument
     /// <param name="choice">The choice: its value or <c>#n</c>.</param>
     /// <param name="newClip">The clip to play.</param>
     /// <param name="oldClip">The clip to replace. Required when the choice plays more than one clip.</param>
-    /// <returns>The number of controllers that changed.</returns>
+    /// <returns>
+    /// The controllers that changed and the copies that the edit made. Both are 0, and the document does not
+    /// change, when the choice plays <paramref name="newClip"/> already.
+    /// </returns>
     /// <exception cref="AsmEditException">
     /// The state, the selector or the choice is not found, the clip name is not valid, a reference cannot be
     /// resolved, the choice plays no clip, it plays several and <paramref name="oldClip"/> does not choose one, or
-    /// a <c>Reference</c> outside the choice points at a <c>unique_id</c> that an element inside it shares with
-    /// another element.
+    /// a <c>Reference</c> outside the choice points at a <c>unique_id</c> that an element inside it, or an element
+    /// that holds it, shares with another element.
     /// </exception>
-    public int SetChoiceClip(string state, string? selector, string choice, string newClip, string? oldClip = null)
+    public AsmChoiceEdit SetChoiceClip(string state, string? selector, string choice, string newClip, string? oldClip = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(choice);
         ArgumentException.ThrowIfNullOrEmpty(newClip);
         if (!IsClipName(newClip))
             throw new AsmEditException($"'{newClip}' is not a valid clip name");
-        var target = FindChoice(FindSelector(state, selector), choice);
+        var element = FindSelector(state, selector);
+        var target = FindChoice(element, choice);
+        var (controllers, copies) = SetClip(target, newClip, oldClip);
+        return new AsmChoiceEdit(target.ElementsBeforeSelf("Choice").Count() + 1, controllers, copies);
+    }
 
+    /// <summary>
+    /// Gives a choice its own copy of all content that it plays through a <c>Reference</c>, also behind a
+    /// <c>Reference</c> in that content. After it, the choice shares no content, and what it plays is the same.
+    /// </summary>
+    /// <param name="state">The state that holds the selector.</param>
+    /// <param name="selector">Which selector (see <see cref="AddChoice"/>).</param>
+    /// <param name="choice">The choice: its value or <c>#n</c>.</param>
+    /// <returns>The number of <c>Reference</c> elements that a copy replaced. 0 when the choice has none.</returns>
+    /// <exception cref="AsmEditException">
+    /// The state, the selector or the choice is not found, or a <c>Reference</c> in the choice cannot be resolved.
+    /// </exception>
+    public int UnshareChoice(string state, string? selector, string choice)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(choice);
+        var target = FindChoice(FindSelector(state, selector), choice);
+        if (ReferenceProblem(target) is { } problem)
+            throw new AsmEditException(problem);
+        return Expand(target, _ => true, []);
+    }
+
+    /// <summary>The work of <see cref="SetChoiceClip"/> on a choice element.</summary>
+    private (int Controllers, int Copies) SetClip(XElement target, string newClip, string? oldClip)
+    {
         // Resolve first and change after, so that a failure leaves the document as it was. A reference that the
         // file does not resolve is an error only when the choice plays nothing else.
-        static IEnumerable<string> ClipsOf(IEnumerable<XElement> elements) =>
-            elements.Where(e => e.Name == "Controller").Select(ReadController).Where(c => c.HasClipName).Select(c => c.Clip!);
-
-        var resolved = new List<(XElement Reference, XElement Target, List<string> Clips)>();
-        string? problem = null;
-        foreach (var reference in GameElements(target).Where(e => e.Name == "Reference").ToList())
-        {
-            var targets = ResolveReference(reference);
-            if (targets.Count == 0)
-                problem ??= $"Reference target '{Attr(reference, "target")}' is not a unique_id of the state machine";
-            else if (targets.Count > 1)
-                problem ??= $"Reference target '{Attr(reference, "target")}' is the unique_id of {targets.Count} elements";
-            else if (reference.Ancestors().Contains(targets[0]))
-                problem ??= $"Reference target '{Attr(reference, "target")}' contains the reference";
-            else
-                resolved.Add((reference, targets[0], [.. ClipsOf(new[] { targets[0] }.Concat(GameElements(targets[0])))]));
-        }
-
-        var playing = ClipsOf(GameElements(target)).Concat(resolved.SelectMany(r => r.Clips))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var all = new List<string>();
+        CollectClips(target, [], all);
+        var playing = all.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (playing.Count == 0)
-            throw new AsmEditException(problem ?? "the choice plays no clip");
+            throw new AsmEditException(ReferenceProblem(target) ?? "the choice plays no clip");
         if (oldClip is null && playing.Count > 1)
             throw new AsmEditException($"the choice plays {playing.Count} clips ({string.Join(", ", playing)}); name the one to replace");
         if (oldClip is not null && !playing.Contains(oldClip, StringComparer.OrdinalIgnoreCase))
             throw new AsmEditException($"the choice does not play clip '{oldClip}' (it plays {string.Join(", ", playing)})");
-        oldClip ??= playing[0];
+        string old = oldClip ?? playing[0];
+
+        // The choice plays the new clip already (in each letter case that the file has): nothing to change or copy.
+        if (all.Where(c => string.Equals(c, old, StringComparison.OrdinalIgnoreCase)).All(c => string.Equals(c, newClip, StringComparison.Ordinal)))
+            return (0, 0);
 
         // A Reference outside the choice can share the choice too (the other direction): it points at content
         // inside the choice, or at an element that holds the choice (most often a selector).
@@ -226,12 +282,8 @@ public sealed partial class AsmDocument
             }
         }
 
-        // Only the shared content that plays the clip gets a copy.
-        foreach (var (reference, original, clips) in resolved)
-        {
-            if (clips.Contains(oldClip, StringComparer.OrdinalIgnoreCase))
-                ReplaceWithCopy(reference, original);
-        }
+        // Only the shared content that plays the clip gets a copy, also behind a Reference in that content.
+        int copies = Expand(target, original => Plays(original, old), []);
 
         // The other choice gets its own copy of what it pointed at, with the old clip, so that it plays as before.
         // This comes after the copies above: content that was behind a Reference in the choice is now in the choice.
@@ -239,8 +291,11 @@ public sealed partial class AsmDocument
         foreach (var (reference, targets) in shared)
         {
             var original = targets[0];
-            if (Holds(original, target) || ClipsOf(new[] { original }.Concat(GameElements(original))).Contains(oldClip, StringComparer.OrdinalIgnoreCase))
+            if (Holds(original, target) || Plays(original, old))
+            {
                 ReplaceWithCopy(reference, original);
+                copies++;
+            }
         }
 
         int changed = 0;
@@ -251,7 +306,7 @@ public sealed partial class AsmDocument
                 continue;
             foreach (var (name, value, start, length) in parts)
             {
-                if (name != "clip" || !string.Equals(value, oldClip, StringComparison.OrdinalIgnoreCase))
+                if (name != "clip" || !string.Equals(value, old, StringComparison.OrdinalIgnoreCase))
                     continue;
                 if (!string.Equals(value, newClip, StringComparison.Ordinal))
                 {
@@ -261,7 +316,7 @@ public sealed partial class AsmDocument
                 break;
             }
         }
-        return changed;
+        return (changed, copies);
     }
 
     /// <summary>
@@ -476,19 +531,102 @@ public sealed partial class AsmDocument
         }
     }
 
+    /// <summary>The one element that a <c>Reference</c> points at, or null: no element, several, or one that holds the reference.</summary>
+    private XElement? SingleTarget(XElement reference) =>
+        ResolveReference(reference) is [var only] && !reference.Ancestors().Contains(only) ? only : null;
+
+    /// <summary>Why the first <c>Reference</c> of a choice that has no single target has none, or null.</summary>
+    private string? ReferenceProblem(XElement choice)
+    {
+        foreach (var reference in GameElements(choice).Where(e => e.Name == "Reference"))
+        {
+            var targets = ResolveReference(reference);
+            string id = Attr(reference, "target");
+            if (targets.Count == 0)
+                return $"Reference target '{id}' is not a unique_id of the state machine";
+            if (targets.Count > 1)
+                return $"Reference target '{id}' is the unique_id of {targets.Count} elements";
+            if (reference.Ancestors().Contains(targets[0]))
+                return $"Reference target '{id}' contains the reference";
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Adds the clips that an element plays: its controller, those below it, and those behind each
+    /// <c>Reference</c> below it that has a single target. <paramref name="path"/> holds the targets that are
+    /// followed now, which stops a cycle of references.
+    /// </summary>
+    private void CollectClips(XElement root, HashSet<XElement> path, List<string> clips)
+    {
+        foreach (var element in new[] { root }.Concat(GameElements(root)))
+        {
+            if (element.Name == "Controller" && ReadController(element) is { HasClipName: true } controller)
+            {
+                clips.Add(controller.Clip!);
+            }
+            else if (element.Name == "Reference" && path.Count < MaxReferenceDepth && SingleTarget(element) is { } target && path.Add(target))
+            {
+                CollectClips(target, path, clips);
+                path.Remove(target);
+            }
+        }
+    }
+
+    private bool Plays(XElement element, string clip)
+    {
+        var clips = new List<string>();
+        CollectClips(element, [], clips);
+        return clips.Contains(clip, StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Replaces each <c>Reference</c> below <paramref name="root"/> whose target is <paramref name="wanted"/> by a
+    /// copy of the target, and then does the same in the copy. <paramref name="path"/> holds the targets that are
+    /// copied now: a reference back to one of them stays a reference, which stops a cycle.
+    /// </summary>
+    /// <returns>The number of copies.</returns>
+    private int Expand(XElement root, Func<XElement, bool> wanted, HashSet<XElement> path)
+    {
+        int copies = 0;
+        foreach (var reference in GameElements(root).Where(e => e.Name == "Reference").ToList())
+        {
+            if (path.Count >= MaxReferenceDepth || SingleTarget(reference) is not { } original || path.Contains(original) || !wanted(original))
+                continue;
+            var copy = ReplaceWithCopy(reference, original);
+            path.Add(original);
+            copies += 1 + Expand(copy, wanted, path);
+            path.Remove(original);
+        }
+        return copies;
+    }
+
+    /// <summary>Where a <c>Reference</c> is, for a message: its choice, or its state.</summary>
+    private static string Place(XElement reference)
+    {
+        if (reference.Ancestors("Choice").FirstOrDefault() is { } choice)
+        {
+            return (string?)choice.Attribute("value") is { } value
+                ? $"in choice '{value}'"
+                : string.Create(CultureInfo.InvariantCulture, $"in choice #{choice.ElementsBeforeSelf("Choice").Count() + 1} of a {choice.Parent?.Name.LocalName}");
+        }
+        return reference.Ancestors("State").LastOrDefault() is { } state ? $"in state '{Attr(state, "name")}'" : "in the state machine";
+    }
+
     /// <summary>True when <paramref name="element"/> is the choice or an element above it.</summary>
     private static bool Holds(XElement element, XElement choice) => element == choice || choice.Ancestors().Contains(element);
 
     /// <summary>
-    /// Each <c>Reference</c> outside a choice that shares it, with the elements that the reference resolves to: it
-    /// points at the choice, at content inside it, or at an element that holds it below the state (a selector that
-    /// other choices play through the reference). A reference inside the element that it points at is not given.
+    /// Each <c>Reference</c> outside an element (a choice or a selector) that shares it, with the elements that the
+    /// reference resolves to: it points at the element, at an element that holds it below the state (a selector that
+    /// other choices play through the reference) or, with <paramref name="withContent"/>, at content inside it. A
+    /// reference inside the element that it points at is not given.
     /// </summary>
-    private List<(XElement Reference, List<XElement> Targets)> SharedWith(XElement choice)
+    private List<(XElement Reference, List<XElement> Targets)> SharedWith(XElement element, bool withContent = true)
     {
-        var inside = choice.DescendantsAndSelf().ToHashSet();
-        var related = new HashSet<XElement>(inside);
-        related.UnionWith(choice.Ancestors().TakeWhile(a => a.Name != "State"));
+        HashSet<XElement> inside = withContent ? element.DescendantsAndSelf().ToHashSet() : [];
+        var related = new HashSet<XElement>(inside) { element };
+        related.UnionWith(element.Ancestors().TakeWhile(a => a.Name != "State"));
         var ids = related.Select(e => Attr(e, "unique_id")).Where(id => id.Length > 0).ToHashSet(StringComparer.Ordinal);
 
         var result = new List<(XElement, List<XElement>)>();
@@ -505,12 +643,14 @@ public sealed partial class AsmDocument
     }
 
     /// <summary>Puts a copy of <paramref name="original"/> with new <c>unique_id</c> values in the place of a <c>Reference</c> to it.</summary>
-    private void ReplaceWithCopy(XElement reference, XElement original)
+    /// <returns>The copy.</returns>
+    private XElement ReplaceWithCopy(XElement reference, XElement original)
     {
         var copy = new XElement(original);
         MoveIndent(copy, original, reference);
         reference.ReplaceWith(copy);
         Renumber(copy, includeRoot: true);
+        return copy;
     }
 
     /// <summary>Moves the lines inside a copy from the depth of <paramref name="original"/> to the depth of <paramref name="place"/>.</summary>

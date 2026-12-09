@@ -90,7 +90,7 @@ public class AsmSelectorTests
     {
         var document = AsmTestData.Parse(Machine);
 
-        int index = document.AddChoice("Wave", "x:age", "teen", like: "child");
+        int index = document.AddChoice("Wave", "x:age", "teen", like: "child").Choice;
 
         index.Should().Be(3);
         string text = Edited(document);
@@ -159,7 +159,7 @@ public class AsmSelectorTests
     {
         var document = AsmTestData.Parse(Machine);
 
-        FluentActions.Invoking(() => document.RemoveChoice("Wave", "x:age", "child")).Should().Throw<AsmEditException>().WithMessage("*Reference outside the choice points at unique_id '1'*");
+        FluentActions.Invoking(() => document.RemoveChoice("Wave", "x:age", "child")).Should().Throw<AsmEditException>().WithMessage("*Reference in choice #2 of a RandomSelector points at unique_id '1' inside the choice to remove*");
         document.RemoveChoice("Wave", "random", "#2");
         FluentActions.Invoking(() => document.RemoveChoice("Wave", "random", "#1")).Should().Throw<AsmEditException>().WithMessage("*only one*");
     }
@@ -169,7 +169,7 @@ public class AsmSelectorTests
     {
         var document = AsmTestData.Parse(Machine);
 
-        int changed = document.SetChoiceClip("Wave", "x:age", "child", "c_wave_big_x");
+        int changed = document.SetChoiceClip("Wave", "x:age", "child", "c_wave_big_x").Controllers;
 
         changed.Should().Be(1);
         document.SelectorsOf("Wave")[0].Choices[0].Clips.Should().Equal("c_wave_big_x");
@@ -181,7 +181,7 @@ public class AsmSelectorTests
     {
         var document = AsmTestData.Parse(Machine);
 
-        document.SetChoiceClip("Wave", "x:age", "child", "c_wave_big_x").Should().Be(1);
+        document.SetChoiceClip("Wave", "x:age", "child", "c_wave_big_x").Controllers.Should().Be(1);
 
         // The random choice #2 of 'adult' had a Reference to the controller of 'child'.
         string text = Edited(document);
@@ -210,7 +210,7 @@ public class AsmSelectorTests
     {
         var document = AsmTestData.Parse(SharedSelectorMachine);
 
-        document.SetChoiceClip("Wave", "random", "#1", "new_x").Should().Be(1);
+        document.SetChoiceClip("Wave", "random", "#1", "new_x").Controllers.Should().Be(1);
 
         var selectors = document.SelectorsOf("Wave");
         selectors.Should().HaveCount(3, "'teen' has its own copy of the RandomSelector now");
@@ -221,6 +221,132 @@ public class AsmSelectorTests
         document.ClipNames.Should().Contain(["new_x", "a_wave_x"]);
         ShouldHaveNoError(document);
         AsmValidator.Validate(document).Should().NotContain(i => i.Rule == "ASM050", "the copy has its own unique_id values");
+    }
+
+    [Fact]
+    public void AddChoice_InASelectorThatAnotherChoicePlaysThroughAReference_GivesTheOtherChoiceACopyFirst()
+    {
+        var document = AsmTestData.Parse(SharedSelectorMachine);
+
+        int added = document.AddChoice("Wave", "4", "5", "#1").Choice;
+
+        // 'teen' has its own copy of the selector now.
+        var selectors = document.SelectorsOf("Wave");
+        selectors.Should().HaveCount(3);
+        selectors[0].Choices.Single(c => c.Value == "teen").References.Should().BeEmpty();
+        var teen = selectors.Single(s => s.Kind == "RandomSelector" && s.Id != "4");
+        teen.Choices.Select(c => c.Weight).Should().Equal(["1", "2"], "the other choice does not get the new choice");
+        selectors.Single(s => s.Id == "4").Choices.Select(c => c.Weight).Should().Equal("1", "2", "5");
+        added.Should().Be(3);
+        ShouldHaveNoError(document);
+        AsmValidator.Validate(document).Should().NotContain(i => i.Rule == "ASM050");
+
+        // The added choice can be removed again: no Reference shares the selector now.
+        document.RemoveChoice("Wave", "4", "#3");
+        document.SelectorsOf("Wave").Single(s => s.Id == "4").Choices.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void AddChoice_ThenSetChoiceClip_InASharedSelector_LeavesTheOtherChoiceAsItWas()
+    {
+        var document = AsmTestData.Parse(SharedSelectorMachine);
+
+        int added = document.AddChoice("Wave", "4", "5", "#1").Choice;
+        document.SetChoiceClip("Wave", "4", $"#{added}", "new_x").Controllers.Should().Be(1);
+
+        var teen = document.SelectorsOf("Wave").Single(s => s.Kind == "RandomSelector" && s.Id != "4");
+        teen.Choices.Select(c => c.Weight).Should().Equal("1", "2");
+        teen.Choices[0].Clips.Should().Equal("a_wave_x");
+    }
+
+    [Fact]
+    public void AddChoice_InASelectorWithAReferenceToItself_MakesNoCopy()
+    {
+        // A choice of the RandomSelector holds a Reference to its own selector: that is a cycle, not shared content.
+        var document = AsmTestData.Parse(Machine.Replace("<Reference target=\"1\" />", "<Reference target=\"4\" />", StringComparison.Ordinal));
+
+        document.AddChoice("Wave", "4", "5", "#1");
+        document.SelectorsOf("Wave").Should().HaveCount(2);
+        document.RemoveChoice("Wave", "4", "#3");
+        document.SetChoiceClip("Wave", "4", "#1", "new_x").Controllers.Should().Be(1);
+        document.SelectorsOf("Wave").Should().HaveCount(2, "no copy is made for a Reference inside the selector that it points at");
+    }
+
+    // 'teen' holds a RandomSelector whose choice plays the controller of 'child' through a Reference, and the
+    // second random choice of 'adult' plays that selector through a Reference: two levels.
+    private static readonly string TwoLevelMachine = Machine
+        .Replace("<Reference target=\"1\" />", "<Reference target=\"7\" />", StringComparison.Ordinal)
+        .Replace(
+            "<Choice value=\"adult\">",
+            "<Choice value=\"teen\"><RandomSelector unique_id=\"7\"><Choice weight=\"1\"><Reference target=\"1\" /></Choice></RandomSelector></Choice><Choice value=\"adult\">",
+            StringComparison.Ordinal);
+
+    [Fact]
+    public void SetChoiceClip_OnContentBehindTwoReferences_CopiesBothLevels()
+    {
+        var document = AsmTestData.Parse(TwoLevelMachine);
+        Edited(document).Should().Contain("<Reference target=\"7\" />", "the fixture has the second level");
+
+        var edit = document.SetChoiceClip("Wave", "4", "#2", "new_x");
+
+        edit.Should().Be(new AsmChoiceEdit(2, 1, 2));
+        string text = Edited(document);
+        text.Should().NotContain("<Reference target=\"7\" />");
+        text.Should().Contain("<Reference target=\"1\" />", "the selector of 'teen' keeps its Reference");
+        document.ClipNames.Should().Contain(["c_wave_x", "new_x", "a_wave_x"]);
+        document.SelectorsOf("Wave").Single(s => s.Id == "7").Choices[0].References.Should().Equal("1");
+        ShouldHaveNoError(document);
+    }
+
+    [Fact]
+    public void SetChoiceClip_WithTheClipThatTheChoicePlays_ChangesNothing()
+    {
+        var document = AsmTestData.Parse(Machine);
+
+        document.SetChoiceClip("Wave", "random", "#2", "c_wave_x").Should().Be(new AsmChoiceEdit(2, 0, 0));
+
+        document.Xml.IsModified.Should().BeFalse("no copy is made when the clip stays the same");
+    }
+
+    [Fact]
+    public void UnshareChoice_GivesTheChoiceItsOwnContent_AndKeepsWhatItPlays()
+    {
+        var document = AsmTestData.Parse(TwoLevelMachine);
+
+        document.UnshareChoice("Wave", "4", "#2").Should().Be(2);
+
+        var own = document.SelectorsOf("Wave").Single(s => s.Kind == "RandomSelector" && s.Id is not ("4" or "7"));
+        own.Choices[0].Clips.Should().Equal("c_wave_x");
+        own.Choices[0].References.Should().BeEmpty();
+        document.UnshareChoice("Wave", "4", "#2").Should().Be(0, "the choice has no Reference now");
+        ShouldHaveNoError(document);
+        AsmValidator.Validate(document).Should().NotContain(i => i.Rule == "ASM050");
+    }
+
+    [Fact]
+    public void AddChoice_WithAClip_InASharedSelector_ReportsTheCopies()
+    {
+        var document = AsmTestData.Parse(SharedSelectorMachine);
+
+        var edit = document.AddChoice("Wave", "4", "5", "#1", "new_x");
+
+        edit.Should().Be(new AsmChoiceEdit(3, 1, 1));
+        FluentActions.Invoking(() => document.AddChoice("Wave", "4", "6", oldClip: "a_wave_x")).Should().Throw<AsmEditException>().WithMessage("*needs the new clip*");
+        FluentActions.Invoking(() => document.AddChoice("Wave", "4", "6", clip: "bad name")).Should().Throw<AsmEditException>().WithMessage("*not a valid clip name*");
+    }
+
+    [Fact]
+    public void RemoveChoice_Refusal_NamesTheChoiceWithTheReference()
+    {
+        var document = AsmTestData.Parse(SharedSelectorMachine);
+
+        FluentActions.Invoking(() => document.RemoveChoice("Wave", "random", "#1"))
+            .Should().Throw<AsmEditException>().WithMessage("*a Reference in choice 'teen' points at unique_id '4'*unshare-choice*");
+
+        // The advice works: after it, the choice can be removed. The copy of the selector holds a Reference too,
+        // so two references get a copy.
+        document.UnshareChoice("Wave", "x:age", "teen").Should().Be(2);
+        document.RemoveChoice("Wave", "4", "#1");
     }
 
     [Fact]
@@ -242,7 +368,7 @@ public class AsmSelectorTests
             "<Choice value=\"child\"><Controller target=\"x\" controller=\"@ClipController(clip=c_nod_x)\" unique_id=\"9\" />",
             StringComparison.Ordinal));
 
-        document.SetChoiceClip("Wave", "x:age", "child", "c_nod_big_x", "c_nod_x").Should().Be(1);
+        document.SetChoiceClip("Wave", "x:age", "child", "c_nod_big_x", "c_nod_x").Controllers.Should().Be(1);
 
         Edited(document).Should().Contain("<Reference target=\"1\" />");
     }
@@ -271,7 +397,7 @@ public class AsmSelectorTests
         FluentActions.Invoking(() => document.SetChoiceClip("Wave", "x:age", "teen", "new_x")).Should().Throw<AsmEditException>().WithMessage("*it has: 'child,teen', 'adult'*");
         document.Xml.IsModified.Should().BeFalse();
 
-        document.SetChoiceClip("Wave", "x:age", "child,teen", "new_x").Should().Be(1);
+        document.SetChoiceClip("Wave", "x:age", "child,teen", "new_x").Controllers.Should().Be(1);
     }
 
     [Fact]
@@ -293,7 +419,7 @@ public class AsmSelectorTests
     {
         var document = AsmTestData.Parse(Machine);
 
-        int changed = document.SetChoiceClip("Wave", "random", "#2", "a_wave_alt_x");
+        int changed = document.SetChoiceClip("Wave", "random", "#2", "a_wave_alt_x").Controllers;
 
         changed.Should().Be(1);
         string text = Edited(document);
@@ -324,7 +450,7 @@ public class AsmSelectorTests
         FluentActions.Invoking(() => document.SetChoiceClip("Wave", "random", "#1", "bad name")).Should().Throw<AsmEditException>().WithMessage("*not a valid clip name*");
         document.Xml.IsModified.Should().BeFalse();
 
-        document.SetChoiceClip("Wave", "random", "#1", "new_x", "A_NOD_X").Should().Be(1);
+        document.SetChoiceClip("Wave", "random", "#1", "new_x", "A_NOD_X").Controllers.Should().Be(1);
         document.SelectorsOf("Wave")[1].Choices[0].Clips.Should().Equal("a_wave_x", "new_x");
     }
 
@@ -369,7 +495,7 @@ public class AsmSelectorTests
         ShouldHaveNoError(document);
         AsmValidator.Validate(document).Should().NotContain(i => i.Rule == "ASM050", "each copy has its own unique_id");
 
-        document.SetChoiceClip("Bow", "x:mood", "sad", "a_bow_sad_x").Should().Be(1);
+        document.SetChoiceClip("Bow", "x:mood", "sad", "a_bow_sad_x").Controllers.Should().Be(1);
         document.SelectorsOf("Bow")[0].Choices.Select(c => c.Clips.Single()).Should().Equal("a_bow_x", "a_bow_sad_x");
     }
 

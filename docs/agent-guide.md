@@ -646,8 +646,12 @@ package, `unpack` it, edit the folder and `pack` it:
 A selector is the element of a state that chooses which clip plays. A `ParameterSelector` chooses by the value of a
 parameter (for example `x:age`), a `PostureSelector` by the posture of an actor, a `RandomSelector` by chance. Each
 has `Choice` elements, and a choice can hold a controller, another selector, or a `Reference` to content of another
-choice (shared content). `ts4tools asm selectors <path>... [--asm <name|key>] [--state <state>]` lists the selectors
-of each state with a number (`#n`) and, for each choice, its value and what it holds.
+choice (shared content). `ts4tools asm selectors <path>... [--asm <name|key>] [--state <state>] [--json]` lists the
+selectors of each state with a number (`#n`) and, for each choice, its value and what it holds. With `--json`, the
+output is an array with one object for each state machine: `source`, `key`, `name` and `states`. A state has `name`
+and `selectors`. A selector has `index`, `kind`, `parameter`, `uniqueId`, `depth` and `choices`. A choice has `index`,
+`value` or `weight`, `clips`, `references` (the `unique_id` values that its `Reference` elements point at) and
+`selectors` (the `index` of each selector directly below it). A script reads this form, not the text.
 
 - `ts4tools asm add-selector <path> <state> <parameter> [--values <value>[,..]]`: puts the content of a state into a
   new `ParameterSelector` with one choice for each label of the parameter, or for each of `--values`. Each choice
@@ -657,22 +661,33 @@ of each state with a number (`#n`) and, for each choice, its value and what it h
   [--old-clip <clip>]`: adds a choice as a copy of `--like` (default: the last choice), with new `unique_id` values.
   `--clip` sets its clip. For a `RandomSelector`, `<value>` is the weight. A `<value>` can hold several labels with
   commas (`child,teen`), as game files do. The command refuses a label that a choice of the selector has already.
+  When another choice plays the selector through a `Reference` (a shared selector), that choice first gets its own
+  copy of the selector, so that only the place you name gets the new choice.
 - `ts4tools asm set-choice-clip <path> <state> <choice> --clip <clip> [--selector <selector>] [--old-clip <clip>]`:
   plays another clip in one choice and in all below it. A `Reference` in the choice to content that plays the clip is
   first replaced by a copy of that content, so that no other choice changes. A `Reference` of another choice to
   content in this choice that plays the clip is replaced by a copy too, and that copy keeps the old clip. The same
   applies to a `Reference` to a selector that holds this choice (a shared selector): the other choice gets its own
-  copy of the selector. To change a clip in all places of a state, use `replace-clip --state`. `--old-clip`
-  names the clip to replace when the choice plays more than one.
+  copy of the selector. The command follows a `Reference` in shared content too, so content behind two references
+  also gets a copy. The output line gives the number of `Reference` elements that a copy replaced, because the file
+  grows by these copies. When the choice plays the clip already, the command changes nothing. To change a clip in all
+  places of a state, use `replace-clip --state`. `--old-clip` names the clip to replace when the choice plays more
+  than one.
 - `ts4tools asm remove-choice <path> <state> <choice> [--selector <selector>]`: removes a choice. It refuses the only
   choice of a selector, a choice that a `Reference` of another choice points into, and a choice of a selector that
-  another choice plays through a `Reference`.
+  another choice plays through a `Reference`. The message names the choice with the `Reference`. Run `unshare-choice`
+  on that choice first.
+- `ts4tools asm unshare-choice <path> <state> <choice> [--selector <selector>]`: gives a choice its own copy of all
+  content that it plays through a `Reference`. The choice plays the same as before, and no other choice changes.
 
 `--selector` is the parameter of the selector, its `unique_id`, `random`, or `#n`. It is not needed when the state
 has one selector. A `<choice>` is its full value (`child,teen` for a choice with two labels) or `#n`. A number (`#n`)
 is a position, and an edit that adds or removes a choice can change the numbers. Run `asm selectors` again after
 each edit before you use a number, or use the `unique_id` of the selector and the value of the choice, which do not
-change. With `--clips`, `add-choice` and `set-choice-clip` refuse a clip
+change. The value of a `PostureSelector` choice starts with a dash (`-stand-FullBody`), and the tool reads a word
+that starts with a dash as an option. Give the options first, then `--`, then the path and the names:
+`ts4tools asm set-choice-clip --clip a_sit_x -- <path> Wave -sit-FullBody`. `scripts/asm_batch.py` does this for you.
+With `--clips`, `add-choice` and `set-choice-clip` refuse a clip
 that is not found.
 
 In an unpack folder, `rename-state` and `rename-actor` also change the tuning files that name the state machine
@@ -684,8 +699,9 @@ An edit changes only the attribute values that it names. All other bytes of the 
 XML declaration, line ends, quotes and `<X/>` or `<X />`. The data of the authoring tool (`SwingPrivate`, in some
 game files) is not read by the game, and `asm` does not check or change it.
 
-The library has the same functions for your own tools: `AsmDocument` (the model and the edits), `AsmValidator` (the
-rules), `AsmTuningReference` (the references from tuning) and `StyledXml` (an `XDocument` that is written back in the
+The library has the same functions for your own tools: `AsmDocument` (the model and the edits, with `AsmSelector`,
+`AsmChoice` and `AsmChoiceEdit` for the selector edits), `AsmGraph` and `AsmGraphOptions` (the diagram), `AsmValidator`
+(the rules), `AsmTuningReference` (the references from tuning) and `StyledXml` (an `XDocument` that is written back in the
 style it was read in), all in `TS4Tools.Wrappers`.
 
 #### Batch edits: `scripts/asm_batch.py`
@@ -712,7 +728,8 @@ executable (`--ts4tools <path>`, the `TS4TOOLS` variable, `PATH`, or a build of 
 ```
 
 `replace-clip`, `rename-state`, `rename-actor`, `connect`, `disconnect`, `clone-state`, `add-state`, `add-selector`,
-`add-choice`, `set-choice-clip` and `remove-choice` are made by `ts4tools asm`. `set-attr` and
+`add-choice`, `set-choice-clip`, `remove-choice` and `unshare-choice` are made by `ts4tools asm`.
+`python3 -m unittest discover -s scripts/tests` tests the command lines that the script builds. `set-attr` and
 `remove` are made with lxml on the elements that the XPath expression `select` gives. `asm` is a pattern for the name
 of the state machine with `*` and `?`. `--edit-module <file.py>` calls your function `edit(asm, name, path)` for each
 state machine, for an edit that needs code.

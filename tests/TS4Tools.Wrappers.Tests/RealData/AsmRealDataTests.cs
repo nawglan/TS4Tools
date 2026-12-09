@@ -140,7 +140,7 @@ public class AsmRealDataTests(ITestOutputHelper output)
                 if (isXml)
                 {
                     var fresh = AsmDocument.Parse(data);
-                    int added = fresh.AddChoice(state, "#1", "7");
+                    int added = fresh.AddChoice(state, "#1", "7").Choice;
                     fresh.RemoveChoice(state, "#1", $"#{added}");
                     if (!fresh.ToBytes().AsSpan().SequenceEqual(data))
                         failures.Add($"{entry.Key}: state '{state}': a choice that was added and removed changed the bytes");

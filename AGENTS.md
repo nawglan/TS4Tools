@@ -111,12 +111,14 @@ runtime or SDK, a display, or files outside the executable at run time.
 | `$T scan <path>... [--roundtrip] [--json f] [--markdown f] [--types 0xT,..] [--parallel N] [--all] [--quiet]` | report types/versions the wrappers cannot handle |
 | `$T asm list\|check <path>... [--clips <path>[,..]] [--json]` | list the animation state machines (type `0x02D5DF13`, XML or binary form) of a package, an unpack folder or a file, or check their references; `check` exits 1 on an error |
 | `$T asm to-xml <path>... --output <folder> [--force]` | write each state machine as XML (decodes the binary form) |
-| `$T asm graph <path>... [--asm <name>] [--output <folder>] [--no-clips]` | write a state machine as a diagram in Mermaid text (states with their clips, connections): to standard output for one, or one `.mmd` file each into `<folder>` |
+| `$T asm graph <path>... [--asm <name>] [--output <folder> [--force]] [--no-clips]` | write a state machine as a diagram in Mermaid text (states with their clips, connections): to standard output for one, or one `.mmd` file each into `<folder>` |
 | `$T asm rename-state\|rename-actor\|replace-clip\|connect\|disconnect\|clone-state <path> <a> <b> [--asm <name>] [--dry-run] [--force]` | edit a state machine in an unpack folder or a file, in place, and keep its references consistent |
 | `$T asm add-state <path> <new> --actor <actor> --clip <clip> [--from s,..] [--to s,..]` | add a state that plays one clip |
-| `$T asm selectors <path>... [--asm <name>] [--state <state>]` | list the selectors of each state (the elements that choose which clip plays) with their choices |
+| `$T asm selectors <path>... [--asm <name>] [--state <state>] [--json]` | list the selectors of each state (the elements that choose which clip plays) with their choices; `--json` for a script |
 | `$T asm add-selector <path> <state> <parameter> [--values v,..]` | put the content of a state into a new `ParameterSelector` with one choice for each value |
-| `$T asm add-choice\|remove-choice\|set-choice-clip <path> <state> <choice> [--selector <selector>] [--clip <clip>]` | add a choice (a copy of `--like`), remove one, or play another clip in one choice only |
+| `$T asm add-choice <path> <state> <value> [--selector <selector>] [--like <choice>] [--clip <clip>] [--old-clip <clip>] [--clips <path>[,..]]` | add a choice with a new value (or weight) as a copy of `--like`; `--clip` sets its clip |
+| `$T asm set-choice-clip <path> <state> <choice> --clip <clip> [--selector <selector>] [--old-clip <clip>] [--clips <path>[,..]]` | play another clip in one choice only; shared content gets a copy |
+| `$T asm remove-choice\|unshare-choice <path> <state> <choice> [--selector <selector>]` | remove a choice, or give a choice its own copy of the content that it shares through a `Reference` |
 
 Keys: `TTTTTTTT:GGGGGGGG:IIIIIIIIIIIIIIII`, `0xT-0xG-0xI`, `'T:0x.. G:0x.. I:0x..'`, or an unpack file name (with or
 without its extension). Leading zeros may be omitted in the first three forms. Exit codes: 0 ok, 1 failure / differences /
