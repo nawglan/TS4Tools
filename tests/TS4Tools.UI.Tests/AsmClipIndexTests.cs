@@ -89,8 +89,54 @@ public sealed class AsmClipIndexTests : IDisposable
     public async Task Scan_OfNoPackage_IsNull_AndAFolderThatDoesNotExistGivesNoPackageFromTheSetting()
     {
         (await AsmGameClipScan.ScanAsync([], TestContext.Current.CancellationToken)).Should().BeNull();
-        AsmGameClipScan.GamePackages(new AppSettings { GameInstallFolder = Path.Combine(_temp, "nope") })
-            .Should().NotContain(p => p.Path.StartsWith(_temp, StringComparison.Ordinal));
+        AsmGameClipScan.GamePackages(new AppSettings { GameInstallFolder = Path.Combine(_temp, "nope") }, () => ([], []))
+            .Should().BeEmpty();
+    }
+
+    [Fact]
+    public void FileTablePath_LabelsByTheShortestInstallFolder_AndFallsBackToTheParentFolder()
+    {
+        string root = Path.Combine(_temp, "The Sims 4");
+        string[] installs = [Path.Combine(root, "EP01"), root];
+        string[] paths =
+        [
+            Path.Combine(root, "EP01", "Clips.package"),
+            Path.Combine(root, "Data", "Client", "x.package"),
+            Path.Combine(root, "Base.package"),
+            Path.Combine(_temp, "Elsewhere", "y.package"),
+        ];
+
+        var packages = AsmGameClipScan.GamePackages(new AppSettings(), () => (installs, paths));
+
+        packages.Select(p => p.Pack).Should().Equal("EP01", "Data", "Base.package", "Elsewhere");
+        packages.Select(p => p.Path).Should().Equal(paths);
+    }
+
+    [Fact]
+    public void FileTablePath_ThatThrows_GivesNoPackage()
+    {
+        AsmGameClipScan.GamePackages(new AppSettings(), () => throw new InvalidOperationException("no registry"))
+            .Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Shared_WhenThePackageListThrows_GivesNullAndIsNotCached()
+    {
+        AsmGameClipScan.ResetShared();
+        try
+        {
+            var failed = AsmGameClipScan.Shared(() => throw new PathTooLongException());
+            (await failed).Should().BeNull();
+
+            await MakeGameFolderAsync();
+            var retry = AsmGameClipScan.Shared(new AppSettings { GameInstallFolder = _temp });
+            retry.Should().NotBeSameAs(failed);
+            (await retry).Should().NotBeNull();
+        }
+        finally
+        {
+            AsmGameClipScan.ResetShared();
+        }
     }
 
     [Fact]
