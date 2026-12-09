@@ -15,7 +15,7 @@ namespace TS4Tools.UI.Tests;
 public sealed class AsmViewerViewModelTests
 {
     // The fixture of AsmSelectorTests (TS4Tools.Wrappers.Tests).
-    private const string Machine = """
+    internal const string Machine = """
         <?xml version="1.0" encoding="utf-8"?>
         <ASM name="Test_Wave">
           <Actor name="x" type="Sim" />

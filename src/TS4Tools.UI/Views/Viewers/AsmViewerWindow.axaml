@@ -1,0 +1,259 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:vm="using:TS4Tools.UI.ViewModels.Editors.AsmViewer"
+        xmlns:v="using:TS4Tools.UI.Views.Viewers"
+        mc:Ignorable="d" d:DesignWidth="1200" d:DesignHeight="760"
+        x:Class="TS4Tools.UI.Views.Viewers.AsmViewerWindow"
+        x:DataType="vm:AsmViewerViewModel"
+        Title="{Binding Title}"
+        Width="1200" Height="760"
+        WindowStartupLocation="CenterOwner">
+    <!-- Source: legacy_references/Sims4Tools/s4pi Wrappers/TextResource/TextResources.txt line 4 (0x02D5DF13 "JAZZ tuning").
+         Legacy has no counterpart: it shows a state machine as text. The viewer window is a TS4Tools addition. -->
+    <Window.Styles>
+        <!-- A box of the diagram. Its own template, because a Border cannot draw a dashed line. -->
+        <Style Selector="Button.node">
+            <Setter Property="Background" Value="{DynamicResource ButtonBackground}" />
+            <Setter Property="Foreground" Value="{DynamicResource ButtonForeground}" />
+            <!-- The border brush of a button is transparent in the theme: a box needs a visible border. -->
+            <Setter Property="BorderBrush" Value="{DynamicResource SystemControlForegroundBaseMediumLowBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Panel>
+                        <!-- The button background is see-through: an opaque layer below it hides the lines. -->
+                        <Border Background="{DynamicResource SystemControlBackgroundAltHighBrush}"
+                                CornerRadius="{TemplateBinding CornerRadius}" />
+                        <Border Name="PART_Box"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}" />
+                        <Rectangle Name="PART_Dash" IsVisible="False" RadiusX="4" RadiusY="4"
+                                   Stroke="{TemplateBinding BorderBrush}" StrokeThickness="1" StrokeDashArray="4,3" />
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          Padding="{TemplateBinding Padding}"
+                                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                    </Panel>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.node:pointerover">
+            <Setter Property="Background" Value="{DynamicResource ButtonBackgroundPointerOver}" />
+        </Style>
+        <Style Selector="Button.node.entry, Button.node.exit">
+            <Setter Property="CornerRadius" Value="16" />
+        </Style>
+        <!-- A state that the document does not declare: a dashed border in place of the solid one. -->
+        <Style Selector="Button.node.notDeclared /template/ Border#PART_Box">
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector="Button.node.notDeclared /template/ Rectangle#PART_Dash">
+            <Setter Property="IsVisible" Value="True" />
+        </Style>
+        <Style Selector="Button.node.warning">
+            <Setter Property="BorderBrush" Value="#E0A000" />
+            <Setter Property="BorderThickness" Value="2" />
+        </Style>
+        <Style Selector="Button.node.error">
+            <Setter Property="BorderBrush" Value="{DynamicResource SystemControlErrorTextForegroundBrush}" />
+            <Setter Property="BorderThickness" Value="2" />
+        </Style>
+        <Style Selector="Button.node.warning /template/ Rectangle#PART_Dash, Button.node.error /template/ Rectangle#PART_Dash">
+            <Setter Property="StrokeThickness" Value="2" />
+        </Style>
+        <!-- The selection comes last, so that it shows over a mark. -->
+        <Style Selector="Button.node.selected">
+            <Setter Property="BorderBrush" Value="{DynamicResource SystemControlHighlightAccentBrush}" />
+            <Setter Property="BorderThickness" Value="3" />
+        </Style>
+        <Style Selector="Button.node.selected /template/ Rectangle#PART_Dash">
+            <Setter Property="StrokeThickness" Value="3" />
+        </Style>
+
+        <!-- Places a box or a line on the canvas of its ItemsControl. -->
+        <Style Selector="ItemsControl.nodes > ContentPresenter" x:DataType="vm:AsmNodeViewModel">
+            <Setter Property="Canvas.Left" Value="{Binding X}" />
+            <Setter Property="Canvas.Top" Value="{Binding Y}" />
+        </Style>
+
+        <Style Selector="TreeView.content TreeViewItem" x:DataType="vm:AsmTreeItemViewModel">
+            <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+            <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}" />
+        </Style>
+    </Window.Styles>
+
+    <Grid RowDefinitions="Auto,3*,Auto,*,Auto">
+        <!-- Top row: copy and zoom. -->
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="6" Margin="8,6">
+            <Button Content="Copy as Mermaid" Command="{Binding CopyMermaidCommand}"
+                    ToolTip.Tip="Copy the diagram as Mermaid text" />
+            <Button Content="−" Command="{Binding ZoomOutCommand}" Margin="12,0,0,0" MinWidth="32"
+                    HorizontalContentAlignment="Center"
+                    ToolTip.Tip="Zoom out (Ctrl+mouse wheel)" AutomationProperties.Name="Zoom out" />
+            <Button Content="{Binding Zoom, StringFormat='{}{0:0%}'}" Command="{Binding ZoomResetCommand}" MinWidth="64"
+                    HorizontalContentAlignment="Center"
+                    ToolTip.Tip="Reset the zoom to 100%" AutomationProperties.Name="Reset the zoom" />
+            <Button Content="+" Command="{Binding ZoomInCommand}" MinWidth="32"
+                    HorizontalContentAlignment="Center"
+                    ToolTip.Tip="Zoom in (Ctrl+mouse wheel)" AutomationProperties.Name="Zoom in" />
+        </StackPanel>
+
+        <Grid Grid.Row="1" ColumnDefinitions="2*,Auto,3*">
+            <!-- Diagram: the lines below, the boxes above. -->
+            <ScrollViewer Grid.Column="0" Name="DiagramScroller"
+                          HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                <LayoutTransformControl HorizontalAlignment="Left" VerticalAlignment="Top"
+                                        LayoutTransform="{Binding Zoom, Converter={x:Static v:AsmViewerConverters.Scale}}">
+                    <Canvas Name="DiagramCanvas" Width="{Binding CanvasWidth}" Height="{Binding CanvasHeight}"
+                            Background="Transparent">
+                        <ItemsControl ItemsSource="{Binding Connections}"
+                                      Width="{Binding CanvasWidth}" Height="{Binding CanvasHeight}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <Canvas />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:AsmConnectionViewModel">
+                                    <Path Data="{Binding Converter={x:Static v:AsmViewerConverters.ConnectionGeometry}}"
+                                          Stroke="{DynamicResource SystemControlForegroundBaseMediumBrush}"
+                                          StrokeThickness="1.5" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <ItemsControl Classes="nodes" ItemsSource="{Binding Nodes}"
+                                      Width="{Binding CanvasWidth}" Height="{Binding CanvasHeight}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <Canvas />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:AsmNodeViewModel">
+                                    <Button Classes="node"
+                                            Classes.entry="{Binding Kind, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AsmNodeKind.Entry}}"
+                                            Classes.exit="{Binding Kind, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AsmNodeKind.Exit}}"
+                                            Classes.notDeclared="{Binding Kind, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AsmNodeKind.NotDeclared}}"
+                                            Classes.warning="{Binding Mark, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AsmNodeMark.Warning}}"
+                                            Classes.error="{Binding Mark, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AsmNodeMark.Error}}"
+                                            Classes.selected="{Binding IsSelected}"
+                                            Width="{Binding Width}" Height="{Binding Height}"
+                                            ToolTip.Tip="{Binding ToolTip}"
+                                            AutomationProperties.Name="{Binding Name}"
+                                            Command="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).SelectStateCommand}"
+                                            CommandParameter="{Binding Name}">
+                                        <ItemsControl ItemsSource="{Binding Lines}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="x:String">
+                                                    <TextBlock Text="{Binding}" LineHeight="18" HorizontalAlignment="Center" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Canvas>
+                </LayoutTransformControl>
+            </ScrollViewer>
+
+            <GridSplitter Grid.Column="1" Width="4" ResizeDirection="Columns" />
+
+            <!-- Inspector of the selected state. -->
+            <Panel Grid.Column="2" Margin="8">
+                <TextBlock Text="Select a state to see its content." Opacity="0.7"
+                           IsVisible="{Binding SelectedNode, Converter={x:Static ObjectConverters.IsNull}}" />
+                <DockPanel IsVisible="{Binding SelectedNode, Converter={x:Static ObjectConverters.IsNotNull}}">
+                    <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,6">
+                        <SelectableTextBlock Text="{Binding StateHeader}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding ActorsText}" TextWrapping="Wrap"
+                                   IsVisible="{Binding ActorsText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                        <TextBlock Text="From:" Opacity="0.7" />
+                        <ItemsControl ItemsSource="{Binding ConnectionsFrom}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <Button Content="{Binding}" Margin="0,0,4,4" Padding="8,2"
+                                            Command="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).SelectStateCommand}"
+                                            CommandParameter="{Binding}" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="To:" Opacity="0.7" />
+                        <ItemsControl ItemsSource="{Binding ConnectionsTo}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <Button Content="{Binding}" Margin="0,0,4,4" Padding="8,2"
+                                            Command="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).SelectStateCommand}"
+                                            CommandParameter="{Binding}" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                    <!-- Double click or Enter on a reference goes to its target (code-behind). -->
+                    <TreeView Name="ContentTree" Classes="content" ItemsSource="{Binding Tree}" SelectionMode="Single">
+                        <TreeView.ItemTemplate>
+                            <TreeDataTemplate x:DataType="vm:AsmTreeItemViewModel" ItemsSource="{Binding Children}">
+                                <StackPanel Orientation="Horizontal" Spacing="8" Background="Transparent"
+                                            ToolTip.Tip="{Binding ToolTip}">
+                                    <TextBlock Text="{Binding Text}" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding SharedText, StringFormat='◆ {0}'}" Opacity="0.7"
+                                               VerticalAlignment="Center"
+                                               IsVisible="{Binding SharedText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                                </StackPanel>
+                            </TreeDataTemplate>
+                        </TreeView.ItemTemplate>
+                    </TreeView>
+                </DockPanel>
+            </Panel>
+        </Grid>
+
+        <GridSplitter Grid.Row="2" Height="4" ResizeDirection="Rows" />
+
+        <!-- Problems of the checker. -->
+        <DockPanel Grid.Row="3" Margin="8,4">
+            <TextBlock DockPanel.Dock="Top" Text="{Binding ProblemsNote}" TextWrapping="Wrap" Opacity="0.7"
+                       Margin="0,0,0,4" />
+            <TextBlock DockPanel.Dock="Top" Text="No problems found" IsVisible="{Binding HasNoProblems}" />
+            <!-- Selecting a problem selects its state (code-behind). -->
+            <ListBox Name="ProblemList" ItemsSource="{Binding Problems}" SelectionMode="Single"
+                     IsVisible="{Binding !HasNoProblems}">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:AsmProblemViewModel">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="{Binding Severity, Converter={x:Static v:AsmViewerConverters.SeverityWord}}"
+                                       FontWeight="SemiBold" MinWidth="56" />
+                            <TextBlock Text="{Binding Rule}" MinWidth="56" />
+                            <TextBlock Text="{Binding Message}" />
+                            <TextBlock Text="{Binding StateText}" Opacity="0.7" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+
+        <!-- Status line. -->
+        <Border Grid.Row="4" Padding="8,4" Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
+            <TextBlock Text="{Binding StatusText}" FontSize="11" />
+        </Border>
+    </Grid>
+</Window>
