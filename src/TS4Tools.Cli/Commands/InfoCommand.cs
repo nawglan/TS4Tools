@@ -88,6 +88,20 @@ internal static class PackageFiles
             throw new CliException($"{path}: not a valid package: {ex.Message}");
         }
     }
+
+    /// <summary>
+    /// The packages of one path of a list option (<c>asm --clips</c>, <c>blender --rigs</c>): the path itself when it
+    /// is a file, else every <c>*.package</c> below the folder, in ordinal order of the path.
+    /// </summary>
+    /// <exception cref="CliException">The path does not exist.</exception>
+    public static IEnumerable<string> PackagesOf(string path, string option)
+    {
+        if (Directory.Exists(path))
+            return Directory.EnumerateFiles(path, "*.package", SearchOption.AllDirectories).Order(StringComparer.Ordinal);
+        if (File.Exists(path))
+            return [path];
+        throw new CliException($"{option} path not found: {path}");
+    }
 }
 
 /// <summary>An indented UTF-8 JSON writer onto a <see cref="TextWriter"/>.</summary>

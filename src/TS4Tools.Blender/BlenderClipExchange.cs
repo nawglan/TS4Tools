@@ -81,18 +81,62 @@ public static partial class BlenderClipExchange
         }
         finally
         {
-            try
-            {
-                folder.Delete(recursive: true);
-            }
-            catch (IOException)
-            {
-                // Best effort: the folder is in the temporary folder of the system.
-            }
-            catch (UnauthorizedAccessException)
-            {
-                // Same.
-            }
+            DeleteFolder(folder);
+        }
+    }
+
+    /// <summary>
+    /// Builds a .blend with the rig of <paramref name="animation"/> and, when it has ticks, an action with its keys,
+    /// in the layout of a Sims 4 Studio export: an armature object <c>rig</c>, an action with the clip name, 30 frames
+    /// per second, one keyframe for each key with constant interpolation, the curves of a bone in a group with the bone
+    /// name. Writes <paramref name="blendPath"/> and replaces an existing file. Blender saves into a temporary folder
+    /// and the file is moved into place only after the run succeeded, so a failed run leaves an existing file as it was,
+    /// and Blender's backup copy (<c>.blend1</c>) of a replaced file is never made.
+    /// </summary>
+    /// <exception cref="BlenderScriptException">The script failed or Blender did not finish within
+    /// <paramref name="timeout"/>.</exception>
+    /// <exception cref="IOException">The file cannot be written.</exception>
+    public static async Task BuildAsync(BlenderRunner runner, ClipAnimation animation, string blendPath,
+        TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(runner);
+        ArgumentNullException.ThrowIfNull(animation);
+        ArgumentException.ThrowIfNullOrWhiteSpace(blendPath);
+        var target = Path.GetFullPath(blendPath);
+
+        var folder = Directory.CreateTempSubdirectory("ts4tools-blend-build-");
+        try
+        {
+            var json = Path.Combine(folder.FullName, "exchange.json");
+            await using (var stream = File.Create(json))
+                BlenderExchange.Write(stream, animation);
+            var built = Path.Combine(folder.FullName, "built.blend");
+
+            await runner.RunAsync("build", null, [json, built], timeout, cancellationToken).ConfigureAwait(false);
+
+            if (!File.Exists(built))
+                throw new BlenderScriptException("Blender finished but wrote no .blend file.");
+            File.Move(built, target, overwrite: true);
+        }
+        finally
+        {
+            DeleteFolder(folder);
+        }
+    }
+
+    private static void DeleteFolder(DirectoryInfo folder)
+    {
+        try
+        {
+            folder.Delete(recursive: true);
+        }
+        catch (IOException)
+        {
+            // Best effort: the folder is in the temporary folder of the system.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Same.
         }
     }
 

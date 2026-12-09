@@ -54,7 +54,11 @@ internal static class ClipTestData
         new(new ResourceKey(ClipResource.TypeId, 0, 1), BuildClipBytes(clipName, tickCount, channels, palette));
 
     /// <summary>A clear-format rig with the given bones. Each bone gets the hash of its lower-case name.</summary>
-    public static RigResource CreateRig(IReadOnlyList<TestBone> bones)
+    public static RigResource CreateRig(IReadOnlyList<TestBone> bones) =>
+        new(new ResourceKey(RigResource.TypeId, 0, 1), BuildRigBytes(bones));
+
+    /// <summary>Bytes of a clear-format rig with the given bones (see <see cref="CreateRig"/>).</summary>
+    public static byte[] BuildRigBytes(IReadOnlyList<TestBone> bones)
     {
         using var ms = new MemoryStream();
         using var w = new BinaryWriter(ms);
@@ -76,7 +80,7 @@ internal static class ClipTestData
         }
         WriteString32(w, "TestRig");
         w.Write(0);                   // IK chains
-        return new RigResource(new ResourceKey(RigResource.TypeId, 0, 1), ms.ToArray());
+        return ms.ToArray();
     }
 
     private static byte[] BuildCodecBytes(string clipName, ushort tickCount, IReadOnlyList<TestChannel> channels,
@@ -142,6 +146,7 @@ internal static class ClipTestData
         switch (type)
         {
             case ClipChannelType.F3HighPrecisionNormalized:
+            case ClipChannelType.F4HighPrecisionNormalizedQuaternion:
                 w.Write(((uint)f.Indices[2] << 20) + ((uint)f.Indices[1] << 10) + f.Indices[0]);
                 break;
             case ClipChannelType.F3:

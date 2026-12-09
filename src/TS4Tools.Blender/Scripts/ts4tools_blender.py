@@ -14,11 +14,12 @@
 # that TS4Tools reads start with "TS4TOOLS-". The script must run on Blender 4.5 and later.
 
 import json
+import math
 import re
 import sys
 
 import bpy
-from mathutils import Matrix
+from mathutils import Matrix, Quaternion, Vector
 
 
 def script_arguments(argv):
@@ -113,11 +114,16 @@ def find_action(armature, name):
     return action
 
 
-def to_game(matrix, parent_matrix, root_inverse):
-    """t, r (x, y, z, w) and s of a bone relative to its parent, in game coordinates. A bone with no parent is relative
-    to the root of the rig. A parent can have a zero scale (game clips do that), so its inverse is the safe one."""
+def to_game_matrix(matrix, parent_matrix, root_inverse):
+    """The matrix of a bone relative to its parent, in game coordinates. A bone with no parent is relative to the root
+    of the rig. A parent can have a zero scale (game clips do that), so its inverse is the safe one."""
     base = parent_matrix.inverted_safe() if parent_matrix is not None else root_inverse
-    t, q, s = (base @ matrix).decompose()
+    return base @ matrix
+
+
+def to_game(matrix, parent_matrix, root_inverse):
+    """t, r (x, y, z, w) and s of a bone relative to its parent, in game coordinates (see to_game_matrix)."""
+    t, q, s = to_game_matrix(matrix, parent_matrix, root_inverse).decompose()
     return [t.x, t.y, t.z], [q.x, q.y, q.z, q.w], [s.x, s.y, s.z]
 
 
@@ -230,10 +236,185 @@ def mode_read(args):
         fail("cannot write " + out_path + ": " + e.strerror)
 
 
+def game_local(t, r, s):
+    """The game matrix of a bone relative to its parent: translation t, rotation r (x, y, z, w), scale s. A rotation
+    of length zero is the identity, as in ClipAnimation.RotationAt."""
+    q = Quaternion((r[3], r[0], r[1], r[2]))
+    q = q.normalized() if q.magnitude > 1e-12 else Quaternion()
+    return Matrix.LocRotScale(Vector(t), q, Vector(s))
+
+
+def new_curves(action, armature):
+    """The curve collection of the action for the armature: Blender 4.4 and later keep the curves of an action in a
+    channelbag of the strip of a layer, one for each slot. The minimum version (4.5) has this interface, so there is no
+    code path for the older action.fcurves."""
+    slot = action.slots.new(id_type="OBJECT", name=armature.name)
+    armature.animation_data.action_slot = slot
+    strip = action.layers.new(action.name).strips.new(type="KEYFRAME")
+    return strip.channelbag(slot, ensure=True).fcurves
+
+
+def add_curve(curves, bone, prop, index, keys):
+    """One curve of the pose bone with one constant keyframe for each (frame, value)."""
+    curve = curves.new('pose.bones["%s"].%s' % (bpy.utils.escape_identifier(bone), prop), index=index,
+                       group_name=bone)
+    points = curve.keyframe_points
+    points.add(len(keys))
+    points.foreach_set("co", [c for key in keys for c in key])
+    for point in points:
+        point.interpolation = "CONSTANT"
+    curve.update()
+
+
+def set_rest_matrix(edit_bone, matrix):
+    """Sets the head, tail and roll of an edit bone from a matrix in armature space.
+
+    EditBone.matrix computes the roll in single precision, and for some directions of a 0.001 long bone its result
+    turns the bone by up to 1e-3 around its axis (the hand twist bones of auRig). So the roll is computed again: the
+    angle around the bone axis from the x axis that Blender gives the bone with roll 0 to the x axis of the matrix.
+    Blender makes the rest matrix from head, tail and roll with the same function, so the result is exact to single
+    precision."""
+    edit_bone.matrix = matrix
+    edit_bone.roll = 0.0
+    zero = edit_bone.matrix
+    x0 = zero.col[0].to_3d()
+    axis = zero.col[1].to_3d()
+    wanted = matrix.col[0].to_3d().normalized()
+    edit_bone.roll = math.atan2(x0.cross(wanted).dot(axis), x0.dot(wanted))
+
+
+def mode_build(args):
+    """build <in.json> <out.blend>: makes a new file with the rig and the animation of an exchange file.
+
+    The rest matrix of a bone in armature space is ROOT_OFFSET @ AXIS_CHANGE @ W, where W is the game matrix of the bone
+    from the root (the inverse of mode_read). A pose curve holds the difference from the rest pose:
+    M = inverse(L_rest) @ L_key, with both matrices in game coordinates relative to the parent."""
+    positional, _ = parse_options(args, ())
+    if len(positional) != 2:
+        fail("mode 'build' takes an input and an output path")
+    in_path, out_path = positional
+    try:
+        with open(in_path, "r", encoding="utf-8") as f:
+            document = json.load(f)
+    except (OSError, ValueError) as e:
+        fail("cannot read " + in_path + ": " + str(e))
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    # A rig alone gets 30 frames per second too, so that mode 'read' accepts the file.
+    scene.render.fps = 30
+    scene.render.fps_base = 1
+
+    data = bpy.data.armatures.new("rig")
+    armature = bpy.data.objects.new("rig", data)
+    scene.collection.objects.link(armature)
+    bpy.context.view_layer.objects.active = armature
+    armature.select_set(True)
+
+    bones = document["bones"]
+    names = set()
+    for i, bone in enumerate(bones):
+        if bone["name"] in names:
+            fail("the bone name " + bone["name"] + " is used twice")
+        names.add(bone["name"])
+        if not -1 <= bone["parent"] < len(bones) or bone["parent"] == i:
+            fail("bone " + bone["name"] + " has the parent %d, which is not -1 or another bone" % bone["parent"])
+    rest = [game_local(b["t"], b["r"], b["s"]) for b in bones]
+    world = [None] * len(bones)
+
+    def world_of(i):
+        # Iterative, so that a deep parent chain cannot reach the recursion limit of Python.
+        chain = []
+        while i >= 0 and world[i] is None:
+            if len(chain) > len(bones):
+                fail("the parent chain of bone " + bones[chain[0]]["name"] + " has a cycle")
+            chain.append(i)
+            i = bones[i]["parent"]
+        for j in reversed(chain):
+            parent = bones[j]["parent"]
+            world[j] = world[parent] @ rest[j] if parent >= 0 else rest[j]
+        return world[chain[0]] if chain else world[i]
+
+    root = ROOT_OFFSET @ AXIS_CHANGE
+    bpy.ops.object.mode_set(mode="EDIT")
+    edit_bones = []
+    for i, bone in enumerate(bones):
+        edit_bone = data.edit_bones.new(bone["name"])
+        # The matrix keeps the length of the bone: 0.001, as in a Sims 4 Studio export.
+        edit_bone.head = (0.0, 0.0, 0.0)
+        edit_bone.tail = (0.0, 0.001, 0.0)
+        set_rest_matrix(edit_bone, root @ world_of(i))
+        edit_bones.append(edit_bone)
+    for i, bone in enumerate(bones):
+        edit_bones[i].use_connect = False
+        if bone["parent"] >= 0:
+            edit_bones[i].parent = edit_bones[bone["parent"]]
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    for pose_bone in armature.pose.bones:
+        pose_bone.rotation_mode = "QUATERNION"
+
+    # The curves are relative to the rest pose as Blender stores it (head, tail and roll in single precision, which
+    # differs from the game rest by up to 1e-4), so that the pose of each key is the game value.
+    root_inverse = root.inverted()
+    stored = [data.bones[b["name"]] for b in bones]
+    stored_rest = [to_game_matrix(bone.matrix_local, bone.parent.matrix_local if bone.parent else None, root_inverse)
+                   for bone in stored]
+
+    tick_count = document["tickCount"]
+    if tick_count > 0:
+        scene.frame_start = 0
+        scene.frame_end = tick_count
+        action = bpy.data.actions.new(document["clipName"] or "clip")
+        armature.animation_data_create().action = action
+        # Planned difference from Sims 4 Studio, which leaves the frame range to the keys: a clip whose channels all end
+        # before its last tick would read back with fewer ticks.
+        action.use_frame_range = True
+        action.frame_start = 0
+        action.frame_end = tick_count - 1
+        curves = new_curves(action, armature)
+        for track in document["tracks"]:
+            i = track["bone"]
+            name = bones[i]["name"]
+            b = bones[i]
+            inverse_rest = stored_rest[i].inverted_safe()
+            if track.get("t"):
+                values = [(inverse_rest @ game_local(k[1:4], b["r"], b["s"])).to_translation() for k in track["t"]]
+                for axis in range(3):
+                    add_curve(curves, name, "location", axis,
+                              [(k[0], v[axis]) for k, v in zip(track["t"], values)])
+            if track.get("r"):
+                values = []
+                for k in track["r"]:
+                    q = (inverse_rest @ game_local(b["t"], k[1:5], b["s"])).to_quaternion()
+                    # Blender blends neighbouring keys component by component: keep each key on the side of the key
+                    # before it.
+                    if values and values[-1].dot(q) < 0:
+                        q.negate()
+                    values.append(q)
+                for axis in range(4):
+                    add_curve(curves, name, "rotation_quaternion", axis,
+                              [(k[0], v[axis]) for k, v in zip(track["r"], values)])
+            if track.get("s"):
+                # Planned difference from Sims 4 Studio, which writes no scale curves: with them, a scale channel
+                # survives a round trip.
+                rest_scale = b["s"]
+                for axis in range(3):
+                    add_curve(curves, name, "scale", axis,
+                              [(k[0], k[1 + axis] / rest_scale[axis] if rest_scale[axis] != 0 else k[1 + axis])
+                               for k in track["s"]])
+
+    try:
+        bpy.ops.wm.save_as_mainfile(filepath=out_path, compress=True)
+    except RuntimeError as e:
+        fail("cannot write " + out_path + ": " + str(e))
+
+
 MODES = {
     "version": mode_version,
     "echo": mode_echo,
     "read": mode_read,
+    "build": mode_build,
 }
 
 

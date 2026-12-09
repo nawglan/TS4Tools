@@ -30,6 +30,7 @@
     <Using Include="System.Diagnostics" />
     <Using Include="System.Text" />
     <Using Include="System.Text.Json" />
+    <Using Include="System.Text.RegularExpressions" />
     <Using Include="System.Xml.Linq" />
   </ItemGroup>
 
@@ -44,6 +45,11 @@
     <Compile Include="..\Shared\PackedXmlFixture.cs" Link="Shared\PackedXmlFixture.cs" />
     <Compile Include="..\Shared\FileSystemTestSetups.cs" Link="Shared\FileSystemTestSetups.cs" />
     <Using Include="TS4Tools.TestShared" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The builder of clip and rig bytes of the wrapper tests (one copy of the code). -->
+    <Compile Include="..\TS4Tools.Wrappers.Tests\ClipTestData.cs" Link="ClipTestData.cs" />
   </ItemGroup>
 
 </Project>

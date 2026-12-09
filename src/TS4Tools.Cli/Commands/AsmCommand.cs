@@ -426,7 +426,6 @@ internal static class AsmCommand
             var ct = context.CancellationToken;
             foreach (var path in list.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
             {
-                IEnumerable<string> packages;
                 if (Directory.Exists(path))
                 {
                     foreach (var file in Directory.EnumerateFiles(path))
@@ -443,18 +442,9 @@ internal static class AsmCommand
                                 Clips.Add(key.Instance);
                         }
                     }
-                    packages = Directory.EnumerateFiles(path, "*.package", SearchOption.AllDirectories);
-                }
-                else if (File.Exists(path))
-                {
-                    packages = [path];
-                }
-                else
-                {
-                    throw new CliException($"--clips path not found: {path}");
                 }
 
-                foreach (var file in packages)
+                foreach (var file in PackageFiles.PackagesOf(path, "--clips"))
                 {
                     ct.ThrowIfCancellationRequested();
                     try
