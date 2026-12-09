@@ -18,25 +18,6 @@ Columns: *present* = resources of the type in the scanned packages; *sampled* = 
 layout, refused by the wrapper (see below); *mismatch* = output differs from the
 original (*stable* = of those, how many re-parse to identical output); *fail* = what the family tests assert to be 0.
 
-## Blender tests
-
-The tests of `ts4tools blender` need files from outside the repository. Each test that needs one skips when it is
-absent. Set these environment variables:
-
-| Variable | Value |
-|---|---|
-| `TS4TOOLS_BLENDER` | The Blender executable, for example `/mnt/ai/blender/blender-5.3.1-linux-x64/blender` |
-| `TS4TOOLS_GAME_DIR` | The game folder that holds `Data/` and `Delta/` |
-| `TS4TOOLS_S4S_SAMPLES` | The folder with the Sims 4 Studio sample files. The default is `artifacts/s4s-dumps` under the repository root |
-
-Run the tests:
-
-```bash
-dotnet test tests/TS4Tools.Blender.Tests
-```
-
-The command-line tests of the `blender` command are in `tests/TS4Tools.Cli.Tests/BlenderCommandTests.cs`. The tests ran with Blender 5.3 only.
-
 ## Installs checked
 
 Each row is the latest run of this report on one system. A run replaces the row of its own system and

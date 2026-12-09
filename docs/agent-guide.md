@@ -945,6 +945,13 @@ has the workflow, the real output lines and the limits. This section adds what a
 The CLI is the supported way to use the feature. The library entry points below can change. There is no "Sample N"
 block for them, because `TS4Tools.Core.Tests` does not reference `TS4Tools.Blender`.
 
+#### Tests
+
+The tests of the feature need files from outside the repository. Each test that needs one skips when it is absent. Set
+`TS4TOOLS_BLENDER` (the Blender executable), `TS4TOOLS_GAME_DIR` (the game folder) and `TS4TOOLS_S4S_SAMPLES` (the
+Sims 4 Studio sample files, default `artifacts/s4s-dumps`). Run `dotnet test tests/TS4Tools.Blender.Tests` and
+`dotnet test tests/TS4Tools.Cli.Tests --filter "FullyQualifiedName~Blender"`.
+
 #### Library entry points
 
 ```csharp

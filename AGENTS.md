@@ -45,6 +45,12 @@ dotnet run --project src/TS4Tools.UI         # the app
 scripts/check-format.sh                      # formatting check that CI runs; --fix rewrites the files
 ```
 
+Tests of `ts4tools blender` need files from outside the repository. Each test that needs one skips when it is absent.
+Set `TS4TOOLS_BLENDER` (the Blender executable), `TS4TOOLS_GAME_DIR` (the game folder that holds `Data/` and `Delta/`)
+and `TS4TOOLS_S4S_SAMPLES` (the folder with the Sims 4 Studio sample files, default `artifacts/s4s-dumps` under the
+repository root). Run them with `dotnet test tests/TS4Tools.Blender.Tests` and
+`dotnet test tests/TS4Tools.Cli.Tests --filter "FullyQualifiedName~Blender"`.
+
 `scripts/check-format.sh` runs `dotnet format` on the solution with the rules in `.editorconfig`. It skips files that
 `.gitignore` excludes. It exits 1 and prints the file and line of each problem. Run it before you commit.
 
@@ -213,8 +219,10 @@ Where game data comes from:
 - `export` takes the package as an optional first argument. Without it, the tool looks for the clip in the game install.
 - The rig of a clip is `--rig`, else the rig of the letters of the clip name before the first `_` and before a `2`.
   Only `a` (`auRig`) and `c` (`cuRig`) are known. For another clip name, give `--rig`.
-- The tool looks for the rig in `<package>`, then in each `--rigs` path, then in the game install.
-- `import` reads the clip from `<package>`, else from each `--base` path, else from the game install.
+- The tool looks for the rig in `<package>`, then in each `--rigs` path. Without `--rigs`, it then looks in the game
+  install. With `--rigs`, it does not look in the game install.
+- `import` reads the clip from `<package>`, else from each `--base` path. Without `--base`, it then reads the clip from
+  the game install. With `--base`, it does not look in the game install.
 
 The workflow (each command was run as shown, with the game on Steam):
 
@@ -270,7 +278,7 @@ Limits:
 - No clip that this feature wrote was played in the game.
 - Sims 4 Studio changes four eyelid bones (`b__L_LoLid__`, `b__R_LoLid__`, `b__L_UpLid__`, `b__R_UpLid__`) when it
   exports a clip. TS4Tools keeps the game values.
-- Run the Blender tests with `dotnet test tests/TS4Tools.Blender.Tests` (see `docs/real-data-validation.md`).
+- Run the Blender tests as "Build and test" says.
   `docs/agent-guide.md`, "Animations in Blender", describes the exchange file and the library entry points.
 
 ### Typed edits (library script)

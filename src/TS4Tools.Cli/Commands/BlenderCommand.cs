@@ -41,9 +41,9 @@ internal static class BlenderCommand
               Replace the bone movement of the clip <clip> (a resource key or a clip name) with the
               action of the armature in the .blend, and write <package> with the result to
               <new.package>. The clip keeps its events, slot assignments and other data. The
-              clip is read from <package>, else from each --base path, else from the game folder;
-              the output holds the resources of <package> and the new clip, and nothing else of
-              a --base path or the game. A clip header of the clip in the same package (for a
+              clip is read from <package>, else from each --base path. Without --base, it is read
+              from the game folder after <package>. The output holds the resources of <package>
+              and the new clip, and nothing else of a --base path or the game. A clip header of the clip in the same package (for a
               folder, also in its ClipHeader.package files) is updated and stored with it.
 
         The rig of a clip is --rig, else the rig of the actor letters at the start of the clip
@@ -78,9 +78,10 @@ internal static class BlenderCommand
           --rigs <path>[,..]  Packages or folders (searched for *.package) that hold the rig.
           --output <path>     import: the new package (required; not <package>).
           --base <path>[,..]  import: packages or folders (searched for *.package) that hold the clip
-                              when <package> does not, for example the game folder.
+                              when <package> does not, for example the game folder. With --base,
+                              the game folder is not searched.
           --name <clip name>  import: store the clip with this name, under the instance of the name;
-                              the output then holds the old clip and the new one.
+                              if <package> holds the old clip, the output holds it too.
           --action <name>     import: the action to read.
           --armature <object> import: the armature object to read.
           --keep-ik           import: keep the IK channels of the clip.
