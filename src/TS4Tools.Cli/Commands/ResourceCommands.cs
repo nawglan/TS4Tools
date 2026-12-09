@@ -85,21 +85,8 @@ internal static class ResourceCommands
             }
             // Edit a copy next to the output and move it into place only when the save succeeded, so a failure or
             // Ctrl-C never leaves a half-written output or destroys an existing one.
-            string fullOutput = Path.GetFullPath(output);
-            string temp = fullOutput + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
-            try
-            {
-                File.Copy(source, temp);
-                // The copy inherits a read-only source's attributes; the copy itself must be writable.
-                File.SetAttributes(temp, File.GetAttributes(temp) & ~FileAttributes.ReadOnly);
-                await ReplaceInPlaceAsync(temp, key, data, ct).ConfigureAwait(false);
-                File.Move(temp, fullOutput, overwrite: true);
-            }
-            finally
-            {
-                try { if (File.Exists(temp)) File.Delete(temp); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* best effort */ }
-            }
+            await PackageFiles.WriteEditedCopyAsync(source, output,
+                (temp, token) => ReplaceInPlaceAsync(temp, key, data, token), ct).ConfigureAwait(false);
             target = output;
         }
         else

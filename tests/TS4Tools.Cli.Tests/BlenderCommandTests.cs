@@ -572,6 +572,91 @@ public class BlenderCommandTests
     }
 
     [Fact]
+    public async Task Import_OutputIsTheBasePackage_IsRefusedAndTheBaseIsUnchanged()
+    {
+        // The clip comes from the --base package, so the check runs after the search and before Blender.
+        using var scratch = new Scratch();
+        var blend = scratch.PathOf("in.blend");
+        await File.WriteAllTextAsync(blend, "not read");
+        var package = await TestPackages.StblPackageAsync(scratch.PathOf("mod.package"), 1);
+        var basePackage = await ClipPackageAsync(scratch.PathOf("base.package"), "a_test", withRig: true);
+        var before = await FileStateAsync(basePackage);
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, "a_test", "--base", basePackage,
+            "--output", basePackage, "--force", "--blender", "/no/such/blender");
+
+        run.ExitCode.Should().Be(ExitCodes.Usage);
+        run.Err.Should().Contain("the output is the same file as the input").And.Contain(basePackage);
+        (await FileStateAsync(basePackage)).Should().Be(before);
+    }
+
+    [Fact]
+    public async Task Import_OutputIsTheBlend_IsRefused()
+    {
+        using var scratch = new Scratch();
+        var blend = scratch.PathOf("in.blend");
+        await File.WriteAllTextAsync(blend, "keep");
+        var package = await TestPackages.StblPackageAsync(scratch.PathOf("mod.package"), 1);
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, DanceKey, "--output", blend,
+            "--force", "--blender", "/no/such/blender");
+
+        run.ExitCode.Should().Be(ExitCodes.Usage);
+        run.Err.Should().Contain("the output is the same file as the input").And.Contain(blend);
+        (await File.ReadAllTextAsync(blend)).Should().Be("keep");
+    }
+
+    [Fact]
+    public async Task Export_OutputIsThePackage_IsRefused()
+    {
+        using var scratch = new Scratch();
+        var package = await ClipPackageAsync(scratch.PathOf("clip.package"), "a_test", withRig: true);
+        var before = await FileStateAsync(package);
+
+        var run = await CliRunner.RunAsync("blender", "export", package, "a_test", package, "--force",
+            "--blender", "/no/such/blender");
+
+        run.ExitCode.Should().Be(ExitCodes.Usage);
+        run.Err.Should().Contain("the output is the same file as the input").And.Contain(package);
+        (await FileStateAsync(package)).Should().Be(before);
+    }
+
+    [Fact]
+    public async Task Export_OutputIsARigsPackage_IsRefused()
+    {
+        using var scratch = new Scratch();
+        var package = await ClipPackageAsync(scratch.PathOf("clip.package"), "a_test", withRig: false);
+        Directory.CreateDirectory(scratch.PathOf("rigs"));
+        var rigs = await ClipPackageAsync(scratch.PathOf("rigs", "rig.package"), "a_other", withRig: true);
+        var other = await TestPackages.StblPackageAsync(scratch.PathOf("rigs", "other.package"), 1);
+        var before = await FileStateAsync(other);
+
+        // The rig is found in rig.package; other.package is a --rigs package file too.
+        var run = await CliRunner.RunAsync("blender", "export", package, "a_test", other, "--force",
+            "--rigs", scratch.PathOf("rigs"), "--blender", "/no/such/blender");
+
+        run.ExitCode.Should().Be(ExitCodes.Usage);
+        run.Err.Should().Contain("the output is the same file as the input").And.Contain(other);
+        (await FileStateAsync(other)).Should().Be(before);
+        File.Exists(rigs).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ExportRig_OutputIsTheRigPackage_IsRefused()
+    {
+        using var scratch = new Scratch();
+        var rigs = await ClipPackageAsync(scratch.PathOf("rig.package"), "a_test", withRig: true);
+        var before = await FileStateAsync(rigs);
+
+        var run = await CliRunner.RunAsync("blender", "export-rig", "auRig", rigs, "--force", "--rigs", rigs,
+            "--blender", "/no/such/blender");
+
+        run.ExitCode.Should().Be(ExitCodes.Usage);
+        run.Err.Should().Contain("the output is the same file as the input").And.Contain(rigs);
+        (await FileStateAsync(rigs)).Should().Be(before);
+    }
+
+    [Fact]
     public async Task Import_BadTimeout_IsUsageError()
     {
         using var scratch = new Scratch();
@@ -717,6 +802,13 @@ public class BlenderCommandTests
         var actual = ClipAnimation.FromClip(await ReadClipAsync(shiftedOutput, DanceInstance), rig);
         actual.TickCount.Should().Be(166);
         BlendComparison.AssertClipValuesEqual(expected, actual, 1e-6f, []);
+    }
+
+    /// <summary>The length, write time and bytes of a file, to show that a command did not change it.</summary>
+    private static async Task<(long Length, DateTime Written, string Bytes)> FileStateAsync(string path)
+    {
+        var info = new FileInfo(path);
+        return (info.Length, info.LastWriteTimeUtc, Convert.ToHexString(await File.ReadAllBytesAsync(path)));
     }
 
     private static bool IsIk(ClipSubTargetType subTarget) =>

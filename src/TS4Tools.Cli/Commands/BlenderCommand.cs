@@ -154,15 +154,16 @@ internal static class BlenderCommand
         var timeout = ParseTimeout(args);
         var output = CheckOutput(p[^1], args);
 
-        var (clipPackage, clipData) = await FindClipAsync(package, clipKey, context, game).ConfigureAwait(false);
+        var (clipPackage, clipFrom, clipData) = await FindClipAsync(package, clipKey, context, game).ConfigureAwait(false);
         var clip = new ClipResource(clipKey, clipData);
         string clipName = clip.ClipName.Length > 0 ? clip.ClipName : clip.CodecData.ClipName;
         var rig = args.Get("--rig") is { } rigText
             ? ParseRig(rigText)
             : RigOfClip(clipName);
 
-        var rigData = await FindRigAsync(rig, clipPackage is null ? [] : [clipPackage], args, context, game)
+        var (rigFrom, rigData) = await FindRigAsync(rig, clipPackage is null ? [] : [clipPackage], args, context, game)
             .ConfigureAwait(false);
+        CheckNotAnInput(output, [clipFrom, rigFrom, .. RigsPackages(args)]);
         ClipAnimation animation;
         try
         {
@@ -184,7 +185,8 @@ internal static class BlenderCommand
         var timeout = ParseTimeout(args);
         var output = CheckOutput(p[2], args);
 
-        var rigData = await FindRigAsync(rig, [], args, context, game).ConfigureAwait(false);
+        var (rigFrom, rigData) = await FindRigAsync(rig, [], args, context, game).ConfigureAwait(false);
+        CheckNotAnInput(output, [rigFrom, .. RigsPackages(args)]);
         ClipAnimation animation;
         try
         {
@@ -200,8 +202,7 @@ internal static class BlenderCommand
     /// <summary>
     /// <c>blender import</c>: replaces the bone movement of a clip with the action of a .blend and writes a copy of
     /// <c>&lt;package&gt;</c> with the result. Every package is read and every check is made before Blender starts. The
-    /// save follows <c>replace --output</c> (ResourceCommands.ReplaceAsync): the copy is changed next to the output and
-    /// moved into place only after the save succeeded.
+    /// save is the one of <c>replace --output</c> (<see cref="PackageFiles.WriteEditedCopyAsync"/>).
     /// </summary>
     private static async Task<int> ImportAsync(ParsedArgs args, CliContext context, Lazy<GameInstall?> game)
     {
@@ -226,6 +227,7 @@ internal static class BlenderCommand
         CheckOutput(output, args);
         if (!File.Exists(blend))
             throw new CliException($"file not found: {blend}");
+        CheckNotAnInput(output, [blend]);
 
         string compact = KeyFormat.Compact(clipKey);
         var found = await FindBaseClipAsync(package, clipKey, args, context, game).ConfigureAwait(false);
@@ -233,7 +235,15 @@ internal static class BlenderCommand
         if (!clip.IsValid)
             throw new CliException($"clip {compact} in {found.Package} is not a valid clip");
         var headerKey = new ResourceKey(ClipHeaderResource.TypeId, clipKey.ResourceGroup, clipKey.Instance);
-        var header = await ReadHeaderAsync(headerKey, found.HeaderPackages, context).ConfigureAwait(false);
+        var headerFound = await ReadHeaderAsync(headerKey, found.HeaderPackages, context).ConfigureAwait(false);
+        var header = headerFound?.Resource;
+        // With --force the output would replace an input: the package of the clip or of its header (a game package
+        // when the clip came from the game), or a package of a --base path.
+        List<string> inputs =
+            [found.Package, .. ListPaths(args.Get("--base")).SelectMany(b => PackageFiles.PackagesOf(b, "--base"))];
+        if (headerFound is { } h)
+            inputs.Add(h.Package);
+        CheckNotAnInput(output, inputs);
 
         if (await FindBlenderAsync(args, context).ConfigureAwait(false) is not { } runner)
             return ExitCodes.Failure;
@@ -301,40 +311,23 @@ internal static class BlenderCommand
     }
 
     /// <summary>
-    /// Copies <paramref name="source"/> to a temporary file next to <paramref name="output"/>, stores each resource there
-    /// (it replaces an entry with the same key, or is added with ZLIB compression), saves, and moves the copy to
-    /// <paramref name="output"/>. A failure or Ctrl-C leaves no half-written output and keeps an existing one. Source:
-    /// the <c>--output</c> branch of ResourceCommands.ReplaceAsync.
+    /// Writes <paramref name="output"/> as a copy of <paramref name="source"/> in which each resource replaces the entry
+    /// with its key, or is added with ZLIB compression (<see cref="PackageFiles.WriteEditedCopyAsync"/>).
     /// </summary>
-    private static async Task SaveCopyAsync(string source, string output,
-        IReadOnlyList<(ResourceKey Key, ReadOnlyMemory<byte> Data)> resources, CancellationToken ct)
-    {
-        string fullOutput = Path.GetFullPath(output);
-        string temp = fullOutput + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
-        try
+    private static Task SaveCopyAsync(string source, string output,
+        IReadOnlyList<(ResourceKey Key, ReadOnlyMemory<byte> Data)> resources, CancellationToken ct) =>
+        PackageFiles.WriteEditedCopyAsync(source, output, async (temp, token) =>
         {
-            File.Copy(source, temp);
-            // The copy inherits a read-only source's attributes; the copy itself must be writable.
-            File.SetAttributes(temp, File.GetAttributes(temp) & ~FileAttributes.ReadOnly);
-            await using (var package = await DbpfPackage.OpenAsync(temp, readWrite: true, ct).ConfigureAwait(false))
+            await using var package = await DbpfPackage.OpenAsync(temp, readWrite: true, token).ConfigureAwait(false);
+            foreach (var (key, data) in resources)
             {
-                foreach (var (key, data) in resources)
-                {
-                    if (package.Find(key) is { } entry)
-                        package.ReplaceResource(entry, data);
-                    else
-                        package.SetCompression(package.AddResource(key, data)!, ZlibCompression);
-                }
-                await package.SaveAsync(ct).ConfigureAwait(false);
+                if (package.Find(key) is { } entry)
+                    package.ReplaceResource(entry, data);
+                else
+                    package.SetCompression(package.AddResource(key, data)!, ZlibCompression);
             }
-            File.Move(temp, fullOutput, overwrite: true);
-        }
-        finally
-        {
-            try { if (File.Exists(temp)) File.Delete(temp); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* best effort */ }
-        }
-    }
+            await package.SaveAsync(token).ConfigureAwait(false);
+        }, ct);
 
     /// <summary>Where the base clip of an import was found, and the packages that can hold its clip header, in the
     /// order to look at them.</summary>
@@ -354,7 +347,7 @@ internal static class BlenderCommand
         List<string> searched = [package];
         if (args.Get("--base") is { } list)
         {
-            foreach (var path in list.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            foreach (var path in ListPaths(list))
             {
                 searched.Add(path);
                 if (await FindInPackagesAsync(PackageFiles.PackagesOf(path, "--base"), key, context)
@@ -406,8 +399,9 @@ internal static class BlenderCommand
             yield return file;
     }
 
-    /// <summary>The first clip header with the key in <paramref name="packages"/>, parsed, or null when none has one.</summary>
-    private static async Task<ClipHeaderResource?> ReadHeaderAsync(ResourceKey key,
+    /// <summary>The first clip header with the key in <paramref name="packages"/>, parsed, and its package, or null when
+    /// none has one.</summary>
+    private static async Task<(string Package, ClipHeaderResource Resource)?> ReadHeaderAsync(ResourceKey key,
         IEnumerable<string> packages, CliContext context)
     {
         if (await FindInPackagesAsync(packages, key, context).ConfigureAwait(false) is not { } found)
@@ -422,7 +416,7 @@ internal static class BlenderCommand
         {
             throw new CliException($"{where}: {context.Redactor.Redact(ex.Message)}");
         }
-        return header.IsValid ? header : throw new CliException($"{where} is not a valid clip header");
+        return header.IsValid ? (found.Package, header) : throw new CliException($"{where} is not a valid clip header");
     }
 
     private static async Task<int> BuildAsync(ClipAnimation animation, string output, TimeSpan timeout,
@@ -530,6 +524,31 @@ internal static class BlenderCommand
         return output;
     }
 
+    /// <summary>
+    /// Refuses an output that is the same file as one of <paramref name="inputs"/>, or that may be: with --force the
+    /// output would replace that input (a package of the game, of --base or --rigs, or the .blend). Runs before Blender
+    /// starts. The rule of <c>replace --output</c> against its package.
+    /// </summary>
+    private static void CheckNotAnInput(string output, IEnumerable<string> inputs)
+    {
+        foreach (var input in inputs.Distinct(StringComparer.Ordinal))
+        {
+            var match = FileIdentity.Compare(output, input);
+            if (match == FileMatch.Unknown)
+                throw new UsageException($"cannot tell whether the output is the same file as the input {input}; choose another output file");
+            if (match == FileMatch.Same)
+                throw new UsageException($"the output is the same file as the input {input}; choose another output file");
+        }
+    }
+
+    /// <summary>The paths of a list option (<c>--rigs</c>, <c>--base</c>): separated by ',', empty ones left out.</summary>
+    private static string[] ListPaths(string? list) =>
+        list is null ? [] : list.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>Every package file of each <c>--rigs</c> path.</summary>
+    private static IEnumerable<string> RigsPackages(ParsedArgs args) =>
+        ListPaths(args.Get("--rigs")).SelectMany(r => PackageFiles.PackagesOf(r, "--rigs"));
+
     private static TimeSpan ParseTimeout(ParsedArgs args)
     {
         var text = args.Get("--timeout");
@@ -541,8 +560,9 @@ internal static class BlenderCommand
         return TimeSpan.FromSeconds(seconds);
     }
 
-    /// <summary>The clip from <paramref name="package"/>, or, without one, from the game install.</summary>
-    private static async Task<(string? Package, byte[] Data)> FindClipAsync(string? package, ResourceKey key,
+    /// <summary>The clip from <paramref name="package"/>, or, without one, from the game install. Package is
+    /// <paramref name="package"/>; From is the package that holds the clip.</summary>
+    private static async Task<(string? Package, string From, byte[] Data)> FindClipAsync(string? package, ResourceKey key,
         CliContext context, Lazy<GameInstall?> game)
     {
         string compact = KeyFormat.Compact(key);
@@ -550,7 +570,7 @@ internal static class BlenderCommand
         {
             var data = await ReadFromPackageAsync(package, key, context.CancellationToken).ConfigureAwait(false);
             return data is not null
-                ? (package, data)
+                ? (package, package, data)
                 : throw new CliException($"clip {compact} not found in {package}");
         }
 
@@ -559,14 +579,14 @@ internal static class BlenderCommand
         var found = await FindInPackagesAsync(GamePackages(install), key, context).ConfigureAwait(false)
             ?? throw new CliException($"clip {compact} not found in the game folder {install.Path} ({install.Source})");
         context.Err.WriteLine($"note: clip {compact} from {found.Package}");
-        return (null, found.Data);
+        return (null, found.Package, found.Data);
     }
 
     /// <summary>
     /// The rig from <paramref name="first"/> (the package of the clip), then from each <c>--rigs</c> path, or, without
-    /// <c>--rigs</c>, from the game install.
+    /// <c>--rigs</c>, from the game install. Returns the package that holds the rig, and its data.
     /// </summary>
-    private static async Task<byte[]> FindRigAsync(RigRef rig, IReadOnlyList<string> first, ParsedArgs args,
+    private static async Task<(string Package, byte[] Data)> FindRigAsync(RigRef rig, IReadOnlyList<string> first, ParsedArgs args,
         CliContext context, Lazy<GameInstall?> game)
     {
         List<string> searched = [];
@@ -574,19 +594,19 @@ internal static class BlenderCommand
         {
             searched.Add(package);
             if (await ReadFromPackageAsync(package, rig.Key, context.CancellationToken).ConfigureAwait(false) is { } data)
-                return data;
+                return (package, data);
         }
 
         string where = $"rig {rig.Label} ({KeyFormat.Compact(rig.Key)})";
         string advice = $"give --rigs <path> or set {GameInstallLocator.EnvironmentVariable}";
         if (args.Get("--rigs") is { } list)
         {
-            foreach (var path in list.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            foreach (var path in ListPaths(list))
             {
                 searched.Add(path);
                 if (await FindInPackagesAsync(PackageFiles.PackagesOf(path, "--rigs"), rig.Key, context)
                         .ConfigureAwait(false) is { } found)
-                    return found.Data;
+                    return found;
             }
             throw new CliException($"{where} not found in {string.Join(", ", searched)}; {advice}");
         }
@@ -601,7 +621,7 @@ internal static class BlenderCommand
         var fromGame = await FindInPackagesAsync(GamePackages(install), rig.Key, context).ConfigureAwait(false)
             ?? throw new CliException($"{where} not found in {string.Join(", ", searched)}; {advice}");
         context.Err.WriteLine($"note: rig {rig.Label} from the game folder {install.Path} ({install.Source})");
-        return fromGame.Data;
+        return fromGame;
     }
 
     /// <summary>The packages of the game: Data/Client/ClientFullBuild0.package first, then every other package of
