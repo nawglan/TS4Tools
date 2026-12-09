@@ -48,6 +48,8 @@ public sealed class BlendBuildTests : IDisposable
         content.Armature.Should().Be("rig");
         content.Action.Should().Be("a_motive_bladder_idle_dance_x");
         content.Animation.TickCount.Should().Be(166);
+        // The dance clip has keys at its last tick, so the build adds no key (see
+        // Build_ChannelsThatEndEarly_GetOneKeyAtTheLastTick).
         var expected = animation.Tracks.ToDictionary(t => animation.Bones[t.Bone].Name,
             t => (t.Translation?.Count ?? 0, t.Rotation?.Count ?? 0, t.Scale?.Count ?? 0), StringComparer.Ordinal);
         content.CurveKeyCounts.Should().BeEquivalentTo(expected);
@@ -68,6 +70,31 @@ public sealed class BlendBuildTests : IDisposable
         foreach (var bone in studio.Animation.Bones.Where(b => !skip.Contains(b.Name)))
             AssertRestBone(studio.Animation, bone, built.Animation, byName, 1e-3f);
         AssertPosesEqual(studio.Animation, built.Animation, 1e-3f, skip, withScale: false);
+    }
+
+    [Fact]
+    public async Task Build_ChannelsThatEndEarly_GetOneKeyAtTheLastTick()
+    {
+        // The keys give the length of the clip, so a clip whose keys all end before its last tick gets one key more
+        // (planned difference from the clip's own frames, in ts4tools_blender.py end_with_a_key).
+        Assert.SkipWhen(BlenderTestEnv.BlenderPath is null, $"{BlenderLocator.EnvironmentVariable} is not set");
+        var animation = new ClipAnimation
+        {
+            ClipName = "a_test_short_keys",
+            TickCount = 10,
+            Bones =
+            [
+                new ClipRestBone("b__ROOT__", -1, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1),
+                new ClipRestBone("b__Child__", 0, 0, 0.5f, 0, 0, 0, 0, 1, 1, 1, 1),
+            ],
+            Tracks = [new ClipBoneTrack(1, [new ClipKey(0, 0.1f, 0.5f, 0, 0), new ClipKey(3, 0.2f, 0.5f, 0, 0)], null, null)],
+        };
+
+        var content = await BuildAndReadAsync(animation);
+
+        content.Animation.TickCount.Should().Be(10);
+        content.CurveKeyCounts["b__Child__"].Should().Be((3, 0, 0));
+        content.Animation.TranslationAt(1, 9).X.Should().BeApproximately(0.2f, 1e-5f);
     }
 
     [Fact]

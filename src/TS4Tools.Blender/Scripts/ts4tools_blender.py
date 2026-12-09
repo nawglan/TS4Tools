@@ -174,6 +174,16 @@ def curve_key_counts(action, slot):
     return counts
 
 
+def key_frame_range(action, slot):
+    """The first and the last frame that hold a key in the curves of the action for the slot, or None when the curves
+    have no key. The keys give the length of a clip, as in a Sims 4 Studio file; a manual frame range of the action is
+    not used, because a user who adds or moves keys in Blender does not change it."""
+    frames = [point.co.x for curve in action_fcurves(action, slot) for point in curve.keyframe_points]
+    if not frames:
+        return None
+    return int(round(min(frames))), int(round(max(frames)))
+
+
 def mode_read(args):
     """read <out.json> [--armature <name>] [--action <name>]: writes the armature and its action as an exchange file.
 
@@ -214,8 +224,18 @@ def mode_read(args):
     tracks = []
     counts = {}
     if action is not None:
-        first = int(action.frame_range[0])
-        last = int(action.frame_range[1])
+        data = armature.animation_data
+        slot = getattr(data, "action_slot", None) if data is not None else None
+        keys_range = key_frame_range(action, slot)
+        if keys_range is None:
+            # No key: the frame range of the action is all there is.
+            first, last = int(action.frame_range[0]), int(action.frame_range[1])
+        else:
+            first, last = keys_range
+            if action.use_frame_range and (first < round(action.frame_start) or last > round(action.frame_end)):
+                print("TS4TOOLS-WARNING: the action '%s' has the manual frame range %d to %d, but its keys lie from"
+                      " frame %d to %d; the keys give the length of the clip"
+                      % (action.name, round(action.frame_start), round(action.frame_end), first, last), flush=True)
         tick_count = last - first + 1
         if tick_count < 1 or tick_count > 65535:
             fail("the action '" + action.name + "' has %d frames, a clip has 1 to 65535" % tick_count)
@@ -232,8 +252,7 @@ def mode_read(args):
                 keys[i][1].append([tick] + r)
                 keys[i][2].append([tick] + s)
         tracks = [{"bone": i, "t": t, "r": r, "s": s} for i, (t, r, s) in enumerate(keys)]
-        data = armature.animation_data
-        counts = curve_key_counts(action, getattr(data, "action_slot", None) if data is not None else None)
+        counts = curve_key_counts(action, slot)
 
     document = {
         "format": "ts4tools-blender-exchange",
@@ -284,6 +303,7 @@ def add_curve(curves, bone, prop, index, keys):
     for point in points:
         point.interpolation = "CONSTANT"
     curve.update()
+    return curve
 
 
 def set_rest_matrix(edit_bone, matrix):
@@ -301,6 +321,26 @@ def set_rest_matrix(edit_bone, matrix):
     axis = zero.col[1].to_3d()
     wanted = matrix.col[0].to_3d().normalized()
     edit_bone.roll = math.atan2(x0.cross(wanted).dot(axis), x0.dot(wanted))
+
+
+def end_with_a_key(action, curves, tick_count):
+    """Makes the keys give the length of the clip: if no curve has a key at the last tick, adds one key there, with the
+    value that holds (the curves are constant), to the first curve. Planned difference from the clip's own frames: a
+    clip whose channels all end before its last tick gets this one key more, so that mode 'read' gives the same tick
+    count. With no curve at all there is no key to add, so the action gets a manual frame range instead."""
+    last = tick_count - 1
+    if not curves:
+        action.use_frame_range = True
+        action.frame_start = 0
+        action.frame_end = last
+        return
+    if any(abs(point.co.x - last) < 0.5 for curve in curves for point in curve.keyframe_points):
+        return
+    curve = curves[0]
+    held = max(curve.keyframe_points, key=lambda point: point.co.x).co.y
+    point = curve.keyframe_points.insert(last, held)
+    point.interpolation = "CONSTANT"
+    curve.update()
 
 
 def mode_build(args):
@@ -387,12 +427,10 @@ def mode_build(args):
         scene.frame_end = tick_count
         action = bpy.data.actions.new(document["clipName"] or "clip")
         armature.animation_data_create().action = action
-        # Planned difference from Sims 4 Studio, which leaves the frame range to the keys: a clip whose channels all end
-        # before its last tick would read back with fewer ticks.
-        action.use_frame_range = True
-        action.frame_start = 0
-        action.frame_end = tick_count - 1
+        # The keys give the length of the clip, as in a Sims 4 Studio file, so the action has no manual frame range: a
+        # user who adds keys after the end or moves the keys in Blender changes the length, and mode 'read' sees it.
         curves = new_curves(action, armature)
+        made = []
         for track in document["tracks"]:
             i = track["bone"]
             name = bones[i]["name"]
@@ -401,8 +439,8 @@ def mode_build(args):
             if track.get("t"):
                 values = [(inverse_rest @ game_local(k[1:4], b["r"], b["s"])).to_translation() for k in track["t"]]
                 for axis in range(3):
-                    add_curve(curves, name, "location", axis,
-                              [(k[0], v[axis]) for k, v in zip(track["t"], values)])
+                    made.append(add_curve(curves, name, "location", axis,
+                                          [(k[0], v[axis]) for k, v in zip(track["t"], values)]))
             if track.get("r"):
                 values = []
                 for k in track["r"]:
@@ -413,16 +451,17 @@ def mode_build(args):
                         q.negate()
                     values.append(q)
                 for axis in range(4):
-                    add_curve(curves, name, "rotation_quaternion", axis,
-                              [(k[0], v[axis]) for k, v in zip(track["r"], values)])
+                    made.append(add_curve(curves, name, "rotation_quaternion", axis,
+                                          [(k[0], v[axis]) for k, v in zip(track["r"], values)]))
             if track.get("s"):
                 # Planned difference from Sims 4 Studio, which writes no scale curves: with them, a scale channel
                 # survives a round trip.
                 rest_scale = b["s"]
                 for axis in range(3):
-                    add_curve(curves, name, "scale", axis,
-                              [(k[0], k[1 + axis] / rest_scale[axis] if rest_scale[axis] != 0 else k[1 + axis])
-                               for k in track["s"]])
+                    made.append(add_curve(curves, name, "scale", axis,
+                                          [(k[0], k[1 + axis] / rest_scale[axis] if rest_scale[axis] != 0
+                                            else k[1 + axis]) for k in track["s"]]))
+        end_with_a_key(action, made, tick_count)
 
     try:
         bpy.ops.wm.save_as_mainfile(filepath=out_path, compress=True)

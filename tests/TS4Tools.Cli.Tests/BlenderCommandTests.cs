@@ -806,6 +806,44 @@ public class BlenderCommandTests
     }
 
     [Fact]
+    public async Task Import_KeysAddedAfterTheEnd_GiveTheLongerClip()
+    {
+        // A user adds a key 40 frames after the last one in a file that export wrote: the keys give the length.
+        var (blender, game) = RequireBlenderAndGame();
+        using var scratch = new Scratch();
+        var (package, blend) = await DanceTestBlendAsync(blender, game, scratch, "extend40");
+        var output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, DanceKey, "--output", output,
+            "--blender", blender);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        run.Out.Should().Contain(", 206 ticks");
+        (await ReadClipAsync(output, DanceInstance)).CodecData.NumTicks.Should().Be(206);
+    }
+
+    [Fact]
+    public async Task Import_KeysOutsideAManualFrameRange_WarnsAndKeepsTheKeys()
+    {
+        var (blender, game) = RequireBlenderAndGame();
+        using var scratch = new Scratch();
+        var (package, blend) = await DanceTestBlendAsync(blender, game, scratch, "manual-range");
+        var output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, DanceKey, "--output", output,
+            "--blender", blender);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        run.Out.Should().Contain(", 166 ticks");
+        run.Err.Should().Contain("warning: the action 'a_motive_bladder_idle_dance_x' has the manual frame range 0 to 99, "
+            + "but its keys lie from frame 0 to 165; the keys give the length of the clip");
+        var rig = await ReadRigAsync(package);
+        BlendComparison.AssertClipValuesEqual(
+            ClipAnimation.FromClip(await ReadClipAsync(package, DanceInstance), rig),
+            ClipAnimation.FromClip(await ReadClipAsync(output, DanceInstance), rig), 1e-3f, []);
+    }
+
+    [Fact]
     public async Task Export_GameSearch_TakesTheCopyOfTheDeltaBuild()
     {
         // The game reads ClientDeltaBuild*.package before ClientFullBuild*.package (Data/Client/Resource.cfg). The copy

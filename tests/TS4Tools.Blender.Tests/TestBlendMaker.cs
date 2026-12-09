@@ -12,8 +12,8 @@ internal static class TestBlendMaker
     /// Opens <paramref name="source"/> in <paramref name="blender"/>, applies <paramref name="changes"/> in order and
     /// saves a copy to <paramref name="output"/>. Blender never saves <paramref name="source"/>.
     /// </summary>
-    /// <param name="changes">Names of the changes of make_test_blend.py: second-armature, fps24, shift10,
-    /// move-object, unassign-slot.</param>
+    /// <param name="changes">Names of the changes of make_test_blend.py: second-armature, fps24, shift10, extend40,
+    /// manual-range, move-object, unassign-slot (and the others that the script lists).</param>
     public static async Task MakeAsync(string blender, string source, string output, params string[] changes)
     {
         if (string.Equals(Path.GetFullPath(source), Path.GetFullPath(output), StringComparison.Ordinal))
