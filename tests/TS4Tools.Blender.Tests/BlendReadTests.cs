@@ -81,4 +81,30 @@ public class BlendReadTests
         copies.Should().HaveCount(165);
         copies.Should().OnlyContain(b => b.Parent == -1);
     }
+
+    [Fact]
+    public async Task Read_ActionWithNoSlotAssigned_UsesTheSlotOfTheAction()
+    {
+        // Since Blender 4.4 an object can use an action with no slot assigned, and then the action does not move it:
+        // without the fix the read gave the rest pose in silence.
+        var (sample, gamePath) = RequireSample(DanceSample);
+        var expected = await LoadGameClip(gamePath, DanceClip);
+        var folder = Directory.CreateTempSubdirectory("ts4tools-blend-test-");
+        try
+        {
+            var blend = Path.Combine(folder.FullName, "no_slot.blend");
+            await TestBlendMaker.MakeAsync(BlenderTestEnv.BlenderPath!, sample, blend, "unassign-slot");
+
+            var content = await ReadAsync(blend);
+
+            content.Warnings.Should().ContainSingle().Which.Should()
+                .Be("the armature 'rig' has no slot of the action 'a_motive_bladder_idle_dance_x' assigned; the slot 'OBa_motive_bladder_idle_dance_x' is used");
+            AssertPosesEqual(expected, content.Animation, 1e-3f, EyelidBones, withScale: false);
+            content.CurveKeyCounts.Should().HaveCount(97);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
 }

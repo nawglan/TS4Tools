@@ -100,18 +100,38 @@ def find_action(armature, name):
     """The action named name, assigned to the armature, or the action of the armature, or None."""
     if name is None:
         data = armature.animation_data
-        return data.action if data is not None else None
+        action = data.action if data is not None else None
+        if action is not None:
+            assign_slot(armature, data, action, warn=True)
+        return action
     action = bpy.data.actions.get(name)
     if action is None:
         names = sorted(a.name for a in bpy.data.actions)
         fail("the file has no action '" + name + "'; actions: " + (", ".join(names) if names else "none"))
     data = armature.animation_data or armature.animation_data_create()
     data.action = action
-    # Blender 4.4 and later: an action holds the curves of one or more slots, and the object uses one of them.
-    slots = getattr(action, "slots", None)
-    if slots is not None and len(slots) > 0:
-        data.action_slot = slots[0]
+    assign_slot(armature, data, action, warn=False)
     return action
+
+
+def assign_slot(armature, data, action, warn):
+    """Blender 4.4 and later: an action holds the curves of one or more slots, and the object uses one of them. With no
+    slot assigned, the action does not move the armature, and every frame would give the rest pose. Then this assigns
+    the slot that the object used last (Blender keeps its identifier), or else the first slot for an object, and with
+    warn says so; with no slot for an object, it stops."""
+    slots = getattr(action, "slots", None)
+    if slots is None or len(slots) == 0 or data.action_slot is not None:
+        return
+    fitting = [s for s in slots if s.target_id_type in ("OBJECT", "UNSPECIFIED")]
+    if not fitting:
+        fail("the action '" + action.name + "' has no slot for an object, so it cannot move the armature '"
+             + armature.name + "'")
+    last = getattr(data, "last_slot_identifier", "")
+    slot = next((s for s in fitting if s.identifier == last), fitting[0])
+    data.action_slot = slot
+    if warn:
+        print("TS4TOOLS-WARNING: the armature '" + armature.name + "' has no slot of the action '" + action.name
+              + "' assigned; the slot '" + slot.identifier + "' is used", flush=True)
 
 
 def to_game_matrix(matrix, parent_matrix, root_inverse):

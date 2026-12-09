@@ -26,8 +26,14 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Using Include="System.Diagnostics" />
     <Using Include="System.Text" />
     <Using Include="System.Text.Json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The test-only script that makes changed copies of a .blend (TestBlendMaker.cs). -->
+    <None Update="Scripts\make_test_blend.py" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

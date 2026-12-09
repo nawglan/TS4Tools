@@ -17,6 +17,8 @@ internal static class BlenderCommand
     private const int DefaultTimeoutSeconds = 600;
     private const int MaxTimeoutSeconds = 86400;
     private const string BasePackage = "ClientFullBuild0.package";
+    private const string ClipHeaderPackage = "ClipHeader.package";
+    private const ushort ZlibCompression = 0x5A42;
 
     public static readonly CommandSpec Spec = new(
         "blender",
@@ -34,6 +36,15 @@ internal static class BlenderCommand
           blender export-rig <rig> <out.blend> [--rigs <path>[,..]]
               Write a .blend with a rig and no animation. <rig> is a resource key or a rig name
               (auRig, cuRig, ...).
+          blender import <in.blend> <package> <clip> --output <new.package> [--base <path>[,..]]
+                  [--name <clip name>] [--action <name>] [--armature <object>] [--keep-ik]
+              Replace the bone movement of the clip <clip> (a resource key or a clip name) with the
+              action of the armature in the .blend, and write <package> with the result to
+              <new.package>. The clip keeps its events, slot assignments and other data. The
+              clip is read from <package>, else from each --base path, else from the game folder;
+              the output holds the resources of <package> and the new clip, and nothing else of
+              a --base path or the game. A clip header of the clip in the same package (for a
+              folder, also in its ClipHeader.package files) is updated and stored with it.
 
         The rig of a clip is --rig, else the rig of the actor letters at the start of the clip
         name (the text before the first '_' and before a '2'): 'a' is auRig, 'c' is cuRig. The rig
@@ -42,6 +53,13 @@ internal static class BlenderCommand
         game. The game folder is the environment variable {{GameInstallLocator.EnvironmentVariable}}, else
         the Steam library, the EA app entry or the default folder. A note on stderr names the
         package of the clip and the game folder of the rig when they come from there.
+
+        Import reads the armature --armature, or the only one in the file, and the action --action,
+        or the action of the armature. Each frame of the action is a tick, the first frame tick 0;
+        the scene must run at 30 frames per second. A bone gets a channel if the clip had one for
+        it, or if it moves away from its rest pose. IK channels are removed, as Sims 4 Studio does,
+        unless --keep-ik. The one line on stdout of import is
+        'Wrote <new.package>: <key>, <ticks> ticks, <n> bone channels'.
 
         This is the only command that needs Blender. The tool looks for it in this order, and uses the
         first place that is given:
@@ -52,22 +70,35 @@ internal static class BlenderCommand
         Blender runs in the background with --factory-startup and --disable-autoexec: the user's
         Blender settings and add-ons are not used, and no script that a .blend file holds runs.
         All messages, and the lines of Blender's output that the tool shows, go to stderr. The one
-        line on stdout is 'Wrote <out.blend>: <n> bones, <m> bones with curves, <ticks> ticks'.
+        line on stdout of export is 'Wrote <out.blend>: <n> bones, <m> bones with curves, <ticks> ticks'.
 
         Options:
           --blender <path>    The Blender executable.
           --rig <name|key>    export: the rig of the clip.
           --rigs <path>[,..]  Packages or folders (searched for *.package) that hold the rig.
+          --output <path>     import: the new package (required; not <package>).
+          --base <path>[,..]  import: packages or folders (searched for *.package) that hold the clip
+                              when <package> does not, for example the game folder.
+          --name <clip name>  import: store the clip with this name, under the instance of the name;
+                              the output then holds the old clip and the new one.
+          --action <name>     import: the action to read.
+          --armature <object> import: the armature object to read.
+          --keep-ik           import: keep the IK channels of the clip.
           --timeout <seconds> The time limit of the Blender run, 1 to {{MaxTimeoutSeconds}} (default {{DefaultTimeoutSeconds}}).
-          --force             Overwrite an existing <out.blend>.
+          --force             Overwrite an existing output file.
         """,
-        1, 4, ["--force"], ["--blender", "--rig", "--rigs", "--timeout"]);
+        1, 4, ["--force", "--keep-ik"],
+        ["--blender", "--rig", "--rigs", "--timeout", "--output", "--base", "--name", "--action", "--armature"]);
 
     private static readonly Dictionary<string, string[]> ActionOptions = new(StringComparer.Ordinal)
     {
         ["check"] = ["--blender"],
         ["export"] = ["--blender", "--rig", "--rigs", "--timeout", "--force"],
         ["export-rig"] = ["--blender", "--rigs", "--timeout", "--force"],
+        ["import"] =
+        [
+            "--blender", "--output", "--base", "--name", "--action", "--armature", "--keep-ik", "--timeout", "--force",
+        ],
     };
 
     public static Task<int> RunAsync(ParsedArgs args, CliContext context) =>
@@ -78,7 +109,7 @@ internal static class BlenderCommand
     {
         string action = args.Positionals[0];
         if (!ActionOptions.TryGetValue(action, out var allowed))
-            throw new UsageException($"unknown action '{action}' for 'blender' (check, export, export-rig)");
+            throw new UsageException($"unknown action '{action}' for 'blender' (check, export, export-rig, import)");
         foreach (var option in Spec.Flags.Concat(Spec.ValueOptions))
         {
             if (!allowed.Contains(option) && (args.Has(option) || args.Get(option) is not null))
@@ -90,7 +121,8 @@ internal static class BlenderCommand
         {
             "check" => await CheckAsync(args, context).ConfigureAwait(false),
             "export" => await ExportAsync(args, context, game).ConfigureAwait(false),
-            _ => await ExportRigAsync(args, context, game).ConfigureAwait(false),
+            "export-rig" => await ExportRigAsync(args, context, game).ConfigureAwait(false),
+            _ => await ImportAsync(args, context, game).ConfigureAwait(false),
         };
     }
 
@@ -119,8 +151,8 @@ internal static class BlenderCommand
             throw new UsageException("'blender export' needs [<package>] <clip> <out.blend>");
         string? package = p.Count == 4 ? p[1] : null;
         var clipKey = ParseKeyOrName(p[^2], ClipResource.TypeId, FNV64CLIP.GetHash, "clip");
-        var output = CheckOutput(p[^1], args);
         var timeout = ParseTimeout(args);
+        var output = CheckOutput(p[^1], args);
 
         var (clipPackage, clipData) = await FindClipAsync(package, clipKey, context, game).ConfigureAwait(false);
         var clip = new ClipResource(clipKey, clipData);
@@ -149,8 +181,8 @@ internal static class BlenderCommand
         if (p.Count != 3)
             throw new UsageException("'blender export-rig' needs <rig> <out.blend>");
         var rig = ParseRig(p[1]);
-        var output = CheckOutput(p[2], args);
         var timeout = ParseTimeout(args);
+        var output = CheckOutput(p[2], args);
 
         var rigData = await FindRigAsync(rig, [], args, context, game).ConfigureAwait(false);
         ClipAnimation animation;
@@ -165,39 +197,279 @@ internal static class BlenderCommand
         return await BuildAsync(animation, output, timeout, args, context).ConfigureAwait(false);
     }
 
-    private static async Task<int> BuildAsync(ClipAnimation animation, string output, TimeSpan timeout,
-        ParsedArgs args, CliContext context)
+    /// <summary>
+    /// <c>blender import</c>: replaces the bone movement of a clip with the action of a .blend and writes a copy of
+    /// <c>&lt;package&gt;</c> with the result. Every package is read and every check is made before Blender starts. The
+    /// save follows <c>replace --output</c> (ResourceCommands.ReplaceAsync): the copy is changed next to the output and
+    /// moved into place only after the save succeeded.
+    /// </summary>
+    private static async Task<int> ImportAsync(ParsedArgs args, CliContext context, Lazy<GameInstall?> game)
     {
-        BlenderInstall install;
-        try
-        {
-            install = await BlenderLocator.FindAsync(args.Get("--blender"), context.CancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (BlenderNotFoundException ex)
-        {
-            context.Err.WriteLine("error: " + context.Redactor.Redact(ex.Message));
-            return ExitCodes.Failure;
-        }
+        var ct = context.CancellationToken;
+        var p = args.Positionals;
+        if (p.Count != 4)
+            throw new UsageException("'blender import' needs <in.blend> <package> <clip> --output <new.package>");
+        string blend = p[1];
+        string package = p[2];
+        var clipKey = ParseKeyOrName(p[3], ClipResource.TypeId, FNV64CLIP.GetHash, "clip");
+        string output = args.Get("--output")
+            ?? throw new UsageException("'blender import' needs --output <new.package>: it never changes <package>");
+        string? name = args.Get("--name");
+        if (name is not null && string.IsNullOrWhiteSpace(name))
+            throw new UsageException("--name is empty");
+        var timeout = ParseTimeout(args);
+        var match = FileIdentity.Compare(output, package);
+        if (match == FileMatch.Unknown)
+            throw new UsageException("cannot tell whether --output is the same file as <package>; choose another output file");
+        if (match == FileMatch.Same)
+            throw new UsageException("--output is the same file as <package>; import never changes its input package");
+        CheckOutput(output, args);
+        if (!File.Exists(blend))
+            throw new CliException($"file not found: {blend}");
 
+        string compact = KeyFormat.Compact(clipKey);
+        var found = await FindBaseClipAsync(package, clipKey, args, context, game).ConfigureAwait(false);
+        var clip = new ClipResource(clipKey, found.Data);
+        if (!clip.IsValid)
+            throw new CliException($"clip {compact} in {found.Package} is not a valid clip");
+        var headerKey = new ResourceKey(ClipHeaderResource.TypeId, clipKey.ResourceGroup, clipKey.Instance);
+        var header = await ReadHeaderAsync(headerKey, found.HeaderPackages, context).ConfigureAwait(false);
+
+        if (await FindBlenderAsync(args, context).ConfigureAwait(false) is not { } runner)
+            return ExitCodes.Failure;
+        BlendContent content;
         try
         {
-            await BlenderClipExchange.BuildAsync(new BlenderRunner(install), animation, output, timeout,
-                context.CancellationToken).ConfigureAwait(false);
+            content = await BlenderClipExchange.ReadAsync(runner, blend, args.Get("--armature"), args.Get("--action"),
+                timeout, ct).ConfigureAwait(false);
         }
         catch (BlenderScriptException ex)
         {
-            // The first line is the error; the others are the lines of Blender's output that explain it.
-            var lines = context.Redactor.Redact(ex.Message).Split('\n');
-            context.Err.WriteLine("error: Blender failed: " + lines[0]);
-            foreach (var line in lines.Skip(1))
-                context.Err.WriteLine("  " + line);
+            ReportBlenderFailure(ex, context);
+            return ExitCodes.Failure;
+        }
+        catch (InvalidDataException ex)
+        {
+            throw new CliException($"{blend}: {context.Redactor.Redact(ex.Message)}");
+        }
+        foreach (var warning in content.Warnings)
+            context.Warn(warning);
+        if (content.Action is null)
+            throw new CliException($"the armature '{content.Armature}' has no action; use --action");
+
+        ClipApplyResult result;
+        try
+        {
+            result = content.Animation.ApplyTo(clip, new ClipApplyOptions(KeepIk: args.Has("--keep-ik")));
+            if (header is not null)
+                ClipAnimation.ApplyToHeader(header, clip);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
+        {
+            throw new CliException($"clip {compact}: {context.Redactor.Redact(ex.Message)}");
+        }
+
+        var newKey = clipKey;
+        if (name is not null)
+        {
+            newKey = clipKey with { Instance = FNV64CLIP.GetHash(name) };
+            clip.ClipName = name;
+            clip.CodecData.ClipName = name;
+            if (header is not null)
+            {
+                header.ClipName = name;
+                // A version 16 header can have no codec block, and so no second name.
+                if (header.CodecData.HasStructuredData)
+                    header.CodecData.ClipName = name;
+            }
+        }
+
+        List<(ResourceKey Key, ReadOnlyMemory<byte> Data)> resources = [(newKey, clip.Data)];
+        if (header is not null)
+            resources.Add((headerKey with { Instance = newKey.Instance }, header.Data));
+        await SaveCopyAsync(package, output, resources, ct).ConfigureAwait(false);
+
+        context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"Wrote {output}: {KeyFormat.Compact(newKey)}, {content.Animation.TickCount} ticks, {result.BoneChannelsWritten} bone channels"));
+        if (result.IkChannelsRemoved > 0)
+            context.Err.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"note: removed {result.IkChannelsRemoved} IK channels (use --keep-ik to keep them)"));
+        if (result.ChannelsKeptWithoutBone > 0)
+            context.Warn(string.Create(CultureInfo.InvariantCulture,
+                $"kept {result.ChannelsKeptWithoutBone} channels of bones that the armature does not have"));
+        return ExitCodes.Success;
+    }
+
+    /// <summary>
+    /// Copies <paramref name="source"/> to a temporary file next to <paramref name="output"/>, stores each resource there
+    /// (it replaces an entry with the same key, or is added with ZLIB compression), saves, and moves the copy to
+    /// <paramref name="output"/>. A failure or Ctrl-C leaves no half-written output and keeps an existing one. Source:
+    /// the <c>--output</c> branch of ResourceCommands.ReplaceAsync.
+    /// </summary>
+    private static async Task SaveCopyAsync(string source, string output,
+        IReadOnlyList<(ResourceKey Key, ReadOnlyMemory<byte> Data)> resources, CancellationToken ct)
+    {
+        string fullOutput = Path.GetFullPath(output);
+        string temp = fullOutput + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
+        try
+        {
+            File.Copy(source, temp);
+            // The copy inherits a read-only source's attributes; the copy itself must be writable.
+            File.SetAttributes(temp, File.GetAttributes(temp) & ~FileAttributes.ReadOnly);
+            await using (var package = await DbpfPackage.OpenAsync(temp, readWrite: true, ct).ConfigureAwait(false))
+            {
+                foreach (var (key, data) in resources)
+                {
+                    if (package.Find(key) is { } entry)
+                        package.ReplaceResource(entry, data);
+                    else
+                        package.SetCompression(package.AddResource(key, data)!, ZlibCompression);
+                }
+                await package.SaveAsync(ct).ConfigureAwait(false);
+            }
+            File.Move(temp, fullOutput, overwrite: true);
+        }
+        finally
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* best effort */ }
+        }
+    }
+
+    /// <summary>Where the base clip of an import was found, and the packages that can hold its clip header, in the
+    /// order to look at them.</summary>
+    private sealed record BaseClip(string Package, byte[] Data, IEnumerable<string> HeaderPackages);
+
+    /// <summary>
+    /// The base clip of an import: from <paramref name="package"/>, else from each <c>--base</c> path in order, else,
+    /// without <c>--base</c>, from the game install (with a note line).
+    /// </summary>
+    private static async Task<BaseClip> FindBaseClipAsync(string package, ResourceKey key, ParsedArgs args,
+        CliContext context, Lazy<GameInstall?> game)
+    {
+        if (await ReadFromPackageAsync(package, key, context.CancellationToken).ConfigureAwait(false) is { } data)
+            return new BaseClip(package, data, [package]);
+
+        string where = $"clip {KeyFormat.Compact(key)}";
+        List<string> searched = [package];
+        if (args.Get("--base") is { } list)
+        {
+            foreach (var path in list.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            {
+                searched.Add(path);
+                if (await FindInPackagesAsync(PackageFiles.PackagesOf(path, "--base"), key, context)
+                        .ConfigureAwait(false) is { } found)
+                {
+                    return new BaseClip(found.Package, found.Data,
+                        HeaderPackages(found.Package, Directory.Exists(path) ? [path] : []));
+                }
+            }
+            throw new CliException($"{where} not found in {string.Join(", ", searched)}");
+        }
+
+        string advice = $"give --base <path> or set {GameInstallLocator.EnvironmentVariable}";
+        var install = game.Value
+            ?? throw new CliException($"{where} not found in {package}, and no game folder was found; {advice}");
+        var fromGame = await FindInPackagesAsync(GamePackages(install), key, context).ConfigureAwait(false)
+            ?? throw new CliException($"{where} not found in {package} or in the game folder {install.Path} ({install.Source}); {advice}");
+        context.Err.WriteLine($"note: {where} from {fromGame.Package} in the game folder {install.Path} ({install.Source})");
+        return new BaseClip(fromGame.Package, fromGame.Data, HeaderPackages(fromGame.Package, install.Roots));
+    }
+
+    /// <summary>
+    /// The packages that can hold the clip header of a clip in <paramref name="clipPackage"/>: that package, then the
+    /// ClipHeader.package files below <paramref name="folders"/>, the one in the folder of the clip package first. The
+    /// game keeps most headers with their clip and the others in ClipHeader.package files (see ClipHeaderResource).
+    /// Lazy, so that the search opens no package after the one that holds the header.
+    /// </summary>
+    private static IEnumerable<string> HeaderPackages(string clipPackage, IReadOnlyList<string> folders)
+    {
+        var clipFull = Path.GetFullPath(clipPackage);
+        yield return clipPackage;
+        if (folders.Count == 0)
+            yield break;
+
+        var options = new EnumerationOptions
+        {
+            MatchCasing = MatchCasing.CaseInsensitive,
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+        };
+        var files = folders.SelectMany(f => Directory.EnumerateFiles(f, ClipHeaderPackage, options))
+            .Select(Path.GetFullPath).Distinct(StringComparer.Ordinal)
+            .Where(f => !string.Equals(f, clipFull, StringComparison.Ordinal))
+            .Order(StringComparer.Ordinal).ToList();
+        var folder = Path.GetDirectoryName(clipFull);
+        foreach (var file in files.Where(f => string.Equals(Path.GetDirectoryName(f), folder, StringComparison.Ordinal)))
+            yield return file;
+        foreach (var file in files.Where(f => !string.Equals(Path.GetDirectoryName(f), folder, StringComparison.Ordinal)))
+            yield return file;
+    }
+
+    /// <summary>The first clip header with the key in <paramref name="packages"/>, parsed, or null when none has one.</summary>
+    private static async Task<ClipHeaderResource?> ReadHeaderAsync(ResourceKey key,
+        IEnumerable<string> packages, CliContext context)
+    {
+        if (await FindInPackagesAsync(packages, key, context).ConfigureAwait(false) is not { } found)
+            return null;
+        string where = $"clip header {KeyFormat.Compact(key)} in {found.Package}";
+        ClipHeaderResource header;
+        try
+        {
+            header = new ClipHeaderResource(key, found.Data);
+        }
+        catch (UnsupportedResourceVersionException ex)
+        {
+            throw new CliException($"{where}: {context.Redactor.Redact(ex.Message)}");
+        }
+        return header.IsValid ? header : throw new CliException($"{where} is not a valid clip header");
+    }
+
+    private static async Task<int> BuildAsync(ClipAnimation animation, string output, TimeSpan timeout,
+        ParsedArgs args, CliContext context)
+    {
+        if (await FindBlenderAsync(args, context).ConfigureAwait(false) is not { } runner)
+            return ExitCodes.Failure;
+        try
+        {
+            await BlenderClipExchange.BuildAsync(runner, animation, output, timeout, context.CancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (BlenderScriptException ex)
+        {
+            ReportBlenderFailure(ex, context);
             return ExitCodes.Failure;
         }
 
         context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"Wrote {output}: {animation.Bones.Count} bones, {animation.Tracks.Count} bones with curves, {animation.TickCount} ticks"));
         return ExitCodes.Success;
+    }
+
+    /// <summary>A runner for the Blender of <c>--blender</c>, else of the variable or PATH, or null after an error
+    /// line when there is none.</summary>
+    private static async Task<BlenderRunner?> FindBlenderAsync(ParsedArgs args, CliContext context)
+    {
+        try
+        {
+            var install = await BlenderLocator.FindAsync(args.Get("--blender"), context.CancellationToken)
+                .ConfigureAwait(false);
+            return new BlenderRunner(install);
+        }
+        catch (BlenderNotFoundException ex)
+        {
+            context.Err.WriteLine("error: " + context.Redactor.Redact(ex.Message));
+            return null;
+        }
+    }
+
+    private static void ReportBlenderFailure(BlenderScriptException ex, CliContext context)
+    {
+        // The first line is the error; the others are the lines of Blender's output that explain it.
+        var lines = context.Redactor.Redact(ex.Message).Split('\n');
+        context.Err.WriteLine("error: Blender failed: " + lines[0]);
+        foreach (var line in lines.Skip(1))
+            context.Err.WriteLine("  " + line);
     }
 
     /// <summary>A rig to look for: the text that names it in messages, and its key.</summary>
@@ -244,8 +516,12 @@ internal static class BlenderCommand
         return key;
     }
 
+    /// <summary>Refuses an output that is a folder, an existing file without <c>--force</c>, or a path whose folder does
+    /// not exist. Runs before Blender starts.</summary>
     private static string CheckOutput(string output, ParsedArgs args)
     {
+        if (Directory.Exists(output))
+            throw new CliException($"the output is a folder: {output}");
         if (File.Exists(output) && !args.Has("--force"))
             throw new CliException($"output exists: {output} (use --force to overwrite)");
         var folder = Path.GetDirectoryName(Path.GetFullPath(output));

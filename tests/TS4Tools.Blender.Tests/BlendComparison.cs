@@ -120,6 +120,49 @@ internal static class BlendComparison
     }
 
     /// <summary>
+    /// Compares the translation, rotation and scale of each bone of two animations on the same rig at each tick, for
+    /// example the decoded game clip and the decoded result of an import. Skips the bones in <paramref name="skip"/>
+    /// and, at a tick, a bone below a zero scale in <paramref name="expected"/> (as <see cref="AssertPosesEqual"/>).
+    /// Without <paramref name="withScale"/> the scale is not compared (a Sims 4 Studio file has no scale curves).
+    /// Returns the number of bone-ticks compared, and asserts that it is more than 90 % of all.
+    /// </summary>
+    public static int AssertClipValuesEqual(ClipAnimation expected, ClipAnimation actual, float tolerance,
+        IReadOnlyCollection<string> skip, bool withScale = true)
+    {
+        actual.TickCount.Should().Be(expected.TickCount);
+        actual.Bones.Select(b => b.Name).Should().Equal(expected.Bones.Select(b => b.Name), "both use the same rig");
+        int compared = 0;
+        int considered = 0;
+        for (int bone = 0; bone < expected.Bones.Count; bone++)
+        {
+            string name = expected.Bones[bone].Name;
+            if (skip.Contains(name))
+                continue;
+            considered++;
+            for (int tick = 0; tick < expected.TickCount; tick++)
+            {
+                if (UnderZeroScale(expected, bone, tick))
+                    continue;
+                var (tx, ty, tz) = expected.TranslationAt(bone, tick);
+                var (ax, ay, az) = actual.TranslationAt(bone, tick);
+                AssertClose(name, $"translation at tick {tick}", tolerance, [tx, ty, tz], [ax, ay, az]);
+                AssertRotationClose(name, $"rotation at tick {tick}", tolerance, expected.RotationAt(bone, tick),
+                    actual.RotationAt(bone, tick));
+                if (withScale)
+                {
+                    var (sx, sy, sz) = expected.ScaleAt(bone, tick);
+                    var (bx, by, bz) = actual.ScaleAt(bone, tick);
+                    AssertClose(name, $"scale at tick {tick}", tolerance, [sx, sy, sz], [bx, by, bz]);
+                }
+                compared++;
+            }
+        }
+
+        compared.Should().BeGreaterThan(considered * expected.TickCount * 9 / 10);
+        return compared;
+    }
+
+    /// <summary>
     /// Compares the pose of each bone of <paramref name="expected"/> at each tick with the per-tick keys that
     /// <see cref="BlenderClipExchange.ReadAsync"/> gives for the bone of the same name in <paramref name="file"/>.
     /// Skips the bones in <paramref name="skip"/> and, at a tick, a bone below a zero scale in <paramref name="expected"/>
