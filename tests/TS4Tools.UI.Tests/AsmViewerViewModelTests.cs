@@ -260,6 +260,23 @@ public sealed class AsmViewerViewModelTests
     }
 
     [Fact]
+    public void FitZoom_ShowsTheWholeDiagram_ButKeeps100PercentAndStopsAt50Percent()
+    {
+        var vm = Open(Machine);
+        vm.FitZoom(vm.CanvasWidth * 2, vm.CanvasHeight * 2);
+        vm.Zoom.Should().Be(1.0, "a diagram that fits at 100% keeps 100%");
+
+        vm.FitZoom(vm.CanvasWidth * 0.8, vm.CanvasHeight * 2);
+        vm.Zoom.Should().BeLessThanOrEqualTo(0.8).And.BeGreaterThan(0.75);
+
+        vm.FitZoom(vm.CanvasWidth * 0.1, vm.CanvasHeight);
+        vm.Zoom.Should().Be(AsmViewerViewModel.MinFitZoom, "a larger diagram scrolls");
+
+        vm.FitZoom(0, 0);
+        vm.Zoom.Should().Be(AsmViewerViewModel.MinFitZoom, "an empty viewport changes nothing");
+    }
+
+    [Fact]
     public void TheClipCheck_IsANoteUntilTheGameScanEnds_ThenAWarningOrNoProblem()
     {
         // The package holds c_wave_x only. a_wave_x is in the game (EP01). a_bow_x is nowhere.

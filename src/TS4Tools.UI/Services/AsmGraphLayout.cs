@@ -18,7 +18,10 @@ public enum AsmEdgeShape
     /// <summary>To a higher column: a straight line.</summary>
     Forward,
 
-    /// <summary>To the same or a lower column: a curve over or under the boxes.</summary>
+    /// <summary>
+    /// To a lower column: a curve over or under the boxes. To another box of the same column: a curve beside the
+    /// column, from side to side.
+    /// </summary>
     Backward,
 
     /// <summary>From a box to itself.</summary>
@@ -104,6 +107,8 @@ public static class AsmGraphLayout
         var placedEdges = validEdges.Select(e => PlaceEdge(e, placed, unique, validEdges)).ToList();
 
         var width = groups.Length == 0 ? 2 * Margin : x - ColumnGap + Margin;
+        // A curve beside the last column reaches less far than its control points: they bound it.
+        width = placedEdges.SelectMany(e => e.Points).Select(p => p.X).Append(width).Max();
         var height = tallest + 2 * Margin;
         return new AsmLayoutResult(unique.Select(n => placed[n.Name]).ToList(), placedEdges, width, height);
     }
@@ -177,13 +182,37 @@ public static class AsmGraphLayout
             ]);
         }
 
-        // Rule: a backward line goes under the boxes when the reverse line exists and this line is the backward one
-        // of the pair. When both lines are backward, the line from the later box in document order goes under.
         var reverseExists = edges.Any(e => e.From == edge.To && e.To == edge.From);
-        var reverseIsForward = reverseExists && from.Column > to.Column;
-        var bothBackward = reverseExists && from.Column == to.Column;
-        var below = reverseIsForward
-            || (bothBackward && order.FindIndex(n => n.Name == edge.From) > order.FindIndex(n => n.Name == edge.To));
+
+        if (to.Column == from.Column)
+        {
+            // Rule: a line within one column joins the side middles of the boxes with a curve beside the column, so
+            // that it does not run through a box between them. It goes on the right, with the control points half a
+            // column gap right of the wider box. When the reverse line exists, the line from the later box in
+            // document order goes on the left, half a column gap left of the column.
+            var left = reverseExists && order.FindIndex(n => n.Name == edge.From) > order.FindIndex(n => n.Name == edge.To);
+            var fromY = from.Y + from.Height / 2;
+            var toY = to.Y + to.Height / 2;
+            double fromX, toX, sideX;
+            if (left)
+            {
+                fromX = from.X;
+                toX = to.X;
+                sideX = Math.Min(from.X, to.X) - ColumnGap / 2;
+            }
+            else
+            {
+                fromX = from.X + from.Width;
+                toX = to.X + to.Width;
+                sideX = Math.Max(fromX, toX) + ColumnGap / 2;
+            }
+            return new AsmPlacedEdge(edge.From, edge.To, AsmEdgeShape.Backward,
+                [(fromX, fromY), (sideX, fromY), (sideX, toY), (toX, toY)]);
+        }
+
+        // Rule: a line to a lower column goes under the boxes when the reverse line exists (it is then forward), and
+        // over the boxes when it does not.
+        var below = reverseExists;
 
         // The control points sit one row gap beyond the outer side of both boxes.
         var startX = from.X + from.Width / 2;

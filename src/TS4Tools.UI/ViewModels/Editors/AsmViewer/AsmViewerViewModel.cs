@@ -27,6 +27,9 @@ public sealed partial class AsmViewerViewModel : ObservableObject
 
     public const double MinZoom = 0.25;
     public const double MaxZoom = 4.0;
+
+    /// <summary>The smallest zoom that <see cref="FitZoom"/> sets. A diagram that needs less scrolls.</summary>
+    public const double MinFitZoom = 0.5;
     private const double ZoomStep = 1.25;
 
     // The size of a box comes from fixed numbers, so that no font is needed.
@@ -193,6 +196,19 @@ public sealed partial class AsmViewerViewModel : ObservableObject
         foreach (var parent in path.Take(path.Count - 1))
             parent.IsExpanded = true;
         path[^1].IsSelected = true;
+    }
+
+    /// <summary>
+    /// Sets the zoom so that the whole diagram fits in a viewport of this size: 100% when it fits at 100%, otherwise
+    /// the zoom that fits (in whole percent), but not below <see cref="MinFitZoom"/>. An empty viewport changes nothing.
+    /// </summary>
+    public void FitZoom(double viewportWidth, double viewportHeight)
+    {
+        if (viewportWidth <= 0 || viewportHeight <= 0 || CanvasWidth <= 0 || CanvasHeight <= 0)
+            return;
+        double fit = Math.Min(viewportWidth / CanvasWidth, viewportHeight / CanvasHeight);
+        // Rounded down, so that the diagram fits also after the rounding.
+        Zoom = fit >= 1 ? 1.0 : Math.Max(MinFitZoom, Math.Floor(fit * 100) / 100);
     }
 
     [RelayCommand]

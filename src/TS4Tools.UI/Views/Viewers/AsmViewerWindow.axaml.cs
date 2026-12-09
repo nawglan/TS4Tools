@@ -4,6 +4,7 @@
 
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
@@ -15,19 +16,22 @@ namespace TS4Tools.UI.Views.Viewers;
 /// The read-only viewer of a state machine: the diagram, the inspector of the selected state, and the problems.
 /// </summary>
 /// <remarks>
-/// The bindings do most of the work. The code here handles the input that needs the visual tree: a click on the empty
-/// diagram, Ctrl with the mouse wheel, a double click or Enter on a reference, and the selection of a problem.
+/// The bindings do most of the work. The code here handles what needs the visual tree: the zoom that fits the diagram
+/// when the window opens, a click on the empty diagram, Ctrl with the mouse wheel, a double click or Enter on a
+/// reference, and the selection of a problem.
 /// </remarks>
 public partial class AsmViewerWindow : Window
 {
     public AsmViewerWindow()
     {
         InitializeComponent();
-        DiagramCanvas.PointerPressed += OnDiagramPointerPressed;
+        LayoutUpdated += OnFirstLayoutUpdated;
+        DiagramScroller.PointerPressed += OnDiagramPointerPressed;
         // Tunnel, so that the zoom comes before the scroll viewer scrolls.
         DiagramScroller.AddHandler(PointerWheelChangedEvent, OnDiagramPointerWheelChanged, RoutingStrategies.Tunnel);
         ContentTree.DoubleTapped += OnContentTreeDoubleTapped;
-        ContentTree.KeyDown += OnContentTreeKeyDown;
+        // Also when a tree item has handled the key.
+        ContentTree.AddHandler(KeyDownEvent, OnContentTreeKeyDown, RoutingStrategies.Bubble, handledEventsToo: true);
         ProblemList.SelectionChanged += OnProblemListSelectionChanged;
     }
 
@@ -41,18 +45,32 @@ public partial class AsmViewerWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
-        DiagramCanvas.PointerPressed -= OnDiagramPointerPressed;
+        LayoutUpdated -= OnFirstLayoutUpdated;
+        DiagramScroller.PointerPressed -= OnDiagramPointerPressed;
         DiagramScroller.RemoveHandler(PointerWheelChangedEvent, OnDiagramPointerWheelChanged);
         ContentTree.DoubleTapped -= OnContentTreeDoubleTapped;
-        ContentTree.KeyDown -= OnContentTreeKeyDown;
+        ContentTree.RemoveHandler(KeyDownEvent, OnContentTreeKeyDown);
         ProblemList.SelectionChanged -= OnProblemListSelectionChanged;
         base.OnClosed(e);
     }
 
-    /// <summary>A click on the diagram outside the boxes clears the selection.</summary>
+    /// <summary>
+    /// After the first layout, fits the zoom to the visible diagram area one time. A later resize keeps the zoom.
+    /// </summary>
+    private void OnFirstLayoutUpdated(object? sender, EventArgs e)
+    {
+        var viewport = DiagramScroller.Viewport;
+        if (ViewModel is not { } viewModel || viewport.Width <= 0 || viewport.Height <= 0)
+            return;
+        LayoutUpdated -= OnFirstLayoutUpdated;
+        viewModel.FitZoom(viewport.Width, viewport.Height);
+    }
+
+    /// <summary>A click in the diagram area outside the boxes and the scroll bars clears the selection.</summary>
     private void OnDiagramPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (e.Source is Visual source && source.FindAncestorOfType<Button>(includeSelf: true) is not null)
+        if (e.Source is Visual source
+            && (source.FindAncestorOfType<Button>(includeSelf: true) is not null || source.FindAncestorOfType<ScrollBar>(includeSelf: true) is not null))
             return;
         ViewModel?.SelectStateCommand.Execute(null);
     }
@@ -76,8 +94,13 @@ public partial class AsmViewerWindow : Window
 
     private void OnContentTreeKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter && ContentTree.SelectedItem is AsmTreeItemViewModel item && GoToReference(item))
+        if (e.Key == Key.Enter
+            && e.Source is Visual source
+            && source.FindAncestorOfType<TreeViewItem>(includeSelf: true)?.DataContext is AsmTreeItemViewModel item
+            && GoToReference(item))
+        {
             e.Handled = true;
+        }
     }
 
     /// <summary>Goes to the target of a reference item. Returns false for another item.</summary>
@@ -91,7 +114,10 @@ public partial class AsmViewerWindow : Window
 
     private void OnProblemListSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (ProblemList.SelectedItem is AsmProblemViewModel problem)
-            ViewModel?.SelectProblemCommand.Execute(problem);
+        if (ProblemList.SelectedItem is not AsmProblemViewModel problem)
+            return;
+        ViewModel?.SelectProblemCommand.Execute(problem);
+        // Clear the list selection, so that the same problem selects its state again after a click elsewhere.
+        ProblemList.SelectedItem = null;
     }
 }

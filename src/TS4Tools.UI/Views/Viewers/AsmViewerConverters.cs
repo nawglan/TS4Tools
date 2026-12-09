@@ -51,17 +51,26 @@ public static class AsmViewerConverters
                 context.LineTo(p[1]);
             context.EndFigure(isClosed: false);
 
-            // The arrow points along the end of the line: for a curve, that is from the last control point.
-            var tip = p[^1];
-            var direction = new Vector(tip.X - p[^2].X, tip.Y - p[^2].Y);
-            var unit = direction.Length > 0 ? direction / direction.Length : new Vector(1, 0);
-            var normal = new Vector(-unit.Y, unit.X);
-            var back = tip - (unit * ArrowLength);
-            context.BeginFigure(back + (normal * ArrowHalfWidth), isFilled: false);
+            var (left, tip, right) = ArrowHead(p);
+            context.BeginFigure(left, isFilled: false);
             context.LineTo(tip);
-            context.LineTo(back - (normal * ArrowHalfWidth));
+            context.LineTo(right);
             context.EndFigure(isClosed: false);
         }
         return geometry;
+    }
+
+    /// <summary>
+    /// The two ends and the tip of the arrow head at the last point. It points along the end of the line, from the
+    /// point before the last one: for a curve, that is the last control point.
+    /// </summary>
+    internal static (Point Left, Point Tip, Point Right) ArrowHead(IReadOnlyList<Point> points)
+    {
+        var tip = points[^1];
+        var direction = new Vector(tip.X - points[^2].X, tip.Y - points[^2].Y);
+        var unit = direction.Length > 0 ? direction / direction.Length : new Vector(1, 0);
+        var normal = new Vector(-unit.Y, unit.X);
+        var back = tip - (unit * ArrowLength);
+        return (back + (normal * ArrowHalfWidth), tip, back - (normal * ArrowHalfWidth));
     }
 }

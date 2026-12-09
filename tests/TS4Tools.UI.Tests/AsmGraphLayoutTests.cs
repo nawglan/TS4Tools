@@ -95,4 +95,42 @@ public sealed class AsmGraphLayoutTests
         edge.Points[0].Y.Should().Be(result.Nodes.Single(n => n.Name == "B").Y);
         edge.Points[1].Y.Should().BeLessThan(result.Nodes.Min(n => n.Y));
     }
+    [Fact]
+    public void Compute_SameColumnEdge_JoinsTheRightSides_WithACurveRightOfTheColumn()
+    {
+        // A and B are both in column 1. B is wider, so the curve clears B.
+        var result = AsmGraphLayout.Compute([N("entry"), N("A"), N("B", w: 160), N("exit")],
+            [new("entry", "A"), new("entry", "B"), new("B", "A")]);
+        var a = result.Nodes.Single(n => n.Name == "A");
+        var b = result.Nodes.Single(n => n.Name == "B");
+        a.Column.Should().Be(b.Column);
+        var edge = result.Edges.Single(e => e is { From: "B", To: "A" });
+        edge.Shape.Should().Be(AsmEdgeShape.Backward);
+        var controlX = b.X + 160 + AsmGraphLayout.ColumnGap / 2;
+        edge.Points.Should().Equal(
+            (b.X + b.Width, b.Y + b.Height / 2),
+            (controlX, b.Y + b.Height / 2),
+            (controlX, a.Y + a.Height / 2),
+            (a.X + a.Width, a.Y + a.Height / 2));
+        result.Width.Should().BeGreaterThanOrEqualTo(controlX, "the canvas holds the curve");
+    }
+
+    [Fact]
+    public void Compute_SameColumnPair_TheEdgeFromTheLaterBoxUsesTheLeftSides()
+    {
+        var result = AsmGraphLayout.Compute([N("entry"), N("A"), N("B"), N("exit")],
+            [new("entry", "A"), new("entry", "B"), new("A", "B"), new("B", "A")]);
+        var a = result.Nodes.Single(n => n.Name == "A");
+        var b = result.Nodes.Single(n => n.Name == "B");
+        var right = AsmGraphLayout.Compute([N("entry"), N("A"), N("B"), N("exit")],
+            [new("entry", "A"), new("entry", "B"), new("A", "B")]).Edges.Single(e => e is { From: "A", To: "B" });
+        result.Edges.Single(e => e is { From: "A", To: "B" }).Points.Should().Equal(right.Points, "the first edge of the pair keeps the right side");
+        var rightX = a.X + a.Width + AsmGraphLayout.ColumnGap / 2;
+        right.Points.Should().Equal(
+            (a.X + a.Width, a.Y + a.Height / 2), (rightX, a.Y + a.Height / 2), (rightX, b.Y + b.Height / 2), (b.X + b.Width, b.Y + b.Height / 2));
+
+        var leftX = b.X - AsmGraphLayout.ColumnGap / 2;
+        result.Edges.Single(e => e is { From: "B", To: "A" }).Points.Should().Equal(
+            (b.X, b.Y + b.Height / 2), (leftX, b.Y + b.Height / 2), (leftX, a.Y + a.Height / 2), (a.X, a.Y + a.Height / 2));
+    }
 }

@@ -110,12 +110,11 @@
 
         <Grid Grid.Row="1" ColumnDefinitions="2*,Auto,3*">
             <!-- Diagram: the lines below, the boxes above. -->
-            <ScrollViewer Grid.Column="0" Name="DiagramScroller"
+            <ScrollViewer Grid.Column="0" Name="DiagramScroller" Background="Transparent"
                           HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
                 <LayoutTransformControl HorizontalAlignment="Left" VerticalAlignment="Top"
                                         LayoutTransform="{Binding Zoom, Converter={x:Static v:AsmViewerConverters.Scale}}">
-                    <Canvas Name="DiagramCanvas" Width="{Binding CanvasWidth}" Height="{Binding CanvasHeight}"
-                            Background="Transparent">
+                    <Canvas Name="DiagramCanvas" Width="{Binding CanvasWidth}" Height="{Binding CanvasHeight}">
                         <ItemsControl ItemsSource="{Binding Connections}"
                                       Width="{Binding CanvasWidth}" Height="{Binding CanvasHeight}">
                             <ItemsControl.ItemsPanel>
@@ -234,7 +233,7 @@
             <TextBlock DockPanel.Dock="Top" Text="{Binding ProblemsNote}" TextWrapping="Wrap" Opacity="0.7"
                        Margin="0,0,0,4" />
             <TextBlock DockPanel.Dock="Top" Text="No problems found" IsVisible="{Binding HasNoProblems}" />
-            <!-- Selecting a problem selects its state (code-behind). -->
+            <!-- Selecting a problem selects its state, and the list selection is cleared (code-behind). -->
             <ListBox Name="ProblemList" ItemsSource="{Binding Problems}" SelectionMode="Single"
                      IsVisible="{Binding !HasNoProblems}">
                 <ListBox.ItemTemplate>

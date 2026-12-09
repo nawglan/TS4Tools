@@ -1,5 +1,7 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.VisualTree;
 using AwesomeAssertions;
 using TS4Tools.UI.Services;
@@ -101,6 +103,155 @@ public sealed class AsmViewerWindowTests
                 window.Close();
             }
         });
+
+    /// <summary>Opens the window of the fixture at its start size, and runs <paramref name="test"/> after the first layout.</summary>
+    private static Task WithMachineWindowAsync(Action<AsmViewerWindow, AsmViewerViewModel> test) =>
+        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
+        {
+            var viewModel = new AsmViewerViewModel(Document("xml"), "key", NoClips, clipboard: null);
+            var window = new AsmViewerWindow(viewModel);
+            try
+            {
+                window.Show();
+                window.UpdateLayout();
+                test(window, viewModel);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+    private static IEnumerable<AsmTreeItemViewModel> Flatten(IEnumerable<AsmTreeItemViewModel> items) =>
+        items.SelectMany(i => new[] { i }.Concat(Flatten(i.Children)));
+
+    private static TreeViewItem TreeItemOf(Window window, AsmTreeItemViewModel item) =>
+        window.GetVisualDescendants().OfType<TreeViewItem>().Single(t => ReferenceEquals(t.DataContext, item));
+
+    /// <summary>The middle of <paramref name="control"/> in the coordinates of the window.</summary>
+    private static Point MiddleOf(Control control, Window window) =>
+        control.TranslatePoint(new Point(control.Bounds.Width / 2, Math.Min(control.Bounds.Height / 2, 12)), window)!.Value;
+
+    /// <summary>Selects state Wave and gives the reference item of its tree and the controller that it points at.</summary>
+    private static (AsmTreeItemViewModel Reference, AsmTreeItemViewModel Target) SelectWave(Window window, AsmViewerViewModel viewModel)
+    {
+        viewModel.SelectStateCommand.Execute("Wave");
+        window.UpdateLayout();
+        var items = Flatten(viewModel.Tree).ToList();
+        return (items.Single(i => i.Kind == AsmTreeItemKind.Reference), items.Single(i => i.Text == "x: clip c_wave_x"));
+    }
+
+    [Fact]
+    public Task Window_FitsTheDiagram_WhenItOpens() =>
+        WithMachineWindowAsync((window, viewModel) =>
+        {
+            window.UpdateLayout();
+            viewModel.Zoom.Should().BeLessThan(1).And.BeGreaterThanOrEqualTo(0.5);
+            var scroller = window.GetVisualDescendants().OfType<ScrollViewer>().Single(s => s.Name == "DiagramScroller");
+            var exit = NodeButtons(window).Single(b => ((AsmNodeViewModel)b.DataContext!).Name == "exit");
+            var topLeft = exit.TranslatePoint(new Point(0, 0), scroller)!.Value;
+            var bottomRight = exit.TranslatePoint(new Point(exit.Bounds.Width, exit.Bounds.Height), scroller)!.Value;
+            topLeft.X.Should().BeGreaterThanOrEqualTo(0);
+            topLeft.Y.Should().BeGreaterThanOrEqualTo(0);
+            bottomRight.X.Should().BeLessThanOrEqualTo(scroller.Viewport.Width, "the exit box is visible at the start");
+            bottomRight.Y.Should().BeLessThanOrEqualTo(scroller.Viewport.Height);
+
+            viewModel.ZoomResetCommand.Execute(null);
+            viewModel.Zoom.Should().Be(1, "the reset button keeps its meaning");
+        });
+
+    [Fact]
+    public Task EnterOnAReference_SelectsItsTarget() =>
+        WithMachineWindowAsync((window, viewModel) =>
+        {
+            var (reference, target) = SelectWave(window, viewModel);
+            reference.IsSelected = true;
+            window.UpdateLayout();
+            TreeItemOf(window, reference).Focus().Should().BeTrue();
+
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            window.UpdateLayout();
+
+            target.IsSelected.Should().BeTrue();
+            TreeItemOf(window, target).IsSelected.Should().BeTrue();
+        });
+
+    [Fact]
+    public Task DoubleClickOnAReference_SelectsItsTarget() =>
+        WithMachineWindowAsync((window, viewModel) =>
+        {
+            var (reference, target) = SelectWave(window, viewModel);
+            // The hit test reads the scene that the renderer built: render the laid-out window first.
+            window.CaptureRenderedFrame()?.Dispose();
+            var point = MiddleOf(TreeItemOf(window, reference), window);
+
+            for (int i = 0; i < 2; i++)
+            {
+                window.MouseDown(point, MouseButton.Left);
+                window.MouseUp(point, MouseButton.Left);
+            }
+            window.UpdateLayout();
+
+            target.IsSelected.Should().BeTrue();
+            TreeItemOf(window, target).IsSelected.Should().BeTrue();
+        });
+
+    [Fact]
+    public Task PickingTheSameProblemAgain_SelectsItsStateAgain() =>
+        WithMachineWindowAsync((window, viewModel) =>
+        {
+            var list = window.GetVisualDescendants().OfType<ListBox>().Single(l => l.Name == "ProblemList");
+            var problem = viewModel.Problems.First(p => p.States is ["Wave"]);
+
+            list.SelectedItem = problem;
+            viewModel.SelectedNode!.Name.Should().Be("Wave");
+            viewModel.SelectStateCommand.Execute("Bow");
+            list.SelectedItem = problem;
+
+            viewModel.SelectedNode!.Name.Should().Be("Wave", "the same problem selects its state again");
+        });
+
+    [Fact]
+    public Task AClickBesideASmallCanvas_ClearsTheSelection() =>
+        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
+        {
+            var viewModel = new AsmViewerViewModel(AsmDocument.Parse("""<ASM name="Empty"></ASM>"""u8.ToArray()), "key", NoClips);
+            var window = new AsmViewerWindow(viewModel);
+            try
+            {
+                window.Show();
+                window.UpdateLayout();
+                viewModel.SelectStateCommand.Execute("entry");
+                window.CaptureRenderedFrame()?.Dispose();
+                var scroller = window.GetVisualDescendants().OfType<ScrollViewer>().Single(s => s.Name == "DiagramScroller");
+                var canvas = window.GetVisualDescendants().OfType<Canvas>().Single(c => c.Name == "DiagramCanvas");
+                var point = scroller.TranslatePoint(new Point(scroller.Bounds.Width - 20, scroller.Bounds.Height - 20), window)!.Value;
+                canvas.TranslatePoint(new Point(canvas.Bounds.Width, canvas.Bounds.Height), window)!.Value.X
+                    .Should().BeLessThan(point.X, "the point is outside the canvas");
+
+                window.MouseDown(point, MouseButton.Left);
+                window.MouseUp(point, MouseButton.Left);
+
+                viewModel.SelectedNode.Should().BeNull();
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+    [Fact]
+    public void ArrowHead_OfASameColumnEdge_PointsIntoTheSideOfTheBox()
+    {
+        // A curve on the right of a column ends on the right side of the box at (200, 150), coming from the right.
+        var (left, tip, right) = AsmViewerConverters.ArrowHead([new(200, 50), new(240, 50), new(240, 150), new(200, 150)]);
+        tip.Should().Be(new Point(200, 150));
+        left.X.Should().BeGreaterThan(tip.X, "the head opens to the right, so it points left into the box");
+        right.X.Should().BeGreaterThan(tip.X);
+        left.Y.Should().NotBe(right.Y);
+        ((left.Y + right.Y) / 2).Should().BeApproximately(150, 1e-9, "the head is horizontal");
+    }
 
     private static void SavePictureIfAsked(Window window)
     {
