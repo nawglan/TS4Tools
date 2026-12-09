@@ -192,13 +192,13 @@ The scan has an explicit outcome, and a line above the list shows it:
 
 - Found: the game folder, the number of package files and the number of clips.
 - Not found: no folder is set and the tool found no game.
-- Not a game folder: the folder of the setting has no `Data/Client`. The tool does not use another folder in
-  silence.
+- Not a game folder: the folder of the setting has no `Data/Client/ClientFullBuild0.package` (the same test as
+  the locator). The tool does not use another folder in silence.
 - Failed: the reason. A scan that reads no clip is a failed scan, not a check of the game.
 
 Until the scan ends, and in each case but "found", a clip that is not in the package is a note and marks no state.
-A scan that found the game is kept, and the next viewer windows use it. Each other outcome is not kept, so the next
-viewer window scans again. A change of the game folder in the settings starts a new scan for the next viewer window.
+A scan that found the game and read each package file is kept, and the next viewer windows use it. Each other
+outcome is not kept, so the next viewer window scans again. A change of the game folder in the settings starts a new scan for the next viewer window.
 
 The game folder comes from a new setting (not set at the start). A folder that ends in `.app` stands for its
 `Contents` folder. When the setting is empty, the tool looks for The Sims 4 with `GameInstallLocator.Find()` in

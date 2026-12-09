@@ -15,7 +15,7 @@ public enum AsmGameScanStatus
     /// <summary>No game folder is set and the tool found no game.</summary>
     NotFound,
 
-    /// <summary>The game folder of the settings does not hold <c>Data/Client</c>, so it is not the game.</summary>
+    /// <summary>The game folder of the settings does not hold the base package of the game, so it is not the game.</summary>
     NotAGameFolder,
 
     /// <summary>The game folder was found, but its clips were not read.</summary>
@@ -46,6 +46,13 @@ public sealed record AsmGameScan(AsmGameScanStatus Status, IReadOnlyDictionary<u
 /// <summary>Finds the clips of the installed game. It only reads: it never writes to the game folder.</summary>
 public static class AsmGameClipScan
 {
+    /// <summary>
+    /// The file that makes a folder the game folder, below the folder. <see cref="GameInstallLocator"/> has the
+    /// same test for a game that it finds (its <c>IsGameFolder</c> is private). Keep the two the same, so that a
+    /// folder gets one answer in the settings and in TS4TOOLS_GAME_DIR.
+    /// </summary>
+    private static readonly string BasePackage = Path.Combine("Data", "Client", "ClientFullBuild0.package");
+
     private static readonly Lock SharedLock = new();
     private static Task<AsmGameScan>? s_shared;
 
@@ -54,9 +61,10 @@ public static class AsmGameClipScan
     /// when one is set, else the folder that <see cref="GameInstallLocator.Find()"/> finds.
     /// </summary>
     /// <remarks>
-    /// A folder of the settings must hold <c>Data/Client</c>. When it does not, the tool does not use another folder
-    /// in silence: the scan ends as <see cref="AsmGameScanStatus.NotAGameFolder"/>. A folder that ends in
-    /// <c>.app</c> (macOS) stands for its <c>Contents</c> folder. On macOS the packs are in
+    /// A folder of the settings must hold <c>Data/Client/ClientFullBuild0.package</c>. When it does not, the tool
+    /// does not use another folder in silence: the scan ends as <see cref="AsmGameScanStatus.NotAGameFolder"/>. A
+    /// folder that ends in <c>.app</c> (macOS, in any letter case, with or without a separator at its end) stands
+    /// for its <c>Contents</c> folder. On macOS the packs are in
     /// <c>&lt;dir&gt;/The Sims 4 Packs</c> beside <c>&lt;dir&gt;/The Sims 4.app</c>, and the scan reads them too.
     /// </remarks>
     public static Task<AsmGameScan> ScanAsync(AppSettings settings, CancellationToken cancellationToken) =>
@@ -75,10 +83,10 @@ public static class AsmGameClipScan
         IReadOnlyList<string> roots;
         if (!string.IsNullOrWhiteSpace(settings.GameInstallFolder))
         {
-            folder = Path.GetFullPath(settings.GameInstallFolder);
-            if (folder.EndsWith(".app", StringComparison.Ordinal))
+            folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(settings.GameInstallFolder));
+            if (folder.EndsWith(".app", StringComparison.OrdinalIgnoreCase))
                 folder = Path.Combine(folder, "Contents");
-            if (!Directory.Exists(Path.Combine(folder, "Data", "Client")))
+            if (!File.Exists(Path.Combine(folder, BasePackage)))
                 return new AsmGameScan(AsmGameScanStatus.NotAGameFolder, null, folder, 0, 0, null);
             roots = MacPacksFolder(folder) is { } packs ? [folder, packs] : [folder];
         }
@@ -122,8 +130,10 @@ public static class AsmGameClipScan
 
     /// <summary>
     /// The shared scan: the first call starts it on a thread pool thread, later calls get the same task. A scan
-    /// that found the game is kept until <see cref="ResetShared"/>. Each other outcome is not kept, so that the next
-    /// call scans again. The task never fails: an error gives <see cref="AsmGameScanStatus.Failed"/>.
+    /// that found the game and read each package is kept until <see cref="ResetShared"/>. Each other outcome is not
+    /// kept, so that the next call scans again: also a scan that found the game and could not read some packages
+    /// (a drive that went away in the middle), because its clips are not complete. The task never fails: an error
+    /// gives <see cref="AsmGameScanStatus.Failed"/>.
     /// </summary>
     public static Task<AsmGameScan> Shared(AppSettings settings)
     {
@@ -153,9 +163,9 @@ public static class AsmGameClipScan
                     Debug.WriteLine($"[TS4Tools] The scan of the game clips failed: {ErrorText.Full(ex)}");
                     result = new AsmGameScan(AsmGameScanStatus.Failed, null, null, 0, 0, ErrorText.Of(ex));
                 }
-                // Keep only a scan that found the game. Forget another outcome, but only if the cache still holds
+                // Keep only a complete scan of the game. Forget another outcome, but only if the cache still holds
                 // this scan (a reset may have started another).
-                if (result.Status != AsmGameScanStatus.Found)
+                if (result.Status != AsmGameScanStatus.Found || result.Skipped > 0)
                     _ = Interlocked.CompareExchange(ref s_shared, null, scan);
                 return result;
             });

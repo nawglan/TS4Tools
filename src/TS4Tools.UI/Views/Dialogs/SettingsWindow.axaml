@@ -109,7 +109,7 @@
                         <Grid ColumnDefinitions="100,*,Auto">
                             <TextBlock Text="Game folder:" VerticalAlignment="Center" />
                             <TextBox Grid.Column="1" x:Name="GameFolderTextBox" PlaceholderText="Empty: look for The Sims 4 (TS4TOOLS_GAME_DIR, Steam, EA app)"
-                                     ToolTip.Tip="The Sims 4 folder that holds Data/Client. Empty: the state machine viewer looks for the game itself (the variable TS4TOOLS_GAME_DIR, the Steam libraries, the EA app, the default folders). A folder that is set and is not the game is not replaced: the viewer says so." />
+                                     ToolTip.Tip="The Sims 4 folder that holds Data/Client/ClientFullBuild0.package. Empty: the state machine viewer looks for the game itself (the variable TS4TOOLS_GAME_DIR, the Steam libraries, the EA app, the default folders). A folder that is set and is not the game is not replaced: the viewer says so." />
                             <Button Grid.Column="2" x:Name="BrowseGameFolderButton" Content="..." Padding="12,4" Margin="4,0,0,0" />
                         </Grid>
 

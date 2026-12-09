@@ -148,11 +148,56 @@ public sealed class AsmClipIndexTests : IDisposable
 
         var fromApp = await ScanAsync(new AppSettings { GameInstallFolder = app });
         var fromContents = await ScanAsync(new AppSettings { GameInstallFolder = Path.Combine(app, "Contents") });
+        // A path from a shell or a folder dialog can end with a separator.
+        var withSeparator = await ScanAsync(new AppSettings { GameInstallFolder = app + Path.DirectorySeparatorChar });
+        var contentsWithSeparator = await ScanAsync(new AppSettings { GameInstallFolder = Path.Combine(app, "Contents") + Path.DirectorySeparatorChar });
 
         fromApp.Status.Should().Be(AsmGameScanStatus.Found);
         fromApp.Folder.Should().Be(Path.Combine(Path.GetFullPath(app), "Contents"));
         fromApp.Clips.Should().BeEquivalentTo(new Dictionary<ulong, string> { [Id("a_stand_x")] = "Data", [Id("a_swim_x")] = "EP01" });
         fromContents.Clips.Should().BeEquivalentTo(fromApp.Clips);
+        withSeparator.Status.Should().Be(AsmGameScanStatus.Found);
+        withSeparator.Folder.Should().Be(fromApp.Folder);
+        withSeparator.Clips.Should().BeEquivalentTo(fromApp.Clips);
+        contentsWithSeparator.Clips.Should().BeEquivalentTo(fromApp.Clips, "the packs folder is found with a separator at the end too");
+    }
+
+    [Fact]
+    public async Task Scan_OfAFolderWithDataClientAndNoBasePackage_IsNotTheGame_AsForTheLocator()
+    {
+        // The same test as GameInstallLocator: the folder Data/Client alone is not enough.
+        Directory.CreateDirectory(Path.Combine(_temp, "Data", "Client"));
+        await WritePackageAsync(Path.Combine(_temp, "Data", "Client", "Other.package"), new ResourceKey(AsmDocument.ClipTypeId, 0, Id("a_stand_x")));
+
+        var scan = await ScanAsync(new AppSettings { GameInstallFolder = _temp });
+
+        scan.Status.Should().Be(AsmGameScanStatus.NotAGameFolder);
+    }
+
+    [Fact]
+    public async Task Shared_DoesNotKeepAScanThatCouldNotReadSomePackages()
+    {
+        // MakeGameFolderAsync writes broken.package: the scan finds the game and skips one file.
+        await MakeGameFolderAsync();
+        AsmGameClipScan.ResetShared();
+        try
+        {
+            var settings = new AppSettings { GameInstallFolder = _temp };
+            var partial = AsmGameClipScan.Shared(settings);
+            var result = await partial;
+            result.Status.Should().Be(AsmGameScanStatus.Found);
+            result.Skipped.Should().Be(1);
+
+            File.Delete(Path.Combine(_temp, "broken.package"));
+            var complete = AsmGameClipScan.Shared(settings);
+            complete.Should().NotBeSameAs(partial, "a scan with files that were not readable is not kept");
+            (await complete).Skipped.Should().Be(0);
+            AsmGameClipScan.Shared(settings).Should().BeSameAs(complete, "a complete scan is kept");
+        }
+        finally
+        {
+            AsmGameClipScan.ResetShared();
+        }
     }
 
     [Fact]
@@ -195,6 +240,7 @@ public sealed class AsmClipIndexTests : IDisposable
     public async Task Shared_KeepsAScanThatFoundTheGame_AndRunsOneScanForTwoCallers()
     {
         await MakeGameFolderAsync();
+        File.Delete(Path.Combine(_temp, "broken.package"));
         AsmGameClipScan.ResetShared();
         try
         {

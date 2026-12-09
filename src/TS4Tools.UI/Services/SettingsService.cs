@@ -233,7 +233,7 @@ public sealed class AppSettings
     public bool TextEditorWantsQuotes { get; set; }
 
     /// <summary>
-    /// The Sims 4 install folder: the folder that holds <c>Data/Client</c>. The state machine viewer scans its
+    /// The Sims 4 install folder: the folder that holds <c>Data/Client/ClientFullBuild0.package</c>. The state machine viewer scans its
     /// *.package files to tell if a clip exists in the game. When empty, the viewer looks for The Sims 4 with
     /// <see cref="TS4Tools.FileTable.GameInstallLocator.Find()"/> (the variable TS4TOOLS_GAME_DIR, Steam, the EA
     /// app, the default folders). A folder that is set and is not the game is not replaced by another one.

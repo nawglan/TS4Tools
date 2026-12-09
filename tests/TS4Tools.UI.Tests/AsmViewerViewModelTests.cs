@@ -323,7 +323,7 @@ public sealed class AsmViewerViewModelTests
         var notGame = New();
         notGame.SetGameScan(new AsmGameScan(AsmGameScanStatus.NotAGameFolder, null, "/docs/The Sims 4", 0, 0, null));
         notGame.ProblemsNote.Should().Be(
-            "The game folder of the settings (/docs/The Sims 4) is not the game: it has no Data/Client folder. Clips are checked in this package only. Correct the game folder in the settings.");
+            "The game folder of the settings (/docs/The Sims 4) is not the game: it has no Data/Client/ClientFullBuild0.package. Clips are checked in this package only. Correct the game folder in the settings.");
         notGame.Problems.Where(p => p.Rule == "ASM041").Should().OnlyContain(p => p.Severity == AsmSeverity.Note,
             "a folder that is not the game does not make a missing clip a warning");
 

@@ -123,7 +123,7 @@ public sealed partial class AsmViewerViewModel : ObservableObject
         return _gameScan?.Status switch
         {
             AsmGameScanStatus.NotAGameFolder =>
-                $"The game folder of the settings ({ErrorText.Redact(_gameScan.Folder)}) is not the game: it has no Data/Client folder. Clips are checked in this package only. Correct the game folder in the settings.",
+                $"The game folder of the settings ({ErrorText.Redact(_gameScan.Folder)}) is not the game: it has no Data/Client/ClientFullBuild0.package. Clips are checked in this package only. Correct the game folder in the settings.",
             AsmGameScanStatus.Failed =>
                 $"The scan of the installed game failed ({_gameScan.Detail ?? "no detail"}), so clips are checked in this package only.",
             _ => "The installed game was not found, so clips are checked in this package only. Set the game folder in the settings.",
