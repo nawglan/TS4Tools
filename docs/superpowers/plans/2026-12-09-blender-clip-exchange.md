@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-09-blender-clip-exchange-design.md`. Read its sections "Proven before the plan" and "The design" before any task.
 
+**Status: built.** The final review changed four rules after the tasks ran, and the task steps below still show the old text. The game search reads packages in the game's priority order (`*DeltaBuild*` before `*FullBuild*`), not `ClientFullBuild0.package` first. Sims 4 Studio does not change eyelid bones, so no test skips them. The keys of the action give the length of the clip, with no fixed frame range. The rig of a mixed-age clip comes from the actor that the `_x` or `_y` suffix names. The spec, `AGENTS.md` and `docs/agent-guide.md` have the current rules.
+
 ## Global Constraints
 
 - Follow `AGENTS.md`. The rules that bite here: no `using System.*` in a `.cs` file (add `<Using Include="..."/>` to the `.csproj`), 0 build warnings, validate each count and number that comes from a file, a `// Source:` comment in every file under `src/TS4Tools.Wrappers`.
