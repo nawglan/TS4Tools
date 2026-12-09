@@ -40,6 +40,8 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\FileSystemTestSetups.cs" Link="Shared\FileSystemTestSetups.cs" />
+    <!-- The paths of the game data, for AsmViewerRealDataTests. -->
+    <Compile Include="..\TS4Tools.Wrappers.Tests\RealData\RealDataCorpus.cs" Link="RealData\RealDataCorpus.cs" />
     <Using Include="TS4Tools.TestShared" />
   </ItemGroup>
 
