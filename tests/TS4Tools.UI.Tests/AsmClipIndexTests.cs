@@ -135,6 +135,52 @@ public sealed class AsmClipIndexTests : IDisposable
     }
 
     [Fact]
+    public async Task Scan_ReadsAFolderOneTime_ByItsRealPlace_AlsoThroughSeveralLinks()
+    {
+        // The real game is in one folder. The folder of the settings is a link to it.
+        string real = Path.Combine(_temp, "real");
+        string other = Path.Combine(_temp, "other-disk");
+        await WritePackageAsync(Path.Combine(real, "Data", "Client", "ClientFullBuild0.package"),
+            new ResourceKey(AsmDocument.ClipTypeId, 0, Id("a_stand_x")));
+        await WritePackageAsync(Path.Combine(other, "EP05", "Clips.package"), new ResourceKey(AsmDocument.ClipTypeId, 0, Id("a_moved_x")));
+        await WritePackageAsync(Path.Combine(other, "EP05", "inner", "More.package"), new ResourceKey(AsmDocument.ClipTypeId, 0, Id("a_inner_x")));
+        string game = Path.Combine(_temp, "Game");
+        try
+        {
+            Directory.CreateSymbolicLink(game, real);
+            // A link with ".." inside the real game: it leads back to the game folder.
+            Directory.CreateSymbolicLink(Path.Combine(real, "Data", "up"), "..");
+            // A pack on another disk, and a second link that leads into that pack.
+            Directory.CreateSymbolicLink(Path.Combine(real, "EP05"), Path.Combine(other, "EP05"));
+            Directory.CreateSymbolicLink(Path.Combine(real, "EP05-inner"), Path.Combine(other, "EP05", "inner"));
+            // A link with ".." inside the pack on the other disk: it leads to the other disk, not into the game.
+            Directory.CreateSymbolicLink(Path.Combine(other, "EP05", "inner", "up"), "..");
+            // Two links that lead to each other.
+            Directory.CreateSymbolicLink(Path.Combine(real, "a"), Path.Combine(real, "b"));
+            Directory.CreateSymbolicLink(Path.Combine(real, "b"), Path.Combine(real, "a"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            Assert.Skip("this system does not let the test make a link");
+        }
+
+        var scan = await ScanAsync(new AppSettings { GameInstallFolder = game });
+        var again = await ScanAsync(new AppSettings { GameInstallFolder = game });
+
+        scan.Status.Should().Be(AsmGameScanStatus.Found);
+        scan.Packages.Should().Be(3, "the base package, the pack and the folder in the pack, each one time");
+        scan.Skipped.Should().Be(0);
+        scan.Clips.Should().BeEquivalentTo(new Dictionary<ulong, string>
+        {
+            [Id("a_stand_x")] = "Data",
+            [Id("a_moved_x")] = "EP05",
+            [Id("a_inner_x")] = "EP05",
+        }, "the first way to a folder by name is the one that is read, so the labels do not depend on the disk");
+        again.Clips.Should().BeEquivalentTo(scan.Clips);
+        again.Packages.Should().Be(scan.Packages);
+    }
+
+    [Fact]
     public async Task Scan_WithAVariableThatNamesAFolderThatIsNotTheGame_NamesTheVariable()
     {
         // The locator gives no game for such a variable. The scan says which name was refused.
