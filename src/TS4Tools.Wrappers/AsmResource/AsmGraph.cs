@@ -82,16 +82,30 @@ public static class AsmGraph
         return text.ToString();
     }
 
-    private static void AppendClips(StringBuilder text, AsmState state, int max)
+    /// <summary>The controllers in the bodies of a state, in document order. Controllers in editor data are left out.</summary>
+    public static IReadOnlyList<AsmController> ControllersOf(AsmState state)
     {
-        var clips = state.Bodies
+        ArgumentNullException.ThrowIfNull(state);
+        return [.. state.Bodies
             .SelectMany(body => body.Descendants("Controller"))
             .Where(e => !e.Ancestors(AsmDocument.EditorDataElement).Any())
-            .Select(AsmDocument.ReadController)
+            .Select(AsmDocument.ReadController)];
+    }
+
+    /// <summary>
+    /// The clip names that the controllers of a state play (<see cref="ControllersOf"/>), each one time (letter case
+    /// does not count; the first spelling stays), in document order. A clip that is a parameter is left out. A diagram
+    /// shows these clips in the box of the state.
+    /// </summary>
+    public static IReadOnlyList<string> ClipsOf(AsmState state) =>
+        [.. ControllersOf(state)
             .Where(c => c.HasClipName)
             .Select(c => c.Clip!)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+            .Distinct(StringComparer.OrdinalIgnoreCase)];
+
+    private static void AppendClips(StringBuilder text, AsmState state, int max)
+    {
+        var clips = ClipsOf(state);
         foreach (var clip in clips.Take(Math.Max(0, max)))
             text.Append("<br/>").Append(LabelText(clip));
         int rest = clips.Count - Math.Max(0, max);

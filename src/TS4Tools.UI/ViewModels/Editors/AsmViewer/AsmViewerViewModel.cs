@@ -265,12 +265,14 @@ public sealed partial class AsmViewerViewModel : ObservableObject
 
         var texts = boxes.Select(box =>
         {
-            var clips = box.Kind == AsmNodeKind.State ? ClipsOf(_states[box.Name]) : [];
+            // The clips of a box are those of `asm graph`.
+            IReadOnlyList<string> clips = box.Kind == AsmNodeKind.State ? AsmGraph.ClipsOf(_states[box.Name]) : [];
             return (box.Name, box.Kind, Lines: BoxLines(box.Name, clips), ToolTip: BaseToolTip(box.Name, box.Kind, clips));
         }).ToList();
         var layout = AsmGraphLayout.Compute(
             [.. texts.Select(t => new AsmLayoutNode(t.Name, BoxWidth(t.Lines), BoxHeight(t.Lines)))],
-            [.. _connections.Select(c => new AsmLayoutEdge(c.From, c.To))]);
+            // A repeated connection is one line, as in AsmGraph.
+            [.. _connections.Select(c => new AsmLayoutEdge(c.From, c.To)).Distinct()]);
         var placed = layout.Nodes.ToDictionary(n => n.Name, StringComparer.Ordinal);
 
         var nodes = new List<AsmNodeViewModel>(texts.Count);
@@ -284,17 +286,7 @@ public sealed partial class AsmViewerViewModel : ObservableObject
         return (nodes, [.. layout.Edges.Select(e => new AsmConnectionViewModel(e))], layout.Width, layout.Height);
     }
 
-    /// <summary>The clips that the controllers of a state play, without repeats, as <see cref="AsmGraph"/> lists them.</summary>
-    private static List<string> ClipsOf(AsmState state) =>
-        [.. state.Bodies
-            .SelectMany(body => body.Descendants("Controller"))
-            .Where(e => !e.Ancestors().Any(AsmDocument.IsEditorData))
-            .Select(AsmDocument.ReadController)
-            .Where(c => c.HasClipName)
-            .Select(c => c.Clip!)
-            .Distinct(StringComparer.OrdinalIgnoreCase)];
-
-    private static List<string> BoxLines(string name, List<string> clips)
+    private static List<string> BoxLines(string name, IReadOnlyList<string> clips)
     {
         int max = new AsmGraphOptions().MaxClipsPerState;
         var lines = new List<string> { Cut(name) };
@@ -311,7 +303,7 @@ public sealed partial class AsmViewerViewModel : ObservableObject
 
     private static double BoxHeight(List<string> lines) => (lines.Count * LineHeight) + BoxPaddingY;
 
-    private static string BaseToolTip(string name, AsmNodeKind kind, List<string> clips)
+    private static string BaseToolTip(string name, AsmNodeKind kind, IReadOnlyList<string> clips)
     {
         var text = new StringBuilder(name);
         if (kind == AsmNodeKind.NotDeclared)
@@ -392,10 +384,8 @@ public sealed partial class AsmViewerViewModel : ObservableObject
 
     private static string ActorsOf(AsmState state)
     {
-        var actors = state.Bodies
-            .SelectMany(body => body.Descendants("Controller"))
-            .Where(e => !e.Ancestors().Any(AsmDocument.IsEditorData))
-            .Select(e => AsmDocument.ReadController(e).Target)
+        var actors = AsmGraph.ControllersOf(state)
+            .Select(c => c.Target)
             .OfType<string>()
             .Where(t => t.Length > 0)
             .Distinct(StringComparer.Ordinal)
@@ -456,8 +446,11 @@ public sealed partial class AsmViewerViewModel : ObservableObject
                 text = (string?)element.Attribute("parameter") is { Length: > 0 } parameter ? $"{tag} {parameter}" : tag;
                 break;
             case AsmTreeItemKind.Choice:
+                // A weight is shown only in a RandomSelector, where it chooses the content.
                 text = (string?)element.Attribute("value")
-                    ?? ((string?)element.Attribute("weight") is { } weight ? $"weight {weight}" : "choice");
+                    ?? (element.Parent?.Name == "RandomSelector" && (string?)element.Attribute("weight") is { } weight
+                        ? $"weight {weight}"
+                        : "choice");
                 break;
             case AsmTreeItemKind.Controller:
                 var controller = AsmDocument.ReadController(element);

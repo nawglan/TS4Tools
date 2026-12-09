@@ -171,6 +171,7 @@ public sealed class AsmViewerViewModelTests
         vm.Nodes.Single(n => n.Name == "Bow").Mark.Should().Be(AsmNodeMark.None);
         vm.Nodes.Single(n => n.Name == "Gone").Kind.Should().Be(AsmNodeKind.NotDeclared);
         vm.ProblemsNote.Should().Be("Clips are checked in this package and in the installed game.");
+        vm.GameScanEnded.Should().BeTrue("the index had the game at the start");
         var inState = vm.Problems.Single(p => p.Rule == "ASM031");
         inState.StateText.Should().Be("state Wave");
 
@@ -184,6 +185,21 @@ public sealed class AsmViewerViewModelTests
         var clean = Open(Machine);
         clean.Problems.Should().BeEmpty();
         clean.HasNoProblems.Should().BeTrue();
+    }
+
+    [Fact]
+    public void ARepeatedConnection_IsOneLine()
+    {
+        var vm = Open(Machine.Replace("<Connection from=\"Wave\" to=\"Bow\" />", "<Connection from=\"Wave\" to=\"Bow\" /><Connection from=\"Wave\" to=\"Bow\" />", StringComparison.Ordinal));
+        vm.Connections.Select(c => (c.From, c.To)).Should().Equal(("entry", "Wave"), ("Wave", "Bow"), ("Bow", "exit"));
+    }
+
+    [Fact]
+    public void AWeightOutsideARandomSelector_IsAPlainChoice()
+    {
+        var vm = Open(Machine.Replace("<Choice value=\"child\">", "<Choice weight=\"3\">", StringComparison.Ordinal));
+        vm.SelectStateCommand.Execute("Wave");
+        vm.Tree.Single().Children.Select(c => c.Text).Should().Equal("choice", "adult");
     }
 
     [Fact]
@@ -253,8 +269,13 @@ public sealed class AsmViewerViewModelTests
         vm.Problems.Where(p => p.Rule == "ASM041").Should().HaveCount(2).And.OnlyContain(p => p.Severity == AsmSeverity.Note);
         vm.Problems.Single(p => p.Message.Contains("a_bow_x", StringComparison.Ordinal)).Message.Should().Be("clip 'a_bow_x' is not in this package");
         vm.Nodes.Should().OnlyContain(n => n.Mark == AsmNodeMark.None);
+        vm.SelectStateCommand.Execute("Wave");
+        var gameClip = Flatten(vm.Tree).Single(i => i.Text == "x: clip a_wave_x");
+        gameClip.ToolTip.Should().Be("not in this package (the game is not checked)");
 
         vm.SetGameClips(new Dictionary<ulong, string> { [Id("a_wave_x")] = "EP01" });
+
+        gameClip.ToolTip.Should().Be("in the game: EP01", "the tree on show is updated");
 
         vm.GameScanEnded.Should().BeTrue();
         vm.ProblemsNote.Should().Be("Clips are checked in this package and in the installed game.");
@@ -263,6 +284,7 @@ public sealed class AsmViewerViewModelTests
         missing.Message.Should().Be("clip 'a_bow_x' was not found in this package or in the installed game (a pack that is not installed, or another package of the mod)");
         missing.States.Should().Equal("Bow");
         vm.Nodes.Single(n => n.Name == "Bow").Mark.Should().Be(AsmNodeMark.Warning);
+        vm.Nodes.Single(n => n.Name == "Bow").ToolTip.Should().Contain("warning ASM041: clip 'a_bow_x' was not found");
         vm.Nodes.Single(n => n.Name == "Wave").Mark.Should().Be(AsmNodeMark.None);
 
         vm.SelectStateCommand.Execute("Wave");
