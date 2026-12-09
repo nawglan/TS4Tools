@@ -24,7 +24,14 @@ public enum AsmSeverity
 /// <param name="Message">The finding in words.</param>
 /// <param name="Line">The line in the source text (1-based), or 0.</param>
 /// <param name="Column">The column in the source text (1-based), or 0.</param>
-public sealed record AsmIssue(string Rule, AsmSeverity Severity, string Message, int Line, int Column);
+public sealed record AsmIssue(string Rule, AsmSeverity Severity, string Message, int Line, int Column)
+{
+    /// <summary>
+    /// The names of the states that the finding applies to, without repeats, in document order. Empty for a finding at
+    /// a connection, an actor, a parameter or the root.
+    /// </summary>
+    public IReadOnlyList<string> States { get; init; } = [];
+}
 
 /// <summary>What <see cref="AsmValidator.Validate"/> can use besides the document.</summary>
 public sealed class AsmValidationOptions
@@ -73,10 +80,11 @@ public static class AsmValidator
         options ??= new AsmValidationOptions();
         var issues = new List<AsmIssue>();
 
-        void Report(string rule, AsmSeverity severity, XObject at, string message)
+        // Reports a finding. The states are those of the State element around "at", unless the caller gives them.
+        void Report(string rule, AsmSeverity severity, XObject at, string message, IReadOnlyList<string>? states = null)
         {
             var (line, column) = StyledXml.PositionOf(at);
-            issues.Add(new AsmIssue(rule, severity, message, line, column));
+            issues.Add(new AsmIssue(rule, severity, message, line, column) { States = states ?? StatesAround(at) });
         }
 
         var root = document.Root;
@@ -163,8 +171,10 @@ public static class AsmValidator
             Report("ASM014", AsmSeverity.Warning, root, "'exit' cannot be reached from 'entry'");
 
         // References from the content of the states
-        var uniqueIds = new Dictionary<string, int>(StringComparer.Ordinal);
-        var missingClips = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // The states of a finding that spreads over several elements are collected while the loop runs.
+        var uniqueIds = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var duplicateIds = new HashSet<string>(StringComparer.Ordinal);
+        var missingClips = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var manifest in root.Elements("PostureManifest"))
         {
             foreach (var name in AsmDocument.Attr(manifest, "actors").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
@@ -179,10 +189,16 @@ public static class AsmValidator
 
             if ((string?)element.Attribute("unique_id") is { } id)
             {
-                int uses = uniqueIds.GetValueOrDefault(id) + 1;
-                uniqueIds[id] = uses;
-                if (uses == 2)
-                    Report("ASM050", AsmSeverity.Note, element, $"unique_id '{id}' is used more than once");
+                if (!uniqueIds.TryGetValue(id, out var idStates))
+                {
+                    uniqueIds.Add(id, [.. StatesAround(element)]);
+                }
+                else
+                {
+                    AddDistinct(idStates, StatesAround(element));
+                    if (duplicateIds.Add(id))
+                        Report("ASM050", AsmSeverity.Note, element, $"unique_id '{id}' is used more than once", idStates);
+                }
             }
 
             if (AsmDocument.ActorTargetElements.Contains(tag) && (string?)element.Attribute("target") is { } target
@@ -200,10 +216,18 @@ public static class AsmValidator
                     {
                         Report("ASM040", AsmSeverity.Error, element, $"controller expression '{controller.Expression}' cannot be read");
                     }
-                    else if (options.ClipExists is { } exists && controller.HasClipName
-                             && !exists(controller.Clip!) && missingClips.Add(controller.Clip!))
+                    else if (options.ClipExists is { } exists && controller.HasClipName)
                     {
-                        Report("ASM041", AsmSeverity.Warning, element, $"clip '{controller.Clip}' was not found");
+                        if (missingClips.TryGetValue(controller.Clip!, out var clipStates))
+                        {
+                            AddDistinct(clipStates, StatesAround(element));
+                        }
+                        else if (!exists(controller.Clip!))
+                        {
+                            clipStates = [.. StatesAround(element)];
+                            missingClips.Add(controller.Clip!, clipStates);
+                            Report("ASM041", AsmSeverity.Warning, element, $"clip '{controller.Clip}' was not found", clipStates);
+                        }
                     }
                     break;
                 }
@@ -244,5 +268,22 @@ public static class AsmValidator
             }
         }
         return issues;
+    }
+
+    /// <summary>The name of the <c>State</c> element that contains the node, as a list of one or none.</summary>
+    private static IReadOnlyList<string> StatesAround(XObject at)
+    {
+        var element = at as XElement ?? at.Parent;
+        var state = element?.AncestorsAndSelf().FirstOrDefault(e => e.Name.LocalName == "State");
+        return state is null ? [] : [AsmDocument.Attr(state, "name")];
+    }
+
+    private static void AddDistinct(List<string> list, IReadOnlyList<string> more)
+    {
+        foreach (var name in more)
+        {
+            if (!list.Contains(name, StringComparer.Ordinal))
+                list.Add(name);
+        }
     }
 }

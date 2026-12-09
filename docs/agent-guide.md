@@ -604,7 +604,9 @@ Actions that read. A `<path>` is a package, an unpack folder or one state machin
 - `ts4tools asm list <path>... [--json]`: one line per state machine with its key, form, name and counts. `--json` adds
   the names of the actors, parameters, states, connections and clips.
 - `ts4tools asm check <path>... [--clips <path>[,..]] [--json]`: reports each reference that does not resolve. It exits
-  1 when there is an error, and 0 when there are only warnings and notes.
+  1 when there is an error, and 0 when there are only warnings and notes. In `--json`, a problem that belongs to
+  states has a `states` array with their names (after `line` and `column`). A problem at a connection, an actor, a
+  parameter or the root has no `states`.
 
 `check` reports these things:
 

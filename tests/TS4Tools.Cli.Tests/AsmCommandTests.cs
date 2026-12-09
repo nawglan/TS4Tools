@@ -403,6 +403,24 @@ public class AsmCommandTests
     }
 
     [Fact]
+    public async Task Check_Json_GivesTheStatesOfAProblem_AndNoneForAConnection()
+    {
+        using var scratch = new Scratch();
+        string machine = Machine
+            .Replace("<Connection from=\"Wave\" to=\"exit\" />", "<Connection from=\"Wave\" to=\"Gone\" />", StringComparison.Ordinal)
+            .Replace("<Controller", "<ParameterSelector parameter=\"x:nope\"><Choice value=\"adult\" /></ParameterSelector><Controller", StringComparison.Ordinal);
+        string package = await PackageAsync(scratch, machine);
+
+        var run = await CliRunner.RunAsync("asm", "check", package, "--json");
+
+        using var json = JsonDocument.Parse(run.Out);
+        var issues = json.RootElement.GetProperty("issues").EnumerateArray().ToList();
+        issues.Single(i => i.GetProperty("rule").GetString() == "ASM031").GetProperty("states")
+            .EnumerateArray().Select(s => s.GetString()).Should().Equal("Wave");
+        issues.First(i => i.GetProperty("rule").GetString() == "ASM010").TryGetProperty("states", out _).Should().BeFalse();
+    }
+
+    [Fact]
     public async Task Check_ReadsTheBinaryForm_SkipsEmptyResources_AndReportsDataThatIsNeither()
     {
         using var scratch = new Scratch();

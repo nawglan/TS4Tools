@@ -632,6 +632,13 @@ internal static class AsmCommand
                 w.WriteString("message", text);
                 w.WriteNumber("line", line);
                 w.WriteNumber("column", column);
+                if (issue.States.Count > 0)
+                {
+                    w.WriteStartArray("states");
+                    foreach (var state in issue.States)
+                        w.WriteStringValue(state);
+                    w.WriteEndArray();
+                }
                 w.WriteEndObject();
             }
             w.WriteEndArray();
