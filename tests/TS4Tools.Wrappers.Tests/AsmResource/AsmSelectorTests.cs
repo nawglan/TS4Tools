@@ -542,4 +542,42 @@ public class AsmSelectorTests
         again.SelectorsOf("Wave")[0].Choices.Select(c => c.Value).Should().Equal("child", "adult", "teen");
         again.ClipNames.Should().Contain("t_wave_x");
     }
+
+    [Fact]
+    public void ReferenceTargets_GivesTheElementThatAReferencePointsAt()
+    {
+        var document = AsmTestData.Parse(Machine);
+        var reference = document.GameElements().Single(e => e.Name == "Reference");
+        document.ReferenceTargets(reference).Should().ContainSingle().Which.Attribute("unique_id")!.Value.Should().Be("1");
+    }
+
+    [Fact]
+    public void ReferenceTargets_IsEmptyForNoTarget_AndGivesAllForADuplicateId()
+    {
+        var none = AsmTestData.Parse(Machine.Replace("<Reference target=\"1\" />", "<Reference target=\"99\" />", StringComparison.Ordinal));
+        none.ReferenceTargets(none.GameElements().Single(e => e.Name == "Reference")).Should().BeEmpty();
+
+        var two = AsmTestData.Parse(Machine.Replace("unique_id=\"2\"", "unique_id=\"1\"", StringComparison.Ordinal));
+        two.ReferenceTargets(two.GameElements().Single(e => e.Name == "Reference")).Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void ReferencesTo_GivesTheReferencesFromOutside_AndNotACycle()
+    {
+        var document = AsmTestData.Parse(Machine);
+        var controller = document.GameElements().Single(e => (string?)e.Attribute("unique_id") == "1");
+        document.ReferencesTo(controller).Should().ContainSingle();
+        document.ReferencesTo(document.GameElements().Single(e => (string?)e.Attribute("unique_id") == "2")).Should().BeEmpty();
+
+        // A Reference inside the selector that it points at is a cycle.
+        var cycle = AsmTestData.Parse(Machine.Replace("<Reference target=\"1\" />", "<Reference target=\"4\" />", StringComparison.Ordinal));
+        cycle.ReferencesTo(cycle.GameElements().Single(e => (string?)e.Attribute("unique_id") == "4")).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ReferenceTargets_RefusesAnElementThatIsNotAReference()
+    {
+        var document = AsmTestData.Parse(Machine);
+        FluentActions.Invoking(() => document.ReferenceTargets(document.Root)).Should().Throw<ArgumentException>();
+    }
 }

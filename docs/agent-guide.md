@@ -706,7 +706,7 @@ XML declaration, line ends, quotes and `<X/>` or `<X />`. The data of the author
 game files) is not read by the game, and `asm` does not check or change it.
 
 The library has the same functions for your own tools: `AsmDocument` (the model and the edits, with `AsmSelector`,
-`AsmChoice` and `AsmChoiceEdit` for the selector edits), `AsmGraph` and `AsmGraphOptions` (the diagram), `AsmValidator`
+`AsmChoice` and `AsmChoiceEdit` for the selector edits; `ReferenceTargets` gives the elements that a `Reference` points at, `ReferencesTo` the references that point at an element, and `IsEditorData` tells the `SwingPrivate` element), `AsmGraph` and `AsmGraphOptions` (the diagram), `AsmValidator`
 (the rules), `AsmTuningReference` (the references from tuning) and `StyledXml` (an `XDocument` that is written back in the
 style it was read in), all in `TS4Tools.Wrappers`.
 

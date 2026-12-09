@@ -512,6 +512,41 @@ public sealed partial class AsmDocument
     }
 
     /// <summary>
+    /// The elements that a <c>Reference</c> points at, with the rule of the library: those with its target as
+    /// <c>unique_id</c> in the state of the reference first, then in the whole document. Empty for no target.
+    /// </summary>
+    /// <exception cref="ArgumentException">The element is not a <c>Reference</c> of this document.</exception>
+    public IReadOnlyList<XElement> ReferenceTargets(XElement reference)
+    {
+        ArgumentNullException.ThrowIfNull(reference);
+        if (reference.Name != "Reference" || !GameElements().Contains(reference))
+            throw new ArgumentException("The element is not a Reference of this document.", nameof(reference));
+        return ResolveReference(reference);
+    }
+
+    /// <summary>
+    /// Each <c>Reference</c> of the document (not in editor data) that points at <paramref name="element"/>, in
+    /// document order. A reference inside the element is left out: a cycle is not sharing.
+    /// </summary>
+    public IReadOnlyList<XElement> ReferencesTo(XElement element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        string id = Attr(element, "unique_id");
+        if (id.Length == 0)
+            return [];
+        // The IDs are compared first, so that only a reference that can match is resolved.
+        return [.. GameElements().Where(e => e.Name == "Reference" && Attr(e, "target") == id
+            && ResolveReference(e).Contains(element) && !e.Ancestors().Contains(element))];
+    }
+
+    /// <summary>True for the element that holds data of the authoring tool (<c>SwingPrivate</c>).</summary>
+    public static bool IsEditorData(XElement element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        return element.Name == EditorDataElement;
+    }
+
+    /// <summary>
     /// Gives new numbers to the <c>unique_id</c> values below <paramref name="copy"/> (and of it, on request), and
     /// lets each <c>Reference</c> in the copy that points into the copy follow. Only numbers are renumbered.
     /// </summary>
