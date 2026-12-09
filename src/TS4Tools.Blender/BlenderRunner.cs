@@ -126,7 +126,25 @@ public sealed class BlenderRunner(BlenderInstall install)
             startInfo.ArgumentList.Add(argument);
 
         using var process = new Process { StartInfo = startInfo };
+        // Made before the start, so that nothing that can throw lies between the start and the try below.
+        using var timeoutSource = new CancellationTokenSource(timeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
         process.Start();
+        try
+        {
+            return await WaitForProcessAsync(process, linked.Token, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            // A failure after the start must not leave Blender running.
+            KillTree(process);
+            throw;
+        }
+    }
+
+    private static async Task<ProcessResult> WaitForProcessAsync(Process process, CancellationToken stop,
+        CancellationToken cancellationToken)
+    {
         // Blender reads nothing from stdin; a closed stdin makes sure that it never waits for input.
         process.StandardInput.Close();
 
@@ -135,25 +153,16 @@ public sealed class BlenderRunner(BlenderInstall install)
         var stdout = ReadLinesAsync(process.StandardOutput, lines, stdoutLines);
         var stderr = ReadLinesAsync(process.StandardError, lines, null);
 
-        using var timeoutSource = new CancellationTokenSource(timeout);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
         bool finished;
         try
         {
-            await process.WaitForExitAsync(linked.Token).ConfigureAwait(false);
+            await process.WaitForExitAsync(stop).ConfigureAwait(false);
             finished = true;
         }
         catch (OperationCanceledException)
         {
             finished = false;
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch (InvalidOperationException)
-            {
-                // The process ended in the meantime.
-            }
+            KillTree(process);
             await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
         }
 
@@ -161,6 +170,22 @@ public sealed class BlenderRunner(BlenderInstall install)
         cancellationToken.ThrowIfCancellationRequested();
         lock (lines)
             return new ProcessResult(finished ? process.ExitCode : null, [.. lines], [.. stdoutLines]);
+    }
+
+    private static void KillTree(Process process)
+    {
+        try
+        {
+            process.Kill(entireProcessTree: true);
+        }
+        catch (InvalidOperationException)
+        {
+            // The process ended in the meantime.
+        }
+        catch (Win32Exception)
+        {
+            // The process cannot be stopped (it is ending); nothing more to do.
+        }
     }
 
     private static async Task ReadLinesAsync(StreamReader reader, List<string> lines, List<string>? ownLines)

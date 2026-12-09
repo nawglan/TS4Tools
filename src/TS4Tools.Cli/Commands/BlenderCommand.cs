@@ -151,7 +151,8 @@ internal static class BlenderCommand
         {
             var install = await BlenderLocator.FindAsync(args.Get("--blender"), context.CancellationToken)
                 .ConfigureAwait(false);
-            context.Err.WriteLine($"Blender {install.Version} at {install.Path}");
+            // The answer is the result of the command, as the "Wrote" line of export: stdout. Errors go to stderr.
+            context.Out.WriteLine($"Blender {install.Version} at {install.Path}");
             return ExitCodes.Success;
         }
         catch (BlenderNotFoundException ex)
@@ -172,11 +173,29 @@ internal static class BlenderCommand
         var output = CheckOutput(p[^1], args);
 
         var (clipPackage, clipFrom, clipData) = await FindClipAsync(package, clipKey, context, game).ConfigureAwait(false);
+        string compact = KeyFormat.Compact(clipKey);
         var clip = new ClipResource(clipKey, clipData);
+        if (!clip.IsValid)
+            throw new CliException($"clip {compact} in {clipFrom} does not parse; it is not a valid clip");
+        // Blender plays the file at 30 frames per second, one frame for each tick, and import refuses another rate.
+        if (clip.CodecData.HasStructuredData && !(Math.Abs(clip.CodecData.TickLength - 1f / 30f) <= 1e-6f))
+        {
+            throw new CliException(string.Create(CultureInfo.InvariantCulture,
+                $"clip {compact}: its tick is {clip.CodecData.TickLength} seconds; export needs a clip with ticks of 1/30 second"));
+        }
         string clipName = clip.ClipName.Length > 0 ? clip.ClipName : clip.CodecData.ClipName;
-        var rig = args.Get("--rig") is { } rigText
-            ? ParseRig(rigText)
-            : RigOfClip(clipName);
+        RigRef rig;
+        if (args.Get("--rig") is { } rigText)
+        {
+            rig = ParseRig(rigText);
+            context.Err.WriteLine($"note: rig {rig.Label} (--rig)");
+        }
+        else
+        {
+            var (rule, actor) = RigOfClip(clipName);
+            rig = rule;
+            context.Err.WriteLine($"note: rig {rig.Label} (the actor '{actor}' of the clip name)");
+        }
 
         var (rigFrom, rigData) = await FindRigAsync(rig, clipPackage is null ? [] : [clipPackage], args, context, game)
             .ConfigureAwait(false);
@@ -188,7 +207,7 @@ internal static class BlenderCommand
         }
         catch (Exception ex) when (ex is NotSupportedException or InvalidDataException)
         {
-            throw new CliException($"clip {KeyFormat.Compact(clipKey)}: {context.Redactor.Redact(ex.Message)}");
+            throw new CliException($"clip {compact}: {context.Redactor.Redact(ex.Message)}");
         }
         return await BuildAsync(animation, output, timeout, args, context).ConfigureAwait(false);
     }
@@ -254,6 +273,8 @@ internal static class BlenderCommand
         var headerKey = new ResourceKey(ClipHeaderResource.TypeId, clipKey.ResourceGroup, clipKey.Instance);
         var headerFound = await ReadHeaderAsync(headerKey, found.HeaderPackages, context).ConfigureAwait(false);
         var header = headerFound?.Resource;
+        if (header is null)
+            context.Warn($"no clip header {KeyFormat.Compact(headerKey)} was found for the clip, so the output has none");
         // With --force the output would replace an input: the package of the clip or of its header (a game package
         // when the clip came from the game), or a package of a --base path.
         List<string> inputs =
@@ -321,9 +342,23 @@ internal static class BlenderCommand
         if (result.IkChannelsRemoved > 0)
             context.Err.WriteLine(string.Create(CultureInfo.InvariantCulture,
                 $"note: removed {result.IkChannelsRemoved} IK channels (use --keep-ik to keep them)"));
-        if (result.ChannelsKeptWithoutBone > 0)
+        if (result.BaseTickCount != content.Animation.TickCount)
+        {
+            string dropped = result.FramesDroppedAfterEnd > 0
+                ? $"; {result.FramesDroppedAfterEnd} frames after the new end were removed from the channels that import keeps"
+                : "";
+            context.Err.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"note: the clip now has {content.Animation.TickCount} ticks; the base clip had {result.BaseTickCount}{dropped}"));
+        }
+        if (result.EventsAfterEnd > 0)
             context.Warn(string.Create(CultureInfo.InvariantCulture,
-                $"kept {result.ChannelsKeptWithoutBone} channels of bones that the armature does not have"));
+                $"{result.EventsAfterEnd} events of the clip lie after its new end; they are kept"));
+        if (result.ChannelsKeptWithoutBone > 0)
+        {
+            // Root motion is not exchanged: clip headers copy two channels of a target that is no bone of auRig.
+            context.Warn(string.Create(CultureInfo.InvariantCulture,
+                $"kept {result.ChannelsKeptWithoutBone} channels whose target is no bone of the armature (for example the root motion channels of a walk clip); they keep the movement of the base clip"));
+        }
         return ExitCodes.Success;
     }
 
@@ -379,7 +414,7 @@ internal static class BlenderCommand
 
         string advice = $"give --base <path> or set {GameInstallLocator.EnvironmentVariable}";
         var install = game.Value
-            ?? throw new CliException($"{where} not found in {package}, and no game folder was found; {advice}");
+            ?? throw new CliException($"{where} not found in {package}, and {NoGameFolderHere()}; {advice}");
         var fromGame = await FindInPackagesAsync(GamePackages(install), key, context).ConfigureAwait(false)
             ?? throw new CliException($"{where} not found in {package} or in the game folder {install.Path} ({install.Source}); {advice}");
         context.Err.WriteLine($"note: {where} from {fromGame.Package} in the game folder {install.Path} ({install.Source})");
@@ -486,25 +521,33 @@ internal static class BlenderCommand
     }
 
     /// <summary>
-    /// The rig of the actor of a clip: the letters before the first '_' of the clip name, up to a '2' (in "a2o_..." the
-    /// actor is 'a'). Only the adult and the child rig are known. Source: the prefix rule of FNV64CLIP.GetHash
-    /// (legacy_references/Sims4Tools/CS System Classes/FNVHash.cs lines 153-196), which reads the same letters.
+    /// The rig of the actor of a clip, and the letters of that actor. The prefix is the text before the first '_'. In a
+    /// prefix with a '2' (a clip of two actors, "a2c_..."), the letters before the '2' are the first actor and the letters
+    /// after it the second; a name that ends in "_y" is the clip of the second actor, every other name the clip of the
+    /// first. 'a' (adult) and 't' (teen) use auRig, 'c' (child) uses cuRig. Source: the prefix rule of FNV64CLIP.GetHash
+    /// (legacy_references/Sims4Tools/CS System Classes/FNVHash.cs lines 153-196), which reads the same letters. Planned
+    /// difference from that rule, which looks only at the first actor: game data shows that a "_y" clip moves the second
+    /// actor (the root of a2c_*_y clips is at the height of a child at tick 0, of c2a_*_y clips at that of an adult).
     /// </summary>
-    /// <exception cref="UsageException">The clip name starts with other letters.</exception>
-    private static RigRef RigOfClip(string clipName)
+    /// <exception cref="UsageException">The actor has other letters.</exception>
+    private static (RigRef Rig, string Actor) RigOfClip(string clipName)
     {
         int end = clipName.IndexOf('_', StringComparison.Ordinal);
-        string actor = end > 0 ? clipName[..end].Split('2')[0] : "";
+        string prefix = end > 0 ? clipName[..end] : "";
+        string[] actors = prefix.Split('2');
+        string actor = actors.Length >= 2 && clipName.EndsWith("_y", StringComparison.OrdinalIgnoreCase)
+            ? actors[1]
+            : actors[0];
         string? rig = actor.ToLowerInvariant() switch
         {
-            "a" => "auRig",
+            "a" or "t" => "auRig",
             "c" => "cuRig",
             _ => null,
         };
         if (rig is null)
             throw new UsageException(
-                $"the rig of clip '{clipName}' is not known from its name (only the actors 'a' and 'c' before the first '_' are); give --rig <name|key>");
-        return new RigRef(rig, new ResourceKey(RigResource.TypeId, 0, FnvHash.Fnv64Lower(rig)));
+                $"the rig of clip '{clipName}' is not known from its name (only the actors 'a', 't' and 'c' are); give --rig <name|key>");
+        return (new RigRef(rig, new ResourceKey(RigResource.TypeId, 0, FnvHash.Fnv64Lower(rig))), actor);
     }
 
     /// <summary>A key in a form that <see cref="KeyFormat.ParseKey"/> accepts, of the type <paramref name="type"/>; any
@@ -585,7 +628,7 @@ internal static class BlenderCommand
         }
 
         var install = game.Value
-            ?? throw new CliException($"clip {compact}: no game folder was found; give the package of the clip, or set {GameInstallLocator.EnvironmentVariable}");
+            ?? throw new CliException($"clip {compact}: {NoGameFolderHere()}; give the package of the clip, or set {GameInstallLocator.EnvironmentVariable}");
         var found = await FindInPackagesAsync(GamePackages(install), key, context).ConfigureAwait(false)
             ?? throw new CliException($"clip {compact} not found in the game folder {install.Path} ({install.Source})");
         context.Err.WriteLine($"note: clip {compact} from {found.Package}");
@@ -625,13 +668,29 @@ internal static class BlenderCommand
         if (install is null)
         {
             string inPackage = searched.Count > 0 ? $" in {string.Join(", ", searched)}" : "";
-            throw new CliException($"{where} not found{inPackage}, and no game folder was found; {advice}");
+            throw new CliException($"{where} not found{inPackage}, and {NoGameFolderHere()}; {advice}");
         }
         searched.Add($"the game folder {install.Path}");
         var fromGame = await FindInPackagesAsync(GamePackages(install), rig.Key, context).ConfigureAwait(false)
             ?? throw new CliException($"{where} not found in {string.Join(", ", searched)}; {advice}");
         context.Err.WriteLine($"note: rig {rig.Label} from the game folder {install.Path} ({install.Source})");
         return fromGame;
+    }
+
+    private static string NoGameFolderHere() =>
+        NoGameFolder(Environment.GetEnvironmentVariable(GameInstallLocator.EnvironmentVariable));
+
+    /// <summary>Why there is no game folder: "no game folder was found", or, when <paramref name="named"/> (the value of
+    /// the environment variable) is a folder that is not a game folder, that folder (the search uses no other folder
+    /// then).</summary>
+    internal static string NoGameFolder(string? named)
+    {
+        if (!string.IsNullOrWhiteSpace(named)
+            && !File.Exists(Path.Combine(named, "Data", "Client", "ClientFullBuild0.package")))
+        {
+            return $"no game folder was found: {GameInstallLocator.EnvironmentVariable} names {named}, which has no Data/Client/ClientFullBuild0.package";
+        }
+        return "no game folder was found";
     }
 
     /// <summary>The packages of the game below each of <see cref="GameInstall.Roots"/>, in the order of the game

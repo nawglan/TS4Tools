@@ -16,6 +16,8 @@
 #                    range of the action, if one is set, stays)
 #   extend40         one key 40 frames after the last key of the action of 'rig', on the location x curve of the
 #                    first bone that has one (the frame range of the action, if one is set, stays)
+#   cut100           the action of 'rig' ends at frame 99: each curve keeps its value at frame 99 and loses its keys
+#                    after it
 #   manual-range     the action of 'rig' gets a manual frame range of 0 to 99
 #   move-object      the object 'rig' is moved by 1 along x
 #   disable-viewport the object 'rig' is disabled in viewports and hidden (the monitor and the eye icon)
@@ -88,6 +90,19 @@ def extend40():
     curve.update()
 
 
+def cut100():
+    action = rig().animation_data.action
+    for curve in fcurves(action):
+        value = curve.evaluate(99)
+        points = curve.keyframe_points
+        for index in reversed(range(len(points))):
+            if points[index].co.x > 99.5:
+                points.remove(points[index])
+        if not any(abs(point.co.x - 99) < 0.5 for point in points):
+            points.insert(99, value).interpolation = "CONSTANT"
+        curve.update()
+
+
 def manual_range():
     action = rig().animation_data.action
     action.use_frame_range = True
@@ -147,6 +162,7 @@ CHANGES = {
     "shift10": shift10,
     "extend40": extend40,
     "manual-range": manual_range,
+    "cut100": cut100,
     "move-object": move_object,
     "disable-viewport": disable_viewport,
     "exclude-collection": exclude_collection,

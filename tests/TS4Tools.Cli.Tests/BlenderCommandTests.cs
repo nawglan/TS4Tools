@@ -53,8 +53,128 @@ public class BlenderCommandTests
         var run = await CliRunner.RunAsync("blender", "check", "--blender", blender!);
 
         run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        run.Err.Should().BeEmpty();
+        run.Out.Should().MatchRegex(@"^Blender \d+\.\d+\.\d+ at ").And.Contain(Path.GetFullPath(blender!));
+    }
+
+    [Fact]
+    public async Task Check_BlenderInAFolderWithASpace_Works()
+    {
+        var blender = BlenderPath;
+        Assert.SkipWhen(blender is null, $"{BlenderLocator.EnvironmentVariable} is not set");
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the test makes a symbolic link");
+        using var scratch = new Scratch();
+        Directory.CreateDirectory(scratch.PathOf("my blender"));
+        var link = scratch.PathOf("my blender", "blender");
+        File.CreateSymbolicLink(link, blender!);
+
+        var run = await CliRunner.RunAsync("blender", "check", "--blender", link);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        run.Out.Should().MatchRegex(@"^Blender \d+\.\d+\.\d+ at ").And.Contain("my blender");
+    }
+
+    [Fact]
+    public void NoGameFolder_NamesTheVariableWhenItNamesAnotherFolder()
+    {
+        using var scratch = new Scratch();
+
+        BlenderCommand.NoGameFolder(null).Should().Be("no game folder was found");
+        BlenderCommand.NoGameFolder(scratch.Root).Should().Be(
+            $"no game folder was found: TS4TOOLS_GAME_DIR names {scratch.Root}, which has no Data/Client/ClientFullBuild0.package");
+    }
+
+    [Fact]
+    public async Task Export_WithoutBlender_IsAClearError()
+    {
+        using var scratch = new Scratch();
+        var package = await ClipPackageAsync(scratch.PathOf("clip.package"), "a_test", withRig: true);
+
+        var run = await CliRunner.RunAsync("blender", "export", package, "a_test", scratch.PathOf("out.blend"),
+            "--blender", "/no/such/blender");
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
         run.Out.Should().BeEmpty();
-        run.Err.Should().MatchRegex(@"^Blender \d+\.\d+\.\d+ at ").And.Contain(Path.GetFullPath(blender!));
+        run.Err.Should().Contain("error: no usable Blender was found").And.Contain("/no/such/blender");
+        File.Exists(scratch.PathOf("out.blend")).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Import_WithoutBlender_IsAClearError()
+    {
+        using var scratch = new Scratch();
+        var package = await ClipPackageAsync(scratch.PathOf("clip.package"), "a_test", withRig: true);
+        var blend = scratch.PathOf("in.blend");
+        await File.WriteAllTextAsync(blend, "not read");
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, "a_test", "--output",
+            scratch.PathOf("out.package"), "--blender", "/no/such/blender");
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Out.Should().BeEmpty();
+        run.Err.Should().Contain("error: no usable Blender was found").And.Contain("/no/such/blender");
+        File.Exists(scratch.PathOf("out.package")).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("a2c_test_y", "cuRig", "c")]
+    [InlineData("c2a_test_y", "auRig", "a")]
+    [InlineData("c2t_test_y", "auRig", "t")]
+    [InlineData("a2o_test_x", "auRig", "a")]
+    [InlineData("a2c_test_x", "auRig", "a")]
+    [InlineData("c_test_y", "cuRig", "c")]
+    public async Task Export_RigOfTheActor_IsNamedInANote(string clipName, string rig, string actor)
+    {
+        // The note comes before Blender is looked for, so no Blender is needed.
+        using var scratch = new Scratch();
+        var package = await ClipPackageAsync(scratch.PathOf("clip.package"), clipName, withRig: true);
+
+        var run = await CliRunner.RunAsync("blender", "export", package, clipName, scratch.PathOf("out.blend"),
+            "--blender", "/no/such/blender");
+
+        run.Err.Should().Contain($"note: rig {rig} (the actor '{actor}' of the clip name)")
+            .And.Contain("no usable Blender was found");
+    }
+
+    [Fact]
+    public async Task Export_RigOption_IsNamedInANote()
+    {
+        using var scratch = new Scratch();
+        var package = await ClipPackageAsync(scratch.PathOf("clip.package"), "zz_test", withRig: true);
+
+        var run = await CliRunner.RunAsync("blender", "export", package, "zz_test", scratch.PathOf("out.blend"),
+            "--rig", "cuRig", "--blender", "/no/such/blender");
+
+        run.Err.Should().Contain("note: rig cuRig (--rig)").And.Contain("no usable Blender was found");
+    }
+
+    [Fact]
+    public async Task Export_ClipThatDoesNotParse_SaysSo()
+    {
+        using var scratch = new Scratch();
+        var package = await TestPackages.CreateAsync(scratch.PathOf("clip.package"),
+            [new(new ResourceKey(ClipResource.TypeId, 0, FNV64CLIP.GetHash("a_test")), [1, 2, 3, 4])]);
+
+        var run = await CliRunner.RunAsync("blender", "export", package, "a_test", scratch.PathOf("out.blend"));
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Err.Should().StartWith("error: ").And.Contain("does not parse").And.NotContain("--rig");
+    }
+
+    [Fact]
+    public async Task Export_ClipWithAnotherTickLength_IsRefused()
+    {
+        using var scratch = new Scratch();
+        var key = new ResourceKey(ClipResource.TypeId, 0, FNV64CLIP.GetHash("a_test"));
+        var clip = new ClipResource(key, ClipTestData.BuildClipBytes("a_test", 4, []));
+        clip.CodecData.TickLength = 0.05f;
+        var package = await TestPackages.CreateAsync(scratch.PathOf("clip.package"), [new(key, clip.Data.ToArray())]);
+
+        var run = await CliRunner.RunAsync("blender", "export", package, "a_test", scratch.PathOf("out.blend"),
+            "--blender", "/no/such/blender");
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Err.Should().StartWith("error: ").And.Contain("its tick is 0.05 seconds").And.Contain("1/30");
     }
 
     [Fact]
@@ -224,7 +344,7 @@ public class BlenderCommandTests
             "--rigs", scratch.PathOf("rigs"));
 
         run.ExitCode.Should().Be(ExitCodes.Failure);
-        run.Err.Should().StartWith("error: ").And.Contain("auRig").And.Contain(package)
+        run.Err.Should().Contain("note: rig auRig (the actor 'a' of the clip name)").And.Contain("error: ").And.Contain(package)
             .And.Contain(scratch.PathOf("rigs")).And.Contain("--rigs").And.Contain("TS4TOOLS_GAME_DIR");
         File.Exists(scratch.PathOf("out.blend")).Should().BeFalse();
     }
@@ -251,7 +371,7 @@ public class BlenderCommandTests
         var run = await CliRunner.RunAsync("blender", "export", package, "a_test", scratch.PathOf("out.blend"));
 
         run.ExitCode.Should().Be(ExitCodes.Failure);
-        run.Err.Should().StartWith("error: ").And.Contain("F4HighPrecisionNormalizedQuaternion");
+        run.Err.Should().Contain("error: ").And.Contain("F4HighPrecisionNormalizedQuaternion");
     }
 
     [Fact]
@@ -923,6 +1043,80 @@ public class BlenderCommandTests
         a.X * b.X + a.Y * b.Y + a.Z * b.Z + a.W * b.W;
 
     [Fact]
+    public async Task Import_ShorterAction_DropsFramesAfterTheEndAndSaysSo()
+    {
+        var (blender, game) = RequireBlenderAndGame();
+        using var scratch = new Scratch();
+        var (package, blend) = await DanceTestBlendAsync(blender, game, scratch, "cut100");
+        var output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, DanceKey, "--output", output,
+            "--keep-ik", "--blender", blender);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        run.Out.Should().Contain(", 100 ticks");
+        run.Err.Should().MatchRegex(@"note: the clip now has 100 ticks; the base clip had 166; \d+ frames after the new end were removed from the channels that import keeps");
+        var result = await ReadClipAsync(output, DanceInstance);
+        result.CodecData.Channels.Should().OnlyContain(c => c.Frames.Skip(1).All(f => f.StartTick < 100));
+        int late = (await ReadClipAsync(package, DanceInstance)).ClipEvents.Count(e => e.Timecode > 99.5f / 30f);
+        result.ClipEvents.Count(e => e.Timecode > 99.5f / 30f).Should().Be(late, "events are kept");
+        if (late > 0)
+            run.Err.Should().Contain($"warning: {late} events of the clip lie after its new end; they are kept");
+        else
+            run.Err.Should().NotContain("events of the clip");
+    }
+
+    [Fact]
+    public async Task Import_ClipWithoutHeader_Warns()
+    {
+        var blender = BlenderPath;
+        Assert.SkipWhen(blender is null, $"{BlenderLocator.EnvironmentVariable} is not set");
+        using var scratch = new Scratch();
+        var package = await ClipPackageAsync(scratch.PathOf("clip.package"), "a_test", withRig: true);
+        var blend = scratch.PathOf("test.blend");
+        (await CliRunner.RunAsync("blender", "export", package, "a_test", blend, "--blender", blender!))
+            .ExitCode.Should().Be(ExitCodes.Success);
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, "a_test", "--output",
+            scratch.PathOf("out.package"), "--blender", blender!);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        run.Err.Should().Contain($"warning: no clip header {KeyFormat.Compact(new ResourceKey(ClipHeaderResource.TypeId, 0, FNV64CLIP.GetHash("a_test")))} was found for the clip, so the output has none");
+    }
+
+    [Fact]
+    public async Task Import_WalkClip_NamesTheRootMotionChannels()
+    {
+        // The walk clip has channels of a target that is no bone of auRig: its root motion. They keep the values of
+        // the base clip.
+        var (blender, game) = RequireBlenderAndGame();
+        using var scratch = new Scratch();
+        const ulong walk = 0x09FD43436D5E0B95;
+        List<TestResource> resources = [];
+        foreach (var key in new ResourceKey[]
+        {
+            new(ClipResource.TypeId, 0, walk),
+            new(ClipHeaderResource.TypeId, 0, walk),
+            new(RigResource.TypeId, 0, FnvHash.Fnv64Lower("auRig")),
+        })
+        {
+            if (await GameCopies.ReadAsync(BlendComparison.GameDirOf(game), key) is { } data)
+                resources.Add(new(key, data));
+        }
+        var package = await TestPackages.CreateAsync(scratch.PathOf("walk.package"), resources);
+        var walkKey = KeyFormat.Compact(new ResourceKey(ClipResource.TypeId, 0, walk));
+        var blend = scratch.PathOf("walk.blend");
+        (await CliRunner.RunAsync("blender", "export", package, walkKey, blend, "--blender", blender))
+            .ExitCode.Should().Be(ExitCodes.Success);
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, walkKey, "--output",
+            scratch.PathOf("out.package"), "--blender", blender);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        run.Err.Should().MatchRegex(@"warning: kept \d+ channels whose target is no bone of the armature \(for example the root motion channels of a walk clip\); they keep the movement of the base clip");
+    }
+
+    [Fact]
     public async Task Export_GameSearch_TakesTheCopyOfTheDeltaBuild()
     {
         // The game reads ClientDeltaBuild*.package before ClientFullBuild*.package (Data/Client/Resource.cfg). The copy
@@ -1161,7 +1355,7 @@ public class BlenderCommandTests
     /// <summary>
     /// A package with a clip named <paramref name="clipName"/> (instance from its name) that has one rotation channel
     /// of <paramref name="rotationType"/> on the second bone of a two-bone rig, and, with <paramref name="withRig"/>,
-    /// that rig as auRig, and, with <paramref name="headerName"/>, a clip header with that clip name and no channels.
+    /// that rig as auRig and as cuRig, and, with <paramref name="headerName"/>, a clip header with that clip name and no channels.
     /// </summary>
     private static async Task<string> ClipPackageAsync(string path, string clipName, bool withRig,
         ClipChannelType rotationType = ClipChannelType.F4SuperHighPrecisionQuaternion, string? headerName = null)
@@ -1179,7 +1373,10 @@ public class BlenderCommandTests
         ]);
         List<TestResource> resources = [new(new ResourceKey(ClipResource.TypeId, 0, FNV64CLIP.GetHash(clipName)), clip)];
         if (withRig)
+        {
             resources.Add(new(new ResourceKey(RigResource.TypeId, 0, FnvHash.Fnv64Lower("auRig")), ClipTestData.BuildRigBytes(bones)));
+            resources.Add(new(new ResourceKey(RigResource.TypeId, 0, FnvHash.Fnv64Lower("cuRig")), ClipTestData.BuildRigBytes(bones)));
+        }
         if (headerName is not null)
         {
             resources.Add(new(new ResourceKey(ClipHeaderResource.TypeId, 0, FNV64CLIP.GetHash(clipName)),

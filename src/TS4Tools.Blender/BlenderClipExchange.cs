@@ -47,6 +47,9 @@ public static partial class BlenderClipExchange
         ArgumentException.ThrowIfNullOrWhiteSpace(blendPath);
         if (!File.Exists(blendPath))
             throw new FileNotFoundException("The .blend file does not exist.", blendPath);
+        // A full path: a relative name that starts with '-' would reach Blender as an option. The other paths of the
+        // run (the script, the exchange file, the built file) are full paths in a temporary folder.
+        blendPath = Path.GetFullPath(blendPath);
 
         var folder = Directory.CreateTempSubdirectory("ts4tools-blend-read-");
         try
