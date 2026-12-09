@@ -232,6 +232,12 @@ public sealed class AppSettings
     public bool TextEditorIgnoreTimestamp { get; set; }
     public bool TextEditorWantsQuotes { get; set; }
 
+    /// <summary>
+    /// The Sims 4 install folder. The state machine viewer scans its *.package files to tell if a clip exists in
+    /// the game. When empty, the game is looked for as the file table does. No legacy counterpart.
+    /// </summary>
+    public string? GameInstallFolder { get; set; }
+
     // Sort options
     // Source: Settings.settings lines 26-34
     public int ColumnToSort { get; set; }

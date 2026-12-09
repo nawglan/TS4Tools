@@ -35,6 +35,7 @@ public partial class SettingsWindow : Window
         ResetButton.Click += ResetButton_Click;
         BrowseHexEditorButton.Click += BrowseHexEditorButton_Click;
         BrowseTextEditorButton.Click += BrowseTextEditorButton_Click;
+        BrowseGameFolderButton.Click += BrowseGameFolderButton_Click;
         AddBookmarkButton.Click += AddBookmarkButton_Click;
         RemoveBookmarkButton.Click += RemoveBookmarkButton_Click;
         BookmarksListBox.SelectionChanged += BookmarksListBox_SelectionChanged;
@@ -81,6 +82,7 @@ public partial class SettingsWindow : Window
         TextEditorCommandTextBox.Text = _settings.TextEditorCommand ?? "";
         TextEditorIgnoreTSCheckBox.IsChecked = _settings.TextEditorIgnoreTimestamp;
         TextEditorQuotesCheckBox.IsChecked = _settings.TextEditorWantsQuotes;
+        GameFolderTextBox.Text = _settings.GameInstallFolder ?? "";
 
         // Bookmarks
         _bookmarks.Clear();
@@ -116,6 +118,7 @@ public partial class SettingsWindow : Window
         _settings.TextEditorCommand = string.IsNullOrWhiteSpace(TextEditorCommandTextBox.Text) ? null : TextEditorCommandTextBox.Text;
         _settings.TextEditorIgnoreTimestamp = TextEditorIgnoreTSCheckBox.IsChecked == true;
         _settings.TextEditorWantsQuotes = TextEditorQuotesCheckBox.IsChecked == true;
+        _settings.GameInstallFolder = string.IsNullOrWhiteSpace(GameFolderTextBox.Text) ? null : GameFolderTextBox.Text.Trim();
 
         // Bookmarks
         _settings.Bookmarks = [.. _bookmarks];
@@ -165,6 +168,23 @@ public partial class SettingsWindow : Window
         if (!string.IsNullOrEmpty(path))
         {
             TextEditorCommandTextBox.Text = path;
+        }
+    }
+
+    private async void BrowseGameFolderButton_Click(object? sender, RoutedEventArgs e)
+    {
+        var topLevel = TopLevel.GetTopLevel(this);
+        if (topLevel == null) return;
+
+        var folders = await topLevel.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "Select Game Folder",
+            AllowMultiple = false
+        });
+
+        if (folders.Count == 1 && folders[0].TryGetLocalPath() is { } path)
+        {
+            GameFolderTextBox.Text = path;
         }
     }
 
