@@ -129,6 +129,8 @@
                     <MenuItem Header="Import _Bitmap..." Command="{Binding ImportDeformerMapBitmapCommand}" IsEnabled="{Binding CanEditDeformerMapImage}" />
                     <Separator />
                     <MenuItem Header="_3D Model Viewer..." Command="{Binding OpenModelViewerCommand}" IsEnabled="{Binding CanOpenModelViewer}" />
+                    <!-- A TS4Tools addition: the read-only viewer of an animation state machine (0x02D5DF13) -->
+                    <MenuItem Header="State _Machine Viewer..." Command="{Binding OpenAsmViewerCommand}" IsEnabled="{Binding CanOpenAsmViewer}" />
                 </MenuItem>
                 <MenuItem Header="Show _Value" Command="{Binding ShowValueCommand}" IsEnabled="{Binding CanShowValue}" />
                 <Separator />

@@ -45,6 +45,7 @@ public sealed partial class AsmViewerViewModel : ObservableObject
         new[] { "ParameterSelector", "PostureSelector", "RandomSelector" }.ToFrozenSet(StringComparer.Ordinal);
 
     private readonly AsmDocument _document;
+    private readonly ulong? _instance;
     private readonly IPreviewClipboard? _clipboard;
     private readonly Dictionary<string, AsmState> _states = new(StringComparer.Ordinal);
     private readonly IReadOnlyList<AsmConnection> _connections;
@@ -83,14 +84,16 @@ public sealed partial class AsmViewerViewModel : ObservableObject
     /// <param name="document">The state machine. It is not changed.</param>
     /// <param name="title">The key of the resource, for the window title.</param>
     /// <param name="clips">The clips of the package and, when it was scanned, of the game.</param>
+    /// <param name="instance">The instance ID of the resource, for the hash check of the name (ASM060), or null.</param>
     /// <param name="clipboard">The clipboard for Copy as Mermaid, or null when there is none.</param>
-    public AsmViewerViewModel(AsmDocument document, string title, AsmClipIndex clips, IPreviewClipboard? clipboard = null)
+    public AsmViewerViewModel(AsmDocument document, string title, AsmClipIndex clips, ulong? instance = null, IPreviewClipboard? clipboard = null)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(title);
         ArgumentNullException.ThrowIfNull(clips);
         _document = document;
         _clips = clips;
+        _instance = instance;
         _clipboard = clipboard;
         _gameScanEnded = clips.GameChecked;
         Title = $"State machine: {document.Name}  ({title})";
@@ -338,6 +341,7 @@ public sealed partial class AsmViewerViewModel : ObservableObject
         var notFound = new List<string>();
         var issues = AsmValidator.Validate(_document, new AsmValidationOptions
         {
+            Instance = _instance,
             ClipExists = name =>
             {
                 bool found = _clips.Find(name).Source != AsmClipSource.NotFound;

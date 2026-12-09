@@ -116,6 +116,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSelectedResource))]
+    [NotifyPropertyChangedFor(nameof(CanOpenAsmViewer))]
+    [NotifyPropertyChangedFor(nameof(HasViewerTools))]
     private ResourceItemViewModel? _selectedResource;
 
     public bool HasSelectedResource => SelectedResource != null;

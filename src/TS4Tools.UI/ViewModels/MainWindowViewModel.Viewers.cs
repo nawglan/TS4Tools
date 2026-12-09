@@ -2,13 +2,17 @@
 // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2406-2409 (Settings > Manage Wrappers)
 // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2867-2890 (controlPanel1_ValueClick floats the Value text)
 // Source: legacy_references/Sims4Tools/s4pe Helpers/DDSHelper, RLEDDSHelper, RLESDDSHelper, DMAPImageHelper, ModelViewer
+// Source: legacy_references/Sims4Tools/s4pi Wrappers/TextResource/TextResources.txt line 4 (0x02D5DF13 "JAZZ tuning")
+// Legacy has no counterpart for the state machine viewer (it shows a state machine as text): a TS4Tools addition.
 
+using System.Xml;
 using Avalonia.Controls;
 using Avalonia.Platform.Storage;
 using CommunityToolkit.Mvvm.Input;
 using TS4Tools.Resources;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.ViewModels.Editors;
+using TS4Tools.UI.ViewModels.Editors.AsmViewer;
 using TS4Tools.UI.Views.Editors;
 using TS4Tools.UI.Views.Viewers;
 using TS4Tools.Wrappers;
@@ -133,11 +137,15 @@ public partial class MainWindowViewModel
     /// <summary>Whether the current resource holds an MLOD or GEOM mesh.</summary>
     public bool CanOpenModelViewer => _currentResourceWrapper is RcolResource rcol && Services.ModelViewer.MeshExtractor.HasModel(rcol);
 
+    /// <summary>Whether the selected resource is an animation state machine.</summary>
+    public bool CanOpenAsmViewer => SelectedResource?.Key.ResourceType == AsmDocument.TypeId;
+
     /// <summary>Whether the current resource has a wrapper whose Value can be shown.</summary>
     public bool CanShowValue => _currentResourceWrapper != null;
 
     /// <summary>Whether any viewer tool applies.</summary>
-    public bool HasViewerTools => CanExportDds || CanImportDds || CanEditDdsImage || CanEditDeformerMapImage || CanOpenModelViewer;
+    public bool HasViewerTools =>
+        CanExportDds || CanImportDds || CanEditDdsImage || CanEditDeformerMapImage || CanOpenModelViewer || CanOpenAsmViewer;
 
     private void OnViewerStateChanged()
     {
@@ -147,6 +155,7 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(CanEditDdsImage));
         OnPropertyChanged(nameof(CanEditDeformerMapImage));
         OnPropertyChanged(nameof(CanOpenModelViewer));
+        OnPropertyChanged(nameof(CanOpenAsmViewer));
         OnPropertyChanged(nameof(CanShowValue));
         OnPropertyChanged(nameof(HasViewerTools));
     }
@@ -189,6 +198,99 @@ public partial class MainWindowViewModel
         vm.Load(rcol, SelectedResource.InstanceName ?? SelectedResource.DisplayKey);
         ShowOwned(new ModelViewerWindow(vm));
         StatusMessage = vm.Statistics;
+    }
+
+    /// <summary>
+    /// For tests: shows the viewer in place of a window. It returns false when it showed nothing; then the command
+    /// does not wait for the scan of the game.
+    /// </summary>
+    internal Func<AsmViewerViewModel, bool>? AsmViewerOpener { get; set; }
+
+    /// <summary>For tests: gives the clips of the game in place of <see cref="AsmGameClipScan.Shared(AppSettings)"/>.</summary>
+    internal Func<Task<IReadOnlyDictionary<ulong, string>?>>? AsmGameClipsSource { get; set; }
+
+    /// <summary>For tests: ends when the last viewer that the command opened has the result of the scan of the game.</summary>
+    internal Task AsmGameClipsTask { get; private set; } = Task.CompletedTask;
+
+    /// <summary>
+    /// Opens the read-only viewer of the selected state machine. It shows the text in the editor, also when it is not
+    /// committed, and changes nothing: no commit, no change of the dirty state or of the selection.
+    /// </summary>
+    /// <remarks>Legacy has no counterpart: s4pe shows a state machine as text only.</remarks>
+    [RelayCommand(CanExecute = nameof(IsIdle))]
+    private async Task OpenAsmViewerAsync()
+    {
+        if (!CanOpenAsmViewer || SelectedResource is not { } item || _package is not { } package) return;
+        if (!ReferenceEquals(_loadedResourceItem, item) || AsmViewerData() is not { } data)
+        {
+            StatusMessage = "The state machine is not loaded yet";
+            return;
+        }
+
+        AsmDocument document;
+        try
+        {
+            document = AsmDocument.Parse(data);
+        }
+        catch (Exception ex) when (ex is ResourceFormatException or XmlException)
+        {
+            await ResourceOpsDialogs.ShowMessageAsync($"The state machine cannot be shown: {ErrorText.Of(ex)}", "State Machine Viewer");
+            return;
+        }
+
+        var clips = new AsmClipIndex(AsmClipIndex.ClipInstances(package.Resources.Where(r => !r.IsDeleted).Select(r => r.Key)));
+        var viewer = new AsmViewerViewModel(document, item.DisplayKey, clips, item.Key.Instance, PreviewClipboard);
+        if (AsmViewerOpener is { } opener)
+        {
+            if (!opener(viewer)) return;
+        }
+        else
+        {
+            ShowOwned(new AsmViewerWindow(viewer));
+        }
+        AsmGameClipsTask = SetGameClipsWhenScannedAsync(viewer);
+    }
+
+    /// <summary>
+    /// The bytes that the state machine viewer shows: the text of the editor, else the data that the load read.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="IResourceEditorViewModel.GetData"/> of a buffered editor with pending edits writes the buffer into
+    /// the wrapper. The viewer must change nothing, so it reads the text of the text editor in that case. Another
+    /// buffered editor with pending edits gives the data that the load read.
+    /// </remarks>
+    private ReadOnlyMemory<byte>? AsmViewerData()
+    {
+        switch (_currentEditor)
+        {
+            case TextEditorViewModel { HasPendingEdits: true } text:
+                return Encoding.UTF8.GetBytes(text.Text);
+            case IBufferedEditorViewModel { HasPendingEdits: true }:
+                break;
+            case { } editor:
+                return editor.GetData();
+        }
+        return _entryData ?? (_currentResourceWrapper as IResource)?.Data;
+    }
+
+    /// <summary>
+    /// Waits for the scan of the game and gives its result to the viewer. The scan runs on a thread pool thread, and
+    /// the await comes back on the UI thread, so the view model changes there. A scan that fails counts as no game.
+    /// A viewer whose window is closed takes the result too: it is not shown, and nothing fails.
+    /// </summary>
+    private async Task SetGameClipsWhenScannedAsync(AsmViewerViewModel viewer)
+    {
+        IReadOnlyDictionary<ulong, string>? gameClips;
+        try
+        {
+            gameClips = await (AsmGameClipsSource?.Invoke() ?? AsmGameClipScan.Shared(ShellSettings));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Debug.WriteLine($"[TS4Tools] The scan of the game clips failed: {ErrorText.Full(ex)}");
+            gameClips = null;
+        }
+        viewer.SetGameClips(gameClips);
     }
 
     [RelayCommand(CanExecute = nameof(IsIdle))]

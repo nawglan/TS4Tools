@@ -64,8 +64,8 @@ public sealed class AsmViewerViewModelTests
     // By default, every clip of the fixture is in the package, so that the clip check adds no problem.
     private static readonly AsmClipIndex AllClips = new([Id("c_wave_x"), Id("a_wave_x"), Id("a_bow_x"), Id("a_bow2_x")], new Dictionary<ulong, string>());
 
-    private static AsmViewerViewModel Open(string xml, IPreviewClipboard? clipboard = null, AsmClipIndex? clips = null) =>
-        new(AsmDocument.Parse(Encoding.UTF8.GetBytes(xml)), "02D5DF13:00000000:0123456789ABCDEF", clips ?? AllClips, clipboard);
+    private static AsmViewerViewModel Open(string xml, IPreviewClipboard? clipboard = null, AsmClipIndex? clips = null, ulong? instance = null) =>
+        new(AsmDocument.Parse(Encoding.UTF8.GetBytes(xml)), "02D5DF13:00000000:0123456789ABCDEF", clips ?? AllClips, instance, clipboard);
 
     /// <summary>An item and all items below it.</summary>
     private static IEnumerable<AsmTreeItemViewModel> Flatten(IEnumerable<AsmTreeItemViewModel> items) =>
@@ -317,5 +317,18 @@ public sealed class AsmViewerViewModelTests
         vm.ProblemsNote.Should().Be("The installed game was not found, so clips are checked in this package only. Set the game folder in the settings.");
         vm.Problems.Single(p => p.Rule == "ASM041").Severity.Should().Be(AsmSeverity.Note);
         vm.Nodes.Should().OnlyContain(n => n.Mark == AsmNodeMark.None);
+    }
+
+    [Fact]
+    public void AnInstanceThatIsNotTheHashOfTheName_IsANoteWithNoState()
+    {
+        var vm = Open(Machine, instance: 0x0123456789ABCDEF);
+        var note = vm.Problems.Should().ContainSingle().Subject;
+        note.Rule.Should().Be("ASM060");
+        note.Severity.Should().Be(AsmSeverity.Note);
+        note.States.Should().BeEmpty();
+
+        Open(Machine, instance: AsmDocument.InstanceOf("Test_Wave")).Problems.Should().BeEmpty();
+        Open(Machine, instance: AsmDocument.InstanceOf("Test_Wave") | 0x8000_0000_0000_0000UL).Problems.Should().BeEmpty("mods set the top bit");
     }
 }

@@ -706,9 +706,22 @@ XML declaration, line ends, quotes and `<X/>` or `<X />`. The data of the author
 game files) is not read by the game, and `asm` does not check or change it.
 
 The library has the same functions for your own tools: `AsmDocument` (the model and the edits, with `AsmSelector`,
-`AsmChoice` and `AsmChoiceEdit` for the selector edits; `ReferenceTargets` gives the elements that a `Reference` points at, `ReferencesTo` the references that point at an element, and `IsEditorData` tells the `SwingPrivate` element), `AsmGraph` and `AsmGraphOptions` (the diagram), `AsmValidator`
-(the rules), `AsmTuningReference` (the references from tuning) and `StyledXml` (an `XDocument` that is written back in the
-style it was read in), all in `TS4Tools.Wrappers`.
+`AsmChoice` and `AsmChoiceEdit` for the selector edits; `ReferenceTargets` gives the elements that a `Reference` points
+at, `ReferencesTo` the references that point at an element, and `IsEditorData` tells the `SwingPrivate` element),
+`AsmGraph` and `AsmGraphOptions` (the diagram; `AsmGraph.ControllersOf` gives the controllers of a state, and
+`AsmGraph.ClipsOf` the clips that they play), `AsmValidator` (the rules), `AsmTuningReference` (the references from
+tuning) and `StyledXml` (an `XDocument` that is written back in the style it was read in), all in `TS4Tools.Wrappers`.
+
+The app shows a state machine in a read-only viewer. Select the resource and use Edit > Viewer Tools > "State Machine
+Viewer...". The viewer shows the diagram, the content of the selected state and the problems that `asm check` reports.
+It shows the text in the editor, also text that is not committed. It does not commit and does not change the package.
+The viewer checks each clip in the open package and in the installed game. A clip that is in neither is a warning.
+
+The setting `GameInstallFolder` tells the viewer where the game is. In the settings dialog it is the row "Game folder".
+The viewer then reads all `*.package` files below that folder. When the setting is empty, the tool looks for the game
+install itself (the game file table). When it finds no game, it checks the clips in the open package only, and a
+missing clip is a note. The scan of the game runs one time for each run of the app. A changed folder takes effect at
+the next start of the app.
 
 #### Batch edits: `scripts/asm_batch.py`
 
