@@ -35,11 +35,12 @@ public enum AsmGameScanStatus
 /// </summary>
 public sealed class AsmGameScan
 {
-    private static readonly IReadOnlyDictionary<ulong, string> NoClips = new Dictionary<ulong, string>();
+    private static readonly IReadOnlyDictionary<ulong, string> NoClips = ReadOnlyDictionary<ulong, string>.Empty;
 
     private AsmGameScan(AsmGameScanStatus status, IReadOnlyDictionary<ulong, string> clips, string? folder, int packages,
-        int skipped, string? detail, bool fromVariable)
+        int skipped, string? detail, bool fromVariable, bool notFullPath = false)
     {
+        NotFullPath = notFullPath;
         Status = status;
         Clips = clips;
         Folder = folder;
@@ -73,6 +74,12 @@ public sealed class AsmGameScan
     /// </summary>
     public bool FromVariable { get; }
 
+    /// <summary>
+    /// For <see cref="AsmGameScanStatus.NotAGameFolder"/>: true when the folder of the settings was refused because
+    /// it is not a full path. The scan did not look into it then.
+    /// </summary>
+    public bool NotFullPath { get; }
+
     /// <summary>No game folder is named, and the tool found no game.</summary>
     public static AsmGameScan NotFound { get; } = new(AsmGameScanStatus.NotFound, NoClips, null, 0, 0, null, false);
 
@@ -97,6 +104,25 @@ public sealed class AsmGameScan
         return new(AsmGameScanStatus.NotAGameFolder, NoClips, folder, 0, 0, null, fromVariable);
     }
 
+    /// <summary>The folder of the settings is not a full path, so the scan did not use it.</summary>
+    /// <param name="folder">The text of the settings.</param>
+    public static AsmGameScan NotAFullPath(string folder)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(folder);
+        return new(AsmGameScanStatus.NotAGameFolder, NoClips, folder, 0, 0, null, false, notFullPath: true);
+    }
+
+    /// <summary>
+    /// The clips of the game were not read because of an error. It never throws: an error without a message gives
+    /// the name of its type as the detail, so that a failure path cannot fail again.
+    /// </summary>
+    public static AsmGameScan FailedBy(Exception error)
+    {
+        ArgumentNullException.ThrowIfNull(error);
+        string detail = ErrorText.Of(error);
+        return Failed(string.IsNullOrWhiteSpace(detail) ? error.GetType().Name : detail);
+    }
+
     /// <summary>The clips of the game were not read.</summary>
     /// <param name="detail">Why, without the profile folder of the user.</param>
     /// <param name="folder">The game folder, when one was found.</param>
@@ -114,8 +140,11 @@ public static class AsmGameClipScan
 {
     /// <summary>
     /// The file that makes a folder the game folder, below the folder. This is a copy of a private rule of
-    /// <see cref="GameInstallLocator"/> (<c>IsGameFolder</c>), so that a folder gets one answer in the settings and
-    /// in TS4TOOLS_GAME_DIR. Replace it when the locator has a public entry for a named folder.
+    /// <see cref="GameInstallLocator"/> (<c>IsGameFolder</c>), so that the settings and TS4TOOLS_GAME_DIR have the
+    /// same test for the base package. Two rules apply to the settings only, and the locator does not have them:
+    /// a folder that ends in <c>.app</c> stands for its <c>Contents</c>, and a path that is not full is refused.
+    /// The variable must name the folder that holds <c>Data</c>. Replace this copy when the locator has a public
+    /// entry for a named folder.
     /// </summary>
     private static readonly string BasePackage = Path.Combine("Data", "Client", "ClientFullBuild0.package");
 
@@ -136,8 +165,9 @@ public static class AsmGameClipScan
     /// <para>The locator gives no game when the variable TS4TOOLS_GAME_DIR names a folder that is not the game. The
     /// scan then ends as <see cref="AsmGameScanStatus.NotAGameFolder"/> for that folder, so that the user learns
     /// which name was refused.</para>
-    /// <para>The scan does not follow a link to a folder or to a file, so it does not leave the game folder and
-    /// cannot run in a circle.</para>
+    /// <para>The scan follows a link to a folder, because a user can move a pack to another disk and link it. It
+    /// reads each folder one time, by the place that the folder really is, so a link back into the game folder (a
+    /// circle) and two links to one folder do not repeat files. A package file that is a link is read too.</para>
     /// <para>The method lists the folder before its first await. Call it from a thread pool thread, as
     /// <see cref="Shared(AppSettings)"/> does.</para>
     /// </remarks>
@@ -162,7 +192,7 @@ public static class AsmGameClipScan
         {
             // A path that is not full depends on the folder that the application was started in.
             if (!Path.IsPathFullyQualified(settings.GameInstallFolder))
-                return AsmGameScan.NotAGameFolder(settings.GameInstallFolder);
+                return AsmGameScan.NotAFullPath(settings.GameInstallFolder);
             folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(settings.GameInstallFolder));
             if (folder.EndsWith(".app", StringComparison.OrdinalIgnoreCase))
                 folder = Path.Combine(folder, "Contents");
@@ -256,8 +286,16 @@ public static class AsmGameClipScan
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    logError?.Invoke(ex);
-                    result = AsmGameScan.Failed(ErrorText.Of(ex));
+                    // Nothing in this block can throw: a second failure here would leave a failed task in the cache.
+                    try
+                    {
+                        logError?.Invoke(ex);
+                    }
+                    catch (Exception logFailure) when (logFailure is not OutOfMemoryException)
+                    {
+                        // The log is not the result. The scan still reports the first error.
+                    }
+                    result = AsmGameScan.FailedBy(ex);
                 }
                 // Keep only a complete scan of the game. Forget another outcome, but only if the cache still holds
                 // this scan (a reset may have started another).
@@ -302,18 +340,39 @@ public static class AsmGameClipScan
 
     private static List<(string Path, string Pack)> FromFolder(string root)
     {
-        var result = new List<(string, string)>();
-        var options = new EnumerationOptions
+        // The walk is by hand, so that it can follow a link to a folder and still read each folder one time.
+        var here = new EnumerationOptions { IgnoreInaccessible = true, MatchCasing = MatchCasing.CaseInsensitive };
+        var seen = new HashSet<string>(OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+        var pending = new Stack<string>();
+        pending.Push(root);
+        var files = new List<string>();
+        while (pending.TryPop(out string? folder))
         {
-            RecurseSubdirectories = true,
-            IgnoreInaccessible = true,
-            MatchCasing = MatchCasing.CaseInsensitive,
-            // A link can point out of the game folder or back into it. The game has none of its own.
-            AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint,
-        };
-        foreach (string file in Directory.EnumerateFiles(root, "*.package", options).Order(StringComparer.Ordinal))
-            result.Add((file, PackLabel(root, file)));
-        return result;
+            // A link back into the game folder, or a second link to a folder, leads to a place that was read.
+            if (!seen.Add(RealPath(folder)))
+                continue;
+            files.AddRange(Directory.EnumerateFiles(folder, "*.package", here));
+            foreach (string below in Directory.EnumerateDirectories(folder, "*", here))
+                pending.Push(below);
+        }
+        files.Sort(StringComparer.Ordinal);
+        return [.. files.Select(file => (file, PackLabel(root, file)))];
+    }
+
+    /// <summary>The place that a folder really is: the last target of a link, or the folder itself.</summary>
+    private static string RealPath(string folder)
+    {
+        string real = folder;
+        try
+        {
+            if (new DirectoryInfo(folder).ResolveLinkTarget(returnFinalTarget: true) is { } target)
+                real = target.FullName;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A link that cannot be read: the folder counts by its own name.
+        }
+        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(real));
     }
 
     /// <summary>

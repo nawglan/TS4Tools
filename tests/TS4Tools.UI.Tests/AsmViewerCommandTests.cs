@@ -161,7 +161,7 @@ public sealed class AsmViewerCommandTests : IAsyncDisposable
         var viewer = _opened.Should().ContainSingle().Subject;
         viewer.GameScanEnded.Should().BeTrue();
         viewer.ProblemsNote.Should().Be(
-            "The scan of the installed game failed (disk gone), so clips are checked in this package only. Make sure that the game folder is readable, then open the viewer again.");
+            "The scan of the installed game failed (disk gone), so clips are checked in this package only. Open the viewer again to scan again.");
     }
 
     [Fact]

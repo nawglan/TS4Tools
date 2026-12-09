@@ -195,11 +195,12 @@ The scan has an explicit outcome, and a line above the list shows it:
 - Not a game folder: the folder that the user named has no `Data/Client/ClientFullBuild0.package` (the same test
   as `GameInstallLocator` in `TS4Tools.Core`, which finds the game when no folder is set). The name is in the
   setting or in the variable `TS4TOOLS_GAME_DIR`, and the line says which. The tool does not use another folder in
-  silence. A folder of the setting that is not a full path is not a game folder either.
-- Failed: the reason and the game folder. A scan that reads no clip is a failed scan, not a check of the game.
-  An error also gets one entry in the crash log of the application.
+  silence. A folder of the setting that is not a full path is refused too, and the line says that.
+- Failed: the reason, and the game folder when one is known. A scan that reads no clip is a failed scan, not a
+  check of the game. An error also gets one entry in the crash log of the application.
 
-The scan does not follow a link to a folder or a file, so it reads the game folder only.
+The scan follows a link to a folder, because a pack can be on another disk behind a link. It reads each folder one
+time, so a link back into the game folder does not repeat files.
 
 Until the scan ends, and in each case but "found", a clip that is not in the package is a note and marks no state.
 A scan that found the game and read each package file is kept, and the next viewer windows use it. Each other

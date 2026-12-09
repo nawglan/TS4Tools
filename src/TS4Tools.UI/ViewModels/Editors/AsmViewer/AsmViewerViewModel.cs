@@ -134,12 +134,20 @@ public sealed partial class AsmViewerViewModel : ObservableObject
             case AsmGameScanStatus.NotFound:
                 return "The installed game was not found, so clips are checked in this package only. Set the game folder in the settings.";
             case AsmGameScanStatus.NotAGameFolder:
+                if (scan.NotFullPath)
+                    return $"The game folder of the settings ({folder}) is not a full path, so it is not used. {PackageOnly} Enter the full path of the game folder in the settings (a path that starts with ~ is not a full path).";
                 return scan.FromVariable
                     ? $"The folder of the variable TS4TOOLS_GAME_DIR ({folder}) is not the game: it has no {BasePackage}. {PackageOnly} Correct the variable, or set the game folder in the settings."
                     : $"The game folder of the settings ({folder}) is not the game: it has no {BasePackage}. {PackageOnly} Correct the game folder in the settings.";
             case AsmGameScanStatus.Failed:
+                // The advice fits the case: no folder is known, files were not readable, or the folder has no clips.
                 string where = scan.Folder is null ? "" : $" Game folder: {folder}.";
-                return $"The scan of the installed game failed ({scan.Detail}), so clips are checked in this package only.{where} Make sure that the game folder is readable, then open the viewer again.";
+                string advice = scan.Folder is null
+                    ? "Open the viewer again to scan again."
+                    : scan.Skipped > 0
+                        ? "Make sure that the game folder and its disk are readable, then open the viewer again."
+                        : "Make sure that the folder holds the full game, then open the viewer again.";
+                return $"The scan of the installed game failed ({scan.Detail}), so clips are checked in this package only.{where} {advice}";
             default:
                 throw new UnreachableException($"A scan status without a note: {scan.Status}");
         }

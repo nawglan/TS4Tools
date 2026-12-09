@@ -35,6 +35,7 @@ public sealed record AsmIssue(string Rule, AsmSeverity Severity, string Message,
     /// <summary>
     /// Two findings are equal when all their values are equal. The states are compared name by name, so that the
     /// findings of two runs on the same document are equal (a record compares a list by reference, not by content).
+    /// This method and <see cref="GetHashCode"/> are written by hand: add each new member of the record to both.
     /// </summary>
     public bool Equals(AsmIssue? other) =>
         other is not null && Rule == other.Rule && Severity == other.Severity && Message == other.Message
@@ -288,7 +289,9 @@ public static class AsmValidator
                 }
             }
         }
-        return issues;
+        // The validator adds states to a finding while it reads the document. Each finding leaves with a list
+        // that does not change, because its hash depends on the states.
+        return [.. issues.Select(issue => issue.States is List<string> live ? issue with { States = live.ToArray() } : issue)];
     }
 
     /// <summary>The name of the <c>State</c> element that contains the node, as a list of one or none.</summary>

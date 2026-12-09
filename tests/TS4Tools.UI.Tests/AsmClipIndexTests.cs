@@ -151,38 +151,46 @@ public sealed class AsmClipIndexTests : IDisposable
         var scan = await ScanAsync(new AppSettings { GameInstallFolder = Path.Combine("relative", "game") });
 
         scan.Status.Should().Be(AsmGameScanStatus.NotAGameFolder);
+        scan.NotFullPath.Should().BeTrue("the outcome says why, so that the note does not blame the content of the folder");
         scan.FromVariable.Should().BeFalse();
         scan.Folder.Should().Be(Path.Combine("relative", "game"), "a path that is not full is not resolved against the start folder");
+        (await ScanAsync(new AppSettings { GameInstallFolder = "~/Games/The Sims 4" })).NotFullPath.Should().BeTrue("the tool does not expand ~");
     }
 
     [Fact]
-    public async Task Scan_DoesNotFollowALinkToAFolder()
+    public async Task Scan_FollowsALinkToAFolderOrAFile_AndReadsEachFolderOneTime()
     {
         await MakeGameFolderAsync();
-        string outside = Path.Combine(_temp + "-outside");
+        string otherDisk = Path.Combine(_temp + "-other-disk");
         try
         {
-            await WritePackageAsync(Path.Combine(outside, "mod.package"), new ResourceKey(AsmDocument.ClipTypeId, 0, Id("mod_clip_x")));
+            // A pack that the user moved to another disk, and a package file that is a link.
+            await WritePackageAsync(Path.Combine(otherDisk, "EP05", "Clips.package"), new ResourceKey(AsmDocument.ClipTypeId, 0, Id("a_moved_x")));
+            await WritePackageAsync(Path.Combine(otherDisk, "Loose.package"), new ResourceKey(AsmDocument.ClipTypeId, 0, Id("a_linked_file_x")));
             try
             {
-                // A link out of the game folder, and a link back to the game folder (a circle).
-                Directory.CreateSymbolicLink(Path.Combine(_temp, "Mods"), outside);
+                Directory.CreateSymbolicLink(Path.Combine(_temp, "EP05"), Path.Combine(otherDisk, "EP05"));
+                File.CreateSymbolicLink(Path.Combine(_temp, "Data", "Linked.package"), Path.Combine(otherDisk, "Loose.package"));
+                // A link back to the game folder (a circle), and a second link to the same pack.
                 Directory.CreateSymbolicLink(Path.Combine(_temp, "Data", "loop"), _temp);
+                Directory.CreateSymbolicLink(Path.Combine(_temp, "EP05-again"), Path.Combine(otherDisk, "EP05"));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
             {
-                Assert.Skip("this system does not let the test make a link to a folder");
+                Assert.Skip("this system does not let the test make a link");
             }
 
             var scan = await ScanAsync(new AppSettings { GameInstallFolder = _temp });
 
             scan.Status.Should().Be(AsmGameScanStatus.Found);
-            scan.Packages.Should().Be(3, "the three package files of the game, each one time");
-            scan.Clips.Should().NotContainKey(Id("mod_clip_x"), "a file behind a link is not in the game folder");
+            scan.Clips.Should().ContainKey(Id("a_moved_x"), "a pack behind a link to a folder is part of the game");
+            scan.Clips.Should().ContainKey(Id("a_linked_file_x"), "a package file that is a link is read");
+            scan.Packages.Should().Be(5, "three files of the game, the linked file, and the moved pack one time: the circle and the second link add nothing");
+            scan.Skipped.Should().Be(1, "broken.package, one time");
         }
         finally
         {
-            if (Directory.Exists(outside)) Directory.Delete(outside, recursive: true);
+            if (Directory.Exists(otherDisk)) Directory.Delete(otherDisk, recursive: true);
         }
     }
 
@@ -320,6 +328,13 @@ public sealed class AsmClipIndexTests : IDisposable
         FluentActions.Invoking(() => AsmGameScan.Found(new Dictionary<ulong, string>())).Should().Throw<ArgumentException>();
         FluentActions.Invoking(() => AsmGameScan.Failed("")).Should().Throw<ArgumentException>();
         FluentActions.Invoking(() => AsmGameScan.NotAGameFolder("")).Should().Throw<ArgumentException>();
+
+        AsmGameScan.NotAFullPath("~/game").Should().BeEquivalentTo(new { Status = AsmGameScanStatus.NotAGameFolder, NotFullPath = true, Folder = "~/game" });
+        AsmGameScan.FailedBy(new IOException("disk gone")).Detail.Should().Be("disk gone");
+        AsmGameScan.FailedBy(new IOException("")).Detail.Should().Be("IOException");
+
+        // The empty clips of an outcome without the game cannot be changed for all outcomes.
+        (AsmGameScan.NotFound.Clips is IDictionary<ulong, string> { IsReadOnly: false }).Should().BeFalse();
     }
 
     [Fact]
@@ -389,7 +404,36 @@ public sealed class AsmClipIndexTests : IDisposable
             result.Detail.Should().Contain("the index is damaged");
             logged.Should().ContainSingle().Which.Should().BeOfType<InvalidOperationException>();
 
-            AsmGameClipScan.Shared(new AppSettings { GameInstallFolder = _temp }).Should().NotBeSameAs(failed);
+            // The next scan is awaited, so that it does not run on after the test removed its folder.
+            var next = AsmGameClipScan.Shared(new AppSettings { GameInstallFolder = _temp });
+            next.Should().NotBeSameAs(failed);
+            (await next).Status.Should().Be(AsmGameScanStatus.Found);
+        }
+        finally
+        {
+            AsmGameClipScan.ResetShared();
+        }
+    }
+
+    [Fact]
+    public async Task Shared_WhenTheErrorHasNoMessage_OrTheLogFails_StillGivesAFailedScan_AndIsNotCached()
+    {
+        AsmGameClipScan.ResetShared();
+        try
+        {
+            // An error without a message must not make the failure path fail: the task would stay in the cache.
+            var noMessage = AsmGameClipScan.Shared(() => throw new IOException(""), _ => { });
+            var first = await noMessage;
+            first.Status.Should().Be(AsmGameScanStatus.Failed);
+            first.Detail.Should().Be("IOException", "the type of the error stands for a message that is empty");
+
+            var logFails = AsmGameClipScan.Shared(() => throw new IOException("disk gone"), _ => throw new InvalidOperationException("no log"));
+            logFails.Should().NotBeSameAs(noMessage, "a failed scan is not kept");
+            var second = await logFails;
+            second.Status.Should().Be(AsmGameScanStatus.Failed);
+            second.Detail.Should().Be("disk gone", "the scan reports its own error, not the error of the log");
+
+            AsmGameClipScan.Shared(() => Task.FromResult(AsmGameScan.NotFound)).Should().NotBeSameAs(logFails);
         }
         finally
         {

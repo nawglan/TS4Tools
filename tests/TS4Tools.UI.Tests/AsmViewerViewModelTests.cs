@@ -340,7 +340,22 @@ public sealed class AsmViewerViewModelTests
 
         failed.SetGameScan(AsmGameScan.Failed("no clip was read from 2 package files, of which 2 could not be read", "/games/The Sims 4", 2, 2));
         failed.ProblemsNote.Should().Be(
-            "The scan of the installed game failed (no clip was read from 2 package files, of which 2 could not be read), so clips are checked in this package only. Game folder: /games/The Sims 4. Make sure that the game folder is readable, then open the viewer again.");
+            "The scan of the installed game failed (no clip was read from 2 package files, of which 2 could not be read), so clips are checked in this package only. Game folder: /games/The Sims 4. Make sure that the game folder and its disk are readable, then open the viewer again.");
+
+        var noClips = New();
+        noClips.SetGameScan(AsmGameScan.Failed("no package file was found below the game folder", "/games/The Sims 4"));
+        noClips.ProblemsNote.Should().Be(
+            "The scan of the installed game failed (no package file was found below the game folder), so clips are checked in this package only. Game folder: /games/The Sims 4. Make sure that the folder holds the full game, then open the viewer again.");
+
+        var error = New();
+        error.SetGameScan(AsmGameScan.FailedBy(new IOException("")));
+        error.ProblemsNote.Should().Be(
+            "The scan of the installed game failed (IOException), so clips are checked in this package only. Open the viewer again to scan again.");
+
+        var notFull = New();
+        notFull.SetGameScan(AsmGameScan.NotAFullPath("~/Games/The Sims 4"));
+        notFull.ProblemsNote.Should().Be(
+            "The game folder of the settings (~/Games/The Sims 4) is not a full path, so it is not used. Clips are checked in this package only. Enter the full path of the game folder in the settings (a path that starts with ~ is not a full path).");
 
         // A scan can come after another one, for example after a change of the game folder.
         failed.SetGameScan(AsmGameScan.Found(games, "/games/The Sims 4", 3227, 0));

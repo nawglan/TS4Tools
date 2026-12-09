@@ -721,14 +721,17 @@ The viewer checks each clip in the open package and in the installed game. A cli
 The setting `GameInstallFolder` tells the viewer where the game is. In the settings dialog it is the row "Game folder".
 The folder must be a full path and must hold `Data/Client/ClientFullBuild0.package`, the same test as for a game that
 the tool finds. A folder that ends in `.app` (macOS) stands for its `Contents` folder. The viewer reads all
-`*.package` files below that folder. It does not follow a link to a folder or a file, so it reads the game folder
-only. On macOS it also reads the packs folder beside the app (see "Game folders"). When the folder of the setting is
+`*.package` files below that folder. It follows a link to a folder, because a pack can be on another disk behind a
+link. It reads each folder one time, so a link back into the game folder does not repeat files. On macOS it also
+reads the packs folder beside the app (see "Game folders"). When the folder of the setting is
 not the game, the viewer does not use another folder: the line above the problems says that the folder is not the game.
 
 When the setting is empty, the tool looks for The Sims 4 with `GameInstallLocator.Find()` (`TS4Tools.Core`). The
 order is: the variable `TS4TOOLS_GAME_DIR`, the Steam libraries (also a library on another disk, from Steam's
 `libraryfolders.vdf`), the EA app entry in the Windows registry, and the default folders. When the variable names a
-folder that is not the game, the tool does not look further, and the line above the problems names the variable. On
+folder that is not the game, the tool does not look further, and the line above the problems names the variable. The
+variable must name the folder that holds `Data`: the tool does not map `.app` to `Contents` for it, as it does for the
+setting. On
 macOS the default folders are `/Applications/The Sims 4.app` and `~/Applications/The Sims 4.app`. An EA app install in
 `/Applications/EA Games` (see "Game folders") is not among them, so it needs the setting or the variable.
 

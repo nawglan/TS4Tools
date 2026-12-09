@@ -121,6 +121,8 @@ public class AsmValidatorTests
         first.Select(i => i.GetHashCode()).Should().Equal(second.Select(i => i.GetHashCode()));
         new HashSet<AsmIssue>(first).IsSupersetOf(second).Should().BeTrue();
 
+        first.Should().OnlyContain(i => !(i.States is List<string>), "a finding leaves the checker with states that do not change");
+
         var withState = first.First(i => i.States.Count > 0);
         (withState with { States = ["Other"] }).Should().NotBe(withState, "another state is another finding");
         (withState with { States = [.. withState.States] }).Should().Be(withState);

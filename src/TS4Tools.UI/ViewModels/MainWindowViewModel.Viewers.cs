@@ -290,7 +290,7 @@ public partial class MainWindowViewModel
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Debug.WriteLine($"[TS4Tools] The scan of the game clips failed: {ErrorText.Full(ex)}");
-            scan = AsmGameScan.Failed(ErrorText.Of(ex));
+            scan = AsmGameScan.FailedBy(ex);
         }
         viewer.SetGameScan(scan);
     }
