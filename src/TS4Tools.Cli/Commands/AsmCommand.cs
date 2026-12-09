@@ -20,6 +20,13 @@ internal static class AsmCommand
         Actions that read (a <path> is a package, an unpack folder or one state machine file):
           asm list  <path>...   One line per state machine: key, form, name and counts.
           asm check <path>...   Report references that do not resolve. Exit 1 when there is an error.
+          asm graph <path>...   Write a state machine as a diagram in Mermaid text: a box for each
+                                state with its clips, an arrow for each connection. Without --output
+                                the text goes to standard output, for one state machine (--asm
+                                chooses it). With --output <folder>, each state machine gets a file
+                                named by its key, with the extension .mmd.
+          asm selectors <path>... List the selectors of each state (the elements that choose which
+                                clip plays) with their choices. --asm and --state narrow the list.
 
         Actions that edit (the <path> is an unpack folder or one state machine file, changed in place):
           asm rename-state <path> <old> <new>   Rename a state, in its connections too.
@@ -30,6 +37,24 @@ internal static class AsmCommand
           asm clone-state  <path> <state> <new> Copy a state with its content and its connections.
           asm add-state    <path> <new> --actor <actor> --clip <clip>
                                                 Add a state that plays one clip on one actor.
+          asm add-selector    <path> <state> <parameter>
+                                                Put the content of a state into a new ParameterSelector
+                                                with one choice for each label (or each of --values).
+          asm add-choice      <path> <state> <value>
+                                                Add a choice to a selector as a copy of one of its
+                                                choices (--like, default the last). --clip sets its clip.
+          asm remove-choice   <path> <state> <choice>
+                                                Remove a choice from a selector.
+          asm set-choice-clip <path> <state> <choice> --clip <clip>
+                                                Play another clip in one choice.
+
+        A selector is in a state. A ParameterSelector chooses by the value of a parameter, a
+        PostureSelector by the posture of an actor, a RandomSelector by chance. --selector names the
+        selector: its parameter, its unique_id, 'random', or '#n' (the number that 'asm selectors'
+        prints). It is not needed when the state has one selector. A <choice> is its value or '#n'.
+        For a RandomSelector, the <value> of add-choice is the weight of the new choice.
+        Choices can share content with a Reference. set-choice-clip first gives the choice its own
+        copy of that content, so that no other choice changes.
 
         clone-state gives the copy new unique_id values. Change the copy with --swap-clip and --set, or
         later with replace-clip --state <new>. add-state copies the attributes of the last state and
@@ -75,30 +100,37 @@ internal static class AsmCommand
                                folder) whose clips exist. With it, 'check' reports each clip that is
                                in none of them and not in the checked paths, and 'replace-clip'
                                refuses a new clip that is not found.
-          --asm <name|key>     Edit only this state machine: its name, its instance ID in hex, or its
-                               file name. Required when an edit other than replace-clip finds more
-                               than one state machine.
-          --output <folder>    to-xml: the folder for the XML files. It is created when missing.
+          --asm <name|key>     Edit or draw only this state machine: its name, its instance ID in
+                               hex, or its file name. Required when an edit other than replace-clip
+                               finds more than one state machine.
+          --output <folder>    to-xml and graph: the folder for the files. It is created when missing.
+          --no-clips           graph: do not write the clip names into the states.
           --json               'list' and 'check': write JSON.
           --dry-run            Edit actions: report the changes and write nothing.
           --force              Edit actions: write also when the edit adds an error.
           --no-tuning          rename-state and rename-actor: do not change tuning files.
           --state <state>      replace-clip: change only the controllers of this state.
+                               selectors: list only this state.
           --no-connections     clone-state: do not copy the connections of the source state.
           --swap-clip <old>=<new>[,..]
                                clone-state: play other clips in the copy.
           --set <attribute>=<value>[,..]
                                clone-state: set attributes of the copy's State elements.
           --actor <actor>      add-state: the actor that the clip plays on.
-          --clip <clip>        add-state: the clip.
+          --clip <clip>        add-state, add-choice, set-choice-clip: the clip.
           --from <state>[,..]  add-state: add a connection from each of these states to the new one.
           --to <state>[,..]    add-state: add a connection from the new state to each of these.
+          --selector <selector> add-choice, remove-choice, set-choice-clip: the selector of the state.
+          --like <choice>      add-choice: the choice to copy.
+          --old-clip <clip>    add-choice, set-choice-clip: the clip to replace, when the choice plays
+                               more than one.
+          --values <value>[,..] add-selector: the values of the choices.
         """,
-        2, int.MaxValue, ["--json", "--dry-run", "--force", "--no-tuning", "--no-connections"],
-        ["--clips", "--asm", "--state", "--swap-clip", "--set", "--actor", "--clip", "--from", "--to", "--output"]);
+        2, int.MaxValue, ["--json", "--dry-run", "--force", "--no-tuning", "--no-connections", "--no-clips"],
+        ["--clips", "--asm", "--state", "--swap-clip", "--set", "--actor", "--clip", "--from", "--to", "--output", "--selector", "--like", "--old-clip", "--values"]);
 
     private static readonly string[] EditOnlyOptions =
-        ["--dry-run", "--force", "--no-tuning", "--asm", "--state", "--no-connections", "--swap-clip", "--set", "--actor", "--clip", "--from", "--to", "--output"];
+        ["--dry-run", "--force", "--no-tuning", "--asm", "--state", "--no-connections", "--swap-clip", "--set", "--actor", "--clip", "--from", "--to", "--output", "--no-clips", "--selector", "--like", "--old-clip", "--values"];
 
     /// <summary>The options that each edit action takes besides --asm, --dry-run and --force.</summary>
     private static readonly Dictionary<string, string[]> ActionOptions = new(StringComparer.Ordinal)
@@ -110,6 +142,10 @@ internal static class AsmCommand
         ["disconnect"] = [],
         ["clone-state"] = ["--clips", "--no-connections", "--swap-clip", "--set"],
         ["add-state"] = ["--clips", "--actor", "--clip", "--from", "--to"],
+        ["add-selector"] = ["--values"],
+        ["add-choice"] = ["--clips", "--selector", "--like", "--clip", "--old-clip"],
+        ["remove-choice"] = ["--selector"],
+        ["set-choice-clip"] = ["--clips", "--selector", "--clip", "--old-clip"],
     };
 
     private const int MaxTuningSize = 4 * 1024 * 1024;
@@ -136,6 +172,21 @@ internal static class AsmCommand
                 var source = await Workspace.LoadAsync(rest, withTuning: false, context).ConfigureAwait(false);
                 return await ToXmlAsync(source, output, args.Has("--force"), context).ConfigureAwait(false);
             }
+            case "selectors":
+            {
+                RejectOptions(args, action, [.. Spec.Flags.Concat(Spec.ValueOptions).Except(["--asm", "--state"])]);
+                var source = await Workspace.LoadAsync(rest, withTuning: false, context).ConfigureAwait(false);
+                return Selectors(source, args, context);
+            }
+            case "graph":
+            {
+                string[] used = ["--asm", "--output", "--force", "--no-clips"];
+                RejectOptions(args, action, [.. Spec.Flags.Concat(Spec.ValueOptions).Except(used)]);
+                if (args.Has("--force") && args.Get("--output") is null)
+                    throw new UsageException("option --force of 'asm graph' needs --output <folder>");
+                var source = await Workspace.LoadAsync(rest, withTuning: false, context).ConfigureAwait(false);
+                return await GraphAsync(source, args, context).ConfigureAwait(false);
+            }
             case "rename-state":
             case "rename-actor":
             case "replace-clip":
@@ -143,6 +194,12 @@ internal static class AsmCommand
             case "disconnect":
             case "clone-state":
             case "add-state":
+            case "add-selector":
+            case "add-choice":
+            case "remove-choice":
+            case "set-choice-clip":
+                if (action == "set-choice-clip" && args.Get("--clip") is null)
+                    throw new UsageException("'asm set-choice-clip' needs --clip <clip>");
                 if (action == "add-state")
                 {
                     if (rest.Count != 2)
@@ -160,7 +217,7 @@ internal static class AsmCommand
                 return await EditAsync(action, rest[0], rest[1], rest[2], args, context).ConfigureAwait(false);
             default:
                 throw new UsageException(
-                    $"unknown action '{action}' for 'asm' (list, check, to-xml, rename-state, rename-actor, replace-clip, connect, disconnect, clone-state, add-state)");
+                    $"unknown action '{action}' for 'asm' (list, check, graph, selectors, to-xml, rename-state, rename-actor, replace-clip, connect, disconnect, clone-state, add-state, add-selector, add-choice, remove-choice, set-choice-clip)");
         }
     }
 
@@ -623,6 +680,136 @@ internal static class AsmCommand
         return failed > 0 ? ExitCodes.Failure : ExitCodes.Success;
     }
 
+    // ---- selectors ----
+
+    /// <summary>
+    /// The selector that a choice was added to, as '#n'. A copied choice can hold selectors, so a parameter or the
+    /// word 'random' that named one selector before the copy can name two after it.
+    /// </summary>
+    private static string? SelectorOfNewChoice(AsmDocument document, string state, string? selector)
+    {
+        if (selector is null || selector.StartsWith('#'))
+            return selector;
+        var all = document.SelectorsOf(state);
+        var first = all.FirstOrDefault(s => s.Id == selector)
+            ?? all.FirstOrDefault(s => s.Parameter == selector)
+            ?? all.FirstOrDefault(s => s.Kind == "RandomSelector" && selector.Equals("random", StringComparison.OrdinalIgnoreCase));
+        return first is null ? selector : string.Create(CultureInfo.InvariantCulture, $"#{first.Index}");
+    }
+
+    private static int Selectors(Workspace workspace, ParsedArgs args, CliContext context)
+    {
+        var machines = workspace.Machines;
+        if (args.Get("--asm") is { } filter)
+        {
+            machines = [.. machines.Where(m => m.Document is not null && Matches(m, filter))];
+            if (machines.Count == 0)
+                throw new CliException($"no state machine matches --asm '{filter}'");
+        }
+        string? only = args.Get("--state");
+        int failed = 0, shown = 0;
+        foreach (var machine in machines)
+        {
+            if (machine.Document is not { } document)
+            {
+                failed++;
+                context.Err.WriteLine($"error: {machine.Source}: {machine.Error ?? "not readable"}");
+                continue;
+            }
+            bool header = false;
+            foreach (var state in document.States.Where(s => only is null || s.Name == only))
+            {
+                var selectors = document.SelectorsOf(state.Name);
+                if (selectors.Count == 0 && only is null)
+                    continue;
+                if (!header)
+                {
+                    context.Out.WriteLine($"{machine.Source} {document.Name}");
+                    header = true;
+                }
+                shown++;
+                context.Out.WriteLine($"  state {state.Name}{(selectors.Count == 0 ? ": no selector" : "")}");
+                foreach (var selector in selectors)
+                {
+                    string pad = new(' ', 4 + (2 * selector.Depth));
+                    context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                        $"{pad}#{selector.Index} {selector.Kind}{(selector.Parameter is null ? "" : " " + selector.Parameter)}{(selector.Id is null ? "" : $" (unique_id {selector.Id})")}"));
+                    foreach (var choice in selector.Choices)
+                    {
+                        var parts = new List<string>();
+                        parts.AddRange(choice.Clips.Select(c => "clip " + c));
+                        parts.AddRange(choice.References.Select(r => "reference to " + r));
+                        parts.AddRange(choice.NestedSelectors.Select(n => string.Create(CultureInfo.InvariantCulture, $"selector #{n}")));
+                        string label = choice.Value ?? (choice.Weight is null ? "" : "weight " + choice.Weight);
+                        context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                            $"{pad}  #{choice.Index} {label}: {(parts.Count == 0 ? "nothing" : string.Join("; ", parts))}"));
+                    }
+                }
+            }
+        }
+        if (only is not null && shown == 0 && failed == 0)
+            throw new CliException($"no state '{only}' in the given paths");
+        return failed > 0 ? ExitCodes.Failure : ExitCodes.Success;
+    }
+
+    // ---- graph ----
+
+    private static async Task<int> GraphAsync(Workspace workspace, ParsedArgs args, CliContext context)
+    {
+        var options = new AsmGraphOptions { ShowClips = !args.Has("--no-clips") };
+        var machines = workspace.Machines;
+        if (args.Get("--asm") is { } filter)
+        {
+            machines = [.. machines.Where(m => m.Document is not null && Matches(m, filter))];
+            if (machines.Count == 0)
+                throw new CliException($"no state machine matches --asm '{filter}'");
+        }
+        if (machines.Count == 0)
+            throw new CliException("no state machine in the given paths");
+
+        if (args.Get("--output") is not { } output)
+        {
+            if (machines.Count > 1)
+            {
+                throw new UsageException(string.Create(CultureInfo.InvariantCulture,
+                    $"the paths have {machines.Count} state machines; give --asm <name|key> to choose one, or --output <folder> to write them all"));
+            }
+            if (machines[0].Document is not { } single)
+                throw new CliException($"{machines[0].Source}: {machines[0].Error ?? "not readable"}");
+            context.Out.Write(AsmGraph.ToMermaid(single, options));
+            return ExitCodes.Success;
+        }
+
+        Directory.CreateDirectory(output);
+        bool force = args.Has("--force");
+        int written = 0, failed = 0;
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var machine in machines)
+        {
+            if (machine.Document is not { } document)
+            {
+                failed++;
+                context.Err.WriteLine($"error: {machine.Source}: {machine.Error ?? "not readable"}");
+                continue;
+            }
+            string name = Path.ChangeExtension(
+                machine.Key is { } key ? KeyFormat.FileName(key, 0) : Path.GetFileName(machine.FilePath ?? machine.Source),
+                ".mmd");
+            if (!names.Add(name))
+            {
+                context.Warn($"{machine.Source}: a diagram with the name {name} was written already, skipped");
+                continue;
+            }
+            string target = Path.Combine(output, name);
+            if (File.Exists(target) && !force)
+                throw new CliException($"{target} exists (give --force to overwrite it)");
+            await WriteFileAsync(target, Encoding.UTF8.GetBytes(AsmGraph.ToMermaid(document, options)), context.CancellationToken).ConfigureAwait(false);
+            written++;
+        }
+        context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Wrote {written} diagram(s) to {output}"));
+        return failed > 0 ? ExitCodes.Failure : ExitCodes.Success;
+    }
+
     // ---- edits ----
 
     private static async Task<int> EditAsync(string action, string path, string first, string second, ParsedArgs args, CliContext context)
@@ -641,7 +828,8 @@ internal static class AsmCommand
             IEnumerable<string> newClips = action switch
             {
                 "replace-clip" => [second],
-                "add-state" => [args.Get("--clip")!],
+                "add-state" or "set-choice-clip" => [args.Get("--clip")!],
+                "add-choice" => args.Get("--clip") is { } choiceClip ? [choiceClip] : [],
                 _ => swaps.Select(p => p.Value),
             };
             foreach (var clip in newClips)
@@ -722,6 +910,30 @@ internal static class AsmCommand
                             $"added state '{first}' (actor '{args.Get("--actor")}', clip '{args.Get("--clip")}') with {connections} connection(s)");
                         break;
                     }
+                    case "add-selector":
+                        what = string.Create(CultureInfo.InvariantCulture,
+                            $"state '{first}': added a ParameterSelector on '{second}' with {document.AddSelector(first, second, SplitList(args.Get("--values")))} choice(s)");
+                        break;
+                    case "add-choice":
+                    {
+                        int index = document.AddChoice(first, args.Get("--selector"), second, args.Get("--like"));
+                        what = string.Create(CultureInfo.InvariantCulture, $"state '{first}': added choice '{second}' (#{index})");
+                        if (args.Get("--clip") is { } clip)
+                        {
+                            string choice = string.Create(CultureInfo.InvariantCulture, $"#{index}");
+                            int controllers = document.SetChoiceClip(first, SelectorOfNewChoice(document, first, args.Get("--selector")), choice, clip, args.Get("--old-clip"));
+                            what += string.Create(CultureInfo.InvariantCulture, $", clip '{clip}' in {controllers} controller(s)");
+                        }
+                        break;
+                    }
+                    case "remove-choice":
+                        document.RemoveChoice(first, args.Get("--selector"), second);
+                        what = $"state '{first}': removed choice '{second}'";
+                        break;
+                    case "set-choice-clip":
+                        what = string.Create(CultureInfo.InvariantCulture,
+                            $"state '{first}': choice '{second}' plays '{args.Get("--clip")}' in {document.SetChoiceClip(first, args.Get("--selector"), second, args.Get("--clip")!, args.Get("--old-clip"))} controller(s)");
+                        break;
                     case "connect":
                         document.AddConnection(first, second);
                         what = $"added connection '{first}' -> '{second}'";

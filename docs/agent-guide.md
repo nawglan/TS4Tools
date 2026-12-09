@@ -590,6 +590,15 @@ this resource type. `ts4tools asm to-xml <path>... --output <folder>` writes eac
 or a file as XML, named by its key. For a binary state machine, a line number in `check` is a line of that XML. A
 delta build removes a resource with an entry that has no data; `asm` counts those and skips them.
 
+`ts4tools asm graph <path>...` writes a state machine as a diagram in Mermaid text (a text format for diagrams that
+GitHub, many Markdown viewers and https://mermaid.live draw). The diagram is a flowchart from left to right: `entry`,
+one box for each state with the clips that its controllers play (four at most, then a count), `exit`, and one arrow
+for each connection. A state that a connection names and that is not declared has a dashed border. Without
+`--output`, the text goes to standard output and the paths must hold one state machine, or `--asm <name|key>` must
+choose one. With `--output <folder>`, each state machine gets a file named by its key with the extension `.mmd`
+(`--force` overwrites). `--no-clips` leaves the clip names out. The diagram does not show the selectors that choose
+between the clips of one state.
+
 Actions that read. A `<path>` is a package, an unpack folder or one state machine file:
 
 - `ts4tools asm list <path>... [--json]`: one line per state machine with its key, form, name and counts. `--json` adds
@@ -634,6 +643,29 @@ package, `unpack` it, edit the folder and `pack` it:
   clip. A file with no state or no controller gets the attributes that each one of the game has.
 - `replace-clip` takes `--state <state>` to change the controllers of one state only.
 
+A selector is the element of a state that chooses which clip plays. A `ParameterSelector` chooses by the value of a
+parameter (for example `x:age`), a `PostureSelector` by the posture of an actor, a `RandomSelector` by chance. Each
+has `Choice` elements, and a choice can hold a controller, another selector, or a `Reference` to content of another
+choice (shared content). `ts4tools asm selectors <path>... [--asm <name|key>] [--state <state>]` lists the selectors
+of each state with a number (`#n`) and, for each choice, its value and what it holds.
+
+- `ts4tools asm add-selector <path> <state> <parameter> [--values <value>[,..]]`: puts the content of a state into a
+  new `ParameterSelector` with one choice for each label of the parameter, or for each of `--values`. Each choice
+  holds a copy of the content with its own `unique_id` values, so the state plays as before until you change a choice.
+- `ts4tools asm add-choice <path> <state> <value> [--selector <selector>] [--like <choice>] [--clip <clip>]
+  [--old-clip <clip>]`: adds a choice as a copy of `--like` (default: the last choice), with new `unique_id` values.
+  `--clip` sets its clip. For a `RandomSelector`, `<value>` is the weight.
+- `ts4tools asm set-choice-clip <path> <state> <choice> --clip <clip> [--selector <selector>] [--old-clip <clip>]`:
+  plays another clip in one choice and in all below it. A `Reference` in the choice to content that plays the clip is
+  first replaced by a copy of that content, so that no other choice changes. `--old-clip` names the clip to replace
+  when the choice plays more than one.
+- `ts4tools asm remove-choice <path> <state> <choice> [--selector <selector>]`: removes a choice. It refuses the only
+  choice of a selector and a choice that a `Reference` of another choice points into.
+
+`--selector` is the parameter of the selector, its `unique_id`, `random`, or `#n`. It is not needed when the state
+has one selector. A `<choice>` is its value or `#n`. With `--clips`, `add-choice` and `set-choice-clip` refuse a clip
+that is not found.
+
 In an unpack folder, `rename-state` and `rename-actor` also change the tuning files that name the state machine
 (`--no-tuning` stops that). When the path has more than one XML state machine, give `--asm <name|key|file name>` for
 each action but `replace-clip`. `--dry-run` reports the changes and writes nothing. An edit that adds an error to a
@@ -661,14 +693,17 @@ executable (`--ts4tools <path>`, the `TS4TOOLS` variable, `PATH`, or a build of 
    "swap-clips": {"a_greet_x": "a_greet_fast_x"}, "set": {"skippable": "true"}},
   {"op": "set-attr", "asm": "My_ASM", "select": "./State[@name='GreetFast']//Controller", "attr": "timescale", "value": "2"},
   {"op": "add-state", "asm": "My_ASM", "name": "Bow", "actor": "x", "clip": "a_bow_x", "from": ["Greet"], "to": ["exit"]},
+  {"op": "add-selector", "asm": "My_ASM", "state": "Bow", "parameter": "x:age", "values": ["child", "adult"]},
+  {"op": "set-choice-clip", "asm": "My_ASM", "state": "Bow", "choice": "child", "clip": "c_bow_x"},
+  {"op": "add-choice", "asm": "My_ASM", "state": "Bow", "value": "teen", "like": "adult", "clip": "t_bow_x"},
   {"op": "set-attr", "asm": "My_*", "select": ".//Controller[@target='x']", "attr": "mask", "value": "UpperBody"},
   {"op": "set-attr", "select": ".//Controller", "attr": "controller", "pattern": "loop_count=#1", "replace": "loop_count=#2"},
   {"op": "remove", "asm": "My_ASM", "select": "./State/description"}
 ]
 ```
 
-`replace-clip`, `rename-state`, `rename-actor`, `connect`, `disconnect`, `clone-state` and `add-state` are made by
-`ts4tools asm`. `set-attr` and
+`replace-clip`, `rename-state`, `rename-actor`, `connect`, `disconnect`, `clone-state`, `add-state`, `add-selector`,
+`add-choice`, `set-choice-clip` and `remove-choice` are made by `ts4tools asm`. `set-attr` and
 `remove` are made with lxml on the elements that the XPath expression `select` gives. `asm` is a pattern for the name
 of the state machine with `*` and `?`. `--edit-module <file.py>` calls your function `edit(asm, name, path)` for each
 state machine, for an edit that needs code.

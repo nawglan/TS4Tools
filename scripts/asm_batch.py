@@ -19,10 +19,21 @@ Edits that `ts4tools asm` makes (they keep the references in the file and in the
      "swap-clips": {"a_wave_x": "a_wave_fast_x"}, "set": {"skippable": "true"}, "connections": true}
     {"op": "add-state",    "asm": "My_ASM", "name": "Bow", "actor": "x", "clip": "a_bow_x",
      "from": ["Wave"], "to": ["exit"]}
+    {"op": "add-selector",    "asm": "My_ASM", "state": "Bow", "parameter": "x:age", "values": ["child", "adult"]}
+    {"op": "add-choice",      "asm": "My_ASM", "state": "Bow", "value": "teen", "selector": "x:age",
+     "like": "adult", "clip": "t_bow_x"}
+    {"op": "set-choice-clip", "asm": "My_ASM", "state": "Bow", "choice": "child", "clip": "c_bow_x"}
+    {"op": "remove-choice",   "asm": "My_ASM", "state": "Bow", "choice": "teen"}
 
 "clone-state" copies a state with its content and, unless "connections" is false, its connections. "swap-clips"
 and "set" change the copy only. After it, a "set-attr" or "remove" with a "select" such as
 "./State[@name='WaveFast']//Controller" changes more of the copy. "add-state" adds a state that plays one clip.
+
+A selector is the element of a state that chooses which clip plays. "add-selector" puts the content of a state into
+a new selector on a parameter, with one choice for each of "values" (default: each label of the parameter).
+"add-choice" copies a choice ("like", default the last) under a new value. "set-choice-clip" plays another clip in
+one choice. "selector" names the selector (its parameter, its unique_id, "random" or "#n") and is not needed when the
+state has one. "old-clip" names the clip to replace when a choice plays more than one.
 
 Edits that this script makes with lxml ("select" is an XPath expression, relative to the ASM root):
 
@@ -71,7 +82,9 @@ ASM_TYPE = "02D5DF13"
 CLIP_TYPE = "6B20C4F3"
 TOOL_OPS = {"replace-clip": ("old", "new"), "rename-state": ("old", "new"), "rename-actor": ("old", "new"),
             "connect": ("from", "to"), "disconnect": ("from", "to"), "clone-state": ("source", "new"),
-            "add-state": ("name", "actor", "clip")}
+            "add-state": ("name", "actor", "clip"), "add-selector": ("state", "parameter"),
+            "add-choice": ("state", "value"), "remove-choice": ("state", "choice"),
+            "set-choice-clip": ("state", "choice", "clip")}
 LXML_OPS = {"set-attr", "remove"}
 BOM = b"\xef\xbb\xbf"
 EMPTY_SOURCE = re.compile(rb"<([\w:.-]+)(?:\s[^<>]*?)?(/>|></\1>)")
@@ -242,6 +255,16 @@ def apply_edit(index: int, edit: dict, machines: list[pathlib.Path], work: pathl
                     raise BatchError(f"{where} ({op}): \"{key}\" is an object of old and new values")
                 if pairs:
                     arguments += [option, ",".join(f"{old}={new}" for old, new in pairs.items())]
+        if op == "set-choice-clip":
+            arguments += ["--clip", values[2]]
+        if op == "add-selector" and edit.get("values"):
+            arguments += ["--values", ",".join(as_list(edit["values"], where, "values"))]
+        if op in ("add-choice", "remove-choice", "set-choice-clip"):
+            options = {"add-choice": ("selector", "like", "clip", "old-clip"), "remove-choice": ("selector",),
+                       "set-choice-clip": ("selector", "old-clip")}[op]
+            for key in options:
+                if edit.get(key):
+                    arguments += [f"--{key}", str(edit[key])]
         if op == "replace-clip" and edit.get("state"):
             arguments += ["--state", str(edit["state"])]
         changed = 0

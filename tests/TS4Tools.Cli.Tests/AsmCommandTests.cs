@@ -85,6 +85,192 @@ public class AsmCommandTests
     }
 
     [Fact]
+    public async Task Graph_OneStateMachine_WritesMermaidToStandardOutput()
+    {
+        using var scratch = new Scratch();
+        string package = await PackageAsync(scratch, Machine);
+
+        var run = await CliRunner.RunAsync("asm", "graph", package);
+
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Out.Should().Contain("title: \"Test_Wave\"").And.Contain("flowchart LR");
+        run.Out.Should().Contain("s0[\"Wave<br/>a_wave_x\"]").And.Contain("s_entry --> s0").And.Contain("s0 --> s_exit");
+    }
+
+    [Fact]
+    public async Task Graph_NoClips_LeavesTheClipNamesOut()
+    {
+        using var scratch = new Scratch();
+        var (dir, _, _) = Folder(scratch);
+
+        var run = await CliRunner.RunAsync("asm", "graph", dir, "--asm", "Test_Wave", "--no-clips");
+
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Out.Should().Contain("s0[\"Wave\"]").And.NotContain("a_wave_x");
+    }
+
+    [Fact]
+    public async Task Graph_Output_WritesOneFileForEachStateMachine_AndKeepsAnExistingFile()
+    {
+        using var scratch = new Scratch();
+        string package = await PackageAsync(scratch, Machine);
+        string output = scratch.PathOf("diagrams");
+        string file = Path.Combine(output, "02D5DF13_00000000_0123456789ABCDEF.mmd");
+
+        var first = await CliRunner.RunAsync("asm", "graph", package, "--output", output);
+        var second = await CliRunner.RunAsync("asm", "graph", package, "--output", output);
+        var forced = await CliRunner.RunAsync("asm", "graph", package, "--output", output, "--force");
+
+        first.ExitCode.Should().Be(0, first.Out + first.Err);
+        first.Out.Should().Contain("Wrote 1 diagram(s)");
+        (await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken)).Should().StartWith("---\ntitle: \"Test_Wave\"\n---\nflowchart LR\n");
+        second.ExitCode.Should().NotBe(0, "the file exists and --force was not given");
+        forced.ExitCode.Should().Be(0, forced.Out + forced.Err);
+    }
+
+    [Fact]
+    public async Task Graph_RejectsAnOptionOfAnotherAction_AndAFilterWithoutAMatch()
+    {
+        using var scratch = new Scratch();
+        string package = await PackageAsync(scratch, Machine);
+
+        var option = await CliRunner.RunAsync("asm", "graph", package, "--dry-run");
+        var filter = await CliRunner.RunAsync("asm", "graph", package, "--asm", "Other");
+        var listOption = await CliRunner.RunAsync("asm", "list", package, "--no-clips");
+
+        option.ExitCode.Should().Be(2);
+        option.Err.Should().Contain("option --dry-run is not used by 'asm graph'");
+        filter.ExitCode.Should().NotBe(0);
+        filter.Err.Should().Contain("no state machine matches --asm 'Other'");
+        listOption.ExitCode.Should().Be(2);
+    }
+
+    private const string SelectorMachine = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <ASM name="Test_Wave" dcc="sage">
+          <Actor name="x" type="Sim" master="true" virtual="false" />
+          <Parameter name="x:age" type="enum" labels="child,teen,adult" default="adult" />
+          <State name="Wave" type="public" />
+          <Connection from="entry" to="Wave" />
+          <Connection from="Wave" to="exit" />
+          <State name="Wave" type="public">
+            <ParameterSelector parameter="x:age" unique_id="3">
+              <Choice value="adult">
+                <Controller target="x" controller="@ClipController(clip=a_wave_x, loop_count=#1)" mask="" unique_id="1" />
+              </Choice>
+              <Choice value="child">
+                <Reference target="1" />
+              </Choice>
+            </ParameterSelector>
+          </State>
+        </ASM>
+        """;
+
+    [Fact]
+    public async Task Selectors_ListsEachSelectorWithItsChoices()
+    {
+        using var scratch = new Scratch();
+        var (dir, _, _) = Folder(scratch, SelectorMachine);
+
+        var run = await CliRunner.RunAsync("asm", "selectors", dir);
+        var none = await CliRunner.RunAsync("asm", "selectors", dir, "--state", "Gone");
+
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Out.Should().Contain("  state Wave");
+        run.Out.Should().Contain("    #1 ParameterSelector x:age (unique_id 3)");
+        run.Out.Should().Contain("      #1 adult: clip a_wave_x");
+        run.Out.Should().Contain("      #2 child: reference to 1");
+        none.ExitCode.Should().NotBe(0);
+        none.Err.Should().Contain("no state 'Gone'");
+    }
+
+    [Fact]
+    public async Task SetChoiceClip_OnASharedChoice_ChangesOnlyThatChoice()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, _) = Folder(scratch, SelectorMachine);
+
+        var run = await CliRunner.RunAsync("asm", "set-choice-clip", dir, "Wave", "child", "--clip", "c_wave_x");
+
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Out.Should().Contain("state 'Wave': choice 'child' plays 'c_wave_x' in 1 controller(s)");
+        string text = await File.ReadAllTextAsync(machineFile, TestContext.Current.CancellationToken);
+        text.Should().Contain("clip=a_wave_x").And.Contain("clip=c_wave_x").And.NotContain("Reference");
+    }
+
+    [Fact]
+    public async Task AddChoice_WithClip_AddsTheChoice_AndChecksTheClipAgainstClips()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, _) = Folder(scratch, SelectorMachine);
+        string clips = await PackageAsync(scratch, Machine, name: "clips.package");
+
+        var missing = await CliRunner.RunAsync("asm", "add-choice", dir, "Wave", "teen", "--like", "adult", "--clip", "t_wave_x", "--clips", clips);
+        var dry = await CliRunner.RunAsync("asm", "add-choice", dir, "Wave", "teen", "--like", "adult", "--clip", "t_wave_x", "--dry-run");
+        string untouched = await File.ReadAllTextAsync(machineFile, TestContext.Current.CancellationToken);
+        var run = await CliRunner.RunAsync("asm", "add-choice", dir, "Wave", "teen", "--selector", "x:age", "--like", "adult", "--clip", "t_wave_x");
+
+        missing.ExitCode.Should().NotBe(0);
+        missing.Err.Should().Contain("clip 't_wave_x' was not found");
+        dry.ExitCode.Should().Be(0, dry.Out + dry.Err);
+        untouched.Should().NotContain("teen\"");
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Out.Should().Contain("state 'Wave': added choice 'teen' (#3), clip 't_wave_x' in 1 controller(s)");
+        var list = await CliRunner.RunAsync("asm", "selectors", dir);
+        list.Out.Should().Contain("      #3 teen: clip t_wave_x");
+    }
+
+    [Fact]
+    public async Task RemoveChoice_RefusesAChoiceThatIsShared_AndRemovesAnotherOne()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, _) = Folder(scratch, SelectorMachine);
+
+        var refused = await CliRunner.RunAsync("asm", "remove-choice", dir, "Wave", "adult");
+        var run = await CliRunner.RunAsync("asm", "remove-choice", dir, "Wave", "#2");
+
+        refused.ExitCode.Should().NotBe(0);
+        refused.Err.Should().Contain("a Reference outside the choice points at unique_id '1'");
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        (await File.ReadAllTextAsync(machineFile, TestContext.Current.CancellationToken)).Should().NotContain("value=\"child\"");
+    }
+
+    [Fact]
+    public async Task AddSelector_WrapsAState_AndTheChoicesCanThenDiffer()
+    {
+        using var scratch = new Scratch();
+        var (dir, _, _) = Folder(scratch);
+
+        var wrap = await CliRunner.RunAsync("asm", "add-selector", dir, "Wave", "x:age");
+        var clip = await CliRunner.RunAsync("asm", "set-choice-clip", dir, "Wave", "child", "--clip", "c_wave_x");
+        var list = await CliRunner.RunAsync("asm", "selectors", dir);
+        var check = await CliRunner.RunAsync("asm", "check", dir);
+
+        wrap.ExitCode.Should().Be(0, wrap.Out + wrap.Err);
+        wrap.Out.Should().Contain("state 'Wave': added a ParameterSelector on 'x:age' with 2 choice(s)");
+        clip.ExitCode.Should().Be(0, clip.Out + clip.Err);
+        list.Out.Should().Contain("      #1 child: clip c_wave_x").And.Contain("      #2 adult: clip a_wave_x");
+        check.ExitCode.Should().Be(0, check.Out + check.Err);
+    }
+
+    [Fact]
+    public async Task SelectorEdits_RejectWrongUsage()
+    {
+        using var scratch = new Scratch();
+        var (dir, _, _) = Folder(scratch, SelectorMachine);
+
+        var noClip = await CliRunner.RunAsync("asm", "set-choice-clip", dir, "Wave", "child");
+        var wrongOption = await CliRunner.RunAsync("asm", "remove-choice", dir, "Wave", "child", "--like", "adult");
+        var listOption = await CliRunner.RunAsync("asm", "list", dir, "--selector", "x:age");
+
+        noClip.ExitCode.Should().Be(2);
+        noClip.Err.Should().Contain("needs --clip <clip>");
+        wrongOption.ExitCode.Should().Be(2);
+        wrongOption.Err.Should().Contain("option --like is not used by 'asm remove-choice'");
+        listOption.ExitCode.Should().Be(2);
+    }
+
+    [Fact]
     public async Task Check_BrokenConnection_ExitsOne_AndNamesTheKeyAndTheLine()
     {
         using var scratch = new Scratch();
