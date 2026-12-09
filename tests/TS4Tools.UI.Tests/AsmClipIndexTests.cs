@@ -181,6 +181,42 @@ public sealed class AsmClipIndexTests : IDisposable
     }
 
     [Fact]
+    public async Task Scan_ReadsAFolderOneTime_AlsoWhenALinkTargetPassesThroughAnotherLink()
+    {
+        // The target of q passes through the link p, and a link in the folder leads back through q. With two such
+        // ways, a walk that does not know the real place of a folder reads it thousands of times.
+        string game = Path.Combine(_temp, "game");
+        await WritePackageAsync(Path.Combine(game, "Data", "Client", "ClientFullBuild0.package"),
+            new ResourceKey(AsmDocument.ClipTypeId, 0, Id("a_stand_x")));
+        await WritePackageAsync(Path.Combine(game, "sub", "Clips.package"), new ResourceKey(AsmDocument.ClipTypeId, 0, Id("a_sub_x")));
+        string other = Path.Combine(_temp, "other");
+        await WritePackageAsync(Path.Combine(other, "pack", "More.package"), new ResourceKey(AsmDocument.ClipTypeId, 0, Id("a_more_x")));
+        try
+        {
+            Directory.CreateSymbolicLink(Path.Combine(game, "p"), ".");
+            Directory.CreateSymbolicLink(Path.Combine(game, "p2"), ".");
+            Directory.CreateSymbolicLink(Path.Combine(game, "q"), Path.Combine("p", "sub"));
+            Directory.CreateSymbolicLink(Path.Combine(game, "q2"), Path.Combine("p2", "sub"));
+            Directory.CreateSymbolicLink(Path.Combine(game, "sub", "r"), Path.Combine("..", "q"));
+            Directory.CreateSymbolicLink(Path.Combine(game, "sub", "r2"), Path.Combine("..", "q2"));
+            // A full target that passes through a link, with a separator at its end, beside a plain link to the same folder.
+            Directory.CreateSymbolicLink(Path.Combine(_temp, "alias"), other);
+            Directory.CreateSymbolicLink(Path.Combine(game, "x"), Path.Combine(_temp, "alias", "pack") + Path.DirectorySeparatorChar);
+            Directory.CreateSymbolicLink(Path.Combine(game, "y"), Path.Combine(other, "pack"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            Assert.Skip("this system does not let the test make a link");
+        }
+
+        var scan = await ScanAsync(new AppSettings { GameInstallFolder = game });
+
+        scan.Status.Should().Be(AsmGameScanStatus.Found);
+        scan.Packages.Should().Be(3, "the base package, the package in sub and the package of the pack, each one time");
+        scan.Clips.Keys.Should().BeEquivalentTo([Id("a_stand_x"), Id("a_sub_x"), Id("a_more_x")]);
+    }
+
+    [Fact]
     public async Task Scan_WithAVariableThatNamesAFolderThatIsNotTheGame_NamesTheVariable()
     {
         // The locator gives no game for such a variable. The scan says which name was refused.

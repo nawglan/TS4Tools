@@ -62,7 +62,10 @@ public sealed class AsmGameScan
     /// <summary>The number of package files below the game folder.</summary>
     public int Packages { get; }
 
-    /// <summary>The number of package files that were not readable. Above 0, the clips of a found game are not complete.</summary>
+    /// <summary>
+    /// The number of package files that were not readable, plus the folders that went away during the scan. Above 0,
+    /// the clips of a found game are not complete.
+    /// </summary>
     public int Skipped { get; }
 
     /// <summary>Why a scan failed, without the profile folder of the user. Null for the other states.</summary>
@@ -212,12 +215,15 @@ public static class AsmGameClipScan
             roots = install.Roots;
         }
 
-        var packages = roots.SelectMany(FromFolder).ToList();
+        // A folder that went away during the walk counts as not readable, so that such a scan is not kept as complete.
+        int skipped = 0;
+        var packages = new List<(string Path, string Pack)>();
+        foreach (string root in roots)
+            packages.AddRange(FromFolder(root, ref skipped));
         if (packages.Count == 0)
             return AsmGameScan.Failed("no package file was found below the game folder", folder);
 
         var clips = new Dictionary<ulong, string>();
-        int skipped = 0;
         foreach (var (path, pack) in packages)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -338,17 +344,20 @@ public static class AsmGameClipScan
         return Directory.Exists(packs) ? packs : null;
     }
 
-    /// <summary>The most links that the scan follows from one folder name to its real place.</summary>
+    /// <summary>The most links that the scan follows to find the real place of one folder.</summary>
     private const int MaxLinkHops = 40;
 
-    private static List<(string Path, string Pack)> FromFolder(string root)
+    /// <summary>
+    /// The package files below a folder. <paramref name="gone"/> counts the folders that went away during the walk.
+    /// </summary>
+    private static List<(string Path, string Pack)> FromFolder(string root, ref int gone)
     {
         // The walk is by hand, so that it can follow a link to a folder and still read each folder one time. Each
         // folder goes with its real place: the place that it is in when every link on the way to it is followed.
         var here = new EnumerationOptions { IgnoreInaccessible = true, MatchCasing = MatchCasing.CaseInsensitive };
         var seen = new HashSet<string>(OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
         var pending = new Stack<(string Walked, string Real)>();
-        pending.Push((root, RealPlace(root, parentReal: null)));
+        pending.Push((root, RealPlace(null, Path.GetFullPath(root))));
         var files = new List<string>();
         while (pending.TryPop(out var folder))
         {
@@ -363,45 +372,80 @@ public static class AsmGameClipScan
             }
             catch (DirectoryNotFoundException)
             {
-                // The folder went away during the scan (an update of the game): go on with the others.
+                // The folder went away during the scan (an update of the game): count it and go on with the others.
+                gone++;
                 continue;
             }
             // The folders are taken in the order of their names, so that the same input gives the same result:
-            // of two ways to one folder, the way with the first name is the one that is read.
+            // of two ways to one folder, the way that comes first in that order is the one that is read.
             Array.Sort(below, StringComparer.Ordinal);
             for (int i = below.Length - 1; i >= 0; i--)
-                pending.Push((below[i], RealPlace(below[i], folder.Real)));
+                pending.Push((below[i], RealPlace(folder.Real, Path.GetFileName(Path.TrimEndingDirectorySeparator(below[i])))));
         }
         files.Sort(StringComparer.Ordinal);
         return [.. files.Select(file => (file, PackLabel(root, file)))];
     }
 
     /// <summary>
-    /// The real place of a folder. Below a parent, it starts as the real place of the parent with the name of the
-    /// folder. When that is a link, its target takes its place, and a target that is not a full path counts from
-    /// the real folder that holds the link (so <c>..</c> in a link means the parent of the real folder, not of
-    /// the way that the walk took). A target that is a link is followed too, up to <see cref="MaxLinkHops"/> times.
+    /// The real place of a path: the path that is left when each link in it is replaced by its target, part by
+    /// part from the start, as the system does when it opens a path. So two ways to one folder have one real
+    /// place, also when a link target passes through another link or holds <c>..</c>.
     /// </summary>
-    private static string RealPlace(string walked, string? parentReal)
+    /// <param name="realStart">A real place to start from, or null to start at the root of the path.</param>
+    /// <param name="path">The rest of the path: a full path when <paramref name="realStart"/> is null.</param>
+    /// <remarks>
+    /// The scan follows at most <see cref="MaxLinkHops"/> links for one path. Past that, and for a link that cannot
+    /// be read, the rest of the path counts as it is written. The walk still ends then: the system refuses a
+    /// path with too many links, so such a folder is not listed.
+    /// </remarks>
+    private static string RealPlace(string? realStart, string path)
     {
-        string real = parentReal is null
-            ? Path.GetFullPath(walked)
-            : Path.Combine(parentReal, Path.GetFileName(Path.TrimEndingDirectorySeparator(walked)));
-        for (int hop = 0; hop < MaxLinkHops; hop++)
+        char[] separators = [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar];
+        string real = realStart ?? Path.GetPathRoot(path) ?? string.Empty;
+        string rest = realStart is null ? path[real.Length..] : path;
+        // The parts that are still to come, the next one on top.
+        var parts = new Stack<string>(rest.Split(separators, StringSplitOptions.RemoveEmptyEntries).Reverse());
+        int hops = 0;
+        while (parts.TryPop(out string? part))
         {
-            string? target;
-            try
+            if (part == ".")
+                continue;
+            if (part == "..")
             {
-                target = new DirectoryInfo(real).LinkTarget;
+                // "real" has no link in it, so its parent is the folder above it.
+                real = Path.GetDirectoryName(real) ?? real;
+                continue;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+
+            string next = Path.Combine(real, part);
+            string? target = null;
+            if (hops < MaxLinkHops)
             {
-                // A link that cannot be read: the folder counts by the place that is known so far.
-                break;
+                try
+                {
+                    target = new DirectoryInfo(next).LinkTarget;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // A link that cannot be read: the part counts as it is written.
+                }
             }
             if (target is null)
-                break;
-            real = Path.GetFullPath(target, Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(real)) ?? real);
+            {
+                real = next;
+                continue;
+            }
+
+            // The target takes the place of the link. A full path starts again at its root. Another target counts
+            // from the real folder that holds the link. Its parts can be links too, so they go through this loop.
+            hops++;
+            if (Path.IsPathFullyQualified(target))
+            {
+                real = Path.GetPathRoot(target) ?? string.Empty;
+                target = target[real.Length..];
+            }
+            foreach (string targetPart in target.Split(separators, StringSplitOptions.RemoveEmptyEntries).Reverse())
+                parts.Push(targetPart);
         }
         return Path.TrimEndingDirectorySeparator(real);
     }
