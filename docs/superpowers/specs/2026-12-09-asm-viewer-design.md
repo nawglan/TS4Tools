@@ -166,11 +166,34 @@ The inspector is wider than the diagram at the start. A splitter between them ca
 - The list shows each result of `AsmValidator.Validate`: severity, rule, message, and the state when the problem
   belongs to one.
 - A click on a problem with a state selects that state.
-- The clip check (ASM041) uses the clip names of the open package only, through
-  `AsmValidationOptions`. The window has no game folder. The list says in one line that clips of the game are not
-  checked, so that a "not found" result is read correctly. The builder can instead leave the clip check off when
-  the clip names of the package are costly to get, and then the line says that clips are not checked.
+- The clip check (ASM041) is described in "Clip check".
 - An empty list shows "No problems found".
+
+### Clip check
+
+A state machine holds only the name of a clip. The game finds the clip resource (type `0x6B20C4F3`) whose instance
+ID is the FNV-64 hash of the lower-case name, sometimes with the top bit set. Nothing in the name or the ID says
+if the clip is of the game, of a pack or of a mod. So the viewer tests each name against two sets of clip IDs:
+
+1. The clips of the open package (from its index).
+2. The clips of the installed game (from the indexes of its packages).
+
+The results:
+
+- Found in this package, or found in the installed game: no problem. The content tree says where the clip was
+  found, with the pack folder for a game clip (for example `EP01`).
+- Found in neither: a warning, "not found in this package or in the installed game". The cause is a pack that
+  is not installed, or a clip in another package of the same mod. The message names both.
+
+The scan of the game reads package indexes only. It runs in the background, one time for each run of the
+application. The window opens at once with the result of the open package, and the problems and the marks
+update when the scan ends. Until then, and when the game is not found, a clip that is not in the package is a
+note and marks no state. A line above the list says which of the three cases holds: both checked, the game scan
+is running, or the game was not found.
+
+The game folder comes from a new setting (empty at the start). When the setting is empty, the tool asks the code
+that finds the game install (`GameFolders`, `GameFileTable` in `TS4Tools.Core`). The viewer never writes to the
+game folder.
 
 ### Copy as Mermaid
 
@@ -214,6 +237,9 @@ uses the same members.
 - The command: it reads text that is not committed, it does not commit, and it reports text that does not parse.
 - Window: one headless test that the window opens for an XML and for a binary state machine and shows a box for
   each state, in the style of the tests in `tests/TS4Tools.UI.Tests/Headless`.
+- Clip check: a clip in the package, a clip in the game with its pack, a clip in neither, the note while the
+  game is not checked, and the update when the scan ends. The tests use small packages that they build, not
+  the game.
 - No test compares pixels.
 - Real data: the view model builds without an exception for each state machine of the real-data corpus that the
   existing ASM real-data test uses.
@@ -229,7 +255,7 @@ uses the same members.
 - The curve of a backward connection and where a line meets a box.
 - The sizes and limits (window size, splitter position, zoom steps, when the tree opens fully).
 - The names of the new library members.
-- How the view model gets the clip names of the package.
+- The name of the setting for the game folder and where the settings dialog shows it.
 
 ## Decisions by the owner
 
@@ -242,7 +268,8 @@ uses the same members.
 - The menu command beside the model viewer, and no button in the text editor.
 - The window does not follow later changes of the resource.
 - "Copy as Mermaid" is in this step.
-- The clip check uses the open package only.
+- The clip check uses the open package and the installed game (the owner agreed on 2026-12-09). The game scan
+  runs in the background, and a new setting names the game folder.
 - `AsmIssue` gets the names of its states, and `asm check --json` gets the field `states`. A problem that is
   reported one time marks each state that it applies to.
 - The viewer shows text of the editor that is not committed, and never commits it.
