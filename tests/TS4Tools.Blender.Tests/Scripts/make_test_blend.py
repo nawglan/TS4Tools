@@ -18,6 +18,11 @@
 #                    first bone that has one (the frame range of the action, if one is set, stays)
 #   manual-range     the action of 'rig' gets a manual frame range of 0 to 99
 #   move-object      the object 'rig' is moved by 1 along x
+#   disable-viewport the object 'rig' is disabled in viewports and hidden (the monitor and the eye icon)
+#   exclude-collection the object 'rig' is only in a new collection 'excluded', which the view layer excludes
+#   python-driver    the location x of the first bone of 'rig' has a driver with a Python expression
+#   follower         a copy of 'rig' named 'rig_follow' with no action, whose bone b__L_Hand__ has a Copy Rotation
+#                    constraint to the bone b__R_Hand__ of 'rig'
 #   unassign-slot    the object 'rig' keeps its action but has no slot of it assigned
 
 import os
@@ -94,6 +99,44 @@ def move_object():
     rig().location.x += 1.0
 
 
+def disable_viewport():
+    obj = rig()
+    obj.hide_viewport = True
+    obj.hide_set(True)
+
+
+def exclude_collection():
+    obj = rig()
+    collection = bpy.data.collections.new("excluded")
+    bpy.context.scene.collection.children.link(collection)
+    collection.objects.link(obj)
+    for owner in list(obj.users_collection):
+        if owner != collection:
+            owner.objects.unlink(obj)
+    bpy.context.view_layer.layer_collection.children["excluded"].exclude = True
+
+
+def python_driver():
+    obj = rig()
+    bone = obj.pose.bones[0]
+    driver = bone.driver_add("location", 0).driver
+    driver.type = "SCRIPTED"
+    # Not a simple expression: Blender needs Python to evaluate it, and --disable-autoexec blocks that.
+    driver.expression = "__import__('math').sqrt(0.25)"
+
+
+def follower():
+    source = rig()
+    follow = source.copy()
+    follow.data = source.data.copy()
+    follow.name = "rig_follow"
+    follow.animation_data_clear()
+    bpy.context.scene.collection.objects.link(follow)
+    constraint = follow.pose.bones["b__L_Hand__"].constraints.new("COPY_ROTATION")
+    constraint.target = source
+    constraint.subtarget = "b__R_Hand__"
+
+
 def unassign_slot():
     rig().animation_data.action_slot = None
 
@@ -105,6 +148,10 @@ CHANGES = {
     "extend40": extend40,
     "manual-range": manual_range,
     "move-object": move_object,
+    "disable-viewport": disable_viewport,
+    "exclude-collection": exclude_collection,
+    "python-driver": python_driver,
+    "follower": follower,
     "unassign-slot": unassign_slot,
 }
 

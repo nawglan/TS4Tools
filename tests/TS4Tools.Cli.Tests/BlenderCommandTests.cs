@@ -844,6 +844,85 @@ public class BlenderCommandTests
     }
 
     [Fact]
+    public async Task Import_ArmatureDisabledInViewports_IsMadeVisibleAndReadRight()
+    {
+        var (blender, game) = RequireBlenderAndGame();
+        using var scratch = new Scratch();
+        var (package, blend) = await DanceTestBlendAsync(blender, game, scratch, "disable-viewport");
+        var output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, DanceKey, "--output", output,
+            "--blender", blender);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        var rig = await ReadRigAsync(package);
+        BlendComparison.AssertClipValuesEqual(
+            ClipAnimation.FromClip(await ReadClipAsync(package, DanceInstance), rig),
+            ClipAnimation.FromClip(await ReadClipAsync(output, DanceInstance), rig), 1e-3f, []);
+    }
+
+    [Fact]
+    public async Task Import_ArmatureInAnExcludedCollection_IsRefused()
+    {
+        var (blender, game) = RequireBlenderAndGame();
+        using var scratch = new Scratch();
+        var (package, blend) = await DanceTestBlendAsync(blender, game, scratch, "exclude-collection");
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, DanceKey, "--output",
+            scratch.PathOf("out.package"), "--blender", blender);
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Err.Should().StartWith("error: ").And.Contain("the armature 'rig' is not visible in the view layer")
+            .And.Contain("include its collection in the view layer");
+        File.Exists(scratch.PathOf("out.package")).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Import_PythonDriverThatDidNotRun_Warns()
+    {
+        var (blender, game) = RequireBlenderAndGame();
+        using var scratch = new Scratch();
+        var (package, blend) = await DanceTestBlendAsync(blender, game, scratch, "python-driver");
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, DanceKey, "--output",
+            scratch.PathOf("out.package"), "--blender", blender);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        run.Err.Should().Contain("warning: the file has scripts or drivers that did not run");
+    }
+
+    [Fact]
+    public async Task Import_ArmatureWithAConstraintAndNoAction_UsesTheActionAndTheConstraint()
+    {
+        // rig_follow has no action of its own. With --action, import assigns the action to it for the read, and the
+        // Copy Rotation constraint of b__L_Hand__ applies on top: only that bone differs from the clip.
+        const string hand = "b__L_Hand__";
+        var (blender, game) = RequireBlenderAndGame();
+        using var scratch = new Scratch();
+        var (package, blend) = await DanceTestBlendAsync(blender, game, scratch, "follower");
+        var output = scratch.PathOf("out.package");
+
+        var noAction = await CliRunner.RunAsync("blender", "import", blend, package, DanceKey, "--output", output,
+            "--armature", "rig_follow", "--blender", blender);
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, DanceKey, "--output", output,
+            "--armature", "rig_follow", "--action", DanceName, "--blender", blender);
+
+        noAction.Err.Should().Contain("error: the armature 'rig_follow' has no action; use --action");
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        var rig = await ReadRigAsync(package);
+        var expected = ClipAnimation.FromClip(await ReadClipAsync(package, DanceInstance), rig);
+        var actual = ClipAnimation.FromClip(await ReadClipAsync(output, DanceInstance), rig);
+        BlendComparison.AssertClipValuesEqual(expected, actual, 1e-3f, [hand]);
+        int bone = BlendComparison.BoneIndex(expected)[hand];
+        Enumerable.Range(0, expected.TickCount).Should().Contain(tick =>
+            Math.Abs(Dot(expected.RotationAt(bone, tick), actual.RotationAt(bone, tick))) < 0.99f,
+            "the constraint turns the hand");
+    }
+
+    private static float Dot((float X, float Y, float Z, float W) a, (float X, float Y, float Z, float W) b) =>
+        a.X * b.X + a.Y * b.Y + a.Z * b.Z + a.W * b.W;
+
+    [Fact]
     public async Task Export_GameSearch_TakesTheCopyOfTheDeltaBuild()
     {
         // The game reads ClientDeltaBuild*.package before ClientFullBuild*.package (Data/Client/Resource.cfg). The copy

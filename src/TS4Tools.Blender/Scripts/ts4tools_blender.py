@@ -174,6 +174,22 @@ def curve_key_counts(action, slot):
     return counts
 
 
+def make_visible(armature):
+    """Blender evaluates only the objects that the view layer shows: the pose of a hidden armature is the rest pose or
+    an old pose. In this session, which is never saved, the armature is made visible where one property of the object
+    hides it (disabled in viewports, or hidden with the eye icon). An armature that is still not visible (its
+    collection is excluded from the view layer or hidden) stops the read."""
+    armature.hide_viewport = False
+    try:
+        armature.hide_set(False)
+    except RuntimeError:
+        pass  # The object is not in the view layer; visible_get below says so.
+    bpy.context.view_layer.update()
+    if not armature.visible_get():
+        fail("the armature '" + armature.name + "' is not visible in the view layer, so Blender does not move it;"
+             " include its collection in the view layer and make the collection visible, then save the file")
+
+
 def key_frame_range(action, slot):
     """The first and the last frame that hold a key in the curves of the action for the slot, or None when the curves
     have no key. The keys give the length of a clip, as in a Sims 4 Studio file; a manual frame range of the action is
@@ -197,6 +213,7 @@ def mode_read(args):
 
     armature = find_armature(options.get("--armature"))
     action = find_action(armature, options.get("--action"))
+    make_visible(armature)
 
     scene = bpy.context.scene
     fps = scene.render.fps / scene.render.fps_base
@@ -253,6 +270,10 @@ def mode_read(args):
                 keys[i][2].append([tick] + s)
         tracks = [{"bone": i, "t": t, "r": r, "s": s} for i, (t, r, s) in enumerate(keys)]
         counts = curve_key_counts(action, slot)
+
+    if bpy.app.autoexec_fail:
+        print("TS4TOOLS-WARNING: the file has scripts or drivers that did not run (Blender runs with"
+              " --disable-autoexec), so the values can differ from what Blender shows", flush=True)
 
     document = {
         "format": "ts4tools-blender-exchange",
