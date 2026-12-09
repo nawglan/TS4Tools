@@ -53,6 +53,14 @@ internal static class ClipTestData
         IReadOnlyList<float>? palette = null) =>
         new(new ResourceKey(ClipResource.TypeId, 0, 1), BuildClipBytes(clipName, tickCount, channels, palette));
 
+    /// <summary>
+    /// A clip header (CLHD) with the given channels. A header has the clip layout, so it is built from
+    /// <see cref="BuildClipBytes"/>; its codec data is structured.
+    /// </summary>
+    public static ClipHeaderResource CreateHeader(string clipName, ushort tickCount, IReadOnlyList<TestChannel> channels,
+        IReadOnlyList<float>? palette = null) =>
+        new(new ResourceKey(ClipHeaderResource.TypeId, 0, 1), BuildClipBytes(clipName, tickCount, channels, palette));
+
     /// <summary>A clear-format rig with the given bones. Each bone gets the hash of its lower-case name.</summary>
     public static RigResource CreateRig(IReadOnlyList<TestBone> bones) =>
         new(new ResourceKey(RigResource.TypeId, 0, 1), BuildRigBytes(bones));

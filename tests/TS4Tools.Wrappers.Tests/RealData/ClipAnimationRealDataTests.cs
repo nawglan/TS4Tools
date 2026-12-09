@@ -85,6 +85,106 @@ public class ClipAnimationRealDataTests
         compared.Should().BeGreaterThanOrEqualTo(120);
     }
 
+    public static TheoryData<ulong> GameClips => new()
+    {
+        0x2200D68D84C323C0,   // dance
+        0x09FD43436D5E0B95,   // walk
+    };
+
+    /// <summary>
+    /// Encoding a game clip's own values back into it keeps every value within 1e-3, keeps the same bone channels and leaves
+    /// the IK channels alone. A wrong encoder, a wrong channel choice or a wrong replacement fails here.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(GameClips))]
+    public async Task GameClip_AppliedToItself_KeepsItsValues(ulong instance)
+    {
+        var gamePath = RealDataCorpus.GamePath("Data/Client/ClientFullBuild0.package");
+        Assert.SkipUnless(File.Exists(gamePath), "ClientFullBuild0.package not found");
+
+        await using var game = await DbpfPackage.OpenAsync(gamePath);
+        var rigEntry = game.Find(new ResourceKey(RigResource.TypeId, 0, AdultRigInstance));
+        rigEntry.Should().NotBeNull();
+        var rig = new RigResource(rigEntry!.Key, (await game.GetResourceDataAsync(rigEntry)).ToArray());
+        var original = await LoadClip(game, instance);
+        var target = await LoadClip(game, instance);
+
+        var before = ClipAnimation.FromClip(original, rig);
+        // A key at each tick for each bone, as an import from Blender gives.
+        var tracks = new List<ClipBoneTrack>();
+        for (int bone = 0; bone < before.Bones.Count; bone++)
+        {
+            var t = new ClipKey[before.TickCount];
+            var r = new ClipKey[before.TickCount];
+            var s = new ClipKey[before.TickCount];
+            for (int tick = 0; tick < before.TickCount; tick++)
+            {
+                var (tx, ty, tz) = before.TranslationAt(bone, tick);
+                var (rx, ry, rz, rw) = before.RotationAt(bone, tick);
+                var (sx, sy, sz) = before.ScaleAt(bone, tick);
+                t[tick] = new ClipKey((ushort)tick, tx, ty, tz, 0);
+                r[tick] = new ClipKey((ushort)tick, rx, ry, rz, rw);
+                s[tick] = new ClipKey((ushort)tick, sx, sy, sz, 0);
+            }
+            tracks.Add(new ClipBoneTrack(bone, t, r, s));
+        }
+        var imported = new ClipAnimation
+        {
+            TickCount = before.TickCount,
+            TickLength = before.TickLength,
+            Bones = before.Bones,
+            Tracks = tracks,
+        };
+
+        var result = imported.ApplyTo(target, new ClipApplyOptions(KeepIk: true));
+        var reparsed = new ClipResource(target.Key, target.Data);
+        reparsed.CodecData.HasStructuredData.Should().BeTrue();
+        var after = ClipAnimation.FromClip(reparsed, rig);
+
+        var boneHashes = before.Bones.Select(b => b.Hash).ToHashSet();
+        bool IsBoneChannel(ClipChannel c) => boneHashes.Contains(c.Target)
+            && c.SubTarget is ClipSubTargetType.Translation or ClipSubTargetType.Orientation or ClipSubTargetType.Scale;
+        reparsed.CodecData.Channels.Where(IsBoneChannel).Select(c => (c.Target, c.SubTarget)).Should().BeEquivalentTo(
+            original.CodecData.Channels.Where(IsBoneChannel).Select(c => (c.Target, c.SubTarget)));
+        result.BoneChannelsWritten.Should().Be(original.CodecData.Channels.Count(IsBoneChannel));
+        result.IkChannelsRemoved.Should().Be(0);
+        var ikBefore = original.CodecData.Channels.Where(c => c.SubTarget >= ClipSubTargetType.IKTargetWeightWorld).Select(Snapshot).ToArray();
+        ikBefore.Should().NotBeEmpty();
+        result.IkChannelsKept.Should().Be(ikBefore.Length);
+        reparsed.CodecData.Channels.Where(c => c.SubTarget >= ClipSubTargetType.IKTargetWeightWorld).Select(Snapshot)
+            .Should().Equal(ikBefore);
+        reparsed.CodecData.NumTicks.Should().Be(original.CodecData.NumTicks);
+        reparsed.Duration.Should().BeApproximately(original.Duration, 1e-6f);
+
+        for (int bone = 0; bone < before.Bones.Count; bone++)
+        {
+            string name = before.Bones[bone].Name;
+            for (int tick = 0; tick < before.TickCount; tick++)
+            {
+                Same(name, "translation", tick, Vector(before.TranslationAt(bone, tick)), Vector(after.TranslationAt(bone, tick)));
+                Same(name, "rotation", tick, Quaternion(before.RotationAt(bone, tick)), Quaternion(after.RotationAt(bone, tick)));
+                Same(name, "scale", tick, Vector(before.ScaleAt(bone, tick)), Vector(after.ScaleAt(bone, tick)));
+            }
+        }
+    }
+
+    private static float[] Vector((float X, float Y, float Z) v) => [v.X, v.Y, v.Z];
+
+    private static float[] Quaternion((float X, float Y, float Z, float W) q) => [q.X, q.Y, q.Z, q.W];
+
+    private static void Same(string bone, string what, int tick, float[] expected, float[] actual)
+    {
+        for (int i = 0; i < expected.Length; i++)
+        {
+            if (Math.Abs(expected[i] - actual[i]) > 1e-3f)
+                Assert.Fail($"{bone} {what} component {i} at tick {tick}: expected {expected[i]}, got {actual[i]}");
+        }
+    }
+
+    private static string Snapshot(ClipChannel c) =>
+        $"{c.Target:X8} {c.SubTarget} {c.ChannelType} {c.Offset} {c.Scale} " +
+        string.Join(";", c.Frames.Select(f => $"{f.StartTick},{f.Flags},{string.Join(",", f.Indices)}"));
+
     private static async Task<ClipResource> LoadClip(DbpfPackage package, ulong instance)
     {
         var entry = package.FindAll(e => e.Key.ResourceType == ClipType && e.Key.Instance == instance).SingleOrDefault();
