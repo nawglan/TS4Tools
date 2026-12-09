@@ -16,7 +16,6 @@ internal static class BlenderCommand
 {
     private const int DefaultTimeoutSeconds = 600;
     private const int MaxTimeoutSeconds = 86400;
-    private const string BasePackage = "ClientFullBuild0.package";
     private const string ClipHeaderPackage = "ClipHeader.package";
     private const ushort ZlibCompression = 0x5A42;
 
@@ -27,12 +26,13 @@ internal static class BlenderCommand
         $$"""
         Actions:
           blender check
-              Find Blender and print its version and path. Exit 1 when none is found.
+              Find Blender and print its version and path on stdout. Exit 1 when none is found.
           blender export [<package>] <clip> <out.blend> [--rig <name|key>] [--rigs <path>[,..]]
               Write a .blend with the rig and the animation of a clip, as Sims 4 Studio does: an
               armature 'rig', an action with the clip name, 30 frames per second, frame 0 is the
               first tick. <clip> is a resource key or a clip name. Without <package>, the clip is
-              looked for in the game folder (see below).
+              looked for in the game folder (see below). A clip whose tick is not 1/30 second is
+              refused.
           blender export-rig <rig> <out.blend> [--rigs <path>[,..]]
               Write a .blend with a rig and no animation. <rig> is a resource key or a rig name
               (auRig, cuRig, ...).
@@ -43,22 +43,37 @@ internal static class BlenderCommand
               <new.package>. The clip keeps its events, slot assignments and other data. The
               clip is read from <package>, else from each --base path. Without --base, it is read
               from the game folder after <package>. The output holds the resources of <package>
-              and the new clip, and nothing else of a --base path or the game. A clip header of the clip in the same package (for a
-              folder, also in its ClipHeader.package files) is updated and stored with it.
+              and the new clip, and nothing else of a --base path or the game. The clip header of
+              the clip is updated and stored with it: for a clip of <package>, the header in
+              <package>; for a clip of a folder, the header of the ClipHeader.package files below
+              that folder, else the one in the package of the clip. With no header, a warning.
 
-        The rig of a clip is --rig, else the rig of the actor letters at the start of the clip
-        name (the text before the first '_' and before a '2'): 'a' is auRig, 'c' is cuRig. The rig
-        is looked for in <package>, then in each --rigs path. Without --rigs, the search goes on
-        in the game folder: Data/Client/{{BasePackage}} first, then every other package of the
-        game. The game folder is the environment variable {{GameInstallLocator.EnvironmentVariable}}, else
-        the Steam library, the EA app entry or the default folder. A note on stderr names the
-        package of the clip and the game folder of the rig when they come from there.
+        Game order. The packages of a folder (the game folder, or a folder of --base or --rigs) are
+        read in the order of the game (Data/Client/Resource.cfg): ClipHeader.package, then
+        *DeltaBuild*.package, then *FullBuild*.package, then the others. So a clip or a rig that
+        has a newer copy in a delta build comes from the delta build, as in the game. A package
+        file that is given is read as it is.
+
+        The rig of a clip is --rig, else the rig of the actor of the clip name. The actor is in the
+        text before the first '_': in a name like 'a2c_..' the letters before the '2' are the first
+        actor and the letters after it the second actor. A name that ends in '_y' takes the second
+        actor, any other name the first. 'a' and 't' are auRig, 'c' is cuRig; other letters need
+        --rig. A note on stderr names the rig. The rig is looked for in <package>, then in each
+        --rigs path. Without --rigs, the search goes on in the game folder. The game folder is the
+        environment variable {{GameInstallLocator.EnvironmentVariable}}, else the Steam library,
+        the EA app entry or the default folder. A note on stderr names the package of the clip and
+        the game folder of the rig when they come from there.
 
         Import reads the armature --armature, or the only one in the file, and the action --action,
-        or the action of the armature. Each frame of the action is a tick, the first frame tick 0;
-        the scene must run at 30 frames per second. A bone gets a channel if the clip had one for
-        it, or if it moves away from its rest pose. IK channels are removed, as Sims 4 Studio does,
-        unless --keep-ik. The one line on stdout of import is
+        or the action of the armature. An armature with no action of its own (moved only by
+        constraints) needs --action: import assigns that action to the armature for the read, and
+        the constraints apply on top. The keys of the action give the length of the clip: the
+        first key is tick 0, the last key the last tick; a frame range set on the action does not
+        change that (a warning says when keys lie outside it). The scene must run at 30 frames
+        per second. A bone gets a channel if the clip had one for it, or if it moves away from its
+        rest pose. IK channels are removed, as Sims 4 Studio does, unless --keep-ik. A note says
+        when the tick count differs from the clip, and a warning counts the events of the clip
+        that lie after the new end (they are kept). The one line on stdout of import is
         'Wrote <new.package>: <key>, <ticks> ticks, <n> bone channels'.
 
         This is the only command that needs Blender. The tool looks for it in this order, and uses the
@@ -68,9 +83,10 @@ internal static class BlenderCommand
           3. 'blender' on PATH
 
         Blender runs in the background with --factory-startup and --disable-autoexec: the user's
-        Blender settings and add-ons are not used, and no script that a .blend file holds runs.
-        All messages, and the lines of Blender's output that the tool shows, go to stderr. The one
-        line on stdout of export is 'Wrote <out.blend>: <n> bones, <m> bones with curves, <ticks> ticks'.
+        Blender settings and add-ons are not used, and no script that a .blend file holds runs (a
+        warning says when the file has scripts or drivers that did not run). All messages, and the
+        lines of Blender's output that the tool shows, go to stderr. The one line on stdout of export
+        is 'Wrote <out.blend>: <n> bones, <m> bones with curves, <ticks> ticks'.
 
         Options:
           --blender <path>    The Blender executable.
@@ -351,7 +367,7 @@ internal static class BlenderCommand
             foreach (var path in ListPaths(list))
             {
                 searched.Add(path);
-                if (await FindInPackagesAsync(PackageFiles.PackagesOf(path, "--base"), key, context)
+                if (await FindInPackagesAsync(PackageFiles.PackagesInGameOrder(path, "--base"), key, context)
                         .ConfigureAwait(false) is { } found)
                 {
                     return new BaseClip(found.Package, found.Data,
@@ -371,33 +387,26 @@ internal static class BlenderCommand
     }
 
     /// <summary>
-    /// The packages that can hold the clip header of a clip in <paramref name="clipPackage"/>: that package, then the
-    /// ClipHeader.package files below <paramref name="folders"/>, the one in the folder of the clip package first. The
-    /// game keeps most headers with their clip and the others in ClipHeader.package files (see ClipHeaderResource).
-    /// Lazy, so that the search opens no package after the one that holds the header.
+    /// The packages that can hold the clip header of a clip in <paramref name="clipPackage"/>, in the order of the game
+    /// (<see cref="PackageFiles.InGameOrder"/>): the ClipHeader.package files below <paramref name="folders"/> (priority
+    /// -15) before the package of the clip (a delta or full build, -20 or -30). Without folders, only the package of the
+    /// clip. The game keeps most headers with their clip and in ClipHeader.package files (see ClipHeaderResource); other
+    /// packages are not searched, so that a clip with no header does not open every package of the game.
     /// </summary>
     private static IEnumerable<string> HeaderPackages(string clipPackage, IReadOnlyList<string> folders)
     {
-        var clipFull = Path.GetFullPath(clipPackage);
-        yield return clipPackage;
         if (folders.Count == 0)
-            yield break;
-
+            return [clipPackage];
         var options = new EnumerationOptions
         {
             MatchCasing = MatchCasing.CaseInsensitive,
             RecurseSubdirectories = true,
             IgnoreInaccessible = true,
         };
-        var files = folders.SelectMany(f => Directory.EnumerateFiles(f, ClipHeaderPackage, options))
-            .Select(Path.GetFullPath).Distinct(StringComparer.Ordinal)
-            .Where(f => !string.Equals(f, clipFull, StringComparison.Ordinal))
-            .Order(StringComparer.Ordinal).ToList();
-        var folder = Path.GetDirectoryName(clipFull);
-        foreach (var file in files.Where(f => string.Equals(Path.GetDirectoryName(f), folder, StringComparison.Ordinal)))
-            yield return file;
-        foreach (var file in files.Where(f => !string.Equals(Path.GetDirectoryName(f), folder, StringComparison.Ordinal)))
-            yield return file;
+        var clipFull = Path.GetFullPath(clipPackage);
+        var headers = folders.SelectMany(f => Directory.EnumerateFiles(f, ClipHeaderPackage, options))
+            .Where(f => !string.Equals(Path.GetFullPath(f), clipFull, StringComparison.Ordinal));
+        return PackageFiles.InGameOrder([.. headers, clipPackage]).Distinct(StringComparer.Ordinal);
     }
 
     /// <summary>The first clip header with the key in <paramref name="packages"/>, parsed, and its package, or null when
@@ -605,7 +614,7 @@ internal static class BlenderCommand
             foreach (var path in ListPaths(list))
             {
                 searched.Add(path);
-                if (await FindInPackagesAsync(PackageFiles.PackagesOf(path, "--rigs"), rig.Key, context)
+                if (await FindInPackagesAsync(PackageFiles.PackagesInGameOrder(path, "--rigs"), rig.Key, context)
                         .ConfigureAwait(false) is { } found)
                     return found;
             }
@@ -625,21 +634,11 @@ internal static class BlenderCommand
         return fromGame;
     }
 
-    /// <summary>The packages of the game: Data/Client/ClientFullBuild0.package first, then every other package of
-    /// <see cref="GameInstall.Roots"/>.</summary>
-    private static IEnumerable<string> GamePackages(GameInstall install)
-    {
-        var basePackage = Path.GetFullPath(Path.Combine(install.Path, "Data", "Client", BasePackage));
-        yield return basePackage;
-        foreach (var root in install.Roots)
-        {
-            foreach (var file in PackageFiles.PackagesOf(root, "game folder"))
-            {
-                if (!string.Equals(Path.GetFullPath(file), basePackage, StringComparison.Ordinal))
-                    yield return file;
-            }
-        }
-    }
+    /// <summary>The packages of the game below each of <see cref="GameInstall.Roots"/>, in the order of the game
+    /// (<see cref="PackageFiles.InGameOrder"/>): the first package that holds a key has the copy that the game uses.</summary>
+    private static IReadOnlyList<string> GamePackages(GameInstall install) =>
+        PackageFiles.InGameOrder(install.Roots.SelectMany(
+            root => Directory.EnumerateFiles(root, "*.package", SearchOption.AllDirectories)));
 
     /// <summary>The data of the resource with the key in the package (the package must be valid), or null.</summary>
     private static async Task<byte[]?> ReadFromPackageAsync(string path, ResourceKey key, CancellationToken ct)

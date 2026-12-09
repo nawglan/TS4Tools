@@ -63,7 +63,7 @@ public sealed class BlendBuildTests : IDisposable
         var studio = await ReadAsync(studioBlend);
 
         var copies = studio.Animation.Bones.Select(b => b.Name).Where(n => n.EndsWith(".001", StringComparison.Ordinal));
-        string[] skip = [.. EyelidBones, .. copies];
+        string[] skip = [.. copies];
         var byName = BoneIndex(built.Animation);
         foreach (var bone in studio.Animation.Bones.Where(b => !skip.Contains(b.Name)))
             AssertRestBone(studio.Animation, bone, built.Animation, byName, 1e-3f);

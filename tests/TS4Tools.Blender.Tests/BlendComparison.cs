@@ -4,6 +4,7 @@
 using AwesomeAssertions;
 using TS4Tools.Package;
 using TS4Tools.Wrappers;
+using TS4Tools.Wrappers.Tests.RealData;
 using Xunit;
 
 namespace TS4Tools.Blender.Tests;
@@ -19,9 +20,6 @@ internal static class BlendComparison
     public const ulong WalkClip = 0x09FD43436D5E0B95;
     public const string DanceSample = "a_motive_bladder_idle_dance.blend";
     public const string WalkSample = "a_loco_walk_avoidance_male_x.blend";
-
-    /// <summary>The bones that Sims 4 Studio changes when it exports.</summary>
-    public static readonly string[] EyelidBones = ["b__L_LoLid__", "b__R_LoLid__", "b__L_UpLid__", "b__R_UpLid__"];
 
     /// <summary>Skips the test without Blender; returns the path of the game package, or skips without it.</summary>
     public static string RequireBlenderAndGame()
@@ -48,10 +46,14 @@ internal static class BlendComparison
             CancellationToken.None);
     }
 
+    /// <summary>The copy of the rig that the game uses (<see cref="GameCopies"/>); <paramref name="gamePath"/> is the
+    /// path of <see cref="GamePackage"/>.</summary>
     public static async Task<RigResource> LoadRig(string gamePath, ulong instance)
     {
-        await using var game = await DbpfPackage.OpenAsync(gamePath);
-        return await LoadRig(game, instance);
+        var key = new ResourceKey(RigResource.TypeId, 0, instance);
+        var data = await GameCopies.ReadAsync(GameDirOf(gamePath), key);
+        data.Should().NotBeNull($"rig {instance:X16} is in the game");
+        return new RigResource(key, data!);
     }
 
     public static async Task<RigResource> LoadRig(DbpfPackage game, ulong instance)
@@ -61,16 +63,20 @@ internal static class BlendComparison
         return new RigResource(entry!.Key, (await game.GetResourceDataAsync(entry)).ToArray());
     }
 
-    /// <summary>The decoded game clip on the adult rig.</summary>
+    /// <summary>The decoded game clip on the adult rig: the copies that the game uses (<see cref="GameCopies"/>), which
+    /// are the ones that Sims 4 Studio exports. <paramref name="gamePath"/> is the path of <see cref="GamePackage"/>.</summary>
     public static async Task<ClipAnimation> LoadGameClip(string gamePath, ulong clipInstance)
     {
-        await using var game = await DbpfPackage.OpenAsync(gamePath);
-        var rig = await LoadRig(game, AdultRig);
-        var entry = game.Find(new ResourceKey(ClipType, 0, clipInstance));
-        entry.Should().NotBeNull();
-        var clip = new ClipResource(entry!.Key, (await game.GetResourceDataAsync(entry)).ToArray());
-        return ClipAnimation.FromClip(clip, rig);
+        var rig = await LoadRig(gamePath, AdultRig);
+        var key = new ResourceKey(ClipType, 0, clipInstance);
+        var data = await GameCopies.ReadAsync(GameDirOf(gamePath), key);
+        data.Should().NotBeNull($"clip {clipInstance:X16} is in the game");
+        return ClipAnimation.FromClip(new ClipResource(key, data!), rig);
     }
+
+    /// <summary>The game folder of the path of <see cref="GamePackage"/> (Data/Client/ClientFullBuild0.package).</summary>
+    public static string GameDirOf(string gamePath) =>
+        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(gamePath)!, "..", ".."));
 
     /// <summary>True when the bone or a bone above it has a scale component of zero at the tick.</summary>
     public static bool UnderZeroScale(ClipAnimation animation, int bone, int tick)

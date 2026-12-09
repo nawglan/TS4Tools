@@ -51,7 +51,7 @@ public class BlendReadTests
 
         var content = await ReadAsync(blend);
 
-        AssertPosesEqual(expected, content.Animation, 1e-3f, EyelidBones, withScale: false);
+        AssertPosesEqual(expected, content.Animation, 1e-3f, [], withScale: false);
     }
 
     [Fact]
@@ -99,7 +99,7 @@ public class BlendReadTests
 
             content.Warnings.Should().ContainSingle().Which.Should()
                 .Be("the armature 'rig' has no slot of the action 'a_motive_bladder_idle_dance_x' assigned; the slot 'OBa_motive_bladder_idle_dance_x' is used");
-            AssertPosesEqual(expected, content.Animation, 1e-3f, EyelidBones, withScale: false);
+            AssertPosesEqual(expected, content.Animation, 1e-3f, [], withScale: false);
             content.CurveKeyCounts.Should().HaveCount(97);
         }
         finally

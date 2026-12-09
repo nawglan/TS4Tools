@@ -8,15 +8,15 @@ namespace TS4Tools.Wrappers.Tests.RealData;
 
 /// <summary>
 /// A game clip and the copy that Sims 4 Studio wrote store different numbers for the same movement. Both must decode to the
-/// same values, so a decoder with a wrong offset, scale or bit layout fails here. Skipped when the game or the sample
-/// file is absent.
+/// same values, so a decoder with a wrong offset, scale or bit layout fails here. The game clip is the copy that the game
+/// uses (<see cref="GameCopies"/>: the delta build before the full build), which is the one that Sims 4 Studio read.
+/// Skipped when the game or the sample file is absent.
 /// </summary>
 [Trait("Category", "RealData")]
 public class ClipAnimationRealDataTests
 {
     private const uint ClipType = 0x6B20C4F3;
     private const ulong AdultRigInstance = 0xD057FCC534C1BCBB;
-    private static readonly string[] EyelidBones = ["b__L_LoLid__", "b__R_LoLid__", "b__L_UpLid__", "b__R_UpLid__"];
 
     public static TheoryData<ulong, ulong> Pairs => new()
     {
@@ -33,13 +33,10 @@ public class ClipAnimationRealDataTests
         Assert.SkipUnless(File.Exists(gamePath), "ClientFullBuild0.package not found");
         Assert.SkipUnless(studioPath is not null, "tmp3.package not found");
 
-        await using var game = await DbpfPackage.OpenAsync(gamePath);
         await using var studio = await DbpfPackage.OpenAsync(studioPath!);
 
-        var rigEntry = game.Find(new ResourceKey(RigResource.TypeId, 0, AdultRigInstance));
-        rigEntry.Should().NotBeNull();
-        var rig = new RigResource(rigEntry!.Key, (await game.GetResourceDataAsync(rigEntry)).ToArray());
-        var gameClip = await LoadClip(game, gameInstance);
+        var rig = await LoadGameRigAsync();
+        var gameClip = await LoadGameClipAsync(gameInstance);
         var studioClip = await LoadClip(studio, studioInstance);
 
         var a = ClipAnimation.FromClip(gameClip, rig);
@@ -66,7 +63,7 @@ public class ClipAnimationRealDataTests
                 }
             }
 
-            if (ta.Rotation is not null && tb.Rotation is not null && !EyelidBones.Contains(name))
+            if (ta.Rotation is not null && tb.Rotation is not null)
             {
                 compared++;
                 for (int tick = 0; tick < ticks; tick++)
@@ -102,12 +99,9 @@ public class ClipAnimationRealDataTests
         var gamePath = RealDataCorpus.GamePath("Data/Client/ClientFullBuild0.package");
         Assert.SkipUnless(File.Exists(gamePath), "ClientFullBuild0.package not found");
 
-        await using var game = await DbpfPackage.OpenAsync(gamePath);
-        var rigEntry = game.Find(new ResourceKey(RigResource.TypeId, 0, AdultRigInstance));
-        rigEntry.Should().NotBeNull();
-        var rig = new RigResource(rigEntry!.Key, (await game.GetResourceDataAsync(rigEntry)).ToArray());
-        var original = await LoadClip(game, instance);
-        var target = await LoadClip(game, instance);
+        var rig = await LoadGameRigAsync();
+        var original = await LoadGameClipAsync(instance);
+        var target = await LoadGameClipAsync(instance);
 
         var before = ClipAnimation.FromClip(original, rig);
         // A key at each tick for each bone, as an import from Blender gives.
@@ -184,6 +178,22 @@ public class ClipAnimationRealDataTests
     private static string Snapshot(ClipChannel c) =>
         $"{c.Target:X8} {c.SubTarget} {c.ChannelType} {c.Offset} {c.Scale} " +
         string.Join(";", c.Frames.Select(f => $"{f.StartTick},{f.Flags},{string.Join(",", f.Indices)}"));
+
+    private static async Task<RigResource> LoadGameRigAsync()
+    {
+        var key = new ResourceKey(RigResource.TypeId, 0, AdultRigInstance);
+        var data = await GameCopies.ReadAsync(RealDataCorpus.GameDir, key);
+        data.Should().NotBeNull();
+        return new RigResource(key, data!);
+    }
+
+    private static async Task<ClipResource> LoadGameClipAsync(ulong instance)
+    {
+        var key = new ResourceKey(ClipType, 0, instance);
+        var data = await GameCopies.ReadAsync(RealDataCorpus.GameDir, key);
+        data.Should().NotBeNull($"clip {instance:X16} is in the game");
+        return new ClipResource(key, data!);
+    }
 
     private static async Task<ClipResource> LoadClip(DbpfPackage package, ulong instance)
     {

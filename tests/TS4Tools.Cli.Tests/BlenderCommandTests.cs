@@ -8,6 +8,7 @@ using TS4Tools.Privacy;
 using TS4Tools.Wrappers;
 using TS4Tools.Wrappers.Hashing;
 using TS4Tools.Wrappers.Tests;
+using TS4Tools.Wrappers.Tests.RealData;
 using Xunit;
 
 namespace TS4Tools.Cli.Tests;
@@ -123,7 +124,7 @@ public class BlenderCommandTests
         var run = await CliRunner.RunAsync("blender", "export", DanceName, output, "--blender", blender!);
 
         run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
-        run.Err.Should().Contain($"note: clip {DanceKey} from {Path.Combine(install!.Path, "Data", "Client", "ClientFullBuild0.package")}");
+        run.Err.Should().MatchRegex($@"note: clip {DanceKey} from {Regex.Escape(Path.Combine(install!.Path, "Data", "Client", "ClientDeltaBuild"))}\d\.package");
         run.Out.Should().Contain(", 166 ticks");
     }
 
@@ -307,7 +308,7 @@ public class BlenderCommandTests
 
         run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
         run.Out.Should().MatchRegex($@"^Wrote {Regex.Escape(output)}: {DanceKey}, 166 ticks, \d+ bone channels\r?\n$");
-        run.Err.Should().Contain("note: removed 45 IK channels (use --keep-ik to keep them)")
+        run.Err.Should().Contain("note: removed 21 IK channels (use --keep-ik to keep them)")
             .And.NotContain("warning:");
         var result = await ReadClipAsync(output, DanceInstance);
         result.CodecData.Channels.Should().NotContain(c => IsIk(c.SubTarget));
@@ -334,7 +335,7 @@ public class BlenderCommandTests
         var original = await ReadClipAsync(package, DanceInstance);
         var result = await ReadClipAsync(output, DanceInstance);
         var ik = original.CodecData.Channels.Where(c => IsIk(c.SubTarget)).ToList();
-        ik.Should().HaveCount(45);
+        ik.Should().HaveCount(21);
         result.CodecData.Channels.Where(c => IsIk(c.SubTarget)).Select(ChannelText)
             .Should().Equal(ik.Select(ChannelText));
     }
@@ -459,7 +460,7 @@ public class BlenderCommandTests
             "--output", output, "--blender", blender);
 
         run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
-        run.Err.Should().Contain($"note: clip {DanceKey} from {Path.GetFullPath(game)}")
+        run.Err.Should().MatchRegex($@"note: clip {DanceKey} from {Regex.Escape(Path.Combine(gameDir, "Data", "Client", "ClientDeltaBuild"))}\d\.package")
             .And.Contain($"the game folder {gameDir} (test)");
         await using var result = await DbpfPackage.OpenAsync(output);
         result.Find(new ResourceKey(ClipResource.TypeId, 0, DanceInstance)).Should().NotBeNull();
@@ -509,7 +510,7 @@ public class BlenderCommandTests
         BlendComparison.AssertClipValuesEqual(
             ClipAnimation.FromClip(await ReadClipAsync(package, DanceInstance), rig),
             ClipAnimation.FromClip(await ReadClipAsync(output, DanceInstance), rig), 2e-3f,
-            BlendComparison.EyelidBones, withScale: false);
+            [], withScale: false);
         new FileInfo(sample!).Length.Should().Be(sampleLength);
     }
 
@@ -804,6 +805,127 @@ public class BlenderCommandTests
         BlendComparison.AssertClipValuesEqual(expected, actual, 1e-6f, []);
     }
 
+    [Fact]
+    public async Task Export_GameSearch_TakesTheCopyOfTheDeltaBuild()
+    {
+        // The game reads ClientDeltaBuild*.package before ClientFullBuild*.package (Data/Client/Resource.cfg). The copy
+        // in the full build cannot be decoded, so taking it would stop with an error about its channel type.
+        using var scratch = new Scratch();
+        var gameDir = scratch.PathOf("game");
+        var client = Path.Combine(gameDir, "Data", "Client");
+        Directory.CreateDirectory(client);
+        await ClipPackageAsync(Path.Combine(client, "ClientFullBuild0.package"), "a_test", withRig: true,
+            ClipChannelType.F4HighPrecisionNormalizedQuaternion);
+        var delta = await ClipPackageAsync(Path.Combine(client, "ClientDeltaBuild0.package"), "a_test", withRig: true);
+        var install = new GameInstall(gameDir, [gameDir], "test");
+
+        var run = await RunWithGameCapturedAsync(() => install, "export", "a_test", scratch.PathOf("out.blend"),
+            "--blender", "/no/such/blender");
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Err.Should().Contain($"note: clip {TestClipKey("a_test")} from {delta}").And.Contain("/no/such/blender")
+            .And.NotContain("F4HighPrecisionNormalizedQuaternion");
+    }
+
+    [Fact]
+    public async Task Import_BaseFolder_TakesTheCopyOfTheDeltaBuild()
+    {
+        // In ordinal order full/ClientFullBuild0.package comes first; its copy is not a valid clip.
+        using var scratch = new Scratch();
+        var blend = scratch.PathOf("in.blend");
+        await File.WriteAllTextAsync(blend, "Blender does not start");
+        var package = await TestPackages.StblPackageAsync(scratch.PathOf("mod.package"), 1);
+        Directory.CreateDirectory(scratch.PathOf("base", "full"));
+        Directory.CreateDirectory(scratch.PathOf("base", "later"));
+        await TestPackages.CreateAsync(scratch.PathOf("base", "full", "ClientFullBuild0.package"),
+            [new(new ResourceKey(ClipResource.TypeId, 0, FNV64CLIP.GetHash("a_test")), [1, 2, 3, 4])]);
+        await ClipPackageAsync(scratch.PathOf("base", "later", "ClientDeltaBuild0.package"), "a_test", withRig: true);
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, "a_test", "--output",
+            scratch.PathOf("out.package"), "--base", scratch.PathOf("base"), "--blender", "/no/such/blender");
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Err.Should().Contain("/no/such/blender").And.NotContain("not a valid clip");
+    }
+
+    [Fact]
+    public async Task Import_BaseFolder_ReadsTheHeaderOfClipHeaderPackageFirst()
+    {
+        // The game reads ClipHeader.package (priority -15) before the delta build that holds the clip (-20). The header
+        // in ClipHeader.package is not valid, so the error shows that it was read; the one next to the clip is valid.
+        using var scratch = new Scratch();
+        var blend = scratch.PathOf("in.blend");
+        await File.WriteAllTextAsync(blend, "Blender does not start");
+        var package = await TestPackages.StblPackageAsync(scratch.PathOf("mod.package"), 1);
+        Directory.CreateDirectory(scratch.PathOf("base"));
+        var headerKey = new ResourceKey(ClipHeaderResource.TypeId, 0, FNV64CLIP.GetHash("a_test"));
+        await ClipPackageAsync(scratch.PathOf("base", "ClientDeltaBuild0.package"), "a_test", withRig: true,
+            headerName: "a_test");
+        var headers = await TestPackages.CreateAsync(scratch.PathOf("base", "ClipHeader.package"),
+            [new(headerKey, [1, 2, 3, 4])]);
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, "a_test", "--output",
+            scratch.PathOf("out.package"), "--base", scratch.PathOf("base"), "--blender", "/no/such/blender");
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Err.Should().StartWith("error: ").And.Contain($"clip header {KeyFormat.Compact(headerKey)} in {headers}");
+    }
+
+    [Fact]
+    public async Task Import_BaseFolder_StoresTheHeaderOfClipHeaderPackage()
+    {
+        // The clip package has an older header too; the output holds the one of ClipHeader.package, with the new
+        // tick count.
+        var blender = BlenderPath;
+        Assert.SkipWhen(blender is null, $"{BlenderLocator.EnvironmentVariable} is not set");
+        using var scratch = new Scratch();
+        Directory.CreateDirectory(scratch.PathOf("base"));
+        var clipPackage = await ClipPackageAsync(scratch.PathOf("base", "ClientDeltaBuild0.package"), "a_test",
+            withRig: true, headerName: "a_test_old_header");
+        var headerKey = new ResourceKey(ClipHeaderResource.TypeId, 0, FNV64CLIP.GetHash("a_test"));
+        await TestPackages.CreateAsync(scratch.PathOf("base", "ClipHeader.package"),
+            [new(headerKey, ClipTestData.BuildClipBytes("a_test", 9, []))]);
+        var blend = scratch.PathOf("test.blend");
+        var export = await CliRunner.RunAsync("blender", "export", clipPackage, "a_test", blend, "--blender", blender!);
+        export.ExitCode.Should().Be(ExitCodes.Success, export.Err);
+        var package = await TestPackages.StblPackageAsync(scratch.PathOf("mod.package"), 1);
+        var output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, "a_test", "--output", output,
+            "--base", scratch.PathOf("base"), "--blender", blender!);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        var header = await ReadHeaderAsync(output, headerKey.Instance);
+        header.Should().NotBeNull();
+        header!.ClipName.Should().Be("a_test");
+        header.CodecData.NumTicks.Should().Be(4);
+    }
+
+    [Fact]
+    public async Task Export_GameSearch_DanceClipIsTheCopyThatTheGameUses()
+    {
+        // All clips of ClientFullBuild0 have a newer copy in ClientDeltaBuild0-8. The game uses the delta copy of the
+        // dance clip: 152 channels, 21 of them IK (the full build copy has 176 and 45).
+        var install = GameInstallLocator.Find();
+        Assert.SkipWhen(install is null, "no game install is found (TS4TOOLS_GAME_DIR)");
+        using var scratch = new Scratch();
+
+        var run = await CliRunner.RunAsync("blender", "export", DanceName, scratch.PathOf("dance.blend"),
+            "--blender", "/no/such/blender");
+
+        var note = Regex.Match(run.Err, $"note: clip {DanceKey} from (.+)\\r?\\n");
+        note.Success.Should().BeTrue(run.Err);
+        var from = note.Groups[1].Value;
+        Path.GetFileName(from).Should().StartWith("ClientDeltaBuild");
+        var clip = await ReadClipAsync(from, DanceInstance);
+        clip.CodecData.Channels.Should().HaveCount(152);
+        clip.CodecData.Channels.Count(c => IsIk(c.SubTarget)).Should().Be(21);
+    }
+
+    /// <summary>The compact key of the test clip with the name.</summary>
+    private static string TestClipKey(string clipName) =>
+        KeyFormat.Compact(new ResourceKey(ClipResource.TypeId, 0, FNV64CLIP.GetHash(clipName)));
+
     /// <summary>The length, write time and bytes of a file, to show that a command did not change it.</summary>
     private static async Task<(long Length, DateTime Written, string Bytes)> FileStateAsync(string path)
     {
@@ -818,27 +940,25 @@ public class BlenderCommandTests
         $"{channel.Target:X8} {channel.SubTarget} {channel.ChannelType} {channel.Offset} {channel.Scale} {channel.Frames.Count}";
 
     /// <summary>
-    /// A package in a temporary folder with the dance clip, its header and auRig, copied from the game package. The game
-    /// package is opened read-only.
+    /// A package in a temporary folder with the dance clip, its header and auRig: the copies that the game uses
+    /// (<see cref="GameCopies"/>, the delta build before the full build), which Sims 4 Studio exports too. The game
+    /// packages are opened read-only. <paramref name="game"/> is the path of Data/Client/ClientFullBuild0.package.
     /// </summary>
     private static async Task<string> DancePackageAsync(string game, string path)
     {
         List<TestResource> resources = [];
-        await using (var source = await DbpfPackage.OpenAsync(game, readWrite: false))
+        ResourceKey[] keys =
+        [
+            new(ClipResource.TypeId, 0, DanceInstance),
+            new(ClipHeaderResource.TypeId, 0, DanceInstance),
+            new(RigResource.TypeId, 0, FnvHash.Fnv64Lower("auRig")),
+        ];
+        foreach (var key in keys)
         {
-            ResourceKey[] keys =
-            [
-                new(ClipResource.TypeId, 0, DanceInstance),
-                new(ClipHeaderResource.TypeId, 0, DanceInstance),
-                new(RigResource.TypeId, 0, FnvHash.Fnv64Lower("auRig")),
-            ];
-            foreach (var key in keys)
-            {
-                if (source.Find(key) is { } entry)
-                    resources.Add(new(key, (await source.GetResourceDataAsync(entry)).ToArray()));
-            }
+            if (await GameCopies.ReadAsync(BlendComparison.GameDirOf(game), key) is { } data)
+                resources.Add(new(key, data));
         }
-        resources.Should().Contain(r => r.Key.ResourceType == ClipResource.TypeId);
+        resources.Should().HaveCount(3);
         return await TestPackages.CreateAsync(path, resources);
     }
 
@@ -924,10 +1044,10 @@ public class BlenderCommandTests
     /// <summary>
     /// A package with a clip named <paramref name="clipName"/> (instance from its name) that has one rotation channel
     /// of <paramref name="rotationType"/> on the second bone of a two-bone rig, and, with <paramref name="withRig"/>,
-    /// that rig as auRig.
+    /// that rig as auRig, and, with <paramref name="headerName"/>, a clip header with that clip name and no channels.
     /// </summary>
     private static async Task<string> ClipPackageAsync(string path, string clipName, bool withRig,
-        ClipChannelType rotationType = ClipChannelType.F4SuperHighPrecisionQuaternion)
+        ClipChannelType rotationType = ClipChannelType.F4SuperHighPrecisionQuaternion, string? headerName = null)
     {
         TestBone[] bones =
         [
@@ -943,6 +1063,11 @@ public class BlenderCommandTests
         List<TestResource> resources = [new(new ResourceKey(ClipResource.TypeId, 0, FNV64CLIP.GetHash(clipName)), clip)];
         if (withRig)
             resources.Add(new(new ResourceKey(RigResource.TypeId, 0, FnvHash.Fnv64Lower("auRig")), ClipTestData.BuildRigBytes(bones)));
+        if (headerName is not null)
+        {
+            resources.Add(new(new ResourceKey(ClipHeaderResource.TypeId, 0, FNV64CLIP.GetHash(clipName)),
+                ClipTestData.BuildClipBytes(headerName, 4, [])));
+        }
         return await TestPackages.CreateAsync(path, resources);
     }
 }

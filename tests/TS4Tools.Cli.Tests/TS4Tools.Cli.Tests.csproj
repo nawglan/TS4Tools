@@ -56,6 +56,7 @@
     <!-- The Blender test helpers (one copy of each): the rule that finds the Sims 4 Studio samples, the outside files
          and the comparison of bone values, and the maker of changed test .blend files with its script. -->
     <Compile Include="..\TS4Tools.Wrappers.Tests\RealData\S4sSamples.cs" Link="S4sSamples.cs" />
+    <Compile Include="..\TS4Tools.Wrappers.Tests\RealData\GameCopies.cs" Link="GameCopies.cs" />
     <Compile Include="..\TS4Tools.Blender.Tests\BlenderTestEnv.cs" Link="BlenderTestEnv.cs" />
     <Compile Include="..\TS4Tools.Blender.Tests\BlendComparison.cs" Link="BlendComparison.cs" />
     <Compile Include="..\TS4Tools.Blender.Tests\TestBlendMaker.cs" Link="TestBlendMaker.cs" />
