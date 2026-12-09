@@ -35,6 +35,10 @@ a new selector on a parameter, with one choice for each of "values" (default: ea
 one choice. "selector" names the selector (its parameter, its unique_id, "random" or "#n") and is not needed when the
 state has one. "old-clip" names the clip to replace when a choice plays more than one.
 
+A number ("#n") is a position, and an edit that adds or removes a choice can change the numbers. In a file with
+more than one edit, name a selector by its unique_id or parameter and a choice by its value, which do not change.
+Each of "values" is one label. For a choice with several labels, use "add-choice" with a "value" such as "child,teen".
+
 Edits that this script makes with lxml ("select" is an XPath expression, relative to the ASM root):
 
     {"op": "set-attr", "select": ".//Controller[@target='x']", "attr": "mask", "value": "UpperBody"}
@@ -258,7 +262,12 @@ def apply_edit(index: int, edit: dict, machines: list[pathlib.Path], work: pathl
         if op == "set-choice-clip":
             arguments += ["--clip", values[2]]
         if op == "add-selector" and edit.get("values"):
-            arguments += ["--values", ",".join(as_list(edit["values"], where, "values"))]
+            # The tool splits --values at each comma, so a value with a comma would become two choices.
+            choice_values = as_list(edit["values"], where, "values")
+            if any("," in value for value in choice_values):
+                raise BatchError(f"{where} ({op}): a value in \"values\" has a comma; add-selector makes one choice "
+                                 "for each label (use add-choice for a choice with several labels)")
+            arguments += ["--values", ",".join(choice_values)]
         if op in ("add-choice", "remove-choice", "set-choice-clip"):
             options = {"add-choice": ("selector", "like", "clip", "old-clip"), "remove-choice": ("selector",),
                        "set-choice-clip": ("selector", "old-clip")}[op]

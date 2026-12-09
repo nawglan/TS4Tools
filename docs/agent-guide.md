@@ -652,18 +652,24 @@ of each state with a number (`#n`) and, for each choice, its value and what it h
 - `ts4tools asm add-selector <path> <state> <parameter> [--values <value>[,..]]`: puts the content of a state into a
   new `ParameterSelector` with one choice for each label of the parameter, or for each of `--values`. Each choice
   holds a copy of the content with its own `unique_id` values, so the state plays as before until you change a choice.
+  Each value of `--values` is one label. The option cannot make a choice with several labels (`child,teen`).
 - `ts4tools asm add-choice <path> <state> <value> [--selector <selector>] [--like <choice>] [--clip <clip>]
   [--old-clip <clip>]`: adds a choice as a copy of `--like` (default: the last choice), with new `unique_id` values.
-  `--clip` sets its clip. For a `RandomSelector`, `<value>` is the weight.
+  `--clip` sets its clip. For a `RandomSelector`, `<value>` is the weight. A `<value>` can hold several labels with
+  commas (`child,teen`), as game files do. The command refuses a label that a choice of the selector has already.
 - `ts4tools asm set-choice-clip <path> <state> <choice> --clip <clip> [--selector <selector>] [--old-clip <clip>]`:
   plays another clip in one choice and in all below it. A `Reference` in the choice to content that plays the clip is
-  first replaced by a copy of that content, so that no other choice changes. `--old-clip` names the clip to replace
-  when the choice plays more than one.
+  first replaced by a copy of that content, so that no other choice changes. A `Reference` of another choice to
+  content in this choice that plays the clip is replaced by a copy too, and that copy keeps the old clip. `--old-clip`
+  names the clip to replace when the choice plays more than one.
 - `ts4tools asm remove-choice <path> <state> <choice> [--selector <selector>]`: removes a choice. It refuses the only
   choice of a selector and a choice that a `Reference` of another choice points into.
 
 `--selector` is the parameter of the selector, its `unique_id`, `random`, or `#n`. It is not needed when the state
-has one selector. A `<choice>` is its value or `#n`. With `--clips`, `add-choice` and `set-choice-clip` refuse a clip
+has one selector. A `<choice>` is its full value (`child,teen` for a choice with two labels) or `#n`. A number (`#n`)
+is a position, and an edit that adds or removes a choice can change the numbers. Run `asm selectors` again after
+each edit before you use a number, or use the `unique_id` of the selector and the value of the choice, which do not
+change. With `--clips`, `add-choice` and `set-choice-clip` refuse a clip
 that is not found.
 
 In an unpack folder, `rename-state` and `rename-actor` also change the tuning files that name the state machine

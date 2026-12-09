@@ -52,9 +52,12 @@ internal static class AsmCommand
         PostureSelector by the posture of an actor, a RandomSelector by chance. --selector names the
         selector: its parameter, its unique_id, 'random', or '#n' (the number that 'asm selectors'
         prints). It is not needed when the state has one selector. A <choice> is its value or '#n'.
+        A number is a position: an edit that adds or removes a choice can change it, so run
+        'asm selectors' again before you use a number after an edit.
         For a RandomSelector, the <value> of add-choice is the weight of the new choice.
         Choices can share content with a Reference. set-choice-clip first gives the choice its own
-        copy of that content, so that no other choice changes.
+        copy of that content, and gives a choice that points into the changed choice a copy with
+        the old clip, so that no other choice changes.
 
         clone-state gives the copy new unique_id values. Change the copy with --swap-clip and --set, or
         later with replace-clip --state <new>. add-state copies the attributes of the last state and

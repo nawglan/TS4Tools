@@ -83,13 +83,15 @@ public sealed partial class AsmDocument
     /// <param name="state">The state that holds the selector.</param>
     /// <param name="selector">
     /// Which selector: <c>#n</c> (its <see cref="AsmSelector.Index"/>), its <c>unique_id</c>, its parameter, or
-    /// <c>random</c>. Null when the state has one selector.
+    /// <c>random</c>. Null when the state has one selector. A number (<c>#n</c>) is a position: an edit that adds
+    /// or removes a choice can change it, so read it again with <see cref="SelectorsOf"/> after each edit. A
+    /// <c>unique_id</c> does not change.
     /// </param>
     /// <param name="value">
     /// The parameter value or posture of the new choice. For a <c>RandomSelector</c>, the weight, or null to keep
     /// the weight of the copied choice.
     /// </param>
-    /// <param name="like">The choice to copy: its value or <c>#n</c>. Null for the last choice.</param>
+    /// <param name="like">The choice to copy: its full value (<c>child,teen</c>) or <c>#n</c>. Null for the last choice.</param>
     /// <returns>The <see cref="AsmChoice.Index"/> of the new choice.</returns>
     /// <exception cref="AsmEditException">
     /// The state, the selector or the choice to copy is not found, the selector has no choice, or it has a choice
@@ -106,8 +108,14 @@ public sealed partial class AsmDocument
         {
             if (string.IsNullOrEmpty(value))
                 throw new AsmEditException("the new choice needs a value");
-            if (choices.Any(c => Attr(c, "value") == value))
-                throw new AsmEditException($"the selector has a choice '{value}' already");
+            // A value can hold several labels ("child,teen"); a label must select one choice only.
+            var labels = LabelsOf(value);
+            if (labels.Length == 0 || labels.Any(l => l.Length == 0))
+                throw new AsmEditException($"'{value}' has an empty label");
+            if (labels.Distinct(StringComparer.Ordinal).Count() != labels.Length)
+                throw new AsmEditException($"'{value}' has a label twice");
+            if (choices.FirstOrDefault(c => LabelsOf(Attr(c, "value")).Intersect(labels, StringComparer.Ordinal).Any()) is { } taken)
+                throw new AsmEditException($"the selector has a choice '{Attr(taken, "value")}' already");
         }
         var source = like is null ? choices[^1] : FindChoice(element, like);
 
@@ -150,7 +158,8 @@ public sealed partial class AsmDocument
     /// <summary>
     /// Sets the clip that a choice plays, in all that is below the choice (also in a selector inside it). A
     /// <c>Reference</c> in the choice to content that plays the clip (content shared with another choice) is first
-    /// replaced by a copy of what it points at, so that only this choice changes.
+    /// replaced by a copy of what it points at, so that only this choice changes. A <c>Reference</c> outside the
+    /// choice to content inside it that plays the clip is replaced by a copy too, which keeps the old clip.
     /// </summary>
     /// <param name="state">The state that holds the selector.</param>
     /// <param name="selector">Which selector (see <see cref="AddChoice"/>).</param>
@@ -160,7 +169,9 @@ public sealed partial class AsmDocument
     /// <returns>The number of controllers that changed.</returns>
     /// <exception cref="AsmEditException">
     /// The state, the selector or the choice is not found, the clip name is not valid, a reference cannot be
-    /// resolved, the choice plays no clip, or it plays several and <paramref name="oldClip"/> does not choose one.
+    /// resolved, the choice plays no clip, it plays several and <paramref name="oldClip"/> does not choose one, or
+    /// a <c>Reference</c> outside the choice points at a <c>unique_id</c> that an element inside it shares with
+    /// another element.
     /// </exception>
     public int SetChoiceClip(string state, string? selector, string choice, string newClip, string? oldClip = null)
     {
@@ -201,15 +212,35 @@ public sealed partial class AsmDocument
             throw new AsmEditException($"the choice does not play clip '{oldClip}' (it plays {string.Join(", ", playing)})");
         oldClip ??= playing[0];
 
+        // A Reference outside the choice can point at content inside it (the other direction of sharing).
+        var inside = target.Descendants().ToHashSet();
+        var pointingIn = new List<(XElement Reference, XElement Original)>();
+        foreach (var reference in GameElements().Where(e => e.Name == "Reference" && !inside.Contains(e)).ToList())
+        {
+            var targets = ResolveReference(reference);
+            if (!targets.Any(inside.Contains))
+                continue;
+            if (targets.Count > 1)
+            {
+                throw new AsmEditException(
+                    $"a Reference outside the choice points at unique_id '{Attr(reference, "target")}', which {targets.Count} elements have; give them different unique_id values first");
+            }
+            pointingIn.Add((reference, targets[0]));
+        }
+
         // Only the shared content that plays the clip gets a copy.
         foreach (var (reference, original, clips) in resolved)
         {
-            if (!clips.Contains(oldClip, StringComparer.OrdinalIgnoreCase))
-                continue;
-            var copy = new XElement(original);
-            MoveIndent(copy, original, reference);
-            reference.ReplaceWith(copy);
-            Renumber(copy, includeRoot: true);
+            if (clips.Contains(oldClip, StringComparer.OrdinalIgnoreCase))
+                ReplaceWithCopy(reference, original);
+        }
+
+        // The other choice gets its own copy of what it pointed at, with the old clip, so that it plays as before.
+        // This comes after the copies above: content that was behind a Reference in the choice is now in the choice.
+        foreach (var (reference, original) in pointingIn)
+        {
+            if (ClipsOf(new[] { original }.Concat(GameElements(original))).Contains(oldClip, StringComparer.OrdinalIgnoreCase))
+                ReplaceWithCopy(reference, original);
         }
 
         int changed = 0;
@@ -240,7 +271,10 @@ public sealed partial class AsmDocument
     /// </summary>
     /// <param name="state">The state.</param>
     /// <param name="parameter">A declared parameter, for example <c>x:age</c>.</param>
-    /// <param name="values">The values. Null or empty for all labels of an enum parameter.</param>
+    /// <param name="values">
+    /// The values, one for each choice. A value can hold several labels with commas (<c>child,teen</c>). Null or
+    /// empty for all labels of an enum parameter, one choice for each label.
+    /// </param>
     /// <returns>The number of choices.</returns>
     /// <exception cref="AsmEditException">
     /// The state does not exist or has no single body with content, the parameter is not declared, a value is not a
@@ -261,9 +295,13 @@ public sealed partial class AsmDocument
             values = labels ?? throw new AsmEditException($"parameter '{parameter}' is not an enum with labels; give the values");
         if (values.Count == 0 || values.Any(string.IsNullOrEmpty))
             throw new AsmEditException("a choice needs a value");
-        if (values.Distinct(StringComparer.Ordinal).Count() != values.Count)
+        // A value can hold several labels ("child,teen"), as in game files; a label must select one choice only.
+        var given = values.SelectMany(LabelsOf).ToList();
+        if (given.Any(l => l.Length == 0))
+            throw new AsmEditException("a value has an empty label");
+        if (given.Distinct(StringComparer.Ordinal).Count() != given.Count)
             throw new AsmEditException("a value is given twice");
-        if (labels is not null && values.FirstOrDefault(v => !labels.Contains(v, StringComparer.Ordinal)) is { } unknown)
+        if (labels is not null && given.FirstOrDefault(v => !labels.Contains(v, StringComparer.Ordinal)) is { } unknown)
             throw new AsmEditException($"'{unknown}' is not a label of parameter '{parameter}' ({string.Join(", ", labels)})");
 
         // The description and the editor data stay direct children of the state.
@@ -372,6 +410,9 @@ public sealed partial class AsmDocument
         string.Join(", ", selectors.Select(e => string.Create(CultureInfo.InvariantCulture,
             $"#{all.IndexOf(e) + 1} {e.Name.LocalName}{((string?)e.Attribute("parameter") is { } p ? " " + p : "")}")));
 
+    /// <summary>The labels of a <c>Choice</c> value: the game separates them with commas, as in <c>child,teen</c>.</summary>
+    private static string[] LabelsOf(string value) => value.Split(',', StringSplitOptions.TrimEntries);
+
     private static XElement FindChoice(XElement selector, string choice)
     {
         var choices = selector.Elements("Choice").ToList();
@@ -386,7 +427,7 @@ public sealed partial class AsmDocument
         {
             1 => found[0],
             0 => throw new AsmEditException(
-                $"the selector has no choice '{choice}'; it has: {string.Join(", ", choices.Select((c, i) => (string?)c.Attribute("value") ?? string.Create(CultureInfo.InvariantCulture, $"#{i + 1}")))}"),
+                $"the selector has no choice '{choice}'; it has: {string.Join(", ", choices.Select((c, i) => (string?)c.Attribute("value") is { } v ? $"'{v}'" : string.Create(CultureInfo.InvariantCulture, $"#{i + 1}")))}"),
             _ => throw new AsmEditException($"the selector has {found.Count} choices '{choice}'; use the number (#n)"),
         };
     }
@@ -433,6 +474,15 @@ public sealed partial class AsmDocument
             if ((string?)reference.Attribute("target") is { } target && renumbered.TryGetValue(target, out var fresh))
                 reference.SetAttributeValue("target", fresh);
         }
+    }
+
+    /// <summary>Puts a copy of <paramref name="original"/> with new <c>unique_id</c> values in the place of a <c>Reference</c> to it.</summary>
+    private void ReplaceWithCopy(XElement reference, XElement original)
+    {
+        var copy = new XElement(original);
+        MoveIndent(copy, original, reference);
+        reference.ReplaceWith(copy);
+        Renumber(copy, includeRoot: true);
     }
 
     /// <summary>Moves the lines inside a copy from the depth of <paramref name="original"/> to the depth of <paramref name="place"/>.</summary>

@@ -134,7 +134,7 @@ public class AsmSelectorTests
         FluentActions.Invoking(() => document.AddChoice("Wave", "x:mood", "sad")).Should().Throw<AsmEditException>().WithMessage("*no selector 'x:mood'*#1 ParameterSelector x:age*");
         FluentActions.Invoking(() => document.AddChoice("Wave", null, "teen")).Should().Throw<AsmEditException>().WithMessage("*has 2 selectors*");
         FluentActions.Invoking(() => document.AddChoice("Bow", null, "teen")).Should().Throw<AsmEditException>().WithMessage("*has no selector*");
-        FluentActions.Invoking(() => document.AddChoice("Wave", "#1", "teen", like: "old")).Should().Throw<AsmEditException>().WithMessage("*no choice 'old'*child, adult*");
+        FluentActions.Invoking(() => document.AddChoice("Wave", "#1", "teen", like: "old")).Should().Throw<AsmEditException>().WithMessage("*no choice 'old'*'child', 'adult'*");
         document.Xml.IsModified.Should().BeFalse();
     }
 
@@ -173,7 +173,85 @@ public class AsmSelectorTests
 
         changed.Should().Be(1);
         document.SelectorsOf("Wave")[0].Choices[0].Clips.Should().Equal("c_wave_big_x");
-        document.ClipNames.Should().Equal("c_wave_big_x", "a_wave_x", "a_bow_x");
+        document.ClipNames.Should().Equal("c_wave_big_x", "a_wave_x", "c_wave_x", "a_bow_x");
+    }
+
+    [Fact]
+    public void SetChoiceClip_OnAChoiceThatAnotherChoicePointsInto_GivesTheOtherChoiceACopyWithTheOldClip()
+    {
+        var document = AsmTestData.Parse(Machine);
+
+        document.SetChoiceClip("Wave", "x:age", "child", "c_wave_big_x").Should().Be(1);
+
+        // The random choice #2 of 'adult' had a Reference to the controller of 'child'.
+        string text = Edited(document);
+        text.Should().Contain("""
+                      <Choice weight="2" avoidRepeat="False">
+                        <Controller target="x" controller="@ClipController(clip=c_wave_x, loop_count=#1)" unique_id="6">
+                          <TransitionClassList>
+                            <Transition transition_class_name="Default" />
+                          </TransitionClassList>
+                        </Controller>
+                      </Choice>
+            """.ReplaceLineEndings(document.Xml.NewLine));
+        text.Should().NotContain("Reference");
+        document.SelectorsOf("Wave")[1].Choices[1].Clips.Should().Equal("c_wave_x");
+        ShouldHaveNoError(document);
+    }
+
+    [Fact]
+    public void SetChoiceClip_LeavesAReferenceFromOutside_ToContentThatDoesNotPlayTheClip()
+    {
+        // 'child' plays two clips; the Reference of the other choice points at the one that does not change.
+        var document = AsmTestData.Parse(Machine.Replace(
+            "<Choice value=\"child\">",
+            "<Choice value=\"child\"><Controller target=\"x\" controller=\"@ClipController(clip=c_nod_x)\" unique_id=\"9\" />",
+            StringComparison.Ordinal));
+
+        document.SetChoiceClip("Wave", "x:age", "child", "c_nod_big_x", "c_nod_x").Should().Be(1);
+
+        Edited(document).Should().Contain("<Reference target=\"1\" />");
+    }
+
+    [Fact]
+    public void SetChoiceClip_WithAReferenceFromOutsideToASharedUniqueId_Throws()
+    {
+        var document = AsmTestData.Parse(Machine.Replace(
+            "<Choice value=\"child\">",
+            "<Choice value=\"child\"><Controller target=\"x\" controller=\"@ClipController(clip=c_nod_x)\" unique_id=\"1\" />",
+            StringComparison.Ordinal));
+
+        FluentActions.Invoking(() => document.SetChoiceClip("Wave", "x:age", "child", "new_x", "c_nod_x"))
+            .Should().Throw<AsmEditException>().WithMessage("*unique_id '1', which 2 elements have*");
+        document.Xml.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public void AddChoice_WithALabelOfAChoiceWithSeveralLabels_Throws()
+    {
+        var document = AsmTestData.Parse(Machine.Replace("<Choice value=\"child\">", "<Choice value=\"child,teen\">", StringComparison.Ordinal));
+
+        FluentActions.Invoking(() => document.AddChoice("Wave", "x:age", "teen")).Should().Throw<AsmEditException>().WithMessage("*has a choice 'child,teen' already*");
+        FluentActions.Invoking(() => document.AddChoice("Wave", "x:age", "teen,child")).Should().Throw<AsmEditException>().WithMessage("*has a choice 'child,teen' already*");
+        FluentActions.Invoking(() => document.AddChoice("Wave", "x:age", "teen,")).Should().Throw<AsmEditException>().WithMessage("*empty label*");
+        FluentActions.Invoking(() => document.SetChoiceClip("Wave", "x:age", "teen", "new_x")).Should().Throw<AsmEditException>().WithMessage("*it has: 'child,teen', 'adult'*");
+        document.Xml.IsModified.Should().BeFalse();
+
+        document.SetChoiceClip("Wave", "x:age", "child,teen", "new_x").Should().Be(1);
+    }
+
+    [Fact]
+    public void AddSelector_WithAValueOfSeveralLabels_MakesOneChoiceForIt()
+    {
+        var document = AsmTestData.Parse(Machine);
+
+        document.AddSelector("Bow", "x:age", ["child,teen", "adult"]).Should().Be(2);
+
+        document.SelectorsOf("Bow")[0].Choices.Select(c => c.Value).Should().Equal("child,teen", "adult");
+        FluentActions.Invoking(() => AsmTestData.Parse(Machine).AddSelector("Bow", "x:age", ["child,teen", "teen"]))
+            .Should().Throw<AsmEditException>().WithMessage("*given twice*");
+        FluentActions.Invoking(() => AsmTestData.Parse(Machine).AddSelector("Bow", "x:age", ["child,baby"]))
+            .Should().Throw<AsmEditException>().WithMessage("*'baby' is not a label*");
     }
 
     [Fact]
