@@ -651,14 +651,19 @@ public sealed class ExportFolderFailureTests : IDisposable
         await vm.DisposeAsync();
     }
 
-    [Fact]
-    public async Task ExportToFolder_CopyListFails_ThenClose_TheStatusSaysTheListWasNotCopied()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExportToFolder_CopyListFails_ThenClose_TheStatusSaysTheListWasNotCopied(bool noClipboard)
     {
         var path = await CreatePackageFileAsync(12);
         var vm = await OpenSelectedAsync(path);
         _ops.ExportFolders.Enqueue(OutDir);
         FailEveryWriteWithTwoCauses();
-        _ops.ClipboardTextErrors.Enqueue(new TimeoutException("The clipboard is busy."));
+        // No clipboard: what the clipboard seam throws then (issue #257).
+        _ops.ClipboardTextErrors.Enqueue(noClipboard
+            ? new InvalidOperationException(ClipboardCall.NotAvailable)
+            : new TimeoutException("The clipboard is busy."));
         _ops.ChoiceAnswers.Enqueue(0);
         _ops.ChoiceAnswer = 1;
 

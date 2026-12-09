@@ -443,14 +443,23 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>Fills the filter's Type, Group and Instance from a resource key on the clipboard.</summary>
-    /// <remarks>Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2593-2601 (FilterPaste)</remarks>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2593-2601 (FilterPaste). As legacy, text that is
+    /// not a key changes nothing and says nothing. Planned difference from legacy: a read of the clipboard that cannot
+    /// run (no clipboard, or the clipboard throws) shows a message, where legacy has no catch and an earlier version
+    /// of this command did nothing (issue #257). The read goes through the clipboard seam of the resource operations,
+    /// so that tests can script it.
+    /// </remarks>
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task FilterPasteKeyAsync()
     {
-        var clipboard = GetTopLevel()?.Clipboard;
-        if (clipboard == null) return;
+        string? text = null;
+        if (!await ReadClipboardAsync(async () => text = await ResourceOpsDialogs.GetClipboardTextAsync(),
+                "Paste Resource Key", "The filter was not changed: the clipboard could not be read"))
+        {
+            return;
+        }
 
-        var text = await clipboard.TryGetTextAsync();
         if (ResourceKey.TryParse(text, out var key))
         {
             Filter.PasteResourceKey(key);

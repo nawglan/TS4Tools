@@ -198,16 +198,14 @@ public sealed class ResourceOpsDialogService : IResourceOpsDialogService
     /// <inheritdoc />
     public async Task SetClipboardTextAsync(string text)
     {
-        if (GetMainWindow()?.Clipboard is { } clipboard)
-        {
-            await clipboard.SetTextAsync(text);
-        }
+        // Throws with no clipboard (issue #257): a silent return made the caller report a copy that did not happen.
+        await ClipboardCall.Require(GetMainWindow()?.Clipboard).SetTextAsync(text);
     }
 
     /// <inheritdoc />
     public async Task SetClipboardResourcesAsync(byte[] payload, string keysText)
     {
-        if (GetMainWindow()?.Clipboard is not { } clipboard) return;
+        var clipboard = ClipboardCall.Require(GetMainWindow()?.Clipboard);
 
         var item = new DataTransferItem();
         item.Set(ResourcesFormat, payload);
@@ -220,31 +218,21 @@ public sealed class ResourceOpsDialogService : IResourceOpsDialogService
     /// <inheritdoc />
     public async Task<byte[]?> GetClipboardResourcesAsync()
     {
-        if (GetMainWindow()?.Clipboard is not { } clipboard) return null;
-        try
-        {
-            return await clipboard.TryGetValueAsync(ResourcesFormat);
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or COMException)
-        {
-            return null;
-        }
+        var clipboard = ClipboardCall.Require(GetMainWindow()?.Clipboard);
+        return await ClipboardCall.ReadOrNoDataAsync(() => clipboard.TryGetValueAsync(ResourcesFormat), null);
     }
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<string>> GetClipboardFilesAsync()
     {
-        if (GetMainWindow()?.Clipboard is not { } clipboard) return [];
-        try
-        {
-            var files = await clipboard.TryGetFilesAsync();
-            return files == null ? [] : LocalPaths(files);
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or COMException)
-        {
-            return [];
-        }
+        var clipboard = ClipboardCall.Require(GetMainWindow()?.Clipboard);
+        var files = await ClipboardCall.ReadOrNoDataAsync(clipboard.TryGetFilesAsync, null);
+        return files == null ? [] : LocalPaths(files);
     }
+
+    /// <inheritdoc />
+    public async Task<string?> GetClipboardTextAsync() =>
+        await ClipboardCall.Require(GetMainWindow()?.Clipboard).TryGetTextAsync();
 
     private static List<string> LocalPaths(IEnumerable<IStorageItem> items) => StorageItemPaths.LocalPaths(items);
 
@@ -259,6 +247,18 @@ public sealed class ResourceOpsDialogService : IResourceOpsDialogService
         var owner = GetMainWindow();
         if (owner == null) return cancelIndex;
 
+        var (dialog, result) = BuildButtonsDialog(message, title, labels, defaultIndex, cancelIndex);
+        await dialog.ShowDialog(owner);
+        return result();
+    }
+
+    /// <summary>
+    /// Builds the window of <see cref="ShowButtonsAsync"/>. <c>Result</c> gives the index of the button pressed, or
+    /// <paramref name="cancelIndex"/> while none was pressed.
+    /// </summary>
+    internal static (Window Dialog, Func<int> Result) BuildButtonsDialog(
+        string message, string title, string[] labels, int defaultIndex, int cancelIndex)
+    {
         var result = cancelIndex;
         var dialog = new Window
         {
@@ -301,12 +301,22 @@ public sealed class ResourceOpsDialogService : IResourceOpsDialogService
             Margin = new Avalonia.Thickness(16),
             Children =
             {
-                new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap, MaxWidth = 480 },
+                // Selectable and focusable (issue #257): a message can hold text that the user needs, for example
+                // the status that Copy Status Line could not put on the clipboard. Tab reaches the text, Ctrl+A
+                // selects it and Ctrl+C copies it. As legacy: s4pe shows its messages in CopyableMessageBox, whose
+                // text is a read-only TextBox (legacy_references/Sims4Tools/s4pi Extras/CustomForms/
+                // CopyableMessageBox/CopyableMessageBoxInternal.designer.cs lines 95-103).
+                new SelectableTextBlock
+                {
+                    Text = message,
+                    TextWrapping = Avalonia.Media.TextWrapping.Wrap,
+                    MaxWidth = 480,
+                    Focusable = true
+                },
                 buttons
             }
         };
 
-        await dialog.ShowDialog(owner);
-        return result;
+        return (dialog, () => result);
     }
 }

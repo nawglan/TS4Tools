@@ -1233,6 +1233,14 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// the editor area, which replaces or clears this value: a change from outside the editor and a merge of names,
     /// both through EndOutsideChangeAsync. A replace by a new resource (DropEditsOfSupersededEntry) marks the old entry
     /// deleted and does not change its data, so an editor that it keeps still compares with the right bytes.
+    /// <para>
+    /// The memory (issue #256 point 3): this field is one more copy of the loaded resource, for as long as it is loaded.
+    /// A wrapper does not share it: a wrapper that keeps the bytes keeps its own copy, and the other wrappers parse the
+    /// bytes. One resource is loaded at a time, and the largest resource of the game that has a wrapper is 64.6 MB (an
+    /// EffectsLibrary, game data of December 2026). The length and a hash of the data in place of the bytes would save
+    /// that copy. They would cost more time: each comparison would hash the data to commit, and a SHA-256 takes about
+    /// 6 times as long as the compare of the bytes (17 ms against 3 ms for 36 MB). The bytes stay.
+    /// </para>
     /// </remarks>
     private ReadOnlyMemory<byte>? _entryData;
 
@@ -1317,6 +1325,18 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// the editor would keep the old resource with its edits, with no prompt. An answer of false keeps the resource
     /// changed, and the prompt asks. The commit then meets the same failure, and it reports or throws it as it did
     /// before this comparison existed.
+    /// </para>
+    /// <para>
+    /// The cost (issue #256). One comparison serializes the wrapper once and compares the bytes. Measured on the game
+    /// data of December 2026 (the 3 largest resources of each of the 139 types that have a wrapper, on a Ryzen 9
+    /// 5900X), it takes at most 83 ms: an Rcol of 35.6 MB, with 80 ms to encode and 3 ms to compare. The largest Clip
+    /// takes 36 ms, and every other resource takes less than 30 ms. An image, a SimData, a combined tuning and a text
+    /// with no edit return the bytes that they keep, so they cost only the compare (6 ms for 65 MB). The largest text
+    /// (15.7 MB) takes 8 ms after an edit. These times are below what a user notices on a click (about 100 ms) and on
+    /// a key (about 50 ms), so no caller keeps the result of a comparison. A commit after a prompt serializes the
+    /// wrapper a second time (<see cref="CommitCurrentResource"/>). Each undo by hand in the text editor after an
+    /// Apply compares again (<see cref="OnEditorPendingEditsEnded"/>): only a buffered editor takes that path, and the
+    /// text editor is the only one.
     /// </para>
     /// </remarks>
     private bool DataToCommitEqualsEntry()

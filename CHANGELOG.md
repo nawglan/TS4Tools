@@ -207,6 +207,28 @@ Application (`TS4Tools.UI`), status bar:
   clipboard, also when the status bar cuts it. The status does not change. A right-click anywhere on the width of
   the status, also to the right of a short status, opens that context menu (#253).
 
+Application (`TS4Tools.UI`), clipboard:
+
+- A copy to the clipboard that cannot run shows a message with the cause. This is so when there is no clipboard, and
+  when the clipboard gives an error (on Windows, for example, when another program holds it). It applies to Copy
+  Resource, Copy Resource Key, Copy Preview, Copy Status Line and Copy List after Export to Folder. No status then
+  says that the copy worked. In 0.5.0 a copy with no clipboard did nothing and Copy Resource Key still showed
+  "Copied: ...". Copy Resource, Copy Resource Key and Copy Preview did not catch a clipboard error (#257).
+- After a Copy Resource that failed, Paste Resource does not paste the resources of that copy (#257).
+- Paste Resource and the paste of a key into the filter (Ctrl+Shift+V) show a message when they cannot read the
+  clipboard, and paste nothing. This is so when there is no clipboard, and when the clipboard gives an error (on
+  Windows, for example, when another program holds it). In 0.5.0, Paste Resource pasted the last copy of the session
+  when there was no clipboard or when the clipboard gave a COM error, and the filter paste did nothing (#257).
+- In the Resource Details dialog, Copy RK and Paste RK show the cause in the dialog when the clipboard fails. In the
+  Search dialog, Copy Keys says in its status line that the copy failed (#257).
+- A helper that takes the resource on the clipboard reports "Helper error: The clipboard is not available" in the
+  status when it cannot read the result from the clipboard. In 0.5.0 it reported the run as one with no changes
+  (#257).
+- The text of the messages and the Yes/No/Cancel questions of the main window can be selected and copied. Examples
+  are a clipboard failure, an import or export message, "Commit changes to ...?" and "Save now?". Tab moves to the
+  text, Ctrl+A selects it, and Ctrl+C copies it (#257). The messages of the thumbnail helper, of the update check and
+  of the helper information in the settings do not have selectable text yet.
+
 Application (`TS4Tools.UI`), uncommitted edits and a change from outside the editor:
 
 - Replace Resource, the hex editor, and the commit of the text editor or a helper now ask "Commit changes to ...?"
@@ -334,6 +356,12 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
   its wrapper (an Apply, the STBL, NameMap or SimData editor, the property grid) it keeps the behavior of 0.5.0: it
   stays changed until a commit, and the commit stores its data with a correct checksum. An edit that is only in the
   text editor, and not applied, ends with a Revert or an undo by hand, as for any resource (#254).
+- The text editor now follows a change of its resource in the property grid. If the user did not edit the text or
+  the BOM flag in the editor, the editor shows the new value. If the user edited the text, the typed text stays, and
+  a warning says that Apply or Commit writes it over the change of the grid, and that Revert shows the changed text.
+  The BOM flag never conflicts: an edit of it in the editor either equals the new flag or is not an edit. 0.5.0 kept
+  the old text and BOM in the editor, and the next Apply or Commit wrote them over the change of the grid with no
+  message (#258).
 
 ## 0.5.0
 
