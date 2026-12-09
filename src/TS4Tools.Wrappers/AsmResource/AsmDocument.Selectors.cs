@@ -133,7 +133,7 @@ public sealed partial class AsmDocument
     /// <param name="choice">The choice: its value or <c>#n</c>.</param>
     /// <exception cref="AsmEditException">
     /// The state, the selector or the choice is not found, the choice is the only one, or a <c>Reference</c> outside
-    /// the choice points at an element inside it.
+    /// the choice points at an element inside it or at an element that holds it (a shared selector).
     /// </exception>
     public void RemoveChoice(string state, string? selector, string choice)
     {
@@ -143,14 +143,14 @@ public sealed partial class AsmDocument
         if (element.Elements("Choice").Count() == 1)
             throw new AsmEditException("the choice is the only one of the selector");
 
-        var inside = target.Descendants().ToHashSet();
-        foreach (var reference in GameElements().Where(e => e.Name == "Reference" && !inside.Contains(e)))
+        var shared = SharedWith(target);
+        if (shared.Count > 0)
         {
-            if (ResolveReference(reference).Any(inside.Contains))
-            {
-                throw new AsmEditException(
-                    $"a Reference outside the choice points at unique_id '{Attr(reference, "target")}' inside it; change that choice first (set-choice-clip gives it its own copy)");
-            }
+            var (reference, targets) = shared[0];
+            string id = Attr(reference, "target");
+            throw new AsmEditException(targets.Any(t => Holds(t, target))
+                ? $"a Reference outside the choice points at unique_id '{id}', an element that holds the choice, so the choice is shared; change the choice with that Reference first (set-choice-clip gives it its own copy)"
+                : $"a Reference outside the choice points at unique_id '{id}' inside it; change that choice first (set-choice-clip gives it its own copy)");
         }
         RemoveWithIndent(target);
     }
@@ -159,7 +159,9 @@ public sealed partial class AsmDocument
     /// Sets the clip that a choice plays, in all that is below the choice (also in a selector inside it). A
     /// <c>Reference</c> in the choice to content that plays the clip (content shared with another choice) is first
     /// replaced by a copy of what it points at, so that only this choice changes. A <c>Reference</c> outside the
-    /// choice to content inside it that plays the clip is replaced by a copy too, which keeps the old clip.
+    /// choice to content inside it that plays the clip, or to an element that holds the choice (a shared selector),
+    /// is replaced by a copy too, which keeps the old clip. To change a clip in all places, use
+    /// <see cref="ReplaceClip"/>.
     /// </summary>
     /// <param name="state">The state that holds the selector.</param>
     /// <param name="selector">Which selector (see <see cref="AddChoice"/>).</param>
@@ -212,20 +214,16 @@ public sealed partial class AsmDocument
             throw new AsmEditException($"the choice does not play clip '{oldClip}' (it plays {string.Join(", ", playing)})");
         oldClip ??= playing[0];
 
-        // A Reference outside the choice can point at content inside it (the other direction of sharing).
-        var inside = target.Descendants().ToHashSet();
-        var pointingIn = new List<(XElement Reference, XElement Original)>();
-        foreach (var reference in GameElements().Where(e => e.Name == "Reference" && !inside.Contains(e)).ToList())
+        // A Reference outside the choice can share the choice too (the other direction): it points at content
+        // inside the choice, or at an element that holds the choice (most often a selector).
+        var shared = SharedWith(target);
+        foreach (var (reference, targets) in shared)
         {
-            var targets = ResolveReference(reference);
-            if (!targets.Any(inside.Contains))
-                continue;
             if (targets.Count > 1)
             {
                 throw new AsmEditException(
                     $"a Reference outside the choice points at unique_id '{Attr(reference, "target")}', which {targets.Count} elements have; give them different unique_id values first");
             }
-            pointingIn.Add((reference, targets[0]));
         }
 
         // Only the shared content that plays the clip gets a copy.
@@ -237,9 +235,11 @@ public sealed partial class AsmDocument
 
         // The other choice gets its own copy of what it pointed at, with the old clip, so that it plays as before.
         // This comes after the copies above: content that was behind a Reference in the choice is now in the choice.
-        foreach (var (reference, original) in pointingIn)
+        // An element that holds the choice always gets a copy. Content inside the choice gets one when it plays the clip.
+        foreach (var (reference, targets) in shared)
         {
-            if (ClipsOf(new[] { original }.Concat(GameElements(original))).Contains(oldClip, StringComparer.OrdinalIgnoreCase))
+            var original = targets[0];
+            if (Holds(original, target) || ClipsOf(new[] { original }.Concat(GameElements(original))).Contains(oldClip, StringComparer.OrdinalIgnoreCase))
                 ReplaceWithCopy(reference, original);
         }
 
@@ -474,6 +474,34 @@ public sealed partial class AsmDocument
             if ((string?)reference.Attribute("target") is { } target && renumbered.TryGetValue(target, out var fresh))
                 reference.SetAttributeValue("target", fresh);
         }
+    }
+
+    /// <summary>True when <paramref name="element"/> is the choice or an element above it.</summary>
+    private static bool Holds(XElement element, XElement choice) => element == choice || choice.Ancestors().Contains(element);
+
+    /// <summary>
+    /// Each <c>Reference</c> outside a choice that shares it, with the elements that the reference resolves to: it
+    /// points at the choice, at content inside it, or at an element that holds it below the state (a selector that
+    /// other choices play through the reference). A reference inside the element that it points at is not given.
+    /// </summary>
+    private List<(XElement Reference, List<XElement> Targets)> SharedWith(XElement choice)
+    {
+        var inside = choice.DescendantsAndSelf().ToHashSet();
+        var related = new HashSet<XElement>(inside);
+        related.UnionWith(choice.Ancestors().TakeWhile(a => a.Name != "State"));
+        var ids = related.Select(e => Attr(e, "unique_id")).Where(id => id.Length > 0).ToHashSet(StringComparer.Ordinal);
+
+        var result = new List<(XElement, List<XElement>)>();
+        foreach (var reference in GameElements().Where(e => e.Name == "Reference" && !inside.Contains(e)))
+        {
+            // The IDs are compared first, so that only a reference that can match is resolved.
+            if (!ids.Contains(Attr(reference, "target")))
+                continue;
+            var targets = ResolveReference(reference);
+            if (targets.Any(t => related.Contains(t) && !reference.Ancestors().Contains(t)))
+                result.Add((reference, targets));
+        }
+        return result;
     }
 
     /// <summary>Puts a copy of <paramref name="original"/> with new <c>unique_id</c> values in the place of a <c>Reference</c> to it.</summary>

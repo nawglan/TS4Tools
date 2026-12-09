@@ -199,6 +199,40 @@ public class AsmSelectorTests
         ShouldHaveNoError(document);
     }
 
+    // A third choice of x:age that plays the RandomSelector of 'adult' through a Reference, as game files do.
+    private static readonly string SharedSelectorMachine = Machine.Replace(
+        "<Choice value=\"adult\">",
+        "<Choice value=\"teen\"><Reference target=\"4\" /></Choice><Choice value=\"adult\">",
+        StringComparison.Ordinal);
+
+    [Fact]
+    public void SetChoiceClip_InASelectorThatAnotherChoicePlaysThroughAReference_GivesTheOtherChoiceACopy()
+    {
+        var document = AsmTestData.Parse(SharedSelectorMachine);
+
+        document.SetChoiceClip("Wave", "random", "#1", "new_x").Should().Be(1);
+
+        var selectors = document.SelectorsOf("Wave");
+        selectors.Should().HaveCount(3, "'teen' has its own copy of the RandomSelector now");
+        var teen = selectors.Single(s => s.Kind == "RandomSelector" && s.Id != "4");
+        teen.Choices[0].Clips.Should().Equal(["a_wave_x"], "the copy keeps the old clip");
+        selectors.Single(s => s.Id == "4").Choices[0].Clips.Should().Equal("new_x");
+        selectors[0].Choices.Single(c => c.Value == "teen").References.Should().BeEmpty();
+        document.ClipNames.Should().Contain(["new_x", "a_wave_x"]);
+        ShouldHaveNoError(document);
+        AsmValidator.Validate(document).Should().NotContain(i => i.Rule == "ASM050", "the copy has its own unique_id values");
+    }
+
+    [Fact]
+    public void RemoveChoice_InASelectorThatAnotherChoicePlaysThroughAReference_Throws()
+    {
+        var document = AsmTestData.Parse(SharedSelectorMachine);
+
+        FluentActions.Invoking(() => document.RemoveChoice("Wave", "random", "#1"))
+            .Should().Throw<AsmEditException>().WithMessage("*unique_id '4', an element that holds the choice*");
+        document.Xml.IsModified.Should().BeFalse();
+    }
+
     [Fact]
     public void SetChoiceClip_LeavesAReferenceFromOutside_ToContentThatDoesNotPlayTheClip()
     {

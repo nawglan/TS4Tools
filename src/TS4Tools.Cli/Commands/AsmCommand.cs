@@ -56,8 +56,8 @@ internal static class AsmCommand
         'asm selectors' again before you use a number after an edit.
         For a RandomSelector, the <value> of add-choice is the weight of the new choice.
         Choices can share content with a Reference. set-choice-clip first gives the choice its own
-        copy of that content, and gives a choice that points into the changed choice a copy with
-        the old clip, so that no other choice changes.
+        copy of that content, and gives a choice that points into the changed choice, or at a
+        selector that holds it, a copy with the old clip, so that no other choice changes.
 
         clone-state gives the copy new unique_id values. Change the copy with --swap-clip and --set, or
         later with replace-clip --state <new>. add-state copies the attributes of the last state and

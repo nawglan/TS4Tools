@@ -660,10 +660,13 @@ of each state with a number (`#n`) and, for each choice, its value and what it h
 - `ts4tools asm set-choice-clip <path> <state> <choice> --clip <clip> [--selector <selector>] [--old-clip <clip>]`:
   plays another clip in one choice and in all below it. A `Reference` in the choice to content that plays the clip is
   first replaced by a copy of that content, so that no other choice changes. A `Reference` of another choice to
-  content in this choice that plays the clip is replaced by a copy too, and that copy keeps the old clip. `--old-clip`
+  content in this choice that plays the clip is replaced by a copy too, and that copy keeps the old clip. The same
+  applies to a `Reference` to a selector that holds this choice (a shared selector): the other choice gets its own
+  copy of the selector. To change a clip in all places of a state, use `replace-clip --state`. `--old-clip`
   names the clip to replace when the choice plays more than one.
 - `ts4tools asm remove-choice <path> <state> <choice> [--selector <selector>]`: removes a choice. It refuses the only
-  choice of a selector and a choice that a `Reference` of another choice points into.
+  choice of a selector, a choice that a `Reference` of another choice points into, and a choice of a selector that
+  another choice plays through a `Reference`.
 
 `--selector` is the parameter of the selector, its `unique_id`, `random`, or `#n`. It is not needed when the state
 has one selector. A `<choice>` is its full value (`child,teen` for a choice with two labels) or `#n`. A number (`#n`)
