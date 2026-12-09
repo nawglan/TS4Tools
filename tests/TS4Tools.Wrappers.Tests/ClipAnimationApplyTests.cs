@@ -206,6 +206,85 @@ public class ClipAnimationApplyTests
     }
 
     [Fact]
+    public void ApplyTo_ShorterAnimation_DropsTheFramesAfterTheEndOfKeptChannels()
+    {
+        // The base clip has 10 ticks. The IK channel has frames at ticks 0 and 4, the channel of a bone that is not in
+        // the rig at 0 and 8. With 4 ticks, the frames at 4 and 8 lie after the end; the first frame always stays.
+        var unknown = new TestChannel(Hash("b__NotInTheRig__"), ClipSubTargetType.Translation,
+            ClipChannelType.F3HighPrecisionNormalized, 0.25f, 0.5f,
+            [new TestFrame(0, 0, [10, 20, 30]), new TestFrame(8, 0, [40, 50, 60])]);
+        var late = new TestChannel(Hash("b__AlsoNotInTheRig__"), ClipSubTargetType.Translation,
+            ClipChannelType.F3HighPrecisionNormalized, 0.25f, 0.5f,
+            [new TestFrame(5, 0, [10, 20, 30]), new TestFrame(7, 0, [40, 50, 60])]);
+        var clip = BaseClip(Ik(0x11111111, ClipSubTargetType.IKTargetWeightWorld), unknown, late);
+
+        var result = RootMoves(4).ApplyTo(clip, Default with { KeepIk = true });
+
+        result.BaseTickCount.Should().Be(10);
+        result.FramesDroppedAfterEnd.Should().Be(3);
+        clip.CodecData.Channels.Single(c => c.Target == 0x11111111).Frames.Select(f => (int)f.StartTick).Should().Equal(0);
+        clip.CodecData.Channels.Single(c => c.Target == Hash("b__NotInTheRig__")).Frames.Select(f => (int)f.StartTick)
+            .Should().Equal(0);
+        clip.CodecData.Channels.Single(c => c.Target == Hash("b__AlsoNotInTheRig__")).Frames.Select(f => (int)f.StartTick)
+            .Should().Equal(5);
+        clip.CodecData.Channels.Should().OnlyContain(c => c.Frames.Count == 1 || c.Frames.All(f => f.StartTick < 4));
+        var reparsed = new ClipResource(clip.Key, clip.Data);
+        reparsed.CodecData.Channels.Single(c => c.Target == 0x11111111).Frames.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void ApplyTo_SameLength_DropsNothing()
+    {
+        var clip = BaseClip(Ik(0x11111111, ClipSubTargetType.IKTargetWeightWorld));
+
+        var result = RootMoves(10).ApplyTo(clip, Default with { KeepIk = true });
+
+        result.BaseTickCount.Should().Be(10);
+        result.FramesDroppedAfterEnd.Should().Be(0);
+        result.EventsAfterEnd.Should().Be(0);
+        clip.CodecData.Channels.Single(c => c.Target == 0x11111111).Frames.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void ApplyTo_EventsAfterTheNewEnd_AreKeptAndCounted()
+    {
+        var built = BaseClip();
+        built.AddEvent(new ClipEventScript { Timecode = 0.05f });
+        built.AddEvent(new ClipEventScript { Timecode = 0.1f });
+        built.AddEvent(new ClipEventScript { Timecode = 0.25f });
+        var clip = new ClipResource(built.Key, built.Data);
+
+        // 4 ticks: the clip ends at 3 / 30 = 0.1 seconds.
+        var result = RootMoves(4).ApplyTo(clip, Default);
+
+        result.EventsAfterEnd.Should().Be(1);
+        clip.ClipEvents.Should().HaveCount(3);
+    }
+
+    [Fact]
+    public void ApplyTo_RotationKeysOfOppositeSign_AreWrittenOnOneSide()
+    {
+        // q and -q are the same rotation. A key whose sign differs from the key before it would make the game blend
+        // the long way between them, so each key takes the sign of the key before it.
+        float s = MathF.Sqrt(0.5f);
+        var animation = Animation(3, new ClipBoneTrack(1, null,
+            [new(0, 0, 0, s, s), new(1, 0, 0, -0.6f, -0.8f), new(2, 0, 0, 0.6f, 0.8f)], null));
+        var clip = BaseClip();
+
+        animation.ApplyTo(clip, Default);
+
+        var keys = ClipValueCodec.Decode(Find(clip, Spine, ClipSubTargetType.Orientation), clip.CodecData.F1Palette);
+        // Ticks 1 and 2 hold the same key after the sign is aligned, so the encoder stores one frame for both.
+        keys.Should().HaveCount(2);
+        for (int i = 1; i < keys.Length; i++)
+        {
+            float dot = keys[i - 1].X * keys[i].X + keys[i - 1].Y * keys[i].Y + keys[i - 1].Z * keys[i].Z
+                + keys[i - 1].W * keys[i].W;
+            dot.Should().BePositive($"key {i} is on the side of key {i - 1}");
+        }
+    }
+
+    [Fact]
     public void ApplyTo_UnstructuredClip_Throws()
     {
         var clip = new ClipResource(new ResourceKey(ClipResource.TypeId, 0, 1), ReadOnlyMemory<byte>.Empty);

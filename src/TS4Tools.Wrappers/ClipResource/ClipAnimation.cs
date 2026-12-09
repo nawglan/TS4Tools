@@ -26,8 +26,14 @@ public sealed record ClipApplyOptions(bool KeepIk = false, float Tolerance = 1e-
 /// <param name="BoneChannelsWritten">Bone channels written: the replaced ones and the new ones.</param>
 /// <param name="IkChannelsRemoved">IK channels removed.</param>
 /// <param name="IkChannelsKept">IK channels kept (with <see cref="ClipApplyOptions.KeepIk"/>).</param>
-/// <param name="ChannelsKeptWithoutBone">Bone channels kept unchanged because their target is no bone of the animation.</param>
-public sealed record ClipApplyResult(int BoneChannelsWritten, int IkChannelsRemoved, int IkChannelsKept, int ChannelsKeptWithoutBone);
+/// <param name="ChannelsKeptWithoutBone">Bone channels kept because their target is no bone of the animation (for example
+/// the root motion channels of a walk clip).</param>
+/// <param name="BaseTickCount">The tick count of the clip before the change.</param>
+/// <param name="FramesDroppedAfterEnd">Frames of kept channels (IK, no bone, other sub-targets) that lay at or after the
+/// new tick count and were dropped.</param>
+/// <param name="EventsAfterEnd">Events of the clip whose time lies after the new end. They are kept.</param>
+public sealed record ClipApplyResult(int BoneChannelsWritten, int IkChannelsRemoved, int IkChannelsKept, int ChannelsKeptWithoutBone,
+    int BaseTickCount = 0, int FramesDroppedAfterEnd = 0, int EventsAfterEnd = 0);
 
 /// <summary>A rig's rest pose and the decoded keys of each bone of one clip.</summary>
 public sealed class ClipAnimation
@@ -145,7 +151,10 @@ public sealed class ClipAnimation
     /// <see cref="ClipRestBone.Hash"/>; a bone gets a channel for a translation, a rotation or a scale if the clip had one,
     /// or if its value differs from the rest value at some tick by more than <see cref="ClipApplyOptions.Tolerance"/>.
     /// IK channels are removed unless <see cref="ClipApplyOptions.KeepIk"/>. Channels of bones that are not in the rig are
-    /// kept. The palette, events, slot assignments, namespaces and flags are not changed. A refused clip is not changed.
+    /// kept. A kept channel loses its frames at or after the new tick count, but always keeps its first frame: no bone
+    /// channel of a game clip has a frame after its end. The palette, events, slot assignments, namespaces and flags are
+    /// not changed; events after the new end are counted (<see cref="ClipApplyResult.EventsAfterEnd"/>). A refused clip
+    /// is not changed.
     /// </summary>
     /// <exception cref="InvalidOperationException">The animation has no ticks, or more than a clip can hold.</exception>
     /// <exception cref="InvalidDataException">
@@ -208,13 +217,14 @@ public sealed class ClipAnimation
         // Step 2: the new channel list, in the order of the old one, with the new channels at the end.
         var channels = new List<ClipChannel>(codec.Channels.Count + written.Count);
         var placed = new HashSet<(uint, ClipSubTargetType)>();
-        int ikRemoved = 0, ikKept = 0, keptWithoutBone = 0;
+        int ikRemoved = 0, ikKept = 0, keptWithoutBone = 0, framesDropped = 0;
         foreach (var channel in codec.Channels)
         {
             if (IsIk(channel.SubTarget))
             {
                 if (options.KeepIk)
                 {
+                    framesDropped += DropFramesAfter(channel, TickCount);
                     channels.Add(channel);
                     ikKept++;
                 }
@@ -235,6 +245,7 @@ public sealed class ClipAnimation
                 if (channel.SubTarget is ClipSubTargetType.Translation or ClipSubTargetType.Orientation or ClipSubTargetType.Scale
                     && !boneHashes.Contains(channel.Target))
                     keptWithoutBone++;
+                framesDropped += DropFramesAfter(channel, TickCount);
                 channels.Add(channel);
             }
         }
@@ -244,12 +255,29 @@ public sealed class ClipAnimation
                 channels.Add(channel);
         }
 
+        int baseTicks = codec.NumTicks;
         codec.Channels.Clear();
         codec.Channels.AddRange(channels);
         codec.NumTicks = (ushort)TickCount;
         // Duration = (ticks - 1) * tick length holds for every clip of the game.
         clip.Duration = (TickCount - 1) * TickLength;
-        return new ClipApplyResult(written.Count, ikRemoved, ikKept, keptWithoutBone);
+        // Half a tick of tolerance: an event at the last tick is not after the end.
+        float end = clip.Duration + TickLength / 2;
+        int eventsAfterEnd = clip.ClipEvents.Count(e => e.Timecode > end);
+        return new ClipApplyResult(written.Count, ikRemoved, ikKept, keptWithoutBone, baseTicks, framesDropped, eventsAfterEnd);
+    }
+
+    /// <summary>Removes the frames of a kept channel that start at or after <paramref name="tickCount"/>, except the
+    /// first frame, and returns how many it removed.</summary>
+    private static int DropFramesAfter(ClipChannel channel, int tickCount)
+    {
+        int before = channel.Frames.Count;
+        for (int i = channel.Frames.Count - 1; i >= 1; i--)
+        {
+            if (channel.Frames[i].StartTick >= tickCount)
+                channel.Frames.RemoveAt(i);
+        }
+        return before - channel.Frames.Count;
     }
 
     /// <summary>
@@ -324,7 +352,10 @@ public sealed class ClipAnimation
         return moved;
     }
 
-    /// <summary>As <see cref="FillVector"/> for the rotation; q and -q are the same rotation, so the sign is aligned first.</summary>
+    /// <summary>
+    /// As <see cref="FillVector"/> for the rotation; q and -q are the same rotation, so the sign is aligned first. Each key
+    /// takes the sign of the key before it, so that a blend between two neighbour keys does not go the long way round.
+    /// </summary>
     private bool FillRotation(ClipKey[] keys, int bone, float tolerance)
     {
         var b = Bones[bone];
@@ -333,6 +364,12 @@ public sealed class ClipAnimation
         for (int tick = 0; tick < keys.Length; tick++)
         {
             var (x, y, z, w) = RotationAt(bone, tick);
+            if (tick > 0)
+            {
+                var p = keys[tick - 1];
+                if (x * p.X + y * p.Y + z * p.Z + w * p.W < 0)
+                    (x, y, z, w) = (-x, -y, -z, -w);
+            }
             keys[tick] = new ClipKey((ushort)tick, x, y, z, w);
             float sign = x * rx + y * ry + z * rz + w * rw < 0 ? -1f : 1f;
             moved |= !(Math.Abs(sign * x - rx) <= tolerance && Math.Abs(sign * y - ry) <= tolerance
