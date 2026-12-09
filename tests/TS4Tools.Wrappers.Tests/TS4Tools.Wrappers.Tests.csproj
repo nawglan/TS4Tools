@@ -33,6 +33,7 @@
     <Using Include="System.Reflection" />
     <Using Include="System.Security.Cryptography" />
     <Using Include="System.Text" />
+    <Using Include="System.Xml.Linq" />
   </ItemGroup>
 
   <ItemGroup>
@@ -47,6 +48,7 @@
   <ItemGroup>
     <!-- Fixtures shared by several test projects (one copy of the bytes). -->
     <Compile Include="..\Shared\LegacyNormalizationFixtures.cs" Link="Shared\LegacyNormalizationFixtures.cs" />
+    <Compile Include="..\Shared\PackedXmlFixture.cs" Link="Shared\PackedXmlFixture.cs" />
     <Using Include="TS4Tools.TestShared" />
   </ItemGroup>
 

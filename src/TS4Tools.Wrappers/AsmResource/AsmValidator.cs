@@ -1,0 +1,248 @@
+// Source: legacy_references/Sims4Tools/s4pi Wrappers/JazzResource/JazzResource.cs lines 135-1189
+// Legacy has no counterpart for this file: neither s4pi nor s4pe checks a state machine. The rules come from game
+// data. Each rule that is an error holds for all 667 XML state machines of the base game, EP01, GP01 and SP01
+// (game version of December 2026). A property that some game files do not have is a warning or a note.
+
+namespace TS4Tools.Wrappers;
+
+/// <summary>How serious an <see cref="AsmIssue"/> is.</summary>
+public enum AsmSeverity
+{
+    /// <summary>A fact that is unusual but occurs in game data.</summary>
+    Note,
+
+    /// <summary>A probable defect. Some game files have it.</summary>
+    Warning,
+
+    /// <summary>A defect: a reference to something that does not exist, or text that cannot be read.</summary>
+    Error,
+}
+
+/// <summary>One finding of <see cref="AsmValidator"/>.</summary>
+/// <param name="Rule">The rule ID, for example <c>ASM010</c>.</param>
+/// <param name="Severity">How serious the finding is.</param>
+/// <param name="Message">The finding in words.</param>
+/// <param name="Line">The line in the source text (1-based), or 0.</param>
+/// <param name="Column">The column in the source text (1-based), or 0.</param>
+public sealed record AsmIssue(string Rule, AsmSeverity Severity, string Message, int Line, int Column);
+
+/// <summary>What <see cref="AsmValidator.Validate"/> can use besides the document.</summary>
+public sealed class AsmValidationOptions
+{
+    /// <summary>
+    /// Tells if a clip with this name exists. Null when the caller cannot look clips up: then no clip is reported.
+    /// </summary>
+    public Func<string, bool>? ClipExists { get; init; }
+
+    /// <summary>The instance ID of the resource, to compare with the hash of the name. Null to skip that note.</summary>
+    public ulong? Instance { get; init; }
+}
+
+/// <summary>Checks an animation state machine for references that do not resolve and for text that cannot be read.</summary>
+/// <remarks>
+/// <list type="table">
+/// <item><term>ASM002</term><description>error: the root has no <c>name</c></description></item>
+/// <item><term>ASM010</term><description>error: a <c>Connection</c> names a state that does not exist</description></item>
+/// <item><term>ASM011</term><description>error: a state is declared twice or has two bodies</description></item>
+/// <item><term>ASM012</term><description>warning: a state has a declaration and no body, or a body and no declaration</description></item>
+/// <item><term>ASM013</term><description>warning: a state cannot be reached from <c>entry</c></description></item>
+/// <item><term>ASM014</term><description>warning: <c>exit</c> cannot be reached from <c>entry</c></description></item>
+/// <item><term>ASM020</term><description>error: two actors have the same name</description></item>
+/// <item><term>ASM021</term><description>error: a <c>target</c>, <c>MapNamespace</c> or <c>PostureManifest</c> names an actor that does not exist</description></item>
+/// <item><term>ASM030</term><description>error: two parameters have the same name</description></item>
+/// <item><term>ASM031</term><description>error: a <c>ParameterSelector</c> uses a parameter that is not declared</description></item>
+/// <item><term>ASM032</term><description>warning: a <c>Choice</c> value is not one of the labels of its parameter</description></item>
+/// <item><term>ASM033</term><description>error: a <c>PostureSelector</c> parameter is not declared and is not <c>actor:posture</c></description></item>
+/// <item><term>ASM034</term><description>warning: the prefix of a parameter name is not an actor</description></item>
+/// <item><term>ASM040</term><description>error: a <c>controller</c> expression cannot be read</description></item>
+/// <item><term>ASM041</term><description>warning: a clip was not found</description></item>
+/// <item><term>ASM050</term><description>note: two or more elements have the same <c>unique_id</c> (no game file has this, but mods that work in the game do)</description></item>
+/// <item><term>ASM060</term><description>note: the instance ID is not the hash of the name, with or without the top bit that mods set</description></item>
+/// </list>
+/// </remarks>
+public static class AsmValidator
+{
+    /// <summary>Mods set the top bit of a hashed instance ID, so that the ID is not one of the game.</summary>
+    private const ulong HighBit = 0x8000_0000_0000_0000UL;
+
+    /// <summary>Checks one state machine.</summary>
+    /// <returns>The findings, in document order.</returns>
+    public static IReadOnlyList<AsmIssue> Validate(AsmDocument document, AsmValidationOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        options ??= new AsmValidationOptions();
+        var issues = new List<AsmIssue>();
+
+        void Report(string rule, AsmSeverity severity, XObject at, string message)
+        {
+            var (line, column) = StyledXml.PositionOf(at);
+            issues.Add(new AsmIssue(rule, severity, message, line, column));
+        }
+
+        var root = document.Root;
+        if (document.Name.Length == 0)
+            Report("ASM002", AsmSeverity.Error, root, "the ASM element has no name");
+        else if (options.Instance is { } instance && (instance | HighBit) != (AsmDocument.InstanceOf(document.Name) | HighBit))
+            Report("ASM060", AsmSeverity.Note, root,
+                string.Create(CultureInfo.InvariantCulture, $"instance 0x{instance:X16} is not the FNV-64 hash of the name '{document.Name}' (0x{AsmDocument.InstanceOf(document.Name):X16})"));
+
+        // Actors
+        var actors = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var actor in document.Actors)
+        {
+            if (!actors.Add(actor.Name))
+                Report("ASM020", AsmSeverity.Error, actor.Element, $"actor '{actor.Name}' is defined more than once");
+        }
+
+        // Parameters
+        var parameters = new Dictionary<string, AsmParameter>(StringComparer.Ordinal);
+        foreach (var parameter in document.Parameters)
+        {
+            if (!parameters.TryAdd(parameter.Name, parameter))
+                Report("ASM030", AsmSeverity.Error, parameter.Element, $"parameter '{parameter.Name}' is defined more than once");
+            int colon = parameter.Name.IndexOf(':', StringComparison.Ordinal);
+            if (colon > 0 && !actors.Contains(parameter.Name[..colon]))
+                Report("ASM034", AsmSeverity.Warning, parameter.Element,
+                    $"parameter '{parameter.Name}' has the prefix '{parameter.Name[..colon]}', which is not an actor");
+        }
+
+        // States and connections
+        var states = document.States;
+        var stateNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var state in states)
+        {
+            stateNames.Add(state.Name);
+            if (state.Declarations.Count > 1)
+                Report("ASM011", AsmSeverity.Error, state.Declarations[1], $"state '{state.Name}' is declared more than once");
+            if (state.Bodies.Count > 1)
+                Report("ASM011", AsmSeverity.Error, state.Bodies[1], $"state '{state.Name}' has more than one body");
+        }
+        // The pair of a declaration and a body is the layout of each game file. A file that has no declarations at
+        // all is not reported: its states are complete elements.
+        if (states.Any(s => s.Declarations.Count > 0) && states.Any(s => s.Bodies.Count > 0))
+        {
+            foreach (var state in states)
+            {
+                if (state.Bodies.Count == 0)
+                    Report("ASM012", AsmSeverity.Warning, state.Declarations[0], $"state '{state.Name}' is declared but has no body");
+                else if (state.Declarations.Count == 0)
+                    Report("ASM012", AsmSeverity.Warning, state.Bodies[0], $"state '{state.Name}' has a body but no declaration");
+            }
+        }
+
+        var next = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var connection in document.Connections)
+        {
+            if (connection.From != AsmDocument.EntryState && !stateNames.Contains(connection.From))
+                Report("ASM010", AsmSeverity.Error, connection.Element, $"connection starts at '{connection.From}', which is not a state");
+            if (connection.To != AsmDocument.ExitState && !stateNames.Contains(connection.To))
+                Report("ASM010", AsmSeverity.Error, connection.Element, $"connection ends at '{connection.To}', which is not a state");
+            if (!next.TryGetValue(connection.From, out var list))
+                next.Add(connection.From, list = []);
+            list.Add(connection.To);
+        }
+        var reached = new HashSet<string>(StringComparer.Ordinal) { AsmDocument.EntryState };
+        var pending = new Stack<string>([AsmDocument.EntryState]);
+        while (pending.TryPop(out var current))
+        {
+            if (!next.TryGetValue(current, out var targets))
+                continue;
+            foreach (var target in targets)
+            {
+                if (reached.Add(target))
+                    pending.Push(target);
+            }
+        }
+        foreach (var state in states)
+        {
+            if (!reached.Contains(state.Name))
+                Report("ASM013", AsmSeverity.Warning, state.Declarations.Concat(state.Bodies).First(),
+                    $"state '{state.Name}' cannot be reached from 'entry'");
+        }
+        if (states.Count > 0 && !reached.Contains(AsmDocument.ExitState))
+            Report("ASM014", AsmSeverity.Warning, root, "'exit' cannot be reached from 'entry'");
+
+        // References from the content of the states
+        var uniqueIds = new Dictionary<string, int>(StringComparer.Ordinal);
+        var missingClips = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var manifest in root.Elements("PostureManifest"))
+        {
+            foreach (var name in AsmDocument.Attr(manifest, "actors").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (!actors.Contains(name))
+                    Report("ASM021", AsmSeverity.Error, manifest, $"PostureManifest names '{name}', which is not an actor");
+            }
+        }
+        foreach (var element in document.GameElements())
+        {
+            string tag = element.Name.LocalName;
+
+            if ((string?)element.Attribute("unique_id") is { } id)
+            {
+                int uses = uniqueIds.GetValueOrDefault(id) + 1;
+                uniqueIds[id] = uses;
+                if (uses == 2)
+                    Report("ASM050", AsmSeverity.Note, element, $"unique_id '{id}' is used more than once");
+            }
+
+            if (AsmDocument.ActorTargetElements.Contains(tag) && (string?)element.Attribute("target") is { } target
+                && !actors.Contains(target))
+                Report("ASM021", AsmSeverity.Error, element, $"{tag} has the target '{target}', which is not an actor");
+            if (tag == "MapNamespace" && (string?)element.Attribute("actor") is { } mapped && !actors.Contains(mapped))
+                Report("ASM021", AsmSeverity.Error, element, $"MapNamespace names '{mapped}', which is not an actor");
+
+            switch (tag)
+            {
+                case "Controller":
+                {
+                    var controller = AsmDocument.ReadController(element);
+                    if (controller.Kind is null)
+                    {
+                        Report("ASM040", AsmSeverity.Error, element, $"controller expression '{controller.Expression}' cannot be read");
+                    }
+                    else if (options.ClipExists is { } exists && controller.HasClipName
+                             && !exists(controller.Clip!) && missingClips.Add(controller.Clip!))
+                    {
+                        Report("ASM041", AsmSeverity.Warning, element, $"clip '{controller.Clip}' was not found");
+                    }
+                    break;
+                }
+                case "ParameterSelector":
+                {
+                    string name = AsmDocument.Attr(element, "parameter");
+                    if (!parameters.TryGetValue(name, out var parameter))
+                    {
+                        Report("ASM031", AsmSeverity.Error, element, $"ParameterSelector uses '{name}', which is not a parameter");
+                    }
+                    else if (parameter.Labels is { } labels && parameter.Type == "enum")
+                    {
+                        // Only an enum has labels to compare with. The game gives a bool parameter the attribute
+                        // labels="true,false" or an empty one, and its choices are 'true' and 'false' in any case.
+                        foreach (var choice in element.Elements("Choice"))
+                        {
+                            if ((string?)choice.Attribute("value") is not { } value)
+                                continue;
+                            foreach (var part in value.Split(',', StringSplitOptions.TrimEntries))
+                            {
+                                if (!labels.Contains(part, StringComparer.Ordinal))
+                                    Report("ASM032", AsmSeverity.Warning, choice, $"choice value '{part}' is not a label of parameter '{name}'");
+                            }
+                        }
+                    }
+                    break;
+                }
+                case "PostureSelector":
+                {
+                    // The game gives each actor a posture parameter 'actor:posture' that no file declares.
+                    string name = AsmDocument.Attr(element, "parameter");
+                    const string suffix = ":posture";
+                    bool builtIn = name.EndsWith(suffix, StringComparison.Ordinal) && actors.Contains(name[..^suffix.Length]);
+                    if (!builtIn && !parameters.ContainsKey(name))
+                        Report("ASM033", AsmSeverity.Error, element, $"PostureSelector uses '{name}', which is not a parameter and not the posture of an actor");
+                    break;
+                }
+            }
+        }
+        return issues;
+    }
+}

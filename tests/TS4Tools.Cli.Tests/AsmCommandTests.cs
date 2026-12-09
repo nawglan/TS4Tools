@@ -1,0 +1,469 @@
+using AwesomeAssertions;
+using Xunit;
+
+namespace TS4Tools.Cli.Tests;
+
+/// <summary>
+/// <c>ts4tools asm</c> on synthetic packages and unpack folders.
+///
+/// LEGACY ANALYSIS:
+/// - Source: legacy_references/Sims4Tools/s4pi Wrappers/TextResource/TextResources.txt line 4 (0x02D5DF13 "JAZZ
+///   tuning": legacy shows a state machine as text and has no command or check for it)
+/// - The state machine and the tuning below are hand-written in the layout of the game's XML form.
+/// </summary>
+public class AsmCommandTests
+{
+    private const uint AsmType = 0x02D5DF13;
+    private const uint ClipType = 0x6B20C4F3;
+    private const uint AnimationTuningType = 0xEE17C6AD;
+
+    private static readonly ResourceKey AsmKey = new(AsmType, 0, 0x0123456789ABCDEF);
+    private static readonly ResourceKey TuningKey = new(AnimationTuningType, 0, 0x11);
+
+    // FNV-64 of "a_wave_x", the hash that the game looks a clip up by.
+    private static readonly ResourceKey ClipKey = new(ClipType, 0, TS4Tools.Wrappers.Hashing.FnvHash.Fnv64Lower("a_wave_x"));
+
+    private const string Machine = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <ASM name="Test_Wave" dcc="sage">
+          <Actor name="x" type="Sim" master="true" virtual="false" />
+          <Parameter name="x:age" type="enum" labels="child,adult" default="adult" />
+          <State name="Wave" type="public" />
+          <Connection from="entry" to="Wave" />
+          <Connection from="Wave" to="exit" />
+          <State name="Wave" type="public">
+            <Controller target="x" controller="@ClipController(clip=a_wave_x, loop_count=#1)" mask="" />
+          </State>
+        </ASM>
+        """;
+
+    private const string Tuning = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <I c="AnimationElement" i="animation" m="animation.animation_element" n="Test:Wave" s="17">
+          <T n="actor_name">x</T>
+          <T n="asm_key">02D5DF13:00000000:0123456789ABCDEF</T>
+          <L n="begin_states"><T>Wave<!--the only state--></T></L>
+        </I>
+        """;
+
+    private static byte[] Bytes(string text) => Encoding.UTF8.GetBytes(text.ReplaceLineEndings("\r\n"));
+
+    private static Task<string> PackageAsync(Scratch scratch, string machine, string tuning = Tuning, string name = "in.package") =>
+        TestPackages.CreateAsync(scratch.PathOf(name),
+        [
+            new(AsmKey, Bytes(machine)),
+            new(TuningKey, Bytes(tuning)),
+            new(ClipKey, [1, 2, 3]),
+        ]);
+
+    /// <summary>An unpack folder (<c>resources/</c> with key-named files) that holds the state machine and its tuning.</summary>
+    private static (string Dir, string MachineFile, string TuningFile) Folder(Scratch scratch, string machine = Machine, string tuning = Tuning)
+    {
+        string dir = scratch.PathOf("work");
+        string resources = Path.Combine(dir, "resources");
+        Directory.CreateDirectory(resources);
+        string machineFile = Path.Combine(resources, "02D5DF13_00000000_0123456789ABCDEF.jazz");
+        string tuningFile = Path.Combine(resources, "EE17C6AD_00000000_0000000000000011.xml");
+        File.WriteAllBytes(machineFile, Bytes(machine));
+        File.WriteAllBytes(tuningFile, Bytes(tuning));
+        return (dir, machineFile, tuningFile);
+    }
+
+    [Fact]
+    public async Task Check_ValidPackage_ExitsZero_AndCountsReferencesAndClips()
+    {
+        using var scratch = new Scratch();
+        string package = await PackageAsync(scratch, Machine);
+
+        var run = await CliRunner.RunAsync("asm", "check", package);
+
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Out.Should().Contain("Checked 1 state machine(s) (1 XML, 0 binary): 0 error(s), 0 warning(s), 1 note(s)");
+        run.Out.Should().Contain("ASM060", "the test key is not the hash of the name");
+        run.Out.Should().Contain("Tuning references: 1, of which 0 name a state machine outside the checked paths");
+        run.Out.Should().Contain("Clips: 1 name(s), 1 in the checked paths");
+    }
+
+    [Fact]
+    public async Task Check_BrokenConnection_ExitsOne_AndNamesTheKeyAndTheLine()
+    {
+        using var scratch = new Scratch();
+        string package = await PackageAsync(scratch, Machine.Replace("to=\"exit\"", "to=\"Wavee\"", StringComparison.Ordinal));
+
+        var run = await CliRunner.RunAsync("asm", "check", package);
+
+        run.ExitCode.Should().Be(1);
+        run.Out.Should().Contain("02D5DF13:00000000:0123456789ABCDEF(7,4): error ASM010: connection ends at 'Wavee', which is not a state");
+    }
+
+    [Fact]
+    public async Task Check_TuningThatNamesAMissingState_IsAnError()
+    {
+        using var scratch = new Scratch();
+        string package = await PackageAsync(scratch, Machine, Tuning.Replace(">Wave<", ">Dance<", StringComparison.Ordinal));
+
+        var run = await CliRunner.RunAsync("asm", "check", package);
+
+        run.ExitCode.Should().Be(1);
+        run.Out.Should().Contain("EE17C6AD:00000000:0000000000000011").And.Contain("error ASM071: state 'Dance' is not a state of state machine 'Test_Wave'");
+    }
+
+    [Fact]
+    public async Task Check_Json_HasTheSummaryAndTheIssues()
+    {
+        using var scratch = new Scratch();
+        string package = await PackageAsync(scratch, Machine.Replace("target=\"x\"", "target=\"y\"", StringComparison.Ordinal));
+
+        var run = await CliRunner.RunAsync("asm", "check", package, "--json");
+
+        run.ExitCode.Should().Be(1);
+        using var json = JsonDocument.Parse(run.Out);
+        var summary = json.RootElement.GetProperty("summary");
+        summary.GetProperty("xml").GetInt32().Should().Be(1);
+        summary.GetProperty("errors").GetInt32().Should().Be(1);
+        summary.GetProperty("clipsChecked").GetBoolean().Should().BeFalse();
+        var issue = json.RootElement.GetProperty("issues").EnumerateArray().Single(i => i.GetProperty("severity").GetString() == "error");
+        issue.GetProperty("rule").GetString().Should().Be("ASM021");
+        issue.GetProperty("line").GetInt32().Should().Be(9);
+    }
+
+    [Fact]
+    public async Task Check_ReadsTheBinaryForm_SkipsEmptyResources_AndReportsDataThatIsNeither()
+    {
+        using var scratch = new Scratch();
+        string package = await TestPackages.CreateAsync(scratch.PathOf("in.package"),
+        [
+            new(new ResourceKey(AsmType, 0, 1), PackedXmlFixture.Encode(Machine.Replace("to=\"exit\"", "to=\"Nowhere\"", StringComparison.Ordinal))),
+            new(new ResourceKey(AsmType, 0, 2), Bytes("<ASM name=\"broken\"><State></ASM>")),
+            new(new ResourceKey(AsmType, 0, 3), [0, 1, 2, 3]),
+            new(new ResourceKey(AsmType, 0, 4), [(byte)'D', (byte)'A', (byte)'T', (byte)'A', 1, 1, 0, 0]),
+            new(new ResourceKey(AsmType, 0, 5), [], Compression: 0x0000),
+        ]);
+
+        var run = await CliRunner.RunAsync("asm", "check", package);
+        var list = await CliRunner.RunAsync("asm", "list", package);
+
+        run.ExitCode.Should().Be(1);
+        run.Out.Should().Contain("0000000000000001(7,4): error ASM010: connection ends at 'Nowhere'");
+        run.Out.Should().Contain("0000000000000002: error ASM001: not well-formed XML");
+        run.Out.Should().Contain("0000000000000003: error ASM001: not XML and not the binary DATA form");
+        run.Out.Should().Contain("0000000000000004: error ASM001:");
+        run.Out.Should().Contain("Checked 1 state machine(s) (0 XML, 1 binary)");
+        run.Out.Should().Contain("Skipped 1 state machine resource(s) without data");
+        list.Out.Should().Contain("0000000000000001 binary Test_Wave actors=1");
+    }
+
+    [Fact]
+    public async Task ToXml_WritesEachStateMachineAsXml_NamedByItsKey()
+    {
+        using var scratch = new Scratch();
+        string package = await TestPackages.CreateAsync(scratch.PathOf("in.package"),
+        [
+            new(new ResourceKey(AsmType, 0, 1), PackedXmlFixture.Encode(Machine)),
+            new(AsmKey, Bytes(Machine)),
+        ]);
+        string output = scratch.PathOf("xml");
+
+        var run = await CliRunner.RunAsync("asm", "to-xml", package, "--output", output);
+        var again = await CliRunner.RunAsync("asm", "to-xml", package, "--output", output);
+        var noOutput = await CliRunner.RunAsync("asm", "to-xml", package);
+
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Out.Should().Contain("Wrote 2 state machine(s) as XML");
+        File.ReadAllBytes(Path.Combine(output, "02D5DF13_00000000_0123456789ABCDEF.jazz")).Should().Equal(Bytes(Machine), "an XML state machine is copied as it is");
+        string decoded = Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(output, "02D5DF13_00000000_0000000000000001.jazz")));
+        decoded.Should().StartWith("<?xml version=\"1.0\"?>\r\n<ASM name=\"Test_Wave\" dcc=\"sage\">\r\n  <Actor name=\"x\"");
+        (await CliRunner.RunAsync("asm", "check", output)).Out.Should().Contain("Checked 2 state machine(s) (2 XML, 0 binary): 0 error(s)");
+        again.ExitCode.Should().Be(1, "an existing file is not overwritten without --force");
+        noOutput.ExitCode.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Edit_OfABinaryStateMachine_WritesItAsXml()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, tuningFile) = Folder(scratch);
+        File.WriteAllBytes(machineFile, PackedXmlFixture.Encode(Machine));
+
+        var run = await CliRunner.RunAsync("asm", "rename-state", dir, "Wave", "Greet");
+
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Out.Should().Contain("(binary form, written as XML)");
+        Encoding.UTF8.GetString(File.ReadAllBytes(machineFile)).Should().StartWith("<?xml").And.Contain("<State name=\"Greet\"");
+        File.ReadAllBytes(tuningFile).Should().Equal(Bytes(Tuning.Replace(">Wave<!--", ">Greet<!--", StringComparison.Ordinal)));
+        (await CliRunner.RunAsync("asm", "check", dir)).ExitCode.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Check_WithClips_ReportsOnlyAClipThatIsInNoPath()
+    {
+        using var scratch = new Scratch();
+        var (dir, _, _) = Folder(scratch);
+        Directory.CreateDirectory(scratch.PathOf("game", "pack"));
+        string clips = await TestPackages.CreateAsync(scratch.PathOf("game", "pack", "clips.package"), [new(ClipKey, [1])]);
+        string other = await TestPackages.StblPackageAsync(scratch.PathOf("other", "x.package"), 1);
+
+        var missing = await CliRunner.RunAsync("asm", "check", dir, "--clips", other);
+        var found = await CliRunner.RunAsync("asm", "check", dir, "--clips", scratch.PathOf("game"));
+
+        File.Exists(clips).Should().BeTrue();
+        missing.ExitCode.Should().Be(0, "a clip that is not found is a warning");
+        missing.Out.Should().Contain("warning ASM041: clip 'a_wave_x' was not found").And.Contain("Clips: 1 name(s), 0 found");
+        found.Out.Should().NotContain("ASM041").And.Contain("Clips: 1 name(s), 1 found");
+    }
+
+    [Fact]
+    public async Task List_ShowsOneLinePerStateMachine_AndJson()
+    {
+        using var scratch = new Scratch();
+        string package = await PackageAsync(scratch, Machine);
+
+        var text = await CliRunner.RunAsync("asm", "list", package);
+        var json = await CliRunner.RunAsync("asm", "list", package, "--json");
+
+        text.ExitCode.Should().Be(0);
+        text.Out.Trim().Should().EndWith("02D5DF13:00000000:0123456789ABCDEF xml Test_Wave actors=1 parameters=1 states=1 connections=2 clips=1");
+        using var doc = JsonDocument.Parse(json.Out);
+        var machine = doc.RootElement.EnumerateArray().Single();
+        machine.GetProperty("name").GetString().Should().Be("Test_Wave");
+        machine.GetProperty("states").EnumerateArray().Select(s => s.GetString()).Should().Equal("Wave");
+        machine.GetProperty("clips").EnumerateArray().Select(s => s.GetString()).Should().Equal("a_wave_x");
+    }
+
+    [Fact]
+    public async Task RenameState_InAnUnpackFolder_ChangesTheStateMachineAndTheTuning_AndNothingElse()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, tuningFile) = Folder(scratch);
+
+        var run = await CliRunner.RunAsync("asm", "rename-state", dir, "Wave", "Greet");
+
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Out.Should().Contain("state 'Wave' -> 'Greet' in 4 attribute(s)").And.Contain("1 tuning value(s)").And.Contain("Wrote 2 file(s)");
+        File.ReadAllBytes(machineFile).Should().Equal(Bytes(Machine
+            .Replace("name=\"Wave\"", "name=\"Greet\"", StringComparison.Ordinal)
+            .Replace("to=\"Wave\"", "to=\"Greet\"", StringComparison.Ordinal)
+            .Replace("from=\"Wave\"", "from=\"Greet\"", StringComparison.Ordinal)));
+        File.ReadAllBytes(tuningFile).Should().Equal(Bytes(Tuning.Replace(">Wave<!--", ">Greet<!--", StringComparison.Ordinal)));
+        (await CliRunner.RunAsync("asm", "check", dir)).ExitCode.Should().Be(0);
+        Directory.GetFiles(Path.GetDirectoryName(machineFile)!).Should().HaveCount(2, "no temporary file stays");
+    }
+
+    [Fact]
+    public async Task RenameState_NoTuning_LeavesTheTuning_AndCheckThenReportsIt()
+    {
+        using var scratch = new Scratch();
+        var (dir, _, tuningFile) = Folder(scratch);
+
+        var run = await CliRunner.RunAsync("asm", "rename-state", dir, "Wave", "Greet", "--no-tuning");
+
+        run.ExitCode.Should().Be(0);
+        File.ReadAllBytes(tuningFile).Should().Equal(Bytes(Tuning));
+        var check = await CliRunner.RunAsync("asm", "check", dir);
+        check.ExitCode.Should().Be(1);
+        check.Out.Should().Contain("ASM071");
+    }
+
+    [Fact]
+    public async Task DryRun_ReportsTheChange_AndWritesNothing()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, tuningFile) = Folder(scratch);
+
+        var run = await CliRunner.RunAsync("asm", "rename-actor", dir, "x", "y", "--dry-run");
+
+        run.ExitCode.Should().Be(0);
+        run.Out.Should().Contain("would change: actor 'x' -> 'y'").And.Contain("Would write 2 file(s)");
+        File.ReadAllBytes(machineFile).Should().Equal(Bytes(Machine));
+        File.ReadAllBytes(tuningFile).Should().Equal(Bytes(Tuning));
+    }
+
+    [Fact]
+    public async Task EditThatAddsAnError_IsNotWritten_UnlessForced()
+    {
+        using var scratch = new Scratch();
+        // Renaming actor 'x' to 'y' turns 'x:age' into 'y:age', which exists already: two parameters with one name.
+        string machine = Machine.Replace("<State name=\"Wave\" type=\"public\" />",
+            "<Actor name=\"z\" type=\"Sim\" />\n  <Parameter name=\"y:age\" type=\"bool\" />\n  <State name=\"Wave\" type=\"public\" />", StringComparison.Ordinal);
+        var (dir, machineFile, _) = Folder(scratch, machine);
+
+        var refused = await CliRunner.RunAsync("asm", "rename-actor", dir, "x", "y");
+
+        refused.ExitCode.Should().Be(1);
+        refused.Err.Should().Contain("the edit adds: ASM030").And.Contain("not written");
+        File.ReadAllBytes(machineFile).Should().Equal(Bytes(machine));
+
+        var forced = await CliRunner.RunAsync("asm", "rename-actor", dir, "x", "y", "--force");
+
+        forced.ExitCode.Should().Be(0);
+        forced.Err.Should().Contain("warning:").And.Contain("ASM030");
+        File.ReadAllBytes(machineFile).Should().NotEqual(Bytes(machine));
+    }
+
+    [Fact]
+    public async Task ReplaceClip_WithClips_RefusesAClipThatIsNotFound()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, _) = Folder(scratch);
+        string clips = await TestPackages.CreateAsync(scratch.PathOf("clips.package"), [new(ClipKey, [1])]);
+
+        var refused = await CliRunner.RunAsync("asm", "replace-clip", dir, "a_wave_x", "a_typo_x", "--clips", clips);
+        var same = await CliRunner.RunAsync("asm", "replace-clip", dir, "A_WAVE_X", "a_wave_x", "--clips", clips);
+        var changed = await CliRunner.RunAsync("asm", "replace-clip", dir, "a_wave_x", "a_other_x");
+
+        refused.ExitCode.Should().Be(1);
+        refused.Err.Should().Contain("clip 'a_typo_x' was not found");
+        same.ExitCode.Should().Be(0);
+        same.Out.Should().Contain("no change");
+        changed.ExitCode.Should().Be(0);
+        Encoding.UTF8.GetString(File.ReadAllBytes(machineFile)).Should().Contain("@ClipController(clip=a_other_x, loop_count=#1)");
+    }
+
+    [Fact]
+    public async Task ConnectAndDisconnect_OnOneFile_GiveTheSourceBytesAgain()
+    {
+        using var scratch = new Scratch();
+        string file = scratch.PathOf("wave.jazz");
+        string two = Machine.Replace("<State name=\"Wave\" type=\"public\" />", "<State name=\"Wave\" type=\"public\" />\n  <State name=\"Bow\" type=\"public\" />", StringComparison.Ordinal)
+            .Replace("</ASM>", "  <State name=\"Bow\" type=\"public\">\n    <Controller target=\"x\" controller=\"@ClipController(clip=a_bow_x, loop_count=#1)\" mask=\"\" />\n  </State>\n</ASM>", StringComparison.Ordinal);
+        File.WriteAllBytes(file, Bytes(two));
+
+        var connect = await CliRunner.RunAsync("asm", "connect", file, "Wave", "Bow");
+        string connected = Encoding.UTF8.GetString(File.ReadAllBytes(file));
+        var disconnect = await CliRunner.RunAsync("asm", "disconnect", file, "Wave", "Bow");
+
+        connect.ExitCode.Should().Be(0, connect.Out + connect.Err);
+        connected.Should().Contain("  <Connection from=\"Wave\" to=\"exit\" />\r\n  <Connection from=\"Wave\" to=\"Bow\" />\r\n");
+        disconnect.ExitCode.Should().Be(0);
+        File.ReadAllBytes(file).Should().Equal(Bytes(two));
+    }
+
+    [Fact]
+    public async Task Edit_WithTwoStateMachines_NeedsAsm()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, _) = Folder(scratch);
+        string second = Path.Combine(Path.GetDirectoryName(machineFile)!, "02D5DF13_00000000_0000000000000002.jazz");
+        File.WriteAllBytes(second, Bytes(Machine.Replace("Test_Wave", "Test_Other", StringComparison.Ordinal)));
+
+        var ambiguous = await CliRunner.RunAsync("asm", "rename-state", dir, "Wave", "Greet");
+        var byName = await CliRunner.RunAsync("asm", "rename-state", dir, "Wave", "Greet", "--asm", "test_other");
+        var byInstance = await CliRunner.RunAsync("asm", "connect", dir, "entry", "exit", "--asm", "0x0123456789ABCDEF");
+        var noMatch = await CliRunner.RunAsync("asm", "connect", dir, "entry", "exit", "--asm", "nothing");
+
+        ambiguous.ExitCode.Should().Be(2);
+        ambiguous.Err.Should().Contain("give --asm");
+        byName.ExitCode.Should().Be(0);
+        Encoding.UTF8.GetString(File.ReadAllBytes(second)).Should().Contain("<State name=\"Greet\"");
+        File.ReadAllBytes(machineFile).Should().NotEqual(Bytes(Machine), "the second edit changed it");
+        byInstance.ExitCode.Should().Be(0);
+        noMatch.ExitCode.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Edit_OfAPackage_AndBadUsage_ExitTwo()
+    {
+        using var scratch = new Scratch();
+        string package = await PackageAsync(scratch, Machine);
+
+        (await CliRunner.RunAsync("asm", "rename-state", package, "Wave", "Greet")).ExitCode.Should().Be(2);
+        (await CliRunner.RunAsync("asm", "frobnicate", package)).ExitCode.Should().Be(2);
+        (await CliRunner.RunAsync("asm", "rename-state", package, "Wave")).ExitCode.Should().Be(2);
+        (await CliRunner.RunAsync("asm", "list", package, "--dry-run")).ExitCode.Should().Be(2);
+        (await CliRunner.RunAsync("asm", "check")).ExitCode.Should().Be(2);
+        (await CliRunner.RunAsync("asm", "check", scratch.PathOf("missing"))).ExitCode.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Edit_ErrorOfTheLibrary_IsReportedWithExitOne()
+    {
+        using var scratch = new Scratch();
+        var (dir, _, _) = Folder(scratch);
+
+        var run = await CliRunner.RunAsync("asm", "rename-state", dir, "Nope", "Greet");
+
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain("state 'Nope' does not exist");
+    }
+
+    [Fact]
+    public async Task CloneState_CopiesTheState_AndChangesOnlyTheCopy()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, tuningFile) = Folder(scratch);
+
+        var run = await CliRunner.RunAsync("asm", "clone-state", dir, "Wave", "WaveFast",
+            "--swap-clip", "a_wave_x=a_wave_fast_x", "--set", "type=private,skippable=true");
+
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Out.Should().Contain("cloned state 'Wave' as 'WaveFast' with 2 connection(s), 1 clip(s) swapped, 4 attribute(s) set");
+        string text = Encoding.UTF8.GetString(File.ReadAllBytes(machineFile));
+        text.Should().Contain("<State name=\"Wave\" type=\"public\">\r\n    <Controller target=\"x\" controller=\"@ClipController(clip=a_wave_x, loop_count=#1)\"");
+        text.Should().Contain("<State name=\"WaveFast\" type=\"private\" skippable=\"true\">\r\n    <Controller target=\"x\" controller=\"@ClipController(clip=a_wave_fast_x, loop_count=#1)\"");
+        text.Should().Contain("<Connection from=\"entry\" to=\"WaveFast\" />").And.Contain("<Connection from=\"WaveFast\" to=\"exit\" />");
+        File.ReadAllBytes(tuningFile).Should().Equal(Bytes(Tuning), "a clone changes no tuning");
+        (await CliRunner.RunAsync("asm", "check", dir)).ExitCode.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task CloneState_NoConnections_AndBadPairs()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, _) = Folder(scratch);
+
+        var badPair = await CliRunner.RunAsync("asm", "clone-state", dir, "Wave", "W2", "--swap-clip", "a_wave_x");
+        var notPlayed = await CliRunner.RunAsync("asm", "clone-state", dir, "Wave", "W2", "--swap-clip", "a_other_x=a_new_x");
+        File.ReadAllBytes(machineFile).Should().Equal(Bytes(Machine), "a refused edit writes nothing");
+        var run = await CliRunner.RunAsync("asm", "clone-state", dir, "Wave", "W2", "--no-connections");
+
+        badPair.ExitCode.Should().Be(2);
+        notPlayed.ExitCode.Should().Be(1);
+        notPlayed.Err.Should().Contain("no controller of state 'W2' plays clip 'a_other_x'");
+        run.ExitCode.Should().Be(0);
+        run.Out.Should().Contain("with 0 connection(s)");
+        (await CliRunner.RunAsync("asm", "check", dir)).Out.Should().Contain("warning ASM013: state 'W2' cannot be reached");
+    }
+
+    [Fact]
+    public async Task AddState_AddsTheStateWithItsConnections_AndChecksTheClip()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, _) = Folder(scratch);
+        string clips = await TestPackages.CreateAsync(scratch.PathOf("clips.package"), [new(ClipKey, [1])]);
+
+        var noOptions = await CliRunner.RunAsync("asm", "add-state", dir, "Bow");
+        var unknownClip = await CliRunner.RunAsync("asm", "add-state", dir, "Bow", "--actor", "x", "--clip", "a_typo_x", "--clips", clips);
+        var run = await CliRunner.RunAsync("asm", "add-state", dir, "Bow", "--actor", "x", "--clip", "a_wave_x", "--clips", clips,
+            "--from", "entry,Wave", "--to", "exit");
+
+        noOptions.ExitCode.Should().Be(2);
+        unknownClip.ExitCode.Should().Be(1);
+        unknownClip.Err.Should().Contain("clip 'a_typo_x' was not found");
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Out.Should().Contain("added state 'Bow' (actor 'x', clip 'a_wave_x') with 3 connection(s)");
+        string text = Encoding.UTF8.GetString(File.ReadAllBytes(machineFile));
+        text.Should().Contain("  <State name=\"Bow\" type=\"public\">\r\n    <Controller target=\"x\" controller=\"@ClipController(clip=a_wave_x, loop_count=#1)\" mask=\"\" />\r\n  </State>\r\n</ASM>");
+        text.Should().Contain("<Connection from=\"Wave\" to=\"Bow\" />");
+        var check = await CliRunner.RunAsync("asm", "check", dir);
+        check.ExitCode.Should().Be(0);
+        check.Out.Should().Contain("0 error(s), 0 warning(s)");
+    }
+
+    [Fact]
+    public async Task ReplaceClip_WithState_ChangesOnlyThatState()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, _) = Folder(scratch);
+        await CliRunner.RunAsync("asm", "clone-state", dir, "Wave", "W2");
+
+        var run = await CliRunner.RunAsync("asm", "replace-clip", dir, "a_wave_x", "a_new_x", "--state", "W2");
+        var wrongOption = await CliRunner.RunAsync("asm", "connect", dir, "Wave", "W2", "--state", "W2");
+
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Out.Should().Contain("in 1 controller(s)");
+        string text = Encoding.UTF8.GetString(File.ReadAllBytes(machineFile));
+        text.Should().Contain("clip=a_wave_x,").And.Contain("clip=a_new_x,");
+        wrongOption.ExitCode.Should().Be(2);
+        wrongOption.Err.Should().Contain("option --state is not used by 'asm connect'");
+    }
+}

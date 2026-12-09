@@ -11,10 +11,12 @@
     <Using Include="System.Collections.Frozen" />
     <Using Include="System.ComponentModel" />
     <Using Include="System.Diagnostics.CodeAnalysis" />
+    <Using Include="System.Globalization" />
     <Using Include="System.Runtime.InteropServices" />
     <Using Include="System.Text" />
     <Using Include="System.Text.Unicode" />
     <Using Include="System.Xml" />
+    <Using Include="System.Xml.Linq" />
   </ItemGroup>
 
   <ItemGroup>
