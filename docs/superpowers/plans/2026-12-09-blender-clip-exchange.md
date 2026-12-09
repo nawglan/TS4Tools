@@ -34,13 +34,13 @@ Fixed data that several tasks use:
 
 | Thing | Value |
 |---|---|
-| Dance clip | `a_motive_bladder_idle_dance_x`, key `6B20C4F3:00000000:2200D68D84C323C0`, 166 ticks, in `Data/Client/ClientFullBuild0.package` |
-| Walk clip | `a_loco_default_walk_avoidance_LFoot_x`, key `6B20C4F3:00000000:09FD43436D5E0B95`, 13 ticks, same package |
-| Adult rig | `auRig`, key `8EAF13DE:00000000:D057FCC534C1BCBB`, 165 bones, same package |
-| Child rig | `cuRig`, key `8EAF13DE:00000000:2183C4B327C38FC9`, same package |
+| Dance clip | `a_motive_bladder_idle_dance_x`, key `6B20C4F3:00000000:2200D68D84C323C0`, 166 ticks. The game uses the copy in `Data/Client/ClientDeltaBuild0.package` (152 channels, 21 IK); `ClientFullBuild0.package` holds an old copy (176 channels, 45 IK). Correction after the final review. |
+| Walk clip | `a_loco_default_walk_avoidance_LFoot_x`, key `6B20C4F3:00000000:09FD43436D5E0B95`, 13 ticks, in both packages; the game uses the delta copy |
+| Adult rig | `auRig`, key `8EAF13DE:00000000:D057FCC534C1BCBB`, 165 bones, in both packages |
+| Child rig | `cuRig`, key `8EAF13DE:00000000:2183C4B327C38FC9`, in both packages |
 | Sims 4 Studio copy of the dance clip | instance `6CE1BB6113D60924` in `tmp3.package` |
 | Sims 4 Studio copy of the walk clip | instance `6CE1BB6113D60927` in `tmp3.package` |
-| Eyelid bones (Sims 4 Studio changes them) | `b__L_LoLid__`, `b__R_LoLid__`, `b__L_UpLid__`, `b__R_UpLid__` |
+| Eyelid bones | `b__L_LoLid__`, `b__R_LoLid__`, `b__L_UpLid__`, `b__R_UpLid__`. Correction after the final review: Sims 4 Studio does not change them. They differ only between the old full-build copy and the delta copy that the game and Sims 4 Studio use, so no test skips them. |
 
 ## Review Focus
 

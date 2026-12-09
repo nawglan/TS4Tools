@@ -71,11 +71,15 @@ I found these in the repository and on this machine on 2026-12-09.
 - The formats that matter are few. In `ClientFullBuild0.package`, bone rotations use
   `F4SuperHighPrecisionQuaternion` (817,198 channels) and bone translations use `F3HighPrecisionNormalized`
   (292,592 channels). Constant channels use the `Zero`, `One` and `QuaternionIdentity` formats.
-- Game clips hold IK channels (data that pins a hand or a foot to a target). The clip
-  `a_motive_bladder_idle_dance_x` has 176 channels, and 45 of them are IK channels.
+- Game clips hold IK channels (data that pins a hand or a foot to a target). The copy of the clip
+  `a_motive_bladder_idle_dance_x` that the game uses (in a `ClientDeltaBuild` package) has 152 channels, and 21 of
+  them are IK channels. The old copy in `ClientFullBuild0.package` has 176 and 45. Correction after the final review:
+  the game reads `ClientDeltaBuild*.package` (priority -20 in `Data/Client/Resource.cfg`) before
+  `ClientFullBuild*.package` (-30), and every clip of `ClientFullBuild0.package` has a newer copy in a delta build.
 - `RigResource` (type `0x8EAF13DE`) parses a rig into bones with a name, a hash, a parent, a position, a rotation
   and a scale. The game finds a rig by the FNV-64 hash of its lower-case name. `auRig` (adult) is instance
-  `D057FCC534C1BCBB` and `cuRig` (child) is instance `2183C4B327C38FC9`. Both are in `ClientFullBuild0.package`.
+  `D057FCC534C1BCBB` and `cuRig` (child) is instance `2183C4B327C38FC9`. Both are in `ClientFullBuild0.package` and
+  in `ClientDeltaBuild0.package`.
 - A clip header (CLHD, type `0xBC4A5044`) copies the start of its clip. Some headers also copy two channels of the
   target `0x2AF0A8AE` (`ClipHeaderResource.cs` remarks).
 - The clip tick is 1/30 second in the clips that I read.
@@ -115,14 +119,18 @@ plan repeat each proof.
 - A value holds until the next frame. Blender keys with constant interpolation show the same.
 - Flag bits 4 to 7 occur in game frames. Their meaning is not known. The proofs pass without them, and
   Sims 4 Studio does not write them.
-- The decoded game clip and the decoded Sims 4 Studio clip agree within 0.002 for each translation and within
-  0.0005 for 99 % of rotation values. All larger differences are in four eyelid bones (`b__L_LoLid__`,
-  `b__R_LoLid__`, `b__L_UpLid__`, `b__R_UpLid__`). Sims 4 Studio changes those bones when it exports. TS4Tools
-  exports the game values.
+- The decoded game clip and the decoded Sims 4 Studio clip agree within 0.002 for each translation and each rotation
+  value. Correction after the final review: this proof first compared the Sims 4 Studio clip with the old copy in
+  `ClientFullBuild0.package`, found differences of up to 0.088 in four eyelid bones (`b__L_LoLid__`, `b__R_LoLid__`,
+  `b__L_UpLid__`, `b__R_UpLid__`), and concluded that Sims 4 Studio changes those bones. That was a wrong reading.
+  Sims 4 Studio read the copy that the game uses, in a `ClientDeltaBuild` package, and its clip equals that copy in
+  every bone (largest difference 0.0002). The eyelid bones differ only between the old full-build copy and the
+  current delta-build copy. The tests compare with the delta copy and skip no bone.
 - Bone conversion. Game (x, y, z) is Blender (x, -z, y). The Blender matrix of a bone, in armature space, is
   `Translation(0, 0, -0.001) * C * W`, where `C` is that axis change and `W` is the game matrix of the bone from
   the root. A bone is 0.001 long. This gives the rest matrices of the Sims 4 Studio file within 0.00007, and the
-  pose matrices of all 166 frames of the dance clip within 0.0008 (eyelids excluded).
+  pose matrices of all 166 frames of the dance clip within 0.0008. (The first measurement excluded the eyelid bones
+  for the wrong reason above; the tests now compare every bone of the delta copy within 0.001.)
 - Curve values. The pose value of a bone is `inverse(L_rest) * L_pose`, with both matrices in game coordinates and
   relative to the parent. Its translation is the `location` curve and its rotation is the `rotation_quaternion`
   curve. No axis change applies to them.
@@ -229,7 +237,7 @@ with no change. Compared with the game clips, each new clip has:
 - a translation channel and a rotation channel for each of the 97 bones that have curves, 194 channels in total.
   The game clips have a translation channel for only 32 of those bones.
 - no scale channels. The game clips have 2.
-- no IK channels. The game clips have 45.
+- no IK channels. The game copy of the dance clip has 21 (the old full-build copy has 45).
 - other quantized numbers than the game clip for the same movement, in the same two formats
 - a clip header with no channels
 

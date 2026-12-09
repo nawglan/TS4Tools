@@ -208,17 +208,25 @@ What it needs:
 
 - Blender 4.5 or later. The tool looks for it in this order: `--blender <path>`, the environment variable
   `TS4TOOLS_BLENDER`, then `blender` on `PATH`. The first place that is given is the one used.
-- Run `$T blender check` first. It prints the version and the path that the tool found, and exits 1 when there is none.
+- Run `$T blender check` first. It writes the version and the path that the tool found on stdout, and exits 1 when
+  there is none.
 - Blender runs in the background with `--factory-startup` and `--disable-autoexec`. Your Blender settings and add-ons
-  are not used. No other command needs Blender.
+  are not used. Scripts and Python drivers of the file do not run, and `import` warns when the file has some. No other
+  command needs Blender.
 
 Where game data comes from:
 
 - The tool finds the game install by `TS4TOOLS_GAME_DIR`, then Steam's library list, then the EA app entry in the
   Windows registry, then the default folders. It prints a `note:` line on stderr with the folder that it used.
+- The tool reads the packages of a folder (the game folder, or a folder of `--base` or `--rigs`) in the order of the
+  game, from `Data/Client/Resource.cfg`: `ClipHeader.package`, then `*DeltaBuild*.package`, then `*FullBuild*.package`,
+  then the others. Every clip of `ClientFullBuild0.package` has a newer copy in `ClientDeltaBuild0-8.package`, and the
+  game uses the newer copy, so the tool does too. A package file that you give is read as it is.
 - `export` takes the package as an optional first argument. Without it, the tool looks for the clip in the game install.
-- The rig of a clip is `--rig`, else the rig of the letters of the clip name before the first `_` and before a `2`.
-  Only `a` (`auRig`) and `c` (`cuRig`) are known. For another clip name, give `--rig`.
+- The rig of a clip is `--rig`, else the rig of the actor of the clip name. The actor is in the text before the first
+  `_`. In a name like `a2c_..`, `a` is the first actor and `c` the second. A name that ends in `_y` takes the second
+  actor, any other name the first. `a` and `t` give `auRig`, `c` gives `cuRig`. For other letters, give `--rig`. A
+  `note:` line names the rig.
 - The tool looks for the rig in `<package>`, then in each `--rigs` path. Without `--rigs`, it then looks in the game
   install. With `--rigs`, it does not look in the game install.
 - `import` reads the clip from `<package>`, else from each `--base` path. Without `--base`, it then reads the clip from
@@ -235,16 +243,22 @@ $T blender import adult.blend mymod.package a_motive_bladder_idle_dance_x --name
 $T scan out.package --roundtrip                              # 5. the result still parses and round-trips
 ```
 
-Real output of step 2 and step 4 (paths shortened):
+Real output of step 2 and step 4 (the `note:` lines on stderr, paths shortened):
 
 ```
+note: clip 6B20C4F3:00000000:2200D68D84C323C0 from <game>/Data/Client/ClientDeltaBuild0.package
+note: rig auRig (the actor 'a' of the clip name)
+note: rig auRig from the game folder <game> (Steam)
 Wrote adult.blend: 165 bones, 97 bones with curves, 166 ticks
-note: removed 45 IK channels (use --keep-ik to keep them)
+note: clip 6B20C4F3:00000000:2200D68D84C323C0 from <game>/Data/Client/ClientDeltaBuild0.package in the game folder <game> (Steam)
+note: removed 21 IK channels (use --keep-ik to keep them)
 Wrote out.package: 6B20C4F3:00000000:A100D68D84C323C0, 166 ticks, 131 bone channels
 ```
 
 What the `.blend` holds: one armature named `rig` with the game bone names, one action with the clip name, 30 frames
-per second, and frame 0 is tick 0. Only a bone that has a channel gets curves. It has no body mesh.
+per second, and frame 0 is tick 0. Only a bone that has a channel gets curves. It has no body mesh. The action has no
+manual frame range: its keys give the length of the clip. If no channel has a key at the last tick, export adds one key
+there with the value that holds.
 
 How the packages relate:
 
@@ -260,24 +274,38 @@ How the packages relate:
 
 What `import` does:
 
-- It reads the final pose of each frame, with constraints applied. You do not need "Bake Action" in Blender.
-- It keeps the events, the slot assignments and all other data of `<clip>`. It replaces the bone movement.
+- It reads the final pose of each frame, with constraints applied. You do not need "Bake Action" in Blender when the
+  armature has an action of its own. An armature with no action (moved only by constraints) needs `--action`: import
+  assigns that action to the armature for the read, as the Sims 4 Studio tutorial does when it sets the active
+  animation, and the constraints then apply on top.
+- The keys of the action give the length of the clip: the first key is tick 0 and the last key is the last tick. A
+  manual frame range of the action does not change that; a warning says when keys lie outside it. If the tick count
+  differs from the base clip, a `note:` gives both counts.
+- It keeps the events, the slot assignments and all other data of `<clip>`. It replaces the bone movement. Channels
+  that it keeps lose their frames after a new, shorter end. Events after the new end are kept, and a warning counts
+  them.
 - A bone gets a channel if the clip had one for it, or if it moves away from its rest pose.
 - It removes the IK channels and prints their count. Use `--keep-ik` to keep them.
-- It updates the clip header of the clip when the same package holds one.
+- It updates the clip header of the clip and stores it with the clip. For a clip of `<package>`, that is the header in
+  `<package>`. For a clip of a folder (`--base` or the game), it is the header of the `ClipHeader.package` files below
+  that folder, else the header in the package of the clip. With no header, a warning says that the output has none.
 - It reads the only armature of the file, or `--armature`, and the action of the armature, or `--action`.
-  The scene must run at 30 frames per second.
+  The scene must run at 30 frames per second. The armature must be visible in the view layer: import makes an
+  armature visible that is disabled in viewports or hidden, and stops when its collection is excluded from the view
+  layer.
 
 Limits:
 
 - The `.blend` has bones only, with no body mesh.
+- Root motion is not exchanged. Channels whose target is no bone of the armature (the root motion channels of a walk
+  clip) keep the values of the base clip, and a warning says so. A walk that you move to another rig keeps the root
+  motion of the base clip.
+- `export` refuses a clip whose tick is not 1/30 second.
 - The feature is tested with Blender 5.3 only. 4.5 is the lowest version that the code accepts, and it is not tested.
 - A `.blend` opens only in the Blender version that saved it or a later one.
 - The search for the game install is tested on Linux with Steam. The Windows registry and the macOS locations are not
   tested on a real install.
 - No clip that this feature wrote was played in the game.
-- Sims 4 Studio changes four eyelid bones (`b__L_LoLid__`, `b__R_LoLid__`, `b__L_UpLid__`, `b__R_UpLid__`) when it
-  exports a clip. TS4Tools keeps the game values.
 - Run the Blender tests as "Build and test" says.
   `docs/agent-guide.md`, "Animations in Blender", describes the exchange file and the library entry points.
 

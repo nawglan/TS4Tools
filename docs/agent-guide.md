@@ -577,6 +577,13 @@ they also read `<dir>/The Sims 4 Packs`. Set `TS4TOOLS_PACKS_DIR` for a packs fo
 The macOS paths come from an install of game version 1.130 (2026-12-01): 2,618 packages in the base game folder and
 2,598 in the packs folder.
 
+The same key can be in more than one package of a game folder. The game reads the packages in the order of its
+priority files, `Data/Client/Resource.cfg` and the `ResourceClient.cfg` of each pack: `ClipHeader.package` (priority
+-15), then `ClientDeltaBuild*.package` (-20), then `ClientFullBuild*.package` (-30), then the other packages. The copy in
+the first package wins. A delta build holds the current copy of a resource whose old copy is still in the full build.
+`ts4tools blender` reads the packages of a folder in this order; within one priority it takes the ordinal order of the
+path.
+
 ### asm
 
 `ts4tools asm` reads and edits animation state machines (resource type `0x02D5DF13`, tag `JAZZ`). A state machine tells
@@ -969,6 +976,40 @@ Task<BlendContent> BlenderClipExchange.ReadAsync(BlenderRunner runner, string bl
 `BlenderLocator.FindAsync` uses the explicit path, else `TS4TOOLS_BLENDER`, else `PATH`, and throws
 `BlenderNotFoundException` when there is no Blender of version 4.5 or later. A failed Blender run throws
 `BlenderScriptException`. `GameInstallLocator.Find()` (`TS4Tools.Core`) finds the game install.
+
+`ApplyTo` returns a `ClipApplyResult`: the bone channels written, the IK channels removed or kept, the channels kept
+because their target is no bone of the animation (for example root motion), `BaseTickCount` (the tick count of the
+clip before the change), `FramesDroppedAfterEnd` and `EventsAfterEnd`. A channel that `ApplyTo` keeps loses its frames
+at or after the new tick count, except its first frame. Events are kept, also after the new end. Each rotation key
+takes the sign of the key before it.
+
+#### Rules of the exchange
+
+- Game order. The CLI reads the packages of a folder in the order of the game (`Data/Client/Resource.cfg`):
+  `ClipHeader.package` (priority -15), then `*DeltaBuild*.package` (-20), then `*FullBuild*.package` (-30), then the
+  others. The first package that holds a key has the copy that the game uses. Every clip of `ClientFullBuild0.package`
+  has a newer copy in `ClientDeltaBuild0-8.package`. For example, the dance clip `a_motive_bladder_idle_dance_x` has
+  152 channels (21 IK) in the delta build and 176 (45 IK) in the full build. The Sims 4 Studio samples were made from the
+  delta copies. See also "Game folders".
+- Length. The keys of the action give the length of the clip: the first key is tick 0, the last key the last tick.
+  `BuildAsync` sets no manual frame range. If no curve has a key at the last tick, it adds one key there with the value
+  that holds. `ReadAsync` warns (`BlendContent.Warnings`) when the action has a manual frame range that the keys go
+  past.
+- Visibility. Blender moves only objects that the view layer shows. `ReadAsync` makes the armature visible when it is
+  disabled in viewports or hidden, and fails when its collection is excluded from the view layer.
+- Constraints. The read takes the final pose of each frame, with constraints applied. An armature with no action of
+  its own needs the action argument (`--action`): the read assigns that action to the armature, and the constraints
+  apply on top.
+- Drivers. Blender runs with `--disable-autoexec`, so Python drivers and scripts of the file do not run. `ReadAsync`
+  then gives a warning.
+- Rig of a clip (CLI). The actor is in the text before the first `_` of the clip name. With a `2` (`a2c_..`), the
+  letters before it are the first actor and the letters after it the second. A name that ends in `_y` takes the second
+  actor. `a` and `t` give `auRig`, `c` gives `cuRig`.
+- Limit: root motion is not exchanged. Channels whose target is no bone of the armature (the root motion channels of
+  a walk clip, target `0x2AF0A8AE`) keep the values of the base clip. A walk that moves to another rig keeps the root
+  motion of the base clip.
+- Limit: `export` refuses a clip whose tick is not 1/30 second, and `ReadAsync` refuses a scene that does not run at 30
+  frames per second.
 
 #### The exchange file
 
