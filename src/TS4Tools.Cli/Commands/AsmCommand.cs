@@ -1,6 +1,7 @@
 // No legacy equivalent: s4pe (legacy_references/Sims4Tools/s4pe/) is GUI-only and shows a state machine as text
 // (legacy_references/Sims4Tools/s4pi Wrappers/TextResource/TextResources.txt line 4, "0x02D5DF13 JAZZ tuning").
-// The model, the rules and the edits are in TS4Tools.Wrappers (AsmDocument, AsmValidator, AsmTuningReference).
+// The model, the rules and the edits are in TS4Tools.Wrappers (AsmDocument, AsmValidator, AsmTuningReference,
+// AsmTuningFile).
 
 using TS4Tools.Package;
 using TS4Tools.Privacy;
@@ -188,8 +189,6 @@ internal static class AsmCommand
         ["remove-parameter"] = [],
     };
 
-    private const int MaxTuningSize = 4 * 1024 * 1024;
-
     public static async Task<int> RunAsync(ParsedArgs args, CliContext context)
     {
         string action = args.Positionals[0];
@@ -301,13 +300,8 @@ internal static class AsmCommand
         public string? Error { get; init; }
     }
 
-    private sealed class Tuning
-    {
-        public required string Source { get; init; }
-        public string? FilePath { get; init; }
-        public required StyledXml Xml { get; init; }
-        public required IReadOnlyList<AsmTuningReference> References { get; init; }
-    }
+    /// <summary>A tuning file and, for a loose file, its path.</summary>
+    private sealed record Tuning(AsmTuningFile File, string? FilePath);
 
     private sealed class Workspace
     {
@@ -349,7 +343,7 @@ internal static class AsmCommand
                     continue;
                 }
                 bool isMachine = key.ResourceType == AsmDocument.TypeId;
-                if (!isMachine && (!withTuning || entry.MemorySize > MaxTuningSize))
+                if (!isMachine && (!withTuning || entry.MemorySize > AsmTuningFile.MaxSize))
                     continue;
                 var data = await package.GetResourceDataAsync(entry, ct).ConfigureAwait(false);
                 string source = path + ":" + KeyFormat.Compact(key);
@@ -357,8 +351,8 @@ internal static class AsmCommand
                     Empty++;   // A delta build removes a resource with an entry that has no data.
                 else if (isMachine)
                     Machines.Add(ReadMachine(source, key, null, data, context.Redactor));
-                else if (ReadTuning(source, null, data) is { } tuning)
-                    TuningFiles.Add(tuning);
+                else if (AsmTuningFile.TryRead(source, key, data) is { } tuning)
+                    TuningFiles.Add(new Tuning(tuning, null));
             }
         }
 
@@ -386,7 +380,7 @@ internal static class AsmCommand
             if (!isMachine)
             {
                 // Without a key in the name, the content decides: XML with an ASM root, or tuning that names one.
-                if (new FileInfo(file).Length > MaxTuningSize)
+                if (new FileInfo(file).Length > AsmTuningFile.MaxSize)
                     return;
                 var head = new byte[512];
                 int read;
@@ -403,8 +397,8 @@ internal static class AsmCommand
                 Empty++;
             else if (isMachine)
                 Machines.Add(ReadMachine(source, key, file, data, context.Redactor));
-            else if (ReadTuning(source, file, data) is { } tuning)
-                TuningFiles.Add(tuning);
+            else if (AsmTuningFile.TryRead(source, key, data) is { } tuning)
+                TuningFiles.Add(new Tuning(tuning, file));
         }
 
         private static Machine ReadMachine(string source, ResourceKey? key, string? file, ReadOnlyMemory<byte> data, PathRedactor redactor)
@@ -419,23 +413,6 @@ internal static class AsmCommand
             catch (ResourceFormatException ex)
             {
                 return new Machine { Source = source, Key = key, FilePath = file, Form = form, Error = redactor.Redact(ex.Message) };
-            }
-        }
-
-        private static Tuning? ReadTuning(string source, string? file, ReadOnlyMemory<byte> data)
-        {
-            if (AsmDocument.DetectForm(data.Span) != AsmForm.Xml || data.Span.IndexOf("asm_key"u8) < 0)
-                return null;
-            try
-            {
-                var xml = StyledXml.Parse(data);
-                var references = AsmTuningReference.Find(xml.Root);
-                return references.Count == 0 ? null : new Tuning { Source = source, FilePath = file, Xml = xml, References = references };
-            }
-            catch (ResourceFormatException)
-            {
-                // Not this command's subject: 'asm' reports state machines, and a damaged tuning file names none.
-                return null;
             }
         }
 
@@ -616,7 +593,7 @@ internal static class AsmCommand
         }
 
         int references = 0, external = 0;
-        foreach (var tuning in workspace.TuningFiles)
+        foreach (var (tuning, _) in workspace.TuningFiles)
         {
             foreach (var reference in tuning.References)
             {
@@ -1159,12 +1136,9 @@ internal static class AsmCommand
             {
                 foreach (var tuning in workspace.TuningFiles.Where(t => t.FilePath is not null))
                 {
-                    int count = 0;
-                    foreach (var reference in tuning.References.Where(r => r.Key.ResourceType == AsmDocument.TypeId && r.Key.Instance == key.Instance))
-                    {
-                        foreach (var element in action == "rename-state" ? reference.States : reference.Actors)
-                            count += SetDirectText(element, first, second);
-                    }
+                    int count = action == "rename-state"
+                        ? tuning.File.RenameState(key.Instance, first, second)
+                        : tuning.File.RenameActor(key.Instance, first, second);
                     if (count > 0)
                         tuningChanges.Add((tuning, count));
                 }
@@ -1184,9 +1158,9 @@ internal static class AsmCommand
             foreach (var (tuning, count) in tuningChanges)
             {
                 if (!dryRun)
-                    await WriteFileAsync(tuning.FilePath!, tuning.Xml.ToBytes(), ct).ConfigureAwait(false);
+                    await WriteFileAsync(tuning.FilePath!, tuning.File.ToBytes(), ct).ConfigureAwait(false);
                 written++;
-                context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{tuning.Source}: {verb}: {count} tuning value(s) '{first}' -> '{second}'"));
+                context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{tuning.File.Source}: {verb}: {count} tuning value(s) '{first}' -> '{second}'"));
             }
         }
         context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{(dryRun ? "Would write" : "Wrote")} {written} file(s)"));
@@ -1233,19 +1207,6 @@ internal static class AsmCommand
                 return rule + ": " + text;
             })
             .ToHashSet(StringComparer.Ordinal);
-
-    /// <summary>
-    /// Changes the text of a tuning value and keeps the comment that can follow it
-    /// (<c>&lt;T&gt;old&lt;!--note--&gt;&lt;/T&gt;</c>).
-    /// </summary>
-    private static int SetDirectText(XElement element, string oldValue, string newValue)
-    {
-        if (AsmTuningReference.DirectText(element) != oldValue)
-            return 0;
-        var texts = element.Nodes().OfType<XText>().ToList();
-        texts[0].Value = texts[0].Value.Replace(oldValue, newValue, StringComparison.Ordinal);
-        return 1;
-    }
 
     private static async Task WriteFileAsync(string path, byte[] data, CancellationToken ct)
     {

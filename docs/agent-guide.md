@@ -741,7 +741,8 @@ at, `ReferencesTo` the references that point at an element, and `IsEditorData` t
 `AsmGraph` and `AsmGraphOptions` (the diagram; `AsmGraph.ControllersOf` gives the controllers of a state, and
 `AsmGraph.ClipsOf` the clips that they play; `AsmDocument.ClipInstancesOf` gives the two instance IDs that a clip of
 a name can have), `AsmValidator` (the rules), `AsmTuningReference` (the references from
-tuning) and `StyledXml` (an `XDocument` that is written back in the style it was read in), all in `TS4Tools.Wrappers`.
+tuning), `AsmTuningFile` (a tuning file: its references, the rename of a state or an actor in them, and the
+checks ASM071 and ASM072; the command line uses it) and `StyledXml` (an `XDocument` that is written back in the style it was read in), all in `TS4Tools.Wrappers`.
 
 The app shows a state machine in a read-only viewer. Select the resource and use Edit > Viewer Tools > "State Machine
 Viewer...". The viewer shows the diagram, the content of the selected state and the problems that `asm check` reports.
