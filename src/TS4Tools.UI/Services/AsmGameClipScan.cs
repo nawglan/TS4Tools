@@ -397,6 +397,10 @@ public static class AsmGameClipScan
                 // read (a link that leads to itself, an error of the drive): count it, keep the first reason, and
                 // go on with the others. One such folder must not take the clips of the whole game away. A folder
                 // with no permission does not come here: the walk leaves it out with no error.
+                // A link that leads nowhere is left out and not counted. Linux and macOS do not list such a link as
+                // a folder at all; Windows lists it, and the read of it fails. The result is the same on each.
+                if (IsLinkToNowhere(folder.Walked))
+                    continue;
                 firstError ??= ErrorText.Of(ex);
                 gone++;
                 continue;
@@ -409,6 +413,36 @@ public static class AsmGameClipScan
         }
         files.Sort(StringComparer.Ordinal);
         return [.. files.Select(file => (file, PackLabel(root, file)))];
+    }
+
+    /// <summary>
+    /// True for a link that leads to no folder: to itself (two links that lead to each other), or to a folder that
+    /// is gone. False for a folder that is not a link, and for a link to a folder that exists.
+    /// </summary>
+    internal static bool IsLinkToNowhere(string folder)
+    {
+        DirectoryInfo info;
+        try
+        {
+            info = new DirectoryInfo(folder);
+            if (info.LinkTarget is null)
+                return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Not known to be a link: the caller counts the folder as not readable.
+            return false;
+        }
+
+        try
+        {
+            return info.ResolveLinkTarget(returnFinalTarget: true) is not { Exists: true };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The system cannot follow the link to an end: too many links, which is a link that leads to itself.
+            return true;
+        }
     }
 
     /// <summary>

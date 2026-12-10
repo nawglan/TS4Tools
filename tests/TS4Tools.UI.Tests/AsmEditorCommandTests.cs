@@ -59,6 +59,18 @@ public sealed class AsmEditorCommandTests : IAsyncDisposable
     /// Opens the fixture in a main window. With <paramref name="path"/> the package is written to that file and opened
     /// from it.
     /// </summary>
+    /// <summary>
+    /// The bytes of the file of the open package. The package holds its file open for writing, so a read must allow
+    /// that: on Windows, <see cref="File.ReadAllBytesAsync(string, CancellationToken)"/> is refused.
+    /// </summary>
+    private static async Task<byte[]> ReadOpenFileAsync(string path)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.Asynchronous);
+        var bytes = new byte[stream.Length];
+        await stream.ReadExactlyAsync(bytes);
+        return bytes;
+    }
+
     private async Task<MainWindowViewModel> OpenAsync(string? path = null, byte[]? machine = null,
         Func<Task<IReadOnlyList<AsmTuningFile>>>? tuning = null)
     {
@@ -499,7 +511,7 @@ public sealed class AsmEditorCommandTests : IAsyncDisposable
     {
         string path = Path.Combine(_temp, "mods", "mine.package");
         var vm = await OpenAsync(path);
-        var onDisk = await File.ReadAllBytesAsync(path);
+        var onDisk = await ReadOpenFileAsync(path);
         var (viewer, dialogs) = await OpenEditorAsync(vm);
         await AddConnectionAsync(viewer, dialogs);
         dialogs.Answers.Enqueue(path);
@@ -511,7 +523,7 @@ public sealed class AsmEditorCommandTests : IAsyncDisposable
         viewer.StatusText.Should().Be("Saved.", "it was the normal save, not an override");
         Text(await EntryBytesAsync(_package, AsmKey)).Should().Contain("<Connection from=\"Bow\" to=\"Wave\" />");
         vm.IsPackageDirty.Should().BeTrue();
-        (await File.ReadAllBytesAsync(path)).Should().Equal(onDisk, "the main window writes the file when the user saves");
+        (await ReadOpenFileAsync(path)).Should().Equal(onDisk, "the main window writes the file when the user saves");
 
         // The open package is not remembered as an override package: the next "Save as override" asks for a file.
         viewer.SelectStateCommand.Execute("Wave");
@@ -548,7 +560,7 @@ public sealed class AsmEditorCommandTests : IAsyncDisposable
         await File.WriteAllBytesAsync(Path.Combine(game, "Data", "Client", "ClientFullBuild0.package"), []);
         string path = Path.Combine(game, "Delta", "mine.package");
         var vm = await OpenAsync(path);
-        var onDisk = await File.ReadAllBytesAsync(path);
+        var onDisk = await ReadOpenFileAsync(path);
         var (viewer, dialogs) = await OpenEditorAsync(vm);
 
         viewer.IsGamePackage.Should().BeTrue();
@@ -575,7 +587,7 @@ public sealed class AsmEditorCommandTests : IAsyncDisposable
         }
         vm.IsPackageDirty.Should().BeFalse();
         (await EntryBytesAsync(_package, AsmKey)).Should().Equal(Encoding.UTF8.GetBytes(AsmViewerViewModelTests.Machine));
-        (await File.ReadAllBytesAsync(path)).Should().Equal(onDisk);
+        (await ReadOpenFileAsync(path)).Should().Equal(onDisk);
     }
 
     [Fact]

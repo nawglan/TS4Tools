@@ -370,6 +370,33 @@ public sealed class AsmClipIndexTests : IDisposable
     }
 
     [Fact]
+    public void ALinkToNowhere_IsALinkToItselfOrToAFolderThatIsGone()
+    {
+        string folder = Path.Combine(_temp, "folder");
+        string gone = Path.Combine(_temp, "gone");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            Directory.CreateSymbolicLink(Path.Combine(_temp, "to-folder"), folder);
+            Directory.CreateSymbolicLink(Path.Combine(_temp, "to-gone"), gone);
+            Directory.CreateSymbolicLink(Path.Combine(_temp, "a"), Path.Combine(_temp, "b"));
+            Directory.CreateSymbolicLink(Path.Combine(_temp, "b"), Path.Combine(_temp, "a"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            Assert.Skip("this system does not let the test make a link");
+        }
+
+        // The scan leaves a link to nowhere out and does not count it: Windows lists it as a folder, and the read of
+        // it fails; Linux and macOS do not list it.
+        AsmGameClipScan.IsLinkToNowhere(folder).Should().BeFalse("it is not a link");
+        AsmGameClipScan.IsLinkToNowhere(Path.Combine(_temp, "to-folder")).Should().BeFalse("its folder exists");
+        AsmGameClipScan.IsLinkToNowhere(Path.Combine(_temp, "to-gone")).Should().BeTrue();
+        AsmGameClipScan.IsLinkToNowhere(Path.Combine(_temp, "a")).Should().BeTrue("a and b lead to each other");
+        AsmGameClipScan.IsLinkToNowhere(gone).Should().BeFalse("a folder that is gone is not a link: the scan counts it");
+    }
+
+    [Fact]
     public async Task Scan_OfARootThatWentAway_FailsWithItsReason_AndAnotherRootIsStillRead()
     {
         await MakeGameFolderAsync();
