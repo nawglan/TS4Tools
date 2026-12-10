@@ -2183,8 +2183,18 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// (<see cref="SavePackageAsWithResultAsync"/>, issue #242).
     /// </para>
     /// </remarks>
-    public Task<bool> ConfirmClosePackageAsync() =>
-        RunStoppableAsync(run => ConfirmClosePackageCoreAsync(run, askAsmEditors: true));
+    public async Task<bool> ConfirmClosePackageAsync()
+    {
+        try
+        {
+            return await RunStoppableAsync(run => ConfirmClosePackageCoreAsync(run, askAsmEditors: true));
+        }
+        finally
+        {
+            // The state machine editors stay open after the close of the package: they are usable again either way.
+            ReleaseAsmEditors();
+        }
+    }
 
     /// <summary>
     /// The one exit of a command that passes <see cref="ActionAfterDiscard.EmptyEditorAndKeepSelection"/> and can
@@ -2385,7 +2395,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // cover that change. The editors stay open after the close; a save of their edits then finds the package gone.
         if (askAsmEditors)
         {
-            var editorsAnswered = await ConfirmCloseAsmEditorsAsync(packageSession)
+            var editorsAnswered = await ConfirmCloseAsmEditorsAsync(packageSession, PackageClosingText)
                 ? AwaitedStepResult.Done
                 : AwaitedStepResult.Stopped;
             if (TryEndCloseAfterAwait(packageSession, editorsAnswered, out var resultAfterEditors))
@@ -2630,12 +2640,23 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// area, the row is loaded again. Under the busy state the selection and the details are cleared instead.
     /// </para>
     /// </remarks>
-    public Task<bool> PrepareWindowCloseAsync(Action? storeShellSettings = null)
+    public async Task<bool> PrepareWindowCloseAsync(Action? storeShellSettings = null)
     {
         // As for ConfirmClosePackageAsync: the exit runs also when the core throws (storeShellSettings or the save of
         // the settings can throw after a Discard). The exception still leaves this method, and it reaches crash.log
         // through the caller (MainWindow.OnWindowClosing is async void).
-        return RunStoppableAsync(run => PrepareWindowCloseCoreAsync(run, storeShellSettings));
+        var closes = false;
+        try
+        {
+            closes = await RunStoppableAsync(run => PrepareWindowCloseCoreAsync(run, storeShellSettings));
+            return closes;
+        }
+        finally
+        {
+            // The held state machine editors are usable again when the window stays open. When it closes, they stay
+            // held until their windows close with it.
+            if (!closes) ReleaseAsmEditors();
+        }
     }
 
     /// <summary>
@@ -2655,7 +2676,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // Each state machine editor with edits, of any package: its window does not ask when the main window closes.
         // A save of an editor can write into the open package, so this comes before the close of the package. An
         // operation can start during the questions: check again.
-        if (!await ConfirmCloseAsmEditorsAsync(packageSession: null)) return false;
+        if (!await ConfirmCloseAsmEditorsAsync(packageSession: null, ApplicationClosingText)) return false;
         if (RefuseWindowClose()) return false;
         if (HasUnsavedChanges && !await ConfirmClosePackageCoreAsync(run, askAsmEditors: false)) return false;
 

@@ -10,6 +10,13 @@ namespace TS4Tools.UI.ViewModels.Editors.AsmViewer;
 public enum AsmSaveResult
 {
     Saved,
+
+    /// <summary>
+    /// A save as override into the file of the package that is open in the main window: the target saved into the open
+    /// package instead, as Save does.
+    /// </summary>
+    SavedIntoPackage,
+
     Cancelled,
 
     /// <summary>The package of the state machine is not open any more, or the resource was deleted.</summary>
@@ -30,5 +37,9 @@ public interface IAsmSaveTarget
     /// <summary>Into the open package. overwrite is false for the first try and true after the user chose to overwrite.</summary>
     Task<AsmSaveResult> SaveAsync(byte[] document, IReadOnlyList<(ResourceKey Key, byte[] Data)> tuning, bool overwrite);
 
+    /// <summary>
+    /// Into an override package. When <paramref name="packagePath"/> is the file of the open package, the target saves
+    /// into the open package and returns <see cref="AsmSaveResult.SavedIntoPackage"/>.
+    /// </summary>
     Task<AsmSaveResult> SaveAsOverrideAsync(string packagePath, byte[] document, IReadOnlyList<(ResourceKey Key, byte[] Data)> tuning);
 }

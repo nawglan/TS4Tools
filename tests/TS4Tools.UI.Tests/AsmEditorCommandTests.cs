@@ -332,6 +332,29 @@ public sealed class AsmEditorCommandTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Save_WhenATuningEntryWasDeletedAfterOpen_WritesNothing_AlsoWithOverwrite()
+    {
+        var vm = await OpenAsync();
+        var (viewer, dialogs) = await OpenEditorAsync(vm);
+        await RenameWaveAsync(viewer, dialogs);
+        var machine = await EntryBytesAsync(_package, AsmKey);
+        var tuning = await EntryBytesAsync(_package, TuningKey);
+        // Its bytes stay: only the mark changes, and the next save of the package drops it.
+        var tuningEntry = _package.Find(TuningKey)!;
+        _package.DeleteResource(tuningEntry);
+        dialogs.Answers.Enqueue(AsmConflictAnswer.Overwrite);
+
+        await viewer.SaveCommand.ExecuteAsync(null);
+        viewer.IsModified.Should().BeTrue("the edits stay");
+
+        dialogs.Asked.Should().EndWith("conflict");
+        viewer.StatusText.Should().Be("Not saved.");
+        (await EntryBytesAsync(_package, AsmKey)).Should().Equal(machine);
+        (await _package.GetResourceDataAsync(tuningEntry)).ToArray().Should().Equal(tuning);
+        vm.IsPackageDirty.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task Save_WhenTheEntryChangedOutside_IsChangedOutside_AndOverwriteWritesIt()
     {
         var vm = await OpenAsync();
@@ -419,9 +442,19 @@ public sealed class AsmEditorCommandTests : IAsyncDisposable
         viewer.IsModified.Should().BeFalse("the save ended with Saved");
 
         dialogs.Messages.Should().ContainSingle().Which.Should().Contain("open in the main window");
+        viewer.StatusText.Should().Be("Saved.", "it was the normal save, not an override");
         Text(await EntryBytesAsync(_package, AsmKey)).Should().Contain("<Connection from=\"Bow\" to=\"Wave\" />");
         vm.IsPackageDirty.Should().BeTrue();
         (await File.ReadAllBytesAsync(path)).Should().Equal(onDisk, "the main window writes the file when the user saves");
+
+        // The open package is not remembered as an override package: the next "Save as override" asks for a file.
+        viewer.SelectStateCommand.Execute("Wave");
+        dialogs.Answers.Enqueue("exit");
+        await viewer.AddConnectionCommand.ExecuteAsync(null);
+        dialogs.Answers.Enqueue(null);
+        await viewer.SaveAsOverrideCommand.ExecuteAsync(null);
+        dialogs.Asked.Should().EndWith("override package");
+        viewer.IsModified.Should().BeTrue();
     }
 
     [Fact]
@@ -454,6 +487,11 @@ public sealed class AsmEditorCommandTests : IAsyncDisposable
 
         viewer.IsGamePackage.Should().BeTrue();
         viewer.SaveText.Should().Be("Save as override");
+        // The target itself refuses a write into a game package, and keeps the edits.
+        (await viewer.SaveTargetForTesting!.SaveAsync(Encoding.UTF8.GetBytes(AsmViewerViewModelTests.Machine), [], overwrite: true))
+            .Should().Be(AsmSaveResult.Cancelled);
+        vm.StatusMessage.Should().StartWith("State machine not saved: a game package is never changed.");
+        vm.IsPackageDirty.Should().BeFalse();
         viewer.Problems.Should().NotContain(p => p.Rule == "ASM071" || p.Rule == "ASM072");
         (await viewer.PackageClipNames!()).Should().BeEmpty("the window does not read a game package");
         await AddConnectionAsync(viewer, dialogs);
@@ -502,5 +540,79 @@ public sealed class AsmEditorCommandTests : IAsyncDisposable
         (await vm.PrepareWindowCloseAsync()).Should().BeTrue();
         Text(await EntryBytesAsync(_package, OtherAsmKey)).Should().Contain("<Connection from=\"Bow\" to=\"Wave\" />");
         _dialogs.SavePromptCount.Should().Be(1);
+    }
+
+    /// <summary>Tries a rename of Bow to Bend: refused while the edits are held.</summary>
+    private static async Task TryRenameBowAsync(AsmViewerViewModel viewer, FakeDialogs dialogs)
+    {
+        dialogs.Answers.Enqueue("Bend");
+        await viewer.RenameStateCommand.ExecuteAsync("Bow");
+    }
+
+    [Fact]
+    public async Task ClosingThePackage_HoldsTheEditorsAfterTheirAnswer_AndAStoppedCloseReleasesThem()
+    {
+        var vm = await OpenAsync();
+        var (viewer, dialogs) = await OpenEditorAsync(vm);
+        await AddConnectionAsync(viewer, dialogs);
+        await viewer.SaveCommand.ExecuteAsync(null);
+        vm.IsPackageDirty.Should().BeTrue();
+        viewer.SelectStateCommand.Execute("Wave");
+        dialogs.Answers.Enqueue("exit");
+        await viewer.AddConnectionCommand.ExecuteAsync(null);
+        var text = Text(await EntryBytesAsync(_package, AsmKey));
+
+        // The editor answers Discard; while the save prompt of the close is open, its edits wait.
+        dialogs.Answers.Enqueue(AsmCloseAnswer.Discard);
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.Cancel);
+        _dialogs.WhileSavePromptIsShown = async () =>
+        {
+            viewer.EditsHeld.Should().BeTrue();
+            await TryRenameBowAsync(viewer, dialogs);
+            viewer.UndoCommand.Execute(null);
+            await viewer.SaveCommand.ExecuteAsync(null);
+        };
+
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+
+        vm.HasOpenPackage.Should().BeTrue();
+        viewer.Nodes.Select(n => n.Name).Should().NotContain("Bend");
+        viewer.Connections.Should().Contain(c => c.From == "Wave" && c.To == "exit", "the undo was refused");
+        viewer.StatusText.Should().Be(MainWindowViewModel.PackageClosingText);
+        Text(await EntryBytesAsync(_package, AsmKey)).Should().Be(text, "the save was refused");
+
+        // The close stopped: the editor is usable again.
+        viewer.EditsHeld.Should().BeFalse();
+        await TryRenameBowAsync(viewer, dialogs);
+        viewer.Nodes.Select(n => n.Name).Should().Contain("Bend");
+    }
+
+    [Fact]
+    public async Task ClosingTheApplication_HoldsTheEditorsAfterTheirAnswer_UntilTheEnd()
+    {
+        var vm = await OpenAsync();
+        var (viewer, dialogs) = await OpenEditorAsync(vm);
+        await AddConnectionAsync(viewer, dialogs);
+        await viewer.SaveCommand.ExecuteAsync(null);
+        viewer.SelectStateCommand.Execute("Wave");
+        dialogs.Answers.Enqueue("exit");
+        await viewer.AddConnectionCommand.ExecuteAsync(null);
+
+        // A close that stops at the save prompt: the edit tried during it is refused, and the editor is usable after.
+        dialogs.Answers.Enqueue(AsmCloseAnswer.Discard);
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.Cancel);
+        _dialogs.WhileSavePromptIsShown = () => TryRenameBowAsync(viewer, dialogs);
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        viewer.Nodes.Select(n => n.Name).Should().NotContain("Bend");
+        viewer.EditsHeld.Should().BeFalse();
+
+        // A close that goes on: an edit tried while the settings are saved is refused, and the editor stays held.
+        dialogs.Answers.Enqueue(AsmCloseAnswer.Discard);
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+        vm.SaveSettingsAsync = () => TryRenameBowAsync(viewer, dialogs);
+        (await vm.PrepareWindowCloseAsync()).Should().BeTrue();
+        viewer.Nodes.Select(n => n.Name).Should().NotContain("Bend");
+        viewer.StatusText.Should().Be(MainWindowViewModel.ApplicationClosingText);
+        viewer.EditsHeld.Should().BeTrue();
     }
 }

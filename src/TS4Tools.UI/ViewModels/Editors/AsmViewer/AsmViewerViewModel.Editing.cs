@@ -61,10 +61,54 @@ public sealed partial class AsmViewerViewModel
     /// <summary>True when the state machine is in a game package: a save goes into an override package.</summary>
     public bool IsGamePackage => _saveTarget?.Kind == AsmPackageKind.Game;
 
+    /// <summary>
+    /// Why the edits are held, or null. While the main window closes the package or the application after this editor
+    /// answered its question on close, no edit, undo, redo or save may change the editor: the close would drop it with
+    /// no question (the window does not ask when its owner closes).
+    /// </summary>
+    public string? EditsHeldReason { get; private set; }
+
+    /// <summary>True while <see cref="HoldEdits"/> holds the edits.</summary>
+    public bool EditsHeld => EditsHeldReason is not null;
+
+    /// <summary>For tests: where a save goes.</summary>
+    internal IAsmSaveTarget? SaveTargetForTesting => _saveTarget;
+
+    /// <summary>
+    /// Holds the edits: each edit, undo, redo and save refuses and shows <paramref name="reason"/> in the status line
+    /// until <see cref="ReleaseEdits"/>.
+    /// </summary>
+    public void HoldEdits(string reason)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(reason);
+        EditsHeldReason = reason;
+        OnPropertyChanged(nameof(EditsHeldReason));
+        OnPropertyChanged(nameof(EditsHeld));
+    }
+
+    /// <summary>Ends <see cref="HoldEdits"/>.</summary>
+    public void ReleaseEdits()
+    {
+        if (EditsHeldReason is null)
+            return;
+        EditsHeldReason = null;
+        OnPropertyChanged(nameof(EditsHeldReason));
+        OnPropertyChanged(nameof(EditsHeld));
+    }
+
+    /// <summary>True when the edits are held: the status line then says why.</summary>
+    private bool RefuseWhileHeld()
+    {
+        if (EditsHeldReason is not { } reason)
+            return false;
+        StatusText = reason;
+        return true;
+    }
+
     [RelayCommand(CanExecute = nameof(CanUndo))]
     private void Undo()
     {
-        if (!CanUndo)
+        if (!CanUndo || RefuseWhileHeld())
             return;
         string? selected = SelectedNode?.Name;
         RunInSession(_session!.Undo);
@@ -75,7 +119,7 @@ public sealed partial class AsmViewerViewModel
     [RelayCommand(CanExecute = nameof(CanRedo))]
     private void Redo()
     {
-        if (!CanRedo)
+        if (!CanRedo || RefuseWhileHeld())
             return;
         string? selected = SelectedNode?.Name;
         RunInSession(_session!.Redo);
@@ -468,7 +512,7 @@ public sealed partial class AsmViewerViewModel
     private async Task ApplyAsync(Func<AsmDocument, IReadOnlyList<AsmTuningFile>, string> edit, string? select = null, string? renamedFrom = null)
     {
         // A command that is called directly (not through the button) on a view model for viewing only.
-        if (!IsEditable)
+        if (!IsEditable || RefuseWhileHeld())
             return;
         string? selected = SelectedNode?.Name;
         AsmEditOutcome outcome;

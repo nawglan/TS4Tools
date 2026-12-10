@@ -991,6 +991,32 @@ public sealed class AsmEditorViewModelTests
     }
 
     [Fact]
+    public async Task ASaveAsOverride_ThatTheTargetPutIntoTheOpenPackage_CountsAsTheNormalSave()
+    {
+        var target = new FakeSaveTarget(AsmPackageKind.Mod);
+        var (vm, session, dialogs) = Open(target: target);
+        vm.SelectStateCommand.Execute("Bow");
+        dialogs.Answers.Enqueue("Wave");
+        await vm.AddConnectionCommand.ExecuteAsync(null);
+        target.Results.Enqueue(AsmSaveResult.SavedIntoPackage);
+        dialogs.Answers.Enqueue("/mods/open.package");
+
+        await vm.SaveAsOverrideCommand.ExecuteAsync(null);
+
+        vm.StatusText.Should().Be("Saved.");
+        vm.IsModified.Should().BeFalse();
+        session.DiffersFromPackage.Should().BeFalse("the open package holds the document now");
+
+        // Save has nothing left to write, and the open package is not remembered as an override package.
+        await vm.SaveCommand.ExecuteAsync(null);
+        vm.StatusText.Should().Be("Nothing to save.");
+        dialogs.Answers.Enqueue(null);
+        await vm.SaveAsOverrideCommand.ExecuteAsync(null);
+        dialogs.Asked.Should().Equal("Connect to…", "override package", "override package");
+        target.Calls.Should().ContainSingle();
+    }
+
+    [Fact]
     public async Task ASaveIntoThePackage_AfterASaveAsOverride_WritesTheRenamedDocumentAndTuning()
     {
         var target = new FakeSaveTarget(AsmPackageKind.Mod);

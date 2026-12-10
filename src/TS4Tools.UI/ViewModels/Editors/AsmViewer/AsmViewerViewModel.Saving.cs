@@ -59,7 +59,7 @@ public sealed partial class AsmViewerViewModel
     /// <returns>True when the edits were saved.</returns>
     private async Task<bool> SaveToPackageAsync()
     {
-        if (!CanSave)
+        if (!CanSave || RefuseWhileHeld())
             return false;
         if (IsGamePackage)
             return await SaveToOverrideAsync(errorsAccepted: false);
@@ -109,7 +109,7 @@ public sealed partial class AsmViewerViewModel
     /// <returns>True when the edits were saved.</returns>
     private async Task<bool> SaveToOverrideAsync(bool errorsAccepted)
     {
-        if (!CanSave)
+        if (!CanSave || RefuseWhileHeld())
             return false;
         if (!errorsAccepted && !await AcceptNewErrorsAsync())
             return false;
@@ -131,6 +131,13 @@ public sealed partial class AsmViewerViewModel
 
         switch (result)
         {
+            case AsmSaveResult.SavedIntoPackage:
+                // The chosen file is the open package: the target did the normal save. The path is not an override
+                // package, so the next "Save as override" asks again.
+                _overridePackage = null;
+                _session.MarkSaved(intoPackage: true);
+                StatusText = "Saved.";
+                return true;
             case AsmSaveResult.Saved:
                 _overridePackage = package;
                 _session.MarkSaved(intoPackage: false);

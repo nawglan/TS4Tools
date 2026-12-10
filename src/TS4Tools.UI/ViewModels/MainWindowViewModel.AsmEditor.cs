@@ -29,6 +29,18 @@ public partial class MainWindowViewModel
     /// <summary>The editable state machine windows, in the order in which they were opened.</summary>
     private readonly List<OpenAsmEditor> _asmEditors = [];
 
+    /// <summary>The status text of an editor whose edits are held while the application closes.</summary>
+    internal const string ApplicationClosingText = "The application is closing.";
+
+    /// <summary>The status text of an editor whose edits are held while its package closes.</summary>
+    internal const string PackageClosingText = "The package is closing.";
+
+    /// <summary>The editors that a close holds (<see cref="ConfirmCloseAsmEditorsAsync"/>), or null.</summary>
+    private List<AsmViewerViewModel>? _heldAsmEditors;
+
+    /// <summary>The reason and the package (null: every package) of the hold of a close, for an editor opened during it.</summary>
+    private (string Reason, int? PackageSession)? _asmEditorHold;
+
     /// <summary>The editable state machine editors that are open, in the order in which they were opened.</summary>
     internal IReadOnlyList<AsmViewerViewModel> OpenAsmEditors => [.. _asmEditors.Select(e => e.ViewModel)];
 
@@ -80,7 +92,16 @@ public partial class MainWindowViewModel
             window.Closed += (_, _) => OnAsmEditorClosed(viewer);
             ShowOwned(window);
         }
-        if (viewer.IsEditable) _asmEditors.Add(editor);
+        if (viewer.IsEditable)
+        {
+            _asmEditors.Add(editor);
+            // A close that holds the edits is running: this editor was not asked, so it waits too.
+            if (_asmEditorHold is { } hold && (hold.PackageSession is null || hold.PackageSession == editor.PackageSession))
+            {
+                viewer.HoldEdits(hold.Reason);
+                (_heldAsmEditors ??= []).Add(viewer);
+            }
+        }
         return true;
     }
 
@@ -91,10 +112,16 @@ public partial class MainWindowViewModel
     /// </summary>
     /// <param name="packageSession">Only the editors of this package (the close of the package), or null for every
     /// editor (the close of the main window).</param>
+    /// <param name="holdReason">The status text of the editors while their edits are held.</param>
     /// <returns>False when an editor answered Cancel, or its save failed: the close stops.</returns>
     /// <remarks>An editor that was opened while a question was open is asked too. An editor whose answer was Discard
-    /// keeps its edits and stays open, so it is asked once in each close.</remarks>
-    private async Task<bool> ConfirmCloseAsmEditorsAsync(int? packageSession)
+    /// keeps its edits and stays open, so it is asked once in each close. When every editor answered, the edits of
+    /// each editor of the scope are held (<see cref="AsmViewerViewModel.HoldEdits"/>) until the close ends: an edit
+    /// made during the later awaits of the close (the commit prompt, the save prompt, the save, the save of the
+    /// settings) would be dropped with no question, because the window of an editor does not ask when its owner
+    /// closes. The caller releases them (<see cref="ReleaseAsmEditors"/>) when the close stops, and after the close of
+    /// the package, whose editors stay open.</remarks>
+    private async Task<bool> ConfirmCloseAsmEditorsAsync(int? packageSession, string holdReason)
     {
         HashSet<AsmViewerViewModel> asked = [];
         while (_asmEditors.FirstOrDefault(e => (packageSession is null || e.PackageSession == packageSession)
@@ -103,7 +130,25 @@ public partial class MainWindowViewModel
             asked.Add(next.ViewModel);
             if (!await next.ViewModel.ConfirmCloseAsync()) return false;
         }
+
+        _asmEditorHold = (holdReason, packageSession);
+        _heldAsmEditors ??= [];
+        foreach (var editor in _asmEditors.Where(e => packageSession is null || e.PackageSession == packageSession))
+        {
+            editor.ViewModel.HoldEdits(holdReason);
+            _heldAsmEditors.Add(editor.ViewModel);
+        }
         return true;
+    }
+
+    /// <summary>Ends the hold of <see cref="ConfirmCloseAsmEditorsAsync"/>: the editors are usable again.</summary>
+    private void ReleaseAsmEditors()
+    {
+        _asmEditorHold = null;
+        if (_heldAsmEditors is not { } held) return;
+        _heldAsmEditors = null;
+        foreach (var editor in held)
+            editor.ReleaseEdits();
     }
 
     /// <summary>
@@ -165,10 +210,12 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// Reads, on a thread pool thread, each resource of the open package that can be tuning of a state machine (each
-    /// one that is not a state machine or a clip, up to <see cref="AsmTuningFile.MaxSize"/>, as the command line reads),
-    /// and the name of each clip. A read that a save or a batch overlaps can use offsets from before the save, so it is
-    /// done again, as <see cref="ReadWithNoSaveAsync"/> does for one resource.
+    /// Reads each resource of the open package that can be tuning of a state machine (each one that is not a state
+    /// machine or a clip, up to <see cref="AsmTuningFile.MaxSize"/>, as the command line reads), and the name of each
+    /// clip. The bytes are read on the UI thread, as <see cref="ReadWithNoSaveAsync"/> reads, because the entries of
+    /// the package are changed there with no lock; it yields between the reads so that the window stays live. Only the
+    /// parse of the tuning and of the clips runs on a thread pool thread. A read that a save, a batch or a change of the
+    /// package overlapped (<see cref="PackageMarks"/>) is done again, also when it threw.
     /// </summary>
     /// <returns>Null when the package is no longer open.</returns>
     private async Task<AsmPackageRead?> ReadAsmResourcesWithNoSaveAsync(int packageSession)
@@ -177,41 +224,69 @@ public partial class MainWindowViewModel
         {
             if (!await WaitUntilIdleInSamePackageAsync(packageSession) || _package is not { } package) return null;
 
-            // The rows are read here, on the UI thread: the list of the package is not read on another thread.
             List<(ResourceItemViewModel Row, IResourceIndexEntry Entry)> entries = [.. Resources
                 .Where(r => r.Entry is { IsDeleted: false } e
                     && (e.Key.ResourceType == AsmDocument.ClipTypeId
                         || (e.Key.ResourceType != AsmDocument.TypeId && e.MemorySize <= AsmTuningFile.MaxSize)))
                 .Select(r => (r, r.Entry!))];
-            var saves = _savesStarted;
-            var holders = _busyStarted;
+            var marks = PackageMarks();
             AsmPackageRead read;
             try
             {
-                read = await Task.Run(() => ReadAsmResourcesAsync(package, entries));
+                read = await ReadAsmResourcesAsync(package, entries, () => _busy == null && PackageMarks() == marks);
             }
-            catch (ObjectDisposedException) when (IsPackageGone(packageSession))
+            catch (Exception ex) when (ex is not OutOfMemoryException && (IsPackageGone(packageSession) || _busy != null || PackageMarks() != marks))
             {
-                return null;
+                // The package changed under the read: read again, or stop when it is gone.
+                if (IsPackageGone(packageSession)) return null;
+                continue;
             }
-            if (_busy == null && saves == _savesStarted && holders == _busyStarted && packageSession == _packageSession)
+            if (_busy == null && PackageMarks() == marks && !IsPackageGone(packageSession))
                 return read;
         }
     }
 
-    /// <summary>The read of <see cref="ReadAsmResourcesWithNoSaveAsync"/>, on a thread pool thread.</summary>
+    /// <summary>
+    /// The reads of <see cref="ReadAsmResourcesWithNoSaveAsync"/>, on the calling (UI) thread, with the parse on a
+    /// thread pool thread in batches. It stops early when <paramref name="unchanged"/> turns false (the caller reads
+    /// again then). A resource that is damaged is skipped.
+    /// </summary>
     private static async Task<AsmPackageRead> ReadAsmResourcesAsync(DbpfPackage package,
-        List<(ResourceItemViewModel Row, IResourceIndexEntry Entry)> entries)
+        List<(ResourceItemViewModel Row, IResourceIndexEntry Entry)> entries, Func<bool> unchanged)
     {
+        const int BatchBytes = 32 * 1024 * 1024;
+        const int ReadsBetweenYields = 16;
         List<AsmTuningEntry> tuning = [];
         List<string> clipNames = [];
-        foreach (var (row, entry) in entries)
+        List<(ResourceItemViewModel Row, IResourceIndexEntry Entry, ResourceKey Key, byte[] Data)> batch = [];
+        long batchBytes = 0;
+
+        async Task ParseBatchAsync()
         {
+            var parts = batch.ToArray();
+            batch.Clear();
+            batchBytes = 0;
+            var parsed = await Task.Run(() => parts.Select(p => p.Key.ResourceType == AsmDocument.ClipTypeId
+                    ? (Clip: ClipNameOf(p.Key, p.Data), Tuning: (AsmTuningEntry?)null)
+                    : (Clip: null, Tuning: AsmTuningFile.TryRead(TuningSource(p.Key), p.Key, p.Data) is { } file
+                        ? new AsmTuningEntry(p.Row, p.Entry, p.Data, file)
+                        : null))
+                .ToList());
+            foreach (var (clip, file) in parsed)
+            {
+                if (clip is not null) clipNames.Add(clip);
+                if (file is not null) tuning.Add(file);
+            }
+        }
+
+        for (int i = 0; i < entries.Count && unchanged(); i++)
+        {
+            var (row, entry) = entries[i];
             var key = entry.Key;
             ReadOnlyMemory<byte> data;
             try
             {
-                data = await package.GetResourceDataAsync(entry).ConfigureAwait(false);
+                data = await package.GetResourceDataAsync(entry);
             }
             catch (InvalidDataException)
             {
@@ -219,15 +294,17 @@ public partial class MainWindowViewModel
                 continue;
             }
 
-            if (key.ResourceType == AsmDocument.ClipTypeId)
+            // The cheap tests of AsmTuningFile.TryRead here, so that only possible tuning is kept for the parse.
+            if (key.ResourceType == AsmDocument.ClipTypeId
+                || (AsmDocument.DetectForm(data.Span) == AsmForm.Xml && data.Span.IndexOf("asm_key"u8) >= 0))
             {
-                if (ClipNameOf(key, data) is { } name) clipNames.Add(name);
+                batch.Add((row, entry, key, data.ToArray()));
+                batchBytes += data.Length;
+                if (batchBytes >= BatchBytes) await ParseBatchAsync();
             }
-            else if (AsmTuningFile.TryRead(TuningSource(key), key, data) is { } file)
-            {
-                tuning.Add(new AsmTuningEntry(row, entry, data.ToArray(), file));
-            }
+            if (i % ReadsBetweenYields == ReadsBetweenYields - 1) await Task.Yield();
         }
+        if (batch.Count > 0) await ParseBatchAsync();
         return new AsmPackageRead(tuning, [.. clipNames.Distinct(StringComparer.Ordinal)]);
     }
 
@@ -359,6 +436,12 @@ public partial class MainWindowViewModel
             ArgumentNullException.ThrowIfNull(document);
             ArgumentNullException.ThrowIfNull(tuning);
             var vm = _vm;
+            // The editor never asks this for a game package; refuse anyway, so that a game package is never written.
+            if (Kind == AsmPackageKind.Game)
+            {
+                vm.StatusMessage = "State machine not saved: a game package is never changed. Use \"Save as override\".";
+                return AsmSaveResult.Cancelled;
+            }
             for (int attempt = 0; attempt < MaxAsmSaveTries; attempt++)
             {
                 if (!await vm.WaitUntilIdleInSamePackageAsync(_packageSession) || vm._package is not { } package)
@@ -372,8 +455,10 @@ public partial class MainWindowViewModel
                 foreach (var (key, data) in tuning)
                 {
                     if (!_tuning.TryGetValue(key, out var known)
-                        || vm.LookUpCurrentEntry(known.Row, known.Entry).Entry is not { } current
+                        || vm.LookUpCurrentEntry(known.Row, known.Entry).Entry is not { IsDeleted: false } current
                         || vm.IsSuperseded(current))
+                        // A tuning resource that is gone or marked deleted is never written, also with overwrite: the
+                        // next save of the package would drop it. Nothing is written then.
                         return AsmSaveResult.ChangedOutside;
                     tuningEntries.Add((key, data, known, current));
                 }
@@ -389,6 +474,7 @@ public partial class MainWindowViewModel
                 {
                     if (vm.IsPackageGone(_packageSession)) return AsmSaveResult.PackageGone;
                     Debug.WriteLine($"[TS4Tools] The state machine editor could not read the package: {ErrorText.Full(ex)}");
+                    vm.StatusMessage = $"State machine not saved: {ErrorText.Of(ex)}";
                     return AsmSaveResult.Cancelled;
                 }
                 if (vm._busy != null || vm.PackageMarks() != marks || vm.IsPackageGone(_packageSession)) continue;
@@ -420,6 +506,7 @@ public partial class MainWindowViewModel
                             || !ReferenceEquals(QuestionResource(written)?.Entry, primary.Entry))
                             return AsmPackageWrite.TryAgain;
                         if (documentEntry.IsDeleted) return AsmPackageWrite.Stopped(AsmSaveResult.PackageGone);
+                        if (tuningEntries.Any(t => t.Entry.IsDeleted)) return AsmPackageWrite.Stopped(AsmSaveResult.ChangedOutside);
                         // A package that may not be changed: EnsureWritable set the status, and nothing is written.
                         if (!vm.EnsureWritable()) return AsmPackageWrite.Stopped(AsmSaveResult.Cancelled);
 
@@ -495,7 +582,7 @@ public partial class MainWindowViewModel
                 if (result == AsmSaveResult.ChangedOutside && dialogs != null
                     && await dialogs.ConfirmAsync("The state machine or its tuning was changed outside this window since it was read. Overwrite that change?"))
                     result = await SaveAsync(document, tuning, overwrite: true);
-                return result;
+                return result == AsmSaveResult.Saved ? AsmSaveResult.SavedIntoPackage : result;
             }
 
             var context = SynchronizationContext.Current;
