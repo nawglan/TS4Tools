@@ -61,37 +61,46 @@ public sealed partial class AsmViewerViewModel
     /// <summary>True when the state machine is in a game package: a save goes into an override package.</summary>
     public bool IsGamePackage => _saveTarget?.Kind == AsmPackageKind.Game;
 
-    /// <summary>
-    /// Why the edits are held, or null. While the main window closes the package or the application after this editor
-    /// answered its question on close, no edit, undo, redo or save may change the editor: the close would drop it with
-    /// no question (the window does not ask when its owner closes).
-    /// </summary>
-    public string? EditsHeldReason { get; private set; }
+    // The holds that are in force, oldest first. Each close that holds the edits has its own token.
+    private readonly List<(object Token, string Reason)> _holds = [];
 
-    /// <summary>True while <see cref="HoldEdits"/> holds the edits.</summary>
-    public bool EditsHeld => EditsHeldReason is not null;
+    /// <summary>
+    /// Why the edits are held (the reason of the newest hold), or null. While the main window closes the package or
+    /// the application after this editor answered its question on close, no edit, undo, redo or save may change the
+    /// editor: the close would drop it with no question (the window does not ask when its owner closes).
+    /// </summary>
+    public string? EditsHeldReason => _holds.Count > 0 ? _holds[^1].Reason : null;
+
+    /// <summary>True while at least one hold of <see cref="HoldEdits"/> is in force.</summary>
+    public bool EditsHeld => _holds.Count > 0;
 
     /// <summary>For tests: where a save goes.</summary>
     internal IAsmSaveTarget? SaveTargetForTesting => _saveTarget;
 
     /// <summary>
     /// Holds the edits: each edit, undo, redo and save refuses and shows <paramref name="reason"/> in the status line
-    /// until <see cref="ReleaseEdits"/>.
+    /// until each hold is released. Holds count: two closes that run at the same time each take their own.
     /// </summary>
-    public void HoldEdits(string reason)
+    /// <returns>The token of this hold, for <see cref="ReleaseEdits"/>.</returns>
+    public object HoldEdits(string reason)
     {
         ArgumentException.ThrowIfNullOrEmpty(reason);
-        EditsHeldReason = reason;
-        OnPropertyChanged(nameof(EditsHeldReason));
-        OnPropertyChanged(nameof(EditsHeld));
+        var token = new object();
+        _holds.Add((token, reason));
+        OnHoldsChanged();
+        return token;
     }
 
-    /// <summary>Ends <see cref="HoldEdits"/>.</summary>
-    public void ReleaseEdits()
+    /// <summary>Ends the hold of <paramref name="token"/>. The edits stay held while another hold is in force.</summary>
+    public void ReleaseEdits(object token)
     {
-        if (EditsHeldReason is null)
-            return;
-        EditsHeldReason = null;
+        ArgumentNullException.ThrowIfNull(token);
+        if (_holds.RemoveAll(h => ReferenceEquals(h.Token, token)) > 0)
+            OnHoldsChanged();
+    }
+
+    private void OnHoldsChanged()
+    {
         OnPropertyChanged(nameof(EditsHeldReason));
         OnPropertyChanged(nameof(EditsHeld));
     }

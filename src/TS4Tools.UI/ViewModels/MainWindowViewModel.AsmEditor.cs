@@ -35,11 +35,12 @@ public partial class MainWindowViewModel
     /// <summary>The status text of an editor whose edits are held while its package closes.</summary>
     internal const string PackageClosingText = "The package is closing.";
 
-    /// <summary>The editors that a close holds (<see cref="ConfirmCloseAsmEditorsAsync"/>), or null.</summary>
-    private List<AsmViewerViewModel>? _heldAsmEditors;
-
-    /// <summary>The reason and the package (null: every package) of the hold of a close, for an editor opened during it.</summary>
-    private (string Reason, int? PackageSession)? _asmEditorHold;
+    /// <summary>
+    /// The holds that are in force (<see cref="ConfirmCloseAsmEditorsAsync"/>). A window close and a package close can
+    /// run at the same time (the window close awaits the save of the settings with no busy state), so each close has
+    /// its own hold and releases only that one.
+    /// </summary>
+    private readonly List<AsmEditorHold> _asmEditorHolds = [];
 
     /// <summary>The editable state machine editors that are open, in the order in which they were opened.</summary>
     internal IReadOnlyList<AsmViewerViewModel> OpenAsmEditors => [.. _asmEditors.Select(e => e.ViewModel)];
@@ -96,11 +97,8 @@ public partial class MainWindowViewModel
         {
             _asmEditors.Add(editor);
             // A close that holds the edits is running: this editor was not asked, so it waits too.
-            if (_asmEditorHold is { } hold && (hold.PackageSession is null || hold.PackageSession == editor.PackageSession))
-            {
-                viewer.HoldEdits(hold.Reason);
-                (_heldAsmEditors ??= []).Add(viewer);
-            }
+            foreach (var hold in _asmEditorHolds.Where(h => h.Covers(editor)))
+                hold.Hold(viewer);
         }
         return true;
     }
@@ -112,16 +110,16 @@ public partial class MainWindowViewModel
     /// </summary>
     /// <param name="packageSession">Only the editors of this package (the close of the package), or null for every
     /// editor (the close of the main window).</param>
-    /// <param name="holdReason">The status text of the editors while their edits are held.</param>
+    /// <param name="hold">The hold of this close, which it gives back with <see cref="ReleaseAsmEditorHold"/>.</param>
     /// <returns>False when an editor answered Cancel, or its save failed: the close stops.</returns>
     /// <remarks>An editor that was opened while a question was open is asked too. An editor whose answer was Discard
     /// keeps its edits and stays open, so it is asked once in each close. When every editor answered, the edits of
     /// each editor of the scope are held (<see cref="AsmViewerViewModel.HoldEdits"/>) until the close ends: an edit
     /// made during the later awaits of the close (the commit prompt, the save prompt, the save, the save of the
     /// settings) would be dropped with no question, because the window of an editor does not ask when its owner
-    /// closes. The caller releases them (<see cref="ReleaseAsmEditors"/>) when the close stops, and after the close of
-    /// the package, whose editors stay open.</remarks>
-    private async Task<bool> ConfirmCloseAsmEditorsAsync(int? packageSession, string holdReason)
+    /// closes. The caller releases its hold (<see cref="ReleaseAsmEditorHold"/>) when the close stops, and after the
+    /// close of the package, whose editors stay open.</remarks>
+    private async Task<bool> ConfirmCloseAsmEditorsAsync(int? packageSession, AsmEditorHold hold)
     {
         HashSet<AsmViewerViewModel> asked = [];
         while (_asmEditors.FirstOrDefault(e => (packageSession is null || e.PackageSession == packageSession)
@@ -131,24 +129,21 @@ public partial class MainWindowViewModel
             if (!await next.ViewModel.ConfirmCloseAsync()) return false;
         }
 
-        _asmEditorHold = (holdReason, packageSession);
-        _heldAsmEditors ??= [];
-        foreach (var editor in _asmEditors.Where(e => packageSession is null || e.PackageSession == packageSession))
-        {
-            editor.ViewModel.HoldEdits(holdReason);
-            _heldAsmEditors.Add(editor.ViewModel);
-        }
+        hold.PackageSession = packageSession;
+        _asmEditorHolds.Add(hold);
+        foreach (var editor in _asmEditors.Where(hold.Covers))
+            hold.Hold(editor.ViewModel);
         return true;
     }
 
-    /// <summary>Ends the hold of <see cref="ConfirmCloseAsmEditorsAsync"/>: the editors are usable again.</summary>
-    private void ReleaseAsmEditors()
+    /// <summary>
+    /// Gives back the hold of one close (<see cref="ConfirmCloseAsmEditorsAsync"/>). An editor stays held while the
+    /// hold of another close is in force. A hold that never took effect gives back nothing.
+    /// </summary>
+    private void ReleaseAsmEditorHold(AsmEditorHold hold)
     {
-        _asmEditorHold = null;
-        if (_heldAsmEditors is not { } held) return;
-        _heldAsmEditors = null;
-        foreach (var editor in held)
-            editor.ReleaseEdits();
+        _asmEditorHolds.Remove(hold);
+        hold.ReleaseAll();
     }
 
     /// <summary>
@@ -328,6 +323,29 @@ public partial class MainWindowViewModel
 
     /// <summary>The changes of the package that a read before a save must not overlap.</summary>
     private (int Saves, int Holders, int Changes) PackageMarks() => (_savesStarted, _busyStarted, _packageChanges);
+
+    /// <summary>
+    /// The hold of the editors by one close: its reason, its scope (one package, or every package), and the token of
+    /// each editor that it holds.
+    /// </summary>
+    private sealed class AsmEditorHold(string reason)
+    {
+        private readonly List<(AsmViewerViewModel Editor, object Token)> _held = [];
+
+        /// <summary>The package of the close of a package, or null for the close of the window (every package).</summary>
+        public int? PackageSession { get; set; }
+
+        public bool Covers(OpenAsmEditor editor) => PackageSession is null || PackageSession == editor.PackageSession;
+
+        public void Hold(AsmViewerViewModel editor) => _held.Add((editor, editor.HoldEdits(reason)));
+
+        public void ReleaseAll()
+        {
+            foreach (var (editor, token) in _held)
+                editor.ReleaseEdits(token);
+            _held.Clear();
+        }
+    }
 
     /// <summary>One editable state machine window of the main window.</summary>
     private sealed class OpenAsmEditor(AsmViewerViewModel viewModel, int packageSession, ResourceKey key)

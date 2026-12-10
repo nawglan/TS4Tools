@@ -615,4 +615,65 @@ public sealed class AsmEditorCommandTests : IAsyncDisposable
         viewer.StatusText.Should().Be(MainWindowViewModel.ApplicationClosingText);
         viewer.EditsHeld.Should().BeTrue();
     }
+
+    [Fact]
+    public async Task APackageCloseDuringAWindowClose_GivesBackOnlyItsOwnHold()
+    {
+        var vm = await OpenAsync();
+        var (viewer, dialogs) = await OpenEditorAsync(vm);
+        await AddConnectionAsync(viewer, dialogs);
+
+        // The window close holds the editor and saves the settings; a package close runs then, holds the editor too,
+        // and ends.
+        dialogs.Answers.Enqueue(AsmCloseAnswer.Discard);
+        dialogs.Answers.Enqueue(AsmCloseAnswer.Discard);
+        vm.SaveSettingsAsync = async () =>
+        {
+            await vm.ClosePackageCommand.ExecuteAsync(null);
+            vm.HasOpenPackage.Should().BeFalse();
+            await TryRenameBowAsync(viewer, dialogs);
+        };
+
+        (await vm.PrepareWindowCloseAsync()).Should().BeTrue();
+
+        dialogs.Asked.Should().EndWith(["close", "close", "Rename state"]);
+        viewer.Nodes.Select(n => n.Name).Should().NotContain("Bend", "the hold of the window close is still in force");
+        viewer.StatusText.Should().Be(MainWindowViewModel.ApplicationClosingText);
+        viewer.EditsHeld.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AWindowCloseThatStopsDuringAPackageClose_GivesBackOnlyItsOwnHold()
+    {
+        var vm = await OpenAsync();
+        var (viewer, dialogs) = await OpenEditorAsync(vm);
+        await AddConnectionAsync(viewer, dialogs);
+        await viewer.SaveCommand.ExecuteAsync(null);
+        vm.IsPackageDirty.Should().BeTrue();
+        viewer.SelectStateCommand.Execute("Wave");
+        dialogs.Answers.Enqueue("exit");
+        await viewer.AddConnectionCommand.ExecuteAsync(null);
+
+        // The package close holds the editor and shows its save prompt; a window close runs then, holds the editor
+        // too, and stops at its own save prompt.
+        dialogs.Answers.Enqueue(AsmCloseAnswer.Discard);
+        dialogs.Answers.Enqueue(AsmCloseAnswer.Discard);
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.Cancel);
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.Cancel);
+        _dialogs.WhileSavePromptIsShown = async () =>
+        {
+            (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+            await TryRenameBowAsync(viewer, dialogs);
+            viewer.Nodes.Select(n => n.Name).Should().NotContain("Bend", "the hold of the package close is still in force");
+            viewer.StatusText.Should().Be(MainWindowViewModel.PackageClosingText);
+        };
+
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+
+        _dialogs.SavePromptCount.Should().Be(2);
+        vm.HasOpenPackage.Should().BeTrue();
+        viewer.EditsHeld.Should().BeFalse("both closes stopped");
+        await TryRenameBowAsync(viewer, dialogs);
+        viewer.Nodes.Select(n => n.Name).Should().Contain("Bend");
+    }
 }
