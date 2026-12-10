@@ -874,8 +874,8 @@ application. Until the scan ends, and in each case but the first, the window che
 only, and a missing clip is a note.
 
 A scan that found the game and read each package file is kept, and the next windows use it. Each other result is not
-kept, so the next window scans again. That includes a scan that could not read some package files: the note gives
-their number. A package file that is never readable therefore makes each window scan again (about one to two seconds
+kept, so the next window scans again. That includes a scan that could not read some package files or folders: the note
+gives their number. A package file that is never readable therefore makes each window scan again (about one to two seconds
 in the background for a full install). A changed game folder applies to the next window. A window that is open keeps
 its result.
 

@@ -44,7 +44,8 @@ public sealed partial class AsmViewerViewModel
         // A save that runs decides first whether anything is left to ask about. Its result is not the answer. A loop,
         // because the wait ends in a later job of the dispatcher and another save can start before that job: no
         // save runs when the loop ends, and nothing awaits between the loop and the answer for a clean editor.
-        // The loops are written out here, not in a method of their own, so that no await follows them.
+        // The loops are written out here, not in an async method of their own: after an awaited method, this
+        // method goes on in the same job only when the runtime runs it inline, which is usual but not promised.
         string before = StatusText;
         while (_runningSave is { } running)
         {
@@ -118,13 +119,19 @@ public sealed partial class AsmViewerViewModel
         {
             // The request does not start: the status line says that a save runs, whatever kind of save was asked.
             StatusText = SaveRunningText;
-            return await running;
+            bool joined = await running;
+            // A save that ended with no text of its own (the user answered No to a question) must not leave
+            // "A save is running" in the status line.
+            if (StatusText == SaveRunningText)
+                StatusText = joined ? "Saved." : "Not saved.";
+            return joined;
         }
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        SetRunningSave(done.Task);
         bool saved = false;
         try
         {
+            // Inside the try: a handler of the change events that throws here must not leave the save state set.
+            SetRunningSave(done.Task);
             saved = await save();
             return saved;
         }

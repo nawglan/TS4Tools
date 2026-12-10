@@ -303,7 +303,7 @@ public sealed partial class AsmViewerViewModel
     [RelayCommand(CanExecute = nameof(IsEditable))]
     private async Task SetClipAsync(AsmTreeItemViewModel? item)
     {
-        if (!IsEditable || item is not { CanSetClip: true } || StateOf(item) is not { } state)
+        if (!IsEditable || item is not { CanSetClip: true } || StateOf(item) is not { } state || RefuseEdit())
             return;
         var element = item.Element;
         bool isChoice = item.Kind == AsmTreeItemKind.Choice;
@@ -434,7 +434,7 @@ public sealed partial class AsmViewerViewModel
     [RelayCommand(CanExecute = nameof(IsEditable))]
     private async Task AddChoiceAsync(AsmTreeItemViewModel? selector)
     {
-        if (!IsEditable || selector is not { CanAddChoice: true } || StateOf(selector) is not { } state)
+        if (!IsEditable || selector is not { CanAddChoice: true } || StateOf(selector) is not { } state || RefuseEdit())
             return;
         var element = selector.Element;
         if (CurrentDocument.SelectorsOf(state).FirstOrDefault(s => s.Element == element) is not { } info

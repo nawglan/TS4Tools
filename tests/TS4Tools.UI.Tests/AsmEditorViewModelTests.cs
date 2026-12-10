@@ -38,10 +38,10 @@ public sealed class AsmEditorViewModelTests
     private static AsmTuningFile ReadTuning() =>
         AsmTuningFile.TryRead("pkg:tuning", new ResourceKey(0x62E94D38, 0, 0x1234), Encoding.UTF8.GetBytes(Tuning))!;
 
-    /// <summary>An editable view model on the fixture. The tuning is read (empty) unless <paramref name="tuningRead"/> is false.</summary>
     /// <summary>The longest wait for a save or a close of a test: one that never ends must not hang the run.</summary>
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
+    internal static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 
+    /// <summary>An editable view model on the fixture. The tuning is read (empty) unless <paramref name="tuningRead"/> is false.</summary>
     private static (AsmViewerViewModel Vm, AsmEditSession Session, FakeDialogs Dialogs) Open(
         bool withTuning = false, bool tuningRead = true, AsmPackageKind kind = AsmPackageKind.Mod, FakeSaveTarget? target = null,
         Func<Task<IReadOnlyList<string>>>? packageClips = null, string? machine = null)
@@ -1041,10 +1041,25 @@ public sealed class AsmEditorViewModelTests
         var save = vm.SaveCommand.ExecuteAsync(null);
         vm.IsSaving.Should().BeTrue();
 
-        // An edit, an undo and a redo during the save are refused, and the status line says why.
-        dialogs.Answers.Enqueue("Bend");
+        // An edit, an undo and a redo during the save are refused, and the status line says why. Each edit command
+        // refuses before its first question: with no answer in the queue, a question would fail the test.
+        int asked = dialogs.Asked.Count;
         await vm.RenameStateCommand.ExecuteAsync("Bow");
         vm.StatusText.Should().Be(AsmViewerViewModel.SaveRunningText);
+        await vm.RenameActorCommand.ExecuteAsync("x");
+        await vm.RemoveActorCommand.ExecuteAsync("x");
+        await vm.RemoveStateCommand.ExecuteAsync("Bow");
+        await vm.AddConnectionCommand.ExecuteAsync(null);
+        await vm.AddStateCommand.ExecuteAsync(null);
+        await vm.CloneStateCommand.ExecuteAsync("Bow");
+        await vm.AddSelectorCommand.ExecuteAsync("Bow");
+        await vm.AddActorCommand.ExecuteAsync(null);
+        await vm.AddParameterCommand.ExecuteAsync(null);
+        await vm.ReplaceClipCommand.ExecuteAsync(null);
+        vm.SelectStateCommand.Execute("Wave");
+        await vm.SetClipCommand.ExecuteAsync(Flatten(vm.Tree).First(i => i.CanSetClip));
+        await vm.AddChoiceCommand.ExecuteAsync(Flatten(vm.Tree).First(i => i.CanAddChoice));
+        dialogs.Asked.Should().HaveCount(asked, "a refused edit asks nothing");
         vm.UndoCommand.Execute(null);
         Names(vm).Should().NotContain("Bend");
         Lines(vm).Should().Contain(("Bow", "Wave"), "the undo was refused");
@@ -1135,6 +1150,56 @@ public sealed class AsmEditorViewModelTests
         target.Gate = null;
         await vm.SaveCommand.ExecuteAsync(null);
         vm.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AHandlerThatThrowsAtTheStartOrTheEndOfASave_DoesNotLeaveTheSaveState()
+    {
+        var (vm, _, dialogs) = Open();
+        vm.SelectStateCommand.Execute("Bow");
+        dialogs.Answers.Enqueue("Wave");
+        await vm.AddConnectionCommand.ExecuteAsync(null);
+        bool throwAtStart = true, throwAtEnd = false;
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(vm.IsSaving) && (vm.IsSaving ? throwAtStart : throwAtEnd))
+                throw new InvalidOperationException("handler");
+        };
+
+        // At the start: nothing is saved, and no save runs afterwards.
+        await FluentActions.Awaiting(() => vm.SaveCommand.ExecuteAsync(null).WaitAsync(Timeout)).Should().ThrowAsync<InvalidOperationException>();
+        vm.IsSaving.Should().BeFalse();
+        vm.IsModified.Should().BeTrue();
+
+        // At the end: the save itself went through, and a close does not wait for ever.
+        (throwAtStart, throwAtEnd) = (false, true);
+        await FluentActions.Awaiting(() => vm.SaveCommand.ExecuteAsync(null).WaitAsync(Timeout)).Should().ThrowAsync<InvalidOperationException>();
+        vm.IsSaving.Should().BeFalse();
+        vm.IsModified.Should().BeFalse();
+        (await vm.ConfirmCloseAsync().WaitAsync(Timeout)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ACloseThatWaitsForASave_SaysSo_AndGivesTheStatusLineBack()
+    {
+        var target = new FakeSaveTarget(AsmPackageKind.Mod) { Gate = new TaskCompletionSource() };
+        var (vm, _, dialogs) = Open(target: target);
+        vm.SelectStateCommand.Execute("Bow");
+        dialogs.Answers.Enqueue("Wave");
+        await vm.AddConnectionCommand.ExecuteAsync(null);
+        target.Results.Enqueue(AsmSaveResult.Cancelled);
+
+        var save = vm.SaveCommand.ExecuteAsync(null);
+        string before = vm.StatusText;
+        dialogs.Answers.Enqueue(AsmCloseAnswer.Cancel);
+        var close = vm.ConfirmCloseAsync();
+        vm.StatusText.Should().Be(AsmViewerViewModel.WaitingForSaveText);
+
+        target.Gate.SetResult();
+        await save.WaitAsync(Timeout);
+        (await close.WaitAsync(Timeout)).Should().BeFalse("the save did not save, and the answer was Cancel");
+        vm.StatusText.Should().NotBe(AsmViewerViewModel.WaitingForSaveText).And.NotBe(AsmViewerViewModel.SaveRunningText);
+        before.Should().NotBe(AsmViewerViewModel.WaitingForSaveText);
     }
 
     [Fact]

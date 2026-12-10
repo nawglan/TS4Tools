@@ -221,6 +221,13 @@ public partial class AsmViewerWindow : Window
                 Close();
             }
         }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // The handler of the application records the exception in the crash log and reports it in the main
+            // window (App.OnUnhandledException). This window is the one that the user acted in, so it says it too.
+            viewModel.StatusText = $"The window was not closed: {ErrorText.Of(ex)}";
+            throw;
+        }
         finally
         {
             _closeAsking = false;

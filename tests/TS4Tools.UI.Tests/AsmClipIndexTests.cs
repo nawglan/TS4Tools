@@ -370,6 +370,26 @@ public sealed class AsmClipIndexTests : IDisposable
     }
 
     [Fact]
+    public async Task Scan_OfARootThatWentAway_FailsWithItsReason_AndAnotherRootIsStillRead()
+    {
+        await MakeGameFolderAsync();
+        string gone = Path.Combine(_temp, "no-such-packs-folder");
+
+        // The only root: the reason is given, not "no package file was found".
+        var failed = await ScanAsync(new AppSettings(), new GameInstall(gone, [gone], "Steam"));
+        failed.Status.Should().Be(AsmGameScanStatus.Failed);
+        failed.Detail.Should().StartWith("the game folder could not be read: ");
+        failed.Skipped.Should().Be(1);
+
+        // One of two roots (the packs folder of a macOS install): the clips of the other root are found.
+        var partial = await ScanAsync(new AppSettings(), new GameInstall(_temp, [_temp, gone], "Steam"));
+        var complete = await ScanAsync(new AppSettings(), new GameInstall(_temp, [_temp], "Steam"));
+        partial.Status.Should().Be(AsmGameScanStatus.Found);
+        partial.Clips.Should().BeEquivalentTo(complete.Clips);
+        partial.Skipped.Should().Be(complete.Skipped + 1);
+    }
+
+    [Fact]
     public async Task Scan_ThatReadsNoClip_Failed_AndIsNotACheckOfTheGame()
     {
         // A game folder whose packages cannot be read (an unreadable drive), and one with packages without a clip.

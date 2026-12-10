@@ -367,7 +367,7 @@ public sealed class AsmEditorWindowTests
             closed.Should().BeFalse("the save still runs");
 
             target.Gate.SetResult();
-            await save;
+            await save.WaitAsync(AsmEditorViewModelTests.Timeout); // A save that never ends must not hang the run.
             Dispatcher.UIThread.RunJobs();
 
             closed.Should().BeTrue();

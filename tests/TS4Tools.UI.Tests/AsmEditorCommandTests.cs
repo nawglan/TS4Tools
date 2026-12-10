@@ -678,10 +678,11 @@ public sealed class AsmEditorCommandTests : IAsyncDisposable
         // A held editor refuses before it asks for the name, so it gets no answer: one that is left would be taken
         // for the answer to a later question.
         int asked = dialogs.Asked.Count;
-        if (!viewer.EditsHeld)
+        bool refused = viewer.EditsHeld || viewer.IsSaving;
+        if (!refused)
             dialogs.Answers.Enqueue("Bend");
         await viewer.RenameStateCommand.ExecuteAsync("Bow");
-        if (viewer.EditsHeld)
+        if (refused)
             dialogs.Asked.Should().HaveCount(asked, "a refused edit asks nothing");
     }
 
