@@ -64,6 +64,27 @@ class ToolEditTests(unittest.TestCase):
         with self.assertRaisesRegex(asm_batch.BatchError, 'needs "state"'):
             self.apply({"op": "remove-state"})
 
+    def test_actor_and_parameter_edits(self) -> None:
+        self.assertEqual(self.apply({"op": "add-actor", "name": "y", "type": "Sim"}), ["asm", "add-actor", *self.tail("y", "Sim")])
+        self.calls.clear()
+        self.assertEqual(self.apply({"op": "remove-actor", "name": "y"}), ["asm", "remove-actor", *self.tail("y")])
+        self.calls.clear()
+        self.assertEqual(self.apply({"op": "remove-parameter", "name": "y:mood"}), ["asm", "remove-parameter", *self.tail("y:mood")])
+        self.calls.clear()
+        args = self.apply({"op": "add-parameter", "name": "y:mood", "type": "enum", "labels": ["happy", "sad"], "default": "sad"})
+        self.assertEqual(args, ["asm", "add-parameter", "--values", "happy,sad", "--default", "sad", *self.tail("y:mood", "enum")])
+        self.calls.clear()
+        self.assertEqual(self.apply({"op": "add-parameter", "name": "y:t", "type": "string"}), ["asm", "add-parameter", *self.tail("y:t", "string")])
+
+    def test_add_parameter_refuses_a_label_with_a_comma_and_a_missing_type(self) -> None:
+        with self.assertRaisesRegex(asm_batch.BatchError, "has a comma"):
+            self.apply({"op": "add-parameter", "name": "y:m", "type": "enum", "labels": ["a,b"]})
+        with self.assertRaisesRegex(asm_batch.BatchError, 'needs "name", "type"'):
+            self.apply({"op": "add-parameter", "name": "y:m"})
+        with self.assertRaisesRegex(asm_batch.BatchError, '"default" is a text'):
+            self.apply({"op": "add-parameter", "name": "y:m", "type": "bool", "default": True})
+        self.assertEqual(self.calls, [])
+
     def test_add_choice_takes_its_options_and_a_weight_as_a_number(self) -> None:
         args = self.apply({"op": "add-choice", "state": "Wave", "value": 5, "selector": "random", "like": "#1",
                            "clip": "new_x"})

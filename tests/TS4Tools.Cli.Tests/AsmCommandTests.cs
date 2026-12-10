@@ -437,6 +437,61 @@ public class AsmCommandTests
     }
 
     [Fact]
+    public async Task AddAndRemoveActorAndParameter_ChangeTheFile_AndKeepTheBytes()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, _) = Folder(scratch);
+        byte[] original = await File.ReadAllBytesAsync(machineFile, TestContext.Current.CancellationToken);
+
+        var actor = await CliRunner.RunAsync("asm", "add-actor", dir, "y", "Sim");
+        var mood = await CliRunner.RunAsync("asm", "add-parameter", dir, "y:mood", "enum", "--values", "happy,sad");
+        var flag = await CliRunner.RunAsync("asm", "add-parameter", dir, "y:flag", "bool", "--default", "true");
+        var text = await CliRunner.RunAsync("asm", "add-parameter", dir, "y:text", "string");
+
+        actor.Out.Should().Contain("added actor 'y' (Sim)");
+        mood.Out.Should().Contain("added parameter 'y:mood' (enum: happy, sad; default happy)");
+        flag.Out.Should().Contain("added parameter 'y:flag' (bool; default true)");
+        text.Out.Should().Contain("added parameter 'y:text' (string)");
+        (await File.ReadAllTextAsync(machineFile, TestContext.Current.CancellationToken)).Should().Contain("<Parameter name=\"y:mood\" type=\"enum\" labels=\"happy,sad\" default=\"happy\" />");
+
+        (await CliRunner.RunAsync("asm", "remove-parameter", dir, "y:text")).Out.Should().Contain("removed parameter 'y:text'");
+        (await CliRunner.RunAsync("asm", "remove-parameter", dir, "y:flag")).ExitCode.Should().Be(0);
+        (await CliRunner.RunAsync("asm", "remove-parameter", dir, "y:mood")).ExitCode.Should().Be(0);
+        var removed = await CliRunner.RunAsync("asm", "remove-actor", dir, "y");
+        removed.Out.Should().Contain("removed actor 'y'");
+        (await File.ReadAllBytesAsync(machineFile, TestContext.Current.CancellationToken)).Should().Equal(original);
+    }
+
+    [Fact]
+    public async Task ActorAndParameterEdits_RefuseUsedOnes_AndWrongUsage()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, _) = Folder(scratch);
+        byte[] original = await File.ReadAllBytesAsync(machineFile, TestContext.Current.CancellationToken);
+
+        var used = await CliRunner.RunAsync("asm", "remove-actor", dir, "x");
+        var badType = await CliRunner.RunAsync("asm", "add-actor", dir, "y", "Dog");
+        var defaultOnActor = await CliRunner.RunAsync("asm", "add-actor", dir, "y", "Sim", "--default", "a");
+        var defaultOnState = await CliRunner.RunAsync("asm", "remove-state", dir, "Wave", "--default", "a");
+        var emptyValue = await CliRunner.RunAsync("asm", "add-parameter", dir, "y:a", "enum", "--values", "a,,b");
+        var missing = await CliRunner.RunAsync("asm", "remove-parameter", dir, "y:none");
+        var third = await CliRunner.RunAsync("asm", "remove-actor", dir, "x", "y");
+
+        used.ExitCode.Should().Be(1);
+        used.Err.Should().Contain("actor 'x' is used in");
+        badType.ExitCode.Should().Be(1);
+        badType.Err.Should().Contain("not an actor type");
+        defaultOnActor.ExitCode.Should().Be(2);
+        defaultOnActor.Err.Should().Contain("option --default is not used by 'asm add-actor'");
+        defaultOnState.ExitCode.Should().Be(2);
+        emptyValue.ExitCode.Should().Be(2);
+        emptyValue.Err.Should().Contain("--values of 'asm add-parameter' has an empty value");
+        missing.ExitCode.Should().Be(1);
+        third.ExitCode.Should().Be(2);
+        (await File.ReadAllBytesAsync(machineFile, TestContext.Current.CancellationToken)).Should().Equal(original);
+    }
+
+    [Fact]
     public async Task SetControllerClip_RejectsWrongUsage_AndAMissingController()
     {
         using var scratch = new Scratch();

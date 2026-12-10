@@ -467,4 +467,206 @@ public class AsmDocumentTests
         missing.Should().Throw<AsmEditException>().WithMessage("*does not exist*");
         doc.SetStateAttribute("Wave", "skippable", "false").Should().Be(0, "the value is the same");
     }
+
+    [Fact]
+    public void AddActor_AddsAfterTheLastActor_WithTheAttributesThatTheOthersHave()
+    {
+        var doc = AsmTestData.Parse(AsmTestData.Valid);
+
+        doc.AddActor("y", "Sim");
+
+        doc.Actors.Select(a => a.Name).Should().Equal("x", "chair", "y");
+        AsmTestData.Text(doc.ToBytes()).Should().Contain(
+            "  <Actor name=\"chair\" type=\"Object\" virtual=\"false\" />\r\n  <Actor name=\"y\" type=\"Sim\" master=\"false\" virtual=\"false\" />\r\n  <Parameter name=\"x:age\"");
+        AsmValidator.Validate(doc).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AddActor_InAFileWithoutActors_PutsItBeforeTheFirstParameter_WithVirtual()
+    {
+        var doc = AsmTestData.Parse("<ASM name=\"n\">\n  <Parameter name=\"x:a\" type=\"string\" />\n  <State name=\"S\" />\n</ASM>");
+
+        doc.AddActor("x", "Prop");
+
+        AsmTestData.Text(doc.ToBytes()).Should().Be(
+            "<ASM name=\"n\">\r\n  <Actor name=\"x\" type=\"Prop\" virtual=\"false\" />\r\n  <Parameter name=\"x:a\" type=\"string\" />\r\n  <State name=\"S\" />\r\n</ASM>");
+    }
+
+    [Fact]
+    public void AddActor_ThenRemoveActor_KeepsTheBytes()
+    {
+        foreach (string xml in new[] { AsmTestData.Valid, "<ASM name=\"n\">\n  <Parameter name=\"a\" type=\"string\" />\n</ASM>" })
+        {
+            var data = AsmTestData.Bytes(xml);
+            var doc = AsmDocument.Parse(data);
+
+            doc.AddActor("y", "Object");
+            doc.RemoveActor("y");
+
+            doc.ToBytes().Should().Equal(data);
+        }
+    }
+
+    [Theory]
+    [InlineData("x", "Sim", "*exists already*")]
+    [InlineData("", "Sim", "*is empty*")]
+    [InlineData("a:b", "Sim", "*not a valid actor name*")]
+    [InlineData("a b", "Sim", "*not a valid actor name*")]
+    [InlineData("a,b", "Sim", "*not a valid actor name*")]
+    [InlineData("y", "sim", "*not an actor type (Sim, Object, Prop)*")]
+    public void AddActor_Refusals_ChangeNothing(string name, string type, string message)
+    {
+        var doc = AsmTestData.Parse(AsmTestData.Valid);
+
+        var act = () => doc.AddActor(name, type);
+
+        act.Should().Throw<AsmEditException>().WithMessage(message);
+        doc.Xml.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public void RemoveActor_RemovesAnActorThatNothingUses()
+    {
+        var doc = AsmTestData.Parse(AsmTestData.Valid);
+        doc.AddActor("y", "Sim");
+
+        doc.RemoveActor("y");
+
+        doc.Actors.Select(a => a.Name).Should().Equal("x", "chair");
+    }
+
+    [Fact]
+    public void RemoveActor_Refusals_ChangeNothing()
+    {
+        var doc = AsmTestData.Parse("""
+            <ASM name="n">
+              <Actor name="x" type="Sim" />
+              <Actor name="chair" type="Object" />
+              <Actor name="free" type="Object" />
+              <State name="Wave" />
+              <State name="Wave">
+                <Controller target="chair" controller="@ClipController(clip=a, loop_count=#1)" />
+                <Controller target="chair" controller="@ClipController(clip=b, loop_count=#1)" />
+                <ParameterSelector parameter="x:age" unique_id="1" />
+              </State>
+            </ASM>
+            """);
+
+        var missing = () => doc.RemoveActor("nobody");
+        var controllers = () => doc.RemoveActor("chair");
+        var selector = () => doc.RemoveActor("x");
+
+        missing.Should().Throw<AsmEditException>().WithMessage("actor 'nobody' does not exist");
+        controllers.Should().Throw<AsmEditException>().WithMessage("actor 'chair' is used in 2 place(s), first by a controller in state 'Wave'*");
+        selector.Should().Throw<AsmEditException>().WithMessage("actor 'x' is used in 1 place(s), first by a ParameterSelector in state 'Wave'*");
+        doc.Xml.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public void RemoveActor_RefusesAnActorThatAParameterOrAManifestNames()
+    {
+        var doc = AsmTestData.Parse(AsmTestData.Valid);
+
+        var act = () => doc.RemoveActor("chair");
+        var withParameters = () => doc.RemoveActor("x");
+
+        act.Should().Throw<AsmEditException>().WithMessage("actor 'chair' is used in 2 place(s), first by a PostureManifest*");
+        withParameters.Should().Throw<AsmEditException>().WithMessage("actor 'x' is used in 8 place(s), first by the parameter 'x:age'*");
+        doc.Xml.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public void AddParameter_Enum_WritesLabelsAndDefault_AfterTheLastParameter()
+    {
+        var doc = AsmTestData.Parse(AsmTestData.Valid);
+
+        doc.AddParameter("x:mood", "enum", ["happy", "sad"]);
+
+        doc.Parameters.Select(p => p.Name).Should().Equal("x:age", "x:happy", "x:mood");
+        AsmTestData.Text(doc.ToBytes()).Should().Contain(
+            "  <Parameter name=\"x:happy\" type=\"bool\" default=\"false\" />\r\n  <Parameter name=\"x:mood\" type=\"enum\" labels=\"happy,sad\" default=\"happy\" />\r\n  <PostureManifest");
+        AsmValidator.Validate(doc).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AddParameter_EnumWithADefault_BoolAndString()
+    {
+        var doc = AsmTestData.Parse(AsmTestData.Valid);
+
+        doc.AddParameter("x:mood", "enum", ["happy", "sad"], "sad");
+        doc.AddParameter("x:flag", "bool");
+        doc.AddParameter("x:flag2", "bool", null, "true");
+        doc.AddParameter("x:text", "string");
+
+        string text = AsmTestData.Text(doc.ToBytes());
+        text.Should().Contain("<Parameter name=\"x:mood\" type=\"enum\" labels=\"happy,sad\" default=\"sad\" />");
+        text.Should().Contain("<Parameter name=\"x:flag\" type=\"bool\" labels=\"true,false\" default=\"false\" />");
+        text.Should().Contain("<Parameter name=\"x:flag2\" type=\"bool\" labels=\"true,false\" default=\"true\" />");
+        text.Should().Contain("<Parameter name=\"x:text\" type=\"string\" />");
+    }
+
+    [Fact]
+    public void AddParameter_WithoutAParameter_GoesAfterTheLastActor()
+    {
+        var doc = AsmTestData.Parse("<ASM name=\"n\">\n  <Actor name=\"x\" type=\"Sim\" />\n  <State name=\"S\" />\n</ASM>");
+
+        doc.AddParameter("x:a", "string");
+
+        AsmTestData.Text(doc.ToBytes()).Should().Be(
+            "<ASM name=\"n\">\r\n  <Actor name=\"x\" type=\"Sim\" />\r\n  <Parameter name=\"x:a\" type=\"string\" />\r\n  <State name=\"S\" />\r\n</ASM>");
+    }
+
+    [Fact]
+    public void AddParameter_ThenRemoveParameter_KeepsTheBytes()
+    {
+        var data = AsmTestData.Bytes(AsmTestData.Valid);
+        var doc = AsmDocument.Parse(data);
+
+        doc.AddParameter("x:mood", "enum", ["happy", "sad"]);
+        doc.RemoveParameter("x:mood");
+        doc.AddParameter("x:flag", "bool");
+        doc.RemoveParameter("x:flag");
+
+        doc.ToBytes().Should().Equal(data);
+    }
+
+    [Theory]
+    [InlineData("x:age", "string", null, null, "*exists already*")]
+    [InlineData("x:new", "int", null, null, "*not a parameter type (enum, bool, string)*")]
+    [InlineData("", "string", null, null, "*is empty*")]
+    [InlineData("x: new", "string", null, null, "*not a valid parameter name*")]
+    [InlineData("x:new", "enum", null, null, "*needs at least one label*")]
+    [InlineData("x:new", "enum", new string[0], null, "*needs at least one label*")]
+    [InlineData("x:new", "enum", new[] { "a", "" }, null, "*label of an enum parameter is empty*")]
+    [InlineData("x:new", "enum", new[] { "a", "a" }, null, "*label 'a' is in the list two times*")]
+    [InlineData("x:new", "enum", new[] { "a,b" }, null, "*not a valid label*")]
+    [InlineData("x:new", "enum", new[] { "a", "b" }, "c", "*default 'c' is not one of the labels*")]
+    [InlineData("x:new", "bool", null, "yes", "*not 'true' or 'false'*")]
+    [InlineData("x:new", "bool", new[] { "a" }, null, "*has no labels*")]
+    [InlineData("x:new", "string", new[] { "a" }, null, "*has no labels*")]
+    [InlineData("x:new", "string", null, "a", "*has no default*")]
+    public void AddParameter_Refusals_ChangeNothing(string name, string type, string[]? labels, string? defaultValue, string message)
+    {
+        var doc = AsmTestData.Parse(AsmTestData.Valid);
+
+        var act = () => doc.AddParameter(name, type, labels, defaultValue);
+
+        act.Should().Throw<AsmEditException>().WithMessage(message);
+        doc.Xml.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public void RemoveParameter_Refusals_ChangeNothing()
+    {
+        var doc = AsmTestData.Parse(AsmTestData.Valid.Replace("</PostureSelector>", "<ParameterSelector parameter=\"x:age\" unique_id=\"9\" /></PostureSelector>", StringComparison.Ordinal));
+
+        var missing = () => doc.RemoveParameter("x:nope");
+        var used = () => doc.RemoveParameter("x:age");
+
+        missing.Should().Throw<AsmEditException>().WithMessage("parameter 'x:nope' does not exist");
+        used.Should().Throw<AsmEditException>().WithMessage("parameter 'x:age' is used by 2 selector(s), first in state 'Wave'*");
+        doc.Xml.IsModified.Should().BeFalse();
+        doc.RemoveParameter("x:happy");
+        doc.Parameters.Select(p => p.Name).Should().Equal("x:age");
+    }
 }

@@ -189,6 +189,62 @@ public class AsmRealDataTests(ITestOutputHelper output)
         failures.Take(40).Should().BeEmpty();
     }
 
+    /// <summary>
+    /// An actor and a parameter that the file does not have are added and removed: the validator has no new error after
+    /// the add, and an XML file has its original bytes after the remove.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Packages))]
+    public async Task ActorAndParameterEdits_AddNoError_AndAddThenRemoveIsExact(string relative)
+    {
+        var path = RealDataCorpus.GamePath(relative);
+        Assert.SkipUnless(File.Exists(path), $"{relative} not found");
+
+        await using var package = await DbpfPackage.OpenAsync(path);
+        var entries = package.FindAll(e => e.Key.ResourceType == AsmDocument.TypeId).ToList();
+        Assert.SkipWhen(entries.Count == 0, $"no state machine in {relative}");
+
+        int edited = 0, exact = 0;
+        var failures = new List<string>();
+        foreach (var entry in entries)
+        {
+            var data = (await package.GetResourceDataAsync(entry)).ToArray();
+            if (data.Length == 0)
+                continue;
+            var document = AsmDocument.Parse(data);
+            bool isXml = document.SourceForm == AsmForm.Xml && document.Xml.IsExact;
+            var before = AsmValidator.Validate(document).Where(i => i.Severity == AsmSeverity.Error).Select(i => (i.Rule, i.Message)).ToHashSet();
+
+            document.AddActor("zz_ts4tools_actor", "Sim");
+            document.AddParameter("zz_ts4tools_actor:mood", "enum", ["happy", "sad"]);
+            document.AddParameter("zz_ts4tools_actor:flag", "bool");
+            edited++;
+            foreach (var issue in AsmValidator.Validate(document).Where(i => i.Severity == AsmSeverity.Error && !before.Contains((i.Rule, i.Message))))
+                failures.Add($"{entry.Key}: after the add: {issue.Rule} {issue.Message} (line {issue.Line})");
+            try
+            {
+                AsmDocument.Parse(document.ToXmlBytes());
+            }
+            catch (ResourceFormatException ex)
+            {
+                failures.Add($"{entry.Key}: the edited document does not parse: {ex.Message}");
+            }
+
+            document.RemoveParameter("zz_ts4tools_actor:flag");
+            document.RemoveParameter("zz_ts4tools_actor:mood");
+            document.RemoveActor("zz_ts4tools_actor");
+            if (isXml)
+            {
+                if (!document.ToBytes().AsSpan().SequenceEqual(data))
+                    failures.Add($"{entry.Key}: an actor and parameters that were added and removed changed the bytes");
+                exact++;
+            }
+        }
+
+        output.WriteLine($"{relative}: {edited} state machines edited, {exact} exact checks, failures {failures.Count}");
+        failures.Take(40).Should().BeEmpty();
+    }
+
     /// <summary>The number of attributes that hold the state name: its <c>State</c> elements and connection ends.</summary>
     private static int Occurrences(AsmDocument document, string state) =>
         document.Root.Elements("State").Count(s => (string?)s.Attribute("name") == state)

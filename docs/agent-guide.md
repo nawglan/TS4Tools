@@ -702,6 +702,18 @@ this form, not the text.
   connections. It refuses `entry` and `exit`, a state that does not exist, and a state with content that a `Reference`
   in another state points at (the message names that state and the `unique_id`; remove that `Reference` first). A
   `Reference` inside the state goes with it. Tuning does not change: remove the name from `begin_states` yourself.
+- `ts4tools asm add-actor <path> <name> <type>`: adds an `Actor` (`Sim`, `Object` or `Prop`) after the last one. It has
+  `master` and `virtual` (as `false`) when another actor of the file has them. It refuses a name that exists, an empty
+  name, a name with `:`, `,` or white space, and another type.
+- `ts4tools asm remove-actor <path> <name>`: removes an actor. It refuses an actor that does not exist, and one that is
+  used: by a `target`, `MapNamespace`, `PostureManifest`, a parameter with the prefix `name:` or a selector on one. The
+  message gives the number of places and the first one. Remove or change those first.
+- `ts4tools asm add-parameter <path> <name> <type> [--values <label>[,..]] [--default <value>]`: adds a `Parameter`
+  (`enum`, `bool` or `string`) after the last one. An `enum` needs `--values` (no empty label, none two times); its
+  default is the first label or `--default`. A `bool` gets `labels="true,false"` and the default `false` or `--default`
+  (`true` or `false`). A `string` takes neither option. `--default` is used by this action only.
+- `ts4tools asm remove-parameter <path> <name>`: removes a parameter. It refuses one that does not exist and one that a
+  selector uses.
 
 `--selector` is the parameter of the selector, its `unique_id`, `random`, or `#n`. It is not needed when the state
 has one selector. A `<choice>` is its full value (`child,teen` for a choice with two labels) or `#n`. A number (`#n`)
@@ -784,6 +796,8 @@ executable (`--ts4tools <path>`, the `TS4TOOLS` variable, `PATH`, or a build of 
   {"op": "add-choice", "asm": "My_ASM", "state": "Bow", "value": "teen", "like": "adult", "clip": "t_bow_x"},
   {"op": "set-controller-clip", "asm": "My_ASM", "state": "Greet", "controller": "#1", "clip": "a_greet_big_x"},
   {"op": "remove-state", "asm": "My_ASM", "state": "GreetFast"},
+  {"op": "add-actor", "asm": "My_ASM", "name": "y", "type": "Sim"},
+  {"op": "add-parameter", "asm": "My_ASM", "name": "y:mood", "type": "enum", "labels": ["happy", "sad"], "default": "happy"},
   {"op": "set-attr", "asm": "My_*", "select": ".//Controller[@target='x']", "attr": "mask", "value": "UpperBody"},
   {"op": "set-attr", "select": ".//Controller", "attr": "controller", "pattern": "loop_count=#1", "replace": "loop_count=#2"},
   {"op": "remove", "asm": "My_ASM", "select": "./State/description"}
@@ -791,7 +805,7 @@ executable (`--ts4tools <path>`, the `TS4TOOLS` variable, `PATH`, or a build of 
 ```
 
 `replace-clip`, `rename-state`, `rename-actor`, `connect`, `disconnect`, `clone-state`, `add-state`, `add-selector`,
-`add-choice`, `set-choice-clip`, `remove-choice`, `unshare-choice`, `set-controller-clip` and `remove-state` are made by `ts4tools asm`.
+`add-choice`, `set-choice-clip`, `remove-choice`, `unshare-choice`, `set-controller-clip`, `remove-state`, `add-actor`, `remove-actor`, `add-parameter` and `remove-parameter` are made by `ts4tools asm`.
 `python3 -m unittest discover -s scripts/tests` tests the command lines that the script builds. `set-attr` and
 `remove` are made with lxml on the elements that the XPath expression `select` gives. `asm` is a pattern for the name
 of the state machine with `*` and `?`. `--edit-module <file.py>` calls your function `edit(asm, name, path)` for each

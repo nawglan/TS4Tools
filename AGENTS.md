@@ -121,6 +121,10 @@ runtime or SDK, a display, or files outside the executable at run time.
 | `$T asm remove-choice\|unshare-choice <path> <state> <choice> [--selector <selector>]` | remove a choice, or give a choice its own copy of the content that it shares through a `Reference` |
 | `$T asm set-controller-clip <path> <state> <controller> --clip <clip> [--clips <path>[,..]]` | play another clip in one controller (`unique_id` or `#n`); a `Reference` to it gets a copy with the old clip |
 | `$T asm remove-state <path> <state>` | remove a state with its connections; refuses `entry`, `exit` and a state that a `Reference` in another state points at |
+| `$T asm add-actor <path> <name> <type>` | add an `Actor` (`Sim`, `Object` or `Prop`) after the last one |
+| `$T asm remove-actor <path> <name>` | remove an actor; refuses one that a target, manifest, parameter or selector uses |
+| `$T asm add-parameter <path> <name> <type> [--values l1,..] [--default v]` | add a parameter (`enum` needs `--values`; `bool`, `string`) |
+| `$T asm remove-parameter <path> <name>` | remove a parameter; refuses one that a selector uses |
 
 Keys: `TTTTTTTT:GGGGGGGG:IIIIIIIIIIIIIIII`, `0xT-0xG-0xI`, `'T:0x.. G:0x.. I:0x..'`, or an unpack file name (with or
 without its extension). Leading zeros may be omitted in the first three forms. Exit codes: 0 ok, 1 failure / differences /

@@ -27,6 +27,10 @@ Edits that `ts4tools asm` makes (they keep the references in the file and in the
     {"op": "unshare-choice",  "asm": "My_ASM", "state": "Bow", "choice": "child"}
     {"op": "set-controller-clip", "asm": "My_ASM", "state": "Bow", "controller": "5", "clip": "a_bow_big_x"}
     {"op": "remove-state",    "asm": "My_ASM", "state": "Bow"}
+    {"op": "add-actor",       "asm": "My_ASM", "name": "y", "type": "Sim"}
+    {"op": "remove-actor",    "asm": "My_ASM", "name": "y"}
+    {"op": "add-parameter",   "asm": "My_ASM", "name": "y:mood", "type": "enum", "labels": ["happy", "sad"], "default": "happy"}
+    {"op": "remove-parameter", "asm": "My_ASM", "name": "y:mood"}
 
 "clone-state" copies a state with its content and, unless "connections" is false, its connections. "swap-clips"
 and "set" change the copy only. After it, a "set-attr" or "remove" with a "select" such as
@@ -48,6 +52,10 @@ the old clip.
 
 "remove-state" removes a state with its declaration, its content and its connections. It refuses "entry", "exit" and
 a state that a Reference in another state points at.
+
+"add-actor" takes a "type" of Sim, Object or Prop. "add-parameter" takes a "type" of enum, bool or string; an enum needs
+"labels" (a list), and "default" is a label (an enum) or "true" or "false" (a bool). The two "remove" edits refuse an
+actor or a parameter that something uses.
 
 A number ("#n") is a position, and an edit that adds or removes a choice can change the numbers. In a file with
 more than one edit, name a selector by its unique_id and a choice by its value, which do not change. A parameter
@@ -107,7 +115,9 @@ TOOL_OPS = {"replace-clip": ("old", "new"), "rename-state": ("old", "new"), "ren
             "add-state": ("name", "actor", "clip"), "add-selector": ("state", "parameter"),
             "add-choice": ("state", "value"), "remove-choice": ("state", "choice"),
             "set-choice-clip": ("state", "choice", "clip"), "unshare-choice": ("state", "choice"),
-            "set-controller-clip": ("state", "controller", "clip"), "remove-state": ("state",)}
+            "set-controller-clip": ("state", "controller", "clip"), "remove-state": ("state",),
+            "add-actor": ("name", "type"), "remove-actor": ("name",),
+            "add-parameter": ("name", "type"), "remove-parameter": ("name",)}
 # The options that an edit of a choice takes, as keys of the edit. Each value is a text.
 CHOICE_OPTIONS = {"add-choice": ("selector", "like", "clip", "old-clip"), "remove-choice": ("selector",),
                   "set-choice-clip": ("selector", "old-clip"), "unshare-choice": ("selector",)}
@@ -272,7 +282,7 @@ def apply_edit(index: int, edit: dict, machines: list[pathlib.Path], work: pathl
             for key in ("from", "to"):
                 if edit.get(key):
                     arguments += [f"--{key}", ",".join(as_list(edit[key], where, key))]
-        elif op == "remove-state":
+        elif op in ("remove-state", "remove-actor", "remove-parameter"):
             names, arguments = [first], []
         else:
             names, arguments = [first, values[1]], []
@@ -294,6 +304,16 @@ def apply_edit(index: int, edit: dict, machines: list[pathlib.Path], work: pathl
                 raise BatchError(f"{where} ({op}): a value in \"values\" has a comma; add-selector makes one choice "
                                  "for each label (use add-choice for a choice with several labels)")
             arguments += ["--values", ",".join(choice_values)]
+        if op == "add-parameter":
+            if edit.get("labels"):
+                labels = as_list(edit["labels"], where, "labels")
+                if any("," in label for label in labels):
+                    raise BatchError(f"{where} ({op}): a label in \"labels\" has a comma")
+                arguments += ["--values", ",".join(labels)]
+            if edit.get("default") is not None:
+                if not isinstance(edit["default"], str) or not edit["default"]:
+                    raise BatchError(f"{where} ({op}): \"default\" is a text (for a bool, write \"true\" or \"false\")")
+                arguments += ["--default", edit["default"]]
         for key in CHOICE_OPTIONS.get(op, ()):
             if edit.get(key) is None:
                 continue

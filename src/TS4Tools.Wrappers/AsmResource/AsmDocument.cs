@@ -368,51 +368,239 @@ public sealed partial class AsmDocument
         int changed = 0;
         foreach (var actor in actors)
             changed += Replace(actor, "name", oldName, newName);
-        foreach (var parameter in Root.Elements("Parameter"))
+        foreach (var (element, attribute) in ActorUses(oldName))
         {
-            string name = Attr(parameter, "name");
-            if (name.StartsWith(oldPrefix, StringComparison.Ordinal))
+            string value = Attr(element, attribute);
+            if (attribute == "actors")
             {
-                parameter.SetAttributeValue("name", Renamed(name));
-                changed++;
-            }
-        }
-        foreach (var manifest in Root.Elements("PostureManifest"))
-        {
-            if ((string?)manifest.Attribute("actors") is not { } list)
-                continue;
-            var names = list.Split(',');
-            bool any = false;
-            for (int i = 0; i < names.Length; i++)
-            {
-                if (names[i].Trim() == oldName)
+                var names = value.Split(',');
+                for (int i = 0; i < names.Length; i++)
                 {
-                    names[i] = names[i].Replace(oldName, newName, StringComparison.Ordinal);
-                    any = true;
+                    if (names[i].Trim() == oldName)
+                        names[i] = names[i].Replace(oldName, newName, StringComparison.Ordinal);
                 }
+                element.SetAttributeValue(attribute, string.Join(',', names));
             }
-            if (any)
+            else
             {
-                manifest.SetAttributeValue("actors", string.Join(',', names));
-                changed++;
+                element.SetAttributeValue(attribute, attribute is "name" or "parameter" ? Renamed(value) : newName);
             }
+            changed++;
         }
+        return changed;
+    }
+
+    /// <summary>One attribute that names an actor (or a parameter of it) outside the <c>Actor</c> element itself.</summary>
+    private readonly record struct ActorUse(XElement Element, string Attribute);
+
+    /// <summary>
+    /// The places that name an actor, in document order: each <c>target</c> and <c>MapNamespace</c> that names it, the
+    /// <c>PostureManifest</c> that lists it, the parameters with the prefix <c>actor:</c> and each selector that uses
+    /// one. <see cref="RenameActor"/> changes these and <see cref="RemoveActor"/> refuses an actor that has any.
+    /// </summary>
+    private List<ActorUse> ActorUses(string actor)
+    {
+        string prefix = actor + ":";
+        var uses = new List<ActorUse>();
         foreach (var element in GameElements())
         {
             string tag = element.Name.LocalName;
+            bool atRoot = element.Parent == Root;
             if (ActorTargetElements.Contains(tag))
-                changed += Replace(element, "target", oldName, newName);
-            else if (tag == "MapNamespace")
-                changed += Replace(element, "actor", oldName, newName);
-            if (tag is "ParameterSelector" or "PostureSelector"
-                && (string?)element.Attribute("parameter") is { } used
-                && used.StartsWith(oldPrefix, StringComparison.Ordinal))
             {
-                element.SetAttributeValue("parameter", Renamed(used));
-                changed++;
+                if (Attr(element, "target") == actor)
+                    uses.Add(new ActorUse(element, "target"));
+            }
+            else if (tag == "MapNamespace")
+            {
+                if (Attr(element, "actor") == actor)
+                    uses.Add(new ActorUse(element, "actor"));
+            }
+            else if (tag == "Parameter" && atRoot)
+            {
+                if (Attr(element, "name").StartsWith(prefix, StringComparison.Ordinal))
+                    uses.Add(new ActorUse(element, "name"));
+            }
+            else if (tag == "PostureManifest" && atRoot)
+            {
+                if (Attr(element, "actors").Split(',').Any(n => n.Trim() == actor))
+                    uses.Add(new ActorUse(element, "actors"));
+            }
+            else if (tag is "ParameterSelector" or "PostureSelector" && Attr(element, "parameter").StartsWith(prefix, StringComparison.Ordinal))
+            {
+                uses.Add(new ActorUse(element, "parameter"));
             }
         }
-        return changed;
+        return uses;
+    }
+
+    /// <summary>The kinds of actor that a state machine of the game has.</summary>
+    public static IReadOnlyList<string> ActorTypes { get; } = ["Sim", "Object", "Prop"];
+
+    /// <summary>The types of parameter that a state machine of the game has.</summary>
+    public static IReadOnlyList<string> ParameterTypes { get; } = ["enum", "bool", "string"];
+
+    /// <summary>
+    /// Adds an <c>Actor</c> after the last one. It has <c>name</c> and <c>type</c>, and <c>master</c> and <c>virtual</c>
+    /// (as <c>false</c>) when another actor of the file has them; the first actor of a file gets <c>virtual</c>.
+    /// </summary>
+    /// <exception cref="AsmEditException">The name is empty, in use or not valid, or the type is not in <see cref="ActorTypes"/>.</exception>
+    public void AddActor(string name, string type)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(type);
+        CheckName(name, "actor", allowColon: false);
+        if (!ActorTypes.Contains(type, StringComparer.Ordinal))
+            throw new AsmEditException($"'{type}' is not an actor type ({string.Join(", ", ActorTypes)})");
+        var actors = Root.Elements("Actor").ToList();
+        if (actors.Any(a => Attr(a, "name") == name))
+            throw new AsmEditException($"actor '{name}' exists already");
+
+        var actor = new XElement("Actor", new XAttribute("name", name), new XAttribute("type", type));
+        if (actors.Any(a => a.Attribute("master") is not null))
+            actor.Add(new XAttribute("master", "false"));
+        if (actors.Count == 0 || actors.Any(a => a.Attribute("virtual") is not null))
+            actor.Add(new XAttribute("virtual", "false"));
+        Insert(actor, actors.LastOrDefault(), "Parameter", "State");
+    }
+
+    /// <summary>Removes an actor that nothing uses (see <see cref="RenameActor"/> for the places that name an actor).</summary>
+    /// <exception cref="AsmEditException">The actor does not exist, or a target, a manifest, a parameter or a selector uses it.</exception>
+    public void RemoveActor(string name)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        var actors = Root.Elements("Actor").Where(a => Attr(a, "name") == name).ToList();
+        if (actors.Count == 0)
+            throw new AsmEditException($"actor '{name}' does not exist");
+        var uses = ActorUses(name);
+        if (uses.Count > 0)
+        {
+            var (element, attribute) = uses[0];
+            string kind = element.Name.LocalName switch
+            {
+                "Controller" => "a controller",
+                "Parameter" => $"the parameter '{Attr(element, "name")}'",
+                var other => "a " + other,
+            };
+            string where = element.Ancestors("State").FirstOrDefault() is { } state ? $" in state '{Attr(state, "name")}'" : string.Empty;
+            throw new AsmEditException(string.Create(CultureInfo.InvariantCulture,
+                $"actor '{name}' is used in {uses.Count} place(s), first by {kind}{where}; remove or change {(uses.Count == 1 ? "it" : "them")} first"));
+        }
+        foreach (var actor in actors)
+            RemoveWithIndent(actor);
+    }
+
+    /// <summary>
+    /// Adds a <c>Parameter</c> after the last one (after the last actor when there is none).
+    /// </summary>
+    /// <param name="name">The name, usually <c>actor:name</c>.</param>
+    /// <param name="type">One of <see cref="ParameterTypes"/>.</param>
+    /// <param name="labels">An <c>enum</c> needs at least one. A <c>bool</c> and a <c>string</c> take none.</param>
+    /// <param name="defaultValue">One of the labels of an <c>enum</c> (null: the first), <c>true</c> or <c>false</c> for a <c>bool</c> (null: <c>false</c>). A <c>string</c> takes none.</param>
+    /// <exception cref="AsmEditException">The name is empty, in use or not valid, the type is not in <see cref="ParameterTypes"/>, or the labels or the default do not fit the type.</exception>
+    public void AddParameter(string name, string type, IReadOnlyList<string>? labels = null, string? defaultValue = null)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(type);
+        CheckName(name, "parameter", allowColon: true);
+        if (!ParameterTypes.Contains(type, StringComparer.Ordinal))
+            throw new AsmEditException($"'{type}' is not a parameter type ({string.Join(", ", ParameterTypes)})");
+        if (Root.Elements("Parameter").Any(p => Attr(p, "name") == name))
+            throw new AsmEditException($"parameter '{name}' exists already");
+
+        var parameter = new XElement("Parameter", new XAttribute("name", name), new XAttribute("type", type));
+        switch (type)
+        {
+            case "enum":
+                if (labels is null || labels.Count == 0)
+                    throw new AsmEditException("an enum parameter needs at least one label");
+                foreach (var label in labels)
+                {
+                    if (string.IsNullOrWhiteSpace(label))
+                        throw new AsmEditException("a label of an enum parameter is empty");
+                    if (label.Contains(',', StringComparison.Ordinal) || label != label.Trim())
+                        throw new AsmEditException($"'{label}' is not a valid label (it has ',' or space at its start or end)");
+                }
+                if (labels.Distinct(StringComparer.Ordinal).Count() != labels.Count)
+                    throw new AsmEditException($"label '{labels.GroupBy(l => l, StringComparer.Ordinal).First(g => g.Count() > 1).Key}' is in the list two times");
+                string first = defaultValue ?? labels[0];
+                if (!labels.Contains(first, StringComparer.Ordinal))
+                    throw new AsmEditException($"default '{first}' is not one of the labels ({string.Join(", ", labels)})");
+                parameter.Add(new XAttribute("labels", string.Join(',', labels)), new XAttribute("default", first));
+                break;
+            case "bool":
+                if (labels is { Count: > 0 })
+                    throw new AsmEditException("a bool parameter has no labels (they are always true,false)");
+                if (defaultValue is not (null or "true" or "false"))
+                    throw new AsmEditException($"default '{defaultValue}' of a bool parameter is not 'true' or 'false'");
+                parameter.Add(new XAttribute("labels", "true,false"), new XAttribute("default", defaultValue ?? "false"));
+                break;
+            default:
+                if (labels is { Count: > 0 })
+                    throw new AsmEditException("a string parameter has no labels");
+                if (defaultValue is not null)
+                    throw new AsmEditException("a string parameter has no default");
+                break;
+        }
+        Insert(parameter, Root.Elements("Parameter").LastOrDefault() ?? Root.Elements("Actor").LastOrDefault(), "State");
+    }
+
+    /// <summary>Removes a parameter that no selector uses.</summary>
+    /// <exception cref="AsmEditException">The parameter does not exist, or a selector uses it.</exception>
+    public void RemoveParameter(string name)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        var parameters = Root.Elements("Parameter").Where(p => Attr(p, "name") == name).ToList();
+        if (parameters.Count == 0)
+            throw new AsmEditException($"parameter '{name}' does not exist");
+        var selectors = GameElements()
+            .Where(e => e.Name.LocalName is "ParameterSelector" or "PostureSelector" && Attr(e, "parameter") == name)
+            .ToList();
+        if (selectors.Count > 0)
+        {
+            string holder = selectors[0].Ancestors("State").Select(s => Attr(s, "name")).FirstOrDefault() ?? "(no state)";
+            throw new AsmEditException(string.Create(CultureInfo.InvariantCulture,
+                $"parameter '{name}' is used by {selectors.Count} selector(s), first in state '{holder}'; remove them first"));
+        }
+        foreach (var parameter in parameters)
+            RemoveWithIndent(parameter);
+    }
+
+    private static void CheckName(string name, string what, bool allowColon)
+    {
+        if (name.Length == 0)
+            throw new AsmEditException($"the name of the {what} is empty");
+        if (name.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c == ',' || c == ':' && !allowColon))
+            throw new AsmEditException($"'{name}' is not a valid {what} name (it has {(allowColon ? "white space or ','" : "':', ',' or white space")})");
+    }
+
+    /// <summary>
+    /// Puts a new top-level element after <paramref name="after"/>; without it, before the first element that is named
+    /// in <paramref name="before"/>; without that, at the end. It takes the line end and the indent of its neighbour.
+    /// </summary>
+    private void Insert(XElement added, XElement? after, params string[] before)
+    {
+        if (after is not null)
+        {
+            InsertAfter(after, added);
+            return;
+        }
+        var next = Root.Elements().FirstOrDefault(e => before.Contains(e.Name.LocalName, StringComparer.Ordinal));
+        if (next is null)
+        {
+            if (Root.LastNode is XText tail and not XCData && string.IsNullOrWhiteSpace(tail.Value))
+                tail.AddBeforeSelf(new XText("\n  "), added);
+            else
+                Root.Add(new XText("\n  "), added, new XText("\n"));
+        }
+        else if (next.PreviousNode is XText indent and not XCData && string.IsNullOrWhiteSpace(indent.Value))
+        {
+            next.AddBeforeSelf(added, new XText(LastLine(indent.Value)));
+        }
+        else
+        {
+            next.AddBeforeSelf(added);
+        }
     }
 
     /// <summary>

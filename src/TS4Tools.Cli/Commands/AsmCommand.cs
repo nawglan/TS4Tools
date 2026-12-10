@@ -59,6 +59,14 @@ internal static class AsmCommand
           asm remove-state    <path> <state>    Remove a state with its connections. It refuses entry,
                                                 exit and a state that a Reference in another state
                                                 points at.
+          asm add-actor       <path> <name> <type>
+                                                Add an actor (Sim, Object or Prop) after the last one.
+          asm remove-actor    <path> <name>     Remove an actor. It refuses an actor that a controller,
+                                                a manifest, a parameter or a selector uses.
+          asm add-parameter   <path> <name> <type> [--values l1,l2] [--default v]
+                                                Add a parameter (enum, bool or string). An enum needs
+                                                --values (its labels); its default is the first label.
+          asm remove-parameter <path> <name>    Remove a parameter. It refuses one that a selector uses.
 
         A selector is in a state. A ParameterSelector chooses by the value of a parameter, a
         PostureSelector by the posture of an actor, a RandomSelector by chance. --selector names the
@@ -147,13 +155,15 @@ internal static class AsmCommand
           --like <choice>      add-choice: the choice to copy.
           --old-clip <clip>    add-choice, set-choice-clip: the clip to replace, when the choice plays
                                more than one.
-          --values <value>[,..] add-selector: the values of the choices.
+          --values <value>[,..] add-selector: the values of the choices. add-parameter: the labels
+                               of an enum.
+          --default <value>    add-parameter: the default (a label of the enum, or true or false).
         """,
         2, int.MaxValue, ["--json", "--dry-run", "--force", "--no-tuning", "--no-connections", "--no-clips"],
-        ["--clips", "--asm", "--state", "--swap-clip", "--set", "--actor", "--clip", "--from", "--to", "--output", "--selector", "--like", "--old-clip", "--values"]);
+        ["--clips", "--asm", "--state", "--swap-clip", "--set", "--actor", "--clip", "--from", "--to", "--output", "--selector", "--like", "--old-clip", "--values", "--default"]);
 
     private static readonly string[] EditOnlyOptions =
-        ["--dry-run", "--force", "--no-tuning", "--asm", "--state", "--no-connections", "--swap-clip", "--set", "--actor", "--clip", "--from", "--to", "--output", "--no-clips", "--selector", "--like", "--old-clip", "--values"];
+        ["--dry-run", "--force", "--no-tuning", "--asm", "--state", "--no-connections", "--swap-clip", "--set", "--actor", "--clip", "--from", "--to", "--output", "--no-clips", "--selector", "--like", "--old-clip", "--values", "--default"];
 
     /// <summary>The options that each edit action takes besides --asm, --dry-run and --force.</summary>
     private static readonly Dictionary<string, string[]> ActionOptions = new(StringComparer.Ordinal)
@@ -172,6 +182,10 @@ internal static class AsmCommand
         ["set-choice-clip"] = ["--clips", "--selector", "--clip", "--old-clip"],
         ["set-controller-clip"] = ["--clips", "--clip"],
         ["remove-state"] = [],
+        ["add-actor"] = [],
+        ["remove-actor"] = [],
+        ["add-parameter"] = ["--values", "--default"],
+        ["remove-parameter"] = [],
     };
 
     private const int MaxTuningSize = 4 * 1024 * 1024;
@@ -227,13 +241,17 @@ internal static class AsmCommand
             case "unshare-choice":
             case "set-controller-clip":
             case "remove-state":
+            case "add-actor":
+            case "remove-actor":
+            case "add-parameter":
+            case "remove-parameter":
                 if (action is "set-choice-clip" or "set-controller-clip" && args.Get("--clip") is null)
                     throw new UsageException($"'asm {action}' needs --clip <clip>");
                 if (action == "add-choice" && args.Get("--old-clip") is not null && args.Get("--clip") is null)
                     throw new UsageException("option --old-clip of 'asm add-choice' needs --clip <clip>");
                 // An empty value would be dropped, and no value at all means "each label of the parameter".
-                if (action == "add-selector" && args.Get("--values") is { } valueList && valueList.Split(',').Any(string.IsNullOrWhiteSpace))
-                    throw new UsageException("option --values of 'asm add-selector' has an empty value");
+                if (action is "add-selector" or "add-parameter" && args.Get("--values") is { } valueList && valueList.Split(',').Any(string.IsNullOrWhiteSpace))
+                    throw new UsageException($"option --values of 'asm {action}' has an empty value");
                 if (action == "add-state")
                 {
                     if (rest.Count != 2)
@@ -242,10 +260,11 @@ internal static class AsmCommand
                         throw new UsageException("'asm add-state' needs --actor <actor> and --clip <clip>");
                     rest.Add(string.Empty);
                 }
-                else if (action == "remove-state")
+                else if (action is "remove-state" or "remove-actor" or "remove-parameter")
                 {
+                    string noun = action == "remove-state" ? "state" : action == "remove-actor" ? "actor" : "parameter";
                     if (rest.Count != 2)
-                        throw new UsageException("'asm remove-state' needs <path> and the state; usage: ts4tools asm remove-state <path> <state>");
+                        throw new UsageException($"'asm {action}' needs <path> and the {noun}; usage: ts4tools asm {action} <path> <{noun}>");
                     rest.Add(string.Empty);
                 }
                 else if (rest.Count != 3)
@@ -257,7 +276,7 @@ internal static class AsmCommand
                 return await EditAsync(action, rest[0], rest[1], rest[2], args, context).ConfigureAwait(false);
             default:
                 throw new UsageException(
-                    $"unknown action '{action}' for 'asm' (list, check, graph, selectors, to-xml, rename-state, rename-actor, replace-clip, connect, disconnect, clone-state, add-state, add-selector, add-choice, remove-choice, set-choice-clip, unshare-choice, set-controller-clip, remove-state)");
+                    $"unknown action '{action}' for 'asm' (list, check, graph, selectors, to-xml, rename-state, rename-actor, replace-clip, connect, disconnect, clone-state, add-state, add-selector, add-choice, remove-choice, set-choice-clip, unshare-choice, set-controller-clip, remove-state, add-actor, remove-actor, add-parameter, remove-parameter)");
         }
     }
 
@@ -1079,6 +1098,29 @@ internal static class AsmCommand
                     }
                     case "remove-state":
                         what = string.Create(CultureInfo.InvariantCulture, $"removed state '{first}' with {document.RemoveState(first)} connection(s)");
+                        break;
+                    case "add-actor":
+                        document.AddActor(first, second);
+                        what = $"added actor '{first}' ({second})";
+                        break;
+                    case "remove-actor":
+                        document.RemoveActor(first);
+                        what = $"removed actor '{first}'";
+                        break;
+                    case "add-parameter":
+                    {
+                        var labels = SplitList(args.Get("--values"));
+                        document.AddParameter(first, second, labels.Length > 0 ? labels : null, args.Get("--default"));
+                        var parameter = document.Parameters.Last(p => p.Name == first);
+                        what = $"added parameter '{first}' ({second}";
+                        if (second == "enum")
+                            what += $": {string.Join(", ", parameter.Labels!)}";
+                        what += parameter.Default is { } shown ? $"; default {shown})" : ")";
+                        break;
+                    }
+                    case "remove-parameter":
+                        document.RemoveParameter(first);
+                        what = $"removed parameter '{first}'";
                         break;
                     case "unshare-choice":
                         what = string.Create(CultureInfo.InvariantCulture,
