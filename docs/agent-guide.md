@@ -702,7 +702,8 @@ or a controller without an ID. A script reads this form, not the text.
   connections. It refuses `entry` and `exit`, a state that does not exist, and a state with content that a `Reference`
   in another state points at (the message names that state and the `unique_id`; remove that `Reference` first). A
   `Reference` inside the state goes with it. Tuning does not change: remove the name from `begin_states` yourself.
-  Example: `ts4tools asm remove-state work/itch.jazz Itches` prints `removed state 'Itches' with 2 connection(s)`.
+  Example: `ts4tools asm remove-state work/itch.jazz Itches` prints a line that ends with `removed state 'Itches'
+  with 2 connection(s)`.
 - `ts4tools asm add-actor <path> <name> <type>`: adds an `Actor` (`Sim`, `Object` or `Prop`) after the last one. It has
   `master` and `virtual` (as `false`) when another actor of the file has them. It refuses a name that exists, an empty
   name, a name with `:`, `,` or white space, and another type. Example: `ts4tools asm add-actor work/itch.jazz y Sim`.
@@ -730,8 +731,11 @@ that is not found.
 
 In an unpack folder, `rename-state` and `rename-actor` also change the tuning files that name the state machine
 (`--no-tuning` stops that). When the path has more than one XML state machine, give `--asm <name|key|file name>` for
-each action but `replace-clip`. `--dry-run` reports the changes and writes nothing. An edit that adds an error to a
-state machine is not written, unless you give `--force`.
+each action but `replace-clip` without `--state`. `--dry-run` reports the changes and writes nothing. An edit writes
+one line for each file that it changes: `<source>: changed: <what>` (`would change` with `--dry-run`, and
+` (binary form, written as XML)` after it for a state machine that was binary). The output texts that this section
+quotes are that `<what>`, at the end of the line; the state machine editor shows the same text in its status line. An
+edit that adds an error to a state machine is not written, unless you give `--force`.
 
 An edit changes only the attribute values that it names. All other bytes of the file stay: the byte order mark, the
 XML declaration, line ends, quotes and `<X/>` or `<X />`. The data of the authoring tool (`SwingPrivate`, in some
@@ -766,14 +770,18 @@ result, and each edit shows the same status text as the command line:
 - Connections: add (a button, the menu "Connect to...", or a drag from the handle of a state box to another box) and
   remove (the right-click menu of a connection, or Delete).
 - States: add (one actor and one clip), clone, rename and remove.
-- Clips: set the clip of one choice or of one controller ("Set clip...").
+- Clips: set the clip of one choice or of one controller ("Set clip..."), and replace a clip in the whole document
+  ("Replace clip..." in the top row) or in one state ("Replace clip..." in the menu and in the header of the state), as
+  `replace-clip` and `replace-clip --state` do. When a choice plays more than one clip (a controller for each actor,
+  or a clip through a `Reference`), "Set clip..." first asks which clip to replace, as `--old-clip` does. "+ Choice"
+  with a clip asks the same when the choice that it copies plays more than one clip.
 - Selectors: put the content of a state into a selector on a parameter, add a choice, remove a choice, and give a
   choice its own copy of shared content ("Own copy").
 - Actors: add, rename and remove. Parameters: add and remove.
 
-The window has no `replace-clip` (use "Set clip..." on each choice or controller), no edit of other attributes of a
-controller, of transitions or of tuning (but see the rename below). The text editor of the main window is for those. Edits that copy shared content need no
-question, because undo takes them back.
+The window has no edit of other attributes of a controller, of transitions or of tuning (but see the rename below).
+The text editor of the main window is for those. Edits that copy shared content need no question, because undo takes
+them back.
 
 Undo and redo: Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z. They hold the bytes of the document and of the tuning that an edit
 changed, so each step comes back exactly. The window keeps the last 100 steps. A new edit clears redo. An edit that the
@@ -786,7 +794,9 @@ Where a save goes. The window decides one time, when it opens, which kind of pac
   `The Sims 4 Packs`, or the package is open read-only. The window never writes into a game package. The save command
   is "Save as override": it asks for a package file, new or existing, writes the state machine into it as XML under
   the same key (type, group, instance), asks before it replaces a resource that the file holds, and refuses a file in
-  the game folder. A second save goes to the same file with no question.
+  the game folder. A second save goes to the same file with no question: the window does not ask again about the
+  resources that it wrote into that file, only about one that it did not write there. A chosen file that is not a
+  package is refused with a message, and the window asks for a file again at the next save.
 - A mod package: every other package. The save command is "Save". It puts the state machine into the open package, as
   the other editors do (the resource is marked as edited and the preview shows it), and the Save of the main window
   writes the file. "Save as override" is in the window for a mod package too, for a copy that leaves the mod alone.
@@ -813,8 +823,10 @@ so a remove of a state that tuning names adds an error, and a save is refused un
 of a state or an actor also changes that tuning, as `rename-state` and `rename-actor` do for a folder, and the status
 line gives the number of tuning values that changed. Undo takes back the state machine and the tuning together. A rename
 before the read has ended is refused with a message: try again. The tuning of a game package is in other packages, and
-the window does not read it, so ASM071 and ASM072 do not cover game tuning. A rename or a remove of a state or an actor
-asks first, because game tuning that names it will not follow.
+the window does not read it, so ASM071 and ASM072 do not cover game tuning. In a game package only, a rename or a
+remove of a state or an actor asks first, because game tuning that names it will not follow; in a mod package these
+edits do not ask. A line beside the note of the problems says that the tuning of the package is being read, until the
+read ends, and for a game package that the tuning of the game is not checked.
 
 A save into the open package writes the state machine and each tuning resource that differs from what the package
 holds, in one step. A save as override writes the state machine and each tuning resource that differs from the package

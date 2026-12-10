@@ -243,6 +243,22 @@ public sealed partial class AsmDocument
     }
 
     /// <summary>
+    /// The clips that a choice plays: those of the controllers in it and below it (also in a selector inside it), and
+    /// those behind each <c>Reference</c> in it that has one target. Without repeats (letter case is ignored), in
+    /// document order. When it has more than one, <see cref="SetChoiceClip"/> and <see cref="AddChoice"/> (on the
+    /// copied choice) need the clip to replace, and their message lists these clips.
+    /// </summary>
+    /// <param name="state">The state that holds the selector.</param>
+    /// <param name="selector">Which selector (see <see cref="AddChoice"/>).</param>
+    /// <param name="choice">The choice: its value or <c>#n</c>.</param>
+    /// <exception cref="AsmEditException">The state, the selector or the choice is not found.</exception>
+    public IReadOnlyList<string> ClipsOfChoice(string state, string? selector, string choice)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(choice);
+        return PlayingClips(FindChoice(FindSelector(state, selector), choice), out _);
+    }
+
+    /// <summary>
     /// Gives a choice its own copy of all content that it plays through a <c>Reference</c>, also behind a
     /// <c>Reference</c> in that content. After it, the choice plays no content through a <c>Reference</c>, and
     /// what it plays is the same. A <c>Reference</c> of another choice into this choice stays.
@@ -393,9 +409,7 @@ public sealed partial class AsmDocument
     {
         // Resolve first and change after, so that a failure leaves the document as it was. A reference that the
         // file does not resolve is an error only when the choice plays nothing else.
-        var all = new List<string>();
-        CollectClips(target, [], all);
-        var playing = all.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var playing = PlayingClips(target, out var all);
         if (playing.Count == 0)
             throw new AsmEditException(ReferenceProblem(target) ?? "the choice plays no clip");
         if (oldClip is null && playing.Count > 1)
@@ -727,6 +741,17 @@ public sealed partial class AsmDocument
                 path.Remove(target);
             }
         }
+    }
+
+    /// <summary>
+    /// The clips that an element plays (see <see cref="CollectClips"/>) without repeats, letter case ignored.
+    /// <paramref name="all"/> gets each clip as often as it is played, in the letter case of the file.
+    /// </summary>
+    private List<string> PlayingClips(XElement element, out List<string> all)
+    {
+        all = [];
+        CollectClips(element, [], all);
+        return [.. all.Distinct(StringComparer.OrdinalIgnoreCase)];
     }
 
     private bool Plays(XElement element, string clip)

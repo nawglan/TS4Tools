@@ -108,6 +108,15 @@ public sealed class AsmEditorDialogs : IAsmEditorDialogs
         return new AsmNewChoice(values[0], values[1] == None ? null : values[1], values[2].Length == 0 ? null : values[2]);
     }
 
+    /// <inheritdoc />
+    public async Task<string?> AskClipToReplaceAsync(string title, IReadOnlyList<string> clips)
+    {
+        if (clips.Count == 0)
+            return null;
+        var values = await AskAsync(title, new AsmInputField("Clip to replace", AsmInputKind.Choice) { Options = clips });
+        return values?[0];
+    }
+
     /// <summary>The name of a choice for the library: its value when no other choice has it, else <c>#n</c>.</summary>
     private static string ChoiceName(AsmSelector selector, AsmChoice choice) =>
         choice.Value is { Length: > 0 } value && !value.StartsWith('#') && selector.Choices.Count(c => c.Value == value) == 1
@@ -169,7 +178,7 @@ public sealed class AsmEditorDialogs : IAsmEditorDialogs
     /// <inheritdoc />
     public async Task<AsmConflictAnswer> AskConflictAsync() =>
         await ShowButtonsAsync(
-            "The state machine changed in the package since this window read it (in the text editor, by a replace, or by another tool).\n\n"
+            "The state machine or its tuning changed in the package since this window read it (in the text editor, by a replace or a delete, or by another tool).\n\n"
             + "Overwrite that change, save the edits of this window as an override, or cancel?",
             ["_Overwrite", "Save as _override", "Cancel"], defaultIndex: 2, cancelIndex: 2) switch
         {

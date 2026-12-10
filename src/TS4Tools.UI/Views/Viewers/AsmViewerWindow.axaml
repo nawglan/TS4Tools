@@ -141,6 +141,8 @@
                 <Button Content="+ State" Command="{Binding AddStateCommand}" ToolTip.Tip="Add a state with one actor and one clip" />
                 <Button Content="+ Actor" Command="{Binding AddActorCommand}" ToolTip.Tip="Add an actor" />
                 <Button Content="+ Parameter" Command="{Binding AddParameterCommand}" ToolTip.Tip="Add a parameter" />
+                <Button Content="Replace clip…" Command="{Binding ReplaceClipCommand}" CommandParameter="{x:Null}"
+                        ToolTip.Tip="Play another clip in place of one clip, in each controller of the state machine that plays it" />
                 <Border Width="1" Margin="4,4" Background="{DynamicResource SystemControlForegroundBaseMediumLowBrush}" />
             </StackPanel>
             <Button Content="Copy as Mermaid" Command="{Binding CopyMermaidCommand}"
@@ -242,6 +244,9 @@
                                                 <MenuItem Header="Add selector…" CommandParameter="{Binding Name}"
                                                           Command="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).AddSelectorCommand}"
                                                           IsVisible="{Binding Kind, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AsmNodeKind.State}}" />
+                                                <MenuItem Header="Replace clip…" CommandParameter="{Binding Name}"
+                                                          Command="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).ReplaceClipCommand}"
+                                                          IsVisible="{Binding Kind, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AsmNodeKind.State}}" />
                                             </ContextMenu>
                                         </Button.ContextMenu>
                                     </Button>
@@ -289,6 +294,8 @@
                                         ToolTip.Tip="Add a copy of the state" />
                                 <Button Classes="small" Content="Remove" Command="{Binding RemoveStateCommand}" CommandParameter="{Binding SelectedNode.Name}"
                                         ToolTip.Tip="Remove the state and its connections" />
+                                <Button Classes="small" Content="Replace clip…" Command="{Binding ReplaceClipCommand}" CommandParameter="{Binding SelectedNode.Name}"
+                                        ToolTip.Tip="Play another clip in place of one clip, in each controller of this state that plays it" />
                             </StackPanel>
                             <SelectableTextBlock Text="{Binding StateHeader}" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
                         </DockPanel>
@@ -439,6 +446,10 @@
         <DockPanel Grid.Row="5" Margin="8,4">
             <TextBlock DockPanel.Dock="Top" Text="{Binding ProblemsNote}" TextWrapping="Wrap" Opacity="0.7"
                        Margin="0,0,0,4" />
+            <!-- While the tuning is being read, or for a game package whose tuning is not checked. -->
+            <TextBlock DockPanel.Dock="Top" Text="{Binding TuningNote}" TextWrapping="Wrap" Opacity="0.7"
+                       Margin="0,0,0,4"
+                       IsVisible="{Binding TuningNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
             <TextBlock DockPanel.Dock="Top" Text="No problems found" IsVisible="{Binding HasNoProblems}" />
             <!-- Selecting a problem selects its state. A click or Enter on the selected problem does it again (code-behind). -->
             <ListBox Name="ProblemList" ItemsSource="{Binding Problems}" SelectionMode="Single"

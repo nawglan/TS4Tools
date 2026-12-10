@@ -56,6 +56,21 @@ public sealed class AsmEditSessionTests
     }
 
     [Fact]
+    public void Apply_OfAnEditWhoseResultCannotBeWritten_LeavesTheBytesAsTheyWere()
+    {
+        var session = New();
+        byte[] start = session.DocumentBytes();
+
+        // A lone surrogate is not UTF-8: the edit itself ends, the store of its bytes after it throws.
+        var apply = () => session.Apply((d, _) => { d.Root.SetAttributeValue("name", "\uD800"); return "set"; });
+
+        apply.Should().Throw<EncoderFallbackException>();
+        session.DocumentBytes().Should().Equal(start);
+        session.IsModified.Should().BeFalse();
+        session.CanUndo.Should().BeFalse();
+    }
+
+    [Fact]
     public void ARenameWithTuning_IsOneStep_AndUndoTakesBothBack()
     {
         var session = New(withTuning: true);

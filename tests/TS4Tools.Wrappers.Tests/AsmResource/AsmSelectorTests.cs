@@ -471,6 +471,25 @@ public class AsmSelectorTests
     }
 
     [Fact]
+    public void ClipsOfChoice_GivesWhatTheChoicePlays_AlsoBelowItAndThroughAReference()
+    {
+        var document = AsmTestData.Parse(Machine);
+
+        // 'adult' plays a clip in the selector below it and one through the Reference of that selector.
+        document.ClipsOfChoice("Wave", "x:age", "adult").Should().Equal("a_wave_x", "c_wave_x");
+        document.ClipsOfChoice("Wave", "x:age", "child").Should().Equal("c_wave_x");
+        // A choice that plays only through a Reference: its AsmChoice.Clips is empty, this list is not.
+        document.SelectorsOf("Wave")[1].Choices[1].Clips.Should().BeEmpty();
+        document.ClipsOfChoice("Wave", "random", "#2").Should().Equal("c_wave_x");
+        FluentActions.Invoking(() => document.ClipsOfChoice("Wave", "x:age", "teen")).Should().Throw<AsmEditException>();
+        document.Xml.IsModified.Should().BeFalse();
+
+        // It is the list that SetChoiceClip names when the clip to replace is needed.
+        FluentActions.Invoking(() => document.SetChoiceClip("Wave", "x:age", "adult", "new_x")).Should().Throw<AsmEditException>()
+            .WithMessage("*plays 2 clips (a_wave_x, c_wave_x)*");
+    }
+
+    [Fact]
     public void SetChoiceClip_ReferenceWithoutATarget_ThrowsAndChangesNothing()
     {
         var document = AsmTestData.Parse(Machine.Replace("<Reference target=\"1\" />", "<Reference target=\"77\" />", StringComparison.Ordinal));

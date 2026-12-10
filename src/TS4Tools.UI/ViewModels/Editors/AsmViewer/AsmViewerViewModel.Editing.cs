@@ -61,6 +61,25 @@ public sealed partial class AsmViewerViewModel
     /// <summary>True when the state machine is in a game package: a save goes into an override package.</summary>
     public bool IsGamePackage => _saveTarget?.Kind == AsmPackageKind.Game;
 
+    /// <summary>The text of <see cref="TuningNote"/> until the read of the tuning of the package ends.</summary>
+    public const string TuningBeingReadText = "The tuning of the package is being read.";
+
+    /// <summary>The text of <see cref="TuningNote"/> for a game package, whose tuning the window does not read.</summary>
+    public const string GameTuningNotCheckedText =
+        "The tuning of the game is not checked: game tuning that names a state or an actor does not follow a rename or a remove.";
+
+    /// <summary>True when the read of the tuning of the package ended (at once for a game package). False without a session.</summary>
+    public bool TuningRead => _session?.TuningRead ?? false;
+
+    /// <summary>
+    /// A line about the tuning that stands beside the note of the problems: for a game package, that its tuning is not
+    /// checked; else, while the tuning is being read, that it is. Null otherwise, and for a viewer without a session.
+    /// </summary>
+    public string? TuningNote => _session is null ? null
+        : IsGamePackage ? GameTuningNotCheckedText
+        : !_session.TuningRead ? TuningBeingReadText
+        : null;
+
     // The holds that are in force, oldest first. Each close that holds the edits has its own token.
     private readonly List<(object Token, string Reason)> _holds = [];
 
@@ -246,8 +265,9 @@ public sealed partial class AsmViewerViewModel
     }
 
     /// <summary>
-    /// Asks for a clip and sets it: on a choice with set-choice-clip (the clip that the choice plays, when it plays one
-    /// directly, is the one to replace), on a controller outside a choice with set-controller-clip.
+    /// Asks for a clip and sets it: on a choice with set-choice-clip, on a controller outside a choice with
+    /// set-controller-clip. A choice that plays several clips (<see cref="AsmDocument.ClipsOfChoice"/>: also those of
+    /// a controller of another actor, and those behind a <c>Reference</c>) first asks which one to replace.
     /// </summary>
     [RelayCommand(CanExecute = nameof(IsEditable))]
     private async Task SetClipAsync(AsmTreeItemViewModel? item)
@@ -257,10 +277,17 @@ public sealed partial class AsmViewerViewModel
         var element = item.Element;
         bool isChoice = item.Kind == AsmTreeItemKind.Choice;
         string? current = AsmDocument.ReadController(element).Clip;
+        string? oldClip = null;
         if (isChoice)
         {
-            var clips = CurrentDocument.SelectorsOf(state).SelectMany(s => s.Choices).FirstOrDefault(c => c.Element == element)?.Clips;
-            current = clips is [var first, ..] ? first : null;
+            var clips = ClipsOfChoice(state, element.Parent, () => ChoiceName(element));
+            if (clips.Count > 1)
+            {
+                if (await Dialogs.AskClipToReplaceAsync(ClipToReplaceTitle, clips) is not { Length: > 0 } chosen)
+                    return;
+                oldClip = chosen;
+            }
+            current = oldClip ?? (clips is [var only] ? only : null);
         }
         if (await Dialogs.PickClipAsync(await CreateClipPickerAsync(current)) is not { Length: > 0 } clip)
             return;
@@ -270,7 +297,7 @@ public sealed partial class AsmViewerViewModel
             {
                 string selector = SelectorName(document, state, element.Parent!);
                 string choice = ChoiceName(element);
-                var edit = document.SetChoiceClip(state, selector, choice, clip, current);
+                var edit = document.SetChoiceClip(state, selector, choice, clip, oldClip);
                 return string.Create(CultureInfo.InvariantCulture,
                     $"state '{state}': choice '{choice}' plays '{clip}' in {edit.Controllers} controller(s)") + CopiesText(edit.Copies);
             });
@@ -283,6 +310,65 @@ public sealed partial class AsmViewerViewModel
             return string.Create(CultureInfo.InvariantCulture,
                 $"state '{state}': controller '{controller}' plays '{clip}' in {edit.Controllers} controller(s)") + CopiesText(edit.Copies);
         });
+    }
+
+    /// <summary>The title of the question for the clip that Set clip or Add choice replaces.</summary>
+    private const string ClipToReplaceTitle = "Clip to replace";
+
+    /// <summary>
+    /// The clips that a choice of a selector plays (<see cref="AsmDocument.ClipsOfChoice"/>), or none when the choice is
+    /// not found: the edit then gives the message of the library.
+    /// </summary>
+    /// <param name="state">The state that holds the selector.</param>
+    /// <param name="selector">The element of the selector.</param>
+    /// <param name="choice">Gives the name of the choice for the library; it can throw for an item that is not in the document.</param>
+    private IReadOnlyList<string> ClipsOfChoice(string state, XElement? selector, Func<string> choice)
+    {
+        try
+        {
+            if (selector is null)
+                return [];
+            return CurrentDocument.ClipsOfChoice(state, SelectorName(CurrentDocument, state, selector), choice());
+        }
+        catch (AsmEditException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// Asks for a clip that the document (or <paramref name="state"/>) plays and for a new clip, and plays the new one
+    /// in each controller of that place that plays the old one: <c>replace-clip</c> (with <c>--state</c>).
+    /// </summary>
+    /// <param name="state">The state, or null for the whole document.</param>
+    [RelayCommand(CanExecute = nameof(IsEditable))]
+    private async Task ReplaceClipAsync(string? state)
+    {
+        if (!IsEditable || RefuseWhileHeld())
+            return;
+        IReadOnlyList<string> clips;
+        try
+        {
+            clips = state is null
+                ? CurrentDocument.ClipNames
+                : [.. CurrentDocument.ControllersOf(state).Where(c => c.Controller.HasClipName).Select(c => c.Controller.Clip!)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)];
+        }
+        catch (AsmEditException ex)
+        {
+            await RefuseAsync(ErrorText.Of(ex));
+            return;
+        }
+        if (clips.Count == 0)
+        {
+            await RefuseAsync(state is null ? "The state machine plays no clip name." : $"State '{state}' plays no clip name.");
+            return;
+        }
+        if (await Dialogs.AskClipToReplaceAsync("Replace clip", clips) is not { Length: > 0 } oldClip
+            || await Dialogs.PickClipAsync(await CreateClipPickerAsync(oldClip)) is not { Length: > 0 } newClip)
+            return;
+        await ApplyAsync((document, _) => string.Create(CultureInfo.InvariantCulture,
+            $"clip '{oldClip}' -> '{newClip}' in {document.ReplaceClip(oldClip, newClip, state)} controller(s)"));
     }
 
     /// <summary>A clip picker over the clips of the state machine and of the open package (<see cref="PackageClipNames"/>).</summary>
@@ -310,7 +396,10 @@ public sealed partial class AsmViewerViewModel
             $"state '{state}': added a ParameterSelector on '{answer.Parameter}' with {document.AddSelector(state, answer.Parameter, answer.Values)} choice(s)"));
     }
 
-    /// <summary>Asks for a value, the choice to copy and a clip, and adds the choice to the selector.</summary>
+    /// <summary>
+    /// Asks for a value, the choice to copy and a clip, and adds the choice to the selector. With a clip, a copied choice
+    /// that plays several clips first asks which one the clip replaces.
+    /// </summary>
     [RelayCommand(CanExecute = nameof(IsEditable))]
     private async Task AddChoiceAsync(AsmTreeItemViewModel? selector)
     {
@@ -328,9 +417,22 @@ public sealed partial class AsmViewerViewModel
         }
         string? like = string.IsNullOrEmpty(answer.Like) ? null : answer.Like;
         string? clip = string.IsNullOrEmpty(answer.Clip) ? null : answer.Clip;
+        string? oldClip = null;
+        if (clip is not null)
+        {
+            // The library copies the last choice when no choice is named.
+            string copied = like ?? string.Create(CultureInfo.InvariantCulture, $"#{element.Elements("Choice").Count()}");
+            var clips = ClipsOfChoice(state, element, () => copied);
+            if (clips.Count > 1)
+            {
+                if (await Dialogs.AskClipToReplaceAsync(ClipToReplaceTitle, clips) is not { Length: > 0 } chosen)
+                    return;
+                oldClip = chosen;
+            }
+        }
         await ApplyAsync((document, _) =>
         {
-            var edit = document.AddChoice(state, SelectorName(document, state, element), answer.Value, like, clip);
+            var edit = document.AddChoice(state, SelectorName(document, state, element), answer.Value, like, clip, oldClip);
             string what = string.Create(CultureInfo.InvariantCulture, $"state '{state}': added choice '{answer.Value}' (#{edit.Choice})");
             if (clip is not null)
                 what += string.Create(CultureInfo.InvariantCulture, $", clip '{clip}' in {edit.Controllers} controller(s)");
@@ -573,6 +675,8 @@ public sealed partial class AsmViewerViewModel
     private void OnSessionChanged(object? sender, EventArgs e)
     {
         UpdateEditState();
+        OnPropertyChanged(nameof(TuningRead));
+        OnPropertyChanged(nameof(TuningNote));
         // The read of the tuning ended, or a save: the problems of the tuning can change. After an edit, the view is
         // built again by the edit.
         if (!_editing)
@@ -605,6 +709,8 @@ public sealed partial class AsmViewerViewModel
         public Task<AsmNewSelector?> AskNewSelectorAsync(IReadOnlyList<AsmParameter> parameters) => Task.FromResult<AsmNewSelector?>(null);
 
         public Task<AsmNewChoice?> AskNewChoiceAsync(AsmSelector selector) => Task.FromResult<AsmNewChoice?>(null);
+
+        public Task<string?> AskClipToReplaceAsync(string title, IReadOnlyList<string> clips) => Task.FromResult<string?>(null);
 
         public Task<string?> PickClipAsync(AsmClipPickerViewModel picker) => Task.FromResult<string?>(null);
 

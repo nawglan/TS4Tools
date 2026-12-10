@@ -84,9 +84,12 @@ public sealed class AsmEditSession
         ArgumentNullException.ThrowIfNull(edit);
         var before = Capture();
         AsmEditOutcome outcome;
+        Snapshot after;
         try
         {
             outcome = new AsmEditOutcome(true, edit(Document, Tuning));
+            // Inside the try: an edit whose bytes cannot be stored is taken back too, or it would have no undo step.
+            after = Capture();
         }
         catch (AsmEditException ex)
         {
@@ -101,7 +104,6 @@ public sealed class AsmEditSession
             throw;
         }
 
-        var after = Capture();
         if (!after.SameAs(before))
         {
             _undo.Add(before);

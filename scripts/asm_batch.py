@@ -45,9 +45,9 @@ names the selector (its parameter, its unique_id, "random" or "#n") and is not n
 "old-clip" names the clip to replace when a choice plays more than one. In "add-choice", the "value" of a choice
 in a RandomSelector is its weight, as a number or a text.
 
-"set-controller-clip" plays another clip in one controller of a state. "controller" is its unique_id, or "#n" (its
-number among the controllers of the state, which `ts4tools asm selectors` prints for the controllers that are not in
-a selector). A Reference elsewhere that points at the controller, or at a selector that holds it, gets a copy with
+"set-controller-clip" plays another clip in one controller of a state. "controller" is its unique_id (the "5" of
+the example above is a unique_id, not a position), or "#n" (its number among the controllers of the state, which
+`ts4tools asm selectors` prints for the controllers that are not in a selector). A Reference elsewhere that points at the controller, or at a selector that holds it, gets a copy with
 the old clip.
 
 "remove-state" removes a state with its declaration, its content and its connections. It refuses "entry", "exit" and

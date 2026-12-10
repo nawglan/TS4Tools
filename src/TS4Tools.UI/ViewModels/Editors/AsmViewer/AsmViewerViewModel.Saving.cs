@@ -20,6 +20,9 @@ public sealed partial class AsmViewerViewModel
 
     public const string GameFolderText = "A package in the game folder cannot be written. Choose another file.";
 
+    /// <summary>The text when the chosen override file exists and is not a package that can be read.</summary>
+    public const string NotAPackageText = "This file is not a package. Choose another file.";
+
     // The package that the last "Save as override" wrote; the next one writes it again without a question.
     private string? _overridePackage;
 
@@ -126,6 +129,12 @@ public sealed partial class AsmViewerViewModel
             // The next save asks for the file again, so that the user can choose one that can be written.
             _overridePackage = null;
             await RefuseAsync(ErrorText.Of(ex));
+            return false;
+        }
+        catch (Exception ex) when (ex is PackageFormatException or InvalidDataException)
+        {
+            _overridePackage = null;
+            await RefuseAsync(NotAPackageText);
             return false;
         }
 

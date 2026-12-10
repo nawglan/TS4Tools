@@ -74,7 +74,7 @@ public sealed class AsmEditorWindowTests
         window.UpdateLayout();
     }
 
-    private static readonly string[] EditButtons = ["Save", "Undo", "Redo", "+ State", "+ Actor", "+ Parameter"];
+    private static readonly string[] EditButtons = ["Save", "Undo", "Redo", "+ State", "+ Actor", "+ Parameter", "Replace clip…"];
 
     [Fact]
     public Task TheEditControls_AreShownForAnEditableDocument_AndNotForAViewOnlyOne() =>
@@ -90,6 +90,53 @@ public sealed class AsmEditorWindowTests
             window.UpdateLayout();
             VisibleButtons(window).Select(b => b.Content as string).Should().Contain(["Rename", "Clone", "Remove", "+ Connection", "+ Choice", "Set clip…"]);
             window.GetVisualDescendants().OfType<TextBlock>().Should().NotContain(t => t.Text == viewModel.ViewOnlyReason && t.IsEffectivelyVisible);
+            return Task.CompletedTask;
+        });
+
+    [Fact]
+    public Task ReplaceClip_InTheTopRow_IsForTheWholeDocument_AndInTheHeader_ForTheSelectedState() =>
+        WithEditorAsync(async (window, viewModel, dialogs) =>
+        {
+            viewModel.SelectStateCommand.Execute("Bow");
+            window.UpdateLayout();
+            var buttons = VisibleButtons(window).Where(b => b.Content as string == "Replace clip…").ToList();
+            buttons.Should().HaveCount(2);
+            buttons.Should().OnlyContain(b => ReferenceEquals(b.Command, viewModel.ReplaceClipCommand));
+            buttons.Select(b => b.CommandParameter).Should().BeEquivalentTo(new object?[] { null, "Bow" });
+
+            // The button of the header replaces in the selected state only.
+            dialogs.Answers.Enqueue("a_bow_x");
+            dialogs.Answers.Enqueue("a_nod_x");
+            var header = buttons.Single(b => b.CommandParameter is "Bow");
+            header.Command!.Execute(header.CommandParameter);
+            await Task.Yield();
+            dialogs.ClipsOffered.Should().Equal("a_bow_x");
+            viewModel.StatusText.Should().Be("clip 'a_bow_x' -> 'a_nod_x' in 1 controller(s)");
+        });
+
+    [Fact]
+    public Task TheTuningNote_StandsBesideTheProblemsNote_WhileTheTuningIsRead() =>
+        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
+        {
+            var session = new AsmEditSession(Encoding.UTF8.GetBytes(AsmViewerViewModelTests.Machine), Instance, null);
+            var viewModel = new AsmViewerViewModel(session, "key", AllClips, new FakeDialogs(), new FakeSaveTarget(AsmPackageKind.Mod), editable: true);
+            var window = new AsmViewerWindow(viewModel);
+            try
+            {
+                window.Show();
+                window.UpdateLayout();
+                bool Shown() => window.GetVisualDescendants().OfType<TextBlock>()
+                    .Any(t => t.Text == "The tuning of the package is being read." && t.IsEffectivelyVisible);
+                Shown().Should().BeTrue();
+
+                session.SetTuning([]);
+                window.UpdateLayout();
+                Shown().Should().BeFalse();
+            }
+            finally
+            {
+                window.Close();
+            }
             return Task.CompletedTask;
         });
 
@@ -181,7 +228,10 @@ public sealed class AsmEditorWindowTests
             try
             {
                 var items = wave.ContextMenu.Items.OfType<MenuItem>().Where(i => i.IsVisible).ToList();
-                items.Select(i => i.Header).Should().Equal("Rename…", "Clone…", "Remove", "Connect to…", "Add selector…");
+                items.Select(i => i.Header).Should().Equal("Rename…", "Clone…", "Remove", "Connect to…", "Add selector…", "Replace clip…");
+                var replace = items.Single(i => (string?)i.Header == "Replace clip…");
+                replace.Command.Should().BeSameAs(viewModel.ReplaceClipCommand);
+                replace.CommandParameter.Should().Be("Wave", "the menu of a state replaces a clip in that state");
                 var remove = items.Single(i => (string?)i.Header == "Remove");
                 remove.Command.Should().BeSameAs(viewModel.RemoveStateCommand);
                 remove.CommandParameter.Should().Be("Wave");

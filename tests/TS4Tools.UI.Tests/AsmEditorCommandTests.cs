@@ -429,6 +429,65 @@ public sealed class AsmEditorCommandTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task ASecondSaveAsOverride_DoesNotAskAboutTheResourcesThatThisWindowWroteThere_ButAsksAboutAnother()
+    {
+        // The chosen file holds the tuning resource already, from another tool.
+        string target = Path.Combine(_temp, "out", "override.package");
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        await using (var other = DbpfPackage.CreateNew())
+        {
+            other.AddResource(TuningKey, Encoding.UTF8.GetBytes(Tuning));
+            await other.SaveAsAsync(target);
+        }
+        var vm = await OpenAsync();
+        var (viewer, dialogs) = await OpenEditorAsync(vm);
+
+        // The first save writes the state machine only, which the file does not hold: no question.
+        await AddConnectionAsync(viewer, dialogs);
+        dialogs.Answers.Enqueue(target);
+        await viewer.SaveAsOverrideCommand.ExecuteAsync(null);
+        dialogs.Asked.Should().Equal("Connect to…", "override package");
+        viewer.IsModified.Should().BeFalse();
+
+        // The second one goes to the remembered file without a question about the state machine, which this window
+        // wrote there, but asks about the tuning resource, which it did not write.
+        await RenameWaveAsync(viewer, dialogs);
+        dialogs.Answers.Enqueue(true);
+        await viewer.SaveAsOverrideCommand.ExecuteAsync(null);
+        dialogs.Asked[^1].Should().Contain($"{TuningKey.ResourceType:X8}:{TuningKey.ResourceGroup:X8}:{TuningKey.Instance:X16}")
+            .And.NotContain($"{AsmKey.Instance:X16}");
+        viewer.IsModified.Should().BeFalse();
+
+        // The third one asks nothing: this window wrote both.
+        int asked = dialogs.Asked.Count;
+        dialogs.Answers.Enqueue("Hello");
+        await viewer.RenameStateCommand.ExecuteAsync("Greet");
+        await viewer.SaveAsOverrideCommand.ExecuteAsync(null);
+        dialogs.Asked.Should().HaveCount(asked + 1, "only the rename asked");
+        viewer.IsModified.Should().BeFalse();
+        await using var written = await DbpfPackage.OpenAsync(target);
+        Text(await EntryBytesAsync(written, TuningKey)).Should().Contain("<T>Hello</T>");
+    }
+
+    [Fact]
+    public async Task SaveAsOverride_IntoAFileThatIsNotAPackage_SaysSo_AndKeepsTheEdits()
+    {
+        string notes = Path.Combine(_temp, "notes.package");
+        Directory.CreateDirectory(_temp);
+        await File.WriteAllTextAsync(notes, "These are notes, not a package.");
+        var vm = await OpenAsync();
+        var (viewer, dialogs) = await OpenEditorAsync(vm);
+        await AddConnectionAsync(viewer, dialogs);
+        dialogs.Answers.Enqueue(notes);
+
+        await viewer.SaveAsOverrideCommand.ExecuteAsync(null);
+
+        dialogs.Messages.Should().Equal("This file is not a package. Choose another file.");
+        viewer.IsModified.Should().BeTrue();
+        (await File.ReadAllTextAsync(notes)).Should().Be("These are notes, not a package.");
+    }
+
+    [Fact]
     public async Task SaveAsOverride_IntoTheFileOfTheOpenPackage_DoesTheNormalSave()
     {
         string path = Path.Combine(_temp, "mods", "mine.package");

@@ -56,6 +56,12 @@ public interface IAsmEditorDialogs
 
     Task<AsmNewChoice?> AskNewChoiceAsync(AsmSelector selector);
 
+    /// <summary>
+    /// Asks for one of <paramref name="clips"/>: the clip that an edit replaces (Replace clip, or Set clip and Add
+    /// choice on a choice that plays several clips).
+    /// </summary>
+    Task<string?> AskClipToReplaceAsync(string title, IReadOnlyList<string> clips);
+
     /// <summary>Shows the clip picker. The view model makes the picker with the clips that it knows.</summary>
     Task<string?> PickClipAsync(AsmClipPickerViewModel picker);
 

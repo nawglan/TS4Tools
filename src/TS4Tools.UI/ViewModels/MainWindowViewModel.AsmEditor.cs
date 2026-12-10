@@ -399,6 +399,10 @@ public partial class MainWindowViewModel
         private readonly Dictionary<ResourceKey, TuningTarget> _tuning = [];
         private byte[] _documentBytes;
 
+        // For each override package (by full path) that this window wrote, the keys that it wrote there. A later save
+        // into that file does not ask about them: the file holds them because this window wrote them.
+        private readonly Dictionary<string, HashSet<ResourceKey>> _writtenOverrides = new(AsmGameClipScan.PathNames);
+
         /// <param name="vm">The main window.</param>
         /// <param name="kind">The kind of the package, decided at open.</param>
         /// <param name="row">The row of the state machine.</param>
@@ -578,7 +582,8 @@ public partial class MainWindowViewModel
         /// <summary>
         /// Writes an override package. When the chosen file is the file of the open package, it does not write that
         /// file under the main window: it says so and does the normal save (when the package of the editor is the
-        /// open one), or refuses.
+        /// open one), or refuses. Before it replaces a resource that the file holds, it asks, but not about a resource
+        /// that this window wrote into that file before (a second save into the remembered override package).
         /// </summary>
         public async Task<AsmSaveResult> SaveAsOverrideAsync(string packagePath, byte[] document, IReadOnlyList<(ResourceKey Key, byte[] Data)> tuning)
         {
@@ -604,9 +609,21 @@ public partial class MainWindowViewModel
             }
 
             var context = SynchronizationContext.Current;
-            var outcome = await AsmOverrideWriter.WriteAsync(packagePath, [(_key, document), .. tuning], _vm.ShellSettings,
-                _vm.AsmGameLookup, keys => OnContext(context, () => ConfirmReplaceAsync(dialogs, packagePath, keys)),
+            string fullPath = Path.GetFullPath(packagePath);
+            // A copy: the writer asks from a thread pool thread.
+            HashSet<ResourceKey> ownKeys = _writtenOverrides.TryGetValue(fullPath, out var written) ? [.. written] : [];
+            List<(ResourceKey Key, byte[] Data)> resources = [(_key, document), .. tuning];
+            var outcome = await AsmOverrideWriter.WriteAsync(packagePath, resources, _vm.ShellSettings, _vm.AsmGameLookup,
+                keys => keys.Where(k => !ownKeys.Contains(k)).ToList() is { Count: > 0 } others
+                    ? OnContext(context, () => ConfirmReplaceAsync(dialogs, packagePath, others))
+                    : Task.FromResult(true),
                 CancellationToken.None);
+            if (outcome == AsmOverrideOutcome.Written)
+            {
+                if (!_writtenOverrides.TryGetValue(fullPath, out var keys))
+                    _writtenOverrides[fullPath] = keys = [];
+                keys.UnionWith(resources.Select(r => r.Key));
+            }
             return outcome switch
             {
                 AsmOverrideOutcome.Written => AsmSaveResult.Saved,

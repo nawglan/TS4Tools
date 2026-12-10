@@ -41,10 +41,10 @@ public sealed class AsmEditorViewModelTests
     /// <summary>An editable view model on the fixture. The tuning is read (empty) unless <paramref name="tuningRead"/> is false.</summary>
     private static (AsmViewerViewModel Vm, AsmEditSession Session, FakeDialogs Dialogs) Open(
         bool withTuning = false, bool tuningRead = true, AsmPackageKind kind = AsmPackageKind.Mod, FakeSaveTarget? target = null,
-        Func<Task<IReadOnlyList<string>>>? packageClips = null)
+        Func<Task<IReadOnlyList<string>>>? packageClips = null, string? machine = null)
     {
         IReadOnlyList<AsmTuningFile>? tuning = withTuning ? [ReadTuning()] : tuningRead ? [] : null;
-        var session = new AsmEditSession(Encoding.UTF8.GetBytes(AsmViewerViewModelTests.Machine), Instance, tuning);
+        var session = new AsmEditSession(Encoding.UTF8.GetBytes(machine ?? AsmViewerViewModelTests.Machine), Instance, tuning);
         var dialogs = new FakeDialogs();
         var vm = new AsmViewerViewModel(session, "02D5DF13:00000000:0123456789ABCDEF", AllClips, dialogs, target ?? new FakeSaveTarget(kind), editable: true)
         {
@@ -92,6 +92,15 @@ public sealed class AsmEditorViewModelTests
         public Task<AsmNewSelector?> AskNewSelectorAsync(IReadOnlyList<AsmParameter> parameters) => Next<AsmNewSelector?>("new selector");
 
         public Task<AsmNewChoice?> AskNewChoiceAsync(AsmSelector selector) => Next<AsmNewChoice?>("new choice");
+
+        /// <summary>The clips that the last question for the clip to replace offered.</summary>
+        public IReadOnlyList<string> ClipsOffered { get; private set; } = [];
+
+        public Task<string?> AskClipToReplaceAsync(string title, IReadOnlyList<string> clips)
+        {
+            ClipsOffered = clips;
+            return Next<string?>(title);
+        }
 
         /// <summary>The picker of the last "Set clip…".</summary>
         public AsmClipPickerViewModel? Picker { get; private set; }
@@ -397,9 +406,9 @@ public sealed class AsmEditorViewModelTests
                 vm.AddStateCommand, vm.CloneStateCommand, vm.RenameStateCommand, vm.RemoveStateCommand, vm.DeleteSelectionCommand,
                 vm.SetClipCommand, vm.AddSelectorCommand, vm.AddChoiceCommand, vm.RemoveChoiceCommand, vm.UnshareChoiceCommand,
                 vm.AddActorCommand, vm.RenameActorCommand, vm.RemoveActorCommand, vm.AddParameterCommand, vm.RemoveParameterCommand,
-                vm.SaveCommand, vm.SaveAsOverrideCommand];
+                vm.SaveCommand, vm.SaveAsOverrideCommand, vm.ReplaceClipCommand, vm.ReplaceClipCommand];
             object?[] parameters = [null, null, "Wave", ("Bow", "Wave"), vm.Connections[0], null, "Wave", "Wave", "Wave", null,
-                choice, "Bow", selector, choice, choice, null, "x", "x", null, "x:mood", null, null];
+                choice, "Bow", selector, choice, choice, null, "x", "x", null, "x:mood", null, null, null, "Wave"];
             commands.Zip(parameters).Should().OnlyContain(p => !p.First.CanExecute(p.Second));
 
             // The view shows no edit command on an item.
@@ -643,6 +652,178 @@ public sealed class AsmEditorViewModelTests
         dialogs.Answers.Enqueue(new AsmNewChoice("", null, null));
         await vm.AddChoiceCommand.ExecuteAsync(Item(vm, "RandomSelector  (id 4)"));
         dialogs.Messages.Should().Equal("The value cannot be empty.");
+    }
+
+    /// <summary>A two-actor state: each choice plays a clip for x and one for y.</summary>
+    private const string TwoActors = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <ASM name="Test_Wave">
+          <Actor name="x" type="Sim" />
+          <Actor name="y" type="Sim" />
+          <Parameter name="x:age" type="enum" labels="child,teen,adult" default="adult" />
+          <State name="Hug" type="public" />
+          <Connection from="entry" to="Hug" />
+          <Connection from="Hug" to="exit" />
+          <State name="Hug" type="public">
+            <ParameterSelector parameter="x:age" unique_id="3">
+              <Choice value="child">
+                <Controller target="x" controller="@ClipController(clip=c_hug_x, loop_count=#1)" unique_id="1" />
+                <Controller target="y" controller="@ClipController(clip=c_hug_y, loop_count=#1)" unique_id="2" />
+              </Choice>
+              <Choice value="adult">
+                <Controller target="x" controller="@ClipController(clip=a_hug_x, loop_count=#1)" unique_id="4" />
+                <Controller target="y" controller="@ClipController(clip=a_hug_y, loop_count=#1)" unique_id="5" />
+              </Choice>
+            </ParameterSelector>
+          </State>
+        </ASM>
+        """;
+
+    private const string ClipToReplace = "Clip to replace";
+
+    [Fact]
+    public async Task SetClip_OnAChoiceWithTwoControllers_AsksWhichClipToReplace()
+    {
+        var (vm, session, dialogs) = Open(machine: TwoActors);
+        vm.SelectStateCommand.Execute("Hug");
+        dialogs.Answers.Enqueue("c_hug_y");
+        dialogs.Answers.Enqueue("a_nod_x");
+
+        await vm.SetClipCommand.ExecuteAsync(Item(vm, "child"));
+
+        dialogs.Asked.Should().Equal(ClipToReplace, "clip");
+        dialogs.ClipsOffered.Should().Equal("c_hug_x", "c_hug_y");
+        dialogs.Picker!.Typed.Should().Be("c_hug_y", "the picker starts at the clip to replace");
+        vm.StatusText.Should().Be("state 'Hug': choice 'child' plays 'a_nod_x' in 1 controller(s)");
+        Item(vm, "child").Children.Select(c => c.Text).Should().Equal("x: clip c_hug_x", "y: clip a_nod_x");
+
+        // A cancelled question changes nothing and opens no picker.
+        byte[] before = session.DocumentBytes();
+        dialogs.Answers.Enqueue(null);
+        await vm.SetClipCommand.ExecuteAsync(Item(vm, "adult"));
+        dialogs.Asked.Should().Equal(ClipToReplace, "clip", ClipToReplace);
+        session.DocumentBytes().Should().Equal(before);
+    }
+
+    [Fact]
+    public async Task SetClip_OnAChoiceThatPlaysThroughAReference_StartsAtThatClip_AndOnTwoClipsAsks()
+    {
+        var (vm, _, dialogs) = Open();
+        vm.SelectStateCommand.Execute("Wave");
+
+        // 'weight 2' plays c_wave_x only through its Reference: one clip, no question.
+        dialogs.Answers.Enqueue(null);
+        await vm.SetClipCommand.ExecuteAsync(Item(vm, "weight 2"));
+        dialogs.Asked.Should().Equal("clip");
+        dialogs.Picker!.Typed.Should().Be("c_wave_x");
+
+        // 'adult' plays a_wave_x below it and c_wave_x through the Reference: the user names one.
+        dialogs.Answers.Enqueue("a_wave_x");
+        dialogs.Answers.Enqueue("a_nod_x");
+        await vm.SetClipCommand.ExecuteAsync(Item(vm, "adult"));
+        dialogs.ClipsOffered.Should().Equal("a_wave_x", "c_wave_x");
+        vm.StatusText.Should().Be("state 'Wave': choice 'adult' plays 'a_nod_x' in 1 controller(s)");
+        Item(vm, "weight 1").Children.Single().Text.Should().Be("x: clip a_nod_x");
+    }
+
+    [Fact]
+    public async Task AddChoice_WithAClip_CopyingAChoiceWithTwoControllers_AsksWhichClipToReplace()
+    {
+        var (vm, _, dialogs) = Open(machine: TwoActors);
+        vm.SelectStateCommand.Execute("Hug");
+        dialogs.Answers.Enqueue(new AsmNewChoice("teen", "child", "a_nod_x"));
+        dialogs.Answers.Enqueue("c_hug_y");
+
+        await vm.AddChoiceCommand.ExecuteAsync(Item(vm, "ParameterSelector x:age  (id 3)"));
+
+        dialogs.Asked.Should().Equal("new choice", ClipToReplace);
+        dialogs.ClipsOffered.Should().Equal("c_hug_x", "c_hug_y");
+        vm.StatusText.Should().Be("state 'Hug': added choice 'teen' (#3), clip 'a_nod_x' in 1 controller(s)");
+        Item(vm, "teen").Children.Select(c => c.Text).Should().Equal("x: clip c_hug_x", "y: clip a_nod_x");
+
+        // Without "Copy of", the last choice ('teen') is copied: its clips are offered. Cancel adds nothing.
+        dialogs.Answers.Enqueue(new AsmNewChoice("adult2", null, "a_bow_x"));
+        dialogs.Answers.Enqueue(null);
+        await vm.AddChoiceCommand.ExecuteAsync(Item(vm, "ParameterSelector x:age  (id 3)"));
+        dialogs.ClipsOffered.Should().Equal("c_hug_x", "a_nod_x");
+        Item(vm, "ParameterSelector x:age  (id 3)").Children.Should().HaveCount(3, "a cancelled question adds nothing");
+
+        // Without a clip, nothing more is asked.
+        int asked = dialogs.Asked.Count;
+        dialogs.Answers.Enqueue(new AsmNewChoice("adult2", "adult", null));
+        await vm.AddChoiceCommand.ExecuteAsync(Item(vm, "ParameterSelector x:age  (id 3)"));
+        dialogs.Asked.Should().HaveCount(asked + 1);
+        Item(vm, "ParameterSelector x:age  (id 3)").Children.Should().HaveCount(4);
+    }
+
+    [Fact]
+    public async Task ReplaceClip_InTheWholeDocument_AndInOneState()
+    {
+        var (vm, session, dialogs) = Open(packageClips: () => Task.FromResult<IReadOnlyList<string>>(["a_nod_x"]));
+        vm.SelectStateCommand.Execute("Wave");
+        dialogs.Answers.Enqueue("c_wave_x");
+        dialogs.Answers.Enqueue("a_nod_x");
+
+        await vm.ReplaceClipCommand.ExecuteAsync(null);
+
+        // The status text is the text of `ts4tools asm replace-clip`.
+        dialogs.Asked.Should().Equal("Replace clip", "clip");
+        dialogs.ClipsOffered.Should().Equal("c_wave_x", "a_wave_x", "a_bow_x");
+        dialogs.Picker!.Typed.Should().Be("c_wave_x");
+        vm.StatusText.Should().Be("clip 'c_wave_x' -> 'a_nod_x' in 1 controller(s)");
+        Encoding.UTF8.GetString(session.DocumentBytes()).Should().Contain("clip=a_nod_x, loop_count=#1)\" unique_id=\"1\"");
+        vm.SelectedNode!.Name.Should().Be("Wave");
+        vm.CanUndo.Should().BeTrue();
+
+        // In one state: only the clips of that state are offered.
+        dialogs.Answers.Enqueue("a_bow_x");
+        dialogs.Answers.Enqueue("a_nod_x");
+        await vm.ReplaceClipCommand.ExecuteAsync("Bow");
+        dialogs.ClipsOffered.Should().Equal("a_bow_x");
+        vm.StatusText.Should().Be("clip 'a_bow_x' -> 'a_nod_x' in 1 controller(s)");
+        vm.Nodes.Single(n => n.Name == "Bow").Lines.Should().Equal("Bow", "a_nod_x");
+
+        // A refusal of the library shows its message and changes nothing.
+        byte[] before = session.DocumentBytes();
+        dialogs.Answers.Enqueue("a_nod_x");
+        dialogs.Answers.Enqueue("bad name");
+        await vm.ReplaceClipCommand.ExecuteAsync(null);
+        dialogs.Messages.Should().Equal("'bad name' is not a valid clip name");
+        session.DocumentBytes().Should().Equal(before);
+
+        // A cancelled question opens no picker.
+        int asked = dialogs.Asked.Count;
+        dialogs.Answers.Enqueue(null);
+        await vm.ReplaceClipCommand.ExecuteAsync(null);
+        dialogs.Asked.Should().HaveCount(asked + 1);
+    }
+
+    [Fact]
+    public async Task ReplaceClip_RefusesWhileTheEditsAreHeld_AndWhenTheScopePlaysNoClip()
+    {
+        var (vm, _, dialogs) = Open();
+        object hold = vm.HoldEdits("The package is closing.");
+        await vm.ReplaceClipCommand.ExecuteAsync(null);
+        dialogs.Asked.Should().BeEmpty();
+        vm.StatusText.Should().Be("The package is closing.");
+        vm.ReleaseEdits(hold);
+
+        const string NoClip = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <ASM name="Test_Wave">
+              <Actor name="x" type="Sim" />
+              <State name="Idle" type="public" />
+              <Connection from="entry" to="Idle" />
+              <State name="Idle" type="public">
+                <description />
+              </State>
+            </ASM>
+            """;
+        var (empty, _, emptyDialogs) = Open(machine: NoClip);
+        await empty.ReplaceClipCommand.ExecuteAsync(null);
+        await empty.ReplaceClipCommand.ExecuteAsync("Idle");
+        emptyDialogs.Asked.Should().BeEmpty();
+        emptyDialogs.Messages.Should().Equal("The state machine plays no clip name.", "State 'Idle' plays no clip name.");
     }
 
     [Fact]
@@ -963,6 +1144,53 @@ public sealed class AsmEditorViewModelTests
         dialogs.Messages.Should().Equal("Access to the path is denied.", "The disk is full.");
         dialogs.Asked.Should().Equal("override package", "override package");
         vm.IsModified.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SaveAsOverride_IntoAFileThatIsNotAPackage_SaysSo_ForgetsThePath_AndKeepsTheEdits(bool formatException)
+    {
+        var target = new FakeSaveTarget(AsmPackageKind.Mod);
+        var (vm, _, dialogs) = Open(target: target);
+        await vm.ConnectCommand.ExecuteAsync(("Bow", "Wave"));
+        target.OverrideFailure = formatException ? new PackageFormatException("Invalid DBPF magic") : new InvalidDataException("bad header");
+        dialogs.Answers.Enqueue("/tmp/out/notes.txt");
+
+        await vm.SaveAsOverrideCommand.ExecuteAsync(null);
+
+        dialogs.Messages.Should().Equal("This file is not a package. Choose another file.");
+        vm.StatusText.Should().Be("This file is not a package. Choose another file.");
+        vm.IsModified.Should().BeTrue();
+
+        // The path is forgotten: the next save asks again.
+        dialogs.Answers.Enqueue("/tmp/out/Override.package");
+        await vm.SaveAsOverrideCommand.ExecuteAsync(null);
+        dialogs.Asked.Should().Equal("override package", "override package");
+        vm.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public void TheTuningNote_SaysWhileTheTuningIsRead_AndThatGameTuningIsNotChecked()
+    {
+        var (vm, session, _) = Open(tuningRead: false);
+        vm.TuningRead.Should().BeFalse();
+        vm.TuningNote.Should().Be("The tuning of the package is being read.");
+        var changed = new List<string?>();
+        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        session.SetTuning([]);
+
+        vm.TuningRead.Should().BeTrue();
+        vm.TuningNote.Should().BeNull();
+        changed.Should().Contain([nameof(vm.TuningRead), nameof(vm.TuningNote)]);
+
+        var (game, _, _) = Open(kind: AsmPackageKind.Game);
+        game.IsGamePackage.Should().BeTrue();
+        game.TuningNote.Should().Be("The tuning of the game is not checked: game tuning that names a state or an actor does not follow a rename or a remove.");
+
+        // A viewer without a session edits nothing, so it has no note.
+        new AsmViewerViewModel(AsmDocument.Parse(Encoding.UTF8.GetBytes(AsmViewerViewModelTests.Machine)), "key", AllClips).TuningNote.Should().BeNull();
     }
 
     [Fact]
