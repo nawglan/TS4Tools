@@ -59,6 +59,11 @@ class ToolEditTests(unittest.TestCase):
         with self.assertRaisesRegex(asm_batch.BatchError, 'needs "state", "controller", "clip"'):
             self.apply({"op": "set-controller-clip", "state": "Bow", "controller": "#1"})
 
+    def test_remove_state(self) -> None:
+        self.assertEqual(self.apply({"op": "remove-state", "state": "Wave"}), ["asm", "remove-state", *self.tail("Wave")])
+        with self.assertRaisesRegex(asm_batch.BatchError, 'needs "state"'):
+            self.apply({"op": "remove-state"})
+
     def test_add_choice_takes_its_options_and_a_weight_as_a_number(self) -> None:
         args = self.apply({"op": "add-choice", "state": "Wave", "value": 5, "selector": "random", "like": "#1",
                            "clip": "new_x"})

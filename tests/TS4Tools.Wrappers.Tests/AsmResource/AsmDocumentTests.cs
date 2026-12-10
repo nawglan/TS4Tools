@@ -281,6 +281,64 @@ public class AsmDocumentTests
     }
 
     [Fact]
+    public void RemoveState_RemovesTheState_ItsBodies_AndItsConnections()
+    {
+        var doc = AsmTestData.Parse(AsmTestData.Valid);
+
+        int removed = doc.RemoveState("Wave");
+
+        removed.Should().Be(2, "entry -> Wave and Wave -> Sit are removed");
+        doc.States.Select(s => s.Name).Should().Equal("Sit");
+        doc.Connections.Select(c => (c.From, c.To)).Should().Equal(("Sit", "exit"));
+        AsmValidator.Validate(doc).Select(d => d.Rule).Should().NotContain(["ASM010", "ASM012"]);
+        AsmTestData.Text(doc.ToBytes()).Should().NotContain("name=\"Wave\"").And.NotContain("a_wave_small_x");
+    }
+
+    [Fact]
+    public void RemoveState_ThenTheSameAsCloneAndRemove_KeepsTheBytes()
+    {
+        var data = AsmTestData.Bytes(AsmTestData.Valid);
+        var doc = AsmDocument.Parse(data);
+
+        doc.CloneState("Wave", "Tmp").Should().Be(2);
+        doc.RemoveState("Tmp").Should().Be(2);
+
+        doc.ToBytes().Should().Equal(data);
+    }
+
+    [Fact]
+    public void RemoveState_KeepsAReferenceInsideTheStateThatPointsIntoIt()
+    {
+        string xml = AsmTestData.Valid.Replace("</PostureSelector>", "<Reference target=\"3\" /></PostureSelector>", StringComparison.Ordinal);
+        var doc = AsmTestData.Parse(xml);
+        doc.ReferencesTo(doc.GameElements().First(e => (string?)e.Attribute("unique_id") == "3")).Should().ContainSingle("the Reference is in the state");
+
+        doc.RemoveState("Wave").Should().Be(2);
+
+        doc.States.Select(s => s.Name).Should().Equal("Sit");
+    }
+
+    [Fact]
+    public void RemoveState_Refusals_ChangeNothing()
+    {
+        var doc = AsmTestData.Parse(AsmTestData.Valid.Replace(
+            "<Controller target=\"chair\" controller=\"@ClipController(clip={chair_clip}, loop_count=#1)\" mask=\"\" unique_id=\"7\" />",
+            "<Reference target=\"4\" />", StringComparison.Ordinal));
+
+        var entry = () => doc.RemoveState("entry");
+        var exit = () => doc.RemoveState("exit");
+        var missing = () => doc.RemoveState("Nope");
+        var referenced = () => doc.RemoveState("Wave");
+
+        entry.Should().Throw<AsmEditException>().WithMessage("'entry' is a built-in state");
+        exit.Should().Throw<AsmEditException>().WithMessage("'exit' is a built-in state");
+        missing.Should().Throw<AsmEditException>().WithMessage("state 'Nope' does not exist");
+        referenced.Should().Throw<AsmEditException>().WithMessage(
+            "state 'Wave' holds content that a Reference in state 'Sit' points at (unique_id '4'); remove that Reference first");
+        doc.Xml.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
     public void CloneState_LeavesTheSourceBytes_AndTakesChangesToTheCopyOnly()
     {
         var data = AsmTestData.Bytes(AsmTestData.Valid);

@@ -56,6 +56,9 @@ internal static class AsmCommand
           asm set-controller-clip <path> <state> <controller> --clip <clip>
                                                 Play another clip in one controller. A Reference to it
                                                 gets a copy with the old clip.
+          asm remove-state    <path> <state>    Remove a state with its connections. It refuses entry,
+                                                exit and a state that a Reference in another state
+                                                points at.
 
         A selector is in a state. A ParameterSelector chooses by the value of a parameter, a
         PostureSelector by the posture of an actor, a RandomSelector by chance. --selector names the
@@ -168,6 +171,7 @@ internal static class AsmCommand
         ["unshare-choice"] = ["--selector"],
         ["set-choice-clip"] = ["--clips", "--selector", "--clip", "--old-clip"],
         ["set-controller-clip"] = ["--clips", "--clip"],
+        ["remove-state"] = [],
     };
 
     private const int MaxTuningSize = 4 * 1024 * 1024;
@@ -222,6 +226,7 @@ internal static class AsmCommand
             case "set-choice-clip":
             case "unshare-choice":
             case "set-controller-clip":
+            case "remove-state":
                 if (action is "set-choice-clip" or "set-controller-clip" && args.Get("--clip") is null)
                     throw new UsageException($"'asm {action}' needs --clip <clip>");
                 if (action == "add-choice" && args.Get("--old-clip") is not null && args.Get("--clip") is null)
@@ -237,6 +242,12 @@ internal static class AsmCommand
                         throw new UsageException("'asm add-state' needs --actor <actor> and --clip <clip>");
                     rest.Add(string.Empty);
                 }
+                else if (action == "remove-state")
+                {
+                    if (rest.Count != 2)
+                        throw new UsageException("'asm remove-state' needs <path> and the state; usage: ts4tools asm remove-state <path> <state>");
+                    rest.Add(string.Empty);
+                }
                 else if (rest.Count != 3)
                 {
                     throw new UsageException($"'asm {action}' needs <path> and two names; usage: ts4tools asm {action} <path> <a> <b>");
@@ -246,7 +257,7 @@ internal static class AsmCommand
                 return await EditAsync(action, rest[0], rest[1], rest[2], args, context).ConfigureAwait(false);
             default:
                 throw new UsageException(
-                    $"unknown action '{action}' for 'asm' (list, check, graph, selectors, to-xml, rename-state, rename-actor, replace-clip, connect, disconnect, clone-state, add-state, add-selector, add-choice, remove-choice, set-choice-clip, unshare-choice, set-controller-clip)");
+                    $"unknown action '{action}' for 'asm' (list, check, graph, selectors, to-xml, rename-state, rename-actor, replace-clip, connect, disconnect, clone-state, add-state, add-selector, add-choice, remove-choice, set-choice-clip, unshare-choice, set-controller-clip, remove-state)");
         }
     }
 
@@ -1066,6 +1077,9 @@ internal static class AsmCommand
                             $"state '{first}': controller '{second}' plays '{args.Get("--clip")}' in {edit.Controllers} controller(s)") + CopiesText(edit.Copies);
                         break;
                     }
+                    case "remove-state":
+                        what = string.Create(CultureInfo.InvariantCulture, $"removed state '{first}' with {document.RemoveState(first)} connection(s)");
+                        break;
                     case "unshare-choice":
                         what = string.Create(CultureInfo.InvariantCulture,
                             $"state '{first}': choice '{second}' has its own content") + CopiesText(document.UnshareChoice(first, args.Get("--selector"), second));

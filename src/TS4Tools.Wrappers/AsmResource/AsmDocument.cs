@@ -535,6 +535,43 @@ public sealed partial class AsmDocument
     }
 
     /// <summary>
+    /// Removes a state: each <c>State</c> element with the name (the declaration and the body or bodies) and each
+    /// <c>Connection</c> from it or to it, each with the white space before it.
+    /// </summary>
+    /// <param name="name">The state to remove.</param>
+    /// <returns>The number of connections that were removed.</returns>
+    /// <exception cref="AsmEditException">
+    /// The name is <c>entry</c> or <c>exit</c>, the state does not exist, or a <c>Reference</c> in another state points
+    /// at content of the state. The document is not changed.
+    /// </exception>
+    public int RemoveState(string name)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        if (IsReservedState(name))
+            throw new AsmEditException($"'{name}' is a built-in state");
+        var states = Root.Elements("State").Where(e => Attr(e, "name") == name).ToList();
+        if (states.Count == 0)
+            throw new AsmEditException($"state '{name}' does not exist");
+
+        // A Reference inside the removed state goes with it; only a Reference in another state is a problem.
+        foreach (var element in states.SelectMany(s => s.DescendantsAndSelf()).Where(e => Attr(e, "unique_id").Length > 0))
+        {
+            var outside = ReferencesTo(element).FirstOrDefault(r => !states.Any(s => r.Ancestors().Contains(s)));
+            if (outside is not null)
+            {
+                string holder = outside.Ancestors("State").Select(s => Attr(s, "name")).FirstOrDefault() ?? "(no state)";
+                throw new AsmEditException(
+                    $"state '{name}' holds content that a Reference in state '{holder}' points at (unique_id '{Attr(outside, "target")}'); remove that Reference first");
+            }
+        }
+
+        var connections = Root.Elements("Connection").Where(c => Attr(c, "from") == name || Attr(c, "to") == name).ToList();
+        foreach (var element in connections.Concat(states))
+            RemoveWithIndent(element);
+        return connections.Count;
+    }
+
+    /// <summary>
     /// Adds a state that plays one clip on one actor. The new elements take their attributes from the last state
     /// and the first controller of the document (with its transitions), so that they look like the ones that are
     /// there. The state has no connection: add them with <see cref="AddConnection"/>.

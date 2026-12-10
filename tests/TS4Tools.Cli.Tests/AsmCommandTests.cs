@@ -378,6 +378,64 @@ public class AsmCommandTests
         text.Should().Contain("clip=new_x").And.Contain("clip=a_wave_x", "the choice that pointed at the controller keeps the old clip").And.NotContain("Reference");
     }
 
+    private const string ReferencingMachine = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <ASM name="Test_Wave" dcc="sage">
+          <Actor name="x" type="Sim" master="true" virtual="false" />
+          <State name="Wave" type="public" />
+          <State name="Bow" type="public" />
+          <Connection from="entry" to="Wave" />
+          <Connection from="Wave" to="Bow" />
+          <Connection from="Bow" to="exit" />
+          <State name="Wave" type="public">
+            <Controller target="x" controller="@ClipController(clip=a_wave_x, loop_count=#1)" mask="" unique_id="1" />
+          </State>
+          <State name="Bow" type="public">
+            <Reference target="1" />
+          </State>
+        </ASM>
+        """;
+
+    [Fact]
+    public async Task RemoveState_ChangesTheFile_AndDryRunWritesNothing()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, _) = Folder(scratch);
+        byte[] original = await File.ReadAllBytesAsync(machineFile, TestContext.Current.CancellationToken);
+        (await CliRunner.RunAsync("asm", "clone-state", dir, "Wave", "Tmp")).ExitCode.Should().Be(0);
+
+        var dry = await CliRunner.RunAsync("asm", "remove-state", dir, "Tmp", "--dry-run");
+        var run = await CliRunner.RunAsync("asm", "remove-state", dir, "Tmp");
+
+        dry.ExitCode.Should().Be(0, dry.Out + dry.Err);
+        dry.Out.Should().Contain("would change: removed state 'Tmp' with 2 connection(s)");
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Out.Should().Contain("removed state 'Tmp' with 2 connection(s)");
+        (await File.ReadAllBytesAsync(machineFile, TestContext.Current.CancellationToken)).Should().Equal(original);
+    }
+
+    [Fact]
+    public async Task RemoveState_RefusesAReferencedState_AndRejectsWrongUsage()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, _) = Folder(scratch, ReferencingMachine);
+        byte[] original = await File.ReadAllBytesAsync(machineFile, TestContext.Current.CancellationToken);
+
+        var refused = await CliRunner.RunAsync("asm", "remove-state", dir, "Wave");
+        var builtIn = await CliRunner.RunAsync("asm", "remove-state", dir, "entry");
+        var third = await CliRunner.RunAsync("asm", "remove-state", dir, "Wave", "Bow");
+        var option = await CliRunner.RunAsync("asm", "remove-state", dir, "Wave", "--clip", "a_x");
+
+        refused.ExitCode.Should().Be(1);
+        refused.Err.Should().Contain("state 'Wave' holds content that a Reference in state 'Bow' points at (unique_id '1'); remove that Reference first");
+        builtIn.ExitCode.Should().Be(1);
+        builtIn.Err.Should().Contain("'entry' is a built-in state");
+        third.ExitCode.Should().Be(2);
+        option.ExitCode.Should().Be(2);
+        option.Err.Should().Contain("option --clip is not used by 'asm remove-state'");
+        (await File.ReadAllBytesAsync(machineFile, TestContext.Current.CancellationToken)).Should().Equal(original);
+    }
+
     [Fact]
     public async Task SetControllerClip_RejectsWrongUsage_AndAMissingController()
     {

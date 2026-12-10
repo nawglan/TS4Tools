@@ -697,6 +697,11 @@ this form, not the text.
   (the message lists the controllers of the state), a `unique_id` that several controllers of the state have (use the
   number), and a controller whose clip is not a name (a clip from a parameter). When the controller plays the clip
   already, the command changes nothing.
+- `ts4tools asm remove-state <path> <state>`: removes the declaration and the body of a state, and each connection from
+  it or to it, with the white space before each, so that the file keeps its style. The output gives the number of
+  connections. It refuses `entry` and `exit`, a state that does not exist, and a state with content that a `Reference`
+  in another state points at (the message names that state and the `unique_id`; remove that `Reference` first). A
+  `Reference` inside the state goes with it. Tuning does not change: remove the name from `begin_states` yourself.
 
 `--selector` is the parameter of the selector, its `unique_id`, `random`, or `#n`. It is not needed when the state
 has one selector. A `<choice>` is its full value (`child,teen` for a choice with two labels) or `#n`. A number (`#n`)
@@ -778,6 +783,7 @@ executable (`--ts4tools <path>`, the `TS4TOOLS` variable, `PATH`, or a build of 
   {"op": "set-choice-clip", "asm": "My_ASM", "state": "Bow", "choice": "child", "clip": "c_bow_x"},
   {"op": "add-choice", "asm": "My_ASM", "state": "Bow", "value": "teen", "like": "adult", "clip": "t_bow_x"},
   {"op": "set-controller-clip", "asm": "My_ASM", "state": "Greet", "controller": "#1", "clip": "a_greet_big_x"},
+  {"op": "remove-state", "asm": "My_ASM", "state": "GreetFast"},
   {"op": "set-attr", "asm": "My_*", "select": ".//Controller[@target='x']", "attr": "mask", "value": "UpperBody"},
   {"op": "set-attr", "select": ".//Controller", "attr": "controller", "pattern": "loop_count=#1", "replace": "loop_count=#2"},
   {"op": "remove", "asm": "My_ASM", "select": "./State/description"}
@@ -785,7 +791,7 @@ executable (`--ts4tools <path>`, the `TS4TOOLS` variable, `PATH`, or a build of 
 ```
 
 `replace-clip`, `rename-state`, `rename-actor`, `connect`, `disconnect`, `clone-state`, `add-state`, `add-selector`,
-`add-choice`, `set-choice-clip`, `remove-choice`, `unshare-choice` and `set-controller-clip` are made by `ts4tools asm`.
+`add-choice`, `set-choice-clip`, `remove-choice`, `unshare-choice`, `set-controller-clip` and `remove-state` are made by `ts4tools asm`.
 `python3 -m unittest discover -s scripts/tests` tests the command lines that the script builds. `set-attr` and
 `remove` are made with lxml on the elements that the XPath expression `select` gives. `asm` is a pattern for the name
 of the state machine with `*` and `?`. `--edit-module <file.py>` calls your function `edit(asm, name, path)` for each

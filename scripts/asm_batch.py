@@ -26,6 +26,7 @@ Edits that `ts4tools asm` makes (they keep the references in the file and in the
     {"op": "remove-choice",   "asm": "My_ASM", "state": "Bow", "choice": "teen"}
     {"op": "unshare-choice",  "asm": "My_ASM", "state": "Bow", "choice": "child"}
     {"op": "set-controller-clip", "asm": "My_ASM", "state": "Bow", "controller": "5", "clip": "a_bow_big_x"}
+    {"op": "remove-state",    "asm": "My_ASM", "state": "Bow"}
 
 "clone-state" copies a state with its content and, unless "connections" is false, its connections. "swap-clips"
 and "set" change the copy only. After it, a "set-attr" or "remove" with a "select" such as
@@ -44,6 +45,9 @@ in a RandomSelector is its weight, as a number or a text.
 number among the controllers of the state, which `ts4tools asm selectors` prints for the controllers that are not in
 a selector). A Reference elsewhere that points at the controller, or at a selector that holds it, gets a copy with
 the old clip.
+
+"remove-state" removes a state with its declaration, its content and its connections. It refuses "entry", "exit" and
+a state that a Reference in another state points at.
 
 A number ("#n") is a position, and an edit that adds or removes a choice can change the numbers. In a file with
 more than one edit, name a selector by its unique_id and a choice by its value, which do not change. A parameter
@@ -103,7 +107,7 @@ TOOL_OPS = {"replace-clip": ("old", "new"), "rename-state": ("old", "new"), "ren
             "add-state": ("name", "actor", "clip"), "add-selector": ("state", "parameter"),
             "add-choice": ("state", "value"), "remove-choice": ("state", "choice"),
             "set-choice-clip": ("state", "choice", "clip"), "unshare-choice": ("state", "choice"),
-            "set-controller-clip": ("state", "controller", "clip")}
+            "set-controller-clip": ("state", "controller", "clip"), "remove-state": ("state",)}
 # The options that an edit of a choice takes, as keys of the edit. Each value is a text.
 CHOICE_OPTIONS = {"add-choice": ("selector", "like", "clip", "old-clip"), "remove-choice": ("selector",),
                   "set-choice-clip": ("selector", "old-clip"), "unshare-choice": ("selector",)}
@@ -268,6 +272,8 @@ def apply_edit(index: int, edit: dict, machines: list[pathlib.Path], work: pathl
             for key in ("from", "to"):
                 if edit.get(key):
                     arguments += [f"--{key}", ",".join(as_list(edit[key], where, key))]
+        elif op == "remove-state":
+            names, arguments = [first], []
         else:
             names, arguments = [first, values[1]], []
         if op == "clone-state":

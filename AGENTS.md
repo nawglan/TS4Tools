@@ -120,6 +120,7 @@ runtime or SDK, a display, or files outside the executable at run time.
 | `$T asm set-choice-clip <path> <state> <choice> --clip <clip> [--selector <selector>] [--old-clip <clip>] [--clips <path>[,..]]` | play another clip in one choice only; shared content gets a copy |
 | `$T asm remove-choice\|unshare-choice <path> <state> <choice> [--selector <selector>]` | remove a choice, or give a choice its own copy of the content that it shares through a `Reference` |
 | `$T asm set-controller-clip <path> <state> <controller> --clip <clip> [--clips <path>[,..]]` | play another clip in one controller (`unique_id` or `#n`); a `Reference` to it gets a copy with the old clip |
+| `$T asm remove-state <path> <state>` | remove a state with its connections; refuses `entry`, `exit` and a state that a `Reference` in another state points at |
 
 Keys: `TTTTTTTT:GGGGGGGG:IIIIIIIIIIIIIIII`, `0xT-0xG-0xI`, `'T:0x.. G:0x.. I:0x..'`, or an unpack file name (with or
 without its extension). Leading zeros may be omitted in the first three forms. Exit codes: 0 ok, 1 failure / differences /
