@@ -1057,6 +1057,30 @@ public sealed class AsmEditorViewModelTests
     }
 
     [Fact]
+    public async Task TheQuestionOnClose_WaitsForASaveThatRunsWithNoUnsavedMark()
+    {
+        var target = new FakeSaveTarget(AsmPackageKind.Mod);
+        var (vm, _, dialogs) = Open(target: target);
+        vm.SelectStateCommand.Execute("Bow");
+        dialogs.Answers.Enqueue("Wave");
+        await vm.AddConnectionCommand.ExecuteAsync(null);
+        dialogs.Answers.Enqueue("/mods/override.package");
+        await vm.SaveAsOverrideCommand.ExecuteAsync(null);
+        vm.IsModified.Should().BeFalse("the override holds the edits, but the open package does not");
+
+        target.Gate = new TaskCompletionSource();
+        var save = vm.SaveCommand.ExecuteAsync(null);
+        vm.IsSaving.Should().BeTrue();
+        var close = vm.ConfirmCloseAsync();
+        close.IsCompleted.Should().BeFalse("the close waits for the save");
+
+        target.Gate.SetResult();
+        await save;
+        (await close).Should().BeTrue();
+        dialogs.Asked.Should().NotContain("close");
+    }
+
+    [Fact]
     public async Task Save_WithNewErrors_AsksFirst()
     {
         var target = new FakeSaveTarget(AsmPackageKind.Mod);

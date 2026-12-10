@@ -112,8 +112,10 @@ public partial class MainWindowViewModel
     /// editor (the close of the main window).</param>
     /// <param name="hold">The hold of this close, which it gives back with <see cref="ReleaseAsmEditorHold"/>.</param>
     /// <returns>False when an editor answered Cancel, or its save failed: the close stops.</returns>
-    /// <remarks>An editor that was opened while a question was open is asked too. An editor whose answer was Discard
-    /// keeps its edits and stays open, so it is asked once in each close. The edits of an editor are held
+    /// <remarks>An editor in which a save runs waits for that save first, also when it has no unsaved mark, so that
+    /// no editor is held while it saves. An editor that was opened while a question was open is held at once
+    /// (<see cref="ShowAsmEditor"/>): it gets no edit, so it has nothing to ask about. An editor whose answer was
+    /// Discard keeps its edits and stays open, so it is asked once in each close. The edits of an editor are held
     /// (<see cref="AsmViewerViewModel.HoldEdits"/>) from the moment that its answer allows the close, and those of
     /// each other editor of the scope when every editor answered, until the close ends: an edit made while a later
     /// editor is asked, or during the later awaits of the close (the commit prompt, the save prompt, the save, the
@@ -128,7 +130,7 @@ public partial class MainWindowViewModel
         _asmEditorHolds.Add(hold);
         HashSet<AsmViewerViewModel> asked = [];
         while (_asmEditors.FirstOrDefault(e => (packageSession is null || e.PackageSession == packageSession)
-                   && e.ViewModel.IsModified && !asked.Contains(e.ViewModel)) is { } next)
+                   && (e.ViewModel.IsModified || e.ViewModel.IsSaving) && !asked.Contains(e.ViewModel)) is { } next)
         {
             asked.Add(next.ViewModel);
             if (!await next.ViewModel.ConfirmCloseAsync()) return false;

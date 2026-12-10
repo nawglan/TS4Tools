@@ -806,7 +806,7 @@ A state machine is always written as XML, also one that was binary. A save looks
 bytes are not the bytes that the window read, something else changed it, and the window asks (overwrite, save as
 override, cancel). A save that adds an error that the document did not have at open is refused, with the list and
 a button "Save anyway"; this is the rule of `--force`. The window counts more errors than an edit of the command
-line: also ASM071 and ASM072 of the tuning of the package, and a clip that is not found (ASM041). A package that is not open any more gets no Save: the window says
+line: also ASM071 and ASM072 of the tuning of the package. A package that is not open any more gets no Save: the window says
 so and offers "Save as override". Closing the window with edits that are not saved asks (save, discard, cancel), and so
 does closing the application. While the main window closes a package or itself, the editors that it holds take no
 edit, undo or save, and say why in the status line.

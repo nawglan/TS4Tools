@@ -8,6 +8,7 @@ using Avalonia.Controls.Shapes;
 using Path = Avalonia.Controls.Shapes.Path;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AwesomeAssertions;
 using TS4Tools.UI.Services;
@@ -345,6 +346,32 @@ public sealed class AsmEditorWindowTests
 
             dialogs.Asked.Should().Equal("close");
             closed.Should().BeTrue();
+        });
+
+    [Fact]
+    public Task ClosingAWindowInWhichASaveRuns_WaitsForTheSave_AlsoWithNoUnsavedMark() =>
+        WithEditorAsync(async (window, viewModel, dialogs) =>
+        {
+            var target = (FakeSaveTarget)viewModel.SaveTargetForTesting!;
+            await viewModel.ConnectCommand.ExecuteAsync(("Bow", "Wave"));
+            dialogs.Answers.Enqueue("/mods/override.package");
+            await viewModel.SaveAsOverrideCommand.ExecuteAsync(null);
+            viewModel.IsModified.Should().BeFalse();
+            bool closed = false;
+            window.Closed += (_, _) => closed = true;
+
+            // The Save into the open package runs: the window stays open until it ends.
+            target.Gate = new TaskCompletionSource();
+            var save = viewModel.SaveCommand.ExecuteAsync(null);
+            window.Close();
+            closed.Should().BeFalse("the save still runs");
+
+            target.Gate.SetResult();
+            await save;
+            Dispatcher.UIThread.RunJobs();
+
+            closed.Should().BeTrue();
+            dialogs.Asked.Should().NotContain("close");
         });
 
     [Fact]

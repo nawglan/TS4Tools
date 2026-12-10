@@ -202,8 +202,11 @@ public partial class AsmViewerWindow : Window
     /// </summary>
     private async void OnWindowClosing(object? sender, WindowClosingEventArgs e)
     {
+        // A save that runs counts too, also with no unsaved mark (a Save after a save as override): the close waits
+        // for it, so that the save never goes on for a window that is closed.
         if (_closeConfirmed
-            || ViewModel is not { IsModified: true } viewModel
+            || ViewModel is not { } viewModel
+            || !(viewModel.IsModified || viewModel.IsSaving)
             || e.CloseReason is WindowCloseReason.ApplicationShutdown or WindowCloseReason.OSShutdown or WindowCloseReason.OwnerWindowClosing)
             return;
         e.Cancel = true;
