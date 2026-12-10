@@ -107,16 +107,20 @@ public sealed partial class AsmViewerViewModel : ObservableObject
     /// <param name="session">The document with its tuning and its undo history.</param>
     /// <param name="title">The key of the resource, for the window title.</param>
     /// <param name="clips">The clips of the package and, when it was scanned, of the game.</param>
-    /// <param name="dialogs">The questions of the editor: the first value of <see cref="Dialogs"/>.</param>
+    /// <param name="dialogs">
+    /// The questions of the editor: the first value of <see cref="Dialogs"/>. Null: none yet (<see cref="HasDialogs"/> is
+    /// false), and the window sets its own.
+    /// </param>
     /// <param name="saveTarget">Where a save goes, or null when the editor cannot save.</param>
     /// <param name="editable">
     /// False when the main window holds a change of the resource that is not committed: the view model is then for
     /// viewing only, and <see cref="ViewOnlyReason"/> says why.
     /// </param>
     /// <param name="clipboard">The clipboard for Copy as Mermaid, or null when there is none.</param>
-    public AsmViewerViewModel(AsmEditSession session, string title, AsmClipIndex clips, IAsmEditorDialogs dialogs,
+    public AsmViewerViewModel(AsmEditSession session, string title, AsmClipIndex clips, IAsmEditorDialogs? dialogs,
         IAsmSaveTarget? saveTarget, bool editable, IPreviewClipboard? clipboard = null)
-        : this(session ?? throw new ArgumentNullException(nameof(session)), null, session.Instance, title, clips, dialogs, saveTarget, editable, clipboard)
+        : this(session ?? throw new ArgumentNullException(nameof(session)), null, session.Instance, title, clips, dialogs ?? NoDialogs.Instance,
+            saveTarget, editable, clipboard)
     {
     }
 

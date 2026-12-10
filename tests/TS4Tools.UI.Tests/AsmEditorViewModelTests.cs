@@ -17,7 +17,7 @@ namespace TS4Tools.UI.Tests;
 /// </summary>
 public sealed class AsmEditorViewModelTests
 {
-    private static readonly ulong Instance = AsmDocument.InstanceOf("Test_Wave");
+    internal static readonly ulong Instance = AsmDocument.InstanceOf("Test_Wave");
 
     private static readonly string Tuning = $"""
         <?xml version="1.0" encoding="utf-8"?>
@@ -32,7 +32,7 @@ public sealed class AsmEditorViewModelTests
 
     private static ulong Id(string name) => FnvHash.Fnv64Lower(name);
 
-    private static readonly AsmClipIndex AllClips =
+    internal static readonly AsmClipIndex AllClips =
         new([Id("c_wave_x"), Id("a_wave_x"), Id("a_bow_x"), Id("a_nod_x")], new Dictionary<ulong, string>());
 
     private static AsmTuningFile ReadTuning() =>
@@ -65,7 +65,7 @@ public sealed class AsmEditorViewModelTests
     private static string[] Names(AsmViewerViewModel vm) => [.. vm.Nodes.Select(n => n.Name)];
 
     /// <summary>Fixed answers in a queue, and the texts that the view model asked or showed.</summary>
-    private sealed class FakeDialogs : IAsmEditorDialogs
+    internal sealed class FakeDialogs : IAsmEditorDialogs
     {
         public Queue<object?> Answers { get; } = new();
 
@@ -131,10 +131,10 @@ public sealed class AsmEditorViewModelTests
     }
 
     /// <summary>One call of the save target: <c>save</c> (with overwrite) or <c>override</c> (with the path), and what it got.</summary>
-    private sealed record SaveCall(string What, bool Overwrite, string? Path, byte[] Document, IReadOnlyList<(ResourceKey Key, byte[] Data)> Tuning);
+    internal sealed record SaveCall(string What, bool Overwrite, string? Path, byte[] Document, IReadOnlyList<(ResourceKey Key, byte[] Data)> Tuning);
 
     /// <summary>Results in a queue (Saved when it is empty), and the calls that the view model made.</summary>
-    private sealed class FakeSaveTarget(AsmPackageKind kind) : IAsmSaveTarget
+    internal sealed class FakeSaveTarget(AsmPackageKind kind) : IAsmSaveTarget
     {
         public AsmPackageKind Kind => kind;
 

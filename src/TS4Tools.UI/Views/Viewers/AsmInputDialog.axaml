@@ -1,0 +1,35 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d" d:DesignWidth="420" d:DesignHeight="200"
+        x:Class="TS4Tools.UI.Views.Viewers.AsmInputDialog"
+        Width="420"
+        SizeToContent="Height"
+        CanResize="False"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner">
+    <!-- Source: legacy_references/Sims4Tools/s4pi Wrappers/TextResource/TextResources.txt line 4 (0x02D5DF13 "JAZZ tuning").
+         Legacy has no counterpart: it cannot edit a state machine. The input dialog of the editor is a TS4Tools addition. -->
+    <Window.Styles>
+        <Style Selector="TextBlock.problem">
+            <Setter Property="Foreground" Value="{DynamicResource SystemControlErrorTextForegroundBrush}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="TextBlock.hint">
+            <Setter Property="Opacity" Value="0.7" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+    </Window.Styles>
+
+    <StackPanel Margin="16" Spacing="12">
+        <!-- One row for each field (code-behind). -->
+        <StackPanel Name="FieldsPanel" Spacing="12" />
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,4,0,0">
+            <Button Name="OkButton" Content="OK" IsDefault="True" MinWidth="72" HorizontalContentAlignment="Center" />
+            <Button Name="CancelButton" Content="Cancel" IsCancel="True" MinWidth="72" HorizontalContentAlignment="Center" />
+        </StackPanel>
+    </StackPanel>
+</Window>

@@ -33,8 +33,14 @@ public sealed partial class AsmViewerViewModel
     [ObservableProperty]
     private AsmConnectionViewModel? _selectedConnection;
 
-    /// <summary>The questions of the editor. The window sets its dialogs here; a view-only view model never asks.</summary>
+    /// <summary>
+    /// The questions of the editor. The window sets its dialogs here when <see cref="HasDialogs"/> is false; a view-only
+    /// view model never asks.
+    /// </summary>
     public IAsmEditorDialogs Dialogs { get; set; }
+
+    /// <summary>False while <see cref="Dialogs"/> is the default that asks nothing and answers "cancel".</summary>
+    public bool HasDialogs => Dialogs is not NoDialogs;
 
     /// <summary>
     /// The clip names of the open package, which the main window reads from its clip resources. With the clips of the
@@ -52,7 +58,8 @@ public sealed partial class AsmViewerViewModel
 
     public bool CanRedo => IsEditable && _session!.CanRedo;
 
-    private bool IsGamePackage => _saveTarget?.Kind == AsmPackageKind.Game;
+    /// <summary>True when the state machine is in a game package: a save goes into an override package.</summary>
+    public bool IsGamePackage => _saveTarget?.Kind == AsmPackageKind.Game;
 
     [RelayCommand(CanExecute = nameof(CanUndo))]
     private void Undo()

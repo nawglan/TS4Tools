@@ -20,8 +20,8 @@ namespace TS4Tools.UI.Tests;
 public sealed class AsmViewerWindowTests
 {
     /// <summary>
-    /// Set this environment variable to a file path to save a picture of the window with state <c>Wave</c> selected.
-    /// A normal test run writes no file.
+    /// Set this environment variable to a file path to save a picture of the editor window with state <c>Wave</c>
+    /// selected. A normal test run writes no file.
     /// </summary>
     private const string PictureVariable = "TS4TOOLS_ASM_VIEWER_PNG";
 
@@ -36,8 +36,9 @@ public sealed class AsmViewerWindowTests
     private static List<Button> NodeButtons(Window window) =>
         [.. window.GetVisualDescendants().OfType<Button>().Where(b => b.DataContext is AsmNodeViewModel)];
 
+    /// <summary>The lines that show. Each line also has a wide line that nobody sees, for a click (class <c>hit</c>).</summary>
     private static int ConnectionPaths(Window window) =>
-        window.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Count(p => p.DataContext is AsmConnectionViewModel);
+        window.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Count(p => p.DataContext is AsmConnectionViewModel && !p.Classes.Contains("hit"));
 
     [Theory]
     [MemberData(nameof(Forms))]
@@ -65,6 +66,29 @@ public sealed class AsmViewerWindowTests
 
                 window.GetVisualDescendants().OfType<TreeViewItem>().Should().NotBeEmpty();
                 viewModel.SelectedNode!.Name.Should().Be("Wave");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+    [Fact]
+    public Task EditorWindow_ShowsTheEditControls_WithWaveSelected() =>
+        HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
+        {
+            var session = new AsmEditSession(Encoding.UTF8.GetBytes(AsmViewerViewModelTests.Machine), AsmEditorViewModelTests.Instance, []);
+            var viewModel = new AsmViewerViewModel(session, "key", AsmEditorViewModelTests.AllClips, new AsmEditorViewModelTests.FakeDialogs(),
+                new AsmEditorViewModelTests.FakeSaveTarget(AsmPackageKind.Mod), editable: true);
+            var window = new AsmViewerWindow(viewModel);
+            try
+            {
+                window.Show();
+                window.UpdateLayout();
+                viewModel.SelectStateCommand.Execute("Wave");
+                window.UpdateLayout();
+
+                window.GetVisualDescendants().OfType<Button>().Should().Contain(b => b.Content as string == "+ Choice" && b.IsEffectivelyVisible);
                 SavePictureIfAsked(window);
             }
             finally

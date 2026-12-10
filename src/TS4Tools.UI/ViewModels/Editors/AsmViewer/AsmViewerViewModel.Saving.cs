@@ -26,6 +26,12 @@ public sealed partial class AsmViewerViewModel
     /// <summary>True when the save commands can run: the view model is editable and has a save target.</summary>
     public bool CanSave => IsEditable && _saveTarget is not null;
 
+    /// <summary>The text of <see cref="SaveCommand"/>: <c>Save as override</c> for a game package, else <c>Save</c>.</summary>
+    public string SaveText => IsGamePackage ? "Save as override" : "Save";
+
+    /// <summary>True when <see cref="SaveAsOverrideCommand"/> is a command of its own: a mod package that can save.</summary>
+    public bool OffersSaveAsOverride => CanSave && !IsGamePackage;
+
     /// <summary>
     /// Asks before a window with edits that are not saved closes: save, discard or cancel.
     /// </summary>

@@ -86,15 +86,63 @@
             <Setter Property="Canvas.Top" Value="{Binding Y}" />
         </Style>
 
+        <!-- The handle on the right side of a box: a drag from it to another box adds a connection. -->
+        <Style Selector="Ellipse.handle">
+            <Setter Property="Width" Value="12" />
+            <Setter Property="Height" Value="12" />
+            <Setter Property="Fill" Value="{DynamicResource SystemControlBackgroundAltHighBrush}" />
+            <Setter Property="Stroke" Value="{DynamicResource SystemControlHighlightAccentBrush}" />
+            <Setter Property="StrokeThickness" Value="2" />
+            <Setter Property="Cursor" Value="Cross" />
+        </Style>
+        <Style Selector="Ellipse.handle:pointerover">
+            <Setter Property="Fill" Value="{DynamicResource SystemControlHighlightAccentBrush}" />
+        </Style>
+
+        <!-- The small buttons of the inspector and of the actors and parameters. -->
+        <Style Selector="Button.small">
+            <Setter Property="Padding" Value="8,1" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
         <Style Selector="TreeView.content TreeViewItem" x:DataType="vm:AsmTreeItemViewModel">
             <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
             <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}" />
         </Style>
     </Window.Styles>
 
-    <Grid RowDefinitions="Auto,3*,Auto,*,Auto">
-        <!-- Top row: copy and zoom. -->
-        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="6" Margin="8,6">
+    <Window.KeyBindings>
+        <KeyBinding Gesture="Ctrl+S" Command="{Binding SaveCommand}" />
+        <KeyBinding Gesture="Ctrl+Z" Command="{Binding UndoCommand}" />
+        <KeyBinding Gesture="Ctrl+Y" Command="{Binding RedoCommand}" />
+        <KeyBinding Gesture="Ctrl+Shift+Z" Command="{Binding RedoCommand}" />
+        <KeyBinding Gesture="Delete" Command="{Binding DeleteSelectionCommand}" />
+    </Window.KeyBindings>
+
+    <Grid RowDefinitions="Auto,Auto,3*,Auto,Auto,*,Auto">
+        <!-- Why the window is for viewing only. -->
+        <Border Grid.Row="0" Padding="8,6" Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}"
+                IsVisible="{Binding ViewOnlyReason, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <TextBlock Text="{Binding ViewOnlyReason}" TextWrapping="Wrap" FontWeight="SemiBold" />
+        </Border>
+
+        <!-- Top row: the edit commands, then copy and zoom. -->
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6" Margin="8,6">
+            <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding IsEditable}">
+                <Button Content="{Binding SaveText}" Command="{Binding SaveCommand}" IsVisible="{Binding CanSave}"
+                        ToolTip.Tip="Save the edits (Ctrl+S)" />
+                <Button Content="Save as override…" Command="{Binding SaveAsOverrideCommand}"
+                        IsVisible="{Binding OffersSaveAsOverride}"
+                        ToolTip.Tip="Save the edits into another package, as an override of this state machine" />
+                <Button Content="Undo" Command="{Binding UndoCommand}" ToolTip.Tip="Undo the last edit (Ctrl+Z)" />
+                <Button Content="Redo" Command="{Binding RedoCommand}" ToolTip.Tip="Redo (Ctrl+Y or Ctrl+Shift+Z)" />
+                <Border Width="1" Margin="4,4" Background="{DynamicResource SystemControlForegroundBaseMediumLowBrush}" />
+                <Button Content="+ State" Command="{Binding AddStateCommand}" ToolTip.Tip="Add a state with one actor and one clip" />
+                <Button Content="+ Actor" Command="{Binding AddActorCommand}" ToolTip.Tip="Add an actor" />
+                <Button Content="+ Parameter" Command="{Binding AddParameterCommand}" ToolTip.Tip="Add a parameter" />
+                <Border Width="1" Margin="4,4" Background="{DynamicResource SystemControlForegroundBaseMediumLowBrush}" />
+            </StackPanel>
             <Button Content="Copy as Mermaid" Command="{Binding CopyMermaidCommand}"
                     ToolTip.Tip="Copy the diagram as Mermaid text" />
             <Button Content="−" Command="{Binding ZoomOutCommand}" Margin="12,0,0,0" MinWidth="32"
@@ -108,7 +156,7 @@
                     ToolTip.Tip="Zoom in (Ctrl+mouse wheel)" AutomationProperties.Name="Zoom in" />
         </StackPanel>
 
-        <Grid Grid.Row="1" ColumnDefinitions="2*,Auto,3*">
+        <Grid Grid.Row="2" ColumnDefinitions="2*,Auto,3*">
             <!-- Diagram: the lines below, the boxes above. -->
             <ScrollViewer Grid.Column="0" Name="DiagramScroller" Background="Transparent"
                           HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
@@ -124,12 +172,30 @@
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:AsmConnectionViewModel">
-                                    <Path Data="{Binding Converter={x:Static v:AsmViewerConverters.ConnectionGeometry}}"
-                                          Stroke="{DynamicResource SystemControlForegroundBaseMediumBrush}"
-                                          StrokeThickness="1.5" />
+                                    <Panel>
+                                        <!-- A wide line that nobody sees: a click near the line selects it (code-behind). -->
+                                        <Path Classes="hit" Stroke="Transparent" StrokeThickness="10"
+                                              Data="{Binding Converter={x:Static v:AsmViewerConverters.ConnectionGeometry}}">
+                                            <Path.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="Remove"
+                                                              Command="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).RemoveConnectionCommand}"
+                                                              CommandParameter="{Binding}" />
+                                                </ContextMenu>
+                                            </Path.ContextMenu>
+                                        </Path>
+                                        <Path Data="{Binding Converter={x:Static v:AsmViewerConverters.ConnectionGeometry}}"
+                                              Stroke="{DynamicResource SystemControlForegroundBaseMediumBrush}"
+                                              StrokeThickness="1.5" IsHitTestVisible="False" />
+                                    </Panel>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
+                        <!-- The selected line, drawn thicker over the others. -->
+                        <Path Name="SelectedLine" IsHitTestVisible="False"
+                              Data="{Binding SelectedConnection, Converter={x:Static v:AsmViewerConverters.ConnectionGeometry}}"
+                              IsVisible="{Binding SelectedConnection, Converter={x:Static ObjectConverters.IsNotNull}}"
+                              Stroke="{DynamicResource SystemControlHighlightAccentBrush}" StrokeThickness="3" />
                         <ItemsControl Classes="nodes" ItemsSource="{Binding Nodes}"
                                       Width="{Binding CanvasWidth}" Height="{Binding CanvasHeight}">
                             <ItemsControl.ItemsPanel>
@@ -139,6 +205,7 @@
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:AsmNodeViewModel">
+                                    <Panel Width="{Binding Width}" Height="{Binding Height}">
                                     <Button Classes="node"
                                             Classes.entry="{Binding Kind, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AsmNodeKind.Entry}}"
                                             Classes.exit="{Binding Kind, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AsmNodeKind.Exit}}"
@@ -158,10 +225,44 @@
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
+                                        <!-- Only for an editable state and for entry: see OnContextRequested. -->
+                                        <Button.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="Rename…" CommandParameter="{Binding Name}"
+                                                          Command="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).RenameStateCommand}"
+                                                          IsVisible="{Binding Kind, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AsmNodeKind.State}}" />
+                                                <MenuItem Header="Clone…" CommandParameter="{Binding Name}"
+                                                          Command="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).CloneStateCommand}"
+                                                          IsVisible="{Binding Kind, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AsmNodeKind.State}}" />
+                                                <MenuItem Header="Remove" CommandParameter="{Binding Name}"
+                                                          Command="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).RemoveStateCommand}"
+                                                          IsVisible="{Binding Kind, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AsmNodeKind.State}}" />
+                                                <MenuItem Header="Connect to…" CommandParameter="{Binding Name}"
+                                                          Command="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).AddConnectionCommand}" />
+                                                <MenuItem Header="Add selector…" CommandParameter="{Binding Name}"
+                                                          Command="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).AddSelectorCommand}"
+                                                          IsVisible="{Binding Kind, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:AsmNodeKind.State}}" />
+                                            </ContextMenu>
+                                        </Button.ContextMenu>
                                     </Button>
+                                    <!-- A drag from the handle to another box adds a connection (code-behind). -->
+                                    <Ellipse Classes="handle" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,-6,0"
+                                             ToolTip.Tip="Drag to another state to add a connection">
+                                        <Ellipse.IsVisible>
+                                            <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                                <Binding Path="$parent[Window].((vm:AsmViewerViewModel)DataContext).IsEditable" />
+                                                <Binding Path="Kind" Converter="{x:Static ObjectConverters.NotEqual}" ConverterParameter="{x:Static vm:AsmNodeKind.Exit}" />
+                                                <Binding Path="Kind" Converter="{x:Static ObjectConverters.NotEqual}" ConverterParameter="{x:Static vm:AsmNodeKind.NotDeclared}" />
+                                            </MultiBinding>
+                                        </Ellipse.IsVisible>
+                                    </Ellipse>
+                                    </Panel>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
+                        <!-- The line of a drag from a handle, which follows the pointer. -->
+                        <Line Name="DragLine" IsVisible="False" IsHitTestVisible="False"
+                              Stroke="{DynamicResource SystemControlHighlightAccentBrush}" StrokeThickness="2" StrokeDashArray="4,3" />
                     </Canvas>
                 </LayoutTransformControl>
             </ScrollViewer>
@@ -174,7 +275,23 @@
                            IsVisible="{Binding SelectedNode, Converter={x:Static ObjectConverters.IsNull}}" />
                 <DockPanel IsVisible="{Binding SelectedNode, Converter={x:Static ObjectConverters.IsNotNull}}">
                     <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,6">
-                        <SelectableTextBlock Text="{Binding StateHeader}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4" Margin="8,0,0,0" VerticalAlignment="Top">
+                                <StackPanel.IsVisible>
+                                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                    <Binding Path="IsEditable" />
+                                    <Binding Path="SelectedNode.Kind" Converter="{x:Static ObjectConverters.Equal}" ConverterParameter="{x:Static vm:AsmNodeKind.State}" FallbackValue="False" />
+                                </MultiBinding>
+                                </StackPanel.IsVisible>
+                                <Button Classes="small" Content="Rename" Command="{Binding RenameStateCommand}" CommandParameter="{Binding SelectedNode.Name}"
+                                        ToolTip.Tip="Rename the state, in the state machine and in the tuning of the package" />
+                                <Button Classes="small" Content="Clone" Command="{Binding CloneStateCommand}" CommandParameter="{Binding SelectedNode.Name}"
+                                        ToolTip.Tip="Add a copy of the state" />
+                                <Button Classes="small" Content="Remove" Command="{Binding RemoveStateCommand}" CommandParameter="{Binding SelectedNode.Name}"
+                                        ToolTip.Tip="Remove the state and its connections" />
+                            </StackPanel>
+                            <SelectableTextBlock Text="{Binding StateHeader}" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        </DockPanel>
                         <TextBlock Text="{Binding ActorsText}" TextWrapping="Wrap"
                                    IsVisible="{Binding ActorsText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                         <TextBlock Text="From:" Opacity="0.7" />
@@ -192,7 +309,18 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
-                        <TextBlock Text="To:" Opacity="0.7" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="To:" Opacity="0.7" VerticalAlignment="Center" />
+                            <Button Classes="small" Content="+ Connection" Command="{Binding AddConnectionCommand}"
+                                    CommandParameter="{Binding SelectedNode.Name}" ToolTip.Tip="Add a connection from this state">
+                                <Button.IsVisible>
+                                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                        <Binding Path="IsEditable" />
+                                        <Binding Path="SelectedNode.Kind" Converter="{x:Static ObjectConverters.NotEqual}" ConverterParameter="{x:Static vm:AsmNodeKind.Exit}" FallbackValue="False" />
+                                    </MultiBinding>
+                                </Button.IsVisible>
+                            </Button>
+                        </StackPanel>
                         <ItemsControl ItemsSource="{Binding ConnectionsTo}">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate>
@@ -218,6 +346,29 @@
                                     <TextBlock Text="{Binding SharedText, StringFormat='◆ {0}'}" Opacity="0.7"
                                                VerticalAlignment="Center"
                                                IsVisible="{Binding SharedText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                                    <!-- The commands that the item allows. All are hidden in a window for viewing only. -->
+                                    <Button Classes="small" Content="Set clip…" IsVisible="{Binding CanSetClip}" CommandParameter="{Binding}"
+                                            Command="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).SetClipCommand}" />
+                                    <Button Classes="small" Content="Own copy" IsVisible="{Binding CanUnshare}" CommandParameter="{Binding}"
+                                            Command="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).UnshareChoiceCommand}"
+                                            ToolTip.Tip="Give the choice its own copy of the content that it shares" />
+                                    <Button Classes="small" Content="+ Choice" IsVisible="{Binding CanAddChoice}" CommandParameter="{Binding}"
+                                            Command="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).AddChoiceCommand}" />
+                                    <Button Classes="small" Content="Remove" IsVisible="{Binding CanRemove}" CommandParameter="{Binding}"
+                                            Command="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).RemoveChoiceCommand}" />
+                                    <!-- The same commands. Not opened for an item without one: see OnContextRequested. -->
+                                    <StackPanel.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Header="Set clip…" IsVisible="{Binding CanSetClip}" CommandParameter="{Binding}"
+                                                      Command="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).SetClipCommand}" />
+                                            <MenuItem Header="Own copy" IsVisible="{Binding CanUnshare}" CommandParameter="{Binding}"
+                                                      Command="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).UnshareChoiceCommand}" />
+                                            <MenuItem Header="+ Choice" IsVisible="{Binding CanAddChoice}" CommandParameter="{Binding}"
+                                                      Command="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).AddChoiceCommand}" />
+                                            <MenuItem Header="Remove" IsVisible="{Binding CanRemove}" CommandParameter="{Binding}"
+                                                      Command="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).RemoveChoiceCommand}" />
+                                        </ContextMenu>
+                                    </StackPanel.ContextMenu>
                                 </StackPanel>
                             </TreeDataTemplate>
                         </TreeView.ItemTemplate>
@@ -226,10 +377,66 @@
             </Panel>
         </Grid>
 
-        <GridSplitter Grid.Row="2" Height="4" ResizeDirection="Rows" />
+        <GridSplitter Grid.Row="3" Height="4" ResizeDirection="Rows" />
+
+        <!-- The actors and the parameters, each with its commands. -->
+        <Grid Grid.Row="4" ColumnDefinitions="*,*" Margin="8,4,8,0">
+            <DockPanel Grid.Column="0" Margin="0,0,8,0">
+                <TextBlock DockPanel.Dock="Left" Text="Actors:" Opacity="0.7" Margin="0,2,8,0" VerticalAlignment="Top" />
+                <ScrollViewer MaxHeight="96" HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl ItemsSource="{Binding Actors}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:AsmNamedItemViewModel">
+                                <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,12,4">
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding Detail, StringFormat='({0})'}" Opacity="0.7" VerticalAlignment="Center" />
+                                    <Button Classes="small" Content="Rename" CommandParameter="{Binding Name}"
+                                            Command="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).RenameActorCommand}"
+                                            IsVisible="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).IsEditable}"
+                                            ToolTip.Tip="Rename the actor, in the state machine and in the tuning of the package" />
+                                    <Button Classes="small" Content="Remove" CommandParameter="{Binding Name}"
+                                            Command="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).RemoveActorCommand}"
+                                            IsVisible="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).IsEditable}"
+                                            ToolTip.Tip="Remove the actor (only when nothing uses it)" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </DockPanel>
+            <DockPanel Grid.Column="1">
+                <TextBlock DockPanel.Dock="Left" Text="Parameters:" Opacity="0.7" Margin="0,2,8,0" VerticalAlignment="Top" />
+                <ScrollViewer MaxHeight="96" HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl ItemsSource="{Binding Parameters}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:AsmNamedItemViewModel">
+                                <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,12,4">
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding Detail, StringFormat='({0})'}" Opacity="0.7" VerticalAlignment="Center" />
+                                    <Button Classes="small" Content="Remove" CommandParameter="{Binding Name}"
+                                            Command="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).RemoveParameterCommand}"
+                                            IsVisible="{Binding $parent[Window].((vm:AsmViewerViewModel)DataContext).IsEditable}"
+                                            ToolTip.Tip="Remove the parameter (only when no selector uses it)" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </DockPanel>
+        </Grid>
 
         <!-- Problems of the checker. -->
-        <DockPanel Grid.Row="3" Margin="8,4">
+        <DockPanel Grid.Row="5" Margin="8,4">
             <TextBlock DockPanel.Dock="Top" Text="{Binding ProblemsNote}" TextWrapping="Wrap" Opacity="0.7"
                        Margin="0,0,0,4" />
             <TextBlock DockPanel.Dock="Top" Text="No problems found" IsVisible="{Binding HasNoProblems}" />
@@ -251,7 +458,7 @@
         </DockPanel>
 
         <!-- Status line. -->
-        <Border Grid.Row="4" Padding="8,4" Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
+        <Border Grid.Row="6" Padding="8,4" Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
             <TextBlock Text="{Binding StatusText}" FontSize="11" />
         </Border>
     </Grid>
