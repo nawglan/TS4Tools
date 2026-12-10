@@ -360,6 +360,84 @@ public class AsmCommandTests
     }
 
     [Fact]
+    public async Task SetControllerClip_ChangesTheFile_AndDryRunWritesNothing()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, _) = Folder(scratch, SelectorMachine);
+
+        var dry = await CliRunner.RunAsync("asm", "set-controller-clip", dir, "Wave", "1", "--clip", "new_x", "--dry-run");
+        string untouched = await File.ReadAllTextAsync(machineFile, TestContext.Current.CancellationToken);
+        var run = await CliRunner.RunAsync("asm", "set-controller-clip", dir, "Wave", "#1", "--clip", "new_x");
+
+        dry.ExitCode.Should().Be(0, dry.Out + dry.Err);
+        dry.Out.Should().Contain("would change: state 'Wave': controller '1' plays 'new_x' in 1 controller(s), 1 Reference(s) replaced by a copy of the shared content");
+        untouched.Should().NotContain("new_x");
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Out.Should().Contain("state 'Wave': controller '#1' plays 'new_x' in 1 controller(s), 1 Reference(s) replaced");
+        string text = await File.ReadAllTextAsync(machineFile, TestContext.Current.CancellationToken);
+        text.Should().Contain("clip=new_x").And.Contain("clip=a_wave_x", "the choice that pointed at the controller keeps the old clip").And.NotContain("Reference");
+    }
+
+    [Fact]
+    public async Task SetControllerClip_RejectsWrongUsage_AndAMissingController()
+    {
+        using var scratch = new Scratch();
+        var (dir, _, _) = Folder(scratch);
+
+        var noClip = await CliRunner.RunAsync("asm", "set-controller-clip", dir, "Wave", "#1");
+        var wrongOption = await CliRunner.RunAsync("asm", "set-controller-clip", dir, "Wave", "#1", "--clip", "new_x", "--selector", "x:age");
+        var missing = await CliRunner.RunAsync("asm", "set-controller-clip", dir, "Wave", "#2", "--clip", "new_x");
+
+        noClip.ExitCode.Should().Be(2);
+        noClip.Err.Should().Contain("'asm set-controller-clip' needs --clip <clip>");
+        wrongOption.ExitCode.Should().Be(2);
+        wrongOption.Err.Should().Contain("option --selector is not used by 'asm set-controller-clip'");
+        missing.ExitCode.Should().NotBe(0);
+        missing.Err.Should().Contain("state 'Wave' has no controller '#2'; it has: #1");
+    }
+
+    [Fact]
+    public async Task Selectors_ListsTheControllersOfAStateThatAreNotInASelector()
+    {
+        using var scratch = new Scratch();
+        var (dir, _, _) = Folder(scratch, Machine.Replace("mask=\"\"", "mask=\"\" unique_id=\"5\"", StringComparison.Ordinal));
+
+        var run = await CliRunner.RunAsync("asm", "selectors", dir);
+        var json = await CliRunner.RunAsync("asm", "selectors", dir, "--json");
+
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Out.Should().Contain("  state Wave").And.Contain("    controller #1 (unique_id 5): clip a_wave_x");
+        json.ExitCode.Should().Be(0, json.Out + json.Err);
+        using var document = System.Text.Json.JsonDocument.Parse(json.Out);
+        var state = document.RootElement.EnumerateArray().Single().GetProperty("states").EnumerateArray().Single();
+        state.GetProperty("selectors").GetArrayLength().Should().Be(0);
+        var controller = state.GetProperty("controllers").EnumerateArray().Single();
+        controller.GetProperty("index").GetInt32().Should().Be(1);
+        controller.GetProperty("uniqueId").GetString().Should().Be("5");
+        controller.GetProperty("clip").GetString().Should().Be("a_wave_x");
+        controller.GetProperty("expression").GetString().Should().Be("@ClipController(clip=a_wave_x, loop_count=#1)");
+    }
+
+    [Fact]
+    public async Task Selectors_LeavesOutTheControllersInASelector_AndTheClipOfAParameter()
+    {
+        using var scratch = new Scratch();
+        var (dir, _, _) = Folder(scratch, SelectorMachine.Replace("<ParameterSelector", "<Controller target=\"x\" controller=\"@ClipController(clip={x:clip})\" /><ParameterSelector", StringComparison.Ordinal));
+
+        var run = await CliRunner.RunAsync("asm", "selectors", dir);
+        var json = await CliRunner.RunAsync("asm", "selectors", dir, "--json");
+
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Out.Should().Contain("    controller #1: @ClipController(clip={x:clip})").And.NotContain("controller #2");
+        using var document = System.Text.Json.JsonDocument.Parse(json.Out);
+        var controller = document.RootElement.EnumerateArray().Single().GetProperty("states").EnumerateArray().Single()
+            .GetProperty("controllers").EnumerateArray().Single();
+        controller.GetProperty("index").GetInt32().Should().Be(1);
+        controller.TryGetProperty("uniqueId", out _).Should().BeFalse();
+        controller.TryGetProperty("clip", out _).Should().BeFalse("the clip comes from a parameter");
+    }
+
+    [Fact]
     public async Task Check_BrokenConnection_ExitsOne_AndNamesTheKeyAndTheLine()
     {
         using var scratch = new Scratch();

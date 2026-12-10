@@ -40,6 +40,14 @@ public sealed record AsmSelector(int Index, string Kind, string? Parameter, stri
 /// </param>
 public readonly record struct AsmChoiceEdit(int Choice, int Controllers, int Copies);
 
+/// <summary>One <c>Controller</c> of a state.</summary>
+/// <param name="Index">The position among the controllers of the state in document order, from 1 (the <c>#n</c> of an edit).</param>
+/// <param name="Id">The <c>unique_id</c> of the controller, or null.</param>
+/// <param name="InSelector">True when a selector of the state holds the controller.</param>
+/// <param name="Controller">The controller.</param>
+/// <param name="Element">The XML element.</param>
+public sealed record AsmStateController(int Index, string? Id, bool InSelector, AsmController Controller, XElement Element);
+
 public sealed partial class AsmDocument
 {
     private const string RandomSelectorName = "RandomSelector";
@@ -255,6 +263,131 @@ public sealed partial class AsmDocument
         return Expand(target, _ => true, []);
     }
 
+    /// <summary>
+    /// The controllers of a state, in document order, also those in a selector. A controller in editor data is not
+    /// listed, and neither is content that the state plays through a <c>Reference</c>.
+    /// </summary>
+    /// <exception cref="AsmEditException">The state does not exist.</exception>
+    public IReadOnlyList<AsmStateController> ControllersOf(string state)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(state);
+        var result = new List<AsmStateController>();
+        foreach (var element in StateBodies(state).SelectMany(GameElements).Where(e => e.Name == "Controller"))
+        {
+            bool inSelector = element.Ancestors().TakeWhile(a => a.Name != "State").Any(a => SelectorElements.Contains(a.Name.LocalName));
+            result.Add(new AsmStateController(result.Count + 1, (string?)element.Attribute("unique_id"), inSelector, ReadController(element), element));
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Sets the clip of one controller of a state, and of nothing else. A <c>Reference</c> outside the controller
+    /// that points at it, or at an element that holds it below the state (a shared selector), is first replaced by
+    /// a copy of what it points at, which keeps the old clip. To change a clip in all places, use
+    /// <see cref="ReplaceClip"/>.
+    /// </summary>
+    /// <param name="state">The state that holds the controller.</param>
+    /// <param name="controller">
+    /// The controller: its <c>unique_id</c>, or <c>#n</c> (its <see cref="AsmStateController.Index"/>). A number is a
+    /// position: an edit that adds or copies content of the state can change it. A <c>unique_id</c> does not change.
+    /// </param>
+    /// <param name="newClip">The clip to play.</param>
+    /// <returns>
+    /// The <see cref="AsmStateController.Index"/> of the controller, with the controllers (0 or 1) and copies that
+    /// changed. Both are 0, and the document does not change, when the controller plays <paramref name="newClip"/>
+    /// already.
+    /// </returns>
+    /// <exception cref="AsmEditException">
+    /// The state or the controller is not found, several controllers of the state have the <c>unique_id</c>, the
+    /// clip name is not valid, the controller plays no clip name (its clip comes from a parameter), or a
+    /// <c>Reference</c> outside the controller points at a <c>unique_id</c> that the controller or an element that
+    /// holds it shares with another element.
+    /// </exception>
+    public AsmChoiceEdit SetControllerClip(string state, string controller, string newClip)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(controller);
+        ArgumentException.ThrowIfNullOrEmpty(newClip);
+        if (!IsClipName(newClip))
+            throw new AsmEditException($"'{newClip}' is not a valid clip name");
+        var target = FindController(state, controller);
+        if (!target.Controller.HasClipName)
+        {
+            throw new AsmEditException(target.Controller.Clip is { Length: > 0 } clip
+                ? $"controller '{controller}' of state '{state}' plays no clip name: its clip is '{clip}', which a parameter gives"
+                : $"controller '{controller}' of state '{state}' plays no clip name");
+        }
+        string old = target.Controller.Clip!;
+        if (string.Equals(old, newClip, StringComparison.Ordinal))
+            return new AsmChoiceEdit(target.Index, 0, 0);
+
+        // Resolve first and change after, so that a failure leaves the document as it was.
+        var shared = SharedWith(target.Element, withContent: false);
+        foreach (var (reference, targets) in shared)
+        {
+            if (targets.Count > 1)
+            {
+                throw new AsmEditException(
+                    $"a Reference outside the controller points at unique_id '{Attr(reference, "target")}', which {targets.Count} elements have; give them different unique_id values first");
+            }
+        }
+        // Each other place that plays the controller gets its own copy, with the old clip, so that it plays as before.
+        foreach (var (reference, targets) in shared)
+            ReplaceWithCopy(reference, targets[0]);
+        SetClipOf(target.Element, old, newClip);
+        return new AsmChoiceEdit(target.Index, 1, shared.Count);
+    }
+
+    private AsmStateController FindController(string state, string controller)
+    {
+        var all = ControllersOf(state);
+        if (all.Count == 0)
+            throw new AsmEditException($"state '{state}' has no controller");
+        List<AsmStateController> found;
+        if (controller.StartsWith('#'))
+        {
+            found = int.TryParse(controller.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out int number) && number >= 1 && number <= all.Count
+                ? [all[number - 1]]
+                : [];
+        }
+        else
+        {
+            found = [.. all.Where(c => c.Id == controller)];
+        }
+        return found.Count switch
+        {
+            1 => found[0],
+            0 => throw new AsmEditException($"state '{state}' has no controller '{controller}'; it has: {Describe(all)}"),
+            _ => throw new AsmEditException(string.Create(CultureInfo.InvariantCulture,
+                $"unique_id '{controller}' names {found.Count} controllers of state '{state}'; use the number: {Describe(found)}")),
+        };
+    }
+
+    private static string Describe(IEnumerable<AsmStateController> controllers) =>
+        string.Join(", ", controllers.Select(c => string.Create(CultureInfo.InvariantCulture,
+            $"#{c.Index}{(c.Id is null ? "" : $" (unique_id {c.Id})")}")));
+
+    /// <summary>
+    /// Sets the first <c>clip</c> argument of a controller that is <paramref name="oldClip"/> (in any letter case)
+    /// to <paramref name="newClip"/>, and keeps the rest of the expression as it is.
+    /// </summary>
+    /// <returns>True when the expression changed.</returns>
+    private static bool SetClipOf(XElement controller, string oldClip, string newClip)
+    {
+        string expression = Attr(controller, "controller");
+        if (!TrySplitExpression(expression, out _, out var parts))
+            return false;
+        foreach (var (name, value, start, length) in parts)
+        {
+            if (name != "clip" || !string.Equals(value, oldClip, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (string.Equals(value, newClip, StringComparison.Ordinal))
+                return false;
+            controller.SetAttributeValue("controller", string.Concat(expression.AsSpan(0, start), newClip, expression.AsSpan(start + length)));
+            return true;
+        }
+        return false;
+    }
+
     /// <summary>The work of <see cref="SetChoiceClip"/> on a choice element.</summary>
     private (int Controllers, int Copies) SetClip(XElement target, string newClip, string? oldClip)
     {
@@ -303,24 +436,7 @@ public sealed partial class AsmDocument
             }
         }
 
-        int changed = 0;
-        foreach (var controller in GameElements(target).Where(e => e.Name == "Controller").ToList())
-        {
-            string expression = Attr(controller, "controller");
-            if (!TrySplitExpression(expression, out _, out var parts))
-                continue;
-            foreach (var (name, value, start, length) in parts)
-            {
-                if (name != "clip" || !string.Equals(value, old, StringComparison.OrdinalIgnoreCase))
-                    continue;
-                if (!string.Equals(value, newClip, StringComparison.Ordinal))
-                {
-                    controller.SetAttributeValue("controller", string.Concat(expression.AsSpan(0, start), newClip, expression.AsSpan(start + length)));
-                    changed++;
-                }
-                break;
-            }
-        }
+        int changed = GameElements(target).Where(e => e.Name == "Controller").ToList().Count(c => SetClipOf(c, old, newClip));
         return (changed, copies);
     }
 

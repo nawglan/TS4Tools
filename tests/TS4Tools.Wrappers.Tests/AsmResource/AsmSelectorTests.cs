@@ -575,6 +575,71 @@ public class AsmSelectorTests
     }
 
     [Fact]
+    public void ControllersOf_ListsTheControllersOfAState_WithTheirNumbers()
+    {
+        var document = AsmTestData.Parse(Machine);
+        document.ControllersOf("Bow").Should().ContainSingle().Which.Should().BeEquivalentTo(new { Index = 1, Id = "5", InSelector = false });
+        document.ControllersOf("Wave").Select(c => (c.Index, c.Id, c.InSelector)).Should().Equal((1, "1", true), (2, "2", true));
+        document.ControllersOf("Bow")[0].Controller.Clip.Should().Be("a_bow_x");
+        FluentActions.Invoking(() => document.ControllersOf("Gone")).Should().Throw<AsmEditException>().WithMessage("*state 'Gone' does not exist*");
+    }
+
+    [Fact]
+    public void SetControllerClip_ChangesOnlyThatController_AndGivesAReferrerACopy()
+    {
+        var document = AsmTestData.Parse(Machine);
+        document.SetControllerClip("Wave", "1", "c_wave_big_x").Should().Be(new AsmChoiceEdit(1, 1, 1));
+        document.ClipNames.Should().Contain(["c_wave_big_x", "c_wave_x"], "the choice that pointed at the controller keeps the old clip");
+        Edited(document).Should().NotContain("<Reference");
+        ShouldHaveNoError(document);
+
+        AsmTestData.Parse(Machine).SetControllerClip("Bow", "#1", "a_bow_big_x").Should().Be(new AsmChoiceEdit(1, 1, 0));
+    }
+
+    [Fact]
+    public void SetControllerClip_InASelectorThatAReferenceElsewherePlays_GivesThatReferenceACopyWithTheOldClip()
+    {
+        // Bow plays the random selector of Wave through a Reference; the edit of a controller in it must not reach Bow.
+        const string BowController = "<Controller target=\"x\" controller=\"@ClipController(clip=a_bow_x";
+        var document = AsmTestData.Parse(Machine.Replace(BowController, "<Reference target=\"4\" />" + BowController, StringComparison.Ordinal));
+
+        document.SetControllerClip("Wave", "#2", "new_x").Should().Be(new AsmChoiceEdit(2, 1, 1));
+
+        document.ControllersOf("Wave").Select(c => c.Controller.Clip).Should().Equal("c_wave_x", "new_x");
+        document.ControllersOf("Bow").Select(c => c.Controller.Clip).Should().Equal("a_wave_x", "a_bow_x");
+        ShouldHaveNoError(document);
+    }
+
+    [Fact]
+    public void SetControllerClip_Refusals_ChangeNothing()
+    {
+        var document = AsmTestData.Parse(Machine);
+        FluentActions.Invoking(() => document.SetControllerClip("Gone", "1", "x")).Should().Throw<AsmEditException>().WithMessage("*state 'Gone' does not exist*");
+        FluentActions.Invoking(() => document.SetControllerClip("Bow", "9", "x")).Should().Throw<AsmEditException>().WithMessage("*no controller '9'*#1*");
+        FluentActions.Invoking(() => document.SetControllerClip("Bow", "#2", "x")).Should().Throw<AsmEditException>().WithMessage("*no controller '#2'*#1*");
+        FluentActions.Invoking(() => document.SetControllerClip("Bow", "5", "bad name")).Should().Throw<AsmEditException>().WithMessage("*not a valid clip name*");
+        document.Xml.IsModified.Should().BeFalse();
+        document.SetControllerClip("Bow", "5", "a_bow_x").Should().Be(new AsmChoiceEdit(1, 0, 0));
+        document.Xml.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public void SetControllerClip_RefusesAControllerWhoseClipIsAParameter()
+    {
+        var document = AsmTestData.Parse(Machine.Replace("clip=a_bow_x", "clip={x:clip}", StringComparison.Ordinal));
+        FluentActions.Invoking(() => document.SetControllerClip("Bow", "5", "a_bow_big_x")).Should().Throw<AsmEditException>().WithMessage("*plays no clip name*");
+        document.Xml.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public void SetControllerClip_RefusesAUniqueIdThatSeveralControllersHave()
+    {
+        var document = AsmTestData.Parse(Machine.Replace("unique_id=\"2\"", "unique_id=\"1\"", StringComparison.Ordinal));
+        FluentActions.Invoking(() => document.SetControllerClip("Wave", "1", "new_x")).Should().Throw<AsmEditException>().WithMessage("*2 controllers*#1*#2*");
+        document.Xml.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
     public void ReferenceTargets_RefusesAnElementThatIsNotAReference()
     {
         var document = AsmTestData.Parse(Machine);

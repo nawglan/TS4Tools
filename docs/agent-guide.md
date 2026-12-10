@@ -649,13 +649,17 @@ A selector is the element of a state that chooses which clip plays. A `Parameter
 parameter (for example `x:age`), a `PostureSelector` by the posture of an actor, a `RandomSelector` by chance. Each
 has `Choice` elements, and a choice can hold a controller, another selector, or a `Reference` to content of another
 choice (shared content). `ts4tools asm selectors <path>... [--asm <name|key>] [--state <state>] [--json]` lists the
-selectors of each state with a number (`#n`) and, for each choice, its value and what it holds. With `--json`, the
+selectors of each state with a number (`#n`) and, for each choice, its value and what it holds. It also lists the
+controllers of each state that are not in a selector, with their number (`#n`, the position among all controllers of
+the state) and `unique_id`: `controller #1 (unique_id 5): clip a_bow_x`. With `--json`, the
 output is an array with one object for each state machine: `source`, `key`, `name` and `states`. A state machine
 that cannot be read has `source`, `key` and `error`, with no `name` and no `states`, and the exit code is 1. A state
-has `name` and `selectors`. A selector has `index`, `kind`, `parameter`, `uniqueId`, `depth` and `choices`. A choice
+has `name`, `controllers` and `selectors`. A controller has `index`, `uniqueId`, `clip` (absent when the clip is not
+a name, for example a parameter) and `expression` (the `controller` attribute). A selector has `index`, `kind`, `parameter`, `uniqueId`, `depth` and `choices`. A choice
 has `index`, `value` or `weight`, `clips`, `references` (the `unique_id` values that its `Reference` elements point
 at) and `nestedSelectors` (the `index` of each selector directly below it). `key` is absent for a file whose name is
-not a resource key, `parameter` for a `RandomSelector`, and `uniqueId` for a selector without an ID. A script reads
+not a resource key, `parameter` for a `RandomSelector`, and `uniqueId` for a selector or a controller without an ID. A
+script reads
 this form, not the text.
 
 - `ts4tools asm add-selector <path> <state> <parameter> [--values <value>[,..]]`: puts the content of a state into a
@@ -685,6 +689,14 @@ this form, not the text.
   remove it, or replace it with its content by hand.
 - `ts4tools asm unshare-choice <path> <state> <choice> [--selector <selector>]`: gives a choice its own copy of all
   content that it plays through a `Reference`. The choice plays the same as before, and no other choice changes.
+- `ts4tools asm set-controller-clip <path> <state> <controller> --clip <clip> [--clips <path>[,..]]`: plays another
+  clip in one controller of a state, and in nothing else. `<controller>` is its `unique_id` or `#n` (its position
+  among all controllers of the state, from 1, also those in a selector). A `Reference` elsewhere that points at the
+  controller, or at an element that holds it below the state (a shared selector), is first replaced by a copy that
+  keeps the old clip; the output line gives the number of these copies. It refuses a controller that is not found
+  (the message lists the controllers of the state), a `unique_id` that several controllers of the state have (use the
+  number), and a controller whose clip is not a name (a clip from a parameter). When the controller plays the clip
+  already, the command changes nothing.
 
 `--selector` is the parameter of the selector, its `unique_id`, `random`, or `#n`. It is not needed when the state
 has one selector. A `<choice>` is its full value (`child,teen` for a choice with two labels) or `#n`. A number (`#n`)
@@ -693,7 +705,7 @@ each edit before you use a number, or use the `unique_id` of the selector and th
 change. The value of a `PostureSelector` choice starts with a dash (`-stand-FullBody`), and the tool reads a word
 that starts with a dash as an option. Give the options first, then `--`, then the path and the names:
 `ts4tools asm set-choice-clip --clip a_sit_x -- <path> Wave -sit-FullBody`. `scripts/asm_batch.py` does this for you.
-With `--clips`, `add-choice` and `set-choice-clip` refuse a clip
+With `--clips`, `add-choice`, `set-choice-clip` and `set-controller-clip` refuse a clip
 that is not found.
 
 In an unpack folder, `rename-state` and `rename-actor` also change the tuning files that name the state machine
@@ -706,7 +718,8 @@ XML declaration, line ends, quotes and `<X/>` or `<X />`. The data of the author
 game files) is not read by the game, and `asm` does not check or change it.
 
 The library has the same functions for your own tools: `AsmDocument` (the model and the edits, with `AsmSelector`,
-`AsmChoice` and `AsmChoiceEdit` for the selector edits; `ReferenceTargets` gives the elements that a `Reference` points
+`AsmChoice` and `AsmChoiceEdit` for the selector edits, `ControllersOf` and `AsmStateController` for the controllers
+of a state; `ReferenceTargets` gives the elements that a `Reference` points
 at, `ReferencesTo` the references that point at an element, and `IsEditorData` tells the `SwingPrivate` element),
 `AsmGraph` and `AsmGraphOptions` (the diagram; `AsmGraph.ControllersOf` gives the controllers of a state, and
 `AsmGraph.ClipsOf` the clips that they play; `AsmDocument.ClipInstancesOf` gives the two instance IDs that a clip of
@@ -764,6 +777,7 @@ executable (`--ts4tools <path>`, the `TS4TOOLS` variable, `PATH`, or a build of 
   {"op": "add-selector", "asm": "My_ASM", "state": "Bow", "parameter": "x:age", "values": ["child", "adult"]},
   {"op": "set-choice-clip", "asm": "My_ASM", "state": "Bow", "choice": "child", "clip": "c_bow_x"},
   {"op": "add-choice", "asm": "My_ASM", "state": "Bow", "value": "teen", "like": "adult", "clip": "t_bow_x"},
+  {"op": "set-controller-clip", "asm": "My_ASM", "state": "Greet", "controller": "#1", "clip": "a_greet_big_x"},
   {"op": "set-attr", "asm": "My_*", "select": ".//Controller[@target='x']", "attr": "mask", "value": "UpperBody"},
   {"op": "set-attr", "select": ".//Controller", "attr": "controller", "pattern": "loop_count=#1", "replace": "loop_count=#2"},
   {"op": "remove", "asm": "My_ASM", "select": "./State/description"}
@@ -771,7 +785,7 @@ executable (`--ts4tools <path>`, the `TS4TOOLS` variable, `PATH`, or a build of 
 ```
 
 `replace-clip`, `rename-state`, `rename-actor`, `connect`, `disconnect`, `clone-state`, `add-state`, `add-selector`,
-`add-choice`, `set-choice-clip`, `remove-choice` and `unshare-choice` are made by `ts4tools asm`.
+`add-choice`, `set-choice-clip`, `remove-choice`, `unshare-choice` and `set-controller-clip` are made by `ts4tools asm`.
 `python3 -m unittest discover -s scripts/tests` tests the command lines that the script builds. `set-attr` and
 `remove` are made with lxml on the elements that the XPath expression `select` gives. `asm` is a pattern for the name
 of the state machine with `*` and `?`. `--edit-module <file.py>` calls your function `edit(asm, name, path)` for each

@@ -53,6 +53,12 @@ class ToolEditTests(unittest.TestCase):
         self.assertEqual(args, ["asm", "set-choice-clip", "--clip", "a_sit_x", "--selector", "x:posture",
                                 "--old-clip", "a_stand_x", *self.tail("Wave", "-sit-FullBody")])
 
+    def test_set_controller_clip(self) -> None:
+        args = self.apply({"op": "set-controller-clip", "state": "Bow", "controller": "5", "clip": "new_x"})
+        self.assertEqual(args, ["asm", "set-controller-clip", "--clip", "new_x", *self.tail("Bow", "5")])
+        with self.assertRaisesRegex(asm_batch.BatchError, 'needs "state", "controller", "clip"'):
+            self.apply({"op": "set-controller-clip", "state": "Bow", "controller": "#1"})
+
     def test_add_choice_takes_its_options_and_a_weight_as_a_number(self) -> None:
         args = self.apply({"op": "add-choice", "state": "Wave", "value": 5, "selector": "random", "like": "#1",
                            "clip": "new_x"})

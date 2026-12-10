@@ -25,7 +25,8 @@ internal static class AsmCommand
                                 chooses it). With --output <folder>, each state machine gets a file
                                 named by its key, with the extension .mmd.
           asm selectors <path>... List the selectors of each state (the elements that choose which
-                                clip plays) with their choices. --asm and --state narrow the list.
+                                clip plays) with their choices, and the controllers of the state that
+                                are not in a selector. --asm and --state narrow the list.
                                 --json writes the list as JSON.
 
         Actions that edit (the <path> is an unpack folder or one state machine file, changed in place):
@@ -52,6 +53,9 @@ internal static class AsmCommand
           asm unshare-choice  <path> <state> <choice>
                                                 Give a choice its own copy of all content that it
                                                 plays through a Reference. What it plays stays the same.
+          asm set-controller-clip <path> <state> <controller> --clip <clip>
+                                                Play another clip in one controller. A Reference to it
+                                                gets a copy with the old clip.
 
         A selector is in a state. A ParameterSelector chooses by the value of a parameter, a
         PostureSelector by the posture of an actor, a RandomSelector by chance. --selector names the
@@ -64,6 +68,9 @@ internal static class AsmCommand
         copy of that content, and gives a choice that points into the changed choice, or at a
         selector that holds it, a copy with the old clip, so that no other choice changes.
         add-choice gives a choice that plays the selector through a Reference its own copy first.
+        A <controller> is its unique_id or '#n', its number among the controllers of the state (the
+        number that 'asm selectors' prints). set-controller-clip gives a Reference elsewhere that
+        points at the controller, or at a selector that holds it, a copy with the old clip.
         A posture value starts with a dash ('-stand-FullBody'). Give the options first, then '--',
         then the path and the names: asm remove-choice --selector x:posture -- <path> Wave -sit-FullBody
 
@@ -128,7 +135,8 @@ internal static class AsmCommand
           --set <attribute>=<value>[,..]
                                clone-state: set attributes of the copy's State elements.
           --actor <actor>      add-state: the actor that the clip plays on.
-          --clip <clip>        add-state, add-choice, set-choice-clip: the clip.
+          --clip <clip>        add-state, add-choice, set-choice-clip, set-controller-clip: the
+                               clip.
           --from <state>[,..]  add-state: add a connection from each of these states to the new one.
           --to <state>[,..]    add-state: add a connection from the new state to each of these.
           --selector <selector> add-choice, remove-choice, set-choice-clip, unshare-choice: the
@@ -159,6 +167,7 @@ internal static class AsmCommand
         ["remove-choice"] = ["--selector"],
         ["unshare-choice"] = ["--selector"],
         ["set-choice-clip"] = ["--clips", "--selector", "--clip", "--old-clip"],
+        ["set-controller-clip"] = ["--clips", "--clip"],
     };
 
     private const int MaxTuningSize = 4 * 1024 * 1024;
@@ -212,8 +221,9 @@ internal static class AsmCommand
             case "remove-choice":
             case "set-choice-clip":
             case "unshare-choice":
-                if (action == "set-choice-clip" && args.Get("--clip") is null)
-                    throw new UsageException("'asm set-choice-clip' needs --clip <clip>");
+            case "set-controller-clip":
+                if (action is "set-choice-clip" or "set-controller-clip" && args.Get("--clip") is null)
+                    throw new UsageException($"'asm {action}' needs --clip <clip>");
                 if (action == "add-choice" && args.Get("--old-clip") is not null && args.Get("--clip") is null)
                     throw new UsageException("option --old-clip of 'asm add-choice' needs --clip <clip>");
                 // An empty value would be dropped, and no value at all means "each label of the parameter".
@@ -236,7 +246,7 @@ internal static class AsmCommand
                 return await EditAsync(action, rest[0], rest[1], rest[2], args, context).ConfigureAwait(false);
             default:
                 throw new UsageException(
-                    $"unknown action '{action}' for 'asm' (list, check, graph, selectors, to-xml, rename-state, rename-actor, replace-clip, connect, disconnect, clone-state, add-state, add-selector, add-choice, remove-choice, set-choice-clip, unshare-choice)");
+                    $"unknown action '{action}' for 'asm' (list, check, graph, selectors, to-xml, rename-state, rename-actor, replace-clip, connect, disconnect, clone-state, add-state, add-selector, add-choice, remove-choice, set-choice-clip, unshare-choice, set-controller-clip)");
         }
     }
 
@@ -730,7 +740,8 @@ internal static class AsmCommand
             foreach (var state in document.States.Where(s => s.Name.Length > 0 && (only is null || s.Name == only)))
             {
                 var selectors = document.SelectorsOf(state.Name);
-                if (selectors.Count == 0 && only is null)
+                var controllers = FreeControllers(document, state.Name);
+                if (selectors.Count == 0 && controllers.Count == 0 && only is null)
                     continue;
                 if (!header)
                 {
@@ -739,6 +750,12 @@ internal static class AsmCommand
                 }
                 shown++;
                 context.Out.WriteLine($"  state {state.Name}{(selectors.Count == 0 ? ": no selector" : "")}");
+                foreach (var controller in controllers)
+                {
+                    string plays = controller.Controller.HasClipName ? "clip " + controller.Controller.Clip : controller.Controller.Expression;
+                    context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                        $"    controller #{controller.Index}{(controller.Id is null ? "" : $" (unique_id {controller.Id})")}: {plays}"));
+                }
                 foreach (var selector in selectors)
                 {
                     string pad = new(' ', 4 + (2 * selector.Depth));
@@ -763,8 +780,9 @@ internal static class AsmCommand
     }
 
     /// <summary>
-    /// The selectors as JSON: one object for each state machine, with its states that have a selector (or the state
-    /// of --state), their selectors and the choices. The numbers are those that the edit actions take as '#n'. A
+    /// The selectors as JSON: one object for each state machine, with its states that have a selector or a controller
+    /// that is not in a selector (or the state of --state), those controllers, the selectors and the choices. The
+    /// numbers are those that the edit actions take as '#n'. A
     /// state machine that cannot be read has 'error' in the place of 'name' and 'states'.
     /// </summary>
     private static int SelectorsJson(IReadOnlyList<Machine> machines, string? only, CliContext context)
@@ -791,11 +809,23 @@ internal static class AsmCommand
                 foreach (var state in document.States.Where(s => s.Name.Length > 0 && (only is null || s.Name == only)))
                 {
                     var selectors = document.SelectorsOf(state.Name);
-                    if (selectors.Count == 0 && only is null)
+                    var controllers = FreeControllers(document, state.Name);
+                    if (selectors.Count == 0 && controllers.Count == 0 && only is null)
                         continue;
                     shown++;
                     w.WriteStartObject();
                     w.WriteString("name", state.Name);
+                    w.WriteStartArray("controllers");
+                    foreach (var controller in controllers)
+                    {
+                        w.WriteStartObject();
+                        w.WriteNumber("index", controller.Index);
+                        if (controller.Id is not null) w.WriteString("uniqueId", controller.Id);
+                        if (controller.Controller.HasClipName) w.WriteString("clip", controller.Controller.Clip);
+                        w.WriteString("expression", controller.Controller.Expression);
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
                     w.WriteStartArray("selectors");
                     foreach (var selector in selectors)
                     {
@@ -838,6 +868,10 @@ internal static class AsmCommand
             throw new CliException($"no state '{only}' in the given paths");
         return failed > 0 ? ExitCodes.Failure : ExitCodes.Success;
     }
+
+    /// <summary>The controllers of a state that are not in a selector, with the numbers that set-controller-clip takes as '#n'.</summary>
+    private static List<AsmStateController> FreeControllers(AsmDocument document, string state) =>
+        [.. document.ControllersOf(state).Where(c => !c.InSelector)];
 
     /// <summary>The part of an edit line that gives the copies of shared content, or nothing when there is none.</summary>
     private static string CopiesText(int copies) =>
@@ -919,7 +953,7 @@ internal static class AsmCommand
             IEnumerable<string> newClips = action switch
             {
                 "replace-clip" => [second],
-                "add-state" or "set-choice-clip" => [args.Get("--clip")!],
+                "add-state" or "set-choice-clip" or "set-controller-clip" => [args.Get("--clip")!],
                 "add-choice" => args.Get("--clip") is { } choiceClip ? [choiceClip] : [],
                 _ => swaps.Select(p => p.Value),
             };
@@ -1023,6 +1057,13 @@ internal static class AsmCommand
                         var edit = document.SetChoiceClip(first, args.Get("--selector"), second, args.Get("--clip")!, args.Get("--old-clip"));
                         what = string.Create(CultureInfo.InvariantCulture,
                             $"state '{first}': choice '{second}' plays '{args.Get("--clip")}' in {edit.Controllers} controller(s)") + CopiesText(edit.Copies);
+                        break;
+                    }
+                    case "set-controller-clip":
+                    {
+                        var edit = document.SetControllerClip(first, second, args.Get("--clip")!);
+                        what = string.Create(CultureInfo.InvariantCulture,
+                            $"state '{first}': controller '{second}' plays '{args.Get("--clip")}' in {edit.Controllers} controller(s)") + CopiesText(edit.Copies);
                         break;
                     }
                     case "unshare-choice":

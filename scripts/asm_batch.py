@@ -25,6 +25,7 @@ Edits that `ts4tools asm` makes (they keep the references in the file and in the
     {"op": "set-choice-clip", "asm": "My_ASM", "state": "Bow", "choice": "child", "clip": "c_bow_x"}
     {"op": "remove-choice",   "asm": "My_ASM", "state": "Bow", "choice": "teen"}
     {"op": "unshare-choice",  "asm": "My_ASM", "state": "Bow", "choice": "child"}
+    {"op": "set-controller-clip", "asm": "My_ASM", "state": "Bow", "controller": "5", "clip": "a_bow_big_x"}
 
 "clone-state" copies a state with its content and, unless "connections" is false, its connections. "swap-clips"
 and "set" change the copy only. After it, a "set-attr" or "remove" with a "select" such as
@@ -38,6 +39,11 @@ one choice. "unshare-choice" gives a choice its own copy of the content that it 
 names the selector (its parameter, its unique_id, "random" or "#n") and is not needed when the state has one.
 "old-clip" names the clip to replace when a choice plays more than one. In "add-choice", the "value" of a choice
 in a RandomSelector is its weight, as a number or a text.
+
+"set-controller-clip" plays another clip in one controller of a state. "controller" is its unique_id, or "#n" (its
+number among the controllers of the state, which `ts4tools asm selectors` prints for the controllers that are not in
+a selector). A Reference elsewhere that points at the controller, or at a selector that holds it, gets a copy with
+the old clip.
 
 A number ("#n") is a position, and an edit that adds or removes a choice can change the numbers. In a file with
 more than one edit, name a selector by its unique_id and a choice by its value, which do not change. A parameter
@@ -96,7 +102,8 @@ TOOL_OPS = {"replace-clip": ("old", "new"), "rename-state": ("old", "new"), "ren
             "connect": ("from", "to"), "disconnect": ("from", "to"), "clone-state": ("source", "new"),
             "add-state": ("name", "actor", "clip"), "add-selector": ("state", "parameter"),
             "add-choice": ("state", "value"), "remove-choice": ("state", "choice"),
-            "set-choice-clip": ("state", "choice", "clip"), "unshare-choice": ("state", "choice")}
+            "set-choice-clip": ("state", "choice", "clip"), "unshare-choice": ("state", "choice"),
+            "set-controller-clip": ("state", "controller", "clip")}
 # The options that an edit of a choice takes, as keys of the edit. Each value is a text.
 CHOICE_OPTIONS = {"add-choice": ("selector", "like", "clip", "old-clip"), "remove-choice": ("selector",),
                   "set-choice-clip": ("selector", "old-clip"), "unshare-choice": ("selector",)}
@@ -272,7 +279,7 @@ def apply_edit(index: int, edit: dict, machines: list[pathlib.Path], work: pathl
                     raise BatchError(f"{where} ({op}): \"{key}\" is an object of old and new values")
                 if pairs:
                     arguments += [option, ",".join(f"{old}={new}" for old, new in pairs.items())]
-        if op == "set-choice-clip":
+        if op in ("set-choice-clip", "set-controller-clip"):
             arguments += ["--clip", values[2]]
         if op == "add-selector" and edit.get("values"):
             # The tool splits --values at each comma, so a value with a comma would become two choices.
