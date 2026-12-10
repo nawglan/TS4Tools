@@ -41,11 +41,14 @@ public sealed partial class AsmViewerViewModel
     /// <returns>True when the window can close: nothing to save, a save that ended with Saved, or Discard.</returns>
     public async Task<bool> ConfirmCloseAsync()
     {
+        // A save that runs decides first whether anything is left to ask about. Its result is not the answer.
+        if (_runningSave is { } running)
+            await running;
         if (!IsModified)
             return true;
         return await Dialogs.AskCloseAsync() switch
         {
-            AsmCloseAnswer.Save => await SaveToPackageAsync(),
+            AsmCloseAnswer.Save => await RunSaveAsync(SaveToPackageAsync),
             AsmCloseAnswer.Discard => true,
             _ => false,
         };
@@ -53,16 +56,57 @@ public sealed partial class AsmViewerViewModel
 
     /// <summary>Saves into the open package. For a game package it saves as an override.</summary>
     [RelayCommand(CanExecute = nameof(CanSave))]
-    private Task<bool> SaveAsync() => SaveToPackageAsync();
+    private Task<bool> SaveAsync() => RunSaveAsync(SaveToPackageAsync);
 
     /// <summary>Saves into an override package: the one of the last such save, else one that the user chooses.</summary>
     [RelayCommand(CanExecute = nameof(CanSave))]
-    private Task<bool> SaveAsOverrideAsync() => SaveToOverrideAsync(errorsAccepted: false);
+    private Task<bool> SaveAsOverrideAsync() => RunSaveAsync(() => SaveToOverrideAsync(errorsAccepted: false));
+
+    /// <summary>The text of the status line when an edit is refused because a save runs.</summary>
+    public const string SaveRunningText = "A save is running. Try again when it ends.";
+
+    // The save that runs, or null. A save has awaits (the main window, a question, the write of a file), and the
+    // window is live during them. So the state is explicit: while a save runs, each edit, undo and redo refuses
+    // (RefuseWhileHeld), and a second save joins the first one and does not start.
+    private Task<bool>? _runningSave;
+
+    /// <summary>True while a save runs: from the command or the answer Save until its result.</summary>
+    public bool IsSaving => _runningSave is not null;
+
+    /// <summary>Runs one save at a time. A call during a save gives the result of that save.</summary>
+    private async Task<bool> RunSaveAsync(Func<Task<bool>> save)
+    {
+        if (_runningSave is { } running)
+            return await running;
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _runningSave = done.Task;
+        bool saved = false;
+        try
+        {
+            saved = await save();
+            return saved;
+        }
+        finally
+        {
+            _runningSave = null;
+            // Also after an exception: a caller that joined gets "not saved", and the exception goes to the first caller.
+            done.SetResult(saved);
+        }
+    }
+
+    /// <summary>True when a close holds the edits: the status line then says why. A save that runs does not count.</summary>
+    private bool RefuseSaveWhileHeld()
+    {
+        if (EditsHeldReason is not { } reason)
+            return false;
+        StatusText = reason;
+        return true;
+    }
 
     /// <returns>True when the edits were saved.</returns>
     private async Task<bool> SaveToPackageAsync()
     {
-        if (!CanSave || RefuseWhileHeld())
+        if (!CanSave || RefuseSaveWhileHeld())
             return false;
         if (IsGamePackage)
             return await SaveToOverrideAsync(errorsAccepted: false);
@@ -75,7 +119,9 @@ public sealed partial class AsmViewerViewModel
         if (!await AcceptNewErrorsAsync())
             return false;
 
-        byte[] document = _session.DocumentBytes();
+        // The bytes are taken before the first await of the write, and the baselines get these bytes.
+        var written = _session.CaptureForSave();
+        byte[] document = written.Document;
         var tuning = _session.ChangedTuning();
         var result = await _saveTarget!.SaveAsync(document, tuning, overwrite: false);
         if (result == AsmSaveResult.ChangedOutside)
@@ -96,7 +142,7 @@ public sealed partial class AsmViewerViewModel
         switch (result)
         {
             case AsmSaveResult.Saved:
-                _session.MarkSaved(intoPackage: true);
+                _session.MarkSaved(written, intoPackage: true);
                 StatusText = "Saved.";
                 return true;
             case AsmSaveResult.PackageGone:
@@ -112,7 +158,7 @@ public sealed partial class AsmViewerViewModel
     /// <returns>True when the edits were saved.</returns>
     private async Task<bool> SaveToOverrideAsync(bool errorsAccepted)
     {
-        if (!CanSave || RefuseWhileHeld())
+        if (!CanSave || RefuseSaveWhileHeld())
             return false;
         if (!errorsAccepted && !await AcceptNewErrorsAsync())
             return false;
@@ -120,9 +166,10 @@ public sealed partial class AsmViewerViewModel
             return false;
 
         AsmSaveResult result;
+        var written = _session!.CaptureForSave();
         try
         {
-            result = await _saveTarget!.SaveAsOverrideAsync(package, _session!.DocumentBytes(), _session.TuningForOverride());
+            result = await _saveTarget!.SaveAsOverrideAsync(package, written.Document, _session.TuningForOverride());
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -144,12 +191,12 @@ public sealed partial class AsmViewerViewModel
                 // The chosen file is the open package: the target did the normal save. The path is not an override
                 // package, so the next "Save as override" asks again.
                 _overridePackage = null;
-                _session.MarkSaved(intoPackage: true);
+                _session.MarkSaved(written, intoPackage: true);
                 StatusText = "Saved.";
                 return true;
             case AsmSaveResult.Saved:
                 _overridePackage = package;
-                _session.MarkSaved(intoPackage: false);
+                _session.MarkSaved(written, intoPackage: false);
                 StatusText = $"Saved as an override in {Path.GetFileName(package)}.";
                 return true;
             case AsmSaveResult.RefusedGameFolder:

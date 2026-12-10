@@ -805,7 +805,8 @@ Where a save goes. The window decides one time, when it opens, which kind of pac
 A state machine is always written as XML, also one that was binary. A save looks at the resource first: when its
 bytes are not the bytes that the window read, something else changed it, and the window asks (overwrite, save as
 override, cancel). A save that adds an error that the document did not have at open is refused, with the list and
-a button "Save anyway"; this is the rule of `--force`. A package that is not open any more gets no Save: the window says
+a button "Save anyway"; this is the rule of `--force`. The window counts more errors than an edit of the command
+line: also ASM071 and ASM072 of the tuning of the package, and a clip that is not found (ASM041). A package that is not open any more gets no Save: the window says
 so and offers "Save as override". Closing the window with edits that are not saved asks (save, discard, cancel), and so
 does closing the application. While the main window closes a package or itself, the editors that it holds take no
 edit, undo or save, and say why in the status line.
@@ -832,8 +833,10 @@ A save into the open package writes the state machine and each tuning resource t
 holds, in one step. A save as override writes the state machine and each tuning resource that differs from the package
 as opened or from what the package holds now, so the override package is complete also after an undo that follows a
 save into the package. The library gives these with `AsmEditSession.ChangedTuning()` and `TuningForOverride()`, and
-`DiffersFromPackage` tells whether a Save has anything to write. `MarkSaved(bool intoPackage)` moves the baselines: a
-save as override changes the unsaved mark (the star in the title) but not what the package holds.
+`DiffersFromPackage` tells whether a Save has anything to write. `CaptureForSave()` gives the bytes that a save
+writes, and `MarkSaved(AsmSaveBytes written, bool intoPackage)` moves the baselines to those bytes when the save
+ends: a save as override changes the unsaved mark (the star in the title) but not what the package holds. While a
+save runs, the window takes no edit, undo or redo, and a second save gives the result of the first one.
 
 Clip picker. "Set clip..." and the clip field of a new state open a picker with a search field and a list. The list
 holds the clips that this state machine plays and the clip names of the open package, read from its clip resources. For

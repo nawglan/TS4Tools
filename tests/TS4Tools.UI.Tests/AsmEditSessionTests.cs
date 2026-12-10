@@ -171,6 +171,44 @@ public sealed class AsmEditSessionTests
     }
 
     [Fact]
+    public void MarkSaved_WithTheBytesOfTheSave_LeavesALaterEditUnsaved()
+    {
+        var session = New(withTuning: true);
+        session.Apply((d, _) => { d.AddConnection("Bow", "Wave"); return "added"; });
+        var written = session.CaptureForSave();
+
+        // An edit after the save took its bytes: the save did not write it.
+        session.Apply((d, tuning) =>
+        {
+            d.RenameState("Wave", "Greet");
+            _ = tuning.Sum(t => t.RenameState(Instance, "Wave", "Greet"));
+            return "r";
+        });
+        session.MarkSaved(written, intoPackage: true);
+
+        session.IsModified.Should().BeTrue();
+        session.DiffersFromPackage.Should().BeTrue();
+        session.ChangedTuning().Should().ContainSingle();
+        session.Undo();
+        session.IsModified.Should().BeFalse("the bytes are those that the save wrote");
+        session.DiffersFromPackage.Should().BeFalse();
+    }
+
+    [Fact]
+    public void MarkSaved_AfterTheTuningWasReadDuringTheSave_TakesTheTuningAsRead()
+    {
+        var session = New();
+        session.Apply((d, _) => { d.AddConnection("Bow", "Wave"); return "added"; });
+        var written = session.CaptureForSave();
+        session.SetTuning([ReadTuning()]);
+
+        session.MarkSaved(written, intoPackage: true);
+
+        session.IsModified.Should().BeFalse();
+        session.ChangedTuning().Should().BeEmpty();
+    }
+
+    [Fact]
     public void ASaveAsOverride_MovesOnlyTheUnsavedBaseline_AndASaveIntoThePackageMovesBoth()
     {
         var session = New(withTuning: true);

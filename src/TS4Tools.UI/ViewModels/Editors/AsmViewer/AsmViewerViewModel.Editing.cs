@@ -124,10 +124,10 @@ public sealed partial class AsmViewerViewModel
         OnPropertyChanged(nameof(EditsHeld));
     }
 
-    /// <summary>True when the edits are held: the status line then says why.</summary>
+    /// <summary>True when the edits are held or a save runs: the status line then says why.</summary>
     private bool RefuseWhileHeld()
     {
-        if (EditsHeldReason is not { } reason)
+        if ((EditsHeldReason ?? (IsSaving ? SaveRunningText : null)) is not { } reason)
             return false;
         StatusText = reason;
         return true;

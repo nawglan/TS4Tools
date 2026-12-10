@@ -601,6 +601,35 @@ public sealed class AsmEditorCommandTests : IAsyncDisposable
         _dialogs.SavePromptCount.Should().Be(1);
     }
 
+    [Fact]
+    public async Task ClosingTheApplication_HoldsAnEditorFromItsAnswer_WhileTheNextEditorIsAsked()
+    {
+        _package.AddResource(OtherAsmKey, Encoding.UTF8.GetBytes(AsmViewerViewModelTests.Machine));
+        var vm = await OpenAsync();
+        var (first, firstDialogs) = await OpenEditorAsync(vm);
+        var (second, secondDialogs) = await OpenEditorAsync(vm, OtherAsmKey);
+        await AddConnectionAsync(first, firstDialogs);
+        await AddConnectionAsync(second, secondDialogs);
+
+        // The first editor answers Save. While the second one is asked, an edit of the first one is refused: no
+        // question would cover it. The second one is not held before its own answer, and Cancel releases the first.
+        firstDialogs.Answers.Enqueue(AsmCloseAnswer.Save);
+        secondDialogs.Answers.Enqueue(AsmCloseAnswer.Cancel);
+        secondDialogs.WhileCloseIsAsked = async () =>
+        {
+            first.EditsHeld.Should().BeTrue();
+            second.EditsHeld.Should().BeFalse();
+            await TryRenameBowAsync(first, firstDialogs);
+        };
+
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+
+        first.Nodes.Select(n => n.Name).Should().NotContain("Bend");
+        first.IsModified.Should().BeFalse("the save of the first editor covered each of its edits");
+        first.EditsHeld.Should().BeFalse();
+        second.EditsHeld.Should().BeFalse();
+    }
+
     /// <summary>Tries a rename of Bow to Bend: refused while the edits are held.</summary>
     private static async Task TryRenameBowAsync(AsmViewerViewModel viewer, FakeDialogs dialogs)
     {

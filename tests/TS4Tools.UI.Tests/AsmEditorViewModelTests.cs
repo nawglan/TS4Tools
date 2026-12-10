@@ -126,7 +126,15 @@ public sealed class AsmEditorViewModelTests
             return Next<bool>("save with errors");
         }
 
-        public Task<AsmCloseAnswer> AskCloseAsync() => Next<AsmCloseAnswer>("close");
+        /// <summary>Runs while the question on close is open, before its answer.</summary>
+        public Func<Task>? WhileCloseIsAsked { get; set; }
+
+        public async Task<AsmCloseAnswer> AskCloseAsync()
+        {
+            if (WhileCloseIsAsked is { } during)
+                await during();
+            return await Next<AsmCloseAnswer>("close");
+        }
 
         public Task<AsmConflictAnswer> AskConflictAsync() => Next<AsmConflictAnswer>("conflict");
 
@@ -154,10 +162,15 @@ public sealed class AsmEditorViewModelTests
 
         public List<SaveCall> Calls { get; } = [];
 
-        public Task<AsmSaveResult> SaveAsync(byte[] document, IReadOnlyList<(ResourceKey Key, byte[] Data)> tuning, bool overwrite)
+        /// <summary>When set, SaveAsync waits for it: the save stays running until the test ends it.</summary>
+        public TaskCompletionSource? Gate { get; set; }
+
+        public async Task<AsmSaveResult> SaveAsync(byte[] document, IReadOnlyList<(ResourceKey Key, byte[] Data)> tuning, bool overwrite)
         {
             Calls.Add(new SaveCall("save", overwrite, null, document, tuning));
-            return Task.FromResult(Results.Count > 0 ? Results.Dequeue() : AsmSaveResult.Saved);
+            if (Gate is { } gate)
+                await gate.Task;
+            return Results.Count > 0 ? Results.Dequeue() : AsmSaveResult.Saved;
         }
 
         public Task<AsmSaveResult> SaveAsOverrideAsync(string packagePath, byte[] document, IReadOnlyList<(ResourceKey Key, byte[] Data)> tuning)
@@ -988,6 +1001,59 @@ public sealed class AsmEditorViewModelTests
         vm.IsModified.Should().BeFalse();
         vm.Title.Should().NotEndWith("*");
         vm.CanUndo.Should().BeTrue("a save keeps the undo steps");
+    }
+
+    [Fact]
+    public async Task WhileASaveRuns_EditsAreRefused_AndTheSaveMarksOnlyWhatItWrote()
+    {
+        var target = new FakeSaveTarget(AsmPackageKind.Mod) { Gate = new TaskCompletionSource() };
+        var (vm, session, dialogs) = Open(target: target);
+        vm.SelectStateCommand.Execute("Bow");
+        dialogs.Answers.Enqueue("Wave");
+        await vm.AddConnectionCommand.ExecuteAsync(null);
+
+        var save = vm.SaveCommand.ExecuteAsync(null);
+        vm.IsSaving.Should().BeTrue();
+
+        // An edit, an undo and a redo during the save are refused, and the status line says why.
+        dialogs.Answers.Enqueue("Bend");
+        await vm.RenameStateCommand.ExecuteAsync("Bow");
+        vm.StatusText.Should().Be(AsmViewerViewModel.SaveRunningText);
+        vm.UndoCommand.Execute(null);
+        Names(vm).Should().NotContain("Bend");
+        Lines(vm).Should().Contain(("Bow", "Wave"), "the undo was refused");
+
+        target.Gate.SetResult();
+        await save;
+
+        vm.IsSaving.Should().BeFalse();
+        vm.IsModified.Should().BeFalse();
+        session.DocumentBytes().Should().Equal(target.Calls.Single().Document);
+        vm.StatusText.Should().Be("Saved.");
+    }
+
+    [Fact]
+    public async Task ASecondSave_AndTheQuestionOnClose_WaitForTheSaveThatRuns()
+    {
+        var target = new FakeSaveTarget(AsmPackageKind.Mod) { Gate = new TaskCompletionSource() };
+        var (vm, _, dialogs) = Open(target: target);
+        vm.SelectStateCommand.Execute("Bow");
+        dialogs.Answers.Enqueue("Wave");
+        await vm.AddConnectionCommand.ExecuteAsync(null);
+
+        var save = vm.SaveCommand.ExecuteAsync(null);
+        var asOverride = vm.SaveAsOverrideCommand.ExecuteAsync(null);
+        var close = vm.ConfirmCloseAsync();
+        close.IsCompleted.Should().BeFalse("the close waits for the save");
+
+        target.Gate.SetResult();
+        await save;
+        await asOverride;
+
+        // One write, no question for an override file, and no question on close: the save left nothing to ask about.
+        (await close).Should().BeTrue();
+        target.Calls.Should().ContainSingle().Which.What.Should().Be("save");
+        dialogs.Asked.Should().NotContain(["override package", "close"]);
     }
 
     [Fact]

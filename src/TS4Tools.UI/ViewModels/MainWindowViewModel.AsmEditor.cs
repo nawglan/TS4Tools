@@ -113,24 +113,29 @@ public partial class MainWindowViewModel
     /// <param name="hold">The hold of this close, which it gives back with <see cref="ReleaseAsmEditorHold"/>.</param>
     /// <returns>False when an editor answered Cancel, or its save failed: the close stops.</returns>
     /// <remarks>An editor that was opened while a question was open is asked too. An editor whose answer was Discard
-    /// keeps its edits and stays open, so it is asked once in each close. When every editor answered, the edits of
-    /// each editor of the scope are held (<see cref="AsmViewerViewModel.HoldEdits"/>) until the close ends: an edit
-    /// made during the later awaits of the close (the commit prompt, the save prompt, the save, the save of the
-    /// settings) would be dropped with no question, because the window of an editor does not ask when its owner
-    /// closes. The caller releases its hold (<see cref="ReleaseAsmEditorHold"/>) when the close stops, and after the
+    /// keeps its edits and stays open, so it is asked once in each close. The edits of an editor are held
+    /// (<see cref="AsmViewerViewModel.HoldEdits"/>) from the moment that its answer allows the close, and those of
+    /// each other editor of the scope when every editor answered, until the close ends: an edit made while a later
+    /// editor is asked, or during the later awaits of the close (the commit prompt, the save prompt, the save, the
+    /// save of the settings) would be dropped with no question, because the window of an editor does not ask when its
+    /// owner closes. The caller releases its hold (<see cref="ReleaseAsmEditorHold"/>) when the close stops, and after the
     /// close of the package, whose editors stay open.</remarks>
     private async Task<bool> ConfirmCloseAsmEditorsAsync(int? packageSession, AsmEditorHold hold)
     {
+        // The hold is in force from here, so that an editor that opens during a question is held at once
+        // (ShowAsmEditor). The caller gives it back when the close stops.
+        hold.PackageSession = packageSession;
+        _asmEditorHolds.Add(hold);
         HashSet<AsmViewerViewModel> asked = [];
         while (_asmEditors.FirstOrDefault(e => (packageSession is null || e.PackageSession == packageSession)
                    && e.ViewModel.IsModified && !asked.Contains(e.ViewModel)) is { } next)
         {
             asked.Add(next.ViewModel);
             if (!await next.ViewModel.ConfirmCloseAsync()) return false;
+            // This editor answered: an edit of it while the next editor is asked would never be asked about.
+            hold.Hold(next.ViewModel);
         }
 
-        hold.PackageSession = packageSession;
-        _asmEditorHolds.Add(hold);
         foreach (var editor in _asmEditors.Where(hold.Covers))
             hold.Hold(editor.ViewModel);
         return true;
@@ -337,7 +342,12 @@ public partial class MainWindowViewModel
 
         public bool Covers(OpenAsmEditor editor) => PackageSession is null || PackageSession == editor.PackageSession;
 
-        public void Hold(AsmViewerViewModel editor) => _held.Add((editor, editor.HoldEdits(reason)));
+        /// <summary>Holds the edits of the editor. A second call for one editor does nothing.</summary>
+        public void Hold(AsmViewerViewModel editor)
+        {
+            if (!_held.Any(h => ReferenceEquals(h.Editor, editor)))
+                _held.Add((editor, editor.HoldEdits(reason)));
+        }
 
         public void ReleaseAll()
         {
