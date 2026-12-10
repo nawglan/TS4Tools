@@ -1,0 +1,506 @@
+using Avalonia.Controls;
+using AwesomeAssertions;
+using TS4Tools.Package;
+using TS4Tools.UI.Tests.Mocks;
+using TS4Tools.UI.Services;
+using TS4Tools.UI.ViewModels;
+using TS4Tools.UI.ViewModels.Editors;
+using TS4Tools.UI.ViewModels.Editors.AsmViewer;
+using TS4Tools.Wrappers;
+using Xunit;
+using FakeDialogs = TS4Tools.UI.Tests.AsmEditorViewModelTests.FakeDialogs;
+
+namespace TS4Tools.UI.Tests;
+
+/// <summary>
+/// Tests for the state machine editor in the main window: when the window opens for editing, the read of the tuning
+/// and of the clip names, the save into the open package and as an override, and the question before a close.
+/// </summary>
+public sealed class AsmEditorCommandTests : IAsyncDisposable
+{
+    private static readonly ResourceKey AsmKey = new(AsmDocument.TypeId, 0, AsmEditorViewModelTests.Instance);
+    private static readonly ResourceKey OtherAsmKey = new(AsmDocument.TypeId, 0, 0x5555);
+    private static readonly ResourceKey TuningKey = new(0x03B33DDF, 0, 0x1234);
+    private static readonly ResourceKey ClipKey = new(AsmDocument.ClipTypeId, 0, AsmDocument.InstanceOf("c_wave_x"));
+
+    private static readonly string Tuning = $"""
+        <?xml version="1.0" encoding="utf-8"?>
+        <I c="AnimationElement" i="animation" m="animation.animation_element" n="Test:Wave" s="17">
+          <T n="asm_key">02D5DF13:00000000:{AsmEditorViewModelTests.Instance:X16}</T>
+          <L n="begin_states"><T>Wave</T></L>
+          <T n="actor_name">x</T>
+        </I>
+        """;
+
+    private readonly string _temp = Path.Combine(Path.GetTempPath(), $"ts4tools-asm-editor-{Guid.NewGuid():N}");
+    private readonly FakeDialogService _dialogs = new();
+    private readonly FakeResourceOpsDialogService _ops = new();
+    private readonly List<AsmViewerViewModel> _opened = [];
+    private readonly Dictionary<AsmViewerViewModel, FakeDialogs> _editorDialogs = [];
+    private DbpfPackage _package = DbpfPackage.CreateNew();
+    private MainWindowViewModel? _vm;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_vm != null) await _vm.DisposeAsync();
+        await _package.DisposeAsync();
+        if (Directory.Exists(_temp)) Directory.Delete(_temp, recursive: true);
+    }
+
+    /// <summary>The fixture: a state machine, a tuning resource that names it, and a clip of it.</summary>
+    private void AddFixture(byte[]? machine = null)
+    {
+        _package.AddResource(AsmKey, machine ?? Encoding.UTF8.GetBytes(AsmViewerViewModelTests.Machine));
+        _package.AddResource(TuningKey, Encoding.UTF8.GetBytes(Tuning));
+        _package.AddResource(ClipKey, ClipBytes("c_wave_x"));
+    }
+
+    /// <summary>
+    /// Opens the fixture in a main window. With <paramref name="path"/> the package is written to that file and opened
+    /// from it.
+    /// </summary>
+    private async Task<MainWindowViewModel> OpenAsync(string? path = null, byte[]? machine = null,
+        Func<Task<IReadOnlyList<AsmTuningFile>>>? tuning = null)
+    {
+        AddFixture(machine);
+        if (path != null)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await _package.SaveAsAsync(path);
+            await _package.DisposeAsync();
+            _package = await DbpfPackage.OpenAsync(path, readWrite: true);
+        }
+
+        _vm = new MainWindowViewModel(new MockFileSystemService(), _dialogs, model => new Border { DataContext = model })
+        {
+            ResourceOpsDialogs = _ops,
+            ShellSettings = new AppSettings(),
+            SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
+            AsmGameLookup = () => null,
+            AsmTuningSource = tuning,
+            AsmViewerOpener = viewModel =>
+            {
+                _opened.Add(viewModel);
+                if (!_editorDialogs.ContainsKey(viewModel))
+                {
+                    var dialogs = new FakeDialogs();
+                    _editorDialogs[viewModel] = dialogs;
+                    viewModel.Dialogs = dialogs;
+                }
+                return true;
+            },
+            AsmGameClipsSource = () => Task.FromResult(AsmGameScan.Found(new Dictionary<ulong, string>())),
+        };
+        await _vm.AttachPackageAsync(_package, path ?? "");
+        return _vm;
+    }
+
+    private static async Task SelectAsync(MainWindowViewModel vm, ResourceKey key)
+    {
+        vm.SelectedResource = vm.Resources.First(r => r.Key == key);
+        await vm.PendingSelectionTask;
+    }
+
+    /// <summary>Selects the resource, runs the command, and waits for the read of the tuning.</summary>
+    private async Task<(AsmViewerViewModel Viewer, FakeDialogs Dialogs)> OpenEditorAsync(MainWindowViewModel vm, ResourceKey? key = null)
+    {
+        await SelectAsync(vm, key ?? AsmKey);
+        await vm.OpenAsmViewerCommand.ExecuteAsync(null);
+        await vm.AsmTuningTask;
+        var viewer = _opened[^1];
+        return (viewer, _editorDialogs[viewer]);
+    }
+
+    /// <summary>Adds the connection Bow -> Wave: an edit that needs no tuning.</summary>
+    private static async Task AddConnectionAsync(AsmViewerViewModel viewer, FakeDialogs dialogs)
+    {
+        viewer.SelectStateCommand.Execute("Bow");
+        dialogs.Answers.Enqueue("Wave");
+        await viewer.AddConnectionCommand.ExecuteAsync(null);
+        viewer.IsModified.Should().BeTrue();
+    }
+
+    private static async Task RenameWaveAsync(AsmViewerViewModel viewer, FakeDialogs dialogs)
+    {
+        dialogs.Answers.Enqueue("Greet");
+        await viewer.RenameStateCommand.ExecuteAsync("Wave");
+        viewer.Nodes.Select(n => n.Name).Should().Contain("Greet");
+    }
+
+    private static async Task<byte[]> EntryBytesAsync(DbpfPackage package, ResourceKey key) =>
+        (await package.GetResourceDataAsync(package.Find(key)!)).ToArray();
+
+    private static string Text(byte[] bytes) => Encoding.UTF8.GetString(bytes);
+
+    /// <summary>A clip resource (version 14) with the name <paramref name="name"/>.</summary>
+    private static byte[] ClipBytes(string name)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write(14u);
+        writer.Write(0u);
+        writer.Write(1.0f);
+        writer.Write(0f);
+        writer.Write(0f);
+        writer.Write(0f);
+        writer.Write(1f);
+        writer.Write(0f);
+        writer.Write(0f);
+        writer.Write(0f);
+        writer.Write(0u);
+        writer.Write(0u);
+        writer.Write(0u);
+        writer.Write(0u);
+        WriteString32(writer, name);
+        WriteString32(writer, "rig");
+        writer.Write(0);
+        writer.Write(0);
+        writer.Write(0);
+        writer.Write(0);
+        return stream.ToArray();
+    }
+
+    private static void WriteString32(BinaryWriter writer, string value)
+    {
+        byte[] bytes = Encoding.ASCII.GetBytes(value);
+        writer.Write(bytes.Length);
+        writer.Write(bytes);
+    }
+
+    [Fact]
+    public async Task Open_IsEditable_ForACleanResource_AndViewOnly_WithPendingTextOrAnAppliedEdit()
+    {
+        var vm = await OpenAsync();
+
+        var (clean, _) = await OpenEditorAsync(vm);
+        clean.IsEditable.Should().BeTrue();
+        clean.ViewOnlyReason.Should().BeNull();
+        vm.OpenAsmEditors.Should().Equal(clean);
+
+        // The user closes the window: it leaves the list, and the next command makes a new window.
+        vm.OnAsmEditorClosed(clean);
+        vm.OpenAsmEditors.Should().BeEmpty();
+
+        var editor = vm.CurrentEditorViewModel.Should().BeOfType<TextEditorViewModel>().Subject;
+        editor.Text = editor.Text.Replace("\"Bow\"", "\"Bend\"", StringComparison.Ordinal);
+        var (pending, _) = await OpenEditorAsync(vm);
+        pending.Should().NotBeSameAs(clean);
+        pending.IsEditable.Should().BeFalse();
+        pending.ViewOnlyReason.Should().Be("Commit or revert the change in the main window to edit here.");
+        pending.Nodes.Select(n => n.Name).Should().Contain("Bend");
+        vm.OpenAsmEditors.Should().BeEmpty("a window for viewing only has no edits to ask about");
+
+        editor.ApplyChangesCommand.Execute(null);
+        editor.HasPendingEdits.Should().BeFalse();
+        vm.IsResourceDirty.Should().BeTrue();
+        var (applied, _) = await OpenEditorAsync(vm);
+        applied.IsEditable.Should().BeFalse();
+        applied.ViewOnlyReason.Should().NotBeNull();
+        vm.OpenAsmEditors.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ASecondOpen_OfTheSameResource_GivesTheSameWindow()
+    {
+        var vm = await OpenAsync();
+
+        var (first, _) = await OpenEditorAsync(vm);
+        var (second, _) = await OpenEditorAsync(vm);
+
+        second.Should().BeSameAs(first);
+        _opened.Should().HaveCount(2, "the opener gets the open window again, to bring it to the front");
+        vm.OpenAsmEditors.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Open_ReadsTheTuningAndTheClipNames_InTheBackground()
+    {
+        var read = new TaskCompletionSource<IReadOnlyList<AsmTuningFile>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var vm = await OpenAsync(tuning: () => read.Task);
+        await SelectAsync(vm, AsmKey);
+
+        await vm.OpenAsmViewerCommand.ExecuteAsync(null);
+
+        // The window is usable while the tuning is read: a rename waits for the read.
+        var viewer = _opened.Should().ContainSingle().Subject;
+        var dialogs = _editorDialogs[viewer];
+        await viewer.RenameStateCommand.ExecuteAsync("Wave");
+        dialogs.Messages.Should().Equal(AsmViewerViewModel.TuningNotReadText);
+        viewer.Problems.Should().NotContain(p => p.Rule == "ASM071");
+
+        // A tuning file that names a state that the state machine does not have, and one of another state machine.
+        string missing = Tuning.Replace("<T>Wave</T>", "<T>Missing</T>", StringComparison.Ordinal);
+        string other = Tuning.Replace($"{AsmEditorViewModelTests.Instance:X16}", "0000000000005555", StringComparison.Ordinal)
+            .Replace("<T>Wave</T>", "<T>Gone</T>", StringComparison.Ordinal);
+        read.SetResult([
+            AsmTuningFile.TryRead("missing", TuningKey, Encoding.UTF8.GetBytes(missing))!,
+            AsmTuningFile.TryRead("other", new ResourceKey(0x62E94D38, 0, 0x9999), Encoding.UTF8.GetBytes(other))!,
+        ]);
+        await vm.AsmTuningTask;
+
+        viewer.Problems.Should().ContainSingle(p => p.Rule == "ASM071").Which.Message.Should().Contain("Missing");
+        (await viewer.PackageClipNames!()).Should().Equal("c_wave_x");
+    }
+
+    [Fact]
+    public async Task Open_WhenTheTuningReadFails_SetsNoTuning_AndSaysSo()
+    {
+        var vm = await OpenAsync(tuning: () => Task.FromException<IReadOnlyList<AsmTuningFile>>(new IOException("disk gone")));
+
+        var (viewer, dialogs) = await OpenEditorAsync(vm);
+
+        viewer.StatusText.Should().Be("The tuning of the package could not be read: disk gone");
+        dialogs.Answers.Enqueue("Greet");
+        await viewer.RenameStateCommand.ExecuteAsync("Wave");
+        dialogs.Messages.Should().BeEmpty("the tuning counts as read, with no file");
+        (await viewer.PackageClipNames!()).Should().Equal("c_wave_x");
+    }
+
+    [Fact]
+    public async Task Save_PutsTheDocumentIntoThePackage_MarksItEdited_AndThePreviewShowsIt()
+    {
+        var vm = await OpenAsync();
+        var (viewer, dialogs) = await OpenEditorAsync(vm);
+        await AddConnectionAsync(viewer, dialogs);
+
+        await viewer.SaveCommand.ExecuteAsync(null);
+        viewer.IsModified.Should().BeFalse("the save ended with Saved");
+
+        viewer.StatusText.Should().Be("Saved.");
+        Text(await EntryBytesAsync(_package, AsmKey)).Should().Contain("<Connection from=\"Bow\" to=\"Wave\" />");
+        vm.IsPackageDirty.Should().BeTrue();
+        vm.IsResourceDirty.Should().BeFalse();
+        vm.CurrentEditorViewModel.Should().BeOfType<TextEditorViewModel>()
+            .Which.Text.Should().Contain("<Connection from=\"Bow\" to=\"Wave\" />");
+        vm.SelectedResource!.Key.Should().Be(AsmKey);
+    }
+
+    [Fact]
+    public async Task Save_AfterARename_WritesTheTuningToo_AndBothOrNothing()
+    {
+        var vm = await OpenAsync();
+        var (viewer, dialogs) = await OpenEditorAsync(vm);
+        await RenameWaveAsync(viewer, dialogs);
+        var machine = await EntryBytesAsync(_package, AsmKey);
+        var tuning = await EntryBytesAsync(_package, TuningKey);
+
+        // Another tool changes the tuning resource: nothing is written, the state machine neither.
+        var outside = Encoding.UTF8.GetBytes(Tuning.Replace("actor_name\">x", "actor_name\">y", StringComparison.Ordinal));
+        _package.ReplaceResource(_package.Find(TuningKey)!, outside);
+        dialogs.Answers.Enqueue(AsmConflictAnswer.Cancel);
+
+        await viewer.SaveCommand.ExecuteAsync(null);
+        viewer.IsModified.Should().BeTrue("the edits stay");
+
+        dialogs.Asked.Should().EndWith("conflict");
+        (await EntryBytesAsync(_package, AsmKey)).Should().Equal(machine);
+        (await EntryBytesAsync(_package, TuningKey)).Should().Equal(outside);
+
+        // With the bytes that the window read, the save writes both.
+        _package.ReplaceResource(_package.Find(TuningKey)!, tuning);
+        await viewer.SaveCommand.ExecuteAsync(null);
+        viewer.IsModified.Should().BeFalse("the save ended with Saved");
+
+        Text(await EntryBytesAsync(_package, AsmKey)).Should().Contain("<State name=\"Greet\"");
+        Text(await EntryBytesAsync(_package, TuningKey)).Should().Contain("<T>Greet</T>").And.Contain("actor_name\">x");
+        vm.IsPackageDirty.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Save_AsksAboutTheUncommittedEditsOfATuningResource_AndThePreviewShowsTheSavedTuning()
+    {
+        var vm = await OpenAsync();
+        var (viewer, dialogs) = await OpenEditorAsync(vm);
+        await RenameWaveAsync(viewer, dialogs);
+
+        // The main window shows the tuning resource, with text that is not committed.
+        await SelectAsync(vm, TuningKey);
+        var editor = vm.CurrentEditorViewModel.Should().BeOfType<TextEditorViewModel>().Subject;
+        editor.Text = editor.Text.Replace("actor_name\">x", "actor_name\">y", StringComparison.Ordinal);
+        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
+
+        await viewer.SaveCommand.ExecuteAsync(null);
+        viewer.IsModified.Should().BeFalse("the save ended with Saved");
+
+        _dialogs.CommitPrompts.Should().ContainSingle("the question is about the edits of the tuning resource");
+        Text(await EntryBytesAsync(_package, AsmKey)).Should().Contain("<State name=\"Greet\"");
+        Text(await EntryBytesAsync(_package, TuningKey)).Should().Contain("<T>Greet</T>");
+        vm.SelectedResource!.Key.Should().Be(TuningKey);
+        vm.CurrentEditorViewModel.Should().BeOfType<TextEditorViewModel>()
+            .Which.Text.Should().Contain("<T>Greet</T>").And.Contain("actor_name\">x");
+        vm.IsResourceDirty.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Save_WhenTheEntryChangedOutside_IsChangedOutside_AndOverwriteWritesIt()
+    {
+        var vm = await OpenAsync();
+        var (viewer, dialogs) = await OpenEditorAsync(vm);
+        await AddConnectionAsync(viewer, dialogs);
+        var bend = Encoding.UTF8.GetBytes(AsmViewerViewModelTests.Machine.Replace("\"Bow\"", "\"Bend\"", StringComparison.Ordinal));
+        _package.ReplaceResource(_package.Find(AsmKey)!, bend);
+        dialogs.Answers.Enqueue(AsmConflictAnswer.Overwrite);
+
+        await viewer.SaveCommand.ExecuteAsync(null);
+        viewer.IsModified.Should().BeFalse("the save ended with Saved");
+
+        dialogs.Asked.Should().Equal("Connect to…", "conflict");
+        Text(await EntryBytesAsync(_package, AsmKey)).Should().Contain("<Connection from=\"Bow\" to=\"Wave\" />")
+            .And.NotContain("Bend");
+
+        // The next save compares with the bytes that this save wrote: no question.
+        viewer.SelectStateCommand.Execute("Wave");
+        dialogs.Answers.Enqueue("exit");
+        await viewer.AddConnectionCommand.ExecuteAsync(null);
+        viewer.IsModified.Should().BeTrue();
+        await viewer.SaveCommand.ExecuteAsync(null);
+        viewer.IsModified.Should().BeFalse("the save ended with Saved");
+        dialogs.Asked.Should().Equal("Connect to…", "conflict", "Connect to…");
+    }
+
+    [Fact]
+    public async Task Save_AfterThePackageWasClosed_IsPackageGone()
+    {
+        var vm = await OpenAsync();
+        var (viewer, dialogs) = await OpenEditorAsync(vm);
+        await AddConnectionAsync(viewer, dialogs);
+
+        // Cancel at the question of the editor stops the close of the package.
+        dialogs.Answers.Enqueue(AsmCloseAnswer.Cancel);
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+        vm.HasOpenPackage.Should().BeTrue();
+
+        dialogs.Answers.Enqueue(AsmCloseAnswer.Discard);
+        await vm.ClosePackageCommand.ExecuteAsync(null);
+        vm.HasOpenPackage.Should().BeFalse();
+        dialogs.Asked.Should().EndWith(["close", "close"]);
+        vm.OpenAsmEditors.Should().Equal(viewer);
+
+        await viewer.SaveCommand.ExecuteAsync(null);
+        viewer.IsModified.Should().BeTrue("the edits stay");
+        dialogs.Messages.Should().EndWith(AsmViewerViewModel.PackageGoneText);
+    }
+
+    [Fact]
+    public async Task SaveAsOverride_WritesANewPackage_WithTheDocumentAndTheChangedTuning()
+    {
+        var vm = await OpenAsync();
+        var (viewer, dialogs) = await OpenEditorAsync(vm);
+        await RenameWaveAsync(viewer, dialogs);
+        var machine = await EntryBytesAsync(_package, AsmKey);
+        string target = Path.Combine(_temp, "out", "override.package");
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        dialogs.Answers.Enqueue(target);
+
+        await viewer.SaveAsOverrideCommand.ExecuteAsync(null);
+        viewer.IsModified.Should().BeFalse("the save ended with Saved");
+
+        await using (var written = await DbpfPackage.OpenAsync(target))
+        {
+            written.Resources.Select(r => r.Key).Should().BeEquivalentTo([AsmKey, TuningKey]);
+            Text(await EntryBytesAsync(written, AsmKey)).Should().Contain("<State name=\"Greet\"");
+            Text(await EntryBytesAsync(written, TuningKey)).Should().Contain("<T>Greet</T>");
+        }
+        (await EntryBytesAsync(_package, AsmKey)).Should().Equal(machine);
+        vm.IsPackageDirty.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SaveAsOverride_IntoTheFileOfTheOpenPackage_DoesTheNormalSave()
+    {
+        string path = Path.Combine(_temp, "mods", "mine.package");
+        var vm = await OpenAsync(path);
+        var onDisk = await File.ReadAllBytesAsync(path);
+        var (viewer, dialogs) = await OpenEditorAsync(vm);
+        await AddConnectionAsync(viewer, dialogs);
+        dialogs.Answers.Enqueue(path);
+
+        await viewer.SaveAsOverrideCommand.ExecuteAsync(null);
+        viewer.IsModified.Should().BeFalse("the save ended with Saved");
+
+        dialogs.Messages.Should().ContainSingle().Which.Should().Contain("open in the main window");
+        Text(await EntryBytesAsync(_package, AsmKey)).Should().Contain("<Connection from=\"Bow\" to=\"Wave\" />");
+        vm.IsPackageDirty.Should().BeTrue();
+        (await File.ReadAllBytesAsync(path)).Should().Equal(onDisk, "the main window writes the file when the user saves");
+    }
+
+    [Fact]
+    public async Task ABinaryStateMachine_IsSavedAsXml()
+    {
+        var vm = await OpenAsync(machine: PackedXmlFixture.Encode(AsmViewerViewModelTests.Machine));
+        AsmDocument.DetectForm(await EntryBytesAsync(_package, AsmKey)).Should().Be(AsmForm.BinaryData);
+        var (viewer, dialogs) = await OpenEditorAsync(vm);
+        viewer.IsEditable.Should().BeTrue();
+        await AddConnectionAsync(viewer, dialogs);
+
+        await viewer.SaveCommand.ExecuteAsync(null);
+        viewer.IsModified.Should().BeFalse("the save ended with Saved");
+
+        var saved = await EntryBytesAsync(_package, AsmKey);
+        AsmDocument.DetectForm(saved).Should().Be(AsmForm.Xml);
+        Text(saved).Should().Contain("<Connection from=\"Bow\" to=\"Wave\" />");
+    }
+
+    [Fact]
+    public async Task APackageBelowAGameLayout_GetsTheGameKind_AndSaveGoesToAnOverride()
+    {
+        string game = Path.Combine(_temp, "game");
+        Directory.CreateDirectory(Path.Combine(game, "Data", "Client"));
+        await File.WriteAllBytesAsync(Path.Combine(game, "Data", "Client", "ClientFullBuild0.package"), []);
+        string path = Path.Combine(game, "Delta", "mine.package");
+        var vm = await OpenAsync(path);
+        var onDisk = await File.ReadAllBytesAsync(path);
+        var (viewer, dialogs) = await OpenEditorAsync(vm);
+
+        viewer.IsGamePackage.Should().BeTrue();
+        viewer.SaveText.Should().Be("Save as override");
+        viewer.Problems.Should().NotContain(p => p.Rule == "ASM071" || p.Rule == "ASM072");
+        (await viewer.PackageClipNames!()).Should().BeEmpty("the window does not read a game package");
+        await AddConnectionAsync(viewer, dialogs);
+        string target = Path.Combine(_temp, "out", "override.package");
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        dialogs.Answers.Enqueue(target);
+
+        await viewer.SaveCommand.ExecuteAsync(null);
+        viewer.IsModified.Should().BeFalse("the save ended with Saved");
+
+        await using (var written = await DbpfPackage.OpenAsync(target))
+        {
+            written.Resources.Select(r => r.Key).Should().Equal(AsmKey);
+            Text(await EntryBytesAsync(written, AsmKey)).Should().Contain("<Connection from=\"Bow\" to=\"Wave\" />");
+        }
+        vm.IsPackageDirty.Should().BeFalse();
+        (await EntryBytesAsync(_package, AsmKey)).Should().Equal(Encoding.UTF8.GetBytes(AsmViewerViewModelTests.Machine));
+        (await File.ReadAllBytesAsync(path)).Should().Equal(onDisk);
+    }
+
+    [Fact]
+    public async Task ClosingTheApplication_AsksEachModifiedEditor_AndCancelStopsIt()
+    {
+        _package.AddResource(OtherAsmKey, Encoding.UTF8.GetBytes(AsmViewerViewModelTests.Machine));
+        var vm = await OpenAsync();
+        var (first, firstDialogs) = await OpenEditorAsync(vm);
+        var (second, secondDialogs) = await OpenEditorAsync(vm, OtherAsmKey);
+        await AddConnectionAsync(first, firstDialogs);
+        await AddConnectionAsync(second, secondDialogs);
+
+        // In the order in which they were opened; Cancel stops the close before the next one is asked.
+        firstDialogs.Answers.Enqueue(AsmCloseAnswer.Cancel);
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        firstDialogs.Asked.Should().EndWith("close");
+        secondDialogs.Asked.Should().NotContain("close");
+
+        secondDialogs.Answers.Enqueue(AsmCloseAnswer.Cancel);
+        firstDialogs.Answers.Enqueue(AsmCloseAnswer.Discard);
+        (await vm.PrepareWindowCloseAsync()).Should().BeFalse();
+        secondDialogs.Asked.Should().EndWith("close");
+
+        // Save writes into the package, and the close of the package then asks to save it.
+        firstDialogs.Answers.Enqueue(AsmCloseAnswer.Discard);
+        secondDialogs.Answers.Enqueue(AsmCloseAnswer.Save);
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+        (await vm.PrepareWindowCloseAsync()).Should().BeTrue();
+        Text(await EntryBytesAsync(_package, OtherAsmKey)).Should().Contain("<Connection from=\"Bow\" to=\"Wave\" />");
+        _dialogs.SavePromptCount.Should().Be(1);
+    }
+}

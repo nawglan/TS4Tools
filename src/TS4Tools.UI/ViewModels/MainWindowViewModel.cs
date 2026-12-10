@@ -2183,7 +2183,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// (<see cref="SavePackageAsWithResultAsync"/>, issue #242).
     /// </para>
     /// </remarks>
-    public Task<bool> ConfirmClosePackageAsync() => RunStoppableAsync(ConfirmClosePackageCoreAsync);
+    public Task<bool> ConfirmClosePackageAsync() =>
+        RunStoppableAsync(run => ConfirmClosePackageCoreAsync(run, askAsmEditors: true));
 
     /// <summary>
     /// The one exit of a command that passes <see cref="ActionAfterDiscard.EmptyEditorAndKeepSelection"/> and can
@@ -2363,7 +2364,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <param name="run">Gets the editor area that a Discard at the commit prompt emptied. A caller gets it from
     /// <see cref="RunStoppableAsync"/>, which ends the close, also when this method throws. Do not make one by
     /// hand.</param>
-    private async Task<bool> ConfirmClosePackageCoreAsync(StoppableRun run)
+    /// <param name="askAsmEditors">True to ask each state machine editor of the package that has edits first
+    /// (<see cref="ConfirmCloseAsmEditorsAsync"/>); false when the close of the window asked every editor
+    /// already.</param>
+    private async Task<bool> ConfirmClosePackageCoreAsync(StoppableRun run, bool askAsmEditors)
     {
         // The package cannot be closed or replaced while it is being saved or a batch works on it, or while the
         // commit of an external editor or helper is pending (issue #160).
@@ -2376,6 +2380,17 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // below is therefore followed by TryEndCloseAfterAwait, before the answer or the result of the await is used
         // (see the class remarks of MainWindowViewModel.Saving.cs).
         var packageSession = _packageSession;
+
+        // The state machine editors first: a save of an editor writes into this package, and the prompts below then
+        // cover that change. The editors stay open after the close; a save of their edits then finds the package gone.
+        if (askAsmEditors)
+        {
+            var editorsAnswered = await ConfirmCloseAsmEditorsAsync(packageSession)
+                ? AwaitedStepResult.Done
+                : AwaitedStepResult.Stopped;
+            if (TryEndCloseAfterAwait(packageSession, editorsAnswered, out var resultAfterEditors))
+                return resultAfterEditors;
+        }
 
         // Checked whatever the prompt returned: if another package was opened while it was open, that is why the
         // close stops, also when the prompt itself could not do what it was asked (a Commit or a Discard of edits that
@@ -2636,7 +2651,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // Closing the window would dispose the package halfway through a save or a batch. No legacy counterpart:
         // the legacy save blocks the UI thread, so the window cannot be closed during it.
         if (RefuseWindowClose()) return false;
-        if (HasUnsavedChanges && !await ConfirmClosePackageCoreAsync(run)) return false;
+
+        // Each state machine editor with edits, of any package: its window does not ask when the main window closes.
+        // A save of an editor can write into the open package, so this comes before the close of the package. An
+        // operation can start during the questions: check again.
+        if (!await ConfirmCloseAsmEditorsAsync(packageSession: null)) return false;
+        if (RefuseWindowClose()) return false;
+        if (HasUnsavedChanges && !await ConfirmClosePackageCoreAsync(run, askAsmEditors: false)) return false;
 
         // The close of the package refuses for a change that its prompt or its save does not cover. An external
         // editor or helper can also end during the save of the settings below, and commit with no save after it

@@ -212,10 +212,16 @@ public partial class MainWindowViewModel
     internal Task AsmGameClipsTask { get; private set; } = Task.CompletedTask;
 
     /// <summary>
-    /// Opens the read-only viewer of the selected state machine. It shows the text in the editor, also when it is not
-    /// committed, and changes nothing: no commit, no change of the dirty state or of the selection.
+    /// Opens the state machine window of the selected state machine. It shows the text in the editor, also when it is
+    /// not committed, and changes nothing: no commit, no change of the dirty state or of the selection. The window is
+    /// for editing when the main window holds no change of the resource that is not committed (no pending text in the
+    /// editor, and the resource is not marked as edited); else it is for viewing only and says why. One resource has
+    /// one window for editing: a second command on it brings that window to the front. After the window is shown, the
+    /// tuning and the clip names of the open package are read in the background (<see cref="ReadAsmPackageAsync"/>).
     /// </summary>
-    /// <remarks>Legacy has no counterpart: s4pe shows a state machine as text only.</remarks>
+    /// <remarks>Legacy has no counterpart: s4pe shows a state machine as text only. Spec
+    /// docs/superpowers/specs/2026-12-09-asm-editor-design.md, sections "Where a save goes" and "Edits in the main
+    /// window that are not committed".</remarks>
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task OpenAsmViewerAsync()
     {
@@ -226,10 +232,16 @@ public partial class MainWindowViewModel
             return;
         }
 
-        AsmDocument document;
+        if (FindAsmEditor(item.Key) is { } open)
+        {
+            ShowAsmEditorAgain(open);
+            return;
+        }
+
+        AsmEditSession session;
         try
         {
-            document = AsmDocument.Parse(data);
+            session = new AsmEditSession(data, item.Key.Instance);
         }
         catch (Exception ex) when (ex is ResourceFormatException or XmlException)
         {
@@ -237,17 +249,26 @@ public partial class MainWindowViewModel
             return;
         }
 
+        // The kind is decided one time, at open (spec section "Where a save goes").
+        var kind = AsmSaveRules.KindOf(PackagePath, package.IsReadOnly, ShellSettings, AsmGameLookup);
+        bool editable = !IsResourceDirty && _currentEditor is not IBufferedEditorViewModel { HasPendingEdits: true };
+        // The bytes of the entry, for the check of a change from outside the window. With no change in the main window
+        // they are the bytes that the window shows.
+        var target = item.Entry is { } entry
+            ? new AsmPackageSaveTarget(this, kind, item, entry, _packageSession, (_entryData ?? data).ToArray())
+            : null;
+        var clipNames = new TaskCompletionSource<IReadOnlyList<string>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var clips = new AsmClipIndex(AsmClipIndex.ClipInstances(package.Resources.Where(r => !r.IsDeleted).Select(r => r.Key)));
-        var viewer = new AsmViewerViewModel(document, item.DisplayKey, clips, item.Key.Instance, PreviewClipboard);
-        if (AsmViewerOpener is { } opener)
+        var viewer = new AsmViewerViewModel(session, item.DisplayKey, clips, dialogs: null, target, editable && target is not null, PreviewClipboard)
         {
-            if (!opener(viewer)) return;
-        }
-        else
-        {
-            ShowOwned(new AsmViewerWindow(viewer));
-        }
+            // Never throws: the read always ends the task with a list.
+            PackageClipNames = () => clipNames.Task,
+        };
+        target?.Viewer = viewer;
+
+        if (!ShowAsmEditor(viewer, item.Key)) return;
         AsmGameClipsTask = SetGameClipsWhenScannedAsync(viewer);
+        AsmTuningTask = ReadAsmPackageAsync(viewer, session, target, kind, _packageSession, item.Key.Instance, clipNames);
     }
 
     /// <summary>
