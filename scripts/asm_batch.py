@@ -54,7 +54,7 @@ the old clip.
 a state that a Reference in another state points at.
 
 "add-actor" takes a "type" of Sim, Object or Prop. "add-parameter" takes a "type" of enum, bool or string; an enum needs
-"labels" (a list), and "default" is a label (an enum) or "true" or "false" (a bool). The two "remove" edits refuse an
+"labels" (a list; "values" is taken as another name for the same key), and "default" is a label (an enum) or "true" or "false" (a bool). The two "remove" edits refuse an
 actor or a parameter that something uses.
 
 A number ("#n") is a position, and an edit that adds or removes a choice can change the numbers. In a file with
@@ -305,10 +305,14 @@ def apply_edit(index: int, edit: dict, machines: list[pathlib.Path], work: pathl
                                  "for each label (use add-choice for a choice with several labels)")
             arguments += ["--values", ",".join(choice_values)]
         if op == "add-parameter":
-            if edit.get("labels"):
-                labels = as_list(edit["labels"], where, "labels")
+            # "values" is the name of the command line option and of the key of add-selector, so it is taken too.
+            if edit.get("labels") and edit.get("values"):
+                raise BatchError(f"{where} ({op}): give \"labels\" or \"values\", not both")
+            labels_key = "values" if edit.get("values") else "labels"
+            if edit.get(labels_key):
+                labels = as_list(edit[labels_key], where, labels_key)
                 if any("," in label for label in labels):
-                    raise BatchError(f"{where} ({op}): a label in \"labels\" has a comma")
+                    raise BatchError(f"{where} ({op}): a label in \"{labels_key}\" has a comma")
                 arguments += ["--values", ",".join(labels)]
             if edit.get("default") is not None:
                 if not isinstance(edit["default"], str) or not edit["default"]:

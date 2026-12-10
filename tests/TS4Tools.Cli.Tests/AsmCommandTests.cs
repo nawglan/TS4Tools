@@ -749,6 +749,30 @@ public class AsmCommandTests
     }
 
     [Fact]
+    public async Task AnEditThatLeavesTuningBehind_IsRefused_UnlessForceOrNoTuning()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, tuningFile) = Folder(scratch);
+
+        // The tuning names the state Wave in begin_states: the edit adds ASM071, as in the state machine editor.
+        var refused = await CliRunner.RunAsync("asm", "remove-state", dir, "Wave");
+        refused.ExitCode.Should().Be(1, refused.Out + refused.Err);
+        refused.Err.Should().Contain("the edit adds: ASM071").And.Contain("not written (give --force to write it)");
+        File.ReadAllBytes(machineFile).Should().Equal(Bytes(Machine));
+
+        // --no-tuning reads no tuning, so the tuning errors do not count.
+        var dry = await CliRunner.RunAsync("asm", "remove-state", dir, "Wave", "--no-tuning", "--dry-run");
+        dry.ExitCode.Should().Be(0, dry.Out + dry.Err);
+        dry.Out.Should().Contain("would change:");
+
+        // --force writes it, with a warning.
+        var forced = await CliRunner.RunAsync("asm", "remove-state", dir, "Wave", "--force");
+        forced.ExitCode.Should().Be(0, forced.Out + forced.Err);
+        File.ReadAllBytes(machineFile).Should().NotEqual(Bytes(Machine));
+        File.ReadAllBytes(tuningFile).Should().Equal(Bytes(Tuning));
+    }
+
+    [Fact]
     public async Task DryRun_ReportsTheChange_AndWritesNothing()
     {
         using var scratch = new Scratch();

@@ -75,6 +75,14 @@ class ToolEditTests(unittest.TestCase):
         self.assertEqual(args, ["asm", "add-parameter", "--values", "happy,sad", "--default", "sad", *self.tail("y:mood", "enum")])
         self.calls.clear()
         self.assertEqual(self.apply({"op": "add-parameter", "name": "y:t", "type": "string"}), ["asm", "add-parameter", *self.tail("y:t", "string")])
+        # "values" is another name for "labels"; both at once is refused.
+        self.calls.clear()
+        args = self.apply({"op": "add-parameter", "name": "y:mood", "type": "enum", "values": ["happy", "sad"]})
+        self.assertEqual(args, ["asm", "add-parameter", "--values", "happy,sad", *self.tail("y:mood", "enum")])
+        with self.assertRaisesRegex(asm_batch.BatchError, "not both"):
+            self.apply({"op": "add-parameter", "name": "y:m", "type": "enum", "labels": ["a"], "values": ["b"]})
+        with self.assertRaisesRegex(asm_batch.BatchError, 'in "values" has a comma'):
+            self.apply({"op": "add-parameter", "name": "y:m", "type": "enum", "values": ["a,b"]})
 
     def test_add_parameter_refuses_a_label_with_a_comma_and_a_missing_type(self) -> None:
         with self.assertRaisesRegex(asm_batch.BatchError, "has a comma"):

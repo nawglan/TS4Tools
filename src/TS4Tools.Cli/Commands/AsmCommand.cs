@@ -138,7 +138,9 @@ internal static class AsmCommand
           --json               'list', 'check' and 'selectors': write JSON.
           --dry-run            Edit actions: report the changes and write nothing.
           --force              Edit actions: write also when the edit adds an error.
-          --no-tuning          rename-state and rename-actor: do not change tuning files.
+          --no-tuning          Edit actions: do not read the tuning files of the folder. The errors of the
+                               tuning (ASM071, ASM072) are then not counted, and rename-state and
+                               rename-actor do not change tuning files.
           --state <state>      replace-clip: change only the controllers of this state.
                                selectors: list only this state.
           --no-connections     clone-state: do not copy the connections of the source state.
@@ -166,11 +168,11 @@ internal static class AsmCommand
     private static readonly string[] EditOnlyOptions =
         ["--dry-run", "--force", "--no-tuning", "--asm", "--state", "--no-connections", "--swap-clip", "--set", "--actor", "--clip", "--from", "--to", "--output", "--no-clips", "--selector", "--like", "--old-clip", "--values", "--default"];
 
-    /// <summary>The options that each edit action takes besides --asm, --dry-run and --force.</summary>
+    /// <summary>The options that each edit action takes besides --asm, --dry-run, --force and --no-tuning.</summary>
     private static readonly Dictionary<string, string[]> ActionOptions = new(StringComparer.Ordinal)
     {
-        ["rename-state"] = ["--no-tuning"],
-        ["rename-actor"] = ["--no-tuning"],
+        ["rename-state"] = [],
+        ["rename-actor"] = [],
         ["replace-clip"] = ["--clips", "--state"],
         ["connect"] = [],
         ["disconnect"] = [],
@@ -270,7 +272,7 @@ internal static class AsmCommand
                 {
                     throw new UsageException($"'asm {action}' needs <path> and two names; usage: ts4tools asm {action} <path> <a> <b>");
                 }
-                string[] allowed = ["--asm", "--dry-run", "--force", .. ActionOptions[action]];
+                string[] allowed = ["--asm", "--dry-run", "--force", "--no-tuning", .. ActionOptions[action]];
                 RejectOptions(args, action, [.. Spec.Flags.Concat(Spec.ValueOptions).Except(allowed)]);
                 return await EditAsync(action, rest[0], rest[1], rest[2], args, context).ConfigureAwait(false);
             default:
@@ -950,8 +952,12 @@ internal static class AsmCommand
         if (File.Exists(path) && await IsPackageAsync(path, ct).ConfigureAwait(false))
             throw new UsageException($"'asm {action}' does not edit a package; run 'ts4tools unpack', edit the folder, then 'ts4tools pack'");
         bool dryRun = args.Has("--dry-run");
-        bool tuningToo = !args.Has("--no-tuning") && action is "rename-state" or "rename-actor";
-        var workspace = await Workspace.LoadAsync([path], withTuning: tuningToo, context).ConfigureAwait(false);
+        // The tuning is read for each edit, so that an edit that leaves tuning behind (ASM071, ASM072) is refused
+        // as the state machine editor refuses it. --no-tuning turns the read off, and with it the check and the
+        // rename in the tuning files.
+        bool withTuning = !args.Has("--no-tuning");
+        bool tuningToo = withTuning && action is "rename-state" or "rename-actor";
+        var workspace = await Workspace.LoadAsync([path], withTuning, context).ConfigureAwait(false);
         var swaps = ParsePairs(args.Get("--swap-clip"), "--swap-clip");
         var sets = ParsePairs(args.Get("--set"), "--set");
         if (args.Get("--clips") is { } clipPaths)
@@ -997,7 +1003,7 @@ internal static class AsmCommand
         foreach (var machine in machines)
         {
             var document = machine.Document!;
-            var before = ErrorSet(document);
+            var before = ErrorSet(document, machine.Key, workspace);
             string what;
             try
             {
@@ -1117,19 +1123,6 @@ internal static class AsmCommand
                 throw new CliException($"{machine.Source}: {context.Redactor.Redact(ex.Message)}");
             }
 
-            var added = ErrorSet(document);
-            added.ExceptWith(before);
-            if (added.Count > 0 && !args.Has("--force"))
-            {
-                refused = true;
-                foreach (var error in added.Order(StringComparer.Ordinal))
-                    context.Err.WriteLine($"error: {machine.Source}: the edit adds: {error}");
-                context.Err.WriteLine($"error: {machine.Source}: not written (give --force to write it)");
-                continue;
-            }
-            foreach (var error in added.Order(StringComparer.Ordinal))
-                context.Warn($"{machine.Source}: the edit adds: {error}");
-
             // The tuning files that name this state machine follow a rename.
             var tuningChanges = new List<(Tuning File, int Count)>();
             if (tuningToo && machine.Key is { } key)
@@ -1143,6 +1136,21 @@ internal static class AsmCommand
                         tuningChanges.Add((tuning, count));
                 }
             }
+
+            // The tuning was renamed above, in memory: a rename with its tuning adds no tuning error, and a refused
+            // edit writes neither file.
+            var added = ErrorSet(document, machine.Key, workspace);
+            added.ExceptWith(before);
+            if (added.Count > 0 && !args.Has("--force"))
+            {
+                refused = true;
+                foreach (var error in added.Order(StringComparer.Ordinal))
+                    context.Err.WriteLine($"error: {machine.Source}: the edit adds: {error}");
+                context.Err.WriteLine($"error: {machine.Source}: not written (give --force to write it)");
+                continue;
+            }
+            foreach (var error in added.Order(StringComparer.Ordinal))
+                context.Warn($"{machine.Source}: the edit adds: {error}");
 
             if (document.Xml.IsModified)
             {
@@ -1198,8 +1206,14 @@ internal static class AsmCommand
         return ResourceKey.TryParse(filter, out var parsed) && parsed == key;
     }
 
-    private static HashSet<string> ErrorSet(AsmDocument document) =>
+    /// <summary>
+    /// The errors of a state machine: those of the document and, for a state machine with a key, ASM071 and ASM072
+    /// of each tuning file of the workspace that names it (none with --no-tuning). The state machine editor counts
+    /// the same errors (<c>AsmEditSession.NewErrors</c>).
+    /// </summary>
+    private static HashSet<string> ErrorSet(AsmDocument document, ResourceKey? key, Workspace workspace) =>
         AsmValidator.Validate(document)
+            .Concat(key is { } named ? workspace.TuningFiles.SelectMany(t => t.File.Validate(document, named.Instance)) : [])
             .Where(i => i.Severity == AsmSeverity.Error)
             .Select(i =>
             {

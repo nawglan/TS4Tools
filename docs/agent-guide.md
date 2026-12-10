@@ -729,13 +729,16 @@ that starts with a dash as an option. Give the options first, then `--`, then th
 With `--clips`, `add-choice`, `set-choice-clip` and `set-controller-clip` refuse a clip
 that is not found.
 
-In an unpack folder, `rename-state` and `rename-actor` also change the tuning files that name the state machine
-(`--no-tuning` stops that). When the path has more than one XML state machine, give `--asm <name|key|file name>` for
+In an unpack folder, `rename-state` and `rename-actor` also change the tuning files that name the state machine.
+Each edit reads the tuning files of the folder, so that an edit that leaves tuning behind is refused (see `--force`
+below). `--no-tuning` stops the read: the tuning files are then not changed and not checked. When the path has more than one XML state machine, give `--asm <name|key|file name>` for
 each action but `replace-clip` without `--state`. `--dry-run` reports the changes and writes nothing. An edit writes
 one line for each file that it changes: `<source>: changed: <what>` (`would change` with `--dry-run`, and
 ` (binary form, written as XML)` after it for a state machine that was binary). The output texts that this section
 quotes are that `<what>`, at the end of the line; the state machine editor shows the same text in its status line. An
-edit that adds an error to a state machine is not written, unless you give `--force`.
+edit that adds an error is not written, unless you give `--force`. The errors are those of the state machine and
+ASM071 and ASM072 of the tuning files that name it: for example, `remove-state` is refused for a state that tuning
+still names. With `--no-tuning`, only the errors of the state machine count.
 
 An edit changes only the attribute values that it names. All other bytes of the file stay: the byte order mark, the
 XML declaration, line ends, quotes and `<X/>` or `<X />`. The data of the authoring tool (`SwingPrivate`, in some
@@ -806,8 +809,8 @@ Where a save goes. The window decides one time, when it opens, which kind of pac
 A state machine is always written as XML, also one that was binary. A save looks at the resource first: when its
 bytes are not the bytes that the window read, something else changed it, and the window asks (overwrite, save as
 override, cancel). A save that adds an error that the document did not have at open is refused, with the list and
-a button "Save anyway"; this is the rule of `--force`. The window counts more errors than an edit of the command
-line: also ASM071 and ASM072 of the tuning of the package. A package that is not open any more gets no Save: the window says
+a button "Save anyway"; this is the rule of `--force`, with the same errors: those of the state machine, and
+ASM071 and ASM072 of the tuning. A package that is not open any more gets no Save: the window says
 so and offers "Save as override". Closing the window with edits that are not saved asks (save, discard, cancel), and so
 does closing the application. While the main window closes a package or itself, the editors that it holds take no
 edit, undo or save, and say why in the status line.
