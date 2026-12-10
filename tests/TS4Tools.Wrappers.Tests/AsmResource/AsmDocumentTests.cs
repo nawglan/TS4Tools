@@ -669,4 +669,15 @@ public class AsmDocumentTests
         doc.RemoveParameter("x:happy");
         doc.Parameters.Select(p => p.Name).Should().Equal("x:age");
     }
+
+    [Fact]
+    public void RemoveParameter_RefusesAParameterThatAControllerExpressionNames()
+    {
+        var doc = AsmTestData.Parse(AsmTestData.Valid.Replace("<Parameter name=\"x:happy\"", "<Parameter name=\"chair_clip\" type=\"string\" />\n  <Parameter name=\"x:happy\"", StringComparison.Ordinal));
+
+        var act = () => doc.RemoveParameter("chair_clip");
+
+        act.Should().Throw<AsmEditException>().WithMessage("parameter 'chair_clip' is used in 1 place(s), first by a controller in state 'Sit'*");
+        doc.Xml.IsModified.Should().BeFalse();
+    }
 }

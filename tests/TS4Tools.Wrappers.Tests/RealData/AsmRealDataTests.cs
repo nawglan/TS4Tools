@@ -243,6 +243,8 @@ public class AsmRealDataTests(ITestOutputHelper output)
 
         output.WriteLine($"{relative}: {edited} state machines edited, {exact} exact checks, failures {failures.Count}");
         failures.Take(40).Should().BeEmpty();
+        if (entries.Any(e => e.Key.ResourceType == AsmDocument.TypeId) && relative.Contains("Data/Simulation/SimulationFullBuild0", StringComparison.Ordinal))
+            exact.Should().BeGreaterThan(0, "the base game has XML state machines");
     }
 
     /// <summary>The number of attributes that hold the state name: its <c>State</c> elements and connection ends.</summary>

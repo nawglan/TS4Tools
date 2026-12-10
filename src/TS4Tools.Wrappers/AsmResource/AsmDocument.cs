@@ -553,14 +553,21 @@ public sealed partial class AsmDocument
         var parameters = Root.Elements("Parameter").Where(p => Attr(p, "name") == name).ToList();
         if (parameters.Count == 0)
             throw new AsmEditException($"parameter '{name}' does not exist");
-        var selectors = GameElements()
-            .Where(e => e.Name.LocalName is "ParameterSelector" or "PostureSelector" && Attr(e, "parameter") == name)
+        string braced = "{" + name + "}";
+        var uses = GameElements()
+            .Where(e => e.Name.LocalName is "ParameterSelector" or "PostureSelector" && Attr(e, "parameter") == name
+                || e.Name.LocalName == "Controller" && Attr(e, "controller").Contains(braced, StringComparison.Ordinal))
             .ToList();
-        if (selectors.Count > 0)
+        if (uses.Count > 0)
         {
-            string holder = selectors[0].Ancestors("State").Select(s => Attr(s, "name")).FirstOrDefault() ?? "(no state)";
+            string holder = uses[0].Ancestors("State").Select(s => Attr(s, "name")).FirstOrDefault() ?? "(no state)";
+            bool onlySelectors = uses.All(e => e.Name.LocalName != "Controller");
+            string first = uses[0].Name.LocalName == "Controller" ? "a controller" : "a selector";
+            if (onlySelectors)
+                throw new AsmEditException(string.Create(CultureInfo.InvariantCulture,
+                    $"parameter '{name}' is used by {uses.Count} selector(s), first in state '{holder}'; remove them first"));
             throw new AsmEditException(string.Create(CultureInfo.InvariantCulture,
-                $"parameter '{name}' is used by {selectors.Count} selector(s), first in state '{holder}'; remove them first"));
+                $"parameter '{name}' is used in {uses.Count} place(s), first by {first} in state '{holder}'; remove or change them first"));
         }
         foreach (var parameter in parameters)
             RemoveWithIndent(parameter);
@@ -588,10 +595,13 @@ public sealed partial class AsmDocument
         var next = Root.Elements().FirstOrDefault(e => before.Contains(e.Name.LocalName, StringComparer.Ordinal));
         if (next is null)
         {
+            string indent = Root.FirstNode is XText lead and not XCData && string.IsNullOrWhiteSpace(lead.Value) && Root.HasElements
+                ? LastLine(lead.Value)
+                : "\n  ";
             if (Root.LastNode is XText tail and not XCData && string.IsNullOrWhiteSpace(tail.Value))
-                tail.AddBeforeSelf(new XText("\n  "), added);
+                tail.AddBeforeSelf(new XText(indent), added);
             else
-                Root.Add(new XText("\n  "), added, new XText("\n"));
+                Root.Add(new XText(indent), added, new XText("\n"));
         }
         else if (next.PreviousNode is XText indent and not XCData && string.IsNullOrWhiteSpace(indent.Value))
         {
