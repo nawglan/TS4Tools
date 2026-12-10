@@ -149,7 +149,12 @@ public static class AsmGameClipScan
     /// The variable must name the folder that holds <c>Data</c>. Replace this copy when the locator has a public
     /// entry for a named folder.
     /// </summary>
-    private static readonly string BasePackage = Path.Combine("Data", "Client", "ClientFullBuild0.package");
+    internal static readonly string BasePackage = Path.Combine("Data", "Client", "ClientFullBuild0.package");
+
+    /// <summary>
+    /// Compares the names in a path: without letter case, except on Linux, whose file systems tell the case.
+    /// </summary>
+    internal static readonly StringComparer PathNames = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
 
     private static readonly Lock SharedLock = new();
     private static Task<AsmGameScan>? s_shared;
@@ -196,9 +201,7 @@ public static class AsmGameClipScan
             // A path that is not full depends on the folder that the application was started in.
             if (!Path.IsPathFullyQualified(settings.GameInstallFolder))
                 return AsmGameScan.NotAFullPath(settings.GameInstallFolder);
-            folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(settings.GameInstallFolder));
-            if (folder.EndsWith(".app", StringComparison.OrdinalIgnoreCase))
-                folder = Path.Combine(folder, "Contents");
+            folder = SettingsGameFolder(settings.GameInstallFolder);
             if (!File.Exists(Path.Combine(folder, BasePackage)))
                 return AsmGameScan.NotAGameFolder(folder);
             roots = MacPacksFolder(folder) is { } packs ? [folder, packs] : [folder];
@@ -326,13 +329,23 @@ public static class AsmGameClipScan
     }
 
     /// <summary>
+    /// The game folder that a full path of the settings names: the path without a separator at its end, and for a
+    /// folder that ends in <c>.app</c> (in any letter case), its <c>Contents</c> folder.
+    /// </summary>
+    internal static string SettingsGameFolder(string fullPath)
+    {
+        string folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(fullPath));
+        return folder.EndsWith(".app", StringComparison.OrdinalIgnoreCase) ? Path.Combine(folder, "Contents") : folder;
+    }
+
+    /// <summary>
     /// The packs folder of a macOS install: <c>&lt;dir&gt;/The Sims 4 Packs</c> for the game folder
     /// <c>&lt;dir&gt;/The Sims 4.app/Contents</c>, when it exists. The names are compared without letter case, as
     /// the test for <c>.app</c> is, because the folder of the settings is text that a user types. This is a copy of
     /// a private rule of <see cref="GameInstallLocator"/> (<c>MacPacksFolder</c>), for the folder of the settings.
     /// Replace it when the locator has a public entry for a named folder.
     /// </summary>
-    private static string? MacPacksFolder(string game)
+    internal static string? MacPacksFolder(string game)
     {
         string contents = Path.TrimEndingDirectorySeparator(game);
         if (!Path.GetFileName(contents).Equals("Contents", StringComparison.OrdinalIgnoreCase)) return null;
@@ -355,7 +368,7 @@ public static class AsmGameClipScan
         // The walk is by hand, so that it can follow a link to a folder and still read each folder one time. Each
         // folder goes with its real place: the place that it is in when every link on the way to it is followed.
         var here = new EnumerationOptions { IgnoreInaccessible = true, MatchCasing = MatchCasing.CaseInsensitive };
-        var seen = new HashSet<string>(OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(PathNames);
         var pending = new Stack<(string Walked, string Real)>();
         pending.Push((root, RealPlace(null, Path.GetFullPath(root))));
         var files = new List<string>();
@@ -398,7 +411,7 @@ public static class AsmGameClipScan
     /// be read, the rest of the path counts as it is written. The walk still ends then: the system refuses a
     /// path with too many links, so such a folder is not listed.
     /// </remarks>
-    private static string RealPlace(string? realStart, string path)
+    internal static string RealPlace(string? realStart, string path)
     {
         char[] separators = [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar];
         string real = realStart ?? Path.GetPathRoot(path) ?? string.Empty;
