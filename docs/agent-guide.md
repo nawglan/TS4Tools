@@ -651,16 +651,15 @@ has `Choice` elements, and a choice can hold a controller, another selector, or 
 choice (shared content). `ts4tools asm selectors <path>... [--asm <name|key>] [--state <state>] [--json]` lists the
 selectors of each state with a number (`#n`) and, for each choice, its value and what it holds. It also lists the
 controllers of each state that are not in a selector, with their number (`#n`, the position among all controllers of
-the state) and `unique_id`: `controller #1 (unique_id 5): clip a_bow_x`. With `--json`, the
-output is an array with one object for each state machine: `source`, `key`, `name` and `states`. A state machine
-that cannot be read has `source`, `key` and `error`, with no `name` and no `states`, and the exit code is 1. A state
-has `name`, `controllers` and `selectors`. A controller has `index`, `uniqueId`, `clip` (absent when the clip is not
-a name, for example a parameter) and `expression` (the `controller` attribute). A selector has `index`, `kind`, `parameter`, `uniqueId`, `depth` and `choices`. A choice
-has `index`, `value` or `weight`, `clips`, `references` (the `unique_id` values that its `Reference` elements point
-at) and `nestedSelectors` (the `index` of each selector directly below it). `key` is absent for a file whose name is
-not a resource key, `parameter` for a `RandomSelector`, and `uniqueId` for a selector or a controller without an ID. A
-script reads
-this form, not the text.
+the state) and `unique_id`: `controller #1 (unique_id 5): clip a_bow_x`. With `--json`, the output is an array with one
+object for each state machine: `source`, `key`, `name` and `states`. A state machine that cannot be read has `source`,
+`key` and `error`, with no `name` and no `states`, and the exit code is 1. A state has `name`, `controllers` and
+`selectors`. A controller has `index`, `uniqueId`, `clip` (absent when the clip is not a name, for example a
+parameter) and `expression` (the `controller` attribute). A selector has `index`, `kind`, `parameter`, `uniqueId`,
+`depth` and `choices`. A choice has `index`, `value` or `weight`, `clips`, `references` (the `unique_id` values that
+its `Reference` elements point at) and `nestedSelectors` (the `index` of each selector directly below it). `key` is
+absent for a file whose name is not a resource key, `parameter` for a `RandomSelector`, and `uniqueId` for a selector
+or a controller without an ID. A script reads this form, not the text.
 
 - `ts4tools asm add-selector <path> <state> <parameter> [--values <value>[,..]]`: puts the content of a state into a
   new `ParameterSelector` with one choice for each label of the parameter, or for each of `--values`. Each choice
@@ -696,24 +695,28 @@ this form, not the text.
   keeps the old clip; the output line gives the number of these copies. It refuses a controller that is not found
   (the message lists the controllers of the state), a `unique_id` that several controllers of the state have (use the
   number), and a controller whose clip is not a name (a clip from a parameter). When the controller plays the clip
-  already, the command changes nothing.
+  already, the command changes nothing. Example: `ts4tools asm set-controller-clip work/itch.jazz Itches 34 --clip
+  Itchy_Fast` plays `Itchy_Fast` in the controller with `unique_id` 34 of the state `Itches`.
 - `ts4tools asm remove-state <path> <state>`: removes the declaration and the body of a state, and each connection from
   it or to it, with the white space before each, so that the file keeps its style. The output gives the number of
   connections. It refuses `entry` and `exit`, a state that does not exist, and a state with content that a `Reference`
   in another state points at (the message names that state and the `unique_id`; remove that `Reference` first). A
   `Reference` inside the state goes with it. Tuning does not change: remove the name from `begin_states` yourself.
+  Example: `ts4tools asm remove-state work/itch.jazz Itches` prints `removed state 'Itches' with 2 connection(s)`.
 - `ts4tools asm add-actor <path> <name> <type>`: adds an `Actor` (`Sim`, `Object` or `Prop`) after the last one. It has
   `master` and `virtual` (as `false`) when another actor of the file has them. It refuses a name that exists, an empty
-  name, a name with `:`, `,` or white space, and another type.
+  name, a name with `:`, `,` or white space, and another type. Example: `ts4tools asm add-actor work/itch.jazz y Sim`.
 - `ts4tools asm remove-actor <path> <name>`: removes an actor. It refuses an actor that does not exist, and one that is
   used: by a `target`, `MapNamespace`, `PostureManifest`, a parameter with the prefix `name:` or a selector on one. The
-  message gives the number of places and the first one. Remove or change those first.
+  message gives the number of places and the first one. Remove or change those first. Example: `ts4tools asm
+  remove-actor work/itch.jazz y` is refused while the parameter `y:flag` exists.
 - `ts4tools asm add-parameter <path> <name> <type> [--values <label>[,..]] [--default <value>]`: adds a `Parameter`
   (`enum`, `bool` or `string`) after the last one. An `enum` needs `--values` (no empty label, none two times); its
   default is the first label or `--default`. A `bool` gets `labels="true,false"` and the default `false` or `--default`
-  (`true` or `false`). A `string` takes neither option. `--default` is used by this action only.
-- `ts4tools asm remove-parameter <path> <name>`: removes a parameter. It refuses one that does not exist and one that a
-  selector uses.
+  (`true` or `false`). A `string` takes neither option. `--default` is used by this action only. Example: `ts4tools asm
+  add-parameter work/itch.jazz y:mood enum --values happy,sad --default sad`.
+- `ts4tools asm remove-parameter <path> <name>`: removes a parameter. It refuses one that does not exist, one that a
+  selector uses, and one that a controller expression names as `{name}`.
 
 `--selector` is the parameter of the selector, its `unique_id`, `random`, or `#n`. It is not needed when the state
 has one selector. A `<choice>` is its full value (`child,teen` for a choice with two labels) or `#n`. A number (`#n`)
@@ -734,49 +737,129 @@ An edit changes only the attribute values that it names. All other bytes of the 
 XML declaration, line ends, quotes and `<X/>` or `<X />`. The data of the authoring tool (`SwingPrivate`, in some
 game files) is not read by the game, and `asm` does not check or change it.
 
-The library has the same functions for your own tools: `AsmDocument` (the model and the edits, with `AsmSelector`,
-`AsmChoice` and `AsmChoiceEdit` for the selector edits, `ControllersOf` and `AsmStateController` for the controllers
-of a state; `ReferenceTargets` gives the elements that a `Reference` points
-at, `ReferencesTo` the references that point at an element, and `IsEditorData` tells the `SwingPrivate` element),
-`AsmGraph` and `AsmGraphOptions` (the diagram; `AsmGraph.ControllersOf` gives the controllers of a state, and
-`AsmGraph.ClipsOf` the clips that they play; `AsmDocument.ClipInstancesOf` gives the two instance IDs that a clip of
-a name can have), `AsmValidator` (the rules), `AsmTuningReference` (the references from
-tuning), `AsmTuningFile` (a tuning file: its references, the rename of a state or an actor in them, and the
-checks ASM071 and ASM072; the command line uses it) and `StyledXml` (an `XDocument` that is written back in the style it was read in), all in `TS4Tools.Wrappers`.
+The library has the same functions for your own tools, all in `TS4Tools.Wrappers`:
 
-The app shows a state machine in a read-only viewer. Select the resource and use Edit > Viewer Tools > "State Machine
-Viewer...". The viewer shows the diagram, the content of the selected state and the problems that `asm check` reports.
-It shows the text in the editor, also text that is not committed. It does not commit and does not change the package.
-The viewer checks each clip in the open package and in the installed game. A clip that is in neither is a warning.
+- `AsmDocument`: the model and the edits, with `AsmSelector`, `AsmChoice` and `AsmChoiceEdit` for the selector edits.
+  `ControllersOf(state)` gives the controllers of a state as `AsmStateController`. `SetControllerClip`, `RemoveState`,
+  `AddActor`, `RemoveActor`, `AddParameter` and `RemoveParameter` are the edits of the actions with the same names.
+  `ReferenceTargets` gives the elements that a `Reference` points at, `ReferencesTo` the references that point at an
+  element, `IsEditorData` tells the `SwingPrivate` element, and `ClipInstancesOf` gives the two instance IDs that a clip
+  of a name can have. An edit that it refuses throws `AsmEditException` and leaves the document as it was.
+- `AsmGraph` and `AsmGraphOptions`: the diagram. `AsmGraph.ControllersOf` gives the controllers of a state, and
+  `AsmGraph.ClipsOf` the clips that they play.
+- `AsmValidator`: the rules.
+- `AsmTuningReference`: the references from tuning.
+- `AsmTuningFile`: a tuning file, with its references, the rename of a state or an actor in them, and the checks
+  ASM071 and ASM072. The command line and the editor use it.
+- `StyledXml`: an `XDocument` that is written back in the style it was read in.
 
-The setting `GameInstallFolder` tells the viewer where the game is. In the settings dialog it is the row "Game folder".
+The app edits a state machine in a window. Select the resource and use Edit > Viewer Tools > "State Machine
+Editor...". One resource has one editing window: the command on a resource that is open brings that window to the
+front. The window shows the diagram, the content of the selected state and the problems that `asm check` reports, and
+it shows the text in the editor, also text that is not committed. When the main window holds a change of the resource
+that is not committed (text in the editor, or a change that is not saved to the package), the window is for viewing
+only, says why, and offers no edit.
+
+What the window edits. Each edit calls the library operation that the command line calls, so both give the same
+result, and each edit shows the same status text as the command line:
+
+- Connections: add (a button, the menu "Connect to...", or a drag from the handle of a state box to another box) and
+  remove (the right-click menu of a connection, or Delete).
+- States: add (one actor and one clip), clone, rename and remove.
+- Clips: set the clip of one choice or of one controller ("Set clip...").
+- Selectors: put the content of a state into a selector on a parameter, add a choice, remove a choice, and give a
+  choice its own copy of shared content ("Own copy").
+- Actors: add, rename and remove. Parameters: add and remove.
+
+The window has no `replace-clip` (use "Set clip..." on each choice or controller), no edit of other attributes of a
+controller, of transitions or of tuning (but see the rename below). The text editor of the main window is for those. Edits that copy shared content need no
+question, because undo takes them back.
+
+Undo and redo: Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z. They hold the bytes of the document and of the tuning that an edit
+changed, so each step comes back exactly. The window keeps the last 100 steps. A new edit clears redo. An edit that the
+library refuses shows its message and changes nothing.
+
+Where a save goes. The window decides one time, when it opens, which kind of package holds the state machine:
+
+- A game package: the file is below the game folder (the setting `GameInstallFolder`, or the game that the tool
+  finds, with the macOS packs folder), or a folder above it holds `Data/Client/ClientFullBuild0.package`, or is named
+  `The Sims 4 Packs`, or the package is open read-only. The window never writes into a game package. The save command
+  is "Save as override": it asks for a package file, new or existing, writes the state machine into it as XML under
+  the same key (type, group, instance), asks before it replaces a resource that the file holds, and refuses a file in
+  the game folder. A second save goes to the same file with no question.
+- A mod package: every other package. The save command is "Save". It puts the state machine into the open package, as
+  the other editors do (the resource is marked as edited and the preview shows it), and the Save of the main window
+  writes the file. "Save as override" is in the window for a mod package too, for a copy that leaves the mod alone.
+  When the chosen file is the file of the open package, the window does the normal Save.
+
+A state machine is always written as XML, also one that was binary. A save looks at the resource first: when its
+bytes are not the bytes that the window read, something else changed it, and the window asks (overwrite, save as
+override, cancel). A save that adds an error that the document did not have at open is refused, with the list and
+a button "Save anyway"; this is the rule of `--force`. A package that is not open any more gets no Save: the window says
+so and offers "Save as override". Closing the window with edits that are not saved asks (save, discard, cancel), and so
+does closing the application. While the main window closes a package or itself, the editors that it holds take no
+edit, undo or save, and say why in the status line.
+
+The limit of the test for a game package: it looks at the path and at its real place, each link followed. A hard link
+in a Mods folder that points at a game package has a path and a place that are both in the Mods folder, so it counts
+as a mod package, and a save writes through it into the game file. A symbolic link and a normal copy are handled.
+Do not hard link a game package into a Mods folder.
+
+Tuning. When the window opens a mod package, it reads in the background each resource of the package that can be
+tuning (the resources that the command line reads: not a state machine or a clip, up to the size limit of the tuning
+check) and keeps those that name this state machine. The window is usable at once. The checker then
+reports `ASM071` (a state that the state machine does not have) and `ASM072` (an actor) for that tuning after each edit,
+so a remove of a state that tuning names adds an error, and a save is refused unless you choose "Save anyway". A rename
+of a state or an actor also changes that tuning, as `rename-state` and `rename-actor` do for a folder, and the status
+line gives the number of tuning values that changed. Undo takes back the state machine and the tuning together. A rename
+before the read has ended is refused with a message: try again. The tuning of a game package is in other packages, and
+the window does not read it, so ASM071 and ASM072 do not cover game tuning. A rename or a remove of a state or an actor
+asks first, because game tuning that names it will not follow.
+
+A save into the open package writes the state machine and each tuning resource that differs from what the package
+holds, in one step. A save as override writes the state machine and each tuning resource that differs from the package
+as opened or from what the package holds now, so the override package is complete also after an undo that follows a
+save into the package. The library gives these with `AsmEditSession.ChangedTuning()` and `TuningForOverride()`, and
+`DiffersFromPackage` tells whether a Save has anything to write. `MarkSaved(bool intoPackage)` moves the baselines: a
+save as override changes the unsaved mark (the star in the title) but not what the package holds.
+
+Clip picker. "Set clip..." and the clip field of a new state open a picker with a search field and a list. The list
+holds the clips that this state machine plays and the clip names of the open package, read from its clip resources. For
+a game package the list holds only the clips that the state machine plays, because the window does not read the clips of
+the game (about 50,000). You can type a name that is not in the list. Beside the field the picker says where the
+name was found: in this package, in the game with its pack, or nowhere. A name found nowhere can still be used, and the
+checker reports it.
+
+The window checks each clip in the open package and in the installed game. A clip that is in neither is a warning.
+
+The setting `GameInstallFolder` tells the window where the game is. In the settings dialog it is the row "Game folder".
 The folder must be a full path and must hold `Data/Client/ClientFullBuild0.package`, the same test as for a game that
-the tool finds. A folder that ends in `.app` (macOS) stands for its `Contents` folder. The viewer reads all
+the tool finds. A folder that ends in `.app` (macOS) stands for its `Contents` folder. The window reads all
 `*.package` files below that folder. It follows a link to a folder, because a pack can be on another disk behind a
-link. It reads each folder one time, so a link back into the game folder does not repeat files. On macOS it also
-reads the packs folder beside the app (see "Game folders"). When the folder of the setting is
-not the game, the viewer does not use another folder: the line above the problems says that the folder is not the game.
+link. It reads each folder one time, so a link back into the game folder does not repeat files. On macOS it also reads
+the packs folder beside the app (see "Game folders"). When the folder of the setting is not the game, the window does
+not use another folder: the line above the problems says that the folder is not the game.
 
-When the setting is empty, the tool looks for The Sims 4 with `GameInstallLocator.Find()` (`TS4Tools.Core`). The
-order is: the variable `TS4TOOLS_GAME_DIR`, the Steam libraries (also a library on another disk, from Steam's
+When the setting is empty, the tool looks for The Sims 4 with `GameInstallLocator.Find()` (`TS4Tools.Core`). The order
+is: the variable `TS4TOOLS_GAME_DIR`, the Steam libraries (also a library on another disk, from Steam's
 `libraryfolders.vdf`), the EA app entry in the Windows registry, and the default folders. When the variable names a
 folder that is not the game, the tool does not look further, and the line above the problems names the variable. The
 variable must name the folder that holds `Data`: the tool does not map `.app` to `Contents` for it, as it does for the
-setting. On
-macOS the default folders are `/Applications/The Sims 4.app` and `~/Applications/The Sims 4.app`. An EA app install in
-`/Applications/EA Games` (see "Game folders") is not among them, so it needs the setting or the variable.
+setting. On macOS the default folders are `/Applications/The Sims 4.app` and `~/Applications/The Sims 4.app`. An EA
+app install in `/Applications/EA Games` (see "Game folders") is not among them, so it needs the setting or the
+variable.
 
 The line above the problems says how the scan ended: the game folder with the number of package files and clips, the
 game was not found, the named folder is not the game, or the scan failed with its reason. A scan that reads no clip
 counts as failed, not as a check of the game. An error in the scan also gets one entry in the crash log of the
-application. Until the scan ends, and in each case but the first, the viewer checks the clips in the open package only,
-and a missing clip is a note.
+application. Until the scan ends, and in each case but the first, the window checks the clips in the open package
+only, and a missing clip is a note.
 
-A scan that found the game and read each package file is kept, and the next viewer windows use it. Each other result
-is not kept, so the next viewer window scans again. That includes a scan that could not read some package files: the
-note gives their number. A package file that is never readable therefore makes each viewer window scan again (about
-one to two seconds in the background for a full install). A changed game folder applies to the next viewer window. A
-viewer window that is open keeps its result.
+A scan that found the game and read each package file is kept, and the next windows use it. Each other result is not
+kept, so the next window scans again. That includes a scan that could not read some package files: the note gives
+their number. A package file that is never readable therefore makes each window scan again (about one to two seconds
+in the background for a full install). A changed game folder applies to the next window. A window that is open keeps
+its result.
 
 #### Batch edits: `scripts/asm_batch.py`
 
@@ -806,7 +889,8 @@ executable (`--ts4tools <path>`, the `TS4TOOLS` variable, `PATH`, or a build of 
 ```
 
 `replace-clip`, `rename-state`, `rename-actor`, `connect`, `disconnect`, `clone-state`, `add-state`, `add-selector`,
-`add-choice`, `set-choice-clip`, `remove-choice`, `unshare-choice`, `set-controller-clip`, `remove-state`, `add-actor`, `remove-actor`, `add-parameter` and `remove-parameter` are made by `ts4tools asm`.
+`add-choice`, `set-choice-clip`, `remove-choice`, `unshare-choice`, `set-controller-clip`, `remove-state`, `add-actor`,
+`remove-actor`, `add-parameter` and `remove-parameter` are made by `ts4tools asm`.
 `python3 -m unittest discover -s scripts/tests` tests the command lines that the script builds. `set-attr` and
 `remove` are made with lxml on the elements that the XPath expression `select` gives. `asm` is a pattern for the name
 of the state machine with `*` and `?`. `--edit-module <file.py>` calls your function `edit(asm, name, path)` for each

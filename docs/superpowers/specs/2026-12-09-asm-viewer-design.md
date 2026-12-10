@@ -1,5 +1,7 @@
 # State machine viewer in TS4Tools.UI: design
 
+The viewer also edits since step 4; see `2026-12-09-asm-editor-design.md`.
+
 Date: 2026-12-09. Status: approved by the owner on 2026-12-09.
 
 ## Intent
@@ -90,7 +92,7 @@ XML text view stays available this way. The 3D model viewer is the precedent (`M
 
 ### How it opens
 
-- A menu command "State Machine Viewer..." next to "3D Model Viewer...".
+- A menu command "State Machine Viewer..." (renamed "State Machine Editor..." by the editor) next to "3D Model Viewer...".
 - The command is active when the selected resource has type `0x02D5DF13` and the application is idle.
 - The command shows what the preview shows. When the text editor holds text that is not committed, the viewer
   parses that text. In all other cases it parses the bytes of the resource as the main window holds them (the

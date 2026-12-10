@@ -245,7 +245,7 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex) when (ex is ResourceFormatException or XmlException)
         {
-            await ResourceOpsDialogs.ShowMessageAsync($"The state machine cannot be shown: {ErrorText.Of(ex)}", "State Machine Viewer");
+            await ResourceOpsDialogs.ShowMessageAsync($"The state machine cannot be shown: {ErrorText.Of(ex)}", "State Machine Editor");
             return;
         }
 

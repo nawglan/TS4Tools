@@ -1,5 +1,7 @@
 # State Machine Editor Implementation Plan
 
+Status: built (2026-12-09); reviews changed the tuning baselines of the edit session and added an edit hold during a close.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** The state machine viewer of TS4Tools.UI can edit a state machine, with undo, a check after each edit, a tuning check with rename, and a save that goes into the mod package or into an override package for a game asset.

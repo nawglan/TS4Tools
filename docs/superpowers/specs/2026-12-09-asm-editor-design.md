@@ -105,7 +105,7 @@ A window that is closed with edits that are not saved asks: save, discard, or ca
 the application closes: the main window knows its open state machine windows and asks each one that has edits before
 it closes. Cancel stops the close of the application.
 
-One resource has one window for editing. A second "State Machine Viewer..." on the same resource brings the open
+One resource has one window for editing. A second "State Machine Editor..." on the same resource brings the open
 window to the front.
 
 ### Edits in the main window that are not committed

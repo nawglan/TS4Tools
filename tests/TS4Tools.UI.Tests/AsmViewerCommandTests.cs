@@ -12,7 +12,7 @@ using Xunit;
 namespace TS4Tools.UI.Tests;
 
 /// <summary>
-/// Tests for the State Machine Viewer command of the main window: when it applies, which bytes it shows, the clip
+/// Tests for the State Machine Editor command of the main window: when it applies, which bytes it shows, the clip
 /// check of the package and of the game, and that it changes nothing.
 /// </summary>
 public sealed class AsmViewerCommandTests : IAsyncDisposable
