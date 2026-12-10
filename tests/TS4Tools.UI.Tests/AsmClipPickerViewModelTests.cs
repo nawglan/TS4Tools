@@ -52,6 +52,10 @@ public sealed class AsmClipPickerViewModelTests
         // A name that is found nowhere can still be used.
         picker.Typed = "a_new_x";
         picker.FoundText.Should().Be("not found in this package or in the game");
+
+        // Without the clips of the game (the scan runs, or no game was found), the text does not say "not in the game".
+        var unchecked_ = new AsmClipPickerViewModel([], Clips.WithGame(null), picker.Typed);
+        unchecked_.FoundText.Should().Be("not in this package (the game is not checked)");
         picker.CanAccept.Should().BeTrue();
     }
 

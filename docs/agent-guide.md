@@ -743,7 +743,8 @@ game files) is not read by the game, and `asm` does not check or change it.
 
 The library has the same functions for your own tools, all in `TS4Tools.Wrappers`:
 
-- `AsmDocument`: the model and the edits, with `AsmSelector`, `AsmChoice` and `AsmChoiceEdit` for the selector edits.
+- `AsmDocument`: the model and the edits, with `AsmSelector`, `AsmChoice` and `AsmChoiceEdit` for the selector edits
+  (`AsmControllerEdit` for `SetControllerClip`).
   `ControllersOf(state)` gives the controllers of a state as `AsmStateController`. `SetControllerClip`, `RemoveState`,
   `AddActor`, `RemoveActor`, `AddParameter` and `RemoveParameter` are the edits of the actions with the same names.
   `ReferenceTargets` gives the elements that a `Reference` points at, `ReferencesTo` the references that point at an
@@ -832,11 +833,13 @@ read ends, and for a game package that the tuning of the game is not checked.
 A save into the open package writes the state machine and each tuning resource that differs from what the package
 holds, in one step. A save as override writes the state machine and each tuning resource that differs from the package
 as opened or from what the package holds now, so the override package is complete also after an undo that follows a
-save into the package. The library gives these with `AsmEditSession.ChangedTuning()` and `TuningForOverride()`, and
-`DiffersFromPackage` tells whether a Save has anything to write. `CaptureForSave()` gives the bytes that a save
-writes, and `MarkSaved(AsmSaveBytes written, bool intoPackage)` moves the baselines to those bytes when the save
-ends: a save as override changes the unsaved mark (the star in the title) but not what the package holds. While a
-save runs, the window takes no edit, undo or redo, and a second save gives the result of the first one.
+save into the package. `AsmEditSession` (a type of the application, in `TS4Tools.UI`, not of the library) gives these
+with `ChangedTuning()` and `TuningForOverride()`, and `DiffersFromPackage` tells whether a Save has anything to write.
+`CaptureForSave()` gives the bytes that a save writes, and `MarkSaved(AsmSaveBytes written, bool intoPackage)` moves
+the baselines to those bytes when the save ends: a save as override changes the unsaved mark (the star in the title)
+but not what the package holds. While a save runs, the window takes no edit, undo or redo, the save commands are not
+available, and a close of the window waits for the save. When the read of the tuning of the package fails, a line
+says so, and a rename or a remove of a state or an actor asks first, as in a game package.
 
 Clip picker. "Set clip..." and the clip field of a new state open a picker with a search field and a list. The list
 holds the clips that this state machine plays and the clip names of the open package, read from its clip resources. For

@@ -250,9 +250,16 @@ public sealed class AsmEditorCommandTests : IAsyncDisposable
         var (viewer, dialogs) = await OpenEditorAsync(vm);
 
         viewer.StatusText.Should().Be("The tuning of the package could not be read: disk gone");
+        viewer.TuningReadFailed.Should().BeTrue();
+        viewer.TuningNote.Should().Be(AsmViewerViewModel.TuningReadFailedText, "the note stays when the status line changes");
+
+        // A rename is not refused (the tuning counts as read, with no file), but it asks first: no tuning follows.
+        dialogs.Answers.Enqueue(true);
         dialogs.Answers.Enqueue("Greet");
         await viewer.RenameStateCommand.ExecuteAsync("Wave");
         dialogs.Messages.Should().BeEmpty("the tuning counts as read, with no file");
+        dialogs.Asked.Should().HaveCount(2).And.Subject.First().Should().Contain("was not read");
+        viewer.Nodes.Select(n => n.Name).Should().Contain("Greet");
         (await viewer.PackageClipNames!()).Should().Equal("c_wave_x");
     }
 
@@ -628,6 +635,41 @@ public sealed class AsmEditorCommandTests : IAsyncDisposable
         first.IsModified.Should().BeFalse("the save of the first editor covered each of its edits");
         first.EditsHeld.Should().BeFalse();
         second.EditsHeld.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ClosingTheApplication_WaitsForAnEditorThatSaves_AlsoWithNoUnsavedMark()
+    {
+        var vm = await OpenAsync();
+        var (viewer, dialogs) = await OpenEditorAsync(vm);
+        await AddConnectionAsync(viewer, dialogs);
+        string target = Path.Combine(_temp, "out", "override.package");
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        dialogs.Answers.Enqueue(target);
+        await viewer.SaveAsOverrideCommand.ExecuteAsync(null);
+        viewer.IsModified.Should().BeFalse("the override holds the edits");
+
+        // Another tool changed the resource, so the Save into the open package asks, and stays open at its question.
+        _package.ReplaceResource(_package.Find(AsmKey)!, Encoding.UTF8.GetBytes(AsmViewerViewModelTests.Machine + "\n"));
+        var question = new TaskCompletionSource();
+        dialogs.WhileConflictIsAsked = () => question.Task;
+        dialogs.Answers.Enqueue(AsmConflictAnswer.Cancel);
+        var save = viewer.SaveCommand.ExecuteAsync(null);
+        viewer.IsSaving.Should().BeTrue();
+        viewer.IsModified.Should().BeFalse();
+
+        // The close waits for that save, and does not hold the editor while it saves.
+        _dialogs.SaveAnswers.Enqueue(SavePromptResult.DontSave);
+        var close = vm.PrepareWindowCloseAsync();
+        close.IsCompleted.Should().BeFalse("the save of the editor still runs");
+        viewer.EditsHeld.Should().BeFalse();
+
+        question.SetResult();
+        await save;
+        (await close).Should().BeTrue();
+        viewer.IsSaving.Should().BeFalse();
+        viewer.EditsHeld.Should().BeTrue();
+        dialogs.Asked.Should().NotContain("close", "the editor has no unsaved mark");
     }
 
     /// <summary>Tries a rename of Bow to Bend: refused while the edits are held.</summary>

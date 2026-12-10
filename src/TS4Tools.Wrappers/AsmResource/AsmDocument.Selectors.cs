@@ -40,6 +40,15 @@ public sealed record AsmSelector(int Index, string Kind, string? Parameter, stri
 /// </param>
 public readonly record struct AsmChoiceEdit(int Choice, int Controllers, int Copies);
 
+/// <summary>The result of an edit of one controller.</summary>
+/// <param name="Controller">The <see cref="AsmStateController.Index"/> of the controller.</param>
+/// <param name="Controllers">The number of controllers that play another clip now: 0 or 1.</param>
+/// <param name="Copies">
+/// The number of <c>Reference</c> elements that the edit replaced by a copy of what they pointed at. The file grows
+/// by these copies.
+/// </param>
+public readonly record struct AsmControllerEdit(int Controller, int Controllers, int Copies);
+
 /// <summary>One <c>Controller</c> of a state.</summary>
 /// <param name="Index">The position among the controllers of the state in document order, from 1 (the <c>#n</c> of an edit).</param>
 /// <param name="Id">The <c>unique_id</c> of the controller, or null.</param>
@@ -319,7 +328,7 @@ public sealed partial class AsmDocument
     /// <c>Reference</c> outside the controller points at a <c>unique_id</c> that the controller or an element that
     /// holds it shares with another element.
     /// </exception>
-    public AsmChoiceEdit SetControllerClip(string state, string controller, string newClip)
+    public AsmControllerEdit SetControllerClip(string state, string controller, string newClip)
     {
         ArgumentException.ThrowIfNullOrEmpty(controller);
         ArgumentException.ThrowIfNullOrEmpty(newClip);
@@ -334,7 +343,7 @@ public sealed partial class AsmDocument
         }
         string old = target.Controller.Clip!;
         if (string.Equals(old, newClip, StringComparison.Ordinal))
-            return new AsmChoiceEdit(target.Index, 0, 0);
+            return new AsmControllerEdit(target.Index, 0, 0);
 
         // Resolve first and change after, so that a failure leaves the document as it was.
         var shared = SharedWith(target.Element, withContent: false);
@@ -350,7 +359,7 @@ public sealed partial class AsmDocument
         foreach (var (reference, targets) in shared)
             ReplaceWithCopy(reference, targets[0]);
         SetClipOf(target.Element, old, newClip);
-        return new AsmChoiceEdit(target.Index, 1, shared.Count);
+        return new AsmControllerEdit(target.Index, 1, shared.Count);
     }
 
     private AsmStateController FindController(string state, string controller)

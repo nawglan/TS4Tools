@@ -175,6 +175,7 @@ public partial class MainWindowViewModel
             if (await ReadAsmResourcesWithNoSaveAsync(packageSession) is not { } read)
             {
                 session.SetTuning([]);
+                viewer.MarkTuningReadFailed();
                 viewer.StatusText = "The package was closed before its tuning was read.";
                 return;
             }
@@ -200,6 +201,9 @@ public partial class MainWindowViewModel
         {
             Debug.WriteLine($"[TS4Tools] The read of the tuning failed: {ErrorText.Full(ex)}");
             if (!session.TuningRead) session.SetTuning([]);
+            // The note stays: the status line is gone with the next edit, and a rename would then leave the tuning
+            // behind with no warning.
+            viewer.MarkTuningReadFailed();
             viewer.StatusText = IsPackageGone(packageSession)
                 ? "The package was closed before its tuning was read."
                 : $"The tuning of the package could not be read: {ErrorText.Of(ex)}";

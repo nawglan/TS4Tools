@@ -67,7 +67,7 @@ internal static class AsmCommand
           asm add-parameter   <path> <name> <type> [--values l1,l2] [--default v]
                                                 Add a parameter (enum, bool or string). An enum needs
                                                 --values (its labels); its default is the first label.
-          asm remove-parameter <path> <name>    Remove a parameter. It refuses one that a selector uses.
+          asm remove-parameter <path> <name>    Remove a parameter. It refuses one that a selector uses or a controller names.
 
         A selector is in a state. A ParameterSelector chooses by the value of a parameter, a
         PostureSelector by the posture of an actor, a RandomSelector by chance. --selector names the

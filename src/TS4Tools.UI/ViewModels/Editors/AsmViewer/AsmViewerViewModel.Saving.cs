@@ -41,25 +41,31 @@ public sealed partial class AsmViewerViewModel
     /// <returns>True when the window can close: nothing to save, a save that ended with Saved, or Discard.</returns>
     public async Task<bool> ConfirmCloseAsync()
     {
-        // A save that runs decides first whether anything is left to ask about. Its result is not the answer.
-        if (_runningSave is { } running)
+        // A save that runs decides first whether anything is left to ask about. Its result is not the answer. A loop,
+        // because the wait ends in a later job of the dispatcher and another save can start before that job: no
+        // save runs when the loop ends, and nothing awaits between the loop and the answer for a clean editor.
+        while (_runningSave is { } running)
+        {
+            StatusText = WaitingForSaveText;
             await running;
+        }
         if (!IsModified)
             return true;
         return await Dialogs.AskCloseAsync() switch
         {
-            AsmCloseAnswer.Save => await RunSaveAsync(SaveToPackageAsync),
+            // Another close can ask this editor at the same time. When its save covered the edits, nothing is left.
+            AsmCloseAnswer.Save => !IsModified || await RunSaveAsync(SaveToPackageAsync),
             AsmCloseAnswer.Discard => true,
             _ => false,
         };
     }
 
     /// <summary>Saves into the open package. For a game package it saves as an override.</summary>
-    [RelayCommand(CanExecute = nameof(CanSave))]
+    [RelayCommand(CanExecute = nameof(CanStartSave))]
     private Task<bool> SaveAsync() => RunSaveAsync(SaveToPackageAsync);
 
     /// <summary>Saves into an override package: the one of the last such save, else one that the user chooses.</summary>
-    [RelayCommand(CanExecute = nameof(CanSave))]
+    [RelayCommand(CanExecute = nameof(CanStartSave))]
     private Task<bool> SaveAsOverrideAsync() => RunSaveAsync(() => SaveToOverrideAsync(errorsAccepted: false));
 
     /// <summary>The text of the status line when an edit is refused because a save runs.</summary>
@@ -67,19 +73,38 @@ public sealed partial class AsmViewerViewModel
 
     // The save that runs, or null. A save has awaits (the main window, a question, the write of a file), and the
     // window is live during them. So the state is explicit: while a save runs, each edit, undo and redo refuses
-    // (RefuseWhileHeld), and a second save joins the first one and does not start.
+    // (RefuseEdit), and a second save joins the first one and does not start.
     private Task<bool>? _runningSave;
+
+    /// <summary>The text of the status line while a close waits for a save that runs.</summary>
+    public const string WaitingForSaveText = "Waiting for the save to end.";
 
     /// <summary>True while a save runs: from the command or the answer Save until its result.</summary>
     public bool IsSaving => _runningSave is not null;
+
+    /// <summary>True when a save command can start: <see cref="CanSave"/>, and no save runs.</summary>
+    public bool CanStartSave => CanSave && !IsSaving;
+
+    private void SetRunningSave(Task<bool>? save)
+    {
+        _runningSave = save;
+        OnPropertyChanged(nameof(IsSaving));
+        OnPropertyChanged(nameof(CanStartSave));
+        SaveCommand.NotifyCanExecuteChanged();
+        SaveAsOverrideCommand.NotifyCanExecuteChanged();
+    }
 
     /// <summary>Runs one save at a time. A call during a save gives the result of that save.</summary>
     private async Task<bool> RunSaveAsync(Func<Task<bool>> save)
     {
         if (_runningSave is { } running)
+        {
+            // The request does not start: the status line says that a save runs, whatever kind of save was asked.
+            StatusText = SaveRunningText;
             return await running;
+        }
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _runningSave = done.Task;
+        SetRunningSave(done.Task);
         bool saved = false;
         try
         {
@@ -88,14 +113,18 @@ public sealed partial class AsmViewerViewModel
         }
         finally
         {
-            _runningSave = null;
+            SetRunningSave(null);
             // Also after an exception: a caller that joined gets "not saved", and the exception goes to the first caller.
             done.SetResult(saved);
         }
     }
 
-    /// <summary>True when a close holds the edits: the status line then says why. A save that runs does not count.</summary>
-    private bool RefuseSaveWhileHeld()
+    /// <summary>
+    /// True when a save must not start, because a close holds the edits: the status line then says why. A save that
+    /// runs does not count here: this is called inside that save, and <see cref="RunSaveAsync"/> keeps a second one
+    /// out. An edit, an undo and a redo call <see cref="RefuseEdit"/>, which also refuses while a save runs.
+    /// </summary>
+    private bool RefuseSave()
     {
         if (EditsHeldReason is not { } reason)
             return false;
@@ -106,7 +135,7 @@ public sealed partial class AsmViewerViewModel
     /// <returns>True when the edits were saved.</returns>
     private async Task<bool> SaveToPackageAsync()
     {
-        if (!CanSave || RefuseSaveWhileHeld())
+        if (!CanSave || RefuseSave())
             return false;
         if (IsGamePackage)
             return await SaveToOverrideAsync(errorsAccepted: false);
@@ -158,7 +187,7 @@ public sealed partial class AsmViewerViewModel
     /// <returns>True when the edits were saved.</returns>
     private async Task<bool> SaveToOverrideAsync(bool errorsAccepted)
     {
-        if (!CanSave || RefuseSaveWhileHeld())
+        if (!CanSave || RefuseSave())
             return false;
         if (!errorsAccepted && !await AcceptNewErrorsAsync())
             return false;
@@ -204,6 +233,7 @@ public sealed partial class AsmViewerViewModel
                 await RefuseAsync(GameFolderText);
                 return false;
             default:
+                StatusText = "Not saved.";
                 return false;
         }
     }

@@ -35,12 +35,8 @@ public sealed class AsmEditorDialogs : IAsmEditorDialogs
     private IReadOnlyCollection<string> StateNames => [.. _viewModel.Nodes.Select(n => n.Name)];
 
     /// <inheritdoc />
-    /// <remarks>The view model asks <c>Rename actor</c> or <c>Rename state</c>: the new name cannot be one of those names.</remarks>
-    public async Task<string?> AskNameAsync(string title, string label, string initial)
+    public async Task<string?> AskNameAsync(string title, string label, string initial, IReadOnlyCollection<string> taken)
     {
-        IReadOnlyCollection<string> taken = title.EndsWith("actor", StringComparison.Ordinal)
-            ? [.. _viewModel.Actors.Select(a => a.Name)]
-            : StateNames;
         var values = await AskAsync(title, new AsmInputField(label, AsmInputKind.Name, initial) { Taken = taken });
         return values?[0];
     }

@@ -56,7 +56,7 @@ public sealed partial class AsmClipPickerViewModel : ObservableObject
             {
                 AsmClipSource.Package => "in this package",
                 AsmClipSource.Game => $"in the game: {pack}",
-                _ => "not found in this package or in the game",
+                _ => _clips.GameChecked ? "not found in this package or in the game" : "not in this package (the game is not checked)",
             };
         }
     }

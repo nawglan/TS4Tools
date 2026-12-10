@@ -81,7 +81,14 @@ public sealed class AsmEditorViewModelTests
             return Task.FromResult((T)Answers.Dequeue()!);
         }
 
-        public Task<string?> AskNameAsync(string title, string label, string initial) => Next<string?>(title);
+        /// <summary>The names that the last question for a name refused.</summary>
+        public IReadOnlyCollection<string> NamesTaken { get; private set; } = [];
+
+        public Task<string?> AskNameAsync(string title, string label, string initial, IReadOnlyCollection<string> taken)
+        {
+            NamesTaken = taken;
+            return Next<string?>(title);
+        }
 
         public Task<AsmNewState?> AskNewStateAsync(IReadOnlyList<string> actors) => Next<AsmNewState?>("new state");
 
@@ -136,7 +143,15 @@ public sealed class AsmEditorViewModelTests
             return await Next<AsmCloseAnswer>("close");
         }
 
-        public Task<AsmConflictAnswer> AskConflictAsync() => Next<AsmConflictAnswer>("conflict");
+        /// <summary>Runs while the question about a change from outside is open, before its answer.</summary>
+        public Func<Task>? WhileConflictIsAsked { get; set; }
+
+        public async Task<AsmConflictAnswer> AskConflictAsync()
+        {
+            if (WhileConflictIsAsked is { } during)
+                await during();
+            return await Next<AsmConflictAnswer>("conflict");
+        }
 
         public Task<string?> PickOverridePackageAsync() => Next<string?>("override package");
 
@@ -162,6 +177,9 @@ public sealed class AsmEditorViewModelTests
 
         public List<SaveCall> Calls { get; } = [];
 
+        /// <summary>Thrown by the next SaveAsync (after its gate), then cleared.</summary>
+        public Exception? SaveFailure { get; set; }
+
         /// <summary>When set, SaveAsync waits for it: the save stays running until the test ends it.</summary>
         public TaskCompletionSource? Gate { get; set; }
 
@@ -170,6 +188,11 @@ public sealed class AsmEditorViewModelTests
             Calls.Add(new SaveCall("save", overwrite, null, document, tuning));
             if (Gate is { } gate)
                 await gate.Task;
+            if (SaveFailure is { } failure)
+            {
+                SaveFailure = null;
+                throw failure;
+            }
             return Results.Count > 0 ? Results.Dequeue() : AsmSaveResult.Saved;
         }
 
@@ -1078,6 +1101,74 @@ public sealed class AsmEditorViewModelTests
         await save;
         (await close).Should().BeTrue();
         dialogs.Asked.Should().NotContain("close");
+    }
+
+    [Fact]
+    public async Task ASaveThatThrows_EndsTheSaveState_AndACallThatJoinedGetsNotSaved()
+    {
+        var target = new FakeSaveTarget(AsmPackageKind.Mod) { Gate = new TaskCompletionSource(), SaveFailure = new InvalidOperationException("boom") };
+        var (vm, _, dialogs) = Open(target: target);
+        vm.SelectStateCommand.Execute("Bow");
+        dialogs.Answers.Enqueue("Wave");
+        await vm.AddConnectionCommand.ExecuteAsync(null);
+        var changed = new List<string?>();
+        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        var save = vm.SaveCommand.ExecuteAsync(null);
+        vm.CanStartSave.Should().BeFalse();
+        vm.SaveAsOverrideCommand.CanExecute(null).Should().BeFalse("the other save command is not available during a save");
+        var joined = vm.SaveAsOverrideCommand.ExecuteAsync(null);
+        vm.StatusText.Should().Be(AsmViewerViewModel.SaveRunningText);
+        target.Gate.SetResult();
+
+        await FluentActions.Awaiting(() => save).Should().ThrowAsync<InvalidOperationException>().WithMessage("boom");
+        await joined;
+
+        // The exception went to the first caller only, and the editor is usable again.
+        vm.IsSaving.Should().BeFalse();
+        vm.CanStartSave.Should().BeTrue();
+        changed.Should().Contain([nameof(vm.IsSaving), nameof(vm.CanStartSave)]);
+        vm.IsModified.Should().BeTrue("nothing was saved");
+        target.Gate = null;
+        await vm.SaveCommand.ExecuteAsync(null);
+        vm.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ASaveAsOverrideThatEndsWithNoResult_SaysNotSaved()
+    {
+        var target = new FakeSaveTarget(AsmPackageKind.Mod);
+        var (vm, _, dialogs) = Open(target: target);
+        vm.SelectStateCommand.Execute("Bow");
+        dialogs.Answers.Enqueue("Wave");
+        await vm.AddConnectionCommand.ExecuteAsync(null);
+        dialogs.Answers.Enqueue("/mods/override.package");
+        target.Results.Enqueue(AsmSaveResult.Cancelled);
+
+        await vm.SaveAsOverrideCommand.ExecuteAsync(null);
+
+        vm.StatusText.Should().Be("Not saved.");
+        vm.IsModified.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task WhenTheReadOfTheTuningFailed_ANoteStays_AndARenameAsksFirst()
+    {
+        var (vm, _, dialogs) = Open();
+        vm.MarkTuningReadFailed();
+        vm.TuningNote.Should().Be(AsmViewerViewModel.TuningReadFailedText);
+
+        // The answer No changes nothing; the answer Yes goes on to the question for the name.
+        dialogs.Answers.Enqueue(false);
+        await vm.RenameStateCommand.ExecuteAsync("Bow");
+        dialogs.Asked.Should().ContainSingle().Which.Should().Contain("was not read").And.Contain("'Bow'");
+        Names(vm).Should().Contain("Bow");
+
+        dialogs.Answers.Enqueue(true);
+        dialogs.Answers.Enqueue("Bend");
+        await vm.RenameStateCommand.ExecuteAsync("Bow");
+        Names(vm).Should().Contain("Bend");
+        dialogs.NamesTaken.Should().Contain(["Wave", "Bow"], "a rename of a state refuses the names of the states");
     }
 
     [Fact]

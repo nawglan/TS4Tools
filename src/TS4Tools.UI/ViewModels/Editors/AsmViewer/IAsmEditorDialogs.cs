@@ -43,7 +43,9 @@ public enum AsmConflictAnswer
 /// </summary>
 public interface IAsmEditorDialogs
 {
-    Task<string?> AskNameAsync(string title, string label, string initial);
+    /// <summary>Asks for a name.</summary>
+    /// <param name="taken">The names that the answer cannot be: those of the items of the same kind.</param>
+    Task<string?> AskNameAsync(string title, string label, string initial, IReadOnlyCollection<string> taken);
 
     Task<AsmNewState?> AskNewStateAsync(IReadOnlyList<string> actors);
 

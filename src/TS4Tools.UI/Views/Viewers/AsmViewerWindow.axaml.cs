@@ -221,6 +221,12 @@ public partial class AsmViewerWindow : Window
                 Close();
             }
         }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // This handler is async void: an exception of the save of the answer would end the application, with
+            // the edits of each other window. The window stays open and says what failed.
+            viewModel.StatusText = $"Not saved: {ErrorText.Of(ex)}";
+        }
         finally
         {
             _closeAsking = false;

@@ -383,9 +383,11 @@ public static class AsmGameClipScan
                 files.AddRange(Directory.EnumerateFiles(folder.Walked, "*.package", here));
                 below = Directory.GetDirectories(folder.Walked, "*", here);
             }
-            catch (DirectoryNotFoundException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // The folder went away during the scan (an update of the game): count it and go on with the others.
+                // The folder went away during the scan (an update of the game), or cannot be read (a link that
+                // leads to itself, a drive that is gone): count it and go on with the others. One such folder must
+                // not take the clips of the whole game away.
                 gone++;
                 continue;
             }

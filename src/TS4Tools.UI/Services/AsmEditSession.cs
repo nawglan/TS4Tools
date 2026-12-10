@@ -196,12 +196,11 @@ public sealed class AsmEditSession
     /// </summary>
     public AsmSaveBytes CaptureForSave() => new(DocumentBytes(), Tuning.Select(t => t.ToBytes()).ToArray(), _tuningIdentity);
 
-    /// <summary>Makes the current bytes the saved ones.</summary>
-    /// <param name="intoPackage">
-    /// True for a save into the open package, which also makes them what the package holds. False for a save as
-    /// override.
-    /// </param>
-    public void MarkSaved(bool intoPackage) => MarkSaved(CaptureForSave(), intoPackage);
+    /// <summary>
+    /// For tests: makes the current bytes the saved ones. A save has awaits, and an edit during them would be marked
+    /// as saved, so a save takes its bytes first and calls <see cref="MarkSaved(AsmSaveBytes, bool)"/>.
+    /// </summary>
+    internal void MarkSaved(bool intoPackage) => MarkSaved(CaptureForSave(), intoPackage);
 
     /// <summary>Makes the bytes that a save wrote the saved ones.</summary>
     /// <param name="written">What <see cref="CaptureForSave"/> gave before the save.</param>
