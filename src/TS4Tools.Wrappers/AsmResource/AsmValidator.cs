@@ -24,9 +24,38 @@ public enum AsmSeverity
 /// <param name="Message">The finding in words.</param>
 /// <param name="Line">The line in the source text (1-based), or 0.</param>
 /// <param name="Column">The column in the source text (1-based), or 0.</param>
-public sealed record AsmIssue(string Rule, AsmSeverity Severity, string Message, int Line, int Column);
+public sealed record AsmIssue(string Rule, AsmSeverity Severity, string Message, int Line, int Column)
+{
+    /// <summary>
+    /// The names of the states that the finding applies to, without repeats, in document order. Empty for a finding at
+    /// a connection, an actor, a parameter or the root.
+    /// </summary>
+    public IReadOnlyList<string> States { get; init; } = [];
 
-/// <summary>What <see cref="AsmValidator.Validate"/> can use besides the document.</summary>
+    /// <summary>
+    /// Two findings are equal when all their values are equal. The states are compared name by name, so that the
+    /// findings of two runs on the same document are equal (a record compares a list by reference, not by content).
+    /// This method and <see cref="GetHashCode"/> are written by hand: add each new member of the record to both.
+    /// </summary>
+    public bool Equals(AsmIssue? other) =>
+        other is not null && Rule == other.Rule && Severity == other.Severity && Message == other.Message
+        && Line == other.Line && Column == other.Column && States.SequenceEqual(other.States, StringComparer.Ordinal);
+
+    /// <inheritdoc />
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Rule, StringComparer.Ordinal);
+        hash.Add(Severity);
+        hash.Add(Message, StringComparer.Ordinal);
+        hash.Add(Line);
+        hash.Add(Column);
+        foreach (string state in States) hash.Add(state, StringComparer.Ordinal);
+        return hash.ToHashCode();
+    }
+}
+
+/// <summary>What <see cref="AsmValidator.Validate(AsmDocument, AsmValidationOptions?)"/> can use besides the document.</summary>
 public sealed class AsmValidationOptions
 {
     /// <summary>
@@ -65,6 +94,46 @@ public static class AsmValidator
     /// <summary>Mods set the top bit of a hashed instance ID, so that the ID is not one of the game.</summary>
     private const ulong HighBit = 0x8000_0000_0000_0000UL;
 
+    /// <summary>
+    /// Checks one state machine with the tuning that names it: the findings of
+    /// <see cref="Validate(AsmDocument, AsmValidationOptions?)"/>, then ASM071 and ASM072 of each tuning file
+    /// (<see cref="AsmTuningFile.Validate"/>).
+    /// </summary>
+    /// <param name="document">The state machine.</param>
+    /// <param name="tuning">The tuning files to check. A file that does not name the state machine adds nothing.</param>
+    /// <param name="instance">
+    /// The instance of the state machine. Tuning names a state machine by its instance, so the caller must give it:
+    /// with null (a state machine with no key) no tuning is checked.
+    /// </param>
+    /// <param name="clipExists">See <see cref="AsmValidationOptions.ClipExists"/>.</param>
+    public static IReadOnlyList<AsmIssue> Validate(AsmDocument document, IEnumerable<AsmTuningFile> tuning, ulong? instance,
+        Func<string, bool>? clipExists = null)
+    {
+        ArgumentNullException.ThrowIfNull(tuning);
+        var issues = Validate(document, new AsmValidationOptions { Instance = instance, ClipExists = clipExists }).ToList();
+        if (instance is { } named)
+        {
+            foreach (var file in tuning)
+                issues.AddRange(file.Validate(document, named));
+        }
+        return issues;
+    }
+
+    /// <summary>
+    /// The errors of one state machine with its tuning, each as <c>rule: message</c>, in the order of the findings
+    /// of <see cref="Validate(AsmDocument, IEnumerable{AsmTuningFile}, ulong?, Func{string, bool}?)"/>. This is the
+    /// one rule for "an edit adds an error": the command line (<c>--force</c>) and the state machine editor
+    /// ("Save anyway") both compare this list before and after an edit. The text has no line number, so an error
+    /// that only moved is not new.
+    /// </summary>
+    /// <param name="document">The state machine.</param>
+    /// <param name="tuning">The tuning files to check.</param>
+    /// <param name="instance">The instance of the state machine. With null, no tuning is checked.</param>
+    /// <param name="clipExists">See <see cref="AsmValidationOptions.ClipExists"/>.</param>
+    public static IReadOnlyList<string> Errors(AsmDocument document, IEnumerable<AsmTuningFile> tuning, ulong? instance,
+        Func<string, bool>? clipExists = null) =>
+        [.. Validate(document, tuning, instance, clipExists).Where(i => i.Severity == AsmSeverity.Error).Select(i => i.Rule + ": " + i.Message)];
+
     /// <summary>Checks one state machine.</summary>
     /// <returns>The findings, in document order.</returns>
     public static IReadOnlyList<AsmIssue> Validate(AsmDocument document, AsmValidationOptions? options = null)
@@ -73,10 +142,11 @@ public static class AsmValidator
         options ??= new AsmValidationOptions();
         var issues = new List<AsmIssue>();
 
-        void Report(string rule, AsmSeverity severity, XObject at, string message)
+        // Reports a finding. The states are those of the State element around "at", unless the caller gives them.
+        void Report(string rule, AsmSeverity severity, XObject at, string message, IReadOnlyList<string>? states = null)
         {
             var (line, column) = StyledXml.PositionOf(at);
-            issues.Add(new AsmIssue(rule, severity, message, line, column));
+            issues.Add(new AsmIssue(rule, severity, message, line, column) { States = states ?? StatesAround(at) });
         }
 
         var root = document.Root;
@@ -163,8 +233,10 @@ public static class AsmValidator
             Report("ASM014", AsmSeverity.Warning, root, "'exit' cannot be reached from 'entry'");
 
         // References from the content of the states
-        var uniqueIds = new Dictionary<string, int>(StringComparer.Ordinal);
-        var missingClips = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // The states of a finding that spreads over several elements are collected while the loop runs.
+        var uniqueIds = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var duplicateIds = new HashSet<string>(StringComparer.Ordinal);
+        var missingClips = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var manifest in root.Elements("PostureManifest"))
         {
             foreach (var name in AsmDocument.Attr(manifest, "actors").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
@@ -179,10 +251,16 @@ public static class AsmValidator
 
             if ((string?)element.Attribute("unique_id") is { } id)
             {
-                int uses = uniqueIds.GetValueOrDefault(id) + 1;
-                uniqueIds[id] = uses;
-                if (uses == 2)
-                    Report("ASM050", AsmSeverity.Note, element, $"unique_id '{id}' is used more than once");
+                if (!uniqueIds.TryGetValue(id, out var idStates))
+                {
+                    uniqueIds.Add(id, [.. StatesAround(element)]);
+                }
+                else
+                {
+                    AddDistinct(idStates, StatesAround(element));
+                    if (duplicateIds.Add(id))
+                        Report("ASM050", AsmSeverity.Note, element, $"unique_id '{id}' is used more than once", idStates);
+                }
             }
 
             if (AsmDocument.ActorTargetElements.Contains(tag) && (string?)element.Attribute("target") is { } target
@@ -200,10 +278,18 @@ public static class AsmValidator
                     {
                         Report("ASM040", AsmSeverity.Error, element, $"controller expression '{controller.Expression}' cannot be read");
                     }
-                    else if (options.ClipExists is { } exists && controller.HasClipName
-                             && !exists(controller.Clip!) && missingClips.Add(controller.Clip!))
+                    else if (options.ClipExists is { } exists && controller.HasClipName)
                     {
-                        Report("ASM041", AsmSeverity.Warning, element, $"clip '{controller.Clip}' was not found");
+                        if (missingClips.TryGetValue(controller.Clip!, out var clipStates))
+                        {
+                            AddDistinct(clipStates, StatesAround(element));
+                        }
+                        else if (!exists(controller.Clip!))
+                        {
+                            clipStates = [.. StatesAround(element)];
+                            missingClips.Add(controller.Clip!, clipStates);
+                            Report("ASM041", AsmSeverity.Warning, element, $"clip '{controller.Clip}' was not found", clipStates);
+                        }
                     }
                     break;
                 }
@@ -243,6 +329,25 @@ public static class AsmValidator
                 }
             }
         }
-        return issues;
+        // The validator adds states to a finding while it reads the document. Each finding leaves with a list
+        // that does not change, because its hash depends on the states.
+        return [.. issues.Select(issue => issue.States is List<string> live ? issue with { States = live.ToArray() } : issue)];
+    }
+
+    /// <summary>The name of the <c>State</c> element that contains the node, as a list of one or none.</summary>
+    private static IReadOnlyList<string> StatesAround(XObject at)
+    {
+        var element = at as XElement ?? at.Parent;
+        var state = element?.AncestorsAndSelf().FirstOrDefault(e => e.Name.LocalName == "State");
+        return state is null ? [] : [AsmDocument.Attr(state, "name")];
+    }
+
+    private static void AddDistinct(List<string> list, IReadOnlyList<string> more)
+    {
+        foreach (var name in more)
+        {
+            if (!list.Contains(name, StringComparer.Ordinal))
+                list.Add(name);
+        }
     }
 }

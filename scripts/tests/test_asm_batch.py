@@ -44,14 +44,77 @@ class ToolEditTests(unittest.TestCase):
         return self.calls[0]
 
     def tail(self, *names: str) -> list[str]:
-        """The end of each command line: the state machine, the end of the options, the folder and the names."""
-        return ["--asm", self.machine.name, "--", str(self.work), *names]
+        """The end of each command line but a rename: no tuning check, the state machine, the end of the options,
+        the folder and the names."""
+        return ["--no-tuning", "--asm", self.machine.name, "--", str(self.work), *names]
+
+    def test_an_older_tool_that_refuses_no_tuning_gets_a_hint(self) -> None:
+        self.returncode = 2
+        original = self.record
+
+        def old_tool(tool: list[str], *args: str) -> subprocess.CompletedProcess:
+            result = original(tool, *args)
+            result.stderr = "error: option --no-tuning is not used by 'asm remove-state'"
+            return result
+
+        asm_batch.run_tool = old_tool
+        with self.assertRaisesRegex(asm_batch.BatchError, "ts4tools is older than this script"):
+            asm_batch.apply_edit(0, {"op": "remove-state", "state": "Wave"}, [self.machine], self.work, ["ts4tools"], [])
+
+    def test_the_tuning_is_judged_by_the_batch_and_not_by_each_edit(self) -> None:
+        # Each edit but a rename gets --no-tuning: the check at the end of the batch judges the tuning errors, and
+        # --force applies there. A rename needs the tuning files, to change them.
+        self.assertIn("--no-tuning", self.apply({"op": "remove-state", "state": "Wave"}))
+        for op, old, new in (("rename-state", "Wave", "Greet"), ("rename-actor", "x", "y")):
+            self.calls.clear()
+            args = self.apply({"op": op, "old": old, "new": new})
+            self.assertEqual(args, ["asm", op, "--asm", self.machine.name, "--", str(self.work), old, new])
 
     def test_names_come_after_the_end_of_the_options(self) -> None:
         args = self.apply({"op": "set-choice-clip", "state": "Wave", "choice": "-sit-FullBody", "clip": "a_sit_x",
                            "selector": "x:posture", "old-clip": "a_stand_x"})
         self.assertEqual(args, ["asm", "set-choice-clip", "--clip", "a_sit_x", "--selector", "x:posture",
                                 "--old-clip", "a_stand_x", *self.tail("Wave", "-sit-FullBody")])
+
+    def test_set_controller_clip(self) -> None:
+        args = self.apply({"op": "set-controller-clip", "state": "Bow", "controller": "5", "clip": "new_x"})
+        self.assertEqual(args, ["asm", "set-controller-clip", "--clip", "new_x", *self.tail("Bow", "5")])
+        with self.assertRaisesRegex(asm_batch.BatchError, 'needs "state", "controller", "clip"'):
+            self.apply({"op": "set-controller-clip", "state": "Bow", "controller": "#1"})
+
+    def test_remove_state(self) -> None:
+        self.assertEqual(self.apply({"op": "remove-state", "state": "Wave"}), ["asm", "remove-state", *self.tail("Wave")])
+        with self.assertRaisesRegex(asm_batch.BatchError, 'needs "state"'):
+            self.apply({"op": "remove-state"})
+
+    def test_actor_and_parameter_edits(self) -> None:
+        self.assertEqual(self.apply({"op": "add-actor", "name": "y", "type": "Sim"}), ["asm", "add-actor", *self.tail("y", "Sim")])
+        self.calls.clear()
+        self.assertEqual(self.apply({"op": "remove-actor", "name": "y"}), ["asm", "remove-actor", *self.tail("y")])
+        self.calls.clear()
+        self.assertEqual(self.apply({"op": "remove-parameter", "name": "y:mood"}), ["asm", "remove-parameter", *self.tail("y:mood")])
+        self.calls.clear()
+        args = self.apply({"op": "add-parameter", "name": "y:mood", "type": "enum", "labels": ["happy", "sad"], "default": "sad"})
+        self.assertEqual(args, ["asm", "add-parameter", "--values", "happy,sad", "--default", "sad", *self.tail("y:mood", "enum")])
+        self.calls.clear()
+        self.assertEqual(self.apply({"op": "add-parameter", "name": "y:t", "type": "string"}), ["asm", "add-parameter", *self.tail("y:t", "string")])
+        # "values" is another name for "labels"; both at once is refused.
+        self.calls.clear()
+        args = self.apply({"op": "add-parameter", "name": "y:mood", "type": "enum", "values": ["happy", "sad"]})
+        self.assertEqual(args, ["asm", "add-parameter", "--values", "happy,sad", *self.tail("y:mood", "enum")])
+        with self.assertRaisesRegex(asm_batch.BatchError, "not both"):
+            self.apply({"op": "add-parameter", "name": "y:m", "type": "enum", "labels": ["a"], "values": ["b"]})
+        with self.assertRaisesRegex(asm_batch.BatchError, 'in "values" has a comma'):
+            self.apply({"op": "add-parameter", "name": "y:m", "type": "enum", "values": ["a,b"]})
+
+    def test_add_parameter_refuses_a_label_with_a_comma_and_a_missing_type(self) -> None:
+        with self.assertRaisesRegex(asm_batch.BatchError, "has a comma"):
+            self.apply({"op": "add-parameter", "name": "y:m", "type": "enum", "labels": ["a,b"]})
+        with self.assertRaisesRegex(asm_batch.BatchError, 'needs "name", "type"'):
+            self.apply({"op": "add-parameter", "name": "y:m"})
+        with self.assertRaisesRegex(asm_batch.BatchError, '"default" is a text'):
+            self.apply({"op": "add-parameter", "name": "y:m", "type": "bool", "default": True})
+        self.assertEqual(self.calls, [])
 
     def test_add_choice_takes_its_options_and_a_weight_as_a_number(self) -> None:
         args = self.apply({"op": "add-choice", "state": "Wave", "value": 5, "selector": "random", "like": "#1",

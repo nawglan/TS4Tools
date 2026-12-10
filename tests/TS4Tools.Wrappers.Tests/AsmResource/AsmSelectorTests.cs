@@ -471,6 +471,25 @@ public class AsmSelectorTests
     }
 
     [Fact]
+    public void ClipsOfChoice_GivesWhatTheChoicePlays_AlsoBelowItAndThroughAReference()
+    {
+        var document = AsmTestData.Parse(Machine);
+
+        // 'adult' plays a clip in the selector below it and one through the Reference of that selector.
+        document.ClipsOfChoice("Wave", "x:age", "adult").Should().Equal("a_wave_x", "c_wave_x");
+        document.ClipsOfChoice("Wave", "x:age", "child").Should().Equal("c_wave_x");
+        // A choice that plays only through a Reference: its AsmChoice.Clips is empty, this list is not.
+        document.SelectorsOf("Wave")[1].Choices[1].Clips.Should().BeEmpty();
+        document.ClipsOfChoice("Wave", "random", "#2").Should().Equal("c_wave_x");
+        FluentActions.Invoking(() => document.ClipsOfChoice("Wave", "x:age", "teen")).Should().Throw<AsmEditException>();
+        document.Xml.IsModified.Should().BeFalse();
+
+        // It is the list that SetChoiceClip names when the clip to replace is needed.
+        FluentActions.Invoking(() => document.SetChoiceClip("Wave", "x:age", "adult", "new_x")).Should().Throw<AsmEditException>()
+            .WithMessage("*plays 2 clips (a_wave_x, c_wave_x)*");
+    }
+
+    [Fact]
     public void SetChoiceClip_ReferenceWithoutATarget_ThrowsAndChangesNothing()
     {
         var document = AsmTestData.Parse(Machine.Replace("<Reference target=\"1\" />", "<Reference target=\"77\" />", StringComparison.Ordinal));
@@ -541,5 +560,108 @@ public class AsmSelectorTests
         again.SourceForm.Should().Be(AsmForm.Xml);
         again.SelectorsOf("Wave")[0].Choices.Select(c => c.Value).Should().Equal("child", "adult", "teen");
         again.ClipNames.Should().Contain("t_wave_x");
+    }
+
+    [Fact]
+    public void ReferenceTargets_GivesTheElementThatAReferencePointsAt()
+    {
+        var document = AsmTestData.Parse(Machine);
+        var reference = document.GameElements().Single(e => e.Name == "Reference");
+        document.ReferenceTargets(reference).Should().ContainSingle().Which.Attribute("unique_id")!.Value.Should().Be("1");
+    }
+
+    [Fact]
+    public void ReferenceTargets_IsEmptyForNoTarget_AndGivesAllForADuplicateId()
+    {
+        var none = AsmTestData.Parse(Machine.Replace("<Reference target=\"1\" />", "<Reference target=\"99\" />", StringComparison.Ordinal));
+        none.ReferenceTargets(none.GameElements().Single(e => e.Name == "Reference")).Should().BeEmpty();
+
+        var two = AsmTestData.Parse(Machine.Replace("unique_id=\"2\"", "unique_id=\"1\"", StringComparison.Ordinal));
+        two.ReferenceTargets(two.GameElements().Single(e => e.Name == "Reference")).Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void ReferencesTo_GivesTheReferencesFromOutside_AndNotACycle()
+    {
+        var document = AsmTestData.Parse(Machine);
+        var controller = document.GameElements().Single(e => (string?)e.Attribute("unique_id") == "1");
+        document.ReferencesTo(controller).Should().ContainSingle();
+        document.ReferencesTo(document.GameElements().Single(e => (string?)e.Attribute("unique_id") == "2")).Should().BeEmpty();
+
+        // A Reference inside the selector that it points at is a cycle.
+        var cycle = AsmTestData.Parse(Machine.Replace("<Reference target=\"1\" />", "<Reference target=\"4\" />", StringComparison.Ordinal));
+        cycle.ReferencesTo(cycle.GameElements().Single(e => (string?)e.Attribute("unique_id") == "4")).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ControllersOf_ListsTheControllersOfAState_WithTheirNumbers()
+    {
+        var document = AsmTestData.Parse(Machine);
+        document.ControllersOf("Bow").Should().ContainSingle().Which.Should().BeEquivalentTo(new { Index = 1, Id = "5", InSelector = false });
+        document.ControllersOf("Wave").Select(c => (c.Index, c.Id, c.InSelector)).Should().Equal((1, "1", true), (2, "2", true));
+        document.ControllersOf("Bow")[0].Controller.Clip.Should().Be("a_bow_x");
+        FluentActions.Invoking(() => document.ControllersOf("Gone")).Should().Throw<AsmEditException>().WithMessage("*state 'Gone' does not exist*");
+    }
+
+    [Fact]
+    public void SetControllerClip_ChangesOnlyThatController_AndGivesAReferrerACopy()
+    {
+        var document = AsmTestData.Parse(Machine);
+        document.SetControllerClip("Wave", "1", "c_wave_big_x").Should().Be(new AsmControllerEdit(1, 1, 1));
+        document.ClipNames.Should().Contain(["c_wave_big_x", "c_wave_x"], "the choice that pointed at the controller keeps the old clip");
+        Edited(document).Should().NotContain("<Reference");
+        ShouldHaveNoError(document);
+
+        AsmTestData.Parse(Machine).SetControllerClip("Bow", "#1", "a_bow_big_x").Should().Be(new AsmControllerEdit(1, 1, 0));
+    }
+
+    [Fact]
+    public void SetControllerClip_InASelectorThatAReferenceElsewherePlays_GivesThatReferenceACopyWithTheOldClip()
+    {
+        // Bow plays the random selector of Wave through a Reference; the edit of a controller in it must not reach Bow.
+        const string BowController = "<Controller target=\"x\" controller=\"@ClipController(clip=a_bow_x";
+        var document = AsmTestData.Parse(Machine.Replace(BowController, "<Reference target=\"4\" />" + BowController, StringComparison.Ordinal));
+
+        document.SetControllerClip("Wave", "#2", "new_x").Should().Be(new AsmControllerEdit(2, 1, 1));
+
+        document.ControllersOf("Wave").Select(c => c.Controller.Clip).Should().Equal("c_wave_x", "new_x");
+        document.ControllersOf("Bow").Select(c => c.Controller.Clip).Should().Equal("a_wave_x", "a_bow_x");
+        ShouldHaveNoError(document);
+    }
+
+    [Fact]
+    public void SetControllerClip_Refusals_ChangeNothing()
+    {
+        var document = AsmTestData.Parse(Machine);
+        FluentActions.Invoking(() => document.SetControllerClip("Gone", "1", "x")).Should().Throw<AsmEditException>().WithMessage("*state 'Gone' does not exist*");
+        FluentActions.Invoking(() => document.SetControllerClip("Bow", "9", "x")).Should().Throw<AsmEditException>().WithMessage("*no controller '9'*#1*");
+        FluentActions.Invoking(() => document.SetControllerClip("Bow", "#2", "x")).Should().Throw<AsmEditException>().WithMessage("*no controller '#2'*#1*");
+        FluentActions.Invoking(() => document.SetControllerClip("Bow", "5", "bad name")).Should().Throw<AsmEditException>().WithMessage("*not a valid clip name*");
+        document.Xml.IsModified.Should().BeFalse();
+        document.SetControllerClip("Bow", "5", "a_bow_x").Should().Be(new AsmControllerEdit(1, 0, 0));
+        document.Xml.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public void SetControllerClip_RefusesAControllerWhoseClipIsAParameter()
+    {
+        var document = AsmTestData.Parse(Machine.Replace("clip=a_bow_x", "clip={x:clip}", StringComparison.Ordinal));
+        FluentActions.Invoking(() => document.SetControllerClip("Bow", "5", "a_bow_big_x")).Should().Throw<AsmEditException>().WithMessage("*plays no clip name*");
+        document.Xml.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public void SetControllerClip_RefusesAUniqueIdThatSeveralControllersHave()
+    {
+        var document = AsmTestData.Parse(Machine.Replace("unique_id=\"2\"", "unique_id=\"1\"", StringComparison.Ordinal));
+        FluentActions.Invoking(() => document.SetControllerClip("Wave", "1", "new_x")).Should().Throw<AsmEditException>().WithMessage("*2 controllers*#1*#2*");
+        document.Xml.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public void ReferenceTargets_RefusesAnElementThatIsNotAReference()
+    {
+        var document = AsmTestData.Parse(Machine);
+        FluentActions.Invoking(() => document.ReferenceTargets(document.Root)).Should().Throw<ArgumentException>();
     }
 }

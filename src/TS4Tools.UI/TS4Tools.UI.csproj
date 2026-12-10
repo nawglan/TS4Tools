@@ -38,6 +38,7 @@
     <Using Include="System.Text.RegularExpressions" />
     <Using Include="System.Collections.Frozen" />
     <Using Include="System.Xml" />
+    <Using Include="System.Xml.Linq" />
   </ItemGroup>
 
   <ItemGroup>

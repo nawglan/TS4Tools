@@ -15,6 +15,7 @@
     <Using Include="System.Reflection" />
     <Using Include="System.Runtime.Loader" />
     <Using Include="System.Text" />
+    <Using Include="System.Text.RegularExpressions" />
     <Using Include="System.Xml.Linq" />
     <Using Include="System.Runtime.InteropServices" />
     <Using Include="System.Runtime.Versioning" />

@@ -116,6 +116,8 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSelectedResource))]
+    [NotifyPropertyChangedFor(nameof(CanOpenAsmViewer))]
+    [NotifyPropertyChangedFor(nameof(HasViewerTools))]
     private ResourceItemViewModel? _selectedResource;
 
     public bool HasSelectedResource => SelectedResource != null;
@@ -2181,7 +2183,20 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// (<see cref="SavePackageAsWithResultAsync"/>, issue #242).
     /// </para>
     /// </remarks>
-    public Task<bool> ConfirmClosePackageAsync() => RunStoppableAsync(ConfirmClosePackageCoreAsync);
+    public async Task<bool> ConfirmClosePackageAsync()
+    {
+        var hold = new AsmEditorHold(PackageClosingText);
+        try
+        {
+            return await RunStoppableAsync(run => ConfirmClosePackageCoreAsync(run, hold));
+        }
+        finally
+        {
+            // The state machine editors stay open after the close of the package: this close gives back its own hold
+            // either way. A hold of a window close that runs at the same time stays.
+            ReleaseAsmEditorHold(hold);
+        }
+    }
 
     /// <summary>
     /// The one exit of a command that passes <see cref="ActionAfterDiscard.EmptyEditorAndKeepSelection"/> and can
@@ -2361,7 +2376,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <param name="run">Gets the editor area that a Discard at the commit prompt emptied. A caller gets it from
     /// <see cref="RunStoppableAsync"/>, which ends the close, also when this method throws. Do not make one by
     /// hand.</param>
-    private async Task<bool> ConfirmClosePackageCoreAsync(StoppableRun run)
+    /// <param name="asmEditorHold">The hold of this close: it asks each state machine editor of the package that has
+    /// edits first, and holds their edits (<see cref="ConfirmCloseAsmEditorsAsync"/>). Null when the close of the
+    /// window asked every editor already, with its own hold.</param>
+    private async Task<bool> ConfirmClosePackageCoreAsync(StoppableRun run, AsmEditorHold? asmEditorHold)
     {
         // The package cannot be closed or replaced while it is being saved or a batch works on it, or while the
         // commit of an external editor or helper is pending (issue #160).
@@ -2374,6 +2392,17 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         // below is therefore followed by TryEndCloseAfterAwait, before the answer or the result of the await is used
         // (see the class remarks of MainWindowViewModel.Saving.cs).
         var packageSession = _packageSession;
+
+        // The state machine editors first: a save of an editor writes into this package, and the prompts below then
+        // cover that change. The editors stay open after the close; a save of their edits then finds the package gone.
+        if (asmEditorHold is not null)
+        {
+            var editorsAnswered = await ConfirmCloseAsmEditorsAsync(packageSession, asmEditorHold)
+                ? AwaitedStepResult.Done
+                : AwaitedStepResult.Stopped;
+            if (TryEndCloseAfterAwait(packageSession, editorsAnswered, out var resultAfterEditors))
+                return resultAfterEditors;
+        }
 
         // Checked whatever the prompt returned: if another package was opened while it was open, that is why the
         // close stops, also when the prompt itself could not do what it was asked (a Commit or a Discard of edits that
@@ -2613,12 +2642,24 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// area, the row is loaded again. Under the busy state the selection and the details are cleared instead.
     /// </para>
     /// </remarks>
-    public Task<bool> PrepareWindowCloseAsync(Action? storeShellSettings = null)
+    public async Task<bool> PrepareWindowCloseAsync(Action? storeShellSettings = null)
     {
         // As for ConfirmClosePackageAsync: the exit runs also when the core throws (storeShellSettings or the save of
         // the settings can throw after a Discard). The exception still leaves this method, and it reaches crash.log
         // through the caller (MainWindow.OnWindowClosing is async void).
-        return RunStoppableAsync(run => PrepareWindowCloseCoreAsync(run, storeShellSettings));
+        var closes = false;
+        var hold = new AsmEditorHold(ApplicationClosingText);
+        try
+        {
+            closes = await RunStoppableAsync(run => PrepareWindowCloseCoreAsync(run, storeShellSettings, hold));
+            return closes;
+        }
+        finally
+        {
+            // This close gives back its own hold when the window stays open. When it closes, the editors stay held
+            // until their windows close with it. A hold of a package close that runs at the same time stays.
+            if (!closes) ReleaseAsmEditorHold(hold);
+        }
     }
 
     /// <summary>
@@ -2629,12 +2670,20 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// it from <see cref="RunStoppableAsync"/>, which ends the close, also when this method throws. Do not make one by
     /// hand.</param>
     /// <param name="storeShellSettings">See <see cref="PrepareWindowCloseAsync"/>.</param>
-    private async Task<bool> PrepareWindowCloseCoreAsync(StoppableRun run, Action? storeShellSettings)
+    /// <param name="asmEditorHold">The hold of this close on the state machine editors, which the caller gives
+    /// back.</param>
+    private async Task<bool> PrepareWindowCloseCoreAsync(StoppableRun run, Action? storeShellSettings, AsmEditorHold asmEditorHold)
     {
         // Closing the window would dispose the package halfway through a save or a batch. No legacy counterpart:
         // the legacy save blocks the UI thread, so the window cannot be closed during it.
         if (RefuseWindowClose()) return false;
-        if (HasUnsavedChanges && !await ConfirmClosePackageCoreAsync(run)) return false;
+
+        // Each state machine editor with edits, of any package: its window does not ask when the main window closes.
+        // A save of an editor can write into the open package, so this comes before the close of the package. An
+        // operation can start during the questions: check again.
+        if (!await ConfirmCloseAsmEditorsAsync(packageSession: null, asmEditorHold)) return false;
+        if (RefuseWindowClose()) return false;
+        if (HasUnsavedChanges && !await ConfirmClosePackageCoreAsync(run, asmEditorHold: null)) return false;
 
         // The close of the package refuses for a change that its prompt or its save does not cover. An external
         // editor or helper can also end during the save of the settings below, and commit with no save after it

@@ -114,11 +114,19 @@ runtime or SDK, a display, or files outside the executable at run time.
 | `$T asm graph <path>... [--asm <name>] [--output <folder> [--force]] [--no-clips]` | write a state machine as a diagram in Mermaid text (states with their clips, connections): to standard output for one, or one `.mmd` file each into `<folder>` |
 | `$T asm rename-state\|rename-actor\|replace-clip\|connect\|disconnect\|clone-state <path> <a> <b> [--asm <name>] [--dry-run] [--force]` | edit a state machine in an unpack folder or a file, in place, and keep its references consistent |
 | `$T asm add-state <path> <new> --actor <actor> --clip <clip> [--from s,..] [--to s,..]` | add a state that plays one clip |
-| `$T asm selectors <path>... [--asm <name>] [--state <state>] [--json]` | list the selectors of each state (the elements that choose which clip plays) with their choices; `--json` for a script |
+| `$T asm selectors <path>... [--asm <name>] [--state <state>] [--json]` | list the selectors of each state (the elements that choose which clip plays) with their choices, and the controllers that are not in a selector; `--json` for a script |
 | `$T asm add-selector <path> <state> <parameter> [--values v,..]` | put the content of a state into a new `ParameterSelector` with one choice for each value |
 | `$T asm add-choice <path> <state> <value> [--selector <selector>] [--like <choice>] [--clip <clip>] [--old-clip <clip>] [--clips <path>[,..]]` | add a choice with a new value (or weight) as a copy of `--like`; `--clip` sets its clip |
 | `$T asm set-choice-clip <path> <state> <choice> --clip <clip> [--selector <selector>] [--old-clip <clip>] [--clips <path>[,..]]` | play another clip in one choice only; shared content gets a copy |
 | `$T asm remove-choice\|unshare-choice <path> <state> <choice> [--selector <selector>]` | remove a choice, or give a choice its own copy of the content that it shares through a `Reference` |
+| `$T asm set-controller-clip <path> <state> <controller> --clip <clip> [--clips <path>[,..]]` | play another clip in one controller (`unique_id` or `#n`); a `Reference` to it gets a copy with the old clip |
+| `$T asm remove-state <path> <state>` | remove a state with its connections; refuses `entry`, `exit` and a state that a `Reference` in another state points at |
+| `$T asm add-actor <path> <name> <type>` | add an `Actor` (`Sim`, `Object` or `Prop`) after the last one |
+| `$T asm remove-actor <path> <name>` | remove an actor; refuses one that a target, manifest, parameter or selector uses |
+| `$T asm add-parameter <path> <name> <type> [--values l1,..] [--default v]` | add a parameter (`enum` needs `--values`; `bool`, `string`) |
+| `$T asm remove-parameter <path> <name>` | remove a parameter; refuses one that a selector uses or that a controller expression names as `{name}` |
+
+An `asm` edit that adds an error is not written unless you give `--force`. The errors include ASM071 and ASM072 of the tuning files of the folder: for example, `remove-state` is refused for a state that tuning still names. `--no-tuning` reads no tuning file, so those errors do not count and a rename changes no tuning file.
 
 Keys: `TTTTTTTT:GGGGGGGG:IIIIIIIIIIIIIIII`, `0xT-0xG-0xI`, `'T:0x.. G:0x.. I:0x..'`, or an unpack file name (with or
 without its extension). Leading zeros may be omitted in the first three forms. Exit codes: 0 ok, 1 failure / differences /

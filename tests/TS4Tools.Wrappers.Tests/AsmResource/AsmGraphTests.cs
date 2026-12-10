@@ -95,6 +95,34 @@ public class AsmGraphTests
     }
 
     [Fact]
+    public void ControllersOf_AndClipsOf_ReadAllBodies_SkipEditorData_AndListEachClipOnce()
+    {
+        // Two bodies; a clip that repeats in other letter case; a clip that is a parameter; a controller in editor data.
+        string xml = """
+            <ASM name="Test_Clips">
+              <Actor name="x" type="Sim" />
+              <Actor name="y" type="Object" />
+              <State name="Wave" type="public">
+                <ParameterSelector parameter="x:age">
+                  <Choice value="child"><Controller target="x" controller="@ClipController(clip=c_wave_x)" /></Choice>
+                  <Choice value="adult"><Controller target="y" controller="@ClipController(clip={x:clipParam})" /></Choice>
+                </ParameterSelector>
+                <SwingPrivate><Controller target="x" controller="@ClipController(clip=editor_only)" /></SwingPrivate>
+              </State>
+              <State name="Wave" type="public">
+                <Controller target="x" controller="@ClipController(clip=C_WAVE_X)" />
+                <Controller target="x" controller="@ClipController(clip=a_wave_x)" />
+              </State>
+            </ASM>
+            """;
+        var state = AsmTestData.Parse(xml).States.Single();
+
+        AsmGraph.ControllersOf(state).Select(c => (c.Target, c.Clip)).Should().Equal(
+            ("x", "c_wave_x"), ("y", "{x:clipParam}"), ("x", "C_WAVE_X"), ("x", "a_wave_x"));
+        AsmGraph.ClipsOf(state).Should().Equal("c_wave_x", "a_wave_x");
+    }
+
+    [Fact]
     public void ToMermaid_EscapesTheCharactersThatMermaidReads()
     {
         string odd = Machine

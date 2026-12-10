@@ -35,6 +35,7 @@ public partial class SettingsWindow : Window
         ResetButton.Click += ResetButton_Click;
         BrowseHexEditorButton.Click += BrowseHexEditorButton_Click;
         BrowseTextEditorButton.Click += BrowseTextEditorButton_Click;
+        BrowseGameFolderButton.Click += BrowseGameFolderButton_Click;
         AddBookmarkButton.Click += AddBookmarkButton_Click;
         RemoveBookmarkButton.Click += RemoveBookmarkButton_Click;
         BookmarksListBox.SelectionChanged += BookmarksListBox_SelectionChanged;
@@ -81,6 +82,7 @@ public partial class SettingsWindow : Window
         TextEditorCommandTextBox.Text = _settings.TextEditorCommand ?? "";
         TextEditorIgnoreTSCheckBox.IsChecked = _settings.TextEditorIgnoreTimestamp;
         TextEditorQuotesCheckBox.IsChecked = _settings.TextEditorWantsQuotes;
+        GameFolderTextBox.Text = _settings.GameInstallFolder ?? "";
 
         // Bookmarks
         _bookmarks.Clear();
@@ -89,8 +91,10 @@ public partial class SettingsWindow : Window
         BookmarksListBox.ItemsSource = _bookmarks;
     }
 
-    private async Task SaveSettingsAsync()
+    internal async Task SaveSettingsAsync()
     {
+        string? gameFolder = _settings.GameInstallFolder;
+
         // Display options
         _settings.UseNames = UseNamesCheckBox.IsChecked == true;
         _settings.UseTags = UseTagsCheckBox.IsChecked == true;
@@ -116,6 +120,7 @@ public partial class SettingsWindow : Window
         _settings.TextEditorCommand = string.IsNullOrWhiteSpace(TextEditorCommandTextBox.Text) ? null : TextEditorCommandTextBox.Text;
         _settings.TextEditorIgnoreTimestamp = TextEditorIgnoreTSCheckBox.IsChecked == true;
         _settings.TextEditorWantsQuotes = TextEditorQuotesCheckBox.IsChecked == true;
+        _settings.GameInstallFolder = string.IsNullOrWhiteSpace(GameFolderTextBox.Text) ? null : GameFolderTextBox.Text.Trim();
 
         // Bookmarks
         _settings.Bookmarks = [.. _bookmarks];
@@ -128,6 +133,10 @@ public partial class SettingsWindow : Window
         _wrappersViewModel.Apply(_settings);
 
         await SettingsService.Instance.SaveAsync();
+
+        // The next state machine viewer scans the new game folder. A viewer that is open keeps its result.
+        if (!string.Equals(gameFolder, _settings.GameInstallFolder, StringComparison.Ordinal))
+            AsmGameClipScan.ResetShared();
     }
 
     private async void OkButton_Click(object? sender, RoutedEventArgs e)
@@ -143,11 +152,14 @@ public partial class SettingsWindow : Window
 
     private async void ResetButton_Click(object? sender, RoutedEventArgs e)
     {
+        string? gameFolder = _settings.GameInstallFolder;
         await SettingsService.Instance.ResetAsync();
 
         // Reset installs a new settings object; show and edit that one from now on.
         _settings = SettingsService.Instance.Settings;
         LoadSettings();
+        if (!string.Equals(gameFolder, _settings.GameInstallFolder, StringComparison.Ordinal))
+            AsmGameClipScan.ResetShared();
     }
 
     private async void BrowseHexEditorButton_Click(object? sender, RoutedEventArgs e)
@@ -165,6 +177,23 @@ public partial class SettingsWindow : Window
         if (!string.IsNullOrEmpty(path))
         {
             TextEditorCommandTextBox.Text = path;
+        }
+    }
+
+    private async void BrowseGameFolderButton_Click(object? sender, RoutedEventArgs e)
+    {
+        var topLevel = TopLevel.GetTopLevel(this);
+        if (topLevel == null) return;
+
+        var folders = await topLevel.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "Select Game Folder",
+            AllowMultiple = false
+        });
+
+        if (folders.Count == 1 && folders[0].TryGetLocalPath() is { } path)
+        {
+            GameFolderTextBox.Text = path;
         }
     }
 

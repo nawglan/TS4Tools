@@ -360,6 +360,197 @@ public class AsmCommandTests
     }
 
     [Fact]
+    public async Task SetControllerClip_ChangesTheFile_AndDryRunWritesNothing()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, _) = Folder(scratch, SelectorMachine);
+
+        var dry = await CliRunner.RunAsync("asm", "set-controller-clip", dir, "Wave", "1", "--clip", "new_x", "--dry-run");
+        string untouched = await File.ReadAllTextAsync(machineFile, TestContext.Current.CancellationToken);
+        var run = await CliRunner.RunAsync("asm", "set-controller-clip", dir, "Wave", "#1", "--clip", "new_x");
+
+        dry.ExitCode.Should().Be(0, dry.Out + dry.Err);
+        dry.Out.Should().Contain("would change: state 'Wave': controller '1' plays 'new_x' in 1 controller(s), 1 Reference(s) replaced by a copy of the shared content");
+        untouched.Should().NotContain("new_x");
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Out.Should().Contain("state 'Wave': controller '#1' plays 'new_x' in 1 controller(s), 1 Reference(s) replaced");
+        string text = await File.ReadAllTextAsync(machineFile, TestContext.Current.CancellationToken);
+        text.Should().Contain("clip=new_x").And.Contain("clip=a_wave_x", "the choice that pointed at the controller keeps the old clip").And.NotContain("Reference");
+    }
+
+    private const string ReferencingMachine = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <ASM name="Test_Wave" dcc="sage">
+          <Actor name="x" type="Sim" master="true" virtual="false" />
+          <State name="Wave" type="public" />
+          <State name="Bow" type="public" />
+          <Connection from="entry" to="Wave" />
+          <Connection from="Wave" to="Bow" />
+          <Connection from="Bow" to="exit" />
+          <State name="Wave" type="public">
+            <Controller target="x" controller="@ClipController(clip=a_wave_x, loop_count=#1)" mask="" unique_id="1" />
+          </State>
+          <State name="Bow" type="public">
+            <Reference target="1" />
+          </State>
+        </ASM>
+        """;
+
+    [Fact]
+    public async Task RemoveState_ChangesTheFile_AndDryRunWritesNothing()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, _) = Folder(scratch);
+        byte[] original = await File.ReadAllBytesAsync(machineFile, TestContext.Current.CancellationToken);
+        (await CliRunner.RunAsync("asm", "clone-state", dir, "Wave", "Tmp")).ExitCode.Should().Be(0);
+
+        var dry = await CliRunner.RunAsync("asm", "remove-state", dir, "Tmp", "--dry-run");
+        var run = await CliRunner.RunAsync("asm", "remove-state", dir, "Tmp");
+
+        dry.ExitCode.Should().Be(0, dry.Out + dry.Err);
+        dry.Out.Should().Contain("would change: removed state 'Tmp' with 2 connection(s)");
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Out.Should().Contain("removed state 'Tmp' with 2 connection(s)");
+        (await File.ReadAllBytesAsync(machineFile, TestContext.Current.CancellationToken)).Should().Equal(original);
+    }
+
+    [Fact]
+    public async Task RemoveState_RefusesAReferencedState_AndRejectsWrongUsage()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, _) = Folder(scratch, ReferencingMachine);
+        byte[] original = await File.ReadAllBytesAsync(machineFile, TestContext.Current.CancellationToken);
+
+        var refused = await CliRunner.RunAsync("asm", "remove-state", dir, "Wave");
+        var builtIn = await CliRunner.RunAsync("asm", "remove-state", dir, "entry");
+        var third = await CliRunner.RunAsync("asm", "remove-state", dir, "Wave", "Bow");
+        var option = await CliRunner.RunAsync("asm", "remove-state", dir, "Wave", "--clip", "a_x");
+
+        refused.ExitCode.Should().Be(1);
+        refused.Err.Should().Contain("state 'Wave' holds content that a Reference in state 'Bow' points at (unique_id '1'); remove that Reference first");
+        builtIn.ExitCode.Should().Be(1);
+        builtIn.Err.Should().Contain("'entry' is a built-in state");
+        third.ExitCode.Should().Be(2);
+        option.ExitCode.Should().Be(2);
+        option.Err.Should().Contain("option --clip is not used by 'asm remove-state'");
+        (await File.ReadAllBytesAsync(machineFile, TestContext.Current.CancellationToken)).Should().Equal(original);
+    }
+
+    [Fact]
+    public async Task AddAndRemoveActorAndParameter_ChangeTheFile_AndKeepTheBytes()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, _) = Folder(scratch);
+        byte[] original = await File.ReadAllBytesAsync(machineFile, TestContext.Current.CancellationToken);
+
+        var actor = await CliRunner.RunAsync("asm", "add-actor", dir, "y", "Sim");
+        var mood = await CliRunner.RunAsync("asm", "add-parameter", dir, "y:mood", "enum", "--values", "happy,sad");
+        var flag = await CliRunner.RunAsync("asm", "add-parameter", dir, "y:flag", "bool", "--default", "true");
+        var text = await CliRunner.RunAsync("asm", "add-parameter", dir, "y:text", "string");
+
+        actor.Out.Should().Contain("added actor 'y' (Sim)");
+        mood.Out.Should().Contain("added parameter 'y:mood' (enum: happy, sad; default happy)");
+        flag.Out.Should().Contain("added parameter 'y:flag' (bool; default true)");
+        text.Out.Should().Contain("added parameter 'y:text' (string)");
+        (await File.ReadAllTextAsync(machineFile, TestContext.Current.CancellationToken)).Should().Contain("<Parameter name=\"y:mood\" type=\"enum\" labels=\"happy,sad\" default=\"happy\" />");
+
+        (await CliRunner.RunAsync("asm", "remove-parameter", dir, "y:text")).Out.Should().Contain("removed parameter 'y:text'");
+        (await CliRunner.RunAsync("asm", "remove-parameter", dir, "y:flag")).ExitCode.Should().Be(0);
+        (await CliRunner.RunAsync("asm", "remove-parameter", dir, "y:mood")).ExitCode.Should().Be(0);
+        var removed = await CliRunner.RunAsync("asm", "remove-actor", dir, "y");
+        removed.Out.Should().Contain("removed actor 'y'");
+        (await File.ReadAllBytesAsync(machineFile, TestContext.Current.CancellationToken)).Should().Equal(original);
+    }
+
+    [Fact]
+    public async Task ActorAndParameterEdits_RefuseUsedOnes_AndWrongUsage()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, _) = Folder(scratch);
+        byte[] original = await File.ReadAllBytesAsync(machineFile, TestContext.Current.CancellationToken);
+
+        var used = await CliRunner.RunAsync("asm", "remove-actor", dir, "x");
+        var badType = await CliRunner.RunAsync("asm", "add-actor", dir, "y", "Dog");
+        var defaultOnActor = await CliRunner.RunAsync("asm", "add-actor", dir, "y", "Sim", "--default", "a");
+        var defaultOnState = await CliRunner.RunAsync("asm", "remove-state", dir, "Wave", "--default", "a");
+        var emptyValue = await CliRunner.RunAsync("asm", "add-parameter", dir, "y:a", "enum", "--values", "a,,b");
+        var missing = await CliRunner.RunAsync("asm", "remove-parameter", dir, "y:none");
+        var third = await CliRunner.RunAsync("asm", "remove-actor", dir, "x", "y");
+
+        used.ExitCode.Should().Be(1);
+        used.Err.Should().Contain("actor 'x' is used in");
+        badType.ExitCode.Should().Be(1);
+        badType.Err.Should().Contain("not an actor type");
+        defaultOnActor.ExitCode.Should().Be(2);
+        defaultOnActor.Err.Should().Contain("option --default is not used by 'asm add-actor'");
+        defaultOnState.ExitCode.Should().Be(2);
+        emptyValue.ExitCode.Should().Be(2);
+        emptyValue.Err.Should().Contain("--values of 'asm add-parameter' has an empty value");
+        missing.ExitCode.Should().Be(1);
+        third.ExitCode.Should().Be(2);
+        (await File.ReadAllBytesAsync(machineFile, TestContext.Current.CancellationToken)).Should().Equal(original);
+    }
+
+    [Fact]
+    public async Task SetControllerClip_RejectsWrongUsage_AndAMissingController()
+    {
+        using var scratch = new Scratch();
+        var (dir, _, _) = Folder(scratch);
+
+        var noClip = await CliRunner.RunAsync("asm", "set-controller-clip", dir, "Wave", "#1");
+        var wrongOption = await CliRunner.RunAsync("asm", "set-controller-clip", dir, "Wave", "#1", "--clip", "new_x", "--selector", "x:age");
+        var missing = await CliRunner.RunAsync("asm", "set-controller-clip", dir, "Wave", "#2", "--clip", "new_x");
+
+        noClip.ExitCode.Should().Be(2);
+        noClip.Err.Should().Contain("'asm set-controller-clip' needs --clip <clip>");
+        wrongOption.ExitCode.Should().Be(2);
+        wrongOption.Err.Should().Contain("option --selector is not used by 'asm set-controller-clip'");
+        missing.ExitCode.Should().NotBe(0);
+        missing.Err.Should().Contain("state 'Wave' has no controller '#2'; it has: #1");
+    }
+
+    [Fact]
+    public async Task Selectors_ListsTheControllersOfAStateThatAreNotInASelector()
+    {
+        using var scratch = new Scratch();
+        var (dir, _, _) = Folder(scratch, Machine.Replace("mask=\"\"", "mask=\"\" unique_id=\"5\"", StringComparison.Ordinal));
+
+        var run = await CliRunner.RunAsync("asm", "selectors", dir);
+        var json = await CliRunner.RunAsync("asm", "selectors", dir, "--json");
+
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Out.Should().Contain("  state Wave").And.Contain("    controller #1 (unique_id 5): clip a_wave_x");
+        json.ExitCode.Should().Be(0, json.Out + json.Err);
+        using var document = System.Text.Json.JsonDocument.Parse(json.Out);
+        var state = document.RootElement.EnumerateArray().Single().GetProperty("states").EnumerateArray().Single();
+        state.GetProperty("selectors").GetArrayLength().Should().Be(0);
+        var controller = state.GetProperty("controllers").EnumerateArray().Single();
+        controller.GetProperty("index").GetInt32().Should().Be(1);
+        controller.GetProperty("uniqueId").GetString().Should().Be("5");
+        controller.GetProperty("clip").GetString().Should().Be("a_wave_x");
+        controller.GetProperty("expression").GetString().Should().Be("@ClipController(clip=a_wave_x, loop_count=#1)");
+    }
+
+    [Fact]
+    public async Task Selectors_LeavesOutTheControllersInASelector_AndTheClipOfAParameter()
+    {
+        using var scratch = new Scratch();
+        var (dir, _, _) = Folder(scratch, SelectorMachine.Replace("<ParameterSelector", "<Controller target=\"x\" controller=\"@ClipController(clip={x:clip})\" /><ParameterSelector", StringComparison.Ordinal));
+
+        var run = await CliRunner.RunAsync("asm", "selectors", dir);
+        var json = await CliRunner.RunAsync("asm", "selectors", dir, "--json");
+
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Out.Should().Contain("    controller #1: @ClipController(clip={x:clip})").And.NotContain("controller #2");
+        using var document = System.Text.Json.JsonDocument.Parse(json.Out);
+        var controller = document.RootElement.EnumerateArray().Single().GetProperty("states").EnumerateArray().Single()
+            .GetProperty("controllers").EnumerateArray().Single();
+        controller.GetProperty("index").GetInt32().Should().Be(1);
+        controller.TryGetProperty("uniqueId", out _).Should().BeFalse();
+        controller.TryGetProperty("clip", out _).Should().BeFalse("the clip comes from a parameter");
+    }
+
+    [Fact]
     public async Task Check_BrokenConnection_ExitsOne_AndNamesTheKeyAndTheLine()
     {
         using var scratch = new Scratch();
@@ -400,6 +591,24 @@ public class AsmCommandTests
         var issue = json.RootElement.GetProperty("issues").EnumerateArray().Single(i => i.GetProperty("severity").GetString() == "error");
         issue.GetProperty("rule").GetString().Should().Be("ASM021");
         issue.GetProperty("line").GetInt32().Should().Be(9);
+    }
+
+    [Fact]
+    public async Task Check_Json_GivesTheStatesOfAProblem_AndNoneForAConnection()
+    {
+        using var scratch = new Scratch();
+        string machine = Machine
+            .Replace("<Connection from=\"Wave\" to=\"exit\" />", "<Connection from=\"Wave\" to=\"Gone\" />", StringComparison.Ordinal)
+            .Replace("<Controller", "<ParameterSelector parameter=\"x:nope\"><Choice value=\"adult\" /></ParameterSelector><Controller", StringComparison.Ordinal);
+        string package = await PackageAsync(scratch, machine);
+
+        var run = await CliRunner.RunAsync("asm", "check", package, "--json");
+
+        using var json = JsonDocument.Parse(run.Out);
+        var issues = json.RootElement.GetProperty("issues").EnumerateArray().ToList();
+        issues.Single(i => i.GetProperty("rule").GetString() == "ASM031").GetProperty("states")
+            .EnumerateArray().Select(s => s.GetString()).Should().Equal("Wave");
+        issues.First(i => i.GetProperty("rule").GetString() == "ASM010").TryGetProperty("states", out _).Should().BeFalse();
     }
 
     [Fact]
@@ -540,6 +749,52 @@ public class AsmCommandTests
     }
 
     [Fact]
+    public async Task AnEditThatLeavesTuningBehind_IsRefused_UnlessForceOrNoTuning()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, tuningFile) = Folder(scratch);
+
+        // The tuning names the state Wave in begin_states: the edit adds ASM071, as in the state machine editor.
+        var refused = await CliRunner.RunAsync("asm", "remove-state", dir, "Wave");
+        refused.ExitCode.Should().Be(1, refused.Out + refused.Err);
+        refused.Err.Should().Contain("the edit adds: ASM071").And.Contain("not written (give --force to write it)");
+        File.ReadAllBytes(machineFile).Should().Equal(Bytes(Machine));
+
+        // A dry run of the refused edit is refused too, and writes nothing.
+        var refusedDry = await CliRunner.RunAsync("asm", "remove-state", dir, "Wave", "--dry-run");
+        refusedDry.ExitCode.Should().Be(1, refusedDry.Out + refusedDry.Err);
+        refusedDry.Err.Should().Contain("the edit adds: ASM071");
+        File.ReadAllBytes(machineFile).Should().Equal(Bytes(Machine));
+
+        // --no-tuning reads no tuning, so the tuning errors do not count.
+        var dry = await CliRunner.RunAsync("asm", "remove-state", dir, "Wave", "--no-tuning", "--dry-run");
+        dry.ExitCode.Should().Be(0, dry.Out + dry.Err);
+        dry.Out.Should().Contain("would change:");
+
+        // --force writes it, with a warning.
+        var forced = await CliRunner.RunAsync("asm", "remove-state", dir, "Wave", "--force");
+        forced.ExitCode.Should().Be(0, forced.Out + forced.Err);
+        forced.Err.Should().Contain("warning:").And.Contain("the edit adds: ASM071");
+        File.ReadAllBytes(machineFile).Should().NotEqual(Bytes(Machine));
+        File.ReadAllBytes(tuningFile).Should().Equal(Bytes(Tuning));
+    }
+
+    [Fact]
+    public async Task ATuningErrorThatWasThereBeforeTheEdit_DoesNotRefuseTheEdit()
+    {
+        using var scratch = new Scratch();
+        // The tuning names a state that the state machine never had: ASM071 before each edit.
+        var (dir, machineFile, _) = Folder(scratch, tuning: Tuning.Replace(">Wave<!--", ">Dance<!--", StringComparison.Ordinal));
+        (await CliRunner.RunAsync("asm", "check", dir)).Out.Should().Contain("ASM071");
+
+        var run = await CliRunner.RunAsync("asm", "add-actor", dir, "y", "Sim");
+
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Err.Should().NotContain("the edit adds");
+        File.ReadAllBytes(machineFile).Should().NotEqual(Bytes(Machine));
+    }
+
+    [Fact]
     public async Task DryRun_ReportsTheChange_AndWritesNothing()
     {
         using var scratch = new Scratch();
@@ -560,13 +815,14 @@ public class AsmCommandTests
         // Renaming actor 'x' to 'y' turns 'x:age' into 'y:age', which exists already: two parameters with one name.
         string machine = Machine.Replace("<State name=\"Wave\" type=\"public\" />",
             "<Actor name=\"z\" type=\"Sim\" />\n  <Parameter name=\"y:age\" type=\"bool\" />\n  <State name=\"Wave\" type=\"public\" />", StringComparison.Ordinal);
-        var (dir, machineFile, _) = Folder(scratch, machine);
+        var (dir, machineFile, tuningFile) = Folder(scratch, machine);
 
         var refused = await CliRunner.RunAsync("asm", "rename-actor", dir, "x", "y");
 
         refused.ExitCode.Should().Be(1);
         refused.Err.Should().Contain("the edit adds: ASM030").And.Contain("not written");
         File.ReadAllBytes(machineFile).Should().Equal(Bytes(machine));
+        File.ReadAllBytes(tuningFile).Should().Equal(Bytes(Tuning), "the tuning names actor x: a refused rename writes neither file");
 
         var forced = await CliRunner.RunAsync("asm", "rename-actor", dir, "x", "y", "--force");
 

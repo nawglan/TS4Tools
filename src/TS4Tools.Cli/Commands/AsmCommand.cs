@@ -1,11 +1,11 @@
 // No legacy equivalent: s4pe (legacy_references/Sims4Tools/s4pe/) is GUI-only and shows a state machine as text
 // (legacy_references/Sims4Tools/s4pi Wrappers/TextResource/TextResources.txt line 4, "0x02D5DF13 JAZZ tuning").
-// The model, the rules and the edits are in TS4Tools.Wrappers (AsmDocument, AsmValidator, AsmTuningReference).
+// The model, the rules and the edits are in TS4Tools.Wrappers (AsmDocument, AsmValidator, AsmTuningReference,
+// AsmTuningFile).
 
 using TS4Tools.Package;
 using TS4Tools.Privacy;
 using TS4Tools.Wrappers;
-using TS4Tools.Wrappers.Hashing;
 
 namespace TS4Tools.Cli.Commands;
 
@@ -26,7 +26,8 @@ internal static class AsmCommand
                                 chooses it). With --output <folder>, each state machine gets a file
                                 named by its key, with the extension .mmd.
           asm selectors <path>... List the selectors of each state (the elements that choose which
-                                clip plays) with their choices. --asm and --state narrow the list.
+                                clip plays) with their choices, and the controllers of the state that
+                                are not in a selector. --asm and --state narrow the list.
                                 --json writes the list as JSON.
 
         Actions that edit (the <path> is an unpack folder or one state machine file, changed in place):
@@ -53,6 +54,20 @@ internal static class AsmCommand
           asm unshare-choice  <path> <state> <choice>
                                                 Give a choice its own copy of all content that it
                                                 plays through a Reference. What it plays stays the same.
+          asm set-controller-clip <path> <state> <controller> --clip <clip>
+                                                Play another clip in one controller. A Reference to it
+                                                gets a copy with the old clip.
+          asm remove-state    <path> <state>    Remove a state with its connections. It refuses entry,
+                                                exit and a state that a Reference in another state
+                                                points at. A state that tuning names adds an error.
+          asm add-actor       <path> <name> <type>
+                                                Add an actor (Sim, Object or Prop) after the last one.
+          asm remove-actor    <path> <name>     Remove an actor. It refuses an actor that a controller,
+                                                a manifest, a parameter or a selector uses.
+          asm add-parameter   <path> <name> <type> [--values l1,l2] [--default v]
+                                                Add a parameter (enum, bool or string). An enum needs
+                                                --values (its labels); its default is the first label.
+          asm remove-parameter <path> <name>    Remove a parameter. It refuses one that a selector uses or a controller names.
 
         A selector is in a state. A ParameterSelector chooses by the value of a parameter, a
         PostureSelector by the posture of an actor, a RandomSelector by chance. --selector names the
@@ -65,6 +80,9 @@ internal static class AsmCommand
         copy of that content, and gives a choice that points into the changed choice, or at a
         selector that holds it, a copy with the old clip, so that no other choice changes.
         add-choice gives a choice that plays the selector through a Reference its own copy first.
+        A <controller> is its unique_id or '#n', its number among the controllers of the state (the
+        number that 'asm selectors' prints). set-controller-clip gives a Reference elsewhere that
+        points at the controller, or at a selector that holds it, a copy with the old clip.
         A posture value starts with a dash ('-stand-FullBody'). Give the options first, then '--',
         then the path and the names: asm remove-choice --selector x:posture -- <path> Wave -sit-FullBody
 
@@ -75,7 +93,10 @@ internal static class AsmCommand
         To edit a package: 'ts4tools unpack', then the edit on the unpack folder, then 'ts4tools pack'.
         In an unpack folder, rename-state and rename-actor also change the tuning files that name the
         state machine (begin_states, end_states, actor_name, target_name, ...).
-        An edit that adds an error to a state machine is not written, unless --force is given.
+        An edit that adds an error is not written, unless --force is given. The errors are those of
+        the state machine, and ASM071 and ASM072 of the tuning files of the folder that name it (a state
+        or an actor that the tuning names and the state machine does not have). --no-tuning reads no
+        tuning file, so only the errors of the state machine count.
 
         Both forms are read: XML, and the binary DATA form (packed XML) of later packs and delta
         builds. An edit of a binary state machine writes it in the XML form, which the game reads too.
@@ -120,7 +141,9 @@ internal static class AsmCommand
           --json               'list', 'check' and 'selectors': write JSON.
           --dry-run            Edit actions: report the changes and write nothing.
           --force              Edit actions: write also when the edit adds an error.
-          --no-tuning          rename-state and rename-actor: do not change tuning files.
+          --no-tuning          Edit actions: do not read the tuning files of the folder. The errors of the
+                               tuning (ASM071, ASM072) are then not counted, and rename-state and
+                               rename-actor do not change tuning files.
           --state <state>      replace-clip: change only the controllers of this state.
                                selectors: list only this state.
           --no-connections     clone-state: do not copy the connections of the source state.
@@ -129,7 +152,8 @@ internal static class AsmCommand
           --set <attribute>=<value>[,..]
                                clone-state: set attributes of the copy's State elements.
           --actor <actor>      add-state: the actor that the clip plays on.
-          --clip <clip>        add-state, add-choice, set-choice-clip: the clip.
+          --clip <clip>        add-state, add-choice, set-choice-clip, set-controller-clip: the
+                               clip.
           --from <state>[,..]  add-state: add a connection from each of these states to the new one.
           --to <state>[,..]    add-state: add a connection from the new state to each of these.
           --selector <selector> add-choice, remove-choice, set-choice-clip, unshare-choice: the
@@ -137,19 +161,21 @@ internal static class AsmCommand
           --like <choice>      add-choice: the choice to copy.
           --old-clip <clip>    add-choice, set-choice-clip: the clip to replace, when the choice plays
                                more than one.
-          --values <value>[,..] add-selector: the values of the choices.
+          --values <value>[,..] add-selector: the values of the choices. add-parameter: the labels
+                               of an enum.
+          --default <value>    add-parameter: the default (a label of the enum, or true or false).
         """,
         2, int.MaxValue, ["--json", "--dry-run", "--force", "--no-tuning", "--no-connections", "--no-clips"],
-        ["--clips", "--asm", "--state", "--swap-clip", "--set", "--actor", "--clip", "--from", "--to", "--output", "--selector", "--like", "--old-clip", "--values"]);
+        ["--clips", "--asm", "--state", "--swap-clip", "--set", "--actor", "--clip", "--from", "--to", "--output", "--selector", "--like", "--old-clip", "--values", "--default"]);
 
     private static readonly string[] EditOnlyOptions =
-        ["--dry-run", "--force", "--no-tuning", "--asm", "--state", "--no-connections", "--swap-clip", "--set", "--actor", "--clip", "--from", "--to", "--output", "--no-clips", "--selector", "--like", "--old-clip", "--values"];
+        ["--dry-run", "--force", "--no-tuning", "--asm", "--state", "--no-connections", "--swap-clip", "--set", "--actor", "--clip", "--from", "--to", "--output", "--no-clips", "--selector", "--like", "--old-clip", "--values", "--default"];
 
-    /// <summary>The options that each edit action takes besides --asm, --dry-run and --force.</summary>
+    /// <summary>The options that each edit action takes besides --asm, --dry-run, --force and --no-tuning.</summary>
     private static readonly Dictionary<string, string[]> ActionOptions = new(StringComparer.Ordinal)
     {
-        ["rename-state"] = ["--no-tuning"],
-        ["rename-actor"] = ["--no-tuning"],
+        ["rename-state"] = [],
+        ["rename-actor"] = [],
         ["replace-clip"] = ["--clips", "--state"],
         ["connect"] = [],
         ["disconnect"] = [],
@@ -160,9 +186,13 @@ internal static class AsmCommand
         ["remove-choice"] = ["--selector"],
         ["unshare-choice"] = ["--selector"],
         ["set-choice-clip"] = ["--clips", "--selector", "--clip", "--old-clip"],
+        ["set-controller-clip"] = ["--clips", "--clip"],
+        ["remove-state"] = [],
+        ["add-actor"] = [],
+        ["remove-actor"] = [],
+        ["add-parameter"] = ["--values", "--default"],
+        ["remove-parameter"] = [],
     };
-
-    private const int MaxTuningSize = 4 * 1024 * 1024;
 
     public static async Task<int> RunAsync(ParsedArgs args, CliContext context)
     {
@@ -213,13 +243,19 @@ internal static class AsmCommand
             case "remove-choice":
             case "set-choice-clip":
             case "unshare-choice":
-                if (action == "set-choice-clip" && args.Get("--clip") is null)
-                    throw new UsageException("'asm set-choice-clip' needs --clip <clip>");
+            case "set-controller-clip":
+            case "remove-state":
+            case "add-actor":
+            case "remove-actor":
+            case "add-parameter":
+            case "remove-parameter":
+                if (action is "set-choice-clip" or "set-controller-clip" && args.Get("--clip") is null)
+                    throw new UsageException($"'asm {action}' needs --clip <clip>");
                 if (action == "add-choice" && args.Get("--old-clip") is not null && args.Get("--clip") is null)
                     throw new UsageException("option --old-clip of 'asm add-choice' needs --clip <clip>");
                 // An empty value would be dropped, and no value at all means "each label of the parameter".
-                if (action == "add-selector" && args.Get("--values") is { } valueList && valueList.Split(',').Any(string.IsNullOrWhiteSpace))
-                    throw new UsageException("option --values of 'asm add-selector' has an empty value");
+                if (action is "add-selector" or "add-parameter" && args.Get("--values") is { } valueList && valueList.Split(',').Any(string.IsNullOrWhiteSpace))
+                    throw new UsageException($"option --values of 'asm {action}' has an empty value");
                 if (action == "add-state")
                 {
                     if (rest.Count != 2)
@@ -228,16 +264,23 @@ internal static class AsmCommand
                         throw new UsageException("'asm add-state' needs --actor <actor> and --clip <clip>");
                     rest.Add(string.Empty);
                 }
+                else if (action is "remove-state" or "remove-actor" or "remove-parameter")
+                {
+                    string noun = action == "remove-state" ? "state" : action == "remove-actor" ? "actor" : "parameter";
+                    if (rest.Count != 2)
+                        throw new UsageException($"'asm {action}' needs <path> and the {noun}; usage: ts4tools asm {action} <path> <{noun}>");
+                    rest.Add(string.Empty);
+                }
                 else if (rest.Count != 3)
                 {
                     throw new UsageException($"'asm {action}' needs <path> and two names; usage: ts4tools asm {action} <path> <a> <b>");
                 }
-                string[] allowed = ["--asm", "--dry-run", "--force", .. ActionOptions[action]];
+                string[] allowed = ["--asm", "--dry-run", "--force", "--no-tuning", .. ActionOptions[action]];
                 RejectOptions(args, action, [.. Spec.Flags.Concat(Spec.ValueOptions).Except(allowed)]);
                 return await EditAsync(action, rest[0], rest[1], rest[2], args, context).ConfigureAwait(false);
             default:
                 throw new UsageException(
-                    $"unknown action '{action}' for 'asm' (list, check, graph, selectors, to-xml, rename-state, rename-actor, replace-clip, connect, disconnect, clone-state, add-state, add-selector, add-choice, remove-choice, set-choice-clip, unshare-choice)");
+                    $"unknown action '{action}' for 'asm' (list, check, graph, selectors, to-xml, rename-state, rename-actor, replace-clip, connect, disconnect, clone-state, add-state, add-selector, add-choice, remove-choice, set-choice-clip, unshare-choice, set-controller-clip, remove-state, add-actor, remove-actor, add-parameter, remove-parameter)");
         }
     }
 
@@ -262,13 +305,8 @@ internal static class AsmCommand
         public string? Error { get; init; }
     }
 
-    private sealed class Tuning
-    {
-        public required string Source { get; init; }
-        public string? FilePath { get; init; }
-        public required StyledXml Xml { get; init; }
-        public required IReadOnlyList<AsmTuningReference> References { get; init; }
-    }
+    /// <summary>A tuning file and, for a loose file, its path.</summary>
+    private sealed record Tuning(AsmTuningFile File, string? FilePath);
 
     private sealed class Workspace
     {
@@ -310,7 +348,7 @@ internal static class AsmCommand
                     continue;
                 }
                 bool isMachine = key.ResourceType == AsmDocument.TypeId;
-                if (!isMachine && (!withTuning || entry.MemorySize > MaxTuningSize))
+                if (!isMachine && (!withTuning || entry.MemorySize > AsmTuningFile.MaxSize))
                     continue;
                 var data = await package.GetResourceDataAsync(entry, ct).ConfigureAwait(false);
                 string source = path + ":" + KeyFormat.Compact(key);
@@ -318,8 +356,8 @@ internal static class AsmCommand
                     Empty++;   // A delta build removes a resource with an entry that has no data.
                 else if (isMachine)
                     Machines.Add(ReadMachine(source, key, null, data, context.Redactor));
-                else if (ReadTuning(source, null, data) is { } tuning)
-                    TuningFiles.Add(tuning);
+                else if (AsmTuningFile.TryRead(source, key, data) is { } tuning)
+                    TuningFiles.Add(new Tuning(tuning, null));
             }
         }
 
@@ -347,7 +385,7 @@ internal static class AsmCommand
             if (!isMachine)
             {
                 // Without a key in the name, the content decides: XML with an ASM root, or tuning that names one.
-                if (new FileInfo(file).Length > MaxTuningSize)
+                if (new FileInfo(file).Length > AsmTuningFile.MaxSize)
                     return;
                 var head = new byte[512];
                 int read;
@@ -364,8 +402,8 @@ internal static class AsmCommand
                 Empty++;
             else if (isMachine)
                 Machines.Add(ReadMachine(source, key, file, data, context.Redactor));
-            else if (ReadTuning(source, file, data) is { } tuning)
-                TuningFiles.Add(tuning);
+            else if (AsmTuningFile.TryRead(source, key, data) is { } tuning)
+                TuningFiles.Add(new Tuning(tuning, file));
         }
 
         private static Machine ReadMachine(string source, ResourceKey? key, string? file, ReadOnlyMemory<byte> data, PathRedactor redactor)
@@ -380,23 +418,6 @@ internal static class AsmCommand
             catch (ResourceFormatException ex)
             {
                 return new Machine { Source = source, Key = key, FilePath = file, Form = form, Error = redactor.Redact(ex.Message) };
-            }
-        }
-
-        private static Tuning? ReadTuning(string source, string? file, ReadOnlyMemory<byte> data)
-        {
-            if (AsmDocument.DetectForm(data.Span) != AsmForm.Xml || data.Span.IndexOf("asm_key"u8) < 0)
-                return null;
-            try
-            {
-                var xml = StyledXml.Parse(data);
-                var references = AsmTuningReference.Find(xml.Root);
-                return references.Count == 0 ? null : new Tuning { Source = source, FilePath = file, Xml = xml, References = references };
-            }
-            catch (ResourceFormatException)
-            {
-                // Not this command's subject: 'asm' reports state machines, and a damaged tuning file names none.
-                return null;
             }
         }
 
@@ -453,14 +474,11 @@ internal static class AsmCommand
             }
         }
 
-        /// <summary>
-        /// The game finds a clip by the FNV-64 hash of its lower-case name. Some clip resources have that hash with
-        /// the top bit set (the same rule as for tuning instance IDs), so both forms count.
-        /// </summary>
+        /// <summary>True when a clip resource has one of the two instance IDs of the name (see <see cref="AsmDocument.ClipInstancesOf"/>).</summary>
         public bool ClipExists(string name)
         {
-            ulong hash = FnvHash.Fnv64Lower(name);
-            return Clips.Contains(hash) || Clips.Contains(hash | 0x8000_0000_0000_0000UL);
+            var (hash, withTopBit) = AsmDocument.ClipInstancesOf(name);
+            return Clips.Contains(hash) || Clips.Contains(withTopBit);
         }
     }
 
@@ -580,7 +598,7 @@ internal static class AsmCommand
         }
 
         int references = 0, external = 0;
-        foreach (var tuning in workspace.TuningFiles)
+        foreach (var (tuning, _) in workspace.TuningFiles)
         {
             foreach (var reference in tuning.References)
             {
@@ -632,6 +650,13 @@ internal static class AsmCommand
                 w.WriteString("message", text);
                 w.WriteNumber("line", line);
                 w.WriteNumber("column", column);
+                if (issue.States.Count > 0)
+                {
+                    w.WriteStartArray("states");
+                    foreach (var state in issue.States)
+                        w.WriteStringValue(state);
+                    w.WriteEndArray();
+                }
                 w.WriteEndObject();
             }
             w.WriteEndArray();
@@ -727,7 +752,8 @@ internal static class AsmCommand
             foreach (var state in document.States.Where(s => s.Name.Length > 0 && (only is null || s.Name == only)))
             {
                 var selectors = document.SelectorsOf(state.Name);
-                if (selectors.Count == 0 && only is null)
+                var controllers = FreeControllers(document, state.Name);
+                if (selectors.Count == 0 && controllers.Count == 0 && only is null)
                     continue;
                 if (!header)
                 {
@@ -736,6 +762,12 @@ internal static class AsmCommand
                 }
                 shown++;
                 context.Out.WriteLine($"  state {state.Name}{(selectors.Count == 0 ? ": no selector" : "")}");
+                foreach (var controller in controllers)
+                {
+                    string plays = controller.Controller.HasClipName ? "clip " + controller.Controller.Clip : controller.Controller.Expression;
+                    context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                        $"    controller #{controller.Index}{(controller.Id is null ? "" : $" (unique_id {controller.Id})")}: {plays}"));
+                }
                 foreach (var selector in selectors)
                 {
                     string pad = new(' ', 4 + (2 * selector.Depth));
@@ -760,8 +792,9 @@ internal static class AsmCommand
     }
 
     /// <summary>
-    /// The selectors as JSON: one object for each state machine, with its states that have a selector (or the state
-    /// of --state), their selectors and the choices. The numbers are those that the edit actions take as '#n'. A
+    /// The selectors as JSON: one object for each state machine, with its states that have a selector or a controller
+    /// that is not in a selector (or the state of --state), those controllers, the selectors and the choices. The
+    /// numbers are those that the edit actions take as '#n'. A
     /// state machine that cannot be read has 'error' in the place of 'name' and 'states'.
     /// </summary>
     private static int SelectorsJson(IReadOnlyList<Machine> machines, string? only, CliContext context)
@@ -788,11 +821,23 @@ internal static class AsmCommand
                 foreach (var state in document.States.Where(s => s.Name.Length > 0 && (only is null || s.Name == only)))
                 {
                     var selectors = document.SelectorsOf(state.Name);
-                    if (selectors.Count == 0 && only is null)
+                    var controllers = FreeControllers(document, state.Name);
+                    if (selectors.Count == 0 && controllers.Count == 0 && only is null)
                         continue;
                     shown++;
                     w.WriteStartObject();
                     w.WriteString("name", state.Name);
+                    w.WriteStartArray("controllers");
+                    foreach (var controller in controllers)
+                    {
+                        w.WriteStartObject();
+                        w.WriteNumber("index", controller.Index);
+                        if (controller.Id is not null) w.WriteString("uniqueId", controller.Id);
+                        if (controller.Controller.HasClipName) w.WriteString("clip", controller.Controller.Clip);
+                        w.WriteString("expression", controller.Controller.Expression);
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
                     w.WriteStartArray("selectors");
                     foreach (var selector in selectors)
                     {
@@ -835,6 +880,10 @@ internal static class AsmCommand
             throw new CliException($"no state '{only}' in the given paths");
         return failed > 0 ? ExitCodes.Failure : ExitCodes.Success;
     }
+
+    /// <summary>The controllers of a state that are not in a selector, with the numbers that set-controller-clip takes as '#n'.</summary>
+    private static List<AsmStateController> FreeControllers(AsmDocument document, string state) =>
+        [.. document.ControllersOf(state).Where(c => !c.InSelector)];
 
     /// <summary>The part of an edit line that gives the copies of shared content, or nothing when there is none.</summary>
     private static string CopiesText(int copies) =>
@@ -906,8 +955,12 @@ internal static class AsmCommand
         if (File.Exists(path) && await IsPackageAsync(path, ct).ConfigureAwait(false))
             throw new UsageException($"'asm {action}' does not edit a package; run 'ts4tools unpack', edit the folder, then 'ts4tools pack'");
         bool dryRun = args.Has("--dry-run");
-        bool tuningToo = !args.Has("--no-tuning") && action is "rename-state" or "rename-actor";
-        var workspace = await Workspace.LoadAsync([path], withTuning: tuningToo, context).ConfigureAwait(false);
+        // The tuning is read for each edit, so that an edit that leaves tuning behind (ASM071, ASM072) is refused
+        // as the state machine editor refuses it. --no-tuning turns the read off, and with it the check and the
+        // rename in the tuning files.
+        bool withTuning = !args.Has("--no-tuning");
+        bool tuningToo = withTuning && action is "rename-state" or "rename-actor";
+        var workspace = await Workspace.LoadAsync([path], withTuning, context).ConfigureAwait(false);
         var swaps = ParsePairs(args.Get("--swap-clip"), "--swap-clip");
         var sets = ParsePairs(args.Get("--set"), "--set");
         if (args.Get("--clips") is { } clipPaths)
@@ -916,7 +969,7 @@ internal static class AsmCommand
             IEnumerable<string> newClips = action switch
             {
                 "replace-clip" => [second],
-                "add-state" or "set-choice-clip" => [args.Get("--clip")!],
+                "add-state" or "set-choice-clip" or "set-controller-clip" => [args.Get("--clip")!],
                 "add-choice" => args.Get("--clip") is { } choiceClip ? [choiceClip] : [],
                 _ => swaps.Select(p => p.Value),
             };
@@ -953,7 +1006,7 @@ internal static class AsmCommand
         foreach (var machine in machines)
         {
             var document = machine.Document!;
-            var before = ErrorSet(document);
+            var before = ErrorSet(document, machine.Key, workspace);
             string what;
             try
             {
@@ -1022,6 +1075,39 @@ internal static class AsmCommand
                             $"state '{first}': choice '{second}' plays '{args.Get("--clip")}' in {edit.Controllers} controller(s)") + CopiesText(edit.Copies);
                         break;
                     }
+                    case "set-controller-clip":
+                    {
+                        var edit = document.SetControllerClip(first, second, args.Get("--clip")!);
+                        what = string.Create(CultureInfo.InvariantCulture,
+                            $"state '{first}': controller '{second}' plays '{args.Get("--clip")}' in {edit.Controllers} controller(s)") + CopiesText(edit.Copies);
+                        break;
+                    }
+                    case "remove-state":
+                        what = string.Create(CultureInfo.InvariantCulture, $"removed state '{first}' with {document.RemoveState(first)} connection(s)");
+                        break;
+                    case "add-actor":
+                        document.AddActor(first, second);
+                        what = $"added actor '{first}' ({second})";
+                        break;
+                    case "remove-actor":
+                        document.RemoveActor(first);
+                        what = $"removed actor '{first}'";
+                        break;
+                    case "add-parameter":
+                    {
+                        var labels = SplitList(args.Get("--values"));
+                        document.AddParameter(first, second, labels.Length > 0 ? labels : null, args.Get("--default"));
+                        var parameter = document.Parameters.Last(p => p.Name == first);
+                        what = $"added parameter '{first}' ({second}";
+                        if (second == "enum")
+                            what += $": {string.Join(", ", parameter.Labels!)}";
+                        what += parameter.Default is { } shown ? $"; default {shown})" : ")";
+                        break;
+                    }
+                    case "remove-parameter":
+                        document.RemoveParameter(first);
+                        what = $"removed parameter '{first}'";
+                        break;
                     case "unshare-choice":
                         what = string.Create(CultureInfo.InvariantCulture,
                             $"state '{first}': choice '{second}' has its own content") + CopiesText(document.UnshareChoice(first, args.Get("--selector"), second));
@@ -1040,7 +1126,23 @@ internal static class AsmCommand
                 throw new CliException($"{machine.Source}: {context.Redactor.Redact(ex.Message)}");
             }
 
-            var added = ErrorSet(document);
+            // The tuning files that name this state machine follow a rename.
+            var tuningChanges = new List<(Tuning File, int Count)>();
+            if (tuningToo && machine.Key is { } key)
+            {
+                foreach (var tuning in workspace.TuningFiles.Where(t => t.FilePath is not null))
+                {
+                    int count = action == "rename-state"
+                        ? tuning.File.RenameState(key.Instance, first, second)
+                        : tuning.File.RenameActor(key.Instance, first, second);
+                    if (count > 0)
+                        tuningChanges.Add((tuning, count));
+                }
+            }
+
+            // The tuning was renamed above, in memory: a rename with its tuning adds no tuning error, and a refused
+            // edit writes neither file.
+            var added = ErrorSet(document, machine.Key, workspace);
             added.ExceptWith(before);
             if (added.Count > 0 && !args.Has("--force"))
             {
@@ -1052,23 +1154,6 @@ internal static class AsmCommand
             }
             foreach (var error in added.Order(StringComparer.Ordinal))
                 context.Warn($"{machine.Source}: the edit adds: {error}");
-
-            // The tuning files that name this state machine follow a rename.
-            var tuningChanges = new List<(Tuning File, int Count)>();
-            if (tuningToo && machine.Key is { } key)
-            {
-                foreach (var tuning in workspace.TuningFiles.Where(t => t.FilePath is not null))
-                {
-                    int count = 0;
-                    foreach (var reference in tuning.References.Where(r => r.Key.ResourceType == AsmDocument.TypeId && r.Key.Instance == key.Instance))
-                    {
-                        foreach (var element in action == "rename-state" ? reference.States : reference.Actors)
-                            count += SetDirectText(element, first, second);
-                    }
-                    if (count > 0)
-                        tuningChanges.Add((tuning, count));
-                }
-            }
 
             if (document.Xml.IsModified)
             {
@@ -1084,9 +1169,9 @@ internal static class AsmCommand
             foreach (var (tuning, count) in tuningChanges)
             {
                 if (!dryRun)
-                    await WriteFileAsync(tuning.FilePath!, tuning.Xml.ToBytes(), ct).ConfigureAwait(false);
+                    await WriteFileAsync(tuning.FilePath!, tuning.File.ToBytes(), ct).ConfigureAwait(false);
                 written++;
-                context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{tuning.Source}: {verb}: {count} tuning value(s) '{first}' -> '{second}'"));
+                context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{tuning.File.Source}: {verb}: {count} tuning value(s) '{first}' -> '{second}'"));
             }
         }
         context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{(dryRun ? "Would write" : "Wrote")} {written} file(s)"));
@@ -1124,28 +1209,14 @@ internal static class AsmCommand
         return ResourceKey.TryParse(filter, out var parsed) && parsed == key;
     }
 
-    private static HashSet<string> ErrorSet(AsmDocument document) =>
-        AsmValidator.Validate(document)
-            .Where(i => i.Severity == AsmSeverity.Error)
-            .Select(i =>
-            {
-                var (rule, _, text, _, _) = i;
-                return rule + ": " + text;
-            })
-            .ToHashSet(StringComparer.Ordinal);
-
     /// <summary>
-    /// Changes the text of a tuning value and keeps the comment that can follow it
-    /// (<c>&lt;T&gt;old&lt;!--note--&gt;&lt;/T&gt;</c>).
+    /// The errors of a state machine: those of the document and, for a state machine with a key, ASM071 and ASM072
+    /// of each tuning file of the workspace that names it (none with --no-tuning). The rule is
+    /// <see cref="AsmValidator.Errors"/>, which the state machine editor uses too.
     /// </summary>
-    private static int SetDirectText(XElement element, string oldValue, string newValue)
-    {
-        if (AsmTuningReference.DirectText(element) != oldValue)
-            return 0;
-        var texts = element.Nodes().OfType<XText>().ToList();
-        texts[0].Value = texts[0].Value.Replace(oldValue, newValue, StringComparison.Ordinal);
-        return 1;
-    }
+    private static HashSet<string> ErrorSet(AsmDocument document, ResourceKey? key, Workspace workspace) =>
+        AsmValidator.Errors(document, workspace.TuningFiles.Select(t => t.File), key?.Instance)
+            .ToHashSet(StringComparer.Ordinal);
 
     private static async Task WriteFileAsync(string path, byte[] data, CancellationToken ct)
     {

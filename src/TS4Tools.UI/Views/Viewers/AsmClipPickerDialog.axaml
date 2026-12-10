@@ -1,0 +1,31 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:vm="using:TS4Tools.UI.ViewModels.Editors.AsmViewer"
+        mc:Ignorable="d" d:DesignWidth="460" d:DesignHeight="480"
+        x:Class="TS4Tools.UI.Views.Viewers.AsmClipPickerDialog"
+        x:DataType="vm:AsmClipPickerViewModel"
+        Title="Choose a clip"
+        Width="460" Height="480"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner">
+    <!-- Source: legacy_references/Sims4Tools/s4pi Wrappers/TextResource/TextResources.txt line 4 (0x02D5DF13 "JAZZ tuning").
+         Legacy has no counterpart: it cannot edit a state machine. The clip picker is a TS4Tools addition. -->
+    <DockPanel Margin="16">
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,12,0,0">
+            <Button Name="OkButton" Content="OK" IsDefault="True" MinWidth="72" HorizontalContentAlignment="Center"
+                    IsEnabled="{Binding CanAccept}" />
+            <Button Name="CancelButton" Content="Cancel" IsCancel="True" MinWidth="72" HorizontalContentAlignment="Center" />
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Bottom" Spacing="4" Margin="0,8,0,0">
+            <TextBlock Text="Clip (a name that is not in the list can be typed)" />
+            <TextBox Name="TypedBox" Text="{Binding Typed}" AutomationProperties.Name="Clip" />
+            <TextBlock Text="{Binding FoundText}" Opacity="0.7" FontSize="12" TextWrapping="Wrap" />
+        </StackPanel>
+        <TextBox DockPanel.Dock="Top" Name="SearchBox" Text="{Binding Search}" AutomationProperties.Name="Search"
+                 PlaceholderText="Search the clips of this state machine and package" />
+        <!-- A click puts the clip into the field; a double click chooses it (code-behind). -->
+        <ListBox Name="ClipList" ItemsSource="{Binding Matches}" SelectionMode="Single" Margin="0,8,0,0" />
+    </DockPanel>
+</Window>

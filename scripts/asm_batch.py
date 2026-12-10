@@ -25,6 +25,12 @@ Edits that `ts4tools asm` makes (they keep the references in the file and in the
     {"op": "set-choice-clip", "asm": "My_ASM", "state": "Bow", "choice": "child", "clip": "c_bow_x"}
     {"op": "remove-choice",   "asm": "My_ASM", "state": "Bow", "choice": "teen"}
     {"op": "unshare-choice",  "asm": "My_ASM", "state": "Bow", "choice": "child"}
+    {"op": "set-controller-clip", "asm": "My_ASM", "state": "Bow", "controller": "5", "clip": "a_bow_big_x"}
+    {"op": "remove-state",    "asm": "My_ASM", "state": "Bow"}
+    {"op": "add-actor",       "asm": "My_ASM", "name": "y", "type": "Sim"}
+    {"op": "remove-actor",    "asm": "My_ASM", "name": "y"}
+    {"op": "add-parameter",   "asm": "My_ASM", "name": "y:mood", "type": "enum", "labels": ["happy", "sad"], "default": "happy"}
+    {"op": "remove-parameter", "asm": "My_ASM", "name": "y:mood"}
 
 "clone-state" copies a state with its content and, unless "connections" is false, its connections. "swap-clips"
 and "set" change the copy only. After it, a "set-attr" or "remove" with a "select" such as
@@ -38,6 +44,19 @@ one choice. "unshare-choice" gives a choice its own copy of the content that it 
 names the selector (its parameter, its unique_id, "random" or "#n") and is not needed when the state has one.
 "old-clip" names the clip to replace when a choice plays more than one. In "add-choice", the "value" of a choice
 in a RandomSelector is its weight, as a number or a text.
+
+"set-controller-clip" plays another clip in one controller of a state. "controller" is its unique_id (the "5" of
+the example above is a unique_id, not a position), or "#n" (its number among the controllers of the state, which
+`ts4tools asm selectors` prints for the controllers that are not in a selector). A Reference elsewhere that points at the controller, or at a selector that holds it, gets a copy with
+the old clip.
+
+"remove-state" removes a state with its declaration, its content and its connections. It refuses "entry", "exit" and
+a state that a Reference in another state points at. Tuning that still names the state is an error of the batch (see
+"How it works").
+
+"add-actor" takes a "type" of Sim, Object or Prop. "add-parameter" takes a "type" of enum, bool or string; an enum needs
+"labels" (a list; "values" is taken as another name for the same key), and "default" is a label (an enum) or "true" or "false" (a bool). The two "remove" edits refuse an
+actor or a parameter that something uses.
 
 A number ("#n") is a position, and an edit that adds or removes a choice can change the numbers. In a file with
 more than one edit, name a selector by its unique_id and a choice by its value, which do not change. A parameter
@@ -64,6 +83,12 @@ file. Change the tree in place.
 How it works: the script copies the state machines and the tuning files that name one to a temporary folder,
 applies the edits there and runs `ts4tools asm check` before and after. When the edits add no error, it copies the
 changed files back. With --dry-run it copies nothing back. So a failed batch leaves the folder as it was.
+
+The errors of the tuning (ASM071, ASM072: tuning names a state or an actor that the state machine does not have) are
+judged one time, for the whole batch, by that check, and --force writes the files also then. So a batch can remove a
+state and add it again. For this, the script gives --no-tuning to each `ts4tools asm` edit but the two renames, which
+need the tuning files to change them. `ts4tools asm` still refuses an edit that adds an error to the state machine
+itself, and stops the batch.
 
 The script edits state machines in the XML form. For one in the binary form (later packs, delta builds), write its
 XML first with `ts4tools asm to-xml` and put that file in the folder. lxml is needed: `pip install lxml`.
@@ -96,7 +121,10 @@ TOOL_OPS = {"replace-clip": ("old", "new"), "rename-state": ("old", "new"), "ren
             "connect": ("from", "to"), "disconnect": ("from", "to"), "clone-state": ("source", "new"),
             "add-state": ("name", "actor", "clip"), "add-selector": ("state", "parameter"),
             "add-choice": ("state", "value"), "remove-choice": ("state", "choice"),
-            "set-choice-clip": ("state", "choice", "clip"), "unshare-choice": ("state", "choice")}
+            "set-choice-clip": ("state", "choice", "clip"), "unshare-choice": ("state", "choice"),
+            "set-controller-clip": ("state", "controller", "clip"), "remove-state": ("state",),
+            "add-actor": ("name", "type"), "remove-actor": ("name",),
+            "add-parameter": ("name", "type"), "remove-parameter": ("name",)}
 # The options that an edit of a choice takes, as keys of the edit. Each value is a text.
 CHOICE_OPTIONS = {"add-choice": ("selector", "like", "clip", "old-clip"), "remove-choice": ("selector",),
                   "set-choice-clip": ("selector", "old-clip"), "unshare-choice": ("selector",)}
@@ -212,6 +240,15 @@ def machine_name(path: pathlib.Path) -> str:
     return match.group(1).decode("utf-8", "replace") if match else ""
 
 
+def tuning_option(op: str) -> list[str]:
+    """The option that keeps `ts4tools asm` from judging the tuning errors of one edit.
+
+    The check at the end of the batch judges them for the whole batch, and --force applies there. A rename gets no
+    option: it needs the tuning files, to change them, and it adds no tuning error.
+    """
+    return [] if op in ("rename-state", "rename-actor") else ["--no-tuning"]
+
+
 def run_tool(tool: list[str], *args: str) -> subprocess.CompletedProcess:
     return subprocess.run([*tool, *args], capture_output=True, text=True, check=False)
 
@@ -261,6 +298,8 @@ def apply_edit(index: int, edit: dict, machines: list[pathlib.Path], work: pathl
             for key in ("from", "to"):
                 if edit.get(key):
                     arguments += [f"--{key}", ",".join(as_list(edit[key], where, key))]
+        elif op in ("remove-state", "remove-actor", "remove-parameter"):
+            names, arguments = [first], []
         else:
             names, arguments = [first, values[1]], []
         if op == "clone-state":
@@ -272,7 +311,7 @@ def apply_edit(index: int, edit: dict, machines: list[pathlib.Path], work: pathl
                     raise BatchError(f"{where} ({op}): \"{key}\" is an object of old and new values")
                 if pairs:
                     arguments += [option, ",".join(f"{old}={new}" for old, new in pairs.items())]
-        if op == "set-choice-clip":
+        if op in ("set-choice-clip", "set-controller-clip"):
             arguments += ["--clip", values[2]]
         if op == "add-selector" and edit.get("values"):
             # The tool splits --values at each comma, so a value with a comma would become two choices.
@@ -281,6 +320,20 @@ def apply_edit(index: int, edit: dict, machines: list[pathlib.Path], work: pathl
                 raise BatchError(f"{where} ({op}): a value in \"values\" has a comma; add-selector makes one choice "
                                  "for each label (use add-choice for a choice with several labels)")
             arguments += ["--values", ",".join(choice_values)]
+        if op == "add-parameter":
+            # "values" is the name of the command line option and of the key of add-selector, so it is taken too.
+            if edit.get("labels") and edit.get("values"):
+                raise BatchError(f"{where} ({op}): give \"labels\" or \"values\", not both")
+            labels_key = "values" if edit.get("values") else "labels"
+            if edit.get(labels_key):
+                labels = as_list(edit[labels_key], where, labels_key)
+                if any("," in label for label in labels):
+                    raise BatchError(f"{where} ({op}): a label in \"{labels_key}\" has a comma")
+                arguments += ["--values", ",".join(labels)]
+            if edit.get("default") is not None:
+                if not isinstance(edit["default"], str) or not edit["default"]:
+                    raise BatchError(f"{where} ({op}): \"default\" is a text (for a bool, write \"true\" or \"false\")")
+                arguments += ["--default", edit["default"]]
         for key in CHOICE_OPTIONS.get(op, ()):
             if edit.get(key) is None:
                 continue
@@ -295,9 +348,14 @@ def apply_edit(index: int, edit: dict, machines: list[pathlib.Path], work: pathl
                 continue  # A clip swap over '*' names all state machines; most do not play the clip.
             # The names come after "--": a posture value such as "-stand-FullBody" starts with a dash, and the tool
             # reads a word with a dash as an option unless it comes after "--".
-            result = run_tool(tool, "asm", op, *arguments, "--asm", machine.name, "--", str(work), *names)
+            result = run_tool(tool, "asm", op, *arguments, *tuning_option(op), "--asm", machine.name, "--", str(work), *names)
             if result.returncode != 0:
-                raise BatchError(f"{where} ({op}) on '{machine_name(machine)}': {result.stderr.strip() or result.stdout.strip()}")
+                message = result.stderr.strip() or result.stdout.strip()
+                if "option --no-tuning is not used by" in message:
+                    # An older ts4tools takes --no-tuning only for the two renames.
+                    message += (f"\n{tool[0]} is older than this script. Build src/TS4Tools.Cli of this checkout, and "
+                                "give it with --ts4tools <path> or TS4TOOLS (a ts4tools on PATH is found first).")
+                raise BatchError(f"{where} ({op}) on '{machine_name(machine)}': {message}")
             if ": changed:" in result.stdout:
                 changed += 1
                 log.extend(f"{where}: {line.split(': changed: ', 1)[-1]} [{pathlib.Path(line.split(': changed: ', 1)[0]).name}]"
