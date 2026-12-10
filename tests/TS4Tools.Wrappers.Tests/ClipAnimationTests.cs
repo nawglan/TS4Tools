@@ -92,20 +92,67 @@ public class ClipAnimationTests
                 new TestFrame(0, 0, [0, 0, 0]), new TestFrame(5, 0, [1, 1, 1]),
                 new TestFrame(6, 0, [0, 0, 0]), new TestFrame(9, 0, [1, 1, 1]),
             ]),
-            // Every frame of this channel is after the end, so the bone has no scale channel in the animation.
+            // Every frame of this channel is after the end. The value of a first key holds before that key too, so the
+            // bone has the scale 2 at every tick of the clip: the channel keeps one key at tick 0 with that value.
             new TestChannel(Hash("b__Spine0__"), ClipSubTargetType.Scale, ClipChannelType.F3, 0, 1,
-                [new TestFrame(7, 0, [1, 1, 1])]),
+                [new TestFrame(7, 0, [1, 1, 1]), new TestFrame(8, 0, [0, 0, 0])]),
         ], palette: [1f, 2f]);
 
         var anim = ClipAnimation.FromClip(clip, TwoBoneRig());
 
         anim.TickCount.Should().Be(6);
-        anim.KeysAfterEnd.Should().Be(3);
-        anim.Tracks.Should().ContainSingle();
-        anim.Tracks[0].Bone.Should().Be(0);
+        anim.KeysAfterEnd.Should().Be(4);
+        anim.Tracks.Select(t => t.Bone).Should().Equal(0, 1);
         anim.Tracks[0].Translation!.Select(k => k.Tick).Should().Equal((ushort)0, (ushort)5);
         anim.TranslationAt(0, 5).Should().Be((2f, 2f, 2f));
-        anim.ScaleAt(1, 5).Should().Be((1f, 1f, 1f), "a bone with no key in the clip is at rest");
+        anim.Tracks[1].Scale.Should().ContainSingle().Which.Should().Be(new ClipKey(0, 2, 2, 2, 0));
+        anim.ScaleAt(1, 0).Should().Be((2f, 2f, 2f), "the value of the first key holds from the start of the clip");
+        anim.ScaleAt(1, 5).Should().Be((2f, 2f, 2f));
+    }
+
+    [Fact]
+    public void FromClip_ClipWithNoTicks_HasNoKeys()
+    {
+        // A clip with no ticks has no tick to hold a value, so its one key is left out and counted.
+        var clip = ClipTestData.CreateClip("none", 0, [Zero("b__ROOT__", ClipSubTargetType.Translation, 3)]);
+
+        var anim = ClipAnimation.FromClip(clip, TwoBoneRig());
+
+        anim.TickCount.Should().Be(0);
+        anim.Tracks.Should().BeEmpty();
+        anim.KeysAfterEnd.Should().Be(1);
+    }
+
+    [Fact]
+    public void FromClip_SecondChannelOfTheSameBone_IsNotDecoded()
+    {
+        // The second translation channel of the bone has a type that cannot be decoded. It is not read, so it does
+        // not stop the read of the clip.
+        var clip = ClipTestData.CreateClip("twice", 4,
+        [
+            Zero("b__ROOT__", ClipSubTargetType.Translation, 3),
+            new TestChannel(Hash("b__ROOT__"), ClipSubTargetType.Translation, ClipChannelType.F3Normalized, 0, 1,
+                [new TestFrame(0, 0, [1, 2, 3])]),
+        ]);
+
+        var anim = ClipAnimation.FromClip(clip, TwoBoneRig());
+
+        anim.Tracks.Should().ContainSingle().Which.Translation.Should().ContainSingle()
+            .Which.Should().Be(new ClipKey(0, 3, 3, 3, 0));
+    }
+
+    [Fact]
+    public void FromClip_RigThatIsNotInTheClearFormat_Throws()
+    {
+        // Such a rig has no bones to read. Without the check, the result was an animation of no bones.
+        byte[] bytes = [0x47, 0x52, 0x41, 0x4E, 0x4E, 0x59, 0x32, 0x00, 0x01, 0x02, 0x03, 0x04];
+        var granny = new RigResource(new ResourceKey(RigResource.TypeId, 0, 0), bytes);
+        granny.Format.Should().NotBe(RigFormat.Clear);
+        var clip = ClipTestData.CreateClip("c", 4, [Zero("b__ROOT__", ClipSubTargetType.Translation, 3)]);
+
+        var act = () => ClipAnimation.FromClip(clip, granny);
+
+        act.Should().Throw<InvalidDataException>().WithMessage("*only the clear format*");
     }
 
     [Fact]

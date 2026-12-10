@@ -73,6 +73,59 @@ public sealed class BlendBuildTests : IDisposable
     }
 
     [Fact]
+    public async Task Build_TickThatIsNot30PerSecond_IsRefusedBeforeBlenderStarts()
+    {
+        // Blender plays one frame for each tick at 30 frames per second. The library has the rule, not only the
+        // command: the runner names no Blender, so a start of Blender fails the test with another exception.
+        var runner = new BlenderRunner(new BlenderInstall("/no/such/blender", new Version(5, 3, 1)));
+        var animation = new ClipAnimation
+        {
+            ClipName = "a_test_tick",
+            TickCount = 4,
+            TickLength = 0.05f,
+            Bones = [new ClipRestBone("b__ROOT__", -1, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1)],
+        };
+        var blend = Path.Combine(_folder.FullName, "tick.blend");
+
+        var act = () => BlenderClipExchange.BuildAsync(runner, animation, blend, BlenderRunner.DefaultTimeout,
+            CancellationToken.None);
+
+        (await act.Should().ThrowAsync<ArgumentException>()).WithMessage("*0.05*1/30 second*");
+        _folder.GetFiles().Should().BeEmpty();
+        BlenderClipExchange.HasExchangeTicks(1f / 30f).Should().BeTrue();
+        BlenderClipExchange.HasExchangeTicks(float.NaN).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Build_ChannelsThatStartLate_GetOneKeyAtTheFirstTick()
+    {
+        // The first key is tick 0 on the way back. A clip whose channels all start after tick 0 gets one key at frame
+        // 0 (ts4tools_blender.py start_with_a_key), so it comes back with its length and with its movement in place.
+        Assert.SkipWhen(BlenderTestEnv.BlenderPath is null, $"{BlenderLocator.EnvironmentVariable} is not set");
+        var animation = new ClipAnimation
+        {
+            ClipName = "a_test_late_keys",
+            TickCount = 10,
+            Bones =
+            [
+                new ClipRestBone("b__ROOT__", -1, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1),
+                new ClipRestBone("b__Child__", 0, 0, 0.5f, 0, 0, 0, 0, 1, 1, 1, 1),
+            ],
+            Tracks = [new ClipBoneTrack(1, [new ClipKey(2, 0.1f, 0.5f, 0, 0), new ClipKey(9, 0.2f, 0.5f, 0, 0)], null, null)],
+        };
+
+        var content = await BuildAndReadAsync(animation);
+
+        content.Animation.TickCount.Should().Be(10, "without the key at frame 0 the clip has 8 ticks");
+        content.CurveKeyCounts["b__Child__"].Should().Be((3, 0, 0));
+        var child = BoneIndex(content.Animation)["b__Child__"];
+        content.Animation.TranslationAt(child, 0).X.Should().BeApproximately(0.1f, 1e-5f, "the first key holds before it");
+        content.Animation.TranslationAt(child, 2).X.Should().BeApproximately(0.1f, 1e-5f);
+        content.Animation.TranslationAt(child, 8).X.Should().BeApproximately(0.1f, 1e-5f);
+        content.Animation.TranslationAt(child, 9).X.Should().BeApproximately(0.2f, 1e-5f);
+    }
+
+    [Fact]
     public async Task Build_ChannelsThatEndEarly_GetOneKeyAtTheLastTick()
     {
         // The keys give the length of the clip, so a clip whose keys all end before its last tick gets one key more

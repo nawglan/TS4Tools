@@ -1,3 +1,5 @@
+using TS4Tools.Package;
+
 namespace TS4Tools.FileTable;
 
 // Source: none. Legacy has no counterpart for The Sims 4: legacy_references/Sims4Tools/s4pi Extras/Filetable/GameFolders.cs
@@ -21,31 +23,59 @@ public static class GamePackages
     /// Every <c>*.package</c> file below <paramref name="folder"/>, in no stated order. A folder that cannot be read (no
     /// permission, or it went away during the walk) does not stop the walk: <paramref name="onUnreadable"/> gets the
     /// folder and the error, and the walk goes on with the other folders. A link to a folder is followed, as
-    /// <see cref="Directory.EnumerateFiles(string, string, SearchOption)"/> does.
+    /// <see cref="Directory.EnumerateFiles(string, string, SearchOption)"/> does, but each folder is read one time: a
+    /// link that leads back into the walk (to a parent folder, or to a folder that another link leads to) is not
+    /// entered again. The plain recursive enumeration has no such guard. With one link to a parent folder it lists
+    /// each package about 40 times, and with two it does not end.
     /// </summary>
     public static IReadOnlyList<string> Below(string folder, Action<string, Exception>? onUnreadable = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(folder);
         var files = new List<string>();
-        var pending = new Stack<string>();
-        pending.Push(folder);
+        // Each folder goes with its real place: the path that it has when every link on the way to it is followed.
+        var places = new PathCanonicalizer();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var pending = new Stack<(string Walked, string Real)>();
+        pending.Push((folder, places.Resolve(folder)));
         while (pending.TryPop(out var current))
         {
+            if (!seen.Add(current.Real))
+                continue;
             try
             {
                 // Both lists are complete before one of them is used, so a folder that fails gives nothing.
-                var packages = Directory.GetFiles(current, "*.package", s_oneFolder);
-                var below = Directory.GetDirectories(current, "*", s_oneFolder);
+                var packages = Directory.GetFiles(current.Walked, "*.package", s_oneFolder);
+                var below = Directory.GetDirectories(current.Walked, "*", s_oneFolder);
                 files.AddRange(packages);
-                foreach (var next in below)
-                    pending.Push(next);
+                // In the order of the names, so that the same tree gives the same list: of two ways to one folder,
+                // the way that comes first in that order is the one that is read.
+                Array.Sort(below, StringComparer.Ordinal);
+                for (int i = below.Length - 1; i >= 0; i--)
+                    pending.Push((below[i], RealPlace(places, current.Real, below[i])));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                onUnreadable?.Invoke(current, ex);
+                onUnreadable?.Invoke(current.Walked, ex);
             }
         }
         return files;
+    }
+
+    /// <summary>The real place of a folder below a folder whose real place is known. Only a link needs a question to
+    /// the file system; any other folder is its name below the real place of its parent.</summary>
+    private static string RealPlace(PathCanonicalizer places, string parentReal, string folder)
+    {
+        bool link;
+        try
+        {
+            link = File.GetAttributes(folder).HasFlag(FileAttributes.ReparsePoint);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The read of the folder itself reports the error.
+            link = false;
+        }
+        return link ? places.Resolve(folder) : Path.Combine(parentReal, Path.GetFileName(folder));
     }
 
     /// <summary>

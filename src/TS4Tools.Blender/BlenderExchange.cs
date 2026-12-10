@@ -32,7 +32,8 @@ public static class BlenderExchange
     /// </summary>
     /// <exception cref="InvalidDataException">The animation has a value that an exchange file cannot hold: a number that
     /// is not finite, a key at or after the tick count, key ticks that do not ascend, a parent or a track that names no
-    /// bone. The message names the bone.</exception>
+    /// bone, a bone name that is empty, used twice or longer than <see cref="MaxBoneNameBytes"/>. The message names the
+    /// bone.</exception>
     public static void Write(Stream stream, ClipAnimation animation)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -150,7 +151,6 @@ public static class BlenderExchange
         if (count > MaxBones)
             throw Bad($"{count} bones is more than {MaxBones}");
         var bones = new ClipRestBone[count];
-        var names = new HashSet<string>(StringComparer.Ordinal);
         int i = 0;
         foreach (var e in array.EnumerateArray())
         {
@@ -158,17 +158,42 @@ public static class BlenderExchange
             if (e.ValueKind != JsonValueKind.Object)
                 throw Bad($"{where} is not an object");
             string name = Required(e, "name", JsonValueKind.String, where).GetString() ?? "";
-            if (name.Length == 0)
-                throw Bad($"{where} has an empty name");
-            if (!names.Add(name))
-                throw Bad($"the bone name {name} is used twice");
             int parent = ToInt(Required(e, "parent", JsonValueKind.Number, where), $"{where} parent");
-            if (parent < -1 || parent >= count || parent == i)
-                throw Bad($"{where} has the parent {parent}, which is not -1 or the index of another bone");
             var t = Floats(Required(e, "t", JsonValueKind.Array, where), 3, $"{where} t");
             var r = Floats(Required(e, "r", JsonValueKind.Array, where), 4, $"{where} r");
             var s = Floats(Required(e, "s", JsonValueKind.Array, where), 3, $"{where} s");
             bones[i++] = new ClipRestBone(name, parent, t[0], t[1], t[2], r[0], r[1], r[2], r[3], s[0], s[1], s[2]);
+        }
+        CheckBones(bones, Bad);
+        return bones;
+    }
+
+    /// <summary>The most bytes of a bone name in UTF-8. Blender cuts a longer name, and then the script does not find
+    /// the bone that it made.</summary>
+    public const int MaxBoneNameBytes = 63;
+
+    /// <summary>
+    /// The rules for the bones of an exchange file, for <see cref="Read(Stream)"/> and for <see cref="Write"/>, so that
+    /// the two cannot differ: at most <see cref="MaxBones"/> bones; each name is not empty, is used one time and fits a
+    /// Blender bone name; each parent is -1 or the index of another bone; the parents have no cycle.
+    /// </summary>
+    private static void CheckBones(IReadOnlyList<ClipRestBone> bones, Func<string, InvalidDataException> bad)
+    {
+        int count = bones.Count;
+        if (count > MaxBones)
+            throw bad($"{count} bones is more than {MaxBones}");
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < count; i++)
+        {
+            var bone = bones[i];
+            if (string.IsNullOrEmpty(bone.Name))
+                throw bad($"bone {i} has an empty name");
+            if (Encoding.UTF8.GetByteCount(bone.Name) > MaxBoneNameBytes)
+                throw bad($"the bone name {bone.Name} is longer than {MaxBoneNameBytes} bytes, the limit of Blender");
+            if (!names.Add(bone.Name))
+                throw bad($"the bone name {bone.Name} is used twice");
+            if (bone.Parent < -1 || bone.Parent >= count || bone.Parent == i)
+                throw bad($"bone {i} ({bone.Name}) has the parent {bone.Parent}, which is not -1 or the index of another bone");
         }
 
         // A parent chain that has no end must not reach the same bone twice. Each bone has one parent, so a walk of at
@@ -179,11 +204,10 @@ public static class BlenderExchange
             for (int steps = 0; cursor != -1; steps++)
             {
                 if (steps > count)
-                    throw Bad($"the parent chain of bone {b} has a cycle");
+                    throw bad($"the parent chain of bone {b} ({bones[b].Name}) has a cycle");
                 cursor = bones[cursor].Parent;
             }
         }
-        return bones;
     }
 
     private static ClipBoneTrack ReadTrack(JsonElement e, int index, int boneCount, int tickCount, HashSet<int> seen)
@@ -290,26 +314,11 @@ public static class BlenderExchange
         if (!(animation.TickLength > 0) || !float.IsFinite(animation.TickLength))
             throw NotValid("the tick length is not a positive number");
         var bones = animation.Bones;
-        if (bones.Count > MaxBones)
-            throw NotValid($"{bones.Count} bones is more than {MaxBones}");
-        for (int i = 0; i < bones.Count; i++)
+        CheckBones(bones, NotValid);
+        foreach (var b in bones)
         {
-            var b = bones[i];
-            if (b.Parent < -1 || b.Parent >= bones.Count || b.Parent == i)
-                throw NotValid($"the bone {b.Name} has the parent {b.Parent}, which is not -1 or the index of another bone");
             if (!AllFinite(b.Tx, b.Ty, b.Tz, b.Rx, b.Ry, b.Rz, b.Rw, b.Sx, b.Sy, b.Sz))
                 throw NotValid($"the rest pose of the bone {b.Name} has a value that is not a finite number");
-        }
-        // As in ReadBones: a walk of at most Count steps from any bone ends at -1 when the parents have no cycle.
-        for (int b = 0; b < bones.Count; b++)
-        {
-            int cursor = b;
-            for (int steps = 0; cursor != -1; steps++)
-            {
-                if (steps > bones.Count)
-                    throw NotValid($"the parent chain of the bone {bones[b].Name} has a cycle");
-                cursor = bones[cursor].Parent;
-            }
         }
 
         var seen = new HashSet<int>();

@@ -413,15 +413,90 @@ public class BlenderCommandTests
         File.SetUnixFileMode(fake, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var output = scratch.PathOf("out.blend");
 
-        var run = await CliRunner.RunAsync("blender", "export", package, "a_test", output, "--timeout", "1",
+        // 3 seconds: the limit starts before the process does, and the script must print its line first, also on a
+        // busy machine. The fake file is in the scratch folder below the test output, not in the temporary folder of
+        // the system, which can refuse to start a file.
+        var run = await CliRunner.RunAsync("blender", "export", package, "a_test", output, "--timeout", "3",
             "--blender", fake);
 
         run.ExitCode.Should().Be(ExitCodes.Failure);
-        run.Err.Should().Contain("error: Blender failed: Blender did not finish within 1 seconds (mode 'build') and was stopped.")
+        run.Err.Should().Contain("error: Blender failed: Blender did not finish within 3 seconds (mode 'build') and was stopped.")
             .And.Contain("  working on it", "the last lines of Blender show where it was")
             .And.Contain("  use --timeout <seconds> for a longer limit (1 to 86400)");
         File.Exists(output).Should().BeFalse();
         Directory.GetFiles(scratch.Root, "*.tmp-*").Should().BeEmpty();
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task ExportRig_PackageFileThatCannotBeRead_WarnsAndGoesOn()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the test takes the permissions of a file away");
+        Assert.SkipWhen(Environment.IsPrivilegedProcess, "a privileged process reads every file");
+        using var scratch = new Scratch();
+        Directory.CreateDirectory(scratch.PathOf("rigs"));
+        // The file that cannot be read comes before the package of the rig in the order of the search.
+        var locked = await TestPackages.StblPackageAsync(scratch.PathOf("rigs", "a-locked.package"), 1);
+        await ClipPackageAsync(scratch.PathOf("rigs", "b-rig.package"), "a_other", withRig: true);
+        File.SetUnixFileMode(locked, UnixFileMode.None);
+        try
+        {
+            var run = await CliRunner.RunAsync("blender", "export-rig", "auRig", scratch.PathOf("out.blend"),
+                "--rigs", scratch.PathOf("rigs"), "--blender", "/no/such/blender");
+
+            run.Err.Should().Contain($"warning: {locked}: cannot be read, skipped: ");
+            run.Err.Should().NotContain("rig auRig").And.Contain("/no/such/blender",
+                "the rig is found in the next package, so the run goes on to the search for Blender");
+        }
+        finally
+        {
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
+
+    [Theory]
+    [InlineData("--rigs")]
+    [InlineData("--base")]
+    public async Task ListPathThatDoesNotExist_IsRefusedBeforeAnySearch(string option)
+    {
+        // The rig and the clip are in the package, so no search reaches the path. A wrong path is still an error.
+        using var scratch = new Scratch();
+        var package = await ClipPackageAsync(scratch.PathOf("clip.package"), "a_test", withRig: true);
+        var missing = scratch.PathOf("no-such-folder");
+        string[] args = option == "--rigs"
+            ? ["blender", "export", package, "a_test", scratch.PathOf("out.blend"), "--rigs", missing]
+            : ["blender", "import", scratch.PathOf("in.blend"), package, "a_test", "--output", scratch.PathOf("out.package"), "--base", missing];
+
+        var run = await CliRunner.RunAsync([.. args, "--blender", "/no/such/blender"]);
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Err.Should().Be($"error: {option} path not found: {missing}" + Environment.NewLine);
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task Export_NewOutput_DoesNotWalkTheRigsFoldersThatTheSearchDidNotNeed()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the test takes the permissions of a folder away");
+        Assert.SkipWhen(Environment.IsPrivilegedProcess, "a privileged process reads every folder");
+        using var scratch = new Scratch();
+        // The rig is in the package of the clip. The --rigs folder holds a folder that cannot be read: a walk of it
+        // gives a warning, so no warning shows that it was not walked.
+        var package = await ClipPackageAsync(scratch.PathOf("clip.package"), "a_test", withRig: true);
+        var locked = scratch.PathOf("rigs", "locked");
+        Directory.CreateDirectory(locked);
+        File.SetUnixFileMode(locked, UnixFileMode.None);
+        try
+        {
+            var run = await CliRunner.RunAsync("blender", "export", package, "a_test", scratch.PathOf("out.blend"),
+                "--rigs", scratch.PathOf("rigs"), "--blender", "/no/such/blender");
+
+            run.Err.Should().NotContain("cannot be read").And.Contain("/no/such/blender");
+        }
+        finally
+        {
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
     }
 
     [Fact]
@@ -657,6 +732,123 @@ public class BlenderCommandTests
             copy.Should().NotBeNull();
             (await after.GetResourceDataAsync(copy!)).ToArray().Should()
                 .Equal((await before.GetResourceDataAsync(entry)).ToArray());
+        }
+    }
+
+    [Fact]
+    public async Task Import_NameOfAnotherClipOfThePackage_WarnsThatItIsReplaced()
+    {
+        var (blender, game) = RequireBlenderAndGame();
+        using var scratch = new Scratch();
+        var dance = await DancePackageAsync(game, scratch.PathOf("dance.package"));
+        var blend = await ExportDanceAsync(blender, dance, scratch.PathOf("dance.blend"));
+        // A second package: the dance clip, and another clip under the name that --name gives.
+        const string name = "c_test_blender_taken_x";
+        ulong taken = FnvHash.Fnv64Lower(name);
+        List<TestResource> resources = [];
+        await using (var source = await DbpfPackage.OpenAsync(dance))
+        {
+            foreach (var entry in source.Resources)
+                resources.Add(new(entry.Key, (await source.GetResourceDataAsync(entry)).ToArray()));
+        }
+        resources.Add(new(new ResourceKey(ClipResource.TypeId, 0, taken), ClipTestData.BuildClipBytes(name, 4, [])));
+        var package = await TestPackages.CreateAsync(scratch.PathOf("two.package"), resources);
+        var output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, DanceKey, "--output", output,
+            "--name", name, "--blender", blender);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        run.Err.Should().Contain($"warning: {package} holds a clip {ClipResource.TypeId:X8}:00000000:{taken:X16} already, the instance of the name '{name}'; the output holds the new clip in its place");
+        (await ReadClipAsync(output, taken)).CodecData.NumTicks.Should().Be(166, "the new clip is in the place of the old one");
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task TerminateSignal_StopsBlenderToo()
+    {
+        // A run that is stopped by a signal other than Ctrl+C (the 'timeout' command, a service manager) must stop the
+        // Blender that it started. The test runs the real program, because the signal goes to a process.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the test sends a POSIX signal and the fake Blender is a shell script");
+        using var scratch = new Scratch();
+        var package = await ClipPackageAsync(scratch.PathOf("clip.package"), "a_test", withRig: true);
+        var pidFile = scratch.PathOf("blender.pid");
+        // Answers --version as Blender does. For a script run it writes its process id and then stays quiet: a
+        // process that prints would end on its own when the pipe to the stopped tool closes.
+        var fake = scratch.PathOf("blender");
+        await File.WriteAllTextAsync(fake,
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'Blender 5.3.1'; exit 0; fi\n"
+            + $"echo $$ > '{pidFile}'\nexec sleep 600\n");
+        File.SetUnixFileMode(fake, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var tool = Path.Combine(AppContext.BaseDirectory, "ts4tools.dll");
+        File.Exists(tool).Should().BeTrue("the test project copies the tool beside the tests");
+        // The host that runs the tool: 'dotnet' of the runtime that runs this test (the folder of the runtime is
+        // <dotnet>/shared/Microsoft.NETCore.App/<version>). The test program itself is not that host.
+        var host = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..", "dotnet"));
+        Assert.SkipUnless(File.Exists(host), $"the dotnet host is not at {host}");
+
+        var start = new ProcessStartInfo(host)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (var argument in (string[])[tool, "blender", "export", package, "a_test", scratch.PathOf("out.blend"), "--blender", fake])
+            start.ArgumentList.Add(argument);
+        using var run = Process.Start(start)!;
+        var stderr = run.StandardError.ReadToEndAsync();
+        var stdout = run.StandardOutput.ReadToEndAsync();
+        int blenderId = 0;
+        try
+        {
+            for (int i = 0; i < 300 && blenderId == 0; i++)
+            {
+                if (File.Exists(pidFile) && int.TryParse((await File.ReadAllTextAsync(pidFile)).Trim(), out int id))
+                    blenderId = id;
+                else
+                    await Task.Delay(100);
+            }
+            blenderId.Should().NotBe(0, "the fake Blender started");
+
+            using (var kill = Process.Start("kill", ["-TERM", run.Id.ToString(CultureInfo.InvariantCulture)]))
+                await kill.WaitForExitAsync();
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await run.WaitForExitAsync(limit.Token);
+
+            run.ExitCode.Should().Be(ExitCodes.Failure);
+            (await stderr).Should().Contain("error: cancelled");
+            await stdout;
+            bool alive = true;
+            for (int i = 0; i < 100 && alive; i++)
+            {
+                alive = IsRunning(blenderId);
+                if (alive)
+                    await Task.Delay(100);
+            }
+            alive.Should().BeFalse("a cancelled run stops the Blender that it started");
+        }
+        finally
+        {
+            if (!run.HasExited)
+                run.Kill(entireProcessTree: true);
+            if (blenderId != 0 && IsRunning(blenderId))
+            {
+                using var leftover = Process.GetProcessById(blenderId);
+                leftover.Kill();
+            }
+        }
+    }
+
+    private static bool IsRunning(int processId)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(processId);
+            return !process.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
         }
     }
 
@@ -1141,6 +1333,41 @@ public class BlenderCommandTests
         BlendComparison.AssertClipValuesEqual(
             ClipAnimation.FromClip(await ReadClipAsync(package, DanceInstance), rig),
             ClipAnimation.FromClip(await ReadClipAsync(output, DanceInstance), rig), 1e-3f, []);
+    }
+
+    [Fact]
+    public async Task Import_ArmatureInRestPosition_IsReadInPosePositionWithAWarning()
+    {
+        // Blender shows the rest pose at every frame of an armature in rest position. Without the switch to pose
+        // position, import wrote a clip with no movement and exit code 0.
+        var (blender, game) = RequireBlenderAndGame();
+        using var scratch = new Scratch();
+        var (package, blend) = await DanceTestBlendAsync(blender, game, scratch, "rest-position");
+        var output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, DanceKey, "--output", output,
+            "--blender", blender);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        run.Err.Should().Contain("warning: the armature 'rig' is in rest position; the read uses pose position");
+        var rig = await ReadRigAsync(package);
+        BlendComparison.AssertClipValuesEqual(
+            ClipAnimation.FromClip(await ReadClipAsync(package, DanceInstance), rig),
+            ClipAnimation.FromClip(await ReadClipAsync(output, DanceInstance), rig), 1e-3f, []);
+    }
+
+    [Fact]
+    public async Task Import_ActionWithHalfInfluence_Warns()
+    {
+        var (blender, game) = RequireBlenderAndGame();
+        using var scratch = new Scratch();
+        var (package, blend) = await DanceTestBlendAsync(blender, game, scratch, "half-influence");
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, DanceKey, "--output",
+            scratch.PathOf("out.package"), "--blender", blender);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        run.Err.Should().Contain("warning: the action of the armature 'rig' has the influence 0.5; the movement in the result is reduced by it");
     }
 
     [Fact]

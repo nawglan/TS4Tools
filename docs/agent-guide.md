@@ -583,7 +583,8 @@ priority files, `Data/Client/Resource.cfg` and the `ResourceClient.cfg` of each 
 the first package wins. A delta build holds the current copy of a resource whose old copy is still in the full build.
 `ts4tools blender` reads the packages of a folder in this order; within one priority it takes the ordinal order of the
 path. The rule is `GamePackages.InGameOrder` (`TS4Tools.Core`). `GamePackages.Below` lists the packages below a folder
-and reports a folder that cannot be read, without a stop.
+and reports a folder that cannot be read, without a stop. It follows a link to a folder and reads each real folder one
+time, so a link that leads back to a parent folder does not repeat the packages.
 
 ### asm
 
@@ -985,7 +986,10 @@ at or after the new tick count, except its first frame. Events are kept, also af
 takes the sign of the key before it. Set the options by name (`new ClipApplyOptions { KeepIk = true }`) and read the
 result by name: both types can get more properties.
 
-`FromClip` leaves out a key at or after the tick count of the clip and counts it in `ClipAnimation.KeysAfterEnd`.
+`FromClip` leaves out a key at or after the tick count of the clip and counts it in `ClipAnimation.KeysAfterEnd`. A
+channel whose keys all lie there keeps the value of its first key, at tick 0. A second channel for the same bone is
+not read. `FromClip` refuses a rig that is not in the clear format. `BlendContent` has named properties, as the
+options and the result of `ApplyTo` have.
 `BuildAsync` throws `ArgumentException` for an animation whose tick is not 1/30 second, and `InvalidDataException` for
 a value that the exchange file cannot hold. It copies the built file to a temporary name beside the target and renames
 it, so a failed run or a failed copy leaves an existing file as it was. A `BlenderScriptException` has `TimedOut` set
@@ -1001,10 +1005,12 @@ when Blender did not finish within the time limit.
   delta copies. See also "Game folders".
 - Length. The keys of the action give the length of the clip: the first key is tick 0, the last key the last tick.
   `BuildAsync` sets no manual frame range. If no curve has a key at the last tick, it adds one key there with the value
-  that holds. `ReadAsync` warns (`BlendContent.Warnings`) when the action has a manual frame range that the keys go
+  that holds, and it does the same at tick 0. `ReadAsync` warns (`BlendContent.Warnings`) when the action has a manual frame range that the keys go
   past.
 - Visibility. Blender moves only objects that the view layer shows. `ReadAsync` makes the armature visible when it is
   disabled in viewports or hidden, and fails when its collection is excluded from the view layer.
+- Pose position. An armature in "Rest Position" shows its rest pose at every frame. `ReadAsync` sets pose position
+  for the read and gives a warning. It also warns when the action has an influence below 1.
 - Constraints. The read takes the final pose of each frame, with constraints applied. An armature with no action of
   its own needs the action argument (`--action`): the read assigns that action to the armature, and the constraints
   apply on top.
@@ -1012,8 +1018,10 @@ when Blender did not finish within the time limit.
   then gives a warning.
 - Clip names (CLI). A clip name stands for the instance `FnvHash.Fnv64Lower(name)`, for a lookup and for `--name`.
   This is a planned difference from legacy, which uses `FNV64CLIP.GetHash`: see "8. Hashing".
-- Folders (CLI). A folder that cannot be read gets one `warning:` line, and the search goes on. Each folder is walked
-  one time in a run.
+- Folders (CLI). A folder or a package file that cannot be read gets one `warning:` line, and the search goes on.
+  Each folder is walked one time in a run. A `--rigs` or `--base` path that does not exist is an error.
+- Stop (CLI). Ctrl+C, SIGTERM, SIGHUP and SIGQUIT cancel the run, and a cancelled run stops Blender. The time limit
+  of a Blender run is `--timeout <seconds>` (default 600).
 - Rig of a clip (CLI). The actor is in the text before the first `_` of the clip name. With a `2` (`a2c_..`), the
   letters before it are the first actor and the letters after it the second. A name that ends in `_y` takes the second
   actor. `a` and `t` give `auRig`, `c` gives `cuRig`.
@@ -1039,7 +1047,8 @@ quaternion is x, y, z, w.
 
 `Read` ignores properties that it does not know. It refuses more than 4096 bones, more than 65535 ticks, and values
 out of range. `Write` refuses an animation that `Read` refuses (a number that is not finite, a key at or after the
-tick count, key ticks that do not ascend), so a file from `Write` can always be read back. The message names the bone.
+tick count, key ticks that do not ascend, a bone name that is empty, used twice or longer than the 63 bytes that
+Blender keeps), so a file from `Write` can always be read back. The message names the bone.
 
 #### How a clip becomes curves
 

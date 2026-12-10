@@ -94,10 +94,13 @@ public sealed class ClipAnimation
     /// Decodes the bone channels of a clip. A channel belongs to the bone whose <see cref="ClipRestBone.Hash"/> equals the
     /// channel target. IK channels and channels whose target is no bone of the rig are ignored. A key at or after the
     /// tick count of the clip is left out and counted in <see cref="KeysAfterEnd"/>: the file format has no rule that
-    /// ties the tick of a frame to the tick count, and an animation with such a key would be longer than its clip.
+    /// ties the tick of a frame to the tick count, and an animation with such a key would be longer than its clip. A
+    /// channel whose keys all lie there keeps the value of its first key, at tick 0, because that value holds from the
+    /// start of the clip.
     /// </summary>
+    /// <exception cref="InvalidDataException">The rig is not in the clear format, the clip codec data is not structured,
+    /// or a channel is not valid.</exception>
     /// <exception cref="NotSupportedException">A bone channel has a type that <see cref="ClipValueCodec"/> cannot decode.</exception>
-    /// <exception cref="InvalidDataException">The clip codec data is not structured, or a channel is not valid.</exception>
     public static ClipAnimation FromClip(ClipResource clip, RigResource rig)
     {
         ArgumentNullException.ThrowIfNull(clip);
@@ -105,6 +108,9 @@ public sealed class ClipAnimation
         var codec = clip.CodecData;
         if (!codec.HasStructuredData)
             throw new InvalidDataException("The clip codec data is not structured, so its channels cannot be read.");
+        // As FromRig: a rig in another format gives no bones, and the result would be an animation of nothing.
+        if (rig.Format != RigFormat.Clear)
+            throw new InvalidDataException($"The rig is in the {rig.Format} format; only the clear format has readable bones.");
         var bones = RestBones(rig);
 
         var byHash = new Dictionary<uint, int>();
@@ -126,17 +132,28 @@ public sealed class ClipAnimation
             };
             if (target is null || !byHash.TryGetValue(channel.Target, out int bone))
                 continue;
+            // A second channel for the same bone and sub-target is not read: it is not decoded, so a fault in it does
+            // not stop the read, and its keys are not counted.
+            if (target.ContainsKey(bone))
+                continue;
             var keys = ClipValueCodec.Decode(channel, codec.F1Palette);
             if (channel.SubTarget == ClipSubTargetType.Orientation && ClipChannel.GetCount(channel.ChannelType) == 3)
                 throw new InvalidDataException($"The rotation channel of bone {bones[bone].Name} has the three-value type {channel.ChannelType}.");
-            // A second channel for the same bone and sub-target is not read, so its keys are not counted.
-            if (target.ContainsKey(bone))
-                continue;
-            int inRange = keys.Count(k => k.Tick < codec.NumTicks);
+            int inRange = 0;
+            foreach (var k in keys)
+            {
+                if (k.Tick < codec.NumTicks)
+                    inRange++;
+            }
             if (inRange < keys.Length)
             {
                 keysAfterEnd += keys.Length - inRange;
-                keys = [.. keys.Where(k => k.Tick < codec.NumTicks)];
+                // The value of the first key holds before that key too (see KeyAt). So a channel whose keys all lie
+                // after the end has that value at every tick of the clip: it keeps one key at tick 0 with it. A clip
+                // with no ticks has no tick to hold a value.
+                keys = inRange > 0 ? [.. keys.Where(k => k.Tick < codec.NumTicks)]
+                    : codec.NumTicks > 0 && keys.Length > 0 ? [keys[0] with { Tick = 0 }]
+                    : [];
             }
             target.Add(bone, keys);
         }
@@ -144,7 +161,7 @@ public sealed class ClipAnimation
         var tracks = new List<ClipBoneTrack>();
         for (int i = 0; i < bones.Length; i++)
         {
-            // A channel whose keys were all left out has no value to hold, so the bone has no such channel here.
+            // A channel with no key (a clip with no ticks) has no value to hold, so the bone has no such channel here.
             var t = translation.GetValueOrDefault(i) is { Length: > 0 } tk ? tk : null;
             var r = rotation.GetValueOrDefault(i) is { Length: > 0 } rk ? rk : null;
             var s = scale.GetValueOrDefault(i) is { Length: > 0 } sk ? sk : null;

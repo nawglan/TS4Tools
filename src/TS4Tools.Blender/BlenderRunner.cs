@@ -7,8 +7,12 @@ namespace TS4Tools.Blender;
 /// <summary>Runs the TS4Tools script (<c>Scripts/ts4tools_blender.py</c>) in a Blender install, in the background.</summary>
 public sealed class BlenderRunner(BlenderInstall install)
 {
+    /// <summary>The seconds of <see cref="DefaultTimeout"/>. A constant, so that a text that names the limit (the help
+    /// of the command) does not depend on the order in which static fields get their values.</summary>
+    public const int DefaultTimeoutSeconds = 600;
+
     /// <summary>The time limit of a run when the caller has no other.</summary>
-    public static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(10);
+    public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(DefaultTimeoutSeconds);
 
     private const string ScriptResource = "TS4Tools.Blender.Scripts.ts4tools_blender.py";
     private const string ScriptFileName = "ts4tools_blender.py";

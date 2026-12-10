@@ -109,6 +109,60 @@ public class BlenderExchangeTests
         writeRest.Should().Throw<InvalidDataException>().WithMessage("*rest pose*b__ROOT__*not a finite number*");
     }
 
+    // The bone names that Read or Blender refuse. Blender gives an empty name the name 'Bone' and cuts a name of more
+    // than 63 bytes, and then the script does not find the bone that it made.
+    [Theory]
+    [InlineData("", "b", "*bone 0 has an empty name*")]
+    [InlineData("a", "a", "*the bone name a is used twice*")]
+    [InlineData("a", "0123456789012345678901234567890123456789012345678901234567890123", "*longer than 63 bytes*")]
+    public void Write_BoneNameThatReadOrBlenderRefuses_Throws(string first, string second, string message)
+    {
+        var animation = new ClipAnimation
+        {
+            Bones =
+            [
+                new ClipRestBone(first, -1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1),
+                new ClipRestBone(second, 0, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1),
+            ],
+        };
+        using var stream = new MemoryStream();
+
+        var act = () => BlenderExchange.Write(stream, animation);
+
+        act.Should().Throw<InvalidDataException>().WithMessage(message);
+        stream.Length.Should().Be(0);
+    }
+
+    [Fact]
+    public void Write_BoneNameOf63Bytes_IsWrittenAndReadBack()
+    {
+        string name = new('n', BlenderExchange.MaxBoneNameBytes);
+        var animation = new ClipAnimation { Bones = [new ClipRestBone(name, -1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1)] };
+        using var stream = new MemoryStream();
+
+        BlenderExchange.Write(stream, animation);
+        stream.Position = 0;
+
+        BlenderExchange.Read(stream).Bones.Should().ContainSingle().Which.Name.Should().Be(name);
+    }
+
+    [Fact]
+    public void Write_ParentCycle_Throws()
+    {
+        var animation = new ClipAnimation
+        {
+            Bones =
+            [
+                new ClipRestBone("a", 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1),
+                new ClipRestBone("b", 0, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1),
+            ],
+        };
+
+        var act = () => BlenderExchange.Write(new MemoryStream(), animation);
+
+        act.Should().Throw<InvalidDataException>().WithMessage("*cycle*");
+    }
+
     [Fact]
     public void Write_TrackOfABoneThatIsNotThere_Throws()
     {

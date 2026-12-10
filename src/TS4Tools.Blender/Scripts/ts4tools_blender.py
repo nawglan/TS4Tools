@@ -190,6 +190,22 @@ def make_visible(armature):
              " include its collection in the view layer and make the collection visible, then save the file")
 
 
+def use_pose_position(armature):
+    """An armature in 'Rest Position' (a switch of the armature data, used to look at the bind pose) shows its rest
+    pose at every frame, so every tick of the clip would be the rest pose. In this session, which is never saved, the
+    armature is set to 'Pose Position', with a warning. An action with an influence below 1 moves the armature less
+    than its keys say; the read takes the pose as it is, as for a constraint, and a warning says so."""
+    if armature.data.pose_position != "POSE":
+        armature.data.pose_position = "POSE"
+        print("TS4TOOLS-WARNING: the armature '" + armature.name + "' is in rest position; the read uses pose"
+              " position, so that the action moves the armature", flush=True)
+    data = armature.animation_data
+    influence = getattr(data, "action_influence", 1.0) if data is not None else 1.0
+    if influence < 1.0 - 1e-6:
+        print("TS4TOOLS-WARNING: the action of the armature '%s' has the influence %g; the movement in the result"
+              " is reduced by it" % (armature.name, influence), flush=True)
+
+
 def key_frame_range(action, slot):
     """The first and the last frame that hold a key in the curves of the action for the slot, or None when the curves
     have no key. The keys give the length of a clip, as in a Sims 4 Studio file; a manual frame range of the action is
@@ -214,6 +230,7 @@ def mode_read(args):
     armature = find_armature(options.get("--armature"))
     action = find_action(armature, options.get("--action"))
     make_visible(armature)
+    use_pose_position(armature)
 
     scene = bpy.context.scene
     fps = scene.render.fps / scene.render.fps_base
@@ -364,6 +381,19 @@ def end_with_a_key(action, curves, tick_count):
     curve.update()
 
 
+def start_with_a_key(curves):
+    """Makes frame 0 the first key: if no curve has a key there, adds one to the first curve, with the value of its
+    first key (a value holds before the first key too). Without it, mode 'read' takes the first key as tick 0, so a
+    clip whose channels all start after tick 0 comes back shorter and earlier. No clip of the game is such a clip."""
+    if not curves or any(abs(point.co.x) < 0.5 for curve in curves for point in curve.keyframe_points):
+        return
+    curve = curves[0]
+    held = min(curve.keyframe_points, key=lambda point: point.co.x).co.y
+    point = curve.keyframe_points.insert(0, held)
+    point.interpolation = "CONSTANT"
+    curve.update()
+
+
 def mode_build(args):
     """build <in.json> <out.blend>: makes a new file with the rig and the animation of an exchange file.
 
@@ -485,6 +515,7 @@ def mode_build(args):
                     made.append(add_curve(curves, name, "scale", axis,
                                           [(k[0], k[1 + axis] / rest_scale[axis] if rest_scale[axis] != 0
                                             else k[1 + axis]) for k in track["s"]]))
+        start_with_a_key(made)
         end_with_a_key(action, made, tick_count)
 
     try:

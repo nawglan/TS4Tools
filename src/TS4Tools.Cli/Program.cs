@@ -14,6 +14,19 @@ internal static class Program
             e.Cancel = true;
             cts.Cancel();
         };
+        // A request to stop that is not Ctrl+C (the 'timeout' and 'kill' commands, a service manager, a terminal that
+        // closes) must cancel the run too: 'blender' starts Blender, and only a cancelled run stops that process. With
+        // no handler the runtime ends this process at once and Blender goes on with no time limit. The run then ends
+        // as a cancelled run, "error: cancelled" and exit code 1. SIGKILL cannot be handled.
+        void Stop(PosixSignalContext signal)
+        {
+            signal.Cancel = true;
+            cts.Cancel();
+        }
+        // Declared after the source, so they are disposed before it: no signal reaches a disposed source.
+        using var onTerminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Stop);
+        using var onHangUp = PosixSignalRegistration.Create(PosixSignal.SIGHUP, Stop);
+        using var onQuit = PosixSignalRegistration.Create(PosixSignal.SIGQUIT, Stop);
 
         // Buffered stdout: list/scan can print hundreds of thousands of lines.
         var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false), 1 << 16) { AutoFlush = false };

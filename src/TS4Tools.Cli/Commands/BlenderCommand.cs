@@ -14,9 +14,7 @@ namespace TS4Tools.Cli.Commands;
 /// <summary><c>ts4tools blender &lt;action&gt; ...</c>: work with Blender (4.5 or later).</summary>
 internal static class BlenderCommand
 {
-    private static readonly int DefaultTimeoutSeconds = (int)BlenderRunner.DefaultTimeout.TotalSeconds;
     private const int MaxTimeoutSeconds = 86400;
-    private const string ClipHeaderPackage = "ClipHeader.package";
     private const ushort ZlibCompression = 0x5A42;
 
     public static readonly CommandSpec Spec = new(
@@ -77,8 +75,11 @@ internal static class BlenderCommand
         'Wrote <new.package>: <key>, <ticks> ticks, <n> bone channels'.
 
         A clip name stands for the instance that the game gives a clip of that name: the FNV-64
-        hash of the lower-case name. A folder that cannot be read gets a warning, and the search
-        goes on with the other folders.
+        hash of the lower-case name. If <package> holds another clip under the instance of --name,
+        the output holds the new clip in its place, and a warning says so. A folder or a package
+        file that cannot be read gets a warning, and the search goes on with the others. A --rigs
+        or --base path that does not exist is an error. An armature in rest position is read in
+        pose position, with a warning.
 
         This is the only command that needs Blender. The tool looks for it in this order, and uses the
         first place that is given:
@@ -105,7 +106,7 @@ internal static class BlenderCommand
           --action <name>     import: the action to read.
           --armature <object> import: the armature object to read.
           --keep-ik           import: keep the IK channels of the clip.
-          --timeout <seconds> The time limit of the Blender run, 1 to {{MaxTimeoutSeconds}} (default {{DefaultTimeoutSeconds}}).
+          --timeout <seconds> The time limit of the Blender run, 1 to {{MaxTimeoutSeconds}} (default {{BlenderRunner.DefaultTimeoutSeconds}}).
           --force             Overwrite an existing output file.
         """,
         1, 4, ["--force", "--keep-ik"],
@@ -174,6 +175,7 @@ internal static class BlenderCommand
         string? package = p.Count == 4 ? p[1] : null;
         var clipKey = ParseKeyOrName(p[^2], ClipResource.TypeId, ClipInstanceOf, "clip");
         var timeout = ParseTimeout(args);
+        CheckListPaths(args, "--rigs");
         var output = CheckOutput(p[^1], args, context);
 
         var (clipPackage, clipFrom, clipData) = await FindClipAsync(package, clipKey, context, sources).ConfigureAwait(false);
@@ -204,7 +206,7 @@ internal static class BlenderCommand
 
         var (rigFrom, rigData) = await FindRigAsync(rig, clipPackage is null ? [] : [clipPackage], args, context, sources)
             .ConfigureAwait(false);
-        CheckNotAnInput(output, [clipFrom, rigFrom, .. RigsPackages(args, sources)]);
+        CheckNotAnInput(output, RigsPackages(args, sources).Prepend(rigFrom).Prepend(clipFrom));
         ClipAnimation animation;
         try
         {
@@ -229,10 +231,11 @@ internal static class BlenderCommand
             throw new UsageException("'blender export-rig' needs <rig> <out.blend>");
         var rig = ParseRig(p[1]);
         var timeout = ParseTimeout(args);
+        CheckListPaths(args, "--rigs");
         var output = CheckOutput(p[2], args, context);
 
         var (rigFrom, rigData) = await FindRigAsync(rig, [], args, context, sources).ConfigureAwait(false);
-        CheckNotAnInput(output, [rigFrom, .. RigsPackages(args, sources)]);
+        CheckNotAnInput(output, RigsPackages(args, sources).Prepend(rigFrom));
         ClipAnimation animation;
         try
         {
@@ -270,6 +273,7 @@ internal static class BlenderCommand
             throw new UsageException("cannot tell whether --output is the same file as <package>; choose another output file");
         if (match == FileMatch.Same)
             throw new UsageException("--output is the same file as <package>; import never changes its input package");
+        CheckListPaths(args, "--base");
         CheckOutput(output, args, context);
         if (!File.Exists(blend))
             throw new CliException($"file not found: {blend}");
@@ -287,10 +291,9 @@ internal static class BlenderCommand
             context.Warn($"no clip header {KeyFormat.Compact(headerKey)} was found for the clip, so the output has none");
         // With --force the output would replace an input: the package of the clip or of its header (a game package
         // when the clip came from the game), or a package of a --base path.
-        List<string> inputs =
-            [found.Package, .. ListPaths(args.Get("--base")).SelectMany(b => sources.Of(b, "--base"))];
+        var inputs = ListPaths(args.Get("--base")).SelectMany(b => sources.Of(b, "--base")).Prepend(found.Package);
         if (headerFound is { } h)
-            inputs.Add(h.Package);
+            inputs = inputs.Append(h.Package);
         CheckNotAnInput(output, inputs);
 
         if (await FindBlenderAsync(args, context).ConfigureAwait(false) is not { } runner)
@@ -331,6 +334,12 @@ internal static class BlenderCommand
         if (name is not null)
         {
             newKey = clipKey with { Instance = ClipInstanceOf(name) };
+            // The name can be the name of another clip of <package>. The output then holds the new clip in its place.
+            if (newKey != clipKey
+                && await ReadFromPackageAsync(package, newKey, ct).ConfigureAwait(false) is not null)
+            {
+                context.Warn($"{package} holds a clip {KeyFormat.Compact(newKey)} already, the instance of the name '{name}'; the output holds the new clip in its place");
+            }
             clip.ClipName = name;
             clip.CodecData.ClipName = name;
             if (header is not null)
@@ -625,6 +634,10 @@ internal static class BlenderCommand
     /// </summary>
     private static void CheckNotAnInput(string output, IEnumerable<string> inputs)
     {
+        // An output that does not exist is no file, so it is no input: each input was read, or is a file that a walk
+        // listed. The inputs are a lazy list, so the folders of --rigs and --base are not walked for this case.
+        if (!File.Exists(output))
+            return;
         foreach (var input in inputs.Distinct(StringComparer.Ordinal))
         {
             var match = FileIdentity.Compare(output, input);
@@ -638,6 +651,17 @@ internal static class BlenderCommand
     /// <summary>The paths of a list option (<c>--rigs</c>, <c>--base</c>): separated by ',', empty ones left out.</summary>
     private static string[] ListPaths(string? list) =>
         list is null ? [] : list.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>Refuses a path of a list option (<c>--rigs</c>, <c>--base</c>) that does not exist, before any search:
+    /// a search stops at the first hit, so it does not reach every path.</summary>
+    private static void CheckListPaths(ParsedArgs args, string option)
+    {
+        foreach (var path in ListPaths(args.Get(option)))
+        {
+            if (!Directory.Exists(path) && !File.Exists(path))
+                throw new CliException($"{option} path not found: {path}");
+        }
+    }
 
     /// <summary>Every package file of each <c>--rigs</c> path.</summary>
     private static IEnumerable<string> RigsPackages(ParsedArgs args, Sources sources) =>
@@ -789,8 +813,8 @@ internal static class BlenderCommand
 
     /// <summary>
     /// The first package that holds the key, and the data of that resource. Each package is opened read-only and only
-    /// its index is read until the key is found. A file that is not a valid package is skipped with a warning, as
-    /// <c>asm --clips</c> does.
+    /// its index is read until the key is found. A file that is not a valid package, or that cannot be read, is skipped
+    /// with a warning, as <c>asm --clips</c> does for a file that is not valid.
     /// </summary>
     private static async Task<(string Package, byte[] Data)?> FindInPackagesAsync(IEnumerable<string> packages,
         ResourceKey key, CliContext context)
@@ -808,6 +832,12 @@ internal static class BlenderCommand
             catch (PackageFormatException ex)
             {
                 context.Warn($"{file}: not a valid package, skipped: {context.Redactor.Redact(ex.Message)}");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // As for a folder that cannot be read: one file (no permission, or in use by another program) must
+                // not hide the packages after it.
+                context.Warn($"{file}: cannot be read, skipped: {context.Redactor.Redact(ex.Message)}");
             }
         }
         return null;

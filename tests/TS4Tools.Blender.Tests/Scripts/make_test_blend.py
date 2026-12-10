@@ -26,6 +26,8 @@
 #   follower         a copy of 'rig' named 'rig_follow' with no action, whose bone b__L_Hand__ has a Copy Rotation
 #                    constraint to the bone b__R_Hand__ of 'rig'
 #   unassign-slot    the object 'rig' keeps its action but has no slot of it assigned
+#   rest-position    the armature of 'rig' is set to 'Rest Position' (Blender then shows the rest pose at every frame)
+#   half-influence   the action of 'rig' has the influence 0.5
 
 import os
 import sys
@@ -156,6 +158,14 @@ def unassign_slot():
     rig().animation_data.action_slot = None
 
 
+def rest_position():
+    rig().data.pose_position = "REST"
+
+
+def half_influence():
+    rig().animation_data.action_influence = 0.5
+
+
 CHANGES = {
     "second-armature": second_armature,
     "fps24": fps24,
@@ -169,6 +179,8 @@ CHANGES = {
     "python-driver": python_driver,
     "follower": follower,
     "unassign-slot": unassign_slot,
+    "rest-position": rest_position,
+    "half-influence": half_influence,
 }
 
 

@@ -213,6 +213,9 @@ What it needs:
 - Blender runs in the background with `--factory-startup` and `--disable-autoexec`. Your Blender settings and add-ons
   are not used. Scripts and Python drivers of the file do not run, and `import` warns when the file has some. No other
   command needs Blender.
+- A Blender run has a time limit: `--timeout <seconds>`, 1 to 86400, default 600. A run that you cancel (Ctrl+C, or a
+  terminate signal from `timeout`, `kill` or a service manager) stops Blender too. A run that is killed (SIGKILL)
+  cannot do that.
 
 Where game data comes from:
 
@@ -231,8 +234,10 @@ Where game data comes from:
   install. With `--rigs`, it does not look in the game install.
 - `import` reads the clip from `<package>`, else from each `--base` path. Without `--base`, it then reads the clip from
   the game install. With `--base`, it does not look in the game install.
-- A folder that the tool cannot read (no permission) does not stop the search. The tool writes one `warning:` line
-  with the folder and goes on with the other folders.
+- A folder or a package file that the tool cannot read (no permission, or in use by another program) does not stop
+  the search. The tool writes one `warning:` line with its path and goes on with the others. A link to a folder is
+  followed, and each real folder is read one time, also when a link leads back to a parent folder.
+- A `--rigs` or `--base` path that does not exist is an error, also when the search does not reach it.
 
 The workflow (each command was run as shown, with the game on Steam):
 
@@ -260,8 +265,8 @@ Wrote out.package: 6B20C4F3:00000000:777E318A4D1876B2, 166 ticks, 131 bone chann
 What the `.blend` holds: one armature named `rig` with the game bone names, one action with the clip name, 30 frames
 per second, and frame 0 is tick 0. Only a bone that has a channel gets curves. It has no body mesh. The action has no
 manual frame range: its keys give the length of the clip. If no channel has a key at the last tick, export adds one key
-there with the value that holds. A key at or after the tick count of the clip is not exported, and a warning counts
-such keys. No clip of the game has one.
+there with the value that holds. If no channel has a key at tick 0, export adds one key there in the same way. A key
+at or after the tick count of the clip is not exported, and a warning counts such keys. No clip of the game has one.
 
 How the packages relate:
 
@@ -278,9 +283,17 @@ How the packages relate:
   its clips and as a state machine finds them. In the example above, the output holds the clip under
   `777E318A4D1876B2`, the instance of the game's own `c_motive_bladder_idle_dance_x`, so the mod replaces that clip.
   The legacy routine `FNV64CLIP.GetHash` gives another value for most names, and the game does not use it.
+- If `<package>` holds another clip under the instance of the new name, the output holds the new clip in its place,
+  and a warning says so. If the new name gives the key of the clip itself (the same name in another letter case), the
+  clip is replaced.
+- The output is written under a temporary name beside it (`<output>.tmp-xxxxxxxx`) and renamed. A failed run removes
+  that file. If the tool is killed, a file with such a name can stay: delete it.
 
 What `import` does:
 
+- It reads an armature in pose position. An armature that is set to "Rest Position" shows its rest pose at every
+  frame, so import sets pose position for the read and writes a warning. An action with an influence below 1 moves
+  the armature less: import reads that reduced movement and writes a warning.
 - It reads the final pose of each frame, with constraints applied. You do not need "Bake Action" in Blender when the
   armature has an action of its own. An armature with no action (moved only by constraints) needs `--action`: import
   assigns that action to the armature for the read, as the Sims 4 Studio tutorial does when it sets the active

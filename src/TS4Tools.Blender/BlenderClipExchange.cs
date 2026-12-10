@@ -7,20 +7,28 @@ using TS4Tools.Wrappers;
 
 namespace TS4Tools.Blender;
 
-/// <summary>
-/// What a .blend holds. CurveKeyCounts: for each bone that has curves, the number of keys of its location,
-/// rotation_quaternion and scale curves (the largest count over the components). The counts are for diagnostics and
-/// for tests (they show which keys the file stores, where <see cref="Animation"/> has one key for each tick); no
-/// command reads them.
-/// </summary>
-/// <param name="Animation">The rest pose of the armature and, when there is an action, one key for each tick and
-/// bone, in game coordinates.</param>
-/// <param name="Armature">The name of the armature object that was read.</param>
-/// <param name="Action">The name of the action that was read, or null when the armature has none.</param>
-/// <param name="CurveKeyCounts">The key counts of the curves of the action, by bone name.</param>
-public sealed record BlendContent(ClipAnimation Animation, string Armature, string? Action,
-    IReadOnlyDictionary<string, (int Location, int Rotation, int Scale)> CurveKeyCounts)
+/// <summary>What a .blend holds. The properties are read by name, so that a new one does not change the code of a
+/// caller.</summary>
+public sealed record BlendContent
 {
+    /// <summary>The rest pose of the armature and, when there is an action, one key for each tick and bone, in game
+    /// coordinates.</summary>
+    public required ClipAnimation Animation { get; init; }
+
+    /// <summary>The name of the armature object that was read.</summary>
+    public required string Armature { get; init; }
+
+    /// <summary>The name of the action that was read, or null when the armature has none.</summary>
+    public string? Action { get; init; }
+
+    /// <summary>
+    /// For each bone that has curves, by bone name, the number of keys of its location, rotation_quaternion and scale
+    /// curves (the largest count over the components). The counts are for diagnostics and for tests: they show which
+    /// keys the file stores, where <see cref="Animation"/> has one key for each tick. No command reads them.
+    /// </summary>
+    public IReadOnlyDictionary<string, (int Location, int Rotation, int Scale)> CurveKeyCounts { get; init; } =
+        new Dictionary<string, (int Location, int Rotation, int Scale)>();
+
     /// <summary>The text of each <c>TS4TOOLS-WARNING: </c> line of the script, without the prefix (for example: the
     /// armature object is moved, rotated or scaled in the scene).</summary>
     public IReadOnlyList<string> Warnings { get; init; } = [];
@@ -87,8 +95,12 @@ public static partial class BlenderClipExchange
             {
                 var root = document.RootElement;
                 var animation = BlenderExchange.Read(root);
-                return new BlendContent(animation, ReadArmature(root), ReadAction(root), ReadCurveKeyCounts(root))
+                return new BlendContent
                 {
+                    Animation = animation,
+                    Armature = ReadArmature(root),
+                    Action = ReadAction(root),
+                    CurveKeyCounts = ReadCurveKeyCounts(root),
                     Warnings = warnings,
                 };
             }

@@ -133,6 +133,59 @@ public sealed class GamePackagesTests : IDisposable
     }
 
     [Fact]
+    public void Below_LinkToAParentFolder_ReadsEachFolderOneTime()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "a symbolic link needs a privilege on Windows");
+        var a = Touch("ClientFullBuild0.package");
+        var b = Touch("EP01", "ClientFullBuild0.package");
+        Directory.CreateSymbolicLink(Path.Combine(_temp, "EP01", "up"), "..");
+
+        var found = GamePackages.Below(_temp, (folder, _) => Assert.Fail($"{folder} cannot be read"));
+
+        // The plain recursive enumeration lists each of the two about 40 times here, until the system refuses the path.
+        found.Should().BeEquivalentTo([a, b]);
+    }
+
+    [Fact]
+    public async Task Below_TwoLinksToAParentFolder_Ends()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "a symbolic link needs a privilege on Windows");
+        var a = Touch("ClientFullBuild0.package");
+        var b = Touch("EP01", "ClientFullBuild0.package");
+        var c = Touch("EP02", "ClientFullBuild0.package");
+        Directory.CreateSymbolicLink(Path.Combine(_temp, "EP01", "up"), "..");
+        Directory.CreateSymbolicLink(Path.Combine(_temp, "EP02", "up"), "..");
+
+        // With two such links the plain recursive enumeration does not end: it has about 2^40 folders to read.
+        var walk = Task.Run(() => GamePackages.Below(_temp), TestContext.Current.CancellationToken);
+
+        var first = await Task.WhenAny(walk, Task.Delay(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+        first.Should().BeSameAs(walk, "the walk reads each real folder one time");
+        (await walk).Should().BeEquivalentTo([a, b, c]);
+    }
+
+    [Fact]
+    public void Below_TwoLinksToOneFolder_ReadsItOneTime()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "a symbolic link needs a privilege on Windows");
+        var outside = Path.Combine(Path.GetTempPath(), "ts4tools-gp-pack-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(outside);
+        try
+        {
+            File.WriteAllBytes(Path.Combine(outside, "ClientFullBuild0.package"), [1]);
+            Directory.CreateSymbolicLink(Path.Combine(_temp, "EP02"), outside);
+            Directory.CreateSymbolicLink(Path.Combine(_temp, "EP03"), outside);
+
+            // Of two ways to one folder, the way that comes first in the order of the names is the one that is read.
+            GamePackages.Below(_temp).Should().Equal(Path.Combine(_temp, "EP02", "ClientFullBuild0.package"));
+        }
+        finally
+        {
+            Directory.Delete(outside, true);
+        }
+    }
+
+    [Fact]
     public void Below_FolderThatDoesNotExist_IsReported()
     {
         var missing = Path.Combine(_temp, "no-such-folder");
