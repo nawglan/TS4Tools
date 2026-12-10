@@ -1,6 +1,6 @@
 // Source: legacy_references/Sims4Tools/s4pi Wrappers/TextResource/TextResources.txt line 4 (0x02D5DF13 "JAZZ tuning")
 // Legacy has no counterpart for this file: it shows a Sims 4 animation state machine as text and draws no graph.
-// The read-only viewer of a state machine (diagram, inspector of a state, problems) is a TS4Tools addition.
+// The viewer and editor of a state machine (diagram, inspector of a state, problems, edits) is a TS4Tools addition.
 
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -14,8 +14,10 @@ namespace TS4Tools.UI.ViewModels.Editors.AsmViewer;
 /// the problems of the checker.
 /// </summary>
 /// <remarks>
-/// The view model reads the document and never changes it. The diagram and the problems are fixed when it is
-/// created, except for the clip check, which <see cref="SetGameScan"/> updates when the scan of the game ends.
+/// A view model of the first constructor reads the document and never changes it. A view model of the second
+/// constructor edits the document of an <see cref="AsmEditSession"/> (see <c>AsmViewerViewModel.Editing.cs</c>) and
+/// builds the view again after each edit, undo and redo. <see cref="SetGameScan"/> updates the clip check when the
+/// scan of the game ends.
 /// </remarks>
 public sealed partial class AsmViewerViewModel : ObservableObject
 {
@@ -44,11 +46,18 @@ public sealed partial class AsmViewerViewModel : ObservableObject
     private static readonly FrozenSet<string> SelectorElements =
         new[] { "ParameterSelector", "PostureSelector", "RandomSelector" }.ToFrozenSet(StringComparer.Ordinal);
 
-    private readonly AsmDocument _document;
+    // The document of a view-only view model, which has no session.
+    private readonly AsmDocument? _viewDocument;
+    private readonly AsmEditSession? _session;
     private readonly ulong? _instance;
     private readonly IPreviewClipboard? _clipboard;
+    private readonly string _baseTitle;
     private readonly Dictionary<string, AsmState> _states = new(StringComparer.Ordinal);
-    private readonly IReadOnlyList<AsmConnection> _connections;
+    private IReadOnlyList<AsmConnection> _connections = [];
+    private IReadOnlyList<AsmNodeViewModel> _nodes = [];
+    private IReadOnlyList<AsmConnectionViewModel> _connectionLines = [];
+    private double _canvasWidth;
+    private double _canvasHeight;
 
     // The full name and all clips of each box, before its problems.
     private readonly Dictionary<AsmNodeViewModel, string> _baseToolTips = [];
@@ -88,24 +97,55 @@ public sealed partial class AsmViewerViewModel : ObservableObject
     /// <param name="instance">The instance ID of the resource, for the hash check of the name (ASM060), or null.</param>
     /// <param name="clipboard">The clipboard for Copy as Mermaid, or null when there is none.</param>
     public AsmViewerViewModel(AsmDocument document, string title, AsmClipIndex clips, ulong? instance = null, IPreviewClipboard? clipboard = null)
+        : this(null, document ?? throw new ArgumentNullException(nameof(document)), instance, title, clips, NoDialogs.Instance, null, false, clipboard)
     {
-        ArgumentNullException.ThrowIfNull(document);
+    }
+
+    /// <summary>Creates the editor of a state machine.</summary>
+    /// <param name="session">The document with its tuning and its undo history.</param>
+    /// <param name="title">The key of the resource, for the window title.</param>
+    /// <param name="clips">The clips of the package and, when it was scanned, of the game.</param>
+    /// <param name="dialogs">The questions of the editor: the first value of <see cref="Dialogs"/>.</param>
+    /// <param name="saveTarget">Where a save goes, or null when the editor cannot save.</param>
+    /// <param name="editable">
+    /// False when the main window holds a change of the resource that is not committed: the view model is then for
+    /// viewing only, and <see cref="ViewOnlyReason"/> says why.
+    /// </param>
+    /// <param name="clipboard">The clipboard for Copy as Mermaid, or null when there is none.</param>
+    public AsmViewerViewModel(AsmEditSession session, string title, AsmClipIndex clips, IAsmEditorDialogs dialogs,
+        IAsmSaveTarget? saveTarget, bool editable, IPreviewClipboard? clipboard = null)
+        : this(session ?? throw new ArgumentNullException(nameof(session)), null, session.Instance, title, clips, dialogs, saveTarget, editable, clipboard)
+    {
+    }
+
+    private AsmViewerViewModel(AsmEditSession? session, AsmDocument? document, ulong? instance, string title, AsmClipIndex clips,
+        IAsmEditorDialogs dialogs, IAsmSaveTarget? saveTarget, bool editable, IPreviewClipboard? clipboard)
+    {
         ArgumentNullException.ThrowIfNull(title);
         ArgumentNullException.ThrowIfNull(clips);
-        _document = document;
+        ArgumentNullException.ThrowIfNull(dialogs);
+        _session = session;
+        _viewDocument = document;
         _clips = clips;
         _instance = instance;
         _clipboard = clipboard;
+        _saveTarget = saveTarget;
+        Dialogs = dialogs;
         _startedWithGame = clips.GameChecked;
-        Title = $"State machine: {document.Name}  ({title})";
+        IsEditable = session is not null && editable;
+        ViewOnlyReason = saveTarget is not null && !editable ? "Commit or revert the change in the main window to edit here." : null;
+        _baseTitle = $"State machine: {CurrentDocument.Name}  ({title})";
 
-        foreach (var state in document.States)
-            _states.TryAdd(state.Name, state);
-        _connections = document.Connections;
-
-        (Nodes, Connections, CanvasWidth, CanvasHeight) = BuildDiagram();
-        RefreshProblems();
+        BuildView();
+        if (_session is not null)
+        {
+            _session.Changed += OnSessionChanged;
+            UpdateEditState();
+        }
     }
+
+    /// <summary>The document that the view shows: the one of the session, which undo, redo and a refused edit replace.</summary>
+    private AsmDocument CurrentDocument => _session?.Document ?? _viewDocument!;
 
     /// <summary>What the clip check covers: one text for each way that the scan of the game can end.</summary>
     private string ClipCheckNote()
@@ -156,17 +196,36 @@ public sealed partial class AsmViewerViewModel : ObservableObject
     /// <summary>True when the scan of the game ended, with or without a game. Also true when the index had the game at the start.</summary>
     public bool GameScanEnded => _gameScan is not null || _startedWithGame;
 
-    /// <summary><c>State machine: &lt;name&gt;  (&lt;key&gt;)</c>.</summary>
-    public string Title { get; }
+    /// <summary><c>State machine: &lt;name&gt;  (&lt;key&gt;)</c>, with <c> *</c> after it while the document is modified.</summary>
+    public string Title => IsModified ? _baseTitle + " *" : _baseTitle;
 
-    /// <summary><c>entry</c>, each state in document order, each state that is not declared, and <c>exit</c>.</summary>
-    public IReadOnlyList<AsmNodeViewModel> Nodes { get; }
+    /// <summary>
+    /// <c>entry</c>, each state in document order, each state that is not declared, and <c>exit</c>. A new list after
+    /// each edit.
+    /// </summary>
+    public IReadOnlyList<AsmNodeViewModel> Nodes
+    {
+        get => _nodes;
+        private set => SetProperty(ref _nodes, value);
+    }
 
-    public IReadOnlyList<AsmConnectionViewModel> Connections { get; }
+    public IReadOnlyList<AsmConnectionViewModel> Connections
+    {
+        get => _connectionLines;
+        private set => SetProperty(ref _connectionLines, value);
+    }
 
-    public double CanvasWidth { get; }
+    public double CanvasWidth
+    {
+        get => _canvasWidth;
+        private set => SetProperty(ref _canvasWidth, value);
+    }
 
-    public double CanvasHeight { get; }
+    public double CanvasHeight
+    {
+        get => _canvasHeight;
+        private set => SetProperty(ref _canvasHeight, value);
+    }
 
     public bool HasNoProblems => Problems.Count == 0;
 
@@ -228,7 +287,7 @@ public sealed partial class AsmViewerViewModel : ObservableObject
     {
         if (item is not { Kind: AsmTreeItemKind.Reference })
             return;
-        if (_document.ReferenceTargets(item.Element) is not [var target, ..])
+        if (CurrentDocument.ReferenceTargets(item.Element) is not [var target, ..])
             return;
         if (target.Ancestors("State").LastOrDefault() is not { } state)
             return;
@@ -276,7 +335,7 @@ public sealed partial class AsmViewerViewModel : ObservableObject
             StatusText = "No clipboard is available.";
             return;
         }
-        string text = AsmGraph.ToMermaid(_document);
+        string text = AsmGraph.ToMermaid(CurrentDocument);
         var clipboard = _clipboard;
         if (await ClipboardCall.TryAsync(() => clipboard.SetTextAsync(text)) is { } failure)
         {
@@ -290,6 +349,9 @@ public sealed partial class AsmViewerViewModel : ObservableObject
     {
         oldValue?.IsSelected = false;
         newValue?.IsSelected = true;
+        // A state that the user selects ends the selection of a line, so that Delete removes what was chosen last.
+        if (newValue is not null)
+            SelectedConnection = null;
 
         var state = newValue is null ? null : _states.GetValueOrDefault(newValue.Name);
         _stateHeader = newValue is null ? "" : Header(newValue, state);
@@ -306,6 +368,46 @@ public sealed partial class AsmViewerViewModel : ObservableObject
     }
 
     // Diagram
+
+    /// <summary>
+    /// Builds the view from the current document: the diagram, the problems and the selection. The constructor and
+    /// each edit, undo and redo call it.
+    /// </summary>
+    /// <param name="select">
+    /// The state to select. Null keeps the selected state when the document still has it; after an edit that made a
+    /// state (or renamed one), the edit names it.
+    /// </param>
+    /// <param name="keepTreeOf">
+    /// The state whose content tree keeps its open and selected items: the selected one, or the old name of a renamed
+    /// state. Null keeps nothing.
+    /// </param>
+    private void BuildView(string? select = null, string? keepTreeOf = null)
+    {
+        string? before = SelectedNode?.Name;
+        var treeState = keepTreeOf is not null && keepTreeOf == before ? CaptureTree(_tree) : null;
+        var selectedLine = SelectedConnection is { } line ? (line.From, line.To) : ((string, string)?)null;
+
+        var document = CurrentDocument;
+        _states.Clear();
+        foreach (var state in document.States)
+            _states.TryAdd(state.Name, state);
+        _connections = document.Connections;
+        _baseToolTips.Clear();
+
+        var (nodes, lines, width, height) = BuildDiagram();
+        // The old boxes are not shown any more; the selection moves to a box of the new list.
+        SelectedNode = null;
+        Nodes = nodes;
+        Connections = lines;
+        CanvasWidth = width;
+        CanvasHeight = height;
+        RefreshProblems();
+
+        SelectState(select ?? before);
+        if (treeState is not null)
+            RestoreTree(_tree, treeState);
+        SelectedConnection = selectedLine is { } wanted ? lines.FirstOrDefault(c => (c.From, c.To) == wanted) : null;
+    }
 
     private (IReadOnlyList<AsmNodeViewModel>, IReadOnlyList<AsmConnectionViewModel>, double, double) BuildDiagram()
     {
@@ -383,17 +485,18 @@ public sealed partial class AsmViewerViewModel : ObservableObject
         // The checker reports a missing clip one time, at the first call of ClipExists that answers false, so the
         // names that were not found are in the order of the ASM041 findings.
         var notFound = new List<string>();
-        var issues = AsmValidator.Validate(_document, new AsmValidationOptions
+        bool ClipExists(string name)
         {
-            Instance = _instance,
-            ClipExists = name =>
-            {
-                bool found = _clips.Find(name).Source != AsmClipSource.NotFound;
-                if (!found)
-                    notFound.Add(name);
-                return found;
-            },
-        });
+            bool found = _clips.Find(name).Source != AsmClipSource.NotFound;
+            if (!found)
+                notFound.Add(name);
+            return found;
+        }
+
+        // The session adds ASM071 and ASM072 of the tuning that names the state machine.
+        var issues = _session is not null
+            ? _session.Validate(ClipExists)
+            : AsmValidator.Validate(CurrentDocument, new AsmValidationOptions { Instance = _instance, ClipExists = ClipExists });
 
         var problems = new List<AsmProblemViewModel>(issues.Count);
         int clip = 0;
@@ -527,7 +630,7 @@ public sealed partial class AsmViewerViewModel : ObservableObject
         if (kind is AsmTreeItemKind.Selector or AsmTreeItemKind.Element && id is not null)
             text += $"  (id {id})";
 
-        int shared = id is null ? 0 : _document.ReferencesTo(element).Count;
+        int shared = id is null ? 0 : CurrentDocument.ReferencesTo(element).Count;
         string? sharedText = shared > 0 ? string.Create(CultureInfo.InvariantCulture, $"shared by {shared}") : null;
         return new AsmTreeItemViewModel(kind, text, sharedText, element, children, toolTip);
     }
@@ -540,7 +643,7 @@ public sealed partial class AsmViewerViewModel : ObservableObject
 
     private string ReferenceText(XElement reference)
     {
-        var targets = _document.ReferenceTargets(reference);
+        var targets = CurrentDocument.ReferenceTargets(reference);
         string what = targets.Count switch
         {
             0 => "target not found",
@@ -570,6 +673,45 @@ public sealed partial class AsmViewerViewModel : ObservableObject
             AsmClipSource.Game => $"in the game: {pack}",
             _ => _clips.GameChecked ? "not found" : "not in this package (the game is not checked)",
         };
+    }
+
+    /// <summary>
+    /// The open and the selected state of each item, by the key of the item: its <c>unique_id</c>, else its place in
+    /// the tree (the position of each item on the way down).
+    /// </summary>
+    private static Dictionary<string, (bool Expanded, bool Selected)> CaptureTree(IReadOnlyList<AsmTreeItemViewModel> tree)
+    {
+        var state = new Dictionary<string, (bool, bool)>(StringComparer.Ordinal);
+        foreach (var (item, key) in Keyed(tree, ""))
+            state.TryAdd(key, (item.IsExpanded, item.IsSelected));
+        return state;
+    }
+
+    /// <summary>Gives each item that has a key in <paramref name="state"/> its open and selected state.</summary>
+    private static void RestoreTree(IReadOnlyList<AsmTreeItemViewModel> tree, Dictionary<string, (bool Expanded, bool Selected)> state)
+    {
+        bool selected = false;
+        foreach (var (item, key) in Keyed(tree, ""))
+        {
+            if (!state.TryGetValue(key, out var was))
+                continue;
+            item.IsExpanded = was.Expanded;
+            // One item at most: an id that two items share would otherwise select both.
+            item.IsSelected = was.Selected && !selected;
+            selected |= item.IsSelected;
+        }
+    }
+
+    private static IEnumerable<(AsmTreeItemViewModel Item, string Key)> Keyed(IReadOnlyList<AsmTreeItemViewModel> items, string place)
+    {
+        for (int i = 0; i < items.Count; i++)
+        {
+            string at = string.Create(CultureInfo.InvariantCulture, $"{place}/{i}");
+            string? id = (string?)items[i].Element.Attribute("unique_id");
+            yield return (items[i], id is null ? "at:" + at : "id:" + id);
+            foreach (var below in Keyed(items[i].Children, at))
+                yield return below;
+        }
     }
 
     private static IEnumerable<AsmTreeItemViewModel> Flatten(IEnumerable<AsmTreeItemViewModel> items) =>
