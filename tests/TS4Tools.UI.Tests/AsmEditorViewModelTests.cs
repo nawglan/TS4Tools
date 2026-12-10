@@ -39,6 +39,9 @@ public sealed class AsmEditorViewModelTests
         AsmTuningFile.TryRead("pkg:tuning", new ResourceKey(0x62E94D38, 0, 0x1234), Encoding.UTF8.GetBytes(Tuning))!;
 
     /// <summary>An editable view model on the fixture. The tuning is read (empty) unless <paramref name="tuningRead"/> is false.</summary>
+    /// <summary>The longest wait for a save or a close of a test: one that never ends must not hang the run.</summary>
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
+
     private static (AsmViewerViewModel Vm, AsmEditSession Session, FakeDialogs Dialogs) Open(
         bool withTuning = false, bool tuningRead = true, AsmPackageKind kind = AsmPackageKind.Mod, FakeSaveTarget? target = null,
         Func<Task<IReadOnlyList<string>>>? packageClips = null, string? machine = null)
@@ -1047,7 +1050,7 @@ public sealed class AsmEditorViewModelTests
         Lines(vm).Should().Contain(("Bow", "Wave"), "the undo was refused");
 
         target.Gate.SetResult();
-        await save;
+        await save.WaitAsync(Timeout); // A save that never ends must not hang the run.
 
         vm.IsSaving.Should().BeFalse();
         vm.IsModified.Should().BeFalse();
@@ -1070,11 +1073,11 @@ public sealed class AsmEditorViewModelTests
         close.IsCompleted.Should().BeFalse("the close waits for the save");
 
         target.Gate.SetResult();
-        await save;
-        await asOverride;
+        await save.WaitAsync(Timeout);
+        await asOverride.WaitAsync(Timeout);
 
         // One write, no question for an override file, and no question on close: the save left nothing to ask about.
-        (await close).Should().BeTrue();
+        (await close.WaitAsync(Timeout)).Should().BeTrue();
         target.Calls.Should().ContainSingle().Which.What.Should().Be("save");
         dialogs.Asked.Should().NotContain(["override package", "close"]);
     }
@@ -1098,8 +1101,8 @@ public sealed class AsmEditorViewModelTests
         close.IsCompleted.Should().BeFalse("the close waits for the save");
 
         target.Gate.SetResult();
-        await save;
-        (await close).Should().BeTrue();
+        await save.WaitAsync(Timeout);
+        (await close.WaitAsync(Timeout)).Should().BeTrue();
         dialogs.Asked.Should().NotContain("close");
     }
 
@@ -1121,8 +1124,8 @@ public sealed class AsmEditorViewModelTests
         vm.StatusText.Should().Be(AsmViewerViewModel.SaveRunningText);
         target.Gate.SetResult();
 
-        await FluentActions.Awaiting(() => save).Should().ThrowAsync<InvalidOperationException>().WithMessage("boom");
-        await joined;
+        await FluentActions.Awaiting(() => save.WaitAsync(Timeout)).Should().ThrowAsync<InvalidOperationException>().WithMessage("boom");
+        await joined.WaitAsync(Timeout);
 
         // The exception went to the first caller only, and the editor is usable again.
         vm.IsSaving.Should().BeFalse();
@@ -1168,7 +1171,13 @@ public sealed class AsmEditorViewModelTests
         dialogs.Answers.Enqueue("Bend");
         await vm.RenameStateCommand.ExecuteAsync("Bow");
         Names(vm).Should().Contain("Bend");
-        dialogs.NamesTaken.Should().Contain(["Wave", "Bow"], "a rename of a state refuses the names of the states");
+        dialogs.NamesTaken.Should().Contain(["Wave", "Bow"], "a rename of a state refuses the names of the states")
+            .And.NotContain("x", "an actor is not a state");
+
+        dialogs.Answers.Enqueue(true);
+        dialogs.Answers.Enqueue("y");
+        await vm.RenameActorCommand.ExecuteAsync("x");
+        dialogs.NamesTaken.Should().Equal(["x"], "a rename of an actor refuses the names of the actors");
     }
 
     [Fact]

@@ -192,7 +192,8 @@ public sealed class AsmEditSession
     /// <summary>
     /// The bytes that a save is about to write: the document and each tuning file as they are now. A save takes them
     /// before its first await and gives them to <see cref="MarkSaved(AsmSaveBytes, bool)"/> when it ends, so that the
-    /// baselines get the bytes that were written and not bytes of a later moment.
+    /// baselines get the bytes that were written and not bytes of a later moment. The editor also refuses each edit
+    /// while a save runs, so this is a second safeguard: it holds also for a save that does not go through the editor.
     /// </summary>
     public AsmSaveBytes CaptureForSave() => new(DocumentBytes(), Tuning.Select(t => t.ToBytes()).ToArray(), _tuningIdentity);
 

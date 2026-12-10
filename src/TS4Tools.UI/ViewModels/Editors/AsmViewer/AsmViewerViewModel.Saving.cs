@@ -44,20 +44,37 @@ public sealed partial class AsmViewerViewModel
         // A save that runs decides first whether anything is left to ask about. Its result is not the answer. A loop,
         // because the wait ends in a later job of the dispatcher and another save can start before that job: no
         // save runs when the loop ends, and nothing awaits between the loop and the answer for a clean editor.
+        // The loops are written out here, not in a method of their own, so that no await follows them.
+        string before = StatusText;
         while (_runningSave is { } running)
         {
             StatusText = WaitingForSaveText;
             await running;
         }
+        if (StatusText == WaitingForSaveText)
+            StatusText = before;
         if (!IsModified)
             return true;
-        return await Dialogs.AskCloseAsync() switch
+        bool canClose = await Dialogs.AskCloseAsync() switch
         {
             // Another close can ask this editor at the same time. When its save covered the edits, nothing is left.
             AsmCloseAnswer.Save => !IsModified || await RunSaveAsync(SaveToPackageAsync),
             AsmCloseAnswer.Discard => true,
             _ => false,
         };
+        if (!canClose)
+            return false;
+        // The Save answer of that other close can have started a save while this question was open: the window
+        // does not close, and the editor is not held, while it runs.
+        before = StatusText;
+        while (_runningSave is { } running)
+        {
+            StatusText = WaitingForSaveText;
+            await running;
+        }
+        if (StatusText == WaitingForSaveText)
+            StatusText = before;
+        return true;
     }
 
     /// <summary>Saves into the open package. For a game package it saves as an override.</summary>
@@ -113,9 +130,17 @@ public sealed partial class AsmViewerViewModel
         }
         finally
         {
-            SetRunningSave(null);
-            // Also after an exception: a caller that joined gets "not saved", and the exception goes to the first caller.
-            done.SetResult(saved);
+            // Also after an exception: a caller that joined gets "not saved", and the exception goes to the first
+            // caller. The task is completed whatever a handler of the change events does: a joined save or a close
+            // that waits must never wait for ever. Those callers go on in a later job, when no save runs any more.
+            try
+            {
+                SetRunningSave(null);
+            }
+            finally
+            {
+                done.SetResult(saved);
+            }
         }
     }
 

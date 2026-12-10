@@ -63,8 +63,8 @@ public sealed class AsmGameScan
     public int Packages { get; }
 
     /// <summary>
-    /// The number of package files that were not readable, plus the folders that went away during the scan. Above 0,
-    /// the clips of a found game are not complete.
+    /// The number of package files that were not readable, plus the folders below a root of the game that went away
+    /// during the scan or could not be read. Above 0, the clips of a found game are not complete.
     /// </summary>
     public int Skipped { get; }
 
@@ -218,7 +218,8 @@ public static class AsmGameClipScan
             roots = install.Roots;
         }
 
-        // A folder that went away during the walk counts as not readable, so that such a scan is not kept as complete.
+        // A folder that went away during the walk, or that cannot be read, counts as not readable, so that such a
+        // scan is not kept as complete. A root that cannot be read throws: the scan then fails with that reason.
         int skipped = 0;
         var packages = new List<(string Path, string Pack)>();
         foreach (string root in roots)
@@ -248,7 +249,7 @@ public static class AsmGameClipScan
         if (clips.Count == 0)
         {
             string detail = string.Create(CultureInfo.InvariantCulture,
-                $"no clip was read from {Count(packages.Count, "package file")}, of which {skipped} could not be read");
+                $"no clip was read from {Count(packages.Count, "package file")}; {Count(skipped, "item")} could not be read");
             return AsmGameScan.Failed(detail, folder, packages.Count, skipped);
         }
         return AsmGameScan.Found(clips, folder, packages.Count, skipped);
@@ -361,8 +362,11 @@ public static class AsmGameClipScan
     private const int MaxLinkHops = 40;
 
     /// <summary>
-    /// The package files below a folder. <paramref name="gone"/> counts the folders that went away during the walk.
+    /// The package files below a folder. <paramref name="gone"/> counts the folders that went away during the walk,
+    /// and the folders below <paramref name="root"/> that cannot be read.
     /// </summary>
+    /// <exception cref="IOException">The root cannot be read (for a reason other than that it went away).</exception>
+    /// <exception cref="UnauthorizedAccessException">The root cannot be read.</exception>
     private static List<(string Path, string Pack)> FromFolder(string root, ref int gone)
     {
         // The walk is by hand, so that it can follow a link to a folder and still read each folder one time. Each
@@ -383,11 +387,14 @@ public static class AsmGameClipScan
                 files.AddRange(Directory.EnumerateFiles(folder.Walked, "*.package", here));
                 below = Directory.GetDirectories(folder.Walked, "*", here);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is DirectoryNotFoundException
+                                          || (ex is IOException or UnauthorizedAccessException && !ReferenceEquals(folder.Walked, root)))
             {
-                // The folder went away during the scan (an update of the game), or cannot be read (a link that
-                // leads to itself, a drive that is gone): count it and go on with the others. One such folder must
-                // not take the clips of the whole game away.
+                // The folder went away during the scan (an update of the game), or a folder below the root cannot
+                // be read (a link that leads to itself, an error of the drive): count it and go on with the others. A
+                // folder with no permission does not come here: the walk leaves it out with no error. One
+                // such folder must not take the clips of the whole game away. A root that cannot be read (a drive
+                // that is gone) is not caught: the scan fails with that reason, not with "no package file".
                 gone++;
                 continue;
             }

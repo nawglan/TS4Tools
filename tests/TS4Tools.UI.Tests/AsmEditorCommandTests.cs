@@ -665,8 +665,8 @@ public sealed class AsmEditorCommandTests : IAsyncDisposable
         viewer.EditsHeld.Should().BeFalse();
 
         question.SetResult();
-        await save;
-        (await close).Should().BeTrue();
+        await save.WaitAsync(TimeSpan.FromSeconds(30)); // A save or a close that never ends must not hang the run.
+        (await close.WaitAsync(TimeSpan.FromSeconds(30))).Should().BeTrue();
         viewer.IsSaving.Should().BeFalse();
         viewer.EditsHeld.Should().BeTrue();
         dialogs.Asked.Should().NotContain("close", "the editor has no unsaved mark");
@@ -675,8 +675,14 @@ public sealed class AsmEditorCommandTests : IAsyncDisposable
     /// <summary>Tries a rename of Bow to Bend: refused while the edits are held.</summary>
     private static async Task TryRenameBowAsync(AsmViewerViewModel viewer, FakeDialogs dialogs)
     {
-        dialogs.Answers.Enqueue("Bend");
+        // A held editor refuses before it asks for the name, so it gets no answer: one that is left would be taken
+        // for the answer to a later question.
+        int asked = dialogs.Asked.Count;
+        if (!viewer.EditsHeld)
+            dialogs.Answers.Enqueue("Bend");
         await viewer.RenameStateCommand.ExecuteAsync("Bow");
+        if (viewer.EditsHeld)
+            dialogs.Asked.Should().HaveCount(asked, "a refused edit asks nothing");
     }
 
     [Fact]
@@ -766,7 +772,7 @@ public sealed class AsmEditorCommandTests : IAsyncDisposable
 
         (await vm.PrepareWindowCloseAsync()).Should().BeTrue();
 
-        dialogs.Asked.Should().EndWith(["close", "close", "Rename state"]);
+        dialogs.Asked.Should().EndWith(["close", "close"], "the refused rename asked nothing");
         viewer.Nodes.Select(n => n.Name).Should().NotContain("Bend", "the hold of the window close is still in force");
         viewer.StatusText.Should().Be(MainWindowViewModel.ApplicationClosingText);
         viewer.EditsHeld.Should().BeTrue();

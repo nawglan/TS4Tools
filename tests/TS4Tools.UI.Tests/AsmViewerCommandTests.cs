@@ -143,7 +143,7 @@ public sealed class AsmViewerCommandTests : IAsyncDisposable
 
         viewer.GameScanEnded.Should().BeTrue();
         viewer.ProblemsNote.Should().Be(
-            "Clips are checked in this package and in the installed game. Game folder: /games/The Sims 4 (12 package files, 1 clip, 1 file not readable).");
+            "Clips are checked in this package and in the installed game. Game folder: /games/The Sims 4 (12 package files, 1 clip, 1 item not readable).");
         viewer.Problems.Should().NotContain(p => p.Message.Contains("a_wave_x", StringComparison.Ordinal), "the game has the clip");
     }
 

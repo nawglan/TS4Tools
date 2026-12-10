@@ -83,7 +83,7 @@ public sealed partial class AsmViewerViewModel
 
     /// <summary>The text of <see cref="TuningNote"/> when the read of the tuning of the package failed.</summary>
     public const string TuningReadFailedText =
-        "The tuning of the package was not read: tuning that names a state or an actor does not follow a rename or a remove.";
+        "The tuning of the package was not read: tuning that names a state or an actor does not follow a rename or a remove. Open the editor again to read it.";
 
     /// <summary>
     /// True when the read of the tuning of the package failed or was stopped (<see cref="MarkTuningReadFailed"/>):
@@ -148,7 +148,9 @@ public sealed partial class AsmViewerViewModel
 
     /// <summary>
     /// True when an edit, an undo or a redo must not run, because a close holds the edits or a save runs: the status
-    /// line then says why. Each command that changes the document calls this. A save calls <see cref="RefuseSave"/>.
+    /// line then says why. Each command that changes the document calls this before its first question, so that the
+    /// user does not answer for nothing, and <see cref="ApplyAsync"/> calls it again, because a save or a close can
+    /// start while a question is open. A save calls <see cref="RefuseSave"/>.
     /// </summary>
     private bool RefuseEdit()
     {
@@ -188,6 +190,8 @@ public sealed partial class AsmViewerViewModel
         if (string.IsNullOrEmpty(from))
             return;
         var targets = Nodes.Where(n => n.Kind is AsmNodeKind.State or AsmNodeKind.Exit).Select(n => n.Name).ToList();
+        if (RefuseEdit())
+            return;
         if (await Dialogs.AskStateAsync("Connect to…", targets) is not { Length: > 0 } to)
             return;
         await ConnectAsync((from, to));
@@ -222,6 +226,8 @@ public sealed partial class AsmViewerViewModel
     private async Task AddStateAsync()
     {
         var actors = CurrentDocument.Actors.Select(a => a.Name).ToList();
+        if (RefuseEdit())
+            return;
         if (await Dialogs.AskNewStateAsync(actors) is not { } state)
             return;
         if (state.Name.Length == 0 || state.Actor.Length == 0 || state.Clip.Length == 0)
@@ -240,7 +246,7 @@ public sealed partial class AsmViewerViewModel
     [RelayCommand(CanExecute = nameof(IsEditable))]
     private async Task CloneStateAsync(string? name)
     {
-        if (string.IsNullOrEmpty(name) || await Dialogs.AskCloneAsync(name) is not { } answer)
+        if (string.IsNullOrEmpty(name) || RefuseEdit() || await Dialogs.AskCloneAsync(name) is not { } answer)
             return;
         if (answer.Name.Length == 0)
         {
@@ -263,7 +269,7 @@ public sealed partial class AsmViewerViewModel
     private Task RenameStateAsync(string? name) =>
         RenameAsync("state", [.. Nodes.Select(n => n.Name)], name, (document, from, to) => document.RenameState(from, to), (tuning, id, from, to) => tuning.RenameState(id, from, to));
 
-    /// <summary>Removes a state and its connections. In a game package it asks first.</summary>
+    /// <summary>Removes a state and its connections. It asks first when the tuning is not held (a game package, or a read of the tuning that failed).</summary>
     [RelayCommand(CanExecute = nameof(IsEditable))]
     private Task RemoveStateAsync(string? name) =>
         string.IsNullOrEmpty(name) ? Task.CompletedTask : RemoveStateAfterAsync(name, TuningNotChecked ? TuningQuestion(name) : null);
@@ -283,7 +289,7 @@ public sealed partial class AsmViewerViewModel
 
     private async Task RemoveStateAfterAsync(string name, string? question)
     {
-        if (question is not null && !await Dialogs.ConfirmAsync(question))
+        if (RefuseEdit() || (question is not null && !await Dialogs.ConfirmAsync(question)))
             return;
         await ApplyAsync((document, _) =>
             string.Create(CultureInfo.InvariantCulture, $"removed state '{name}' with {document.RemoveState(name)} connection(s)"));
@@ -409,7 +415,7 @@ public sealed partial class AsmViewerViewModel
     private async Task AddSelectorAsync(string? state)
     {
         state ??= SelectedNode?.Name;
-        if (!IsEditable || string.IsNullOrEmpty(state) || await Dialogs.AskNewSelectorAsync(CurrentDocument.Parameters) is not { } answer)
+        if (!IsEditable || string.IsNullOrEmpty(state) || RefuseEdit() || await Dialogs.AskNewSelectorAsync(CurrentDocument.Parameters) is not { } answer)
             return;
         // The library refuses an empty parameter with an ArgumentException, which is not a message for the user.
         if (answer.Parameter.Length == 0)
@@ -497,7 +503,7 @@ public sealed partial class AsmViewerViewModel
     [RelayCommand(CanExecute = nameof(IsEditable))]
     private async Task AddActorAsync()
     {
-        if (!IsEditable || await Dialogs.AskNewActorAsync() is not { } actor)
+        if (!IsEditable || RefuseEdit() || await Dialogs.AskNewActorAsync() is not { } actor)
             return;
         await ApplyAsync((document, _) =>
         {
@@ -511,11 +517,13 @@ public sealed partial class AsmViewerViewModel
     private Task RenameActorAsync(string? name) =>
         RenameAsync("actor", [.. Actors.Select(a => a.Name)], name, (document, from, to) => document.RenameActor(from, to), (tuning, id, from, to) => tuning.RenameActor(id, from, to));
 
-    /// <summary>Removes an actor that nothing uses. In a game package it asks first.</summary>
+    /// <summary>Removes an actor that nothing uses. It asks first when the tuning is not held (a game package, or a read of the tuning that failed).</summary>
     [RelayCommand(CanExecute = nameof(IsEditable))]
     private async Task RemoveActorAsync(string? name)
     {
         if (!IsEditable || string.IsNullOrEmpty(name))
+            return;
+        if (RefuseEdit())
             return;
         if (TuningNotChecked && !await Dialogs.ConfirmAsync(TuningQuestion(name)))
             return;
@@ -530,7 +538,7 @@ public sealed partial class AsmViewerViewModel
     [RelayCommand(CanExecute = nameof(IsEditable))]
     private async Task AddParameterAsync()
     {
-        if (!IsEditable || await Dialogs.AskNewParameterAsync() is not { } answer)
+        if (!IsEditable || RefuseEdit() || await Dialogs.AskNewParameterAsync() is not { } answer)
             return;
         var labels = answer.Labels.Count > 0 ? answer.Labels : null;
         string? defaultValue = string.IsNullOrEmpty(answer.Default) ? null : answer.Default;
@@ -559,13 +567,15 @@ public sealed partial class AsmViewerViewModel
 
     /// <summary>
     /// Renames a state or an actor in the document and in the tuning that names it, as one step. It waits for the
-    /// read of the tuning: before it ends, it says so and changes nothing. In a game package it asks first.
+    /// read of the tuning: before it ends, it says so and changes nothing. It asks first when the tuning is not held (a game package, or a read of the tuning that failed).
     /// </summary>
     /// <param name="what"><c>state</c> or <c>actor</c>, for the title and the status text.</param>
     private async Task RenameAsync(string what, IReadOnlyCollection<string> taken, string? name, Func<AsmDocument, string, string, int> inDocument,
         Func<AsmTuningFile, ulong, string, string, int> inTuning)
     {
         if (!IsEditable || string.IsNullOrEmpty(name))
+            return;
+        if (RefuseEdit())
             return;
         if (!_session!.TuningRead)
         {

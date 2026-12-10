@@ -174,7 +174,7 @@ public sealed partial class AsmViewerViewModel : ObservableObject
             case AsmGameScanStatus.Found:
                 if (scan.Folder is null)
                     return "Clips are checked in this package and in the installed game.";
-                string notReadable = scan.Skipped > 0 ? $", {AsmGameClipScan.Count(scan.Skipped, "file")} not readable" : "";
+                string notReadable = scan.Skipped > 0 ? $", {AsmGameClipScan.Count(scan.Skipped, "item")} not readable" : "";
                 return "Clips are checked in this package and in the installed game. "
                     + $"Game folder: {folder} ({AsmGameClipScan.Count(scan.Packages, "package file")}, {AsmGameClipScan.Count(scan.Clips.Count, "clip")}{notReadable}).";
             case AsmGameScanStatus.NotFound:

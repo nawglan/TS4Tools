@@ -383,7 +383,7 @@ public sealed class AsmClipIndexTests : IDisposable
         unreadable.Folder.Should().Be(Path.GetFullPath(_temp));
         unreadable.Packages.Should().Be(1);
         unreadable.Skipped.Should().Be(1);
-        unreadable.Detail.Should().Be("no clip was read from 1 package file, of which 1 could not be read");
+        unreadable.Detail.Should().Be("no clip was read from 1 package file; 1 item could not be read");
 
         // Packages that are readable and hold no clip: a stripped install must not count as a check either.
         await WritePackageAsync(Path.Combine(_temp, "Data", "Client", "ClientFullBuild0.package"), new ResourceKey(0x220557DA, 0, 1));
@@ -393,7 +393,7 @@ public sealed class AsmClipIndexTests : IDisposable
 
         noClip.Status.Should().Be(AsmGameScanStatus.Failed);
         noClip.Skipped.Should().Be(0);
-        noClip.Detail.Should().Be("no clip was read from 2 package files, of which 0 could not be read");
+        noClip.Detail.Should().Be("no clip was read from 2 package files; 0 items could not be read");
     }
 
     [Fact]

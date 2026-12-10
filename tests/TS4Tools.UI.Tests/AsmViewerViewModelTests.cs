@@ -323,7 +323,7 @@ public sealed class AsmViewerViewModelTests
         var partial = New();
         partial.SetGameScan(AsmGameScan.Found(new Dictionary<ulong, string> { [Id("a_wave_x")] = "EP01", [Id("a_bow_x")] = "Data" }, "/games/The Sims 4", 1, 2));
         partial.ProblemsNote.Should().Be(
-            "Clips are checked in this package and in the installed game. Game folder: /games/The Sims 4 (1 package file, 2 clips, 2 files not readable).");
+            "Clips are checked in this package and in the installed game. Game folder: /games/The Sims 4 (1 package file, 2 clips, 2 items not readable).");
 
         var notGame = New();
         notGame.SetGameScan(AsmGameScan.NotAGameFolder("/docs/The Sims 4"));
