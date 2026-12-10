@@ -116,8 +116,10 @@ internal static class PackageFiles
     }
 
     /// <summary>
-    /// The packages of one path of a list option (<c>asm --clips</c>, <c>blender --rigs</c>): the path itself when it
-    /// is a file, else every <c>*.package</c> below the folder, in ordinal order of the path.
+    /// The packages of one path of a list option (<c>asm --clips</c>): the path itself when it is a file, else every
+    /// <c>*.package</c> below the folder, in ordinal order of the path. A folder that cannot be read is an error: a
+    /// check must not leave a folder out. (<c>blender</c> looks for one resource and has its own list, which warns
+    /// and goes on.)
     /// </summary>
     /// <exception cref="CliException">The path does not exist.</exception>
     public static IEnumerable<string> PackagesOf(string path, string option)
@@ -127,45 +129,6 @@ internal static class PackageFiles
         if (File.Exists(path))
             return [path];
         throw new CliException($"{option} path not found: {path}");
-    }
-
-    /// <summary>
-    /// As <see cref="PackagesOf"/>, but the packages of a folder come in the order of the game (<see cref="InGameOrder"/>),
-    /// so that the first package that holds a key is the one whose copy the game uses. Used by <c>blender</c> for
-    /// <c>--base</c> and <c>--rigs</c>.
-    /// </summary>
-    /// <exception cref="CliException">The path does not exist.</exception>
-    public static IEnumerable<string> PackagesInGameOrder(string path, string option)
-    {
-        if (Directory.Exists(path))
-            return InGameOrder(Directory.EnumerateFiles(path, "*.package", SearchOption.AllDirectories));
-        if (File.Exists(path))
-            return [path];
-        throw new CliException($"{option} path not found: {path}");
-    }
-
-    /// <summary>
-    /// Package files in the order in which the game looks for a resource: a resource of an earlier package wins over a copy
-    /// in a later one. The order comes from the game's own priority files, Data/Client/Resource.cfg and the
-    /// ResourceClient.cfg of each pack: ClipHeader.package has priority -15, ClientDeltaBuild*.package -20,
-    /// ClientFullBuild*.package -30, and the other client packages (strings, thumbnails, UI) less. A delta build holds the
-    /// current copy of a resource whose old copy is still in the full build (all clips of ClientFullBuild0 have a newer
-    /// copy in ClientDeltaBuild0-8), so the full build must come after it. Within one priority the order is the ordinal
-    /// order of the path. The same rule is in "Game folders" of docs/agent-guide.md.
-    /// </summary>
-    public static IReadOnlyList<string> InGameOrder(IEnumerable<string> files) =>
-        files.OrderBy(GamePriorityRank).ThenBy(f => f, StringComparer.Ordinal).ToList();
-
-    private static int GamePriorityRank(string file)
-    {
-        var name = Path.GetFileName(file);
-        if (name.Equals("ClipHeader.package", StringComparison.OrdinalIgnoreCase))
-            return 0;
-        if (name.Contains("DeltaBuild", StringComparison.OrdinalIgnoreCase))
-            return 1;
-        if (name.Contains("FullBuild", StringComparison.OrdinalIgnoreCase))
-            return 2;
-        return 3;
     }
 }
 

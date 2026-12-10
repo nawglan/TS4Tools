@@ -56,6 +56,69 @@ public class BlenderExchangeTests
         t.Scale.Should().Equal(animation.Tracks[0].Scale!);
     }
 
+    private static ClipAnimation TwoBones(int tickCount, params ClipBoneTrack[] tracks) => new()
+    {
+        ClipName = "a_clip_x",
+        TickCount = tickCount,
+        Bones =
+        [
+            new ClipRestBone("b__ROOT__", -1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1),
+            new ClipRestBone("b__Spine__", 0, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1),
+        ],
+        Tracks = tracks,
+    };
+
+    // Write refuses what Read refuses, so that a file from Write can always be read back. Each message names the bone.
+    [Fact]
+    public void Write_KeyAtOrAfterTheTickCount_Throws()
+    {
+        var animation = TwoBones(4, new ClipBoneTrack(1, [new ClipKey(0, 0, 1, 0, 0), new ClipKey(4, 0, 2, 0, 0)], null, null));
+        using var stream = new MemoryStream();
+
+        var act = () => BlenderExchange.Write(stream, animation);
+
+        act.Should().Throw<InvalidDataException>().WithMessage("*b__Spine__*tick 4*4 ticks*");
+        stream.Length.Should().Be(0, "nothing is written for an animation that is refused");
+    }
+
+    [Fact]
+    public void Write_KeyTicksThatDoNotAscend_Throws()
+    {
+        var animation = TwoBones(4, new ClipBoneTrack(1, null, [new ClipKey(2, 0, 0, 0, 1), new ClipKey(2, 0, 0, 0, 1)], null));
+
+        var act = () => BlenderExchange.Write(new MemoryStream(), animation);
+
+        act.Should().Throw<InvalidDataException>().WithMessage("*rotation*b__Spine__*tick 2*");
+    }
+
+    [Theory]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    public void Write_ValueThatIsNotFinite_ThrowsWithTheBone(float value)
+    {
+        var key = TwoBones(4, new ClipBoneTrack(1, null, null, [new ClipKey(1, 1, value, 1, 0)]));
+        var rest = new ClipAnimation
+        {
+            Bones = [new ClipRestBone("b__ROOT__", -1, 0, value, 0, 0, 0, 0, 1, 1, 1, 1)],
+        };
+
+        var writeKey = () => BlenderExchange.Write(new MemoryStream(), key);
+        var writeRest = () => BlenderExchange.Write(new MemoryStream(), rest);
+
+        writeKey.Should().Throw<InvalidDataException>().WithMessage("*scale*b__Spine__*not a finite number*tick 1*");
+        writeRest.Should().Throw<InvalidDataException>().WithMessage("*rest pose*b__ROOT__*not a finite number*");
+    }
+
+    [Fact]
+    public void Write_TrackOfABoneThatIsNotThere_Throws()
+    {
+        var animation = TwoBones(4, new ClipBoneTrack(2, [new ClipKey(0, 0, 0, 0, 0)], null, null));
+
+        var act = () => BlenderExchange.Write(new MemoryStream(), animation);
+
+        act.Should().Throw<InvalidDataException>().WithMessage("*the bone 2*");
+    }
+
     [Fact]
     public void WriteThenRead_RigAlone()
     {

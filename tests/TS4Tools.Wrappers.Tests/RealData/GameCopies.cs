@@ -1,5 +1,7 @@
-// Source: no legacy counterpart (test helper). The order is the one of the game's Data/Client/Resource.cfg; the CLI has
-// the same rule in PackageFiles.InGameOrder (src/TS4Tools.Cli/Commands/InfoCommand.cs).
+// Source: no legacy counterpart (test helper). The order is the one of the game's Data/Client/Resource.cfg. The product
+// has the rule in GamePackages.InGameOrder (src/TS4Tools.Core/FileTable/GamePackages.cs). This file states the rule a
+// second time on purpose, in its own words and for Data/Client only: the tests compare what the commands read with
+// what this helper reads, so a change of the product rule that takes another copy of a clip fails a test.
 
 using TS4Tools.Package;
 

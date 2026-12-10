@@ -101,6 +101,8 @@ public static partial class BlenderLocator
         {
             return (null, "not a valid path");
         }
+        if (Directory.Exists(fullPath))
+            return (null, "it is a folder; give the Blender executable in it");
         if (!File.Exists(fullPath))
             return (null, "the file does not exist");
 
@@ -112,7 +114,9 @@ public static partial class BlenderLocator
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
         {
-            return (null, "the file cannot be started");
+            // The reason of the system says what to repair, for example "Permission denied" for a file that has no
+            // execute permission.
+            return (null, $"the file cannot be started ({ex.Message})");
         }
         if (result.ExitCode is null)
             return (null, $"'--version' did not finish within {VersionTimeout.TotalSeconds:0} seconds");

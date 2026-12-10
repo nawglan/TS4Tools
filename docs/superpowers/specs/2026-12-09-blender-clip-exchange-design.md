@@ -219,8 +219,10 @@ from the rest pose. The script does that conversion with Blender's own matrix fu
 4. TS4Tools encodes rotations as `F4SuperHighPrecisionQuaternion` and translations as `F3HighPrecisionNormalized`.
    The game uses these formats most, and Sims 4 Studio writes only these. TS4Tools drops a key that repeats the
    value before it, as Sims 4 Studio does.
-5. With `--name`, the clip gets the new name and the instance `FNV64CLIP.GetHash(name)`. Without it, the clip keeps
-   its key.
+5. With `--name`, the clip gets the new name and the instance `FnvHash.Fnv64Lower(name)`, the instance that the game
+   gives a clip of that name. Without it, the clip keeps its key. (The first text of this design named the legacy
+   routine `FNV64CLIP.GetHash`. A review found that the game does not use it: 51,587 of the 51,722 clips of a game
+   install have the plain hash of their name.)
 6. If the package has a clip header for the clip, TS4Tools updates it by the rule in the `ClipHeaderResource`
    remarks: the same start, and the two root channels if the header had them.
 7. The result goes to `--output`. My call: `--output` is required, so that import never changes its input package.

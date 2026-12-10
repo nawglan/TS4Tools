@@ -50,6 +50,9 @@ public class ClipValueRealDataTests(ITestOutputHelper output)
                             failures.Add($"{entry.Key} {ch.Target:X8}: non-finite value at key {i}");
                         if (i > 0 && k.Tick <= keys[i - 1].Tick)
                             failures.Add($"{entry.Key} {ch.Target:X8}: ticks not ascending at key {i}");
+                        // ClipAnimation.FromClip leaves such a key out (KeysAfterEnd); the game has none.
+                        if (k.Tick >= codec.NumTicks)
+                            failures.Add($"{entry.Key} {ch.Target:X8}: key {i} at tick {k.Tick}, at or after the {codec.NumTicks} ticks of the clip");
                         if (rotation)
                         {
                             double len = Math.Sqrt((double)k.X * k.X + (double)k.Y * k.Y + (double)k.Z * k.Z + (double)k.W * k.W);

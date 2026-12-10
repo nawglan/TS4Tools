@@ -24,14 +24,7 @@ public class BlenderCommandTests
     private const string DanceName = "a_motive_bladder_idle_dance_x";
     private const string GameRelative = "Data/Client/ClientFullBuild0.package";
 
-    private static string? BlenderPath
-    {
-        get
-        {
-            var path = Environment.GetEnvironmentVariable(BlenderLocator.EnvironmentVariable);
-            return !string.IsNullOrWhiteSpace(path) && File.Exists(path) ? path : null;
-        }
-    }
+    private static string? BlenderPath => BlenderTestEnv.BlenderPath;
 
     [Fact]
     public async Task Check_WithoutBlender_ExitsOneAndNamesThePlaces()
@@ -153,7 +146,7 @@ public class BlenderCommandTests
     {
         using var scratch = new Scratch();
         var package = await TestPackages.CreateAsync(scratch.PathOf("clip.package"),
-            [new(new ResourceKey(ClipResource.TypeId, 0, FNV64CLIP.GetHash("a_test")), [1, 2, 3, 4])]);
+            [new(new ResourceKey(ClipResource.TypeId, 0, FnvHash.Fnv64Lower("a_test")), [1, 2, 3, 4])]);
 
         var run = await CliRunner.RunAsync("blender", "export", package, "a_test", scratch.PathOf("out.blend"));
 
@@ -165,7 +158,7 @@ public class BlenderCommandTests
     public async Task Export_ClipWithAnotherTickLength_IsRefused()
     {
         using var scratch = new Scratch();
-        var key = new ResourceKey(ClipResource.TypeId, 0, FNV64CLIP.GetHash("a_test"));
+        var key = new ResourceKey(ClipResource.TypeId, 0, FnvHash.Fnv64Lower("a_test"));
         var clip = new ClipResource(key, ClipTestData.BuildClipBytes("a_test", 4, []));
         clip.CodecData.TickLength = 0.05f;
         var package = await TestPackages.CreateAsync(scratch.PathOf("clip.package"), [new(key, clip.Data.ToArray())]);
@@ -307,6 +300,131 @@ public class BlenderCommandTests
     }
 
     [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task Export_OutputFolderThatTakesNoNewFile_FailsBeforeBlender()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the test takes the write permission of a folder away");
+        Assert.SkipWhen(Environment.IsPrivilegedProcess, "a privileged process writes to every folder");
+        using var scratch = new Scratch();
+        var package = await ClipPackageAsync(scratch.PathOf("clip.package"), "a_test", withRig: true);
+        var folder = scratch.PathOf("readonly");
+        Directory.CreateDirectory(folder);
+        File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            var run = await CliRunner.RunAsync("blender", "export", package, "a_test", Path.Combine(folder, "out.blend"),
+                "--blender", "/no/such/blender");
+
+            run.ExitCode.Should().Be(ExitCodes.Failure);
+            run.Err.Should().StartWith("error: the folder of the output cannot be written: ").And.Contain(folder)
+                .And.NotContain("Blender");
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
+    [Fact]
+    public async Task Export_CheckOfTheOutput_LeavesNoFileBehind()
+    {
+        using var scratch = new Scratch();
+        var package = await ClipPackageAsync(scratch.PathOf("clip.package"), "a_test", withRig: true);
+        Directory.CreateDirectory(scratch.PathOf("out"));
+
+        var run = await CliRunner.RunAsync("blender", "export", package, "a_test", scratch.PathOf("out", "a.blend"),
+            "--blender", "/no/such/blender");
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Err.Should().Contain("/no/such/blender", "the output is fine, so the run goes on to the search for Blender");
+        Directory.GetFileSystemEntries(scratch.PathOf("out")).Should().BeEmpty();
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task ExportRig_RigsFolderWithAFolderThatCannotBeRead_WarnsAndGoesOn()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the test takes the permissions of a folder away");
+        Assert.SkipWhen(Environment.IsPrivilegedProcess, "a privileged process reads every folder");
+        using var scratch = new Scratch();
+        // The folder that cannot be read comes before the folder of the rig in the walk.
+        var locked = scratch.PathOf("rigs", "a-locked");
+        Directory.CreateDirectory(locked);
+        Directory.CreateDirectory(scratch.PathOf("rigs", "b-pack"));
+        await ClipPackageAsync(scratch.PathOf("rigs", "b-pack", "rig.package"), "a_other", withRig: true);
+        File.SetUnixFileMode(locked, UnixFileMode.None);
+        try
+        {
+            var run = await CliRunner.RunAsync("blender", "export-rig", "auRig", scratch.PathOf("out.blend"),
+                "--rigs", scratch.PathOf("rigs"), "--blender", "/no/such/blender");
+
+            run.Err.Should().Contain($"warning: the folder {locked} cannot be read, so its packages are not searched");
+            run.Err.Should().NotContain("rig auRig").And.Contain("/no/such/blender",
+                "the rig is found in the other folder, so the run goes on to the search for Blender");
+            run.Err.Split('\n').Count(l => l.Contains("cannot be read", StringComparison.Ordinal)).Should().Be(1,
+                "the folder is walked one time in a run");
+        }
+        finally
+        {
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
+    [Fact]
+    public async Task Export_ClipWithKeysAfterItsEnd_WarnsWithTheCount()
+    {
+        using var scratch = new Scratch();
+        TestBone[] bones =
+        [
+            new("b__ROOT__", -1, (0, 1, 0), (0, 0, 0, 1)),
+            new("b__Child__", 0, (0, 0.5f, 0), (0, 0, 0, 1)),
+        ];
+        // 4 ticks, and frames at ticks 0, 4 and 7: the last two are at or after the end.
+        var clip = ClipTestData.BuildClipBytes("a_late", 4,
+        [
+            new TestChannel(FnvHash.Fnv32Lower("b__Child__"), ClipSubTargetType.Orientation,
+                ClipChannelType.F4SuperHighPrecisionQuaternion, 0, 1,
+                [new TestFrame(0, 0, [0, 0, 0, 4095]), new TestFrame(4, 0, [0, 0, 0, 4095]), new TestFrame(7, 0, [0, 0, 0, 4095])]),
+        ]);
+        var package = await TestPackages.CreateAsync(scratch.PathOf("late.package"),
+        [
+            new(new ResourceKey(ClipResource.TypeId, 0, FnvHash.Fnv64Lower("a_late")), clip),
+            new(new ResourceKey(RigResource.TypeId, 0, FnvHash.Fnv64Lower("auRig")), ClipTestData.BuildRigBytes(bones)),
+        ]);
+
+        var run = await CliRunner.RunAsync("blender", "export", package, "a_late", scratch.PathOf("out.blend"),
+            "--blender", "/no/such/blender");
+
+        run.Err.Should().Contain(
+            $"warning: clip {TestClipKey("a_late")}: 2 keys lie at or after the end of the clip (4 ticks); they are not exported");
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task Export_BlenderThatDoesNotFinish_NamesTheTimeoutOption()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the fake Blender is a shell script");
+        using var scratch = new Scratch();
+        var package = await ClipPackageAsync(scratch.PathOf("clip.package"), "a_test", withRig: true);
+        // Answers --version as Blender does, and never finishes a script run.
+        var fake = scratch.PathOf("blender");
+        await File.WriteAllTextAsync(fake,
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'Blender 5.3.1'; exit 0; fi\necho 'working on it'\nexec sleep 600\n");
+        File.SetUnixFileMode(fake, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var output = scratch.PathOf("out.blend");
+
+        var run = await CliRunner.RunAsync("blender", "export", package, "a_test", output, "--timeout", "1",
+            "--blender", fake);
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Err.Should().Contain("error: Blender failed: Blender did not finish within 1 seconds (mode 'build') and was stopped.")
+            .And.Contain("  working on it", "the last lines of Blender show where it was")
+            .And.Contain("  use --timeout <seconds> for a longer limit (1 to 86400)");
+        File.Exists(output).Should().BeFalse();
+        Directory.GetFiles(scratch.Root, "*.tmp-*").Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Export_UnknownPrefix_AsksForRig()
     {
         using var scratch = new Scratch();
@@ -408,10 +526,54 @@ public class BlenderCommandTests
         File.Exists(output).Should().BeTrue();
     }
 
-    [Fact]
-    public void DanceClipName_HashesToTheGameInstance()
+    // The instances are the ones of these clips in the game (ClipNames_HaveTheInstanceOfTheGame reads them there). The
+    // legacy routine FNV64CLIP.GetHash gives another value for the second name (an actor that is not 'a') and for the
+    // third and fourth (a hash with the top bit set).
+    [Theory]
+    [InlineData(DanceName, DanceInstance)]
+    [InlineData("c_motive_bladder_idle_dance_x", 0x777E318A4D1876B2)]
+    [InlineData("a_react_dislike_handsOnFace_seated_x", 0xD2C0CED507689BE1)]
+    [InlineData("a2o_bathtub_mermaid_takeBath_getIn_jets_bathtub", 0x8D4314F46096231F)]
+    public void ClipInstanceOf_IsTheHashOfTheLowerCaseName(string name, ulong instance)
     {
-        FNV64CLIP.GetHash(DanceName).Should().Be(DanceInstance);
+        BlenderCommand.ClipInstanceOf(name).Should().Be(instance);
+        BlenderCommand.ClipInstanceOf(name.ToUpperInvariant()).Should().Be(instance);
+    }
+
+    /// <summary>
+    /// The rule that turns a clip name into an instance, against the game: each clip of the base game full build that
+    /// has a name is stored under <see cref="BlenderCommand.ClipInstanceOf"/> of that name. The eight
+    /// <c>_secondaryMotion_additiveClip_*</c> clips are the only ones of a game install that are not.
+    /// </summary>
+    [Fact]
+    [Trait("Category", "RealData")]
+    public async Task ClipNames_HaveTheInstanceOfTheGame()
+    {
+        var gameDir = Environment.GetEnvironmentVariable(GameInstallLocator.EnvironmentVariable);
+        var game = string.IsNullOrWhiteSpace(gameDir) ? null : Path.Combine(gameDir, GameRelative);
+        Assert.SkipWhen(game is null || !File.Exists(game), $"{GameRelative} is not found (TS4TOOLS_GAME_DIR)");
+
+        int named = 0, child = 0, topBit = 0;
+        List<string> wrong = [];
+        await using var package = await DbpfPackage.OpenAsync(game!);
+        foreach (var entry in package.Resources.Where(e => e.Key.ResourceType == ClipResource.TypeId))
+        {
+            var clip = new ClipResource(entry.Key, (await package.GetResourceDataAsync(entry)).ToArray());
+            if (clip.ClipName.Length == 0 || clip.ClipName.StartsWith("_secondaryMotion_", StringComparison.Ordinal))
+                continue;
+            named++;
+            if (clip.ClipName.StartsWith("c_", StringComparison.Ordinal))
+                child++;
+            if (entry.Key.Instance >> 63 != 0)
+                topBit++;
+            if (BlenderCommand.ClipInstanceOf(clip.ClipName) != entry.Key.Instance)
+                wrong.Add($"{clip.ClipName} {entry.Key.Instance:X16}");
+        }
+
+        wrong.Should().BeEmpty();
+        named.Should().BeGreaterThan(9000);
+        child.Should().BeGreaterThan(100, "the rule must hold for an actor that is not 'a'");
+        topBit.Should().BeGreaterThan(1000, "the rule must hold for a hash with the top bit set");
     }
 
     [Fact]
@@ -469,7 +631,7 @@ public class BlenderCommandTests
         var package = await DancePackageAsync(game, scratch.PathOf("dance.package"));
         var blend = await ExportDanceAsync(blender, package, scratch.PathOf("dance.blend"));
         var output = scratch.PathOf("out.package");
-        ulong instance = FNV64CLIP.GetHash(name);
+        ulong instance = FnvHash.Fnv64Lower(name);
 
         var run = await CliRunner.RunAsync("blender", "import", blend, package, DanceKey, "--output", output,
             "--name", name, "--blender", blender);
@@ -510,7 +672,7 @@ public class BlenderCommandTests
         var gameInfo = new FileInfo(game);
         long length = gameInfo.Length;
         var written = gameInfo.LastWriteTimeUtc;
-        ulong instance = FNV64CLIP.GetHash(name);
+        ulong instance = FnvHash.Fnv64Lower(name);
 
         var run = await CliRunner.RunAsync("blender", "import", blend, package, DanceKey, "--output", output,
             "--base", game, "--name", name, "--blender", blender);
@@ -1081,7 +1243,7 @@ public class BlenderCommandTests
             scratch.PathOf("out.package"), "--blender", blender!);
 
         run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
-        run.Err.Should().Contain($"warning: no clip header {KeyFormat.Compact(new ResourceKey(ClipHeaderResource.TypeId, 0, FNV64CLIP.GetHash("a_test")))} was found for the clip, so the output has none");
+        run.Err.Should().Contain($"warning: no clip header {KeyFormat.Compact(new ResourceKey(ClipHeaderResource.TypeId, 0, FnvHash.Fnv64Lower("a_test")))} was found for the clip, so the output has none");
     }
 
     [Fact]
@@ -1149,7 +1311,7 @@ public class BlenderCommandTests
         Directory.CreateDirectory(scratch.PathOf("base", "full"));
         Directory.CreateDirectory(scratch.PathOf("base", "later"));
         await TestPackages.CreateAsync(scratch.PathOf("base", "full", "ClientFullBuild0.package"),
-            [new(new ResourceKey(ClipResource.TypeId, 0, FNV64CLIP.GetHash("a_test")), [1, 2, 3, 4])]);
+            [new(new ResourceKey(ClipResource.TypeId, 0, FnvHash.Fnv64Lower("a_test")), [1, 2, 3, 4])]);
         await ClipPackageAsync(scratch.PathOf("base", "later", "ClientDeltaBuild0.package"), "a_test", withRig: true);
 
         var run = await CliRunner.RunAsync("blender", "import", blend, package, "a_test", "--output",
@@ -1169,7 +1331,7 @@ public class BlenderCommandTests
         await File.WriteAllTextAsync(blend, "Blender does not start");
         var package = await TestPackages.StblPackageAsync(scratch.PathOf("mod.package"), 1);
         Directory.CreateDirectory(scratch.PathOf("base"));
-        var headerKey = new ResourceKey(ClipHeaderResource.TypeId, 0, FNV64CLIP.GetHash("a_test"));
+        var headerKey = new ResourceKey(ClipHeaderResource.TypeId, 0, FnvHash.Fnv64Lower("a_test"));
         await ClipPackageAsync(scratch.PathOf("base", "ClientDeltaBuild0.package"), "a_test", withRig: true,
             headerName: "a_test");
         var headers = await TestPackages.CreateAsync(scratch.PathOf("base", "ClipHeader.package"),
@@ -1193,7 +1355,7 @@ public class BlenderCommandTests
         Directory.CreateDirectory(scratch.PathOf("base"));
         var clipPackage = await ClipPackageAsync(scratch.PathOf("base", "ClientDeltaBuild0.package"), "a_test",
             withRig: true, headerName: "a_test_old_header");
-        var headerKey = new ResourceKey(ClipHeaderResource.TypeId, 0, FNV64CLIP.GetHash("a_test"));
+        var headerKey = new ResourceKey(ClipHeaderResource.TypeId, 0, FnvHash.Fnv64Lower("a_test"));
         await TestPackages.CreateAsync(scratch.PathOf("base", "ClipHeader.package"),
             [new(headerKey, ClipTestData.BuildClipBytes("a_test", 9, []))]);
         var blend = scratch.PathOf("test.blend");
@@ -1235,7 +1397,7 @@ public class BlenderCommandTests
 
     /// <summary>The compact key of the test clip with the name.</summary>
     private static string TestClipKey(string clipName) =>
-        KeyFormat.Compact(new ResourceKey(ClipResource.TypeId, 0, FNV64CLIP.GetHash(clipName)));
+        KeyFormat.Compact(new ResourceKey(ClipResource.TypeId, 0, FnvHash.Fnv64Lower(clipName)));
 
     /// <summary>The length, write time and bytes of a file, to show that a command did not change it.</summary>
     private static async Task<(long Length, DateTime Written, string Bytes)> FileStateAsync(string path)
@@ -1244,8 +1406,9 @@ public class BlenderCommandTests
         return (info.Length, info.LastWriteTimeUtc, Convert.ToHexString(await File.ReadAllBytesAsync(path)));
     }
 
+    // The IK sub-targets are one range of the enum, the range that ClipAnimation.ApplyTo removes.
     private static bool IsIk(ClipSubTargetType subTarget) =>
-        subTarget.ToString().StartsWith("IK", StringComparison.Ordinal);
+        subTarget is >= ClipSubTargetType.IKTargetWeightWorld and <= ClipSubTargetType.IKTargetOffsetOrientation10;
 
     private static string ChannelText(ClipChannel channel) =>
         $"{channel.Target:X8} {channel.SubTarget} {channel.ChannelType} {channel.Offset} {channel.Scale} {channel.Frames.Count}";
@@ -1334,13 +1497,8 @@ public class BlenderCommandTests
     }
 
     /// <summary>Runs the command with <paramref name="findGame"/> in place of the search for the game install.</summary>
-    private static async Task<int> RunWithGameAsync(Func<GameInstall?> findGame, params string[] args)
-    {
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
-        var context = CliApp.CreateContext(stdout, stderr, PathRedactor.None, CancellationToken.None);
-        return await BlenderCommand.RunAsync(ParsedArgs.Parse(BlenderCommand.Spec, args), context, findGame);
-    }
+    private static async Task<int> RunWithGameAsync(Func<GameInstall?> findGame, params string[] args) =>
+        (await RunWithGameCapturedAsync(findGame, args)).ExitCode;
 
     /// <summary>As <see cref="RunWithGameAsync"/>, and gives the output.</summary>
     private static async Task<CliRun> RunWithGameCapturedAsync(Func<GameInstall?> findGame, params string[] args)
@@ -1371,7 +1529,7 @@ public class BlenderCommandTests
             new TestChannel(FnvHash.Fnv32Lower("b__Child__"), ClipSubTargetType.Orientation, rotationType, 0, 1,
                 [new TestFrame(0, 0, indices)]),
         ]);
-        List<TestResource> resources = [new(new ResourceKey(ClipResource.TypeId, 0, FNV64CLIP.GetHash(clipName)), clip)];
+        List<TestResource> resources = [new(new ResourceKey(ClipResource.TypeId, 0, FnvHash.Fnv64Lower(clipName)), clip)];
         if (withRig)
         {
             resources.Add(new(new ResourceKey(RigResource.TypeId, 0, FnvHash.Fnv64Lower("auRig")), ClipTestData.BuildRigBytes(bones)));
@@ -1379,7 +1537,7 @@ public class BlenderCommandTests
         }
         if (headerName is not null)
         {
-            resources.Add(new(new ResourceKey(ClipHeaderResource.TypeId, 0, FNV64CLIP.GetHash(clipName)),
+            resources.Add(new(new ResourceKey(ClipHeaderResource.TypeId, 0, FnvHash.Fnv64Lower(clipName)),
                 ClipTestData.BuildClipBytes(headerName, 4, [])));
         }
         return await TestPackages.CreateAsync(path, resources);

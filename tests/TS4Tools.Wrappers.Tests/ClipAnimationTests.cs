@@ -81,6 +81,46 @@ public class ClipAnimationTests
     }
 
     [Fact]
+    public void FromClip_KeyAtOrAfterTheTickCount_IsLeftOutAndCounted()
+    {
+        // The file format has no rule that ties the tick of a frame to the tick count. A clip of 6 ticks with frames at
+        // ticks 0, 5, 6 and 9: the game never reaches the last two.
+        var clip = ClipTestData.CreateClip("late", 6,
+        [
+            new TestChannel(Hash("b__ROOT__"), ClipSubTargetType.Translation, ClipChannelType.F3, 0, 1,
+            [
+                new TestFrame(0, 0, [0, 0, 0]), new TestFrame(5, 0, [1, 1, 1]),
+                new TestFrame(6, 0, [0, 0, 0]), new TestFrame(9, 0, [1, 1, 1]),
+            ]),
+            // Every frame of this channel is after the end, so the bone has no scale channel in the animation.
+            new TestChannel(Hash("b__Spine0__"), ClipSubTargetType.Scale, ClipChannelType.F3, 0, 1,
+                [new TestFrame(7, 0, [1, 1, 1])]),
+        ], palette: [1f, 2f]);
+
+        var anim = ClipAnimation.FromClip(clip, TwoBoneRig());
+
+        anim.TickCount.Should().Be(6);
+        anim.KeysAfterEnd.Should().Be(3);
+        anim.Tracks.Should().ContainSingle();
+        anim.Tracks[0].Bone.Should().Be(0);
+        anim.Tracks[0].Translation!.Select(k => k.Tick).Should().Equal((ushort)0, (ushort)5);
+        anim.TranslationAt(0, 5).Should().Be((2f, 2f, 2f));
+        anim.ScaleAt(1, 5).Should().Be((1f, 1f, 1f), "a bone with no key in the clip is at rest");
+    }
+
+    [Fact]
+    public void FromClip_KeysInsideTheClip_CountsNone()
+    {
+        var clip = ClipTestData.CreateClip("inside", 6,
+        [
+            new TestChannel(Hash("b__ROOT__"), ClipSubTargetType.Translation, ClipChannelType.F3, 0, 1,
+                [new TestFrame(0, 0, [0, 0, 0]), new TestFrame(5, 0, [1, 1, 1])]),
+        ], palette: [1f, 2f]);
+
+        ClipAnimation.FromClip(clip, TwoBoneRig()).KeysAfterEnd.Should().Be(0);
+    }
+
+    [Fact]
     public void ValueAt_WithoutChannel_GivesRest()
     {
         var anim = ClipAnimation.FromClip(ClipTestData.CreateClip("empty", 4, []), TwoBoneRig());

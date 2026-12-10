@@ -39,6 +39,48 @@ public class BlenderLocatorTests
     }
 
     [Fact]
+    public async Task FindAsync_PathIsAFolder_SaysSo()
+    {
+        var folder = Directory.CreateTempSubdirectory("ts4tools-blender-folder-");
+        try
+        {
+            var act = () => BlenderLocator.FindAsync(folder.FullName, CancellationToken.None);
+
+            var ex = (await act.Should().ThrowAsync<BlenderNotFoundException>()).Which;
+            ex.Message.Should().Contain(folder.FullName).And.Contain("it is a folder")
+                .And.NotContain("does not exist");
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task FindAsync_FileWithoutExecutePermission_GivesTheReasonOfTheSystem()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no execute permission");
+        Assert.SkipWhen(Environment.IsPrivilegedProcess, "a privileged process starts any file");
+        var folder = Directory.CreateTempSubdirectory("ts4tools-blender-noexec-");
+        try
+        {
+            var file = Path.Combine(folder.FullName, "blender");
+            await File.WriteAllTextAsync(file, "#!/bin/sh\necho 'Blender 5.3.1'\n");
+            File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+
+            var act = () => BlenderLocator.FindAsync(file, CancellationToken.None);
+
+            var ex = (await act.Should().ThrowAsync<BlenderNotFoundException>()).Which;
+            ex.Message.Should().MatchRegex(@"the file cannot be started \(.+\)");
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task FindAsync_TooOld_Throws()
     {

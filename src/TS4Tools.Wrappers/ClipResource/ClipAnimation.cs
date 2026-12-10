@@ -17,23 +17,44 @@ public sealed record ClipRestBone(string Name, int Parent,
 /// <summary>The keys of one bone. A null list means that the bone has no such channel.</summary>
 public sealed record ClipBoneTrack(int Bone, IReadOnlyList<ClipKey>? Translation, IReadOnlyList<ClipKey>? Rotation, IReadOnlyList<ClipKey>? Scale);
 
-/// <summary>How <see cref="ClipAnimation.ApplyTo"/> treats a clip.</summary>
-/// <param name="KeepIk">Keep the IK channels of the clip unchanged; by default they are removed.</param>
-/// <param name="Tolerance">A bone without a channel in the clip gets one if a value differs from its rest value by more than this.</param>
-public sealed record ClipApplyOptions(bool KeepIk = false, float Tolerance = 1e-4f);
+/// <summary>How <see cref="ClipAnimation.ApplyTo"/> treats a clip. The properties are set by name, so that a new
+/// option does not change the code of a caller.</summary>
+public sealed record ClipApplyOptions
+{
+    /// <summary>Keep the IK channels of the clip unchanged; by default they are removed.</summary>
+    public bool KeepIk { get; init; }
 
-/// <summary>What <see cref="ClipAnimation.ApplyTo"/> changed.</summary>
-/// <param name="BoneChannelsWritten">Bone channels written: the replaced ones and the new ones.</param>
-/// <param name="IkChannelsRemoved">IK channels removed.</param>
-/// <param name="IkChannelsKept">IK channels kept (with <see cref="ClipApplyOptions.KeepIk"/>).</param>
-/// <param name="ChannelsKeptWithoutBone">Bone channels kept because their target is no bone of the animation (for example
-/// the root motion channels of a walk clip).</param>
-/// <param name="BaseTickCount">The tick count of the clip before the change.</param>
-/// <param name="FramesDroppedAfterEnd">Frames of kept channels (IK, no bone, other sub-targets) that lay at or after the
-/// new tick count and were dropped.</param>
-/// <param name="EventsAfterEnd">Events of the clip whose time lies after the new end. They are kept.</param>
-public sealed record ClipApplyResult(int BoneChannelsWritten, int IkChannelsRemoved, int IkChannelsKept, int ChannelsKeptWithoutBone,
-    int BaseTickCount = 0, int FramesDroppedAfterEnd = 0, int EventsAfterEnd = 0);
+    /// <summary>A bone without a channel in the clip gets one if a value differs from its rest value by more than this.</summary>
+    public float Tolerance { get; init; } = 1e-4f;
+}
+
+/// <summary>What <see cref="ClipAnimation.ApplyTo"/> changed. The properties are read by name, so that a new count does
+/// not change the code of a caller.</summary>
+public sealed record ClipApplyResult
+{
+    /// <summary>Bone channels written: the replaced ones and the new ones.</summary>
+    public int BoneChannelsWritten { get; init; }
+
+    /// <summary>IK channels removed.</summary>
+    public int IkChannelsRemoved { get; init; }
+
+    /// <summary>IK channels kept (with <see cref="ClipApplyOptions.KeepIk"/>).</summary>
+    public int IkChannelsKept { get; init; }
+
+    /// <summary>Bone channels kept because their target is no bone of the animation (for example the root motion
+    /// channels of a walk clip).</summary>
+    public int ChannelsKeptWithoutBone { get; init; }
+
+    /// <summary>The tick count of the clip before the change.</summary>
+    public int BaseTickCount { get; init; }
+
+    /// <summary>Frames of kept channels (IK, no bone, other sub-targets) that lay at or after the new tick count and
+    /// were dropped.</summary>
+    public int FramesDroppedAfterEnd { get; init; }
+
+    /// <summary>Events of the clip whose time lies after the new end. They are kept.</summary>
+    public int EventsAfterEnd { get; init; }
+}
 
 /// <summary>A rig's rest pose and the decoded keys of each bone of one clip.</summary>
 public sealed class ClipAnimation
@@ -53,6 +74,12 @@ public sealed class ClipAnimation
     /// <summary>The keys of the bones that the clip animates.</summary>
     public IReadOnlyList<ClipBoneTrack> Tracks { get; init; } = [];
 
+    /// <summary>
+    /// The number of keys that <see cref="FromClip"/> left out because their tick is at or after <see cref="TickCount"/>.
+    /// The game never reaches such a key. No clip of the game has one; a clip of a mod can.
+    /// </summary>
+    public int KeysAfterEnd { get; init; }
+
     /// <summary>Takes the rest pose from the bones of a rig. The result has no tracks.</summary>
     /// <exception cref="InvalidDataException">The rig is not in the clear format, so it has no bones to read.</exception>
     public static ClipAnimation FromRig(RigResource rig)
@@ -65,7 +92,9 @@ public sealed class ClipAnimation
 
     /// <summary>
     /// Decodes the bone channels of a clip. A channel belongs to the bone whose <see cref="ClipRestBone.Hash"/> equals the
-    /// channel target. IK channels and channels whose target is no bone of the rig are ignored.
+    /// channel target. IK channels and channels whose target is no bone of the rig are ignored. A key at or after the
+    /// tick count of the clip is left out and counted in <see cref="KeysAfterEnd"/>: the file format has no rule that
+    /// ties the tick of a frame to the tick count, and an animation with such a key would be longer than its clip.
     /// </summary>
     /// <exception cref="NotSupportedException">A bone channel has a type that <see cref="ClipValueCodec"/> cannot decode.</exception>
     /// <exception cref="InvalidDataException">The clip codec data is not structured, or a channel is not valid.</exception>
@@ -85,6 +114,7 @@ public sealed class ClipAnimation
         var translation = new Dictionary<int, ClipKey[]>();
         var rotation = new Dictionary<int, ClipKey[]>();
         var scale = new Dictionary<int, ClipKey[]>();
+        int keysAfterEnd = 0;
         foreach (var channel in codec.Channels)
         {
             var target = channel.SubTarget switch
@@ -99,15 +129,25 @@ public sealed class ClipAnimation
             var keys = ClipValueCodec.Decode(channel, codec.F1Palette);
             if (channel.SubTarget == ClipSubTargetType.Orientation && ClipChannel.GetCount(channel.ChannelType) == 3)
                 throw new InvalidDataException($"The rotation channel of bone {bones[bone].Name} has the three-value type {channel.ChannelType}.");
-            target.TryAdd(bone, keys);
+            // A second channel for the same bone and sub-target is not read, so its keys are not counted.
+            if (target.ContainsKey(bone))
+                continue;
+            int inRange = keys.Count(k => k.Tick < codec.NumTicks);
+            if (inRange < keys.Length)
+            {
+                keysAfterEnd += keys.Length - inRange;
+                keys = [.. keys.Where(k => k.Tick < codec.NumTicks)];
+            }
+            target.Add(bone, keys);
         }
 
         var tracks = new List<ClipBoneTrack>();
         for (int i = 0; i < bones.Length; i++)
         {
-            translation.TryGetValue(i, out var t);
-            rotation.TryGetValue(i, out var r);
-            scale.TryGetValue(i, out var s);
+            // A channel whose keys were all left out has no value to hold, so the bone has no such channel here.
+            var t = translation.GetValueOrDefault(i) is { Length: > 0 } tk ? tk : null;
+            var r = rotation.GetValueOrDefault(i) is { Length: > 0 } rk ? rk : null;
+            var s = scale.GetValueOrDefault(i) is { Length: > 0 } sk ? sk : null;
             if (t is not null || r is not null || s is not null)
                 tracks.Add(new ClipBoneTrack(i, t, r, s));
         }
@@ -119,6 +159,7 @@ public sealed class ClipAnimation
             TickLength = codec.TickLength,
             Bones = bones,
             Tracks = tracks,
+            KeysAfterEnd = keysAfterEnd,
         };
     }
 
@@ -264,7 +305,16 @@ public sealed class ClipAnimation
         // Half a tick of tolerance: an event at the last tick is not after the end.
         float end = clip.Duration + TickLength / 2;
         int eventsAfterEnd = clip.ClipEvents.Count(e => e.Timecode > end);
-        return new ClipApplyResult(written.Count, ikRemoved, ikKept, keptWithoutBone, baseTicks, framesDropped, eventsAfterEnd);
+        return new ClipApplyResult
+        {
+            BoneChannelsWritten = written.Count,
+            IkChannelsRemoved = ikRemoved,
+            IkChannelsKept = ikKept,
+            ChannelsKeptWithoutBone = keptWithoutBone,
+            BaseTickCount = baseTicks,
+            FramesDroppedAfterEnd = framesDropped,
+            EventsAfterEnd = eventsAfterEnd,
+        };
     }
 
     /// <summary>Removes the frames of a kept channel that start at or after <paramref name="tickCount"/>, except the

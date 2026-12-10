@@ -14,7 +14,7 @@ namespace TS4Tools.Cli.Commands;
 /// <summary><c>ts4tools blender &lt;action&gt; ...</c>: work with Blender (4.5 or later).</summary>
 internal static class BlenderCommand
 {
-    private const int DefaultTimeoutSeconds = 600;
+    private static readonly int DefaultTimeoutSeconds = (int)BlenderRunner.DefaultTimeout.TotalSeconds;
     private const int MaxTimeoutSeconds = 86400;
     private const string ClipHeaderPackage = "ClipHeader.package";
     private const ushort ZlibCompression = 0x5A42;
@@ -76,6 +76,10 @@ internal static class BlenderCommand
         that lie after the new end (they are kept). The one line on stdout of import is
         'Wrote <new.package>: <key>, <ticks> ticks, <n> bone channels'.
 
+        A clip name stands for the instance that the game gives a clip of that name: the FNV-64
+        hash of the lower-case name. A folder that cannot be read gets a warning, and the search
+        goes on with the other folders.
+
         This is the only command that needs Blender. The tool looks for it in this order, and uses the
         first place that is given:
           1. --blender <path>
@@ -133,13 +137,13 @@ internal static class BlenderCommand
                 throw new UsageException($"option {option} is not used by 'blender {action}'");
         }
 
-        var game = new Lazy<GameInstall?>(findGame);
+        var sources = new Sources(findGame, context);
         return action switch
         {
             "check" => await CheckAsync(args, context).ConfigureAwait(false),
-            "export" => await ExportAsync(args, context, game).ConfigureAwait(false),
-            "export-rig" => await ExportRigAsync(args, context, game).ConfigureAwait(false),
-            _ => await ImportAsync(args, context, game).ConfigureAwait(false),
+            "export" => await ExportAsync(args, context, sources).ConfigureAwait(false),
+            "export-rig" => await ExportRigAsync(args, context, sources).ConfigureAwait(false),
+            _ => await ImportAsync(args, context, sources).ConfigureAwait(false),
         };
     }
 
@@ -162,23 +166,24 @@ internal static class BlenderCommand
         }
     }
 
-    private static async Task<int> ExportAsync(ParsedArgs args, CliContext context, Lazy<GameInstall?> game)
+    private static async Task<int> ExportAsync(ParsedArgs args, CliContext context, Sources sources)
     {
         var p = args.Positionals;
         if (p.Count is not (3 or 4))
             throw new UsageException("'blender export' needs [<package>] <clip> <out.blend>");
         string? package = p.Count == 4 ? p[1] : null;
-        var clipKey = ParseKeyOrName(p[^2], ClipResource.TypeId, FNV64CLIP.GetHash, "clip");
+        var clipKey = ParseKeyOrName(p[^2], ClipResource.TypeId, ClipInstanceOf, "clip");
         var timeout = ParseTimeout(args);
-        var output = CheckOutput(p[^1], args);
+        var output = CheckOutput(p[^1], args, context);
 
-        var (clipPackage, clipFrom, clipData) = await FindClipAsync(package, clipKey, context, game).ConfigureAwait(false);
+        var (clipPackage, clipFrom, clipData) = await FindClipAsync(package, clipKey, context, sources).ConfigureAwait(false);
         string compact = KeyFormat.Compact(clipKey);
         var clip = new ClipResource(clipKey, clipData);
         if (!clip.IsValid)
             throw new CliException($"clip {compact} in {clipFrom} does not parse; it is not a valid clip");
         // Blender plays the file at 30 frames per second, one frame for each tick, and import refuses another rate.
-        if (clip.CodecData.HasStructuredData && !(Math.Abs(clip.CodecData.TickLength - 1f / 30f) <= 1e-6f))
+        // The library has the same rule (BlenderClipExchange.BuildAsync); the check is here too, before the rig search.
+        if (clip.CodecData.HasStructuredData && !BlenderClipExchange.HasExchangeTicks(clip.CodecData.TickLength))
         {
             throw new CliException(string.Create(CultureInfo.InvariantCulture,
                 $"clip {compact}: its tick is {clip.CodecData.TickLength} seconds; export needs a clip with ticks of 1/30 second"));
@@ -197,9 +202,9 @@ internal static class BlenderCommand
             context.Err.WriteLine($"note: rig {rig.Label} (the actor '{actor}' of the clip name)");
         }
 
-        var (rigFrom, rigData) = await FindRigAsync(rig, clipPackage is null ? [] : [clipPackage], args, context, game)
+        var (rigFrom, rigData) = await FindRigAsync(rig, clipPackage is null ? [] : [clipPackage], args, context, sources)
             .ConfigureAwait(false);
-        CheckNotAnInput(output, [clipFrom, rigFrom, .. RigsPackages(args)]);
+        CheckNotAnInput(output, [clipFrom, rigFrom, .. RigsPackages(args, sources)]);
         ClipAnimation animation;
         try
         {
@@ -209,20 +214,25 @@ internal static class BlenderCommand
         {
             throw new CliException($"clip {compact}: {context.Redactor.Redact(ex.Message)}");
         }
-        return await BuildAsync(animation, output, timeout, args, context).ConfigureAwait(false);
+        if (animation.KeysAfterEnd > 0)
+        {
+            context.Warn(string.Create(CultureInfo.InvariantCulture,
+                $"clip {compact}: {animation.KeysAfterEnd} keys lie at or after the end of the clip ({animation.TickCount} ticks); they are not exported"));
+        }
+        return await BuildAsync(animation, output, timeout, args, context, $"clip {compact}").ConfigureAwait(false);
     }
 
-    private static async Task<int> ExportRigAsync(ParsedArgs args, CliContext context, Lazy<GameInstall?> game)
+    private static async Task<int> ExportRigAsync(ParsedArgs args, CliContext context, Sources sources)
     {
         var p = args.Positionals;
         if (p.Count != 3)
             throw new UsageException("'blender export-rig' needs <rig> <out.blend>");
         var rig = ParseRig(p[1]);
         var timeout = ParseTimeout(args);
-        var output = CheckOutput(p[2], args);
+        var output = CheckOutput(p[2], args, context);
 
-        var (rigFrom, rigData) = await FindRigAsync(rig, [], args, context, game).ConfigureAwait(false);
-        CheckNotAnInput(output, [rigFrom, .. RigsPackages(args)]);
+        var (rigFrom, rigData) = await FindRigAsync(rig, [], args, context, sources).ConfigureAwait(false);
+        CheckNotAnInput(output, [rigFrom, .. RigsPackages(args, sources)]);
         ClipAnimation animation;
         try
         {
@@ -232,7 +242,7 @@ internal static class BlenderCommand
         {
             throw new CliException($"rig {rig.Label}: {context.Redactor.Redact(ex.Message)}");
         }
-        return await BuildAsync(animation, output, timeout, args, context).ConfigureAwait(false);
+        return await BuildAsync(animation, output, timeout, args, context, $"rig {rig.Label}").ConfigureAwait(false);
     }
 
     /// <summary>
@@ -240,7 +250,7 @@ internal static class BlenderCommand
     /// <c>&lt;package&gt;</c> with the result. Every package is read and every check is made before Blender starts. The
     /// save is the one of <c>replace --output</c> (<see cref="PackageFiles.WriteEditedCopyAsync"/>).
     /// </summary>
-    private static async Task<int> ImportAsync(ParsedArgs args, CliContext context, Lazy<GameInstall?> game)
+    private static async Task<int> ImportAsync(ParsedArgs args, CliContext context, Sources sources)
     {
         var ct = context.CancellationToken;
         var p = args.Positionals;
@@ -248,7 +258,7 @@ internal static class BlenderCommand
             throw new UsageException("'blender import' needs <in.blend> <package> <clip> --output <new.package>");
         string blend = p[1];
         string package = p[2];
-        var clipKey = ParseKeyOrName(p[3], ClipResource.TypeId, FNV64CLIP.GetHash, "clip");
+        var clipKey = ParseKeyOrName(p[3], ClipResource.TypeId, ClipInstanceOf, "clip");
         string output = args.Get("--output")
             ?? throw new UsageException("'blender import' needs --output <new.package>: it never changes <package>");
         string? name = args.Get("--name");
@@ -260,13 +270,13 @@ internal static class BlenderCommand
             throw new UsageException("cannot tell whether --output is the same file as <package>; choose another output file");
         if (match == FileMatch.Same)
             throw new UsageException("--output is the same file as <package>; import never changes its input package");
-        CheckOutput(output, args);
+        CheckOutput(output, args, context);
         if (!File.Exists(blend))
             throw new CliException($"file not found: {blend}");
         CheckNotAnInput(output, [blend]);
 
         string compact = KeyFormat.Compact(clipKey);
-        var found = await FindBaseClipAsync(package, clipKey, args, context, game).ConfigureAwait(false);
+        var found = await FindBaseClipAsync(package, clipKey, args, context, sources).ConfigureAwait(false);
         var clip = new ClipResource(clipKey, found.Data);
         if (!clip.IsValid)
             throw new CliException($"clip {compact} in {found.Package} is not a valid clip");
@@ -278,7 +288,7 @@ internal static class BlenderCommand
         // With --force the output would replace an input: the package of the clip or of its header (a game package
         // when the clip came from the game), or a package of a --base path.
         List<string> inputs =
-            [found.Package, .. ListPaths(args.Get("--base")).SelectMany(b => PackageFiles.PackagesOf(b, "--base"))];
+            [found.Package, .. ListPaths(args.Get("--base")).SelectMany(b => sources.Of(b, "--base"))];
         if (headerFound is { } h)
             inputs.Add(h.Package);
         CheckNotAnInput(output, inputs);
@@ -308,7 +318,7 @@ internal static class BlenderCommand
         ClipApplyResult result;
         try
         {
-            result = content.Animation.ApplyTo(clip, new ClipApplyOptions(KeepIk: args.Has("--keep-ik")));
+            result = content.Animation.ApplyTo(clip, new ClipApplyOptions { KeepIk = args.Has("--keep-ik") });
             if (header is not null)
                 ClipAnimation.ApplyToHeader(header, clip);
         }
@@ -320,7 +330,7 @@ internal static class BlenderCommand
         var newKey = clipKey;
         if (name is not null)
         {
-            newKey = clipKey with { Instance = FNV64CLIP.GetHash(name) };
+            newKey = clipKey with { Instance = ClipInstanceOf(name) };
             clip.ClipName = name;
             clip.CodecData.ClipName = name;
             if (header is not null)
@@ -390,7 +400,7 @@ internal static class BlenderCommand
     /// without <c>--base</c>, from the game install (with a note line).
     /// </summary>
     private static async Task<BaseClip> FindBaseClipAsync(string package, ResourceKey key, ParsedArgs args,
-        CliContext context, Lazy<GameInstall?> game)
+        CliContext context, Sources sources)
     {
         if (await ReadFromPackageAsync(package, key, context.CancellationToken).ConfigureAwait(false) is { } data)
             return new BaseClip(package, data, [package]);
@@ -402,46 +412,41 @@ internal static class BlenderCommand
             foreach (var path in ListPaths(list))
             {
                 searched.Add(path);
-                if (await FindInPackagesAsync(PackageFiles.PackagesInGameOrder(path, "--base"), key, context)
+                if (await FindInPackagesAsync(sources.Of(path, "--base"), key, context)
                         .ConfigureAwait(false) is { } found)
                 {
                     return new BaseClip(found.Package, found.Data,
-                        HeaderPackages(found.Package, Directory.Exists(path) ? [path] : []));
+                        HeaderPackages(found.Package, Directory.Exists(path) ? [path] : [], sources));
                 }
             }
             throw new CliException($"{where} not found in {string.Join(", ", searched)}");
         }
 
         string advice = $"give --base <path> or set {GameInstallLocator.EnvironmentVariable}";
-        var install = game.Value
+        var install = sources.Game
             ?? throw new CliException($"{where} not found in {package}, and {NoGameFolderHere()}; {advice}");
-        var fromGame = await FindInPackagesAsync(GamePackages(install), key, context).ConfigureAwait(false)
+        var fromGame = await FindInPackagesAsync(sources.OfGame(install), key, context).ConfigureAwait(false)
             ?? throw new CliException($"{where} not found in {package} or in the game folder {install.Path} ({install.Source}); {advice}");
         context.Err.WriteLine($"note: {where} from {fromGame.Package} in the game folder {install.Path} ({install.Source})");
-        return new BaseClip(fromGame.Package, fromGame.Data, HeaderPackages(fromGame.Package, install.Roots));
+        return new BaseClip(fromGame.Package, fromGame.Data, HeaderPackages(fromGame.Package, install.Roots, sources));
     }
 
     /// <summary>
     /// The packages that can hold the clip header of a clip in <paramref name="clipPackage"/>, in the order of the game
-    /// (<see cref="PackageFiles.InGameOrder"/>): the ClipHeader.package files below <paramref name="folders"/> (priority
+    /// (<see cref="GamePackages.InGameOrder"/>): the ClipHeader.package files below <paramref name="folders"/> (priority
     /// -15) before the package of the clip (a delta or full build, -20 or -30). Without folders, only the package of the
     /// clip. The game keeps most headers with their clip and in ClipHeader.package files (see ClipHeaderResource); other
-    /// packages are not searched, so that a clip with no header does not open every package of the game.
+    /// packages are not searched, so that a clip with no header does not open every package of the game. The folders
+    /// are not walked again: the list of each one is the list of the search for the clip.
     /// </summary>
-    private static IEnumerable<string> HeaderPackages(string clipPackage, IReadOnlyList<string> folders)
+    private static IEnumerable<string> HeaderPackages(string clipPackage, IReadOnlyList<string> folders, Sources sources)
     {
         if (folders.Count == 0)
             return [clipPackage];
-        var options = new EnumerationOptions
-        {
-            MatchCasing = MatchCasing.CaseInsensitive,
-            RecurseSubdirectories = true,
-            IgnoreInaccessible = true,
-        };
         var clipFull = Path.GetFullPath(clipPackage);
-        var headers = folders.SelectMany(f => Directory.EnumerateFiles(f, ClipHeaderPackage, options))
+        var headers = folders.SelectMany(sources.Below).Where(GamePackages.IsClipHeaderPackage)
             .Where(f => !string.Equals(Path.GetFullPath(f), clipFull, StringComparison.Ordinal));
-        return PackageFiles.InGameOrder([.. headers, clipPackage]).Distinct(StringComparer.Ordinal);
+        return GamePackages.InGameOrder([.. headers, clipPackage]).Distinct(StringComparer.Ordinal);
     }
 
     /// <summary>The first clip header with the key in <paramref name="packages"/>, parsed, and its package, or null when
@@ -464,8 +469,10 @@ internal static class BlenderCommand
         return header.IsValid ? (found.Package, header) : throw new CliException($"{where} is not a valid clip header");
     }
 
+    /// <summary>Writes the animation as a .blend. <paramref name="what"/> names the source in an error ("clip ..",
+    /// "rig ..").</summary>
     private static async Task<int> BuildAsync(ClipAnimation animation, string output, TimeSpan timeout,
-        ParsedArgs args, CliContext context)
+        ParsedArgs args, CliContext context, string what)
     {
         if (await FindBlenderAsync(args, context).ConfigureAwait(false) is not { } runner)
             return ExitCodes.Failure;
@@ -478,6 +485,11 @@ internal static class BlenderCommand
         {
             ReportBlenderFailure(ex, context);
             return ExitCodes.Failure;
+        }
+        catch (InvalidDataException ex)
+        {
+            // A value that the exchange file cannot hold, for example a rest pose or a key that is not a finite number.
+            throw new CliException($"{what}: {context.Redactor.Redact(ex.Message)}");
         }
 
         context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
@@ -509,7 +521,21 @@ internal static class BlenderCommand
         context.Err.WriteLine("error: Blender failed: " + lines[0]);
         foreach (var line in lines.Skip(1))
             context.Err.WriteLine("  " + line);
+        if (ex.TimedOut)
+            context.Err.WriteLine($"  use --timeout <seconds> for a longer limit (1 to {MaxTimeoutSeconds})");
     }
+
+    /// <summary>
+    /// The instance of a clip name: FNV-64 of the lower-case name, as <see cref="AsmDocument.ClipInstancesOf"/> gives.
+    /// Planned difference from legacy: s4pe computes the instance of a clip with FNV64CLIP.GetHash
+    /// (legacy_references/Sims4Tools/CS System Classes/FNVHash.cs lines 153-196), which clears the top bit and, for an
+    /// actor other than 'a' and 'o', hashes the name with the prefix 'a' and puts the age of the actor into the top
+    /// bits. The game does not: of the 51,722 clips of a game install, 51,587 have the plain hash of their name as
+    /// their instance, and FNV64CLIP gives that value for 13,837 of them only (the names with the actors 'a' and 'o'
+    /// whose hash has no top bit). A state machine names a clip by its name, so a clip under the legacy instance is
+    /// never played. BlenderCommandTests.ClipNames_HaveTheInstanceOfTheGame keeps this rule against the game.
+    /// </summary>
+    internal static ulong ClipInstanceOf(string name) => AsmDocument.ClipInstancesOf(name).Hash;
 
     /// <summary>A rig to look for: the text that names it in messages, and its key.</summary>
     private sealed record RigRef(string Label, ResourceKey Key);
@@ -564,16 +590,31 @@ internal static class BlenderCommand
     }
 
     /// <summary>Refuses an output that is a folder, an existing file without <c>--force</c>, or a path whose folder does
-    /// not exist. Runs before Blender starts.</summary>
-    private static string CheckOutput(string output, ParsedArgs args)
+    /// not exist or takes no new file. Runs before Blender starts, so that a run of Blender is not lost to an output
+    /// that cannot be written.</summary>
+    private static string CheckOutput(string output, ParsedArgs args, CliContext context)
     {
         if (Directory.Exists(output))
             throw new CliException($"the output is a folder: {output}");
         if (File.Exists(output) && !args.Has("--force"))
             throw new CliException($"output exists: {output} (use --force to overwrite)");
         var folder = Path.GetDirectoryName(Path.GetFullPath(output));
-        if (folder is not null && !Directory.Exists(folder))
+        if (folder is null)
+            return output;
+        if (!Directory.Exists(folder))
             throw new CliException($"the folder of the output does not exist: {folder}");
+        // The output is written as a new file beside its final name and renamed, so the folder must take a new file.
+        // The probe has the form of that name; it is empty and is deleted when it closes.
+        string probe = Path.GetFullPath(output) + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
+        try
+        {
+            using var stream = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1,
+                FileOptions.DeleteOnClose);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new CliException($"the folder of the output cannot be written: {folder} ({context.Redactor.Redact(ex.Message)})");
+        }
         return output;
     }
 
@@ -599,14 +640,14 @@ internal static class BlenderCommand
         list is null ? [] : list.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
     /// <summary>Every package file of each <c>--rigs</c> path.</summary>
-    private static IEnumerable<string> RigsPackages(ParsedArgs args) =>
-        ListPaths(args.Get("--rigs")).SelectMany(r => PackageFiles.PackagesOf(r, "--rigs"));
+    private static IEnumerable<string> RigsPackages(ParsedArgs args, Sources sources) =>
+        ListPaths(args.Get("--rigs")).SelectMany(r => sources.Of(r, "--rigs"));
 
     private static TimeSpan ParseTimeout(ParsedArgs args)
     {
         var text = args.Get("--timeout");
         if (text is null)
-            return TimeSpan.FromSeconds(DefaultTimeoutSeconds);
+            return BlenderRunner.DefaultTimeout;
         if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int seconds)
             || seconds < 1 || seconds > MaxTimeoutSeconds)
             throw new UsageException($"--timeout must be a whole number of seconds from 1 to {MaxTimeoutSeconds}: '{text}'");
@@ -616,7 +657,7 @@ internal static class BlenderCommand
     /// <summary>The clip from <paramref name="package"/>, or, without one, from the game install. Package is
     /// <paramref name="package"/>; From is the package that holds the clip.</summary>
     private static async Task<(string? Package, string From, byte[] Data)> FindClipAsync(string? package, ResourceKey key,
-        CliContext context, Lazy<GameInstall?> game)
+        CliContext context, Sources sources)
     {
         string compact = KeyFormat.Compact(key);
         if (package is not null)
@@ -627,9 +668,9 @@ internal static class BlenderCommand
                 : throw new CliException($"clip {compact} not found in {package}");
         }
 
-        var install = game.Value
+        var install = sources.Game
             ?? throw new CliException($"clip {compact}: {NoGameFolderHere()}; give the package of the clip, or set {GameInstallLocator.EnvironmentVariable}");
-        var found = await FindInPackagesAsync(GamePackages(install), key, context).ConfigureAwait(false)
+        var found = await FindInPackagesAsync(sources.OfGame(install), key, context).ConfigureAwait(false)
             ?? throw new CliException($"clip {compact} not found in the game folder {install.Path} ({install.Source})");
         context.Err.WriteLine($"note: clip {compact} from {found.Package}");
         return (null, found.Package, found.Data);
@@ -640,7 +681,7 @@ internal static class BlenderCommand
     /// <c>--rigs</c>, from the game install. Returns the package that holds the rig, and its data.
     /// </summary>
     private static async Task<(string Package, byte[] Data)> FindRigAsync(RigRef rig, IReadOnlyList<string> first, ParsedArgs args,
-        CliContext context, Lazy<GameInstall?> game)
+        CliContext context, Sources sources)
     {
         List<string> searched = [];
         foreach (var package in first)
@@ -657,21 +698,21 @@ internal static class BlenderCommand
             foreach (var path in ListPaths(list))
             {
                 searched.Add(path);
-                if (await FindInPackagesAsync(PackageFiles.PackagesInGameOrder(path, "--rigs"), rig.Key, context)
+                if (await FindInPackagesAsync(sources.Of(path, "--rigs"), rig.Key, context)
                         .ConfigureAwait(false) is { } found)
                     return found;
             }
             throw new CliException($"{where} not found in {string.Join(", ", searched)}; {advice}");
         }
 
-        var install = game.Value;
+        var install = sources.Game;
         if (install is null)
         {
             string inPackage = searched.Count > 0 ? $" in {string.Join(", ", searched)}" : "";
             throw new CliException($"{where} not found{inPackage}, and {NoGameFolderHere()}; {advice}");
         }
         searched.Add($"the game folder {install.Path}");
-        var fromGame = await FindInPackagesAsync(GamePackages(install), rig.Key, context).ConfigureAwait(false)
+        var fromGame = await FindInPackagesAsync(sources.OfGame(install), rig.Key, context).ConfigureAwait(false)
             ?? throw new CliException($"{where} not found in {string.Join(", ", searched)}; {advice}");
         context.Err.WriteLine($"note: rig {rig.Label} from the game folder {install.Path} ({install.Source})");
         return fromGame;
@@ -693,11 +734,49 @@ internal static class BlenderCommand
         return "no game folder was found";
     }
 
-    /// <summary>The packages of the game below each of <see cref="GameInstall.Roots"/>, in the order of the game
-    /// (<see cref="PackageFiles.InGameOrder"/>): the first package that holds a key has the copy that the game uses.</summary>
-    private static IReadOnlyList<string> GamePackages(GameInstall install) =>
-        PackageFiles.InGameOrder(install.Roots.SelectMany(
-            root => Directory.EnumerateFiles(root, "*.package", SearchOption.AllDirectories)));
+    /// <summary>
+    /// What one run knows about the places that it reads: the game install, which is looked for one time, and the
+    /// packages below each folder, which is walked one time. A folder that cannot be read gets one warning line and the
+    /// walk goes on, so that one such folder does not hide the packages of the others.
+    /// </summary>
+    private sealed class Sources(Func<GameInstall?> findGame, CliContext context)
+    {
+        private readonly Lazy<GameInstall?> _game = new(findGame);
+        private readonly Dictionary<string, IReadOnlyList<string>> _byFolder = new(StringComparer.Ordinal);
+
+        /// <summary>The game install, or null when there is none.</summary>
+        public GameInstall? Game => _game.Value;
+
+        /// <summary>The packages below a folder, in the order of the game (<see cref="GamePackages.InGameOrder"/>): the
+        /// first package that holds a key has the copy that the game uses.</summary>
+        public IReadOnlyList<string> Below(string folder)
+        {
+            string full = Path.GetFullPath(folder);
+            if (!_byFolder.TryGetValue(full, out var list))
+            {
+                list = GamePackages.InGameOrder(GamePackages.Below(folder, (unreadable, ex) => context.Warn(
+                    $"the folder {unreadable} cannot be read, so its packages are not searched: {context.Redactor.Redact(ex.Message)}")));
+                _byFolder.Add(full, list);
+            }
+            return list;
+        }
+
+        /// <summary>The packages of one path of a list option (<c>--rigs</c>, <c>--base</c>): the path itself when it
+        /// is a file, read as it is, else the packages below the folder (<see cref="Below"/>).</summary>
+        /// <exception cref="CliException">The path does not exist.</exception>
+        public IReadOnlyList<string> Of(string path, string option)
+        {
+            if (Directory.Exists(path))
+                return Below(path);
+            if (File.Exists(path))
+                return [path];
+            throw new CliException($"{option} path not found: {path}");
+        }
+
+        /// <summary>The packages below each of <see cref="GameInstall.Roots"/>, in the order of the game.</summary>
+        public IReadOnlyList<string> OfGame(GameInstall install) =>
+            install.Roots.Count == 1 ? Below(install.Roots[0]) : GamePackages.InGameOrder(install.Roots.SelectMany(Below));
+    }
 
     /// <summary>The data of the resource with the key in the package (the package must be valid), or null.</summary>
     private static async Task<byte[]?> ReadFromPackageAsync(string path, ResourceKey key, CancellationToken ct)

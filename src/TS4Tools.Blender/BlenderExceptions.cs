@@ -10,4 +10,9 @@ public sealed class BlenderNotFoundException(string message) : Exception(message
 
 /// <summary>The TS4Tools script in Blender failed, or Blender did not finish within the time limit. The message is the
 /// error text of the script, or the last lines of Blender's output.</summary>
-public sealed class BlenderScriptException(string message) : Exception(message);
+public sealed class BlenderScriptException(string message) : Exception(message)
+{
+    /// <summary>True when Blender did not finish within the time limit and was stopped. A caller that has a time limit
+    /// option can name it then.</summary>
+    public bool TimedOut { get; init; }
+}

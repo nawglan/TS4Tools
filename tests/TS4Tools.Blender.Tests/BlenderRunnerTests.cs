@@ -44,7 +44,35 @@ public class BlenderRunnerTests
 
         var act = () => runner.RunAsync("version", null, [], TimeSpan.FromMilliseconds(1), CancellationToken.None);
 
-        (await act.Should().ThrowAsync<BlenderScriptException>()).Which.Message.Should().Contain("did not finish");
+        var ex = (await act.Should().ThrowAsync<BlenderScriptException>()).Which;
+        ex.Message.Should().Contain("did not finish");
+        ex.TimedOut.Should().BeTrue("a caller with a time limit option names it then");
+    }
+
+    [Fact]
+    public void TimeoutMessage_SaysTheLimitAndGivesTheLastLines()
+    {
+        var lines = Enumerable.Range(1, 30).Select(i => $"line {i}").ToList();
+
+        var text = BlenderRunner.TimeoutMessage("read", TimeSpan.FromSeconds(600), lines).Split('\n');
+
+        text[0].Should().Be("Blender did not finish within 600 seconds (mode 'read') and was stopped.");
+        text.Should().HaveCount(21, "the last 20 lines show where Blender was");
+        text[1].Should().Be("line 11");
+        text[^1].Should().Be("line 30");
+        BlenderRunner.TimeoutMessage("read", TimeSpan.FromSeconds(1.5), []).Should()
+            .Be("Blender did not finish within 1.5 seconds (mode 'read') and was stopped.");
+    }
+
+    [Fact]
+    public async Task RunAsync_ScriptError_IsNotATimeout()
+    {
+        SkipWithoutBlender();
+        var runner = await BlenderTestEnv.RunnerAsync();
+
+        var act = () => runner.RunAsync("no-such-mode", null, [], BlenderRunner.DefaultTimeout, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<BlenderScriptException>()).Which.TimedOut.Should().BeFalse();
     }
 
     [Fact]

@@ -9,7 +9,9 @@ namespace TS4Tools.Blender;
 
 /// <summary>
 /// What a .blend holds. CurveKeyCounts: for each bone that has curves, the number of keys of its location,
-/// rotation_quaternion and scale curves (the largest count over the components).
+/// rotation_quaternion and scale curves (the largest count over the components). The counts are for diagnostics and
+/// for tests (they show which keys the file stores, where <see cref="Animation"/> has one key for each tick); no
+/// command reads them.
 /// </summary>
 /// <param name="Animation">The rest pose of the armature and, when there is an action, one key for each tick and
 /// bone, in game coordinates.</param>
@@ -68,14 +70,23 @@ public static partial class BlenderClipExchange
 
             if (!File.Exists(json))
                 throw new InvalidDataException("Blender finished but wrote no exchange file.");
-            ClipAnimation animation;
-            await using (var stream = File.OpenRead(json))
-                animation = BlenderExchange.Read(stream);
-            await using (var stream = File.OpenRead(json))
+            // One parse for the animation and for the three properties that only this class reads.
+            await using var stream = File.OpenRead(json);
+            JsonDocument document;
+            try
             {
-                using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken)
+                document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken)
                     .ConfigureAwait(false);
+            }
+            catch (JsonException e)
+            {
+                throw new InvalidDataException($"The exchange file is not valid JSON: {e.Message}", e);
+            }
+
+            using (document)
+            {
                 var root = document.RootElement;
+                var animation = BlenderExchange.Read(root);
                 return new BlendContent(animation, ReadArmature(root), ReadAction(root), ReadCurveKeyCounts(root))
                 {
                     Warnings = warnings,
@@ -92,10 +103,16 @@ public static partial class BlenderClipExchange
     /// Builds a .blend with the rig of <paramref name="animation"/> and, when it has ticks, an action with its keys,
     /// in the layout of a Sims 4 Studio export: an armature object <c>rig</c>, an action with the clip name, 30 frames
     /// per second, one keyframe for each key with constant interpolation, the curves of a bone in a group with the bone
-    /// name. Writes <paramref name="blendPath"/> and replaces an existing file. Blender saves into a temporary folder
-    /// and the file is moved into place only after the run succeeded, so a failed run leaves an existing file as it was,
-    /// and Blender's backup copy (<c>.blend1</c>) of a replaced file is never made.
+    /// name. Writes <paramref name="blendPath"/> and replaces an existing file. Blender saves into a temporary folder,
+    /// so Blender's backup copy (<c>.blend1</c>) of a replaced file is never made. After the run succeeded, the file is
+    /// copied to a temporary name beside <paramref name="blendPath"/> and renamed into place. A failed run, and a copy
+    /// that fails (a full disk), leave an existing file as it was: the temporary folder of the system can be on another
+    /// file system, where a move is a copy over the old file.
     /// </summary>
+    /// <exception cref="ArgumentException">The animation has ticks that are not <see cref="TickLength"/> long. Blender
+    /// plays one frame for each tick at 30 frames per second, so another tick would play at the wrong speed.</exception>
+    /// <exception cref="InvalidDataException">The animation has a value that the exchange file cannot hold
+    /// (<see cref="BlenderExchange.Write"/>).</exception>
     /// <exception cref="BlenderScriptException">The script failed or Blender did not finish within
     /// <paramref name="timeout"/>.</exception>
     /// <exception cref="IOException">The file cannot be written.</exception>
@@ -105,7 +122,14 @@ public static partial class BlenderClipExchange
         ArgumentNullException.ThrowIfNull(runner);
         ArgumentNullException.ThrowIfNull(animation);
         ArgumentException.ThrowIfNullOrWhiteSpace(blendPath);
+        if (animation.TickCount > 0 && !HasExchangeTicks(animation.TickLength))
+        {
+            throw new ArgumentException(string.Create(CultureInfo.InvariantCulture,
+                $"The tick of the animation is {animation.TickLength} seconds; a .blend needs ticks of 1/30 second."),
+                nameof(animation));
+        }
         var target = Path.GetFullPath(blendPath);
+        var staged = target + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
 
         var folder = Directory.CreateTempSubdirectory("ts4tools-blend-build-");
         try
@@ -119,13 +143,30 @@ public static partial class BlenderClipExchange
 
             if (!File.Exists(built))
                 throw new BlenderScriptException("Blender finished but wrote no .blend file.");
-            File.Move(built, target, overwrite: true);
+            // The copy can fail half way; the rename inside one folder cannot leave half a file.
+            File.Copy(built, staged);
+            File.Move(staged, target, overwrite: true);
         }
         finally
         {
             DeleteFolder(folder);
+            try
+            {
+                File.Delete(staged);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Best effort: the file is gone after a rename, and is a leftover beside the target after a failure.
+            }
         }
     }
+
+    /// <summary>The length of one tick, in seconds, of an animation that a .blend can hold: one frame at 30 frames per
+    /// second.</summary>
+    public const float TickLength = 1f / 30f;
+
+    /// <summary>True when <paramref name="tickLength"/> is <see cref="TickLength"/>, within 1e-6 second.</summary>
+    public static bool HasExchangeTicks(float tickLength) => Math.Abs(tickLength - TickLength) <= 1e-6f;
 
     private static void DeleteFolder(DirectoryInfo folder)
     {

@@ -231,6 +231,8 @@ Where game data comes from:
   install. With `--rigs`, it does not look in the game install.
 - `import` reads the clip from `<package>`, else from each `--base` path. Without `--base`, it then reads the clip from
   the game install. With `--base`, it does not look in the game install.
+- A folder that the tool cannot read (no permission) does not stop the search. The tool writes one `warning:` line
+  with the folder and goes on with the other folders.
 
 The workflow (each command was run as shown, with the game on Steam):
 
@@ -252,13 +254,14 @@ note: rig auRig from the game folder <game> (Steam)
 Wrote adult.blend: 165 bones, 97 bones with curves, 166 ticks
 note: clip 6B20C4F3:00000000:2200D68D84C323C0 from <game>/Data/Client/ClientDeltaBuild0.package in the game folder <game> (Steam)
 note: removed 21 IK channels (use --keep-ik to keep them)
-Wrote out.package: 6B20C4F3:00000000:A100D68D84C323C0, 166 ticks, 131 bone channels
+Wrote out.package: 6B20C4F3:00000000:777E318A4D1876B2, 166 ticks, 131 bone channels
 ```
 
 What the `.blend` holds: one armature named `rig` with the game bone names, one action with the clip name, 30 frames
 per second, and frame 0 is tick 0. Only a bone that has a channel gets curves. It has no body mesh. The action has no
 manual frame range: its keys give the length of the clip. If no channel has a key at the last tick, export adds one key
-there with the value that holds.
+there with the value that holds. A key at or after the tick count of the clip is not exported, and a warning counts
+such keys. No clip of the game has one.
 
 How the packages relate:
 
@@ -271,6 +274,10 @@ How the packages relate:
 - `--name <clip name>` stores the clip under that name and under the instance of that name. If `<package>` holds the
   old clip, the output holds the old clip and the new one. A clip that comes from `--base` or the game is not copied.
   Without `--name`, the clip keeps its key.
+- The instance of a clip name is the FNV-64 hash of the lower-case name (`FnvHash.Fnv64Lower`), as the game stores
+  its clips and as a state machine finds them. In the example above, the output holds the clip under
+  `777E318A4D1876B2`, the instance of the game's own `c_motive_bladder_idle_dance_x`, so the mod replaces that clip.
+  The legacy routine `FNV64CLIP.GetHash` gives another value for most names, and the game does not use it.
 
 What `import` does:
 

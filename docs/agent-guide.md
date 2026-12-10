@@ -296,7 +296,7 @@ The Sims 4 uses FNV-1 (multiply, then xor; not FNV-1a) over the lower-cased ASCI
 
 - `FnvHash.Fnv32(string)`, `Fnv64(string)`, `Fnv24(string)`, `Fnv32Lower`, `Fnv64Lower`; plus byte-span overloads `Fnv32(ReadOnlySpan<byte>)` and `Fnv64(ReadOnlySpan<byte>)` that hash the bytes exactly as given (no lower-casing).
 - The classes `FNV32`, `FNV64`, `FNV24`, `FNV64CLIP` (`GetHash(string)`, plus `HashAlgorithm` use) are the faithful ports. `FNV64CLIP.GetHash` is the CLIP instance id of s4pe (the top bit of the hash cleared, and the age/species prefix folded into the top bits). The game does not use it: see the next line.
-- Clip instance ids: the game stores a clip under `FnvHash.Fnv64Lower(name)`, and a state machine finds it by that value (`AsmDocument.ClipInstancesOf`). The packages of a game install hold 51,722 different clips (instances that have data in some package). 51,714 of them have that instance: all but the eight `_secondaryMotion_additiveClip_*` clips of the base game. `FNV64CLIP.GetHash` gives the instance of 13,883 of them only. The button "CLIP IID" of the application uses the game's rule.
+- Clip instance ids: the game stores a clip under `FnvHash.Fnv64Lower(name)`, and a state machine finds it by that value (`AsmDocument.ClipInstancesOf`). The packages of a game install hold 51,722 different clips (instances that have data in some package). 51,714 of them have that instance: all but the eight `_secondaryMotion_additiveClip_*` clips of the base game. `FNV64CLIP.GetHash` gives the instance of 13,883 of them only. The button "CLIP IID" of the application and `ts4tools blender` use the game's rule.
 - String-table key: `FnvHash.Fnv32("my_key")` is the 32-bit `keyHash` in a STBL.
 - Tuning and most game resources use `FnvHash.Fnv64(name)` as the instance id.
 - STBL instance ids: by convention the top byte is the locale (`0x00` English) and the lower 56 bits are the hash of a name. The libraries do not enforce this; match what the base game uses for the locale you target.
@@ -582,7 +582,8 @@ priority files, `Data/Client/Resource.cfg` and the `ResourceClient.cfg` of each 
 -15), then `ClientDeltaBuild*.package` (-20), then `ClientFullBuild*.package` (-30), then the other packages. The copy in
 the first package wins. A delta build holds the current copy of a resource whose old copy is still in the full build.
 `ts4tools blender` reads the packages of a folder in this order; within one priority it takes the ordinal order of the
-path.
+path. The rule is `GamePackages.InGameOrder` (`TS4Tools.Core`). `GamePackages.Below` lists the packages below a folder
+and reports a folder that cannot be read, without a stop.
 
 ### asm
 
@@ -981,7 +982,14 @@ Task<BlendContent> BlenderClipExchange.ReadAsync(BlenderRunner runner, string bl
 because their target is no bone of the animation (for example root motion), `BaseTickCount` (the tick count of the
 clip before the change), `FramesDroppedAfterEnd` and `EventsAfterEnd`. A channel that `ApplyTo` keeps loses its frames
 at or after the new tick count, except its first frame. Events are kept, also after the new end. Each rotation key
-takes the sign of the key before it.
+takes the sign of the key before it. Set the options by name (`new ClipApplyOptions { KeepIk = true }`) and read the
+result by name: both types can get more properties.
+
+`FromClip` leaves out a key at or after the tick count of the clip and counts it in `ClipAnimation.KeysAfterEnd`.
+`BuildAsync` throws `ArgumentException` for an animation whose tick is not 1/30 second, and `InvalidDataException` for
+a value that the exchange file cannot hold. It copies the built file to a temporary name beside the target and renames
+it, so a failed run or a failed copy leaves an existing file as it was. A `BlenderScriptException` has `TimedOut` set
+when Blender did not finish within the time limit.
 
 #### Rules of the exchange
 
@@ -1002,14 +1010,18 @@ takes the sign of the key before it.
   apply on top.
 - Drivers. Blender runs with `--disable-autoexec`, so Python drivers and scripts of the file do not run. `ReadAsync`
   then gives a warning.
+- Clip names (CLI). A clip name stands for the instance `FnvHash.Fnv64Lower(name)`, for a lookup and for `--name`.
+  This is a planned difference from legacy, which uses `FNV64CLIP.GetHash`: see "8. Hashing".
+- Folders (CLI). A folder that cannot be read gets one `warning:` line, and the search goes on. Each folder is walked
+  one time in a run.
 - Rig of a clip (CLI). The actor is in the text before the first `_` of the clip name. With a `2` (`a2c_..`), the
   letters before it are the first actor and the letters after it the second. A name that ends in `_y` takes the second
   actor. `a` and `t` give `auRig`, `c` gives `cuRig`.
 - Limit: root motion is not exchanged. Channels whose target is no bone of the armature (the root motion channels of
   a walk clip, target `0x2AF0A8AE`) keep the values of the base clip. A walk that moves to another rig keeps the root
   motion of the base clip.
-- Limit: `export` refuses a clip whose tick is not 1/30 second, and `ReadAsync` refuses a scene that does not run at 30
-  frames per second.
+- Limit: `export` and `BuildAsync` refuse a clip whose tick is not 1/30 second, and `ReadAsync` refuses a scene that
+  does not run at 30 frames per second.
 
 #### The exchange file
 
@@ -1026,7 +1038,8 @@ quaternion is x, y, z, w.
 | `tracks` | One per animated bone: `bone` (index) and the keys `t`, `r`, `s` |
 
 `Read` ignores properties that it does not know. It refuses more than 4096 bones, more than 65535 ticks, and values
-out of range.
+out of range. `Write` refuses an animation that `Read` refuses (a number that is not finite, a key at or after the
+tick count, key ticks that do not ascend), so a file from `Write` can always be read back. The message names the bone.
 
 #### How a clip becomes curves
 

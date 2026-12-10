@@ -130,7 +130,7 @@ public class ClipAnimationRealDataTests
             Tracks = tracks,
         };
 
-        var result = imported.ApplyTo(target, new ClipApplyOptions(KeepIk: true));
+        var result = imported.ApplyTo(target, new ClipApplyOptions { KeepIk = true });
         var reparsed = new ClipResource(target.Key, target.Data);
         reparsed.CodecData.HasStructuredData.Should().BeTrue();
         var after = ClipAnimation.FromClip(reparsed, rig);

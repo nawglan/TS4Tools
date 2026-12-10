@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-09-blender-clip-exchange-design.md`. Read its sections "Proven before the plan" and "The design" before any task.
 
-**Status: built.** The final review changed four rules after the tasks ran, and the task steps below still show the old text. The game search reads packages in the game's priority order (`*DeltaBuild*` before `*FullBuild*`), not `ClientFullBuild0.package` first. Sims 4 Studio does not change eyelid bones, so no test skips them. The keys of the action give the length of the clip, with no fixed frame range. The rig of a mixed-age clip comes from the actor that the `_x` or `_y` suffix names. The spec, `AGENTS.md` and `docs/agent-guide.md` have the current rules.
+**Status: built.** The final review changed four rules after the tasks ran, and the task steps below still show the old text. The game search reads packages in the game's priority order (`*DeltaBuild*` before `*FullBuild*`), not `ClientFullBuild0.package` first. Sims 4 Studio does not change eyelid bones, so no test skips them. The keys of the action give the length of the clip, with no fixed frame range. The rig of a mixed-age clip comes from the actor that the `_x` or `_y` suffix names. A later review changed a fifth rule: a clip name stands for the instance `FnvHash.Fnv64Lower(name)`, as in the game, and not for `FNV64CLIP.GetHash(name)`, which the tasks below still name. The spec, `AGENTS.md` and `docs/agent-guide.md` have the current rules.
 
 ## Global Constraints
 

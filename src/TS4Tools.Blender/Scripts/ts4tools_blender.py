@@ -445,6 +445,9 @@ def mode_build(args):
     tick_count = document["tickCount"]
     if tick_count > 0:
         scene.frame_start = 0
+        # One frame more than the keys, as in a Sims 4 Studio file: its export of a clip of 166 ticks has the keys on
+        # frames 0 to 165 and the scene range 0 to 166 (13 ticks: keys 0 to 12, scene 0 to 13). The scene range does not
+        # give the length of the clip on the way back: the keys do (key_frame_range).
         scene.frame_end = tick_count
         action = bpy.data.actions.new(document["clipName"] or "clip")
         armature.animation_data_create().action = action
