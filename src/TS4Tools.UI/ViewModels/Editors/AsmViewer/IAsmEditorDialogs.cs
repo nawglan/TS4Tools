@@ -56,7 +56,8 @@ public interface IAsmEditorDialogs
 
     Task<AsmNewChoice?> AskNewChoiceAsync(AsmSelector selector);
 
-    Task<string?> PickClipAsync(string? current);
+    /// <summary>Shows the clip picker. The view model makes the picker with the clips that it knows.</summary>
+    Task<string?> PickClipAsync(AsmClipPickerViewModel picker);
 
     Task<AsmNewActor?> AskNewActorAsync();
 

@@ -70,6 +70,8 @@ public sealed partial class AsmViewerViewModel : ObservableObject
     private IReadOnlyList<string> _connectionsFrom = [];
     private IReadOnlyList<string> _connectionsTo = [];
     private IReadOnlyList<AsmTreeItemViewModel> _tree = [];
+    private IReadOnlyList<AsmNamedItemViewModel> _actors = [];
+    private IReadOnlyList<AsmNamedItemViewModel> _parameters = [];
 
     /// <summary>The results of the checker, with the clip check of <see cref="AsmClipIndex"/>.</summary>
     [ObservableProperty]
@@ -247,6 +249,20 @@ public sealed partial class AsmViewerViewModel : ObservableObject
     /// <summary>The content tree of the selected state.</summary>
     public IReadOnlyList<AsmTreeItemViewModel> Tree => _tree;
 
+    /// <summary>The actors with their type, in document order. A new list after each edit.</summary>
+    public IReadOnlyList<AsmNamedItemViewModel> Actors
+    {
+        get => _actors;
+        private set => SetProperty(ref _actors, value);
+    }
+
+    /// <summary>The parameters with their type and labels, in document order. A new list after each edit.</summary>
+    public IReadOnlyList<AsmNamedItemViewModel> Parameters
+    {
+        get => _parameters;
+        private set => SetProperty(ref _parameters, value);
+    }
+
     /// <summary>
     /// The scan of the game ended. Updates the clip check: the problems, the marks, the tooltips and
     /// <see cref="ProblemsNote"/>, which says how the scan ended.
@@ -401,6 +417,8 @@ public sealed partial class AsmViewerViewModel : ObservableObject
         Connections = lines;
         CanvasWidth = width;
         CanvasHeight = height;
+        Actors = [.. document.Actors.Select(a => new AsmNamedItemViewModel(a.Name, a.Type ?? ""))];
+        Parameters = [.. document.Parameters.Select(p => new AsmNamedItemViewModel(p.Name, ParameterDetail(p)))];
         RefreshProblems();
 
         SelectState(select ?? before);
@@ -449,6 +467,13 @@ public sealed partial class AsmViewerViewModel : ObservableObject
             nodes.Add(node);
         }
         return (nodes, [.. layout.Edges.Select(e => new AsmConnectionViewModel(e))], layout.Width, layout.Height);
+    }
+
+    /// <summary><c>enum: child, teen, adult</c>: the type of a parameter, with its labels when it has some.</summary>
+    private static string ParameterDetail(AsmParameter parameter)
+    {
+        string type = parameter.Type ?? "";
+        return parameter.Labels is { Count: > 0 } labels ? $"{type}: {string.Join(", ", labels)}" : type;
     }
 
     private static List<string> BoxLines(string name, IReadOnlyList<string> clips)
@@ -632,7 +657,20 @@ public sealed partial class AsmViewerViewModel : ObservableObject
 
         int shared = id is null ? 0 : CurrentDocument.ReferencesTo(element).Count;
         string? sharedText = shared > 0 ? string.Create(CultureInfo.InvariantCulture, $"shared by {shared}") : null;
-        return new AsmTreeItemViewModel(kind, text, sharedText, element, children, toolTip);
+        return new AsmTreeItemViewModel(kind, text, sharedText, element, children, toolTip)
+        {
+            CanSetClip = IsEditable && kind switch
+            {
+                AsmTreeItemKind.Choice => true,
+                // A controller in a choice changes through its choice.
+                AsmTreeItemKind.Controller => AsmDocument.ReadController(element).HasClipName
+                    && !element.Ancestors().TakeWhile(a => a.Name != "State").Any(a => a.Name == "Choice"),
+                _ => false,
+            },
+            CanRemove = IsEditable && kind == AsmTreeItemKind.Choice,
+            CanUnshare = IsEditable && kind == AsmTreeItemKind.Choice && Flatten(children).Any(c => c.Kind == AsmTreeItemKind.Reference),
+            CanAddChoice = IsEditable && kind == AsmTreeItemKind.Selector,
+        };
     }
 
     private static string ControllerText(AsmController controller)

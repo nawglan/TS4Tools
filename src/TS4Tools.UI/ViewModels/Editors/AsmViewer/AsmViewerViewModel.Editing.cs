@@ -36,6 +36,12 @@ public sealed partial class AsmViewerViewModel
     /// <summary>The questions of the editor. The window sets its dialogs here; a view-only view model never asks.</summary>
     public IAsmEditorDialogs Dialogs { get; set; }
 
+    /// <summary>
+    /// The clip names of the open package, which the main window reads from its clip resources. With the clips of the
+    /// state machine, they are the known clips of the clip picker. Null: the clips of the state machine only.
+    /// </summary>
+    public Func<Task<IReadOnlyList<string>>>? PackageClipNames { get; init; }
+
     /// <summary>True when the edit commands can run.</summary>
     public bool IsEditable { get; }
 
@@ -51,6 +57,8 @@ public sealed partial class AsmViewerViewModel
     [RelayCommand(CanExecute = nameof(CanUndo))]
     private void Undo()
     {
+        if (!CanUndo)
+            return;
         string? selected = SelectedNode?.Name;
         RunInSession(_session!.Undo);
         BuildView(keepTreeOf: selected);
@@ -60,6 +68,8 @@ public sealed partial class AsmViewerViewModel
     [RelayCommand(CanExecute = nameof(CanRedo))]
     private void Redo()
     {
+        if (!CanRedo)
+            return;
         string? selected = SelectedNode?.Name;
         RunInSession(_session!.Redo);
         BuildView(keepTreeOf: selected);
@@ -146,34 +156,8 @@ public sealed partial class AsmViewerViewModel
     /// tuning: before it ends, it says so and changes nothing.
     /// </summary>
     [RelayCommand(CanExecute = nameof(IsEditable))]
-    private async Task RenameStateAsync(string? name)
-    {
-        if (string.IsNullOrEmpty(name))
-            return;
-        if (!_session!.TuningRead)
-        {
-            await RefuseAsync(TuningNotReadText);
-            return;
-        }
-        if (IsGamePackage && !await Dialogs.ConfirmAsync(GameTuningQuestion(name)))
-            return;
-        if (await Dialogs.AskNameAsync("Rename state", "New name", name) is not { } newName)
-            return;
-        // The library refuses an empty name with an ArgumentException, which is not a message for the user.
-        if (newName.Length == 0)
-        {
-            await RefuseAsync("The name cannot be empty.");
-            return;
-        }
-        ulong? instance = _session.Instance;
-        await ApplyAsync((document, tuning) =>
-        {
-            int attributes = document.RenameState(name, newName);
-            int values = instance is { } id ? tuning.Sum(t => t.RenameState(id, name, newName)) : 0;
-            string what = string.Create(CultureInfo.InvariantCulture, $"state '{name}' -> '{newName}' in {attributes} attribute(s)");
-            return values > 0 ? what + string.Create(CultureInfo.InvariantCulture, $", {values} tuning value(s)") : what;
-        }, select: newName, renamedFrom: name);
-    }
+    private Task RenameStateAsync(string? name) =>
+        RenameAsync("state", name, (document, from, to) => document.RenameState(from, to), (tuning, id, from, to) => tuning.RenameState(id, from, to));
 
     /// <summary>Removes a state and its connections. In a game package it asks first.</summary>
     [RelayCommand(CanExecute = nameof(IsEditable))]
@@ -201,6 +185,270 @@ public sealed partial class AsmViewerViewModel
             string.Create(CultureInfo.InvariantCulture, $"removed state '{name}' with {document.RemoveState(name)} connection(s)"));
     }
 
+    /// <summary>
+    /// Asks for a clip and sets it: on a choice with set-choice-clip (the clip that the choice plays, when it plays one
+    /// directly, is the one to replace), on a controller outside a choice with set-controller-clip.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(IsEditable))]
+    private async Task SetClipAsync(AsmTreeItemViewModel? item)
+    {
+        if (!IsEditable || item is not { CanSetClip: true } || StateOf(item) is not { } state)
+            return;
+        var element = item.Element;
+        bool isChoice = item.Kind == AsmTreeItemKind.Choice;
+        string? current = AsmDocument.ReadController(element).Clip;
+        if (isChoice)
+        {
+            var clips = CurrentDocument.SelectorsOf(state).SelectMany(s => s.Choices).FirstOrDefault(c => c.Element == element)?.Clips;
+            current = clips is [var first, ..] ? first : null;
+        }
+        if (await Dialogs.PickClipAsync(await CreateClipPickerAsync(current)) is not { Length: > 0 } clip)
+            return;
+        if (isChoice)
+        {
+            await ApplyAsync((document, _) =>
+            {
+                string selector = SelectorName(document, state, element.Parent!);
+                string choice = ChoiceName(element);
+                var edit = document.SetChoiceClip(state, selector, choice, clip, current);
+                return string.Create(CultureInfo.InvariantCulture,
+                    $"state '{state}': choice '{choice}' plays '{clip}' in {edit.Controllers} controller(s)") + CopiesText(edit.Copies);
+            });
+            return;
+        }
+        await ApplyAsync((document, _) =>
+        {
+            string controller = ControllerName(document, state, element);
+            var edit = document.SetControllerClip(state, controller, clip);
+            return string.Create(CultureInfo.InvariantCulture,
+                $"state '{state}': controller '{controller}' plays '{clip}' in {edit.Controllers} controller(s)") + CopiesText(edit.Copies);
+        });
+    }
+
+    /// <summary>A clip picker over the clips of the state machine and of the open package (<see cref="PackageClipNames"/>).</summary>
+    /// <param name="current">The clip that the item plays now, or null.</param>
+    public async Task<AsmClipPickerViewModel> CreateClipPickerAsync(string? current)
+    {
+        IReadOnlyList<string> package = PackageClipNames is { } names ? await names() : [];
+        return new AsmClipPickerViewModel([.. CurrentDocument.ClipNames, .. package], _clips, current);
+    }
+
+    /// <summary>Asks for a parameter and its values, and puts the content of the state (or the selected one) into a selector.</summary>
+    [RelayCommand(CanExecute = nameof(IsEditable))]
+    private async Task AddSelectorAsync(string? state)
+    {
+        state ??= SelectedNode?.Name;
+        if (!IsEditable || string.IsNullOrEmpty(state) || await Dialogs.AskNewSelectorAsync(CurrentDocument.Parameters) is not { } answer)
+            return;
+        // The library refuses an empty parameter with an ArgumentException, which is not a message for the user.
+        if (answer.Parameter.Length == 0)
+        {
+            await RefuseAsync("The parameter cannot be empty.");
+            return;
+        }
+        await ApplyAsync((document, _) => string.Create(CultureInfo.InvariantCulture,
+            $"state '{state}': added a ParameterSelector on '{answer.Parameter}' with {document.AddSelector(state, answer.Parameter, answer.Values)} choice(s)"));
+    }
+
+    /// <summary>Asks for a value, the choice to copy and a clip, and adds the choice to the selector.</summary>
+    [RelayCommand(CanExecute = nameof(IsEditable))]
+    private async Task AddChoiceAsync(AsmTreeItemViewModel? selector)
+    {
+        if (!IsEditable || selector is not { CanAddChoice: true } || StateOf(selector) is not { } state)
+            return;
+        var element = selector.Element;
+        if (CurrentDocument.SelectorsOf(state).FirstOrDefault(s => s.Element == element) is not { } info
+            || await Dialogs.AskNewChoiceAsync(info) is not { } answer)
+            return;
+        // As on the command line, a new choice has a value: the parameter value, or the weight in a RandomSelector.
+        if (answer.Value.Length == 0)
+        {
+            await RefuseAsync("The value cannot be empty.");
+            return;
+        }
+        string? like = string.IsNullOrEmpty(answer.Like) ? null : answer.Like;
+        string? clip = string.IsNullOrEmpty(answer.Clip) ? null : answer.Clip;
+        await ApplyAsync((document, _) =>
+        {
+            var edit = document.AddChoice(state, SelectorName(document, state, element), answer.Value, like, clip);
+            string what = string.Create(CultureInfo.InvariantCulture, $"state '{state}': added choice '{answer.Value}' (#{edit.Choice})");
+            if (clip is not null)
+                what += string.Create(CultureInfo.InvariantCulture, $", clip '{clip}' in {edit.Controllers} controller(s)");
+            return what + CopiesText(edit.Copies);
+        });
+    }
+
+    [RelayCommand(CanExecute = nameof(IsEditable))]
+    private async Task RemoveChoiceAsync(AsmTreeItemViewModel? choice)
+    {
+        if (!IsEditable || choice is not { CanRemove: true } || StateOf(choice) is not { } state)
+            return;
+        var element = choice.Element;
+        await ApplyAsync((document, _) =>
+        {
+            string name = ChoiceName(element);
+            document.RemoveChoice(state, SelectorName(document, state, element.Parent!), name);
+            return $"state '{state}': removed choice '{name}'";
+        });
+    }
+
+    /// <summary>Gives a choice its own copy of the content that it plays through a <c>Reference</c>.</summary>
+    [RelayCommand(CanExecute = nameof(IsEditable))]
+    private async Task UnshareChoiceAsync(AsmTreeItemViewModel? choice)
+    {
+        if (!IsEditable || choice is not { CanUnshare: true } || StateOf(choice) is not { } state)
+            return;
+        var element = choice.Element;
+        await ApplyAsync((document, _) =>
+        {
+            string name = ChoiceName(element);
+            int copies = document.UnshareChoice(state, SelectorName(document, state, element.Parent!), name);
+            return $"state '{state}': choice '{name}' has its own content" + CopiesText(copies);
+        });
+    }
+
+    [RelayCommand(CanExecute = nameof(IsEditable))]
+    private async Task AddActorAsync()
+    {
+        if (!IsEditable || await Dialogs.AskNewActorAsync() is not { } actor)
+            return;
+        await ApplyAsync((document, _) =>
+        {
+            document.AddActor(actor.Name, actor.Type);
+            return $"added actor '{actor.Name}' ({actor.Type})";
+        });
+    }
+
+    /// <summary>Renames an actor in the document and in the tuning that names it, as one step, as a rename of a state does.</summary>
+    [RelayCommand(CanExecute = nameof(IsEditable))]
+    private Task RenameActorAsync(string? name) =>
+        RenameAsync("actor", name, (document, from, to) => document.RenameActor(from, to), (tuning, id, from, to) => tuning.RenameActor(id, from, to));
+
+    /// <summary>Removes an actor that nothing uses. In a game package it asks first.</summary>
+    [RelayCommand(CanExecute = nameof(IsEditable))]
+    private async Task RemoveActorAsync(string? name)
+    {
+        if (!IsEditable || string.IsNullOrEmpty(name))
+            return;
+        if (IsGamePackage && !await Dialogs.ConfirmAsync(GameTuningQuestion(name)))
+            return;
+        await ApplyAsync((document, _) =>
+        {
+            document.RemoveActor(name);
+            return $"removed actor '{name}'";
+        });
+    }
+
+    /// <summary>Asks for a name, a type, labels and a default, and adds the parameter.</summary>
+    [RelayCommand(CanExecute = nameof(IsEditable))]
+    private async Task AddParameterAsync()
+    {
+        if (!IsEditable || await Dialogs.AskNewParameterAsync() is not { } answer)
+            return;
+        var labels = answer.Labels.Count > 0 ? answer.Labels : null;
+        string? defaultValue = string.IsNullOrEmpty(answer.Default) ? null : answer.Default;
+        await ApplyAsync((document, _) =>
+        {
+            document.AddParameter(answer.Name, answer.Type, labels, defaultValue);
+            var parameter = document.Parameters.Last(p => p.Name == answer.Name);
+            string what = $"added parameter '{answer.Name}' ({answer.Type}";
+            if (answer.Type == "enum")
+                what += $": {string.Join(", ", parameter.Labels!)}";
+            return what + (parameter.Default is { } shown ? $"; default {shown})" : ")");
+        });
+    }
+
+    [RelayCommand(CanExecute = nameof(IsEditable))]
+    private async Task RemoveParameterAsync(string? name)
+    {
+        if (!IsEditable || string.IsNullOrEmpty(name))
+            return;
+        await ApplyAsync((document, _) =>
+        {
+            document.RemoveParameter(name);
+            return $"removed parameter '{name}'";
+        });
+    }
+
+    /// <summary>
+    /// Renames a state or an actor in the document and in the tuning that names it, as one step. It waits for the
+    /// read of the tuning: before it ends, it says so and changes nothing. In a game package it asks first.
+    /// </summary>
+    /// <param name="what"><c>state</c> or <c>actor</c>, for the title and the status text.</param>
+    private async Task RenameAsync(string what, string? name, Func<AsmDocument, string, string, int> inDocument,
+        Func<AsmTuningFile, ulong, string, string, int> inTuning)
+    {
+        if (!IsEditable || string.IsNullOrEmpty(name))
+            return;
+        if (!_session!.TuningRead)
+        {
+            await RefuseAsync(TuningNotReadText);
+            return;
+        }
+        if (IsGamePackage && !await Dialogs.ConfirmAsync(GameTuningQuestion(name)))
+            return;
+        if (await Dialogs.AskNameAsync($"Rename {what}", "New name", name) is not { } newName)
+            return;
+        // The library refuses an empty name with an ArgumentException, which is not a message for the user.
+        if (newName.Length == 0)
+        {
+            await RefuseAsync("The name cannot be empty.");
+            return;
+        }
+        ulong? instance = _session.Instance;
+        bool state = what == "state";
+        await ApplyAsync((document, tuning) =>
+        {
+            int attributes = inDocument(document, name, newName);
+            int values = instance is { } id ? tuning.Sum(t => inTuning(t, id, name, newName)) : 0;
+            string text = string.Create(CultureInfo.InvariantCulture, $"{what} '{name}' -> '{newName}' in {attributes} attribute(s)");
+            return values > 0 ? text + string.Create(CultureInfo.InvariantCulture, $", {values} tuning value(s)") : text;
+        }, select: state ? newName : null, renamedFrom: state ? name : null);
+    }
+
+    /// <summary>The part of a status text that gives the copies of shared content, as on the command line.</summary>
+    private static string CopiesText(int copies) =>
+        copies == 0 ? "" : string.Create(CultureInfo.InvariantCulture, $", {copies} Reference(s) replaced by a copy of the shared content");
+
+    /// <summary>The name of the state that holds the element of a tree item.</summary>
+    private static string? StateOf(AsmTreeItemViewModel item) => (string?)item.Element.Ancestors("State").LastOrDefault()?.Attribute("name");
+
+    /// <summary>
+    /// The name of a selector for the library: its <c>unique_id</c> when no other selector of the state has it, else
+    /// <c>#n</c>. Read again from <see cref="AsmDocument.SelectorsOf"/>, because a number changes with an edit.
+    /// </summary>
+    private static string SelectorName(AsmDocument document, string state, XElement element)
+    {
+        var selectors = document.SelectorsOf(state);
+        var selector = selectors.FirstOrDefault(s => s.Element == element) ?? throw new AsmEditException(NotInDocumentText);
+        return selector.Id is { Length: > 0 } id && !id.StartsWith('#')
+            && selectors.Count(s => (string?)s.Element.Attribute("unique_id") == id || (string?)s.Element.Attribute("id") == id) == 1
+            ? id
+            : string.Create(CultureInfo.InvariantCulture, $"#{selector.Index}");
+    }
+
+    /// <summary>The name of a choice for the library: its value when no other choice of the selector has it, else <c>#n</c>.</summary>
+    private static string ChoiceName(XElement choice)
+    {
+        var choices = choice.Parent?.Elements("Choice").ToList() ?? throw new AsmEditException(NotInDocumentText);
+        return (string?)choice.Attribute("value") is { Length: > 0 } value && !value.StartsWith('#')
+            && choices.Count(c => (string?)c.Attribute("value") == value) == 1
+            ? value
+            : string.Create(CultureInfo.InvariantCulture, $"#{choices.IndexOf(choice) + 1}");
+    }
+
+    /// <summary>The name of a controller for the library: its <c>unique_id</c> when no other controller of the state has it, else <c>#n</c>.</summary>
+    private static string ControllerName(AsmDocument document, string state, XElement element)
+    {
+        var controllers = document.ControllersOf(state);
+        var controller = controllers.FirstOrDefault(c => c.Element == element) ?? throw new AsmEditException(NotInDocumentText);
+        return controller.Id is { Length: > 0 } id && !id.StartsWith('#') && controllers.Count(c => c.Id == id) == 1
+            ? id
+            : string.Create(CultureInfo.InvariantCulture, $"#{controller.Index}");
+    }
+
+    private const string NotInDocumentText = "The item is not in the state machine any more.";
+
     private static string GameTuningQuestion(string name) =>
         $"The tuning of the game is not read. Game tuning that names '{name}' will not follow. Go on?";
 
@@ -212,6 +460,9 @@ public sealed partial class AsmViewerViewModel
     /// <param name="renamedFrom">The old name of a renamed state, whose content tree keeps its open items.</param>
     private async Task ApplyAsync(Func<AsmDocument, IReadOnlyList<AsmTuningFile>, string> edit, string? select = null, string? renamedFrom = null)
     {
+        // A command that is called directly (not through the button) on a view model for viewing only.
+        if (!IsEditable)
+            return;
         string? selected = SelectedNode?.Name;
         AsmEditOutcome outcome;
         try
@@ -295,7 +546,7 @@ public sealed partial class AsmViewerViewModel
 
         public Task<AsmNewChoice?> AskNewChoiceAsync(AsmSelector selector) => Task.FromResult<AsmNewChoice?>(null);
 
-        public Task<string?> PickClipAsync(string? current) => Task.FromResult<string?>(null);
+        public Task<string?> PickClipAsync(AsmClipPickerViewModel picker) => Task.FromResult<string?>(null);
 
         public Task<AsmNewActor?> AskNewActorAsync() => Task.FromResult<AsmNewActor?>(null);
 

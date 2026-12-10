@@ -24,6 +24,7 @@ public sealed class AsmEditorViewModelTests
         <I c="AnimationElement" i="animation" m="animation.animation_element" n="Test:Wave" s="17">
           <T n="asm_key">02D5DF13:00000000:{Instance:X16}</T>
           <L n="begin_states"><T>Wave</T></L>
+          <T n="actor_name">x</T>
         </I>
         """;
 
@@ -39,14 +40,22 @@ public sealed class AsmEditorViewModelTests
 
     /// <summary>An editable view model on the fixture. The tuning is read (empty) unless <paramref name="tuningRead"/> is false.</summary>
     private static (AsmViewerViewModel Vm, AsmEditSession Session, FakeDialogs Dialogs) Open(
-        bool withTuning = false, bool tuningRead = true, AsmPackageKind kind = AsmPackageKind.Mod)
+        bool withTuning = false, bool tuningRead = true, AsmPackageKind kind = AsmPackageKind.Mod, FakeSaveTarget? target = null,
+        Func<Task<IReadOnlyList<string>>>? packageClips = null)
     {
         IReadOnlyList<AsmTuningFile>? tuning = withTuning ? [ReadTuning()] : tuningRead ? [] : null;
         var session = new AsmEditSession(Encoding.UTF8.GetBytes(AsmViewerViewModelTests.Machine), Instance, tuning);
         var dialogs = new FakeDialogs();
-        var vm = new AsmViewerViewModel(session, "02D5DF13:00000000:0123456789ABCDEF", AllClips, dialogs, new FakeSaveTarget(kind), editable: true);
+        var vm = new AsmViewerViewModel(session, "02D5DF13:00000000:0123456789ABCDEF", AllClips, dialogs, target ?? new FakeSaveTarget(kind), editable: true)
+        {
+            PackageClipNames = packageClips,
+        };
         return (vm, session, dialogs);
     }
+
+    private static AsmTreeItemViewModel Item(AsmViewerViewModel vm, string text) => Flatten(vm.Tree).Single(i => i.Text == text);
+
+    private static (string Name, string Detail)[] Rows(IReadOnlyList<AsmNamedItemViewModel> items) => [.. items.Select(i => (i.Name, i.Detail))];
 
     private static IEnumerable<AsmTreeItemViewModel> Flatten(IEnumerable<AsmTreeItemViewModel> items) =>
         items.SelectMany(i => new[] { i }.Concat(Flatten(i.Children)));
@@ -84,7 +93,17 @@ public sealed class AsmEditorViewModelTests
 
         public Task<AsmNewChoice?> AskNewChoiceAsync(AsmSelector selector) => Next<AsmNewChoice?>("new choice");
 
-        public Task<string?> PickClipAsync(string? current) => Next<string?>("clip");
+        /// <summary>The picker of the last "Set clip…".</summary>
+        public AsmClipPickerViewModel? Picker { get; private set; }
+
+        /// <summary>The errors of the last question before a save with new errors.</summary>
+        public IReadOnlyList<string> NewErrors { get; private set; } = [];
+
+        public Task<string?> PickClipAsync(AsmClipPickerViewModel picker)
+        {
+            Picker = picker;
+            return Next<string?>("clip");
+        }
 
         public Task<AsmNewActor?> AskNewActorAsync() => Next<AsmNewActor?>("new actor");
 
@@ -92,7 +111,11 @@ public sealed class AsmEditorViewModelTests
 
         public Task<bool> ConfirmAsync(string text) => Next<bool>(text);
 
-        public Task<bool> ConfirmSaveWithErrorsAsync(IReadOnlyList<string> newErrors) => Next<bool>("save with errors");
+        public Task<bool> ConfirmSaveWithErrorsAsync(IReadOnlyList<string> newErrors)
+        {
+            NewErrors = newErrors;
+            return Next<bool>("save with errors");
+        }
 
         public Task<AsmCloseAnswer> AskCloseAsync() => Next<AsmCloseAnswer>("close");
 
@@ -107,15 +130,37 @@ public sealed class AsmEditorViewModelTests
         }
     }
 
+    /// <summary>One call of the save target: <c>save</c> (with overwrite) or <c>override</c> (with the path), and what it got.</summary>
+    private sealed record SaveCall(string What, bool Overwrite, string? Path, byte[] Document, IReadOnlyList<(ResourceKey Key, byte[] Data)> Tuning);
+
+    /// <summary>Results in a queue (Saved when it is empty), and the calls that the view model made.</summary>
     private sealed class FakeSaveTarget(AsmPackageKind kind) : IAsmSaveTarget
     {
         public AsmPackageKind Kind => kind;
 
-        public Task<AsmSaveResult> SaveAsync(byte[] document, IReadOnlyList<(ResourceKey Key, byte[] Data)> tuning, bool overwrite) =>
-            Task.FromResult(AsmSaveResult.Saved);
+        public Queue<AsmSaveResult> Results { get; } = new();
 
-        public Task<AsmSaveResult> SaveAsOverrideAsync(string packagePath, byte[] document, IReadOnlyList<(ResourceKey Key, byte[] Data)> tuning) =>
-            Task.FromResult(AsmSaveResult.Saved);
+        /// <summary>Thrown by the next SaveAsOverrideAsync, then cleared.</summary>
+        public Exception? OverrideFailure { get; set; }
+
+        public List<SaveCall> Calls { get; } = [];
+
+        public Task<AsmSaveResult> SaveAsync(byte[] document, IReadOnlyList<(ResourceKey Key, byte[] Data)> tuning, bool overwrite)
+        {
+            Calls.Add(new SaveCall("save", overwrite, null, document, tuning));
+            return Task.FromResult(Results.Count > 0 ? Results.Dequeue() : AsmSaveResult.Saved);
+        }
+
+        public Task<AsmSaveResult> SaveAsOverrideAsync(string packagePath, byte[] document, IReadOnlyList<(ResourceKey Key, byte[] Data)> tuning)
+        {
+            Calls.Add(new SaveCall("override", false, packagePath, document, tuning));
+            if (OverrideFailure is { } failure)
+            {
+                OverrideFailure = null;
+                throw failure;
+            }
+            return Task.FromResult(Results.Count > 0 ? Results.Dequeue() : AsmSaveResult.Saved);
+        }
     }
 
     [Fact]
@@ -346,10 +391,20 @@ public sealed class AsmEditorViewModelTests
         foreach (var vm in new[] { viewOnly, pending })
         {
             vm.SelectStateCommand.Execute("Wave");
+            var choice = Flatten(vm.Tree).Single(i => i.Text == "child");
+            var selector = Flatten(vm.Tree).Single(i => i.Kind == AsmTreeItemKind.Selector && i.Text.StartsWith("ParameterSelector", StringComparison.Ordinal));
             IRelayCommand[] commands = [vm.UndoCommand, vm.RedoCommand, vm.AddConnectionCommand, vm.ConnectCommand, vm.RemoveConnectionCommand,
-                vm.AddStateCommand, vm.CloneStateCommand, vm.RenameStateCommand, vm.RemoveStateCommand, vm.DeleteSelectionCommand];
-            object?[] parameters = [null, null, "Wave", ("Bow", "Wave"), vm.Connections[0], null, "Wave", "Wave", "Wave", null];
+                vm.AddStateCommand, vm.CloneStateCommand, vm.RenameStateCommand, vm.RemoveStateCommand, vm.DeleteSelectionCommand,
+                vm.SetClipCommand, vm.AddSelectorCommand, vm.AddChoiceCommand, vm.RemoveChoiceCommand, vm.UnshareChoiceCommand,
+                vm.AddActorCommand, vm.RenameActorCommand, vm.RemoveActorCommand, vm.AddParameterCommand, vm.RemoveParameterCommand,
+                vm.SaveCommand, vm.SaveAsOverrideCommand];
+            object?[] parameters = [null, null, "Wave", ("Bow", "Wave"), vm.Connections[0], null, "Wave", "Wave", "Wave", null,
+                choice, "Bow", selector, choice, choice, null, "x", "x", null, "x:mood", null, null];
             commands.Zip(parameters).Should().OnlyContain(p => !p.First.CanExecute(p.Second));
+
+            // The view shows no edit command on an item.
+            Flatten(vm.Tree).Should().OnlyContain(i => !i.CanSetClip && !i.CanRemove && !i.CanUnshare && !i.CanAddChoice);
+            Rows(vm.Actors).Should().Equal(("x", "Sim"));
         }
 
         Open().Vm.IsEditable.Should().BeTrue();
@@ -470,5 +525,494 @@ public sealed class AsmEditorViewModelTests
         vm.SelectedConnection = vm.Connections[0];
         vm.SelectStateCommand.Execute("Wave");
         vm.SelectedConnection.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ACommandCalledDirectly_OnAViewOnlyViewModel_DoesNothing()
+    {
+        var viewOnly = new AsmViewerViewModel(AsmDocument.Parse(Encoding.UTF8.GetBytes(AsmViewerViewModelTests.Machine)), "key", AllClips);
+        await viewOnly.ConnectCommand.ExecuteAsync(("Bow", "Wave"));
+        await viewOnly.RenameStateCommand.ExecuteAsync("Wave");
+        await viewOnly.RenameActorCommand.ExecuteAsync("x");
+        await viewOnly.SaveCommand.ExecuteAsync(null);
+        Lines(viewOnly).Should().HaveCount(3);
+        (await viewOnly.ConfirmCloseAsync()).Should().BeTrue();
+
+        // A view model with a session that is for viewing only does not change it either.
+        var session = new AsmEditSession(Encoding.UTF8.GetBytes(AsmViewerViewModelTests.Machine), Instance, []);
+        var dialogs = new FakeDialogs();
+        var pending = new AsmViewerViewModel(session, "key", AllClips, dialogs, new FakeSaveTarget(AsmPackageKind.Mod), editable: false);
+        byte[] before = session.DocumentBytes();
+        await pending.ConnectCommand.ExecuteAsync(("Bow", "Wave"));
+        await pending.RemoveActorCommand.ExecuteAsync("x");
+        session.DocumentBytes().Should().Equal(before);
+        dialogs.Asked.Should().BeEmpty();
+        dialogs.Messages.Should().BeEmpty();
+        pending.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public void TheTreeItems_OfferTheCommandsThatFitThem()
+    {
+        var (vm, _, _) = Open();
+        vm.SelectStateCommand.Execute("Wave");
+        var selector = Item(vm, "ParameterSelector x:age  (id 3)");
+        (selector.CanAddChoice, selector.CanSetClip, selector.CanRemove, selector.CanUnshare).Should().Be((true, false, false, false));
+        var child = Item(vm, "child");
+        (child.CanAddChoice, child.CanSetClip, child.CanRemove, child.CanUnshare).Should().Be((false, true, true, false));
+        // 'adult' plays content through a Reference below it, so it can get its own copy.
+        Item(vm, "adult").CanUnshare.Should().BeTrue();
+        Item(vm, "weight 2").CanUnshare.Should().BeTrue();
+        Item(vm, "weight 1").CanUnshare.Should().BeFalse();
+        // A controller in a choice changes through its choice.
+        Item(vm, "x: clip c_wave_x").CanSetClip.Should().BeFalse();
+
+        vm.SelectStateCommand.Execute("Bow");
+        var controller = Item(vm, "x: clip a_bow_x");
+        (controller.CanAddChoice, controller.CanSetClip, controller.CanRemove, controller.CanUnshare).Should().Be((false, true, false, false));
+    }
+
+    [Fact]
+    public async Task SetClip_OnAChoice_AndOnAController_CallTheRightOperation()
+    {
+        var (vm, session, dialogs) = Open(packageClips: () => Task.FromResult<IReadOnlyList<string>>(["a_nod_x", "c_wave_x"]));
+        vm.SelectStateCommand.Execute("Wave");
+        dialogs.Answers.Enqueue("a_nod_x");
+
+        await vm.SetClipCommand.ExecuteAsync(Item(vm, "child"));
+
+        // set-choice-clip: the choice 'child' is shared with the Reference of the second random choice, which gets a copy.
+        dialogs.Asked.Should().Equal("clip");
+        dialogs.Picker!.Typed.Should().Be("c_wave_x");
+        dialogs.Picker.Matches.Should().Equal("a_bow_x", "a_nod_x", "a_wave_x", "c_wave_x");
+        vm.StatusText.Should().Be("state 'Wave': choice 'child' plays 'a_nod_x' in 1 controller(s), 1 Reference(s) replaced by a copy of the shared content");
+        Item(vm, "child").Children.Single().Text.Should().Be("x: clip a_nod_x");
+        vm.SelectedNode!.Name.Should().Be("Wave");
+
+        // A choice without a value is named by its number.
+        dialogs.Answers.Enqueue("a_bow_x");
+        await vm.SetClipCommand.ExecuteAsync(Item(vm, "weight 1"));
+        vm.StatusText.Should().Be("state 'Wave': choice '#1' plays 'a_bow_x' in 1 controller(s)");
+
+        // set-controller-clip: a controller outside a choice, named by its unique_id.
+        vm.SelectStateCommand.Execute("Bow");
+        dialogs.Answers.Enqueue("a_nod_x");
+        await vm.SetClipCommand.ExecuteAsync(Item(vm, "x: clip a_bow_x"));
+        vm.StatusText.Should().Be("state 'Bow': controller '5' plays 'a_nod_x' in 1 controller(s)");
+        vm.Nodes.Single(n => n.Name == "Bow").Lines.Should().Equal("Bow", "a_nod_x");
+        Encoding.UTF8.GetString(session.DocumentBytes()).Should().Contain("clip=a_nod_x, loop_count=#1)\" unique_id=\"5\"");
+
+        // A cancelled picker changes nothing.
+        dialogs.Answers.Enqueue(null);
+        await vm.SetClipCommand.ExecuteAsync(Item(vm, "x: clip a_nod_x"));
+        vm.StatusText.Should().Be("state 'Bow': controller '5' plays 'a_nod_x' in 1 controller(s)");
+    }
+
+    [Fact]
+    public async Task AddSelector_PutsTheContentIntoAParameterSelector()
+    {
+        var (vm, _, dialogs) = Open();
+        vm.SelectStateCommand.Execute("Bow");
+        dialogs.Answers.Enqueue(new AsmNewSelector("x:mood", []));
+
+        await vm.AddSelectorCommand.ExecuteAsync("Bow");
+
+        dialogs.Asked.Should().Equal("new selector");
+        vm.StatusText.Should().Be("state 'Bow': added a ParameterSelector on 'x:mood' with 2 choice(s)");
+        vm.Tree.Should().ContainSingle().Which.Text.Should().Be("ParameterSelector x:mood  (id 6)");
+        vm.Tree[0].Children.Select(c => c.Text).Should().Equal("happy", "sad");
+
+        dialogs.Answers.Enqueue(new AsmNewSelector("", []));
+        await vm.AddSelectorCommand.ExecuteAsync("Bow");
+        dialogs.Messages.Should().Equal("The parameter cannot be empty.");
+    }
+
+    [Fact]
+    public async Task AddChoice_CopiesAChoice_WithItsClip()
+    {
+        var (vm, _, dialogs) = Open();
+        vm.SelectStateCommand.Execute("Wave");
+        dialogs.Answers.Enqueue(new AsmNewChoice("teen", "child", "a_nod_x"));
+
+        await vm.AddChoiceCommand.ExecuteAsync(Item(vm, "ParameterSelector x:age  (id 3)"));
+
+        vm.StatusText.Should().Be("state 'Wave': added choice 'teen' (#3), clip 'a_nod_x' in 1 controller(s)");
+        Item(vm, "ParameterSelector x:age  (id 3)").Children.Select(c => c.Text).Should().Equal("child", "adult", "teen");
+        Item(vm, "teen").Children.Single().Text.Should().Be("x: clip a_nod_x");
+
+        dialogs.Answers.Enqueue(new AsmNewChoice("", null, null));
+        await vm.AddChoiceCommand.ExecuteAsync(Item(vm, "RandomSelector  (id 4)"));
+        dialogs.Messages.Should().Equal("The value cannot be empty.");
+    }
+
+    [Fact]
+    public async Task RemoveChoice_RemovesIt_AndARefusalSaysWhy()
+    {
+        var (vm, _, dialogs) = Open();
+        vm.SelectStateCommand.Execute("Wave");
+
+        await vm.RemoveChoiceCommand.ExecuteAsync(Item(vm, "weight 1"));
+
+        vm.StatusText.Should().Be("state 'Wave': removed choice '#1'");
+        Item(vm, "RandomSelector  (id 4)").Children.Select(c => c.Text).Should().Equal("weight 2");
+
+        // The Reference of the random choice points into 'child'.
+        await vm.RemoveChoiceCommand.ExecuteAsync(Item(vm, "child"));
+        dialogs.Messages.Should().ContainSingle().Which.Should().StartWith("a Reference in choice '#1' of selector '4' in state 'Wave' points at unique_id '1'");
+        Item(vm, "ParameterSelector x:age  (id 3)").Children.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task UnshareChoice_GivesTheChoiceItsOwnCopy()
+    {
+        var (vm, _, _) = Open();
+        vm.SelectStateCommand.Execute("Wave");
+
+        await vm.UnshareChoiceCommand.ExecuteAsync(Item(vm, "weight 2"));
+
+        vm.StatusText.Should().Be("state 'Wave': choice '#2' has its own content, 1 Reference(s) replaced by a copy of the shared content");
+        Flatten(vm.Tree).Should().NotContain(i => i.Kind == AsmTreeItemKind.Reference);
+        Item(vm, "weight 2").CanUnshare.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AddActor_AndRemoveActor()
+    {
+        var (vm, _, dialogs) = Open();
+        dialogs.Answers.Enqueue(new AsmNewActor("y", "Object"));
+
+        await vm.AddActorCommand.ExecuteAsync(null);
+
+        vm.StatusText.Should().Be("added actor 'y' (Object)");
+        Rows(vm.Actors).Should().Equal(("x", "Sim"), ("y", "Object"));
+
+        await vm.RemoveActorCommand.ExecuteAsync("y");
+        dialogs.Asked.Should().Equal("new actor");
+        vm.StatusText.Should().Be("removed actor 'y'");
+        Rows(vm.Actors).Should().Equal(("x", "Sim"));
+
+        await vm.RemoveActorCommand.ExecuteAsync("x");
+        dialogs.Messages.Should().ContainSingle().Which.Should().StartWith("actor 'x' is used in");
+    }
+
+    [Fact]
+    public async Task RemoveActor_InAGamePackage_AsksFirst()
+    {
+        var (vm, _, dialogs) = Open(kind: AsmPackageKind.Game);
+        dialogs.Answers.Enqueue(new AsmNewActor("y", "Object"));
+        await vm.AddActorCommand.ExecuteAsync(null);
+        dialogs.Answers.Enqueue(false);
+
+        await vm.RemoveActorCommand.ExecuteAsync("y");
+
+        dialogs.Asked.Should().Equal("new actor", "The tuning of the game is not read. Game tuning that names 'y' will not follow. Go on?");
+        Rows(vm.Actors).Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task RenameActor_ChangesTheDocumentAndTheTuning()
+    {
+        var (vm, session, dialogs) = Open(withTuning: true);
+        vm.SelectStateCommand.Execute("Bow");
+        dialogs.Answers.Enqueue("z");
+
+        await vm.RenameActorCommand.ExecuteAsync("x");
+
+        dialogs.Asked.Should().Equal("Rename actor");
+        // The actor, three controllers, two parameters and one selector; and actor_name in the tuning.
+        vm.StatusText.Should().Be("actor 'x' -> 'z' in 7 attribute(s), 1 tuning value(s)");
+        Rows(vm.Actors).Should().Equal(("z", "Sim"));
+        vm.ActorsText.Should().Be("Actors: z");
+        Encoding.UTF8.GetString(session.ChangedTuning().Single().Data).Should().Contain("<T n=\"actor_name\">z</T>");
+        vm.Problems.Should().NotContain(p => p.Rule == "ASM072");
+
+        vm.UndoCommand.Execute(null);
+        session.ChangedTuning().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RenameActor_WaitsForTheTuning_AndAsksInAGamePackage()
+    {
+        var (vm, _, dialogs) = Open(tuningRead: false);
+        await vm.RenameActorCommand.ExecuteAsync("x");
+        dialogs.Messages.Should().Equal(AsmViewerViewModel.TuningNotReadText);
+        dialogs.Asked.Should().BeEmpty();
+
+        var (game, _, gameDialogs) = Open(kind: AsmPackageKind.Game);
+        gameDialogs.Answers.Enqueue(false);
+        await game.RenameActorCommand.ExecuteAsync("x");
+        gameDialogs.Asked.Should().Equal("The tuning of the game is not read. Game tuning that names 'x' will not follow. Go on?");
+        Rows(game.Actors).Should().Equal(("x", "Sim"));
+
+        var (empty, _, emptyDialogs) = Open();
+        emptyDialogs.Answers.Enqueue("");
+        await empty.RenameActorCommand.ExecuteAsync("x");
+        emptyDialogs.Messages.Should().Equal("The name cannot be empty.");
+    }
+
+    [Fact]
+    public async Task AddParameter_AndRemoveParameter()
+    {
+        var (vm, _, dialogs) = Open();
+        dialogs.Answers.Enqueue(new AsmNewParameter("x:size", "enum", ["small", "big"], null));
+
+        await vm.AddParameterCommand.ExecuteAsync(null);
+
+        vm.StatusText.Should().Be("added parameter 'x:size' (enum: small, big; default small)");
+        Rows(vm.Parameters).Should().Equal(("x:age", "enum: child, teen, adult"), ("x:mood", "enum: happy, sad"), ("x:size", "enum: small, big"));
+
+        await vm.RemoveParameterCommand.ExecuteAsync("x:mood");
+        vm.StatusText.Should().Be("removed parameter 'x:mood'");
+        Rows(vm.Parameters).Select(r => r.Name).Should().Equal("x:age", "x:size");
+
+        dialogs.Answers.Enqueue(new AsmNewParameter("x:on", "bool", [], null));
+        await vm.AddParameterCommand.ExecuteAsync(null);
+        vm.StatusText.Should().Be("added parameter 'x:on' (bool; default false)");
+        Rows(vm.Parameters)[^1].Should().Be(("x:on", "bool: true, false"));
+    }
+
+    [Fact]
+    public async Task TheActorsAndParameters_FollowAnEdit()
+    {
+        var (vm, _, dialogs) = Open();
+        Rows(vm.Actors).Should().Equal(("x", "Sim"));
+        Rows(vm.Parameters).Should().Equal(("x:age", "enum: child, teen, adult"), ("x:mood", "enum: happy, sad"));
+        var changed = new List<string?>();
+        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        dialogs.Answers.Enqueue("z");
+
+        await vm.RenameActorCommand.ExecuteAsync("x");
+
+        changed.Should().Contain([nameof(vm.Actors), nameof(vm.Parameters)]);
+        Rows(vm.Actors).Should().Equal(("z", "Sim"));
+        Rows(vm.Parameters).Select(r => r.Name).Should().Equal("z:age", "z:mood");
+
+        vm.UndoCommand.Execute(null);
+        Rows(vm.Actors).Should().Equal(("x", "Sim"));
+        Rows(vm.Parameters).Select(r => r.Name).Should().Equal("x:age", "x:mood");
+    }
+
+    [Fact]
+    public async Task Save_IntoTheOpenPackage_MarksItSaved()
+    {
+        var target = new FakeSaveTarget(AsmPackageKind.Mod);
+        var (vm, session, _) = Open(target: target);
+        await vm.ConnectCommand.ExecuteAsync(("Bow", "Wave"));
+
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        target.Calls.Should().ContainSingle().Which.Should().Match<SaveCall>(c => c.What == "save" && !c.Overwrite);
+        target.Calls[0].Document.Should().Equal(session.DocumentBytes());
+        vm.StatusText.Should().Be("Saved.");
+        vm.IsModified.Should().BeFalse();
+        vm.Title.Should().NotEndWith("*");
+        vm.CanUndo.Should().BeTrue("a save keeps the undo steps");
+    }
+
+    [Fact]
+    public async Task Save_WithNewErrors_AsksFirst()
+    {
+        var target = new FakeSaveTarget(AsmPackageKind.Mod);
+        var (vm, _, dialogs) = Open(withTuning: true, target: target);
+        // The tuning names 'Wave' in begin_states: ASM071 is new.
+        await vm.RemoveStateCommand.ExecuteAsync("Wave");
+        dialogs.Answers.Enqueue(false);
+
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        dialogs.Asked.Should().Equal("save with errors");
+        dialogs.NewErrors.Should().ContainSingle().Which.Should().StartWith("ASM071: pkg:tuning: ");
+        target.Calls.Should().BeEmpty();
+        vm.IsModified.Should().BeTrue();
+
+        dialogs.Answers.Enqueue(true);
+        await vm.SaveCommand.ExecuteAsync(null);
+        target.Calls.Should().ContainSingle();
+        vm.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Save_WhenTheResourceChangedOutside_Asks_AndOverwritesOnlyOnThatAnswer()
+    {
+        var target = new FakeSaveTarget(AsmPackageKind.Mod);
+        var (vm, _, dialogs) = Open(target: target);
+        await vm.ConnectCommand.ExecuteAsync(("Bow", "Wave"));
+
+        target.Results.Enqueue(AsmSaveResult.ChangedOutside);
+        dialogs.Answers.Enqueue(AsmConflictAnswer.Cancel);
+        await vm.SaveCommand.ExecuteAsync(null);
+        dialogs.Asked.Should().Equal("conflict");
+        target.Calls.Should().ContainSingle().Which.Overwrite.Should().BeFalse();
+        vm.IsModified.Should().BeTrue();
+
+        target.Results.Enqueue(AsmSaveResult.ChangedOutside);
+        dialogs.Answers.Enqueue(AsmConflictAnswer.Overwrite);
+        await vm.SaveCommand.ExecuteAsync(null);
+        target.Calls.Select(c => (c.What, c.Overwrite)).Should().Equal(("save", false), ("save", false), ("save", true));
+        vm.StatusText.Should().Be("Saved.");
+        vm.IsModified.Should().BeFalse();
+
+        await vm.ConnectCommand.ExecuteAsync(("Wave", "exit"));
+        target.Results.Enqueue(AsmSaveResult.ChangedOutside);
+        dialogs.Answers.Enqueue(AsmConflictAnswer.SaveAsOverride);
+        dialogs.Answers.Enqueue("/tmp/out/Override.package");
+        await vm.SaveCommand.ExecuteAsync(null);
+        target.Calls[^1].Should().Match<SaveCall>(c => c.What == "override" && c.Path == "/tmp/out/Override.package");
+        vm.StatusText.Should().Be("Saved as an override in Override.package.");
+        vm.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Save_WhenThePackageIsGone_SaysSo_AndKeepsTheEdits()
+    {
+        var target = new FakeSaveTarget(AsmPackageKind.Mod);
+        var (vm, session, dialogs) = Open(target: target);
+        await vm.ConnectCommand.ExecuteAsync(("Bow", "Wave"));
+        byte[] edited = session.DocumentBytes();
+        target.Results.Enqueue(AsmSaveResult.PackageGone);
+
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        const string Text = "The package of this state machine is not open any more. Use \"Save as override\" to keep the edits.";
+        dialogs.Messages.Should().Equal(Text);
+        vm.StatusText.Should().Be(Text);
+        vm.IsModified.Should().BeTrue();
+        session.DocumentBytes().Should().Equal(edited);
+        vm.CanUndo.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Save_ForAGamePackage_SavesAsAnOverride()
+    {
+        var target = new FakeSaveTarget(AsmPackageKind.Game);
+        var (vm, _, dialogs) = Open(target: target);
+        await vm.ConnectCommand.ExecuteAsync(("Bow", "Wave"));
+        dialogs.Answers.Enqueue("/tmp/out/My Override.package");
+
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        dialogs.Asked.Should().Equal("override package");
+        target.Calls.Should().ContainSingle().Which.Should().Match<SaveCall>(c => c.What == "override" && c.Path == "/tmp/out/My Override.package");
+        vm.StatusText.Should().Be("Saved as an override in My Override.package.");
+        vm.IsModified.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SaveAsOverride_RemembersThePackage_AndAsksOneTime()
+    {
+        var target = new FakeSaveTarget(AsmPackageKind.Mod);
+        var (vm, _, dialogs) = Open(target: target);
+        await vm.ConnectCommand.ExecuteAsync(("Bow", "Wave"));
+        dialogs.Answers.Enqueue("/tmp/out/Override.package");
+        await vm.SaveAsOverrideCommand.ExecuteAsync(null);
+
+        await vm.ConnectCommand.ExecuteAsync(("Wave", "exit"));
+        await vm.SaveAsOverrideCommand.ExecuteAsync(null);
+
+        dialogs.Asked.Should().Equal("override package");
+        target.Calls.Select(c => c.Path).Should().Equal("/tmp/out/Override.package", "/tmp/out/Override.package");
+        vm.IsModified.Should().BeFalse();
+
+        // A cancelled choice of the file writes nothing.
+        var (other, _, otherDialogs) = Open();
+        otherDialogs.Answers.Enqueue(null);
+        await other.SaveAsOverrideCommand.ExecuteAsync(null);
+        other.StatusText.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SaveAsOverride_IntoTheGameFolder_IsRefused()
+    {
+        var target = new FakeSaveTarget(AsmPackageKind.Mod);
+        var (vm, _, dialogs) = Open(target: target);
+        await vm.ConnectCommand.ExecuteAsync(("Bow", "Wave"));
+        target.Results.Enqueue(AsmSaveResult.RefusedGameFolder);
+        dialogs.Answers.Enqueue("/game/Data/Override.package");
+
+        await vm.SaveAsOverrideCommand.ExecuteAsync(null);
+
+        dialogs.Messages.Should().Equal("A package in the game folder cannot be written. Choose another file.");
+        vm.IsModified.Should().BeTrue();
+
+        // The path is forgotten: the next save asks again.
+        dialogs.Answers.Enqueue("/tmp/out/Override.package");
+        await vm.SaveAsOverrideCommand.ExecuteAsync(null);
+        dialogs.Asked.Should().Equal("override package", "override package");
+        vm.StatusText.Should().Be("Saved as an override in Override.package.");
+    }
+
+    [Fact]
+    public async Task SaveAsOverride_ThatCannotWriteTheFile_ShowsWhy_AndKeepsTheEdits()
+    {
+        var target = new FakeSaveTarget(AsmPackageKind.Mod);
+        var (vm, _, dialogs) = Open(target: target);
+        await vm.ConnectCommand.ExecuteAsync(("Bow", "Wave"));
+        target.OverrideFailure = new UnauthorizedAccessException("Access to the path is denied.");
+        dialogs.Answers.Enqueue("/tmp/out/Override.package");
+
+        await vm.SaveAsOverrideCommand.ExecuteAsync(null);
+
+        dialogs.Messages.Should().Equal("Access to the path is denied.");
+        vm.StatusText.Should().Be("Access to the path is denied.");
+        vm.IsModified.Should().BeTrue();
+
+        target.OverrideFailure = new IOException("The disk is full.");
+        dialogs.Answers.Enqueue("/tmp/out/Override.package");
+        await vm.SaveAsOverrideCommand.ExecuteAsync(null);
+        dialogs.Messages.Should().Equal("Access to the path is denied.", "The disk is full.");
+        dialogs.Asked.Should().Equal("override package", "override package");
+        vm.IsModified.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ASave_WritesTheChangedTuningWithTheDocument()
+    {
+        var target = new FakeSaveTarget(AsmPackageKind.Mod);
+        var (vm, session, dialogs) = Open(withTuning: true, target: target);
+        dialogs.Answers.Enqueue("Greet");
+        await vm.RenameStateCommand.ExecuteAsync("Wave");
+
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        var call = target.Calls.Single();
+        Encoding.UTF8.GetString(call.Document).Should().Contain("<State name=\"Greet\"");
+        call.Tuning.Should().ContainSingle().Which.Key.Should().Be(new ResourceKey(0x62E94D38, 0, 0x1234));
+        Encoding.UTF8.GetString(call.Tuning[0].Data).Should().Contain("<T>Greet</T>");
+        session.ChangedTuning().Should().BeEmpty();
+        vm.IsModified.Should().BeFalse();
+
+        // An override package gets the changed tuning too.
+        dialogs.Answers.Enqueue("Hello");
+        await vm.RenameStateCommand.ExecuteAsync("Greet");
+        dialogs.Answers.Enqueue("/tmp/out/Override.package");
+        await vm.SaveAsOverrideCommand.ExecuteAsync(null);
+        Encoding.UTF8.GetString(target.Calls[^1].Tuning.Single().Data).Should().Contain("<T>Hello</T>");
+    }
+
+    [Fact]
+    public async Task ConfirmClose_AsksOnlyWhenModified_AndStaysOpenOnCancel()
+    {
+        var target = new FakeSaveTarget(AsmPackageKind.Mod);
+        var (vm, _, dialogs) = Open(target: target);
+        (await vm.ConfirmCloseAsync()).Should().BeTrue();
+        dialogs.Asked.Should().BeEmpty();
+
+        await vm.ConnectCommand.ExecuteAsync(("Bow", "Wave"));
+        dialogs.Answers.Enqueue(AsmCloseAnswer.Cancel);
+        (await vm.ConfirmCloseAsync()).Should().BeFalse();
+
+        dialogs.Answers.Enqueue(AsmCloseAnswer.Discard);
+        (await vm.ConfirmCloseAsync()).Should().BeTrue();
+        target.Calls.Should().BeEmpty();
+
+        // Save closes only when it saved.
+        target.Results.Enqueue(AsmSaveResult.PackageGone);
+        dialogs.Answers.Enqueue(AsmCloseAnswer.Save);
+        (await vm.ConfirmCloseAsync()).Should().BeFalse();
+
+        dialogs.Answers.Enqueue(AsmCloseAnswer.Save);
+        (await vm.ConfirmCloseAsync()).Should().BeTrue();
+        dialogs.Asked.Should().Equal("close", "close", "close", "close");
+        vm.IsModified.Should().BeFalse();
     }
 }

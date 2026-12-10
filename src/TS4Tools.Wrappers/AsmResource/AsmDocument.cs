@@ -941,8 +941,15 @@ public sealed partial class AsmDocument
 
     private static bool IsReservedState(string name) => name is EntryState or ExitState;
 
-    private static bool IsClipName(string clip) =>
-        clip.Length > 0 && !clip.Any(c => c is ',' or '(' or ')' or '=' or '"' || char.IsWhiteSpace(c));
+    /// <summary>
+    /// True for a name that an edit takes as a clip name: not empty, with no white space and none of <c>, ( ) = "</c>,
+    /// which would break the controller expression.
+    /// </summary>
+    public static bool IsClipName(string clip)
+    {
+        ArgumentNullException.ThrowIfNull(clip);
+        return clip.Length > 0 && !clip.Any(c => c is ',' or '(' or ')' or '=' or '"' || char.IsWhiteSpace(c));
+    }
 
     private void CheckNewStateName(string name)
     {

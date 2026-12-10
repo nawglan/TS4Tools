@@ -63,4 +63,18 @@ public sealed partial class AsmTreeItemViewModel : ObservableObject
     public XElement Element { get; }
 
     public IReadOnlyList<AsmTreeItemViewModel> Children { get; }
+
+    // Which edit commands the item offers. All are false in a view model for viewing only.
+
+    /// <summary>"Set clip…": a choice, or a controller with a clip name that is not in a choice.</summary>
+    public bool CanSetClip { get; internal init; }
+
+    /// <summary>"Remove": a choice.</summary>
+    public bool CanRemove { get; internal init; }
+
+    /// <summary>"Own copy": a choice that plays content through a <c>Reference</c>.</summary>
+    public bool CanUnshare { get; internal init; }
+
+    /// <summary>"+ Choice": a selector.</summary>
+    public bool CanAddChoice { get; internal init; }
 }
