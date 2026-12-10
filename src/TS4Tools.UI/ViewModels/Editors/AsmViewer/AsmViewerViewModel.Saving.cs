@@ -11,7 +11,7 @@ namespace TS4Tools.UI.ViewModels.Editors.AsmViewer;
 /// The save commands: Save into the open package (Save as override for a game package), Save as override into a
 /// package that the user chooses, and the question on close. A save writes the document with the tuning that a rename
 /// changed: into the open package the tuning that differs from what the package holds, into an override package the
-/// tuning that differs from the bytes at open. A save that does not end with <see cref="AsmSaveResult.Saved"/> keeps
+/// tuning that differs from the bytes at open or from what the package holds. A save that does not end with <see cref="AsmSaveResult.Saved"/> keeps
 /// the edits.
 /// </summary>
 public sealed partial class AsmViewerViewModel
@@ -113,7 +113,7 @@ public sealed partial class AsmViewerViewModel
         AsmSaveResult result;
         try
         {
-            result = await _saveTarget!.SaveAsOverrideAsync(package, _session!.DocumentBytes(), _session.TuningChangedSinceOpen());
+            result = await _saveTarget!.SaveAsOverrideAsync(package, _session!.DocumentBytes(), _session.TuningForOverride());
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

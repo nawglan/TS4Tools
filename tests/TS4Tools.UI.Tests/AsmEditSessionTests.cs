@@ -172,21 +172,28 @@ public sealed class AsmEditSessionTests
         session.IsModified.Should().BeFalse();
         session.DiffersFromPackage.Should().BeTrue();
         session.ChangedTuning().Should().ContainSingle();
-        session.TuningChangedSinceOpen().Should().ContainSingle();
+        session.TuningForOverride().Should().ContainSingle();
 
         // Into the package: the package has the bytes now; the override still needs the tuning that differs from the open.
         session.MarkSaved(intoPackage: true);
         session.IsModified.Should().BeFalse();
         session.DiffersFromPackage.Should().BeFalse();
         session.ChangedTuning().Should().BeEmpty();
-        session.TuningChangedSinceOpen().Should().ContainSingle().Which.Key.Should().Be(TuningKey);
-        Encoding.UTF8.GetString(session.TuningChangedSinceOpen()[0].Data).Should().Contain("<T>Greet</T>");
+        session.TuningForOverride().Should().ContainSingle().Which.Key.Should().Be(TuningKey);
+        Encoding.UTF8.GetString(session.TuningForOverride()[0].Data).Should().Contain("<T>Greet</T>");
 
+        // After an undo the bytes are those at open, but the package holds the rename: an override must carry the
+        // tuning with the old name, so that it agrees with its own document.
         session.Undo();
         session.IsModified.Should().BeTrue();
         session.DiffersFromPackage.Should().BeTrue();
         session.ChangedTuning().Should().ContainSingle();
-        session.TuningChangedSinceOpen().Should().BeEmpty();
+        session.TuningForOverride().Should().ContainSingle();
+        Encoding.UTF8.GetString(session.TuningForOverride()[0].Data).Should().Contain("<T>Wave</T>");
+
+        // Back to the open bytes in a package that holds them too: nothing to carry.
+        session.MarkSaved(intoPackage: true);
+        session.TuningForOverride().Should().BeEmpty();
     }
 
     [Fact]

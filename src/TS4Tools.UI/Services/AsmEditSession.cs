@@ -181,10 +181,11 @@ public sealed class AsmEditSession
     public IReadOnlyList<(ResourceKey Key, byte[] Data)> ChangedTuning() => TuningThatDiffers(_packageTuning);
 
     /// <summary>
-    /// The tuning with a key whose bytes differ from the bytes at open. A save as override writes these, so that the
-    /// override package holds each tuning resource that differs from the package as it was opened.
+    /// The tuning that a save as override writes: each one with a key whose bytes differ from the bytes at open or from
+    /// what the open package holds. So the override package agrees with its own document whatever the package holds,
+    /// also after an undo that follows a save into the package.
     /// </summary>
-    public IReadOnlyList<(ResourceKey Key, byte[] Data)> TuningChangedSinceOpen() => TuningThatDiffers(_openTuning);
+    public IReadOnlyList<(ResourceKey Key, byte[] Data)> TuningForOverride() => TuningThatDiffers(_openTuning, _packageTuning);
 
     /// <summary>Makes the current bytes the saved ones.</summary>
     /// <param name="intoPackage">
@@ -203,7 +204,8 @@ public sealed class AsmEditSession
         RaiseChanged();
     }
 
-    private List<(ResourceKey Key, byte[] Data)> TuningThatDiffers(byte[][] baseline)
+    /// <summary>The tuning with a key whose bytes differ from those of at least one of the baselines.</summary>
+    private List<(ResourceKey Key, byte[] Data)> TuningThatDiffers(params byte[][][] baselines)
     {
         var changed = new List<(ResourceKey, byte[])>();
         for (int i = 0; i < Tuning.Count; i++)
@@ -211,7 +213,7 @@ public sealed class AsmEditSession
             if (Tuning[i].Key is not { } key)
                 continue;
             byte[] data = Tuning[i].ToBytes();
-            if (!data.AsSpan().SequenceEqual(baseline[i]))
+            if (baselines.Any(b => !data.AsSpan().SequenceEqual(b[i])))
                 changed.Add((key, data));
         }
         return changed;

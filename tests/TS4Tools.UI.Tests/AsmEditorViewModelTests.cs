@@ -1033,6 +1033,27 @@ public sealed class AsmEditorViewModelTests
     }
 
     [Fact]
+    public async Task ASaveAsOverride_AfterASaveIntoThePackageAndAnUndo_CarriesTheTuningWithTheOldName()
+    {
+        var target = new FakeSaveTarget(AsmPackageKind.Mod);
+        var (vm, _, dialogs) = Open(withTuning: true, target: target);
+        dialogs.Answers.Enqueue("Greet");
+        await vm.RenameStateCommand.ExecuteAsync("Wave");
+        await vm.SaveCommand.ExecuteAsync(null);
+        vm.UndoCommand.Execute(null);
+
+        dialogs.Answers.Enqueue("/tmp/out/Override.package");
+        await vm.SaveAsOverrideCommand.ExecuteAsync(null);
+
+        // The open package names 'Greet'; the override has 'Wave' in its document and in its tuning.
+        var call = target.Calls[^1];
+        call.What.Should().Be("override");
+        Encoding.UTF8.GetString(call.Document).Should().Contain("<State name=\"Wave\"");
+        call.Tuning.Should().ContainSingle().Which.Key.Should().Be(new ResourceKey(0x62E94D38, 0, 0x1234));
+        Encoding.UTF8.GetString(call.Tuning[0].Data).Should().Contain("<T>Wave</T>");
+    }
+
+    [Fact]
     public async Task Save_WithNothingThatDiffersFromThePackage_WritesNothing()
     {
         var target = new FakeSaveTarget(AsmPackageKind.Mod);
