@@ -59,7 +59,7 @@ internal static class AsmCommand
                                                 gets a copy with the old clip.
           asm remove-state    <path> <state>    Remove a state with its connections. It refuses entry,
                                                 exit and a state that a Reference in another state
-                                                points at.
+                                                points at. A state that tuning names adds an error.
           asm add-actor       <path> <name> <type>
                                                 Add an actor (Sim, Object or Prop) after the last one.
           asm remove-actor    <path> <name>     Remove an actor. It refuses an actor that a controller,
@@ -93,7 +93,10 @@ internal static class AsmCommand
         To edit a package: 'ts4tools unpack', then the edit on the unpack folder, then 'ts4tools pack'.
         In an unpack folder, rename-state and rename-actor also change the tuning files that name the
         state machine (begin_states, end_states, actor_name, target_name, ...).
-        An edit that adds an error to a state machine is not written, unless --force is given.
+        An edit that adds an error is not written, unless --force is given. The errors are those of
+        the state machine, and ASM071 and ASM072 of the tuning files of the folder that name it (a state
+        or an actor that the tuning names and the state machine does not have). --no-tuning reads no
+        tuning file, so only the errors of the state machine count.
 
         Both forms are read: XML, and the binary DATA form (packed XML) of later packs and delta
         builds. An edit of a binary state machine writes it in the XML form, which the game reads too.
@@ -1208,18 +1211,11 @@ internal static class AsmCommand
 
     /// <summary>
     /// The errors of a state machine: those of the document and, for a state machine with a key, ASM071 and ASM072
-    /// of each tuning file of the workspace that names it (none with --no-tuning). The state machine editor counts
-    /// the same errors (<c>AsmEditSession.NewErrors</c>).
+    /// of each tuning file of the workspace that names it (none with --no-tuning). The rule is
+    /// <see cref="AsmValidator.Errors"/>, which the state machine editor uses too.
     /// </summary>
     private static HashSet<string> ErrorSet(AsmDocument document, ResourceKey? key, Workspace workspace) =>
-        AsmValidator.Validate(document)
-            .Concat(key is { } named ? workspace.TuningFiles.SelectMany(t => t.File.Validate(document, named.Instance)) : [])
-            .Where(i => i.Severity == AsmSeverity.Error)
-            .Select(i =>
-            {
-                var (rule, _, text, _, _) = i;
-                return rule + ": " + text;
-            })
+        AsmValidator.Errors(document, workspace.TuningFiles.Select(t => t.File), new AsmValidationOptions { Instance = key?.Instance })
             .ToHashSet(StringComparer.Ordinal);
 
     private static async Task WriteFileAsync(string path, byte[] data, CancellationToken ct)

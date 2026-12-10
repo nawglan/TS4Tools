@@ -97,6 +97,25 @@ public class AsmTuningFileTests
     }
 
     [Fact]
+    public void Errors_OfTheValidator_HoldTheErrorsOfTheDocumentAndOfTheTuning_AsRuleAndMessage()
+    {
+        var file = Read();
+        var document = AsmTestData.Parse(AsmTestData.Valid);
+        var options = new AsmValidationOptions { Instance = AsmInstance };
+        AsmValidator.Errors(document, [file], options).Should().BeEmpty();
+
+        document.RenameState("Wave", "Greet");
+
+        // The one rule of "an edit adds an error", for the command line and the editor: rule and message, no line.
+        var errors = AsmValidator.Errors(document, [file], options);
+        errors.Should().ContainSingle().Which.Should().StartWith("ASM071: tuning.xml: ");
+        AsmValidator.Validate(document, [file], options).Should().Contain(i => i.Rule == "ASM071");
+        // Tuning names a state machine by its instance: with no instance, and with no tuning, it is not checked.
+        AsmValidator.Errors(document, [file]).Should().BeEmpty();
+        AsmValidator.Errors(document, [], options).Should().BeEmpty();
+    }
+
+    [Fact]
     public void Validate_ReportsAnActorThatTheStateMachineDoesNotHave()
     {
         var file = Read();

@@ -126,6 +126,8 @@ runtime or SDK, a display, or files outside the executable at run time.
 | `$T asm add-parameter <path> <name> <type> [--values l1,..] [--default v]` | add a parameter (`enum` needs `--values`; `bool`, `string`) |
 | `$T asm remove-parameter <path> <name>` | remove a parameter; refuses one that a selector uses or that a controller expression names as `{name}` |
 
+An `asm` edit that adds an error is not written unless you give `--force`. The errors include ASM071 and ASM072 of the tuning files of the folder: for example, `remove-state` is refused for a state that tuning still names. `--no-tuning` reads no tuning file, so those errors do not count and a rename changes no tuning file.
+
 Keys: `TTTTTTTT:GGGGGGGG:IIIIIIIIIIIIIIII`, `0xT-0xG-0xI`, `'T:0x.. G:0x.. I:0x..'`, or an unpack file name (with or
 without its extension). Leading zeros may be omitted in the first three forms. Exit codes: 0 ok, 1 failure / differences /
 scan issues, 2 usage error.

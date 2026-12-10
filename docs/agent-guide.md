@@ -911,7 +911,10 @@ executable (`--ts4tools <path>`, the `TS4TOOLS` variable, `PATH`, or a build of 
 
 `replace-clip`, `rename-state`, `rename-actor`, `connect`, `disconnect`, `clone-state`, `add-state`, `add-selector`,
 `add-choice`, `set-choice-clip`, `remove-choice`, `unshare-choice`, `set-controller-clip`, `remove-state`, `add-actor`,
-`remove-actor`, `add-parameter` and `remove-parameter` are made by `ts4tools asm`.
+`remove-actor`, `add-parameter` and `remove-parameter` are made by `ts4tools asm`. The script gives each of them
+but the two renames `--no-tuning`: its own check before and after the batch judges the tuning errors (ASM071, ASM072)
+one time for the whole batch, and its `--force` applies there. So a batch can remove a state that tuning names and
+add it again.
 `python3 -m unittest discover -s scripts/tests` tests the command lines that the script builds. `set-attr` and
 `remove` are made with lxml on the elements that the XPath expression `select` gives. `asm` is a pattern for the name
 of the state machine with `*` and `?`. `--edit-module <file.py>` calls your function `edit(asm, name, path)` for each

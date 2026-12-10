@@ -156,21 +156,19 @@ public sealed class AsmEditSession
     }
 
     /// <summary>The findings of the checker for the document, with ASM071 and ASM072 of the tuning.</summary>
-    public IReadOnlyList<AsmIssue> Validate(Func<string, bool>? clipExists) => Validate(Document, Tuning, clipExists);
+    public IReadOnlyList<AsmIssue> Validate(Func<string, bool>? clipExists) =>
+        AsmValidator.Validate(Document, Tuning, new AsmValidationOptions { Instance = Instance, ClipExists = clipExists });
 
-    /// <summary>The errors (rule and message) that the document has now and did not have when it was opened.</summary>
+    /// <summary>
+    /// The errors (rule and message) that the document has now and did not have when it was opened: the rule of
+    /// <see cref="AsmValidator.Errors"/>, which the command line uses for <c>--force</c> too.
+    /// </summary>
     public IReadOnlyList<string> NewErrors(Func<string, bool>? clipExists)
     {
+        var options = new AsmValidationOptions { Instance = Instance, ClipExists = clipExists };
         var tuning = _openTuning.Select((b, i) => ReadTuning(i, b)).ToList();
-        var atOpen = Validate(AsmDocument.Parse(_openDocument), tuning, clipExists)
-            .Where(i => i.Severity == AsmSeverity.Error)
-            .Select(Describe)
-            .ToHashSet(StringComparer.Ordinal);
-        return Validate(clipExists)
-            .Where(i => i.Severity == AsmSeverity.Error)
-            .Select(Describe)
-            .Where(e => !atOpen.Contains(e))
-            .ToList();
+        var atOpen = AsmValidator.Errors(AsmDocument.Parse(_openDocument), tuning, options).ToHashSet(StringComparer.Ordinal);
+        return [.. AsmValidator.Errors(Document, Tuning, options).Where(e => !atOpen.Contains(e))];
     }
 
     /// <summary>The bytes of the document: what <see cref="AsmDocument.ToBytes"/> gives.</summary>
@@ -238,19 +236,6 @@ public sealed class AsmEditSession
         }
         return changed;
     }
-
-    private List<AsmIssue> Validate(AsmDocument document, IReadOnlyList<AsmTuningFile> tuning, Func<string, bool>? clipExists)
-    {
-        var issues = AsmValidator.Validate(document, new AsmValidationOptions { Instance = Instance, ClipExists = clipExists }).ToList();
-        if (Instance is { } instance)
-        {
-            foreach (var file in tuning)
-                issues.AddRange(file.Validate(document, instance));
-        }
-        return issues;
-    }
-
-    private static string Describe(AsmIssue issue) => issue.Rule + ": " + issue.Message;
 
     private void Adopt(IReadOnlyList<AsmTuningFile> tuning)
     {

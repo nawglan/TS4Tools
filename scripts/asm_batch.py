@@ -51,7 +51,8 @@ the example above is a unique_id, not a position), or "#n" (its number among the
 the old clip.
 
 "remove-state" removes a state with its declaration, its content and its connections. It refuses "entry", "exit" and
-a state that a Reference in another state points at.
+a state that a Reference in another state points at. Tuning that still names the state is an error of the batch (see
+"How it works").
 
 "add-actor" takes a "type" of Sim, Object or Prop. "add-parameter" takes a "type" of enum, bool or string; an enum needs
 "labels" (a list; "values" is taken as another name for the same key), and "default" is a label (an enum) or "true" or "false" (a bool). The two "remove" edits refuse an
@@ -82,6 +83,12 @@ file. Change the tree in place.
 How it works: the script copies the state machines and the tuning files that name one to a temporary folder,
 applies the edits there and runs `ts4tools asm check` before and after. When the edits add no error, it copies the
 changed files back. With --dry-run it copies nothing back. So a failed batch leaves the folder as it was.
+
+The errors of the tuning (ASM071, ASM072: tuning names a state or an actor that the state machine does not have) are
+judged one time, for the whole batch, by that check, and --force writes the files also then. So a batch can remove a
+state and add it again. For this, the script gives --no-tuning to each `ts4tools asm` edit but the two renames, which
+need the tuning files to change them. `ts4tools asm` still refuses an edit that adds an error to the state machine
+itself, and stops the batch.
 
 The script edits state machines in the XML form. For one in the binary form (later packs, delta builds), write its
 XML first with `ts4tools asm to-xml` and put that file in the folder. lxml is needed: `pip install lxml`.
@@ -233,6 +240,15 @@ def machine_name(path: pathlib.Path) -> str:
     return match.group(1).decode("utf-8", "replace") if match else ""
 
 
+def tuning_option(op: str) -> list[str]:
+    """The option that keeps `ts4tools asm` from judging the tuning errors of one edit.
+
+    The check at the end of the batch judges them for the whole batch, and --force applies there. A rename gets no
+    option: it needs the tuning files, to change them, and it adds no tuning error.
+    """
+    return [] if op in ("rename-state", "rename-actor") else ["--no-tuning"]
+
+
 def run_tool(tool: list[str], *args: str) -> subprocess.CompletedProcess:
     return subprocess.run([*tool, *args], capture_output=True, text=True, check=False)
 
@@ -332,7 +348,7 @@ def apply_edit(index: int, edit: dict, machines: list[pathlib.Path], work: pathl
                 continue  # A clip swap over '*' names all state machines; most do not play the clip.
             # The names come after "--": a posture value such as "-stand-FullBody" starts with a dash, and the tool
             # reads a word with a dash as an option unless it comes after "--".
-            result = run_tool(tool, "asm", op, *arguments, "--asm", machine.name, "--", str(work), *names)
+            result = run_tool(tool, "asm", op, *arguments, *tuning_option(op), "--asm", machine.name, "--", str(work), *names)
             if result.returncode != 0:
                 raise BatchError(f"{where} ({op}) on '{machine_name(machine)}': {result.stderr.strip() or result.stdout.strip()}")
             if ": changed:" in result.stdout:

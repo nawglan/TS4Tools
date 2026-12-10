@@ -44,8 +44,18 @@ class ToolEditTests(unittest.TestCase):
         return self.calls[0]
 
     def tail(self, *names: str) -> list[str]:
-        """The end of each command line: the state machine, the end of the options, the folder and the names."""
-        return ["--asm", self.machine.name, "--", str(self.work), *names]
+        """The end of each command line but a rename: no tuning check, the state machine, the end of the options,
+        the folder and the names."""
+        return ["--no-tuning", "--asm", self.machine.name, "--", str(self.work), *names]
+
+    def test_the_tuning_is_judged_by_the_batch_and_not_by_each_edit(self) -> None:
+        # Each edit but a rename gets --no-tuning: the check at the end of the batch judges the tuning errors, and
+        # --force applies there. A rename needs the tuning files, to change them.
+        self.assertIn("--no-tuning", self.apply({"op": "remove-state", "state": "Wave"}))
+        for op, old, new in (("rename-state", "Wave", "Greet"), ("rename-actor", "x", "y")):
+            self.calls.clear()
+            args = self.apply({"op": op, "old": old, "new": new})
+            self.assertEqual(args, ["asm", op, "--asm", self.machine.name, "--", str(self.work), old, new])
 
     def test_names_come_after_the_end_of_the_options(self) -> None:
         args = self.apply({"op": "set-choice-clip", "state": "Wave", "choice": "-sit-FullBody", "clip": "a_sit_x",

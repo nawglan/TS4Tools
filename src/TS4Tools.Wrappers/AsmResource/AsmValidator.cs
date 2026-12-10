@@ -55,7 +55,7 @@ public sealed record AsmIssue(string Rule, AsmSeverity Severity, string Message,
     }
 }
 
-/// <summary>What <see cref="AsmValidator.Validate"/> can use besides the document.</summary>
+/// <summary>What <see cref="AsmValidator.Validate(AsmDocument, AsmValidationOptions?)"/> can use besides the document.</summary>
 public sealed class AsmValidationOptions
 {
     /// <summary>
@@ -93,6 +93,33 @@ public static class AsmValidator
 {
     /// <summary>Mods set the top bit of a hashed instance ID, so that the ID is not one of the game.</summary>
     private const ulong HighBit = 0x8000_0000_0000_0000UL;
+
+    /// <summary>
+    /// Checks one state machine with the tuning that names it: the findings of
+    /// <see cref="Validate(AsmDocument, AsmValidationOptions?)"/>, then ASM071 and ASM072 of each tuning file
+    /// (<see cref="AsmTuningFile.Validate"/>). The tuning is checked only when <see cref="AsmValidationOptions.Instance"/>
+    /// is given, because tuning names a state machine by its instance.
+    /// </summary>
+    public static IReadOnlyList<AsmIssue> Validate(AsmDocument document, IEnumerable<AsmTuningFile> tuning, AsmValidationOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(tuning);
+        var issues = Validate(document, options).ToList();
+        if (options?.Instance is { } instance)
+        {
+            foreach (var file in tuning)
+                issues.AddRange(file.Validate(document, instance));
+        }
+        return issues;
+    }
+
+    /// <summary>
+    /// The errors of one state machine with its tuning, each as <c>rule: message</c>, in the order of the findings.
+    /// This is the one rule for "an edit adds an error": the command line (<c>--force</c>) and the state machine
+    /// editor ("Save anyway") both compare this list before and after an edit. The text has no line number, so an
+    /// error that only moved is not new.
+    /// </summary>
+    public static IReadOnlyList<string> Errors(AsmDocument document, IEnumerable<AsmTuningFile> tuning, AsmValidationOptions? options = null) =>
+        [.. Validate(document, tuning, options).Where(i => i.Severity == AsmSeverity.Error).Select(i => i.Rule + ": " + i.Message)];
 
     /// <summary>Checks one state machine.</summary>
     /// <returns>The findings, in document order.</returns>

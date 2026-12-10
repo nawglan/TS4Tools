@@ -760,6 +760,12 @@ public class AsmCommandTests
         refused.Err.Should().Contain("the edit adds: ASM071").And.Contain("not written (give --force to write it)");
         File.ReadAllBytes(machineFile).Should().Equal(Bytes(Machine));
 
+        // A dry run of the refused edit is refused too, and writes nothing.
+        var refusedDry = await CliRunner.RunAsync("asm", "remove-state", dir, "Wave", "--dry-run");
+        refusedDry.ExitCode.Should().Be(1, refusedDry.Out + refusedDry.Err);
+        refusedDry.Err.Should().Contain("the edit adds: ASM071");
+        File.ReadAllBytes(machineFile).Should().Equal(Bytes(Machine));
+
         // --no-tuning reads no tuning, so the tuning errors do not count.
         var dry = await CliRunner.RunAsync("asm", "remove-state", dir, "Wave", "--no-tuning", "--dry-run");
         dry.ExitCode.Should().Be(0, dry.Out + dry.Err);
@@ -768,8 +774,24 @@ public class AsmCommandTests
         // --force writes it, with a warning.
         var forced = await CliRunner.RunAsync("asm", "remove-state", dir, "Wave", "--force");
         forced.ExitCode.Should().Be(0, forced.Out + forced.Err);
+        forced.Err.Should().Contain("warning:").And.Contain("the edit adds: ASM071");
         File.ReadAllBytes(machineFile).Should().NotEqual(Bytes(Machine));
         File.ReadAllBytes(tuningFile).Should().Equal(Bytes(Tuning));
+    }
+
+    [Fact]
+    public async Task ATuningErrorThatWasThereBeforeTheEdit_DoesNotRefuseTheEdit()
+    {
+        using var scratch = new Scratch();
+        // The tuning names a state that the state machine never had: ASM071 before each edit.
+        var (dir, machineFile, _) = Folder(scratch, tuning: Tuning.Replace(">Wave<!--", ">Dance<!--", StringComparison.Ordinal));
+        (await CliRunner.RunAsync("asm", "check", dir)).Out.Should().Contain("ASM071");
+
+        var run = await CliRunner.RunAsync("asm", "add-actor", dir, "y", "Sim");
+
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Err.Should().NotContain("the edit adds");
+        File.ReadAllBytes(machineFile).Should().NotEqual(Bytes(Machine));
     }
 
     [Fact]
@@ -793,13 +815,14 @@ public class AsmCommandTests
         // Renaming actor 'x' to 'y' turns 'x:age' into 'y:age', which exists already: two parameters with one name.
         string machine = Machine.Replace("<State name=\"Wave\" type=\"public\" />",
             "<Actor name=\"z\" type=\"Sim\" />\n  <Parameter name=\"y:age\" type=\"bool\" />\n  <State name=\"Wave\" type=\"public\" />", StringComparison.Ordinal);
-        var (dir, machineFile, _) = Folder(scratch, machine);
+        var (dir, machineFile, tuningFile) = Folder(scratch, machine);
 
         var refused = await CliRunner.RunAsync("asm", "rename-actor", dir, "x", "y");
 
         refused.ExitCode.Should().Be(1);
         refused.Err.Should().Contain("the edit adds: ASM030").And.Contain("not written");
         File.ReadAllBytes(machineFile).Should().Equal(Bytes(machine));
+        File.ReadAllBytes(tuningFile).Should().Equal(Bytes(Tuning), "the tuning names actor x: a refused rename writes neither file");
 
         var forced = await CliRunner.RunAsync("asm", "rename-actor", dir, "x", "y", "--force");
 

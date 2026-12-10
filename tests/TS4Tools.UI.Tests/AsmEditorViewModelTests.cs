@@ -156,7 +156,15 @@ public sealed class AsmEditorViewModelTests
             return await Next<AsmConflictAnswer>("conflict");
         }
 
-        public Task<string?> PickOverridePackageAsync() => Next<string?>("override package");
+        /// <summary>Runs while the question for the override file is open, before its answer.</summary>
+        public Func<Task>? WhileOverrideIsPicked { get; set; }
+
+        public async Task<string?> PickOverridePackageAsync()
+        {
+            if (WhileOverrideIsPicked is { } during)
+                await during();
+            return await Next<string?>("override package");
+        }
 
         public Task ShowMessageAsync(string text)
         {
@@ -1141,6 +1149,7 @@ public sealed class AsmEditorViewModelTests
 
         await FluentActions.Awaiting(() => save.WaitAsync(Timeout)).Should().ThrowAsync<InvalidOperationException>().WithMessage("boom");
         await joined.WaitAsync(Timeout);
+        vm.StatusText.Should().Be("Not saved.", "the request that joined does not leave \"A save is running\" in the status line");
 
         // The exception went to the first caller only, and the editor is usable again.
         vm.IsSaving.Should().BeFalse();
@@ -1182,24 +1191,55 @@ public sealed class AsmEditorViewModelTests
     [Fact]
     public async Task ACloseThatWaitsForASave_SaysSo_AndGivesTheStatusLineBack()
     {
+        var (vm, _, dialogs) = Open();
+        vm.SelectStateCommand.Execute("Bow");
+        dialogs.Answers.Enqueue("Wave");
+        await vm.AddConnectionCommand.ExecuteAsync(null);
+        string before = vm.StatusText;
+
+        // A save as override that stays at the question for its file, and ends with no text of its own: the user
+        // cancels that question.
+        var picker = new TaskCompletionSource();
+        dialogs.WhileOverrideIsPicked = () => picker.Task;
+        var save = vm.SaveAsOverrideCommand.ExecuteAsync(null);
+        var close = vm.ConfirmCloseAsync();
+        vm.StatusText.Should().Be(AsmViewerViewModel.WaitingForSaveText);
+        close.IsCompleted.Should().BeFalse();
+
+        dialogs.Answers.Enqueue(null);
+        dialogs.Answers.Enqueue(AsmCloseAnswer.Cancel);
+        picker.SetResult();
+        await save.WaitAsync(Timeout);
+
+        (await close.WaitAsync(Timeout)).Should().BeFalse("nothing was saved, and the answer was Cancel");
+        vm.StatusText.Should().Be(before, "the wait is over and the save said nothing");
+    }
+
+    [Fact]
+    public async Task ACloseWaitsForASaveThatStartedWhileItsQuestionWasOpen()
+    {
         var target = new FakeSaveTarget(AsmPackageKind.Mod) { Gate = new TaskCompletionSource() };
         var (vm, _, dialogs) = Open(target: target);
         vm.SelectStateCommand.Execute("Bow");
         dialogs.Answers.Enqueue("Wave");
         await vm.AddConnectionCommand.ExecuteAsync(null);
-        target.Results.Enqueue(AsmSaveResult.Cancelled);
 
-        var save = vm.SaveCommand.ExecuteAsync(null);
-        string before = vm.StatusText;
-        dialogs.Answers.Enqueue(AsmCloseAnswer.Cancel);
+        // The question on close is open. A save starts then, as the Save answer of another close starts one.
+        var question = new TaskCompletionSource();
+        dialogs.WhileCloseIsAsked = () => question.Task;
         var close = vm.ConfirmCloseAsync();
-        vm.StatusText.Should().Be(AsmViewerViewModel.WaitingForSaveText);
+        var save = vm.SaveCommand.ExecuteAsync(null);
+        vm.IsSaving.Should().BeTrue();
+
+        // The answer Discard allows the close, but not while that save runs: the window would close under it.
+        dialogs.Answers.Enqueue(AsmCloseAnswer.Discard);
+        question.SetResult();
+        close.IsCompleted.Should().BeFalse("the save still runs");
 
         target.Gate.SetResult();
         await save.WaitAsync(Timeout);
-        (await close.WaitAsync(Timeout)).Should().BeFalse("the save did not save, and the answer was Cancel");
-        vm.StatusText.Should().NotBe(AsmViewerViewModel.WaitingForSaveText).And.NotBe(AsmViewerViewModel.SaveRunningText);
-        before.Should().NotBe(AsmViewerViewModel.WaitingForSaveText);
+        (await close.WaitAsync(Timeout)).Should().BeTrue();
+        vm.IsSaving.Should().BeFalse();
     }
 
     [Fact]
