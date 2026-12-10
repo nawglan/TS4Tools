@@ -48,6 +48,19 @@ class ToolEditTests(unittest.TestCase):
         the folder and the names."""
         return ["--no-tuning", "--asm", self.machine.name, "--", str(self.work), *names]
 
+    def test_an_older_tool_that_refuses_no_tuning_gets_a_hint(self) -> None:
+        self.returncode = 2
+        original = self.record
+
+        def old_tool(tool: list[str], *args: str) -> subprocess.CompletedProcess:
+            result = original(tool, *args)
+            result.stderr = "error: option --no-tuning is not used by 'asm remove-state'"
+            return result
+
+        asm_batch.run_tool = old_tool
+        with self.assertRaisesRegex(asm_batch.BatchError, "ts4tools is older than this script"):
+            asm_batch.apply_edit(0, {"op": "remove-state", "state": "Wave"}, [self.machine], self.work, ["ts4tools"], [])
+
     def test_the_tuning_is_judged_by_the_batch_and_not_by_each_edit(self) -> None:
         # Each edit but a rename gets --no-tuning: the check at the end of the batch judges the tuning errors, and
         # --force applies there. A rename needs the tuning files, to change them.

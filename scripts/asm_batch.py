@@ -350,7 +350,12 @@ def apply_edit(index: int, edit: dict, machines: list[pathlib.Path], work: pathl
             # reads a word with a dash as an option unless it comes after "--".
             result = run_tool(tool, "asm", op, *arguments, *tuning_option(op), "--asm", machine.name, "--", str(work), *names)
             if result.returncode != 0:
-                raise BatchError(f"{where} ({op}) on '{machine_name(machine)}': {result.stderr.strip() or result.stdout.strip()}")
+                message = result.stderr.strip() or result.stdout.strip()
+                if "option --no-tuning is not used by" in message:
+                    # An older ts4tools takes --no-tuning only for the two renames.
+                    message += (f"\n{tool[0]} is older than this script. Build src/TS4Tools.Cli of this checkout, and "
+                                "give it with --ts4tools <path> or TS4TOOLS (a ts4tools on PATH is found first).")
+                raise BatchError(f"{where} ({op}) on '{machine_name(machine)}': {message}")
             if ": changed:" in result.stdout:
                 changed += 1
                 log.extend(f"{where}: {line.split(': changed: ', 1)[-1]} [{pathlib.Path(line.split(': changed: ', 1)[0]).name}]"

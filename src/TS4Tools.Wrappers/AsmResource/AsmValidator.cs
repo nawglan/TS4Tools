@@ -97,29 +97,42 @@ public static class AsmValidator
     /// <summary>
     /// Checks one state machine with the tuning that names it: the findings of
     /// <see cref="Validate(AsmDocument, AsmValidationOptions?)"/>, then ASM071 and ASM072 of each tuning file
-    /// (<see cref="AsmTuningFile.Validate"/>). The tuning is checked only when <see cref="AsmValidationOptions.Instance"/>
-    /// is given, because tuning names a state machine by its instance.
+    /// (<see cref="AsmTuningFile.Validate"/>).
     /// </summary>
-    public static IReadOnlyList<AsmIssue> Validate(AsmDocument document, IEnumerable<AsmTuningFile> tuning, AsmValidationOptions? options = null)
+    /// <param name="document">The state machine.</param>
+    /// <param name="tuning">The tuning files to check. A file that does not name the state machine adds nothing.</param>
+    /// <param name="instance">
+    /// The instance of the state machine. Tuning names a state machine by its instance, so the caller must give it:
+    /// with null (a state machine with no key) no tuning is checked.
+    /// </param>
+    /// <param name="clipExists">See <see cref="AsmValidationOptions.ClipExists"/>.</param>
+    public static IReadOnlyList<AsmIssue> Validate(AsmDocument document, IEnumerable<AsmTuningFile> tuning, ulong? instance,
+        Func<string, bool>? clipExists = null)
     {
         ArgumentNullException.ThrowIfNull(tuning);
-        var issues = Validate(document, options).ToList();
-        if (options?.Instance is { } instance)
+        var issues = Validate(document, new AsmValidationOptions { Instance = instance, ClipExists = clipExists }).ToList();
+        if (instance is { } named)
         {
             foreach (var file in tuning)
-                issues.AddRange(file.Validate(document, instance));
+                issues.AddRange(file.Validate(document, named));
         }
         return issues;
     }
 
     /// <summary>
-    /// The errors of one state machine with its tuning, each as <c>rule: message</c>, in the order of the findings.
-    /// This is the one rule for "an edit adds an error": the command line (<c>--force</c>) and the state machine
-    /// editor ("Save anyway") both compare this list before and after an edit. The text has no line number, so an
-    /// error that only moved is not new.
+    /// The errors of one state machine with its tuning, each as <c>rule: message</c>, in the order of the findings
+    /// of <see cref="Validate(AsmDocument, IEnumerable{AsmTuningFile}, ulong?, Func{string, bool}?)"/>. This is the
+    /// one rule for "an edit adds an error": the command line (<c>--force</c>) and the state machine editor
+    /// ("Save anyway") both compare this list before and after an edit. The text has no line number, so an error
+    /// that only moved is not new.
     /// </summary>
-    public static IReadOnlyList<string> Errors(AsmDocument document, IEnumerable<AsmTuningFile> tuning, AsmValidationOptions? options = null) =>
-        [.. Validate(document, tuning, options).Where(i => i.Severity == AsmSeverity.Error).Select(i => i.Rule + ": " + i.Message)];
+    /// <param name="document">The state machine.</param>
+    /// <param name="tuning">The tuning files to check.</param>
+    /// <param name="instance">The instance of the state machine. With null, no tuning is checked.</param>
+    /// <param name="clipExists">See <see cref="AsmValidationOptions.ClipExists"/>.</param>
+    public static IReadOnlyList<string> Errors(AsmDocument document, IEnumerable<AsmTuningFile> tuning, ulong? instance,
+        Func<string, bool>? clipExists = null) =>
+        [.. Validate(document, tuning, instance, clipExists).Where(i => i.Severity == AsmSeverity.Error).Select(i => i.Rule + ": " + i.Message)];
 
     /// <summary>Checks one state machine.</summary>
     /// <returns>The findings, in document order.</returns>

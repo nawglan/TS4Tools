@@ -1215,7 +1215,7 @@ internal static class AsmCommand
     /// <see cref="AsmValidator.Errors"/>, which the state machine editor uses too.
     /// </summary>
     private static HashSet<string> ErrorSet(AsmDocument document, ResourceKey? key, Workspace workspace) =>
-        AsmValidator.Errors(document, workspace.TuningFiles.Select(t => t.File), new AsmValidationOptions { Instance = key?.Instance })
+        AsmValidator.Errors(document, workspace.TuningFiles.Select(t => t.File), key?.Instance)
             .ToHashSet(StringComparer.Ordinal);
 
     private static async Task WriteFileAsync(string path, byte[] data, CancellationToken ct)

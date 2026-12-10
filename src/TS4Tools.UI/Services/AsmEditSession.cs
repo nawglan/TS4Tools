@@ -157,7 +157,7 @@ public sealed class AsmEditSession
 
     /// <summary>The findings of the checker for the document, with ASM071 and ASM072 of the tuning.</summary>
     public IReadOnlyList<AsmIssue> Validate(Func<string, bool>? clipExists) =>
-        AsmValidator.Validate(Document, Tuning, new AsmValidationOptions { Instance = Instance, ClipExists = clipExists });
+        AsmValidator.Validate(Document, Tuning, Instance, clipExists);
 
     /// <summary>
     /// The errors (rule and message) that the document has now and did not have when it was opened: the rule of
@@ -165,10 +165,9 @@ public sealed class AsmEditSession
     /// </summary>
     public IReadOnlyList<string> NewErrors(Func<string, bool>? clipExists)
     {
-        var options = new AsmValidationOptions { Instance = Instance, ClipExists = clipExists };
         var tuning = _openTuning.Select((b, i) => ReadTuning(i, b)).ToList();
-        var atOpen = AsmValidator.Errors(AsmDocument.Parse(_openDocument), tuning, options).ToHashSet(StringComparer.Ordinal);
-        return [.. AsmValidator.Errors(Document, Tuning, options).Where(e => !atOpen.Contains(e))];
+        var atOpen = AsmValidator.Errors(AsmDocument.Parse(_openDocument), tuning, Instance, clipExists).ToHashSet(StringComparer.Ordinal);
+        return [.. AsmValidator.Errors(Document, Tuning, Instance, clipExists).Where(e => !atOpen.Contains(e))];
     }
 
     /// <summary>The bytes of the document: what <see cref="AsmDocument.ToBytes"/> gives.</summary>

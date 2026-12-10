@@ -755,10 +755,13 @@ The library has the same functions for your own tools, all in `TS4Tools.Wrappers
   of a name can have. An edit that it refuses throws `AsmEditException` and leaves the document as it was.
 - `AsmGraph` and `AsmGraphOptions`: the diagram. `AsmGraph.ControllersOf` gives the controllers of a state, and
   `AsmGraph.ClipsOf` the clips that they play.
-- `AsmValidator`: the rules.
+- `AsmValidator`: the rules. `Validate(document, options)` checks one state machine. `Validate(document, tuning,
+  instance)` adds ASM071 and ASM072 of the tuning files that name that instance. `Errors(document, tuning, instance)`
+  gives the errors of both as `rule: message`: the command line (`--force`) and the editor ("Save anyway") compare
+  that list before and after an edit. Use these two and do not join the checks by hand.
 - `AsmTuningReference`: the references from tuning.
 - `AsmTuningFile`: a tuning file, with its references, the rename of a state or an actor in them, and the checks
-  ASM071 and ASM072. The command line and the editor use it.
+  ASM071 and ASM072, which `AsmValidator` uses.
 - `StyledXml`: an `XDocument` that is written back in the style it was read in.
 
 The app edits a state machine in a window. Select the resource and use Edit > Viewer Tools > "State Machine
