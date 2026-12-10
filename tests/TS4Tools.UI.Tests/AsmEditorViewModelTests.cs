@@ -843,6 +843,7 @@ public sealed class AsmEditorViewModelTests
         await vm.SaveCommand.ExecuteAsync(null);
         dialogs.Asked.Should().Equal("conflict");
         target.Calls.Should().ContainSingle().Which.Overwrite.Should().BeFalse();
+        vm.StatusText.Should().Be("Not saved.");
         vm.IsModified.Should().BeTrue();
 
         target.Results.Enqueue(AsmSaveResult.ChangedOutside);
@@ -987,6 +988,58 @@ public sealed class AsmEditorViewModelTests
         dialogs.Answers.Enqueue("/tmp/out/Override.package");
         await vm.SaveAsOverrideCommand.ExecuteAsync(null);
         Encoding.UTF8.GetString(target.Calls[^1].Tuning.Single().Data).Should().Contain("<T>Hello</T>");
+    }
+
+    [Fact]
+    public async Task ASaveIntoThePackage_AfterASaveAsOverride_WritesTheRenamedDocumentAndTuning()
+    {
+        var target = new FakeSaveTarget(AsmPackageKind.Mod);
+        var (vm, _, dialogs) = Open(withTuning: true, target: target);
+        dialogs.Answers.Enqueue("Greet");
+        await vm.RenameStateCommand.ExecuteAsync("Wave");
+        dialogs.Answers.Enqueue("/tmp/out/Override.package");
+        await vm.SaveAsOverrideCommand.ExecuteAsync(null);
+        vm.IsModified.Should().BeFalse();
+
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        var call = target.Calls[^1];
+        call.What.Should().Be("save");
+        Encoding.UTF8.GetString(call.Document).Should().Contain("<State name=\"Greet\"");
+        Encoding.UTF8.GetString(call.Tuning.Single().Data).Should().Contain("<T>Greet</T>");
+        vm.StatusText.Should().Be("Saved.");
+
+        // Now the package has it all: a second Save writes nothing.
+        await vm.SaveCommand.ExecuteAsync(null);
+        target.Calls.Should().HaveCount(2);
+        vm.StatusText.Should().Be("Nothing to save.");
+    }
+
+    [Fact]
+    public async Task ASaveAsOverride_AfterASaveIntoThePackage_HoldsTheRenamedTuning()
+    {
+        var target = new FakeSaveTarget(AsmPackageKind.Mod);
+        var (vm, _, dialogs) = Open(withTuning: true, target: target);
+        dialogs.Answers.Enqueue("Greet");
+        await vm.RenameStateCommand.ExecuteAsync("Wave");
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        dialogs.Answers.Enqueue("/tmp/out/Override.package");
+        await vm.SaveAsOverrideCommand.ExecuteAsync(null);
+
+        var call = target.Calls[^1];
+        call.What.Should().Be("override");
+        Encoding.UTF8.GetString(call.Tuning.Single().Data).Should().Contain("<T>Greet</T>");
+    }
+
+    [Fact]
+    public async Task Save_WithNothingThatDiffersFromThePackage_WritesNothing()
+    {
+        var target = new FakeSaveTarget(AsmPackageKind.Mod);
+        var (vm, _, _) = Open(target: target);
+        await vm.SaveCommand.ExecuteAsync(null);
+        target.Calls.Should().BeEmpty();
+        vm.StatusText.Should().Be("Nothing to save.");
     }
 
     [Fact]

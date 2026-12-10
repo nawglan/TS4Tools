@@ -10,7 +10,9 @@ namespace TS4Tools.UI.ViewModels.Editors.AsmViewer;
 /// <summary>
 /// The save commands: Save into the open package (Save as override for a game package), Save as override into a
 /// package that the user chooses, and the question on close. A save writes the document with the tuning that a rename
-/// changed. A save that does not end with <see cref="AsmSaveResult.Saved"/> keeps the edits.
+/// changed: into the open package the tuning that differs from what the package holds, into an override package the
+/// tuning that differs from the bytes at open. A save that does not end with <see cref="AsmSaveResult.Saved"/> keeps
+/// the edits.
 /// </summary>
 public sealed partial class AsmViewerViewModel
 {
@@ -55,10 +57,16 @@ public sealed partial class AsmViewerViewModel
             return false;
         if (IsGamePackage)
             return await SaveToOverrideAsync(errorsAccepted: false);
+        // A save as override clears IsModified but leaves the open package as it was: Save still writes then.
+        if (!_session!.DiffersFromPackage)
+        {
+            StatusText = "Nothing to save.";
+            return true;
+        }
         if (!await AcceptNewErrorsAsync())
             return false;
 
-        byte[] document = _session!.DocumentBytes();
+        byte[] document = _session.DocumentBytes();
         var tuning = _session.ChangedTuning();
         var result = await _saveTarget!.SaveAsync(document, tuning, overwrite: false);
         if (result == AsmSaveResult.ChangedOutside)
@@ -71,6 +79,7 @@ public sealed partial class AsmViewerViewModel
                 case AsmConflictAnswer.SaveAsOverride:
                     return await SaveToOverrideAsync(errorsAccepted: true);
                 default:
+                    StatusText = "Not saved.";
                     return false;
             }
         }
@@ -78,13 +87,14 @@ public sealed partial class AsmViewerViewModel
         switch (result)
         {
             case AsmSaveResult.Saved:
-                _session.MarkSaved();
+                _session.MarkSaved(intoPackage: true);
                 StatusText = "Saved.";
                 return true;
             case AsmSaveResult.PackageGone:
                 await RefuseAsync(PackageGoneText);
                 return false;
             default:
+                StatusText = "Not saved.";
                 return false;
         }
     }
@@ -103,7 +113,7 @@ public sealed partial class AsmViewerViewModel
         AsmSaveResult result;
         try
         {
-            result = await _saveTarget!.SaveAsOverrideAsync(package, _session!.DocumentBytes(), _session.ChangedTuning());
+            result = await _saveTarget!.SaveAsOverrideAsync(package, _session!.DocumentBytes(), _session.TuningChangedSinceOpen());
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -117,7 +127,7 @@ public sealed partial class AsmViewerViewModel
         {
             case AsmSaveResult.Saved:
                 _overridePackage = package;
-                _session.MarkSaved();
+                _session.MarkSaved(intoPackage: false);
                 StatusText = $"Saved as an override in {Path.GetFileName(package)}.";
                 return true;
             case AsmSaveResult.RefusedGameFolder:

@@ -147,12 +147,46 @@ public sealed class AsmEditSessionTests
             return "r";
         });
         session.IsModified.Should().BeTrue();
-        session.MarkSaved();
+        session.MarkSaved(intoPackage: true);
         session.IsModified.Should().BeFalse();
         session.ChangedTuning().Should().BeEmpty();
         session.Undo();
         session.IsModified.Should().BeTrue();
         session.ChangedTuning().Should().ContainSingle();
+    }
+
+    [Fact]
+    public void ASaveAsOverride_MovesOnlyTheUnsavedBaseline_AndASaveIntoThePackageMovesBoth()
+    {
+        var session = New(withTuning: true);
+        session.DiffersFromPackage.Should().BeFalse();
+        session.Apply((d, tuning) =>
+        {
+            d.RenameState("Wave", "Greet");
+            _ = tuning.Sum(t => t.RenameState(Instance, "Wave", "Greet"));
+            return "r";
+        });
+
+        // An override: nothing is unsaved, but the open package still has the old bytes.
+        session.MarkSaved(intoPackage: false);
+        session.IsModified.Should().BeFalse();
+        session.DiffersFromPackage.Should().BeTrue();
+        session.ChangedTuning().Should().ContainSingle();
+        session.TuningChangedSinceOpen().Should().ContainSingle();
+
+        // Into the package: the package has the bytes now; the override still needs the tuning that differs from the open.
+        session.MarkSaved(intoPackage: true);
+        session.IsModified.Should().BeFalse();
+        session.DiffersFromPackage.Should().BeFalse();
+        session.ChangedTuning().Should().BeEmpty();
+        session.TuningChangedSinceOpen().Should().ContainSingle().Which.Key.Should().Be(TuningKey);
+        Encoding.UTF8.GetString(session.TuningChangedSinceOpen()[0].Data).Should().Contain("<T>Greet</T>");
+
+        session.Undo();
+        session.IsModified.Should().BeTrue();
+        session.DiffersFromPackage.Should().BeTrue();
+        session.ChangedTuning().Should().ContainSingle();
+        session.TuningChangedSinceOpen().Should().BeEmpty();
     }
 
     [Fact]
@@ -181,8 +215,9 @@ public sealed class AsmEditSessionTests
         session.Undo();
         session.Redo();
         session.SetTuning([]);
-        session.MarkSaved();
-        count.Should().Be(5);
+        session.MarkSaved(intoPackage: true);
+        session.MarkSaved(intoPackage: false);
+        count.Should().Be(6);
     }
 
     [Fact]

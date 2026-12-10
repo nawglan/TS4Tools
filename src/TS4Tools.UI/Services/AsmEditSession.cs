@@ -19,8 +19,13 @@ public sealed class AsmEditSession
     private readonly List<Snapshot> _redo = [];
     private readonly byte[] _openDocument;
     private byte[][] _openTuning = [];
+
+    // Two baselines. The saved one (for IsModified) moves on each save; the package one (what the open package holds)
+    // moves only on a save into the open package. A save as override moves the saved one only.
     private byte[] _savedDocument;
     private byte[][] _savedTuning = [];
+    private byte[] _packageDocument;
+    private byte[][] _packageTuning = [];
     private (string Source, ResourceKey? Key)[] _tuningIdentity = [];
 
     /// <summary>Opens a document. <paramref name="tuning"/> keeps only the files that name <paramref name="instance"/>.</summary>
@@ -30,6 +35,7 @@ public sealed class AsmEditSession
         Document = AsmDocument.Parse(documentBytes);
         _openDocument = Document.ToBytes();
         _savedDocument = _openDocument;
+        _packageDocument = _openDocument;
         Tuning = [];
         if (tuning is not null)
         {
@@ -56,8 +62,14 @@ public sealed class AsmEditSession
     /// <summary>True when a redo step exists.</summary>
     public bool CanRedo => _redo.Count > 0;
 
-    /// <summary>True when the bytes differ from the bytes at open or at the last <see cref="MarkSaved"/>.</summary>
-    public bool IsModified => !DocumentBytes().AsSpan().SequenceEqual(_savedDocument) || ChangedTuning().Count > 0;
+    /// <summary>True when the bytes differ from the bytes at open or at the last <see cref="MarkSaved"/> of either kind.</summary>
+    public bool IsModified => !DocumentBytes().AsSpan().SequenceEqual(_savedDocument) || TuningThatDiffers(_savedTuning).Count > 0;
+
+    /// <summary>
+    /// True when the document or the tuning differs from what the open package holds: the bytes at open or at the last
+    /// <see cref="MarkSaved"/> into the package. A save as override does not change it.
+    /// </summary>
+    public bool DiffersFromPackage => !DocumentBytes().AsSpan().SequenceEqual(_packageDocument) || ChangedTuning().Count > 0;
 
     /// <summary>Raised after <see cref="Apply"/>, <see cref="Undo"/>, <see cref="Redo"/>, <see cref="SetTuning"/> and <see cref="MarkSaved"/>.</summary>
     public event EventHandler? Changed;
@@ -162,8 +174,36 @@ public sealed class AsmEditSession
     /// <summary>The bytes of the document: what <see cref="AsmDocument.ToBytes"/> gives.</summary>
     public byte[] DocumentBytes() => Document.ToBytes();
 
-    /// <summary>The tuning with a key whose bytes differ from the bytes at open or at the last <see cref="MarkSaved"/>.</summary>
-    public IReadOnlyList<(ResourceKey Key, byte[] Data)> ChangedTuning()
+    /// <summary>
+    /// The tuning with a key whose bytes differ from what the open package holds: the bytes at open or at the last
+    /// <see cref="MarkSaved"/> into the package. A save into the open package writes these.
+    /// </summary>
+    public IReadOnlyList<(ResourceKey Key, byte[] Data)> ChangedTuning() => TuningThatDiffers(_packageTuning);
+
+    /// <summary>
+    /// The tuning with a key whose bytes differ from the bytes at open. A save as override writes these, so that the
+    /// override package holds each tuning resource that differs from the package as it was opened.
+    /// </summary>
+    public IReadOnlyList<(ResourceKey Key, byte[] Data)> TuningChangedSinceOpen() => TuningThatDiffers(_openTuning);
+
+    /// <summary>Makes the current bytes the saved ones.</summary>
+    /// <param name="intoPackage">
+    /// True for a save into the open package, which also makes them what the package holds. False for a save as
+    /// override.
+    /// </param>
+    public void MarkSaved(bool intoPackage)
+    {
+        _savedDocument = DocumentBytes();
+        _savedTuning = Tuning.Select(t => t.ToBytes()).ToArray();
+        if (intoPackage)
+        {
+            _packageDocument = _savedDocument;
+            _packageTuning = _savedTuning;
+        }
+        RaiseChanged();
+    }
+
+    private List<(ResourceKey Key, byte[] Data)> TuningThatDiffers(byte[][] baseline)
     {
         var changed = new List<(ResourceKey, byte[])>();
         for (int i = 0; i < Tuning.Count; i++)
@@ -171,18 +211,10 @@ public sealed class AsmEditSession
             if (Tuning[i].Key is not { } key)
                 continue;
             byte[] data = Tuning[i].ToBytes();
-            if (!data.AsSpan().SequenceEqual(_savedTuning[i]))
+            if (!data.AsSpan().SequenceEqual(baseline[i]))
                 changed.Add((key, data));
         }
         return changed;
-    }
-
-    /// <summary>Makes the current bytes the saved ones.</summary>
-    public void MarkSaved()
-    {
-        _savedDocument = DocumentBytes();
-        _savedTuning = Tuning.Select(t => t.ToBytes()).ToArray();
-        RaiseChanged();
     }
 
     private List<AsmIssue> Validate(AsmDocument document, IReadOnlyList<AsmTuningFile> tuning, Func<string, bool>? clipExists)
@@ -205,6 +237,7 @@ public sealed class AsmEditSession
         _tuningIdentity = own.Select(t => (t.Source, t.Key)).ToArray();
         _openTuning = own.Select(t => t.ToBytes()).ToArray();
         _savedTuning = _openTuning;
+        _packageTuning = _openTuning;
     }
 
     private Snapshot Capture() => new(DocumentBytes(), Tuning.Select(t => t.ToBytes()).ToArray());
