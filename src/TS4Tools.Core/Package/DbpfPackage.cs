@@ -67,8 +67,9 @@ public sealed class DbpfPackage : IMutablePackage
 
     /// <summary>
     /// The stamp of the package file when its index was last read (at open, and after a save to its file), or null:
-    /// for a package that was not opened from a file, when the file changed while the index was read, and after a
-    /// save that failed while it overwrote the file.
+    /// for a package that was not opened from a file, when the file changed while the index was read, after a save
+    /// that failed while it overwrote the file, after a save that did not give the file a later write time, and
+    /// after <see cref="TrustedFileStamp"/> found another index in the file than the one that was read.
     /// </summary>
     internal FileStamp? IndexFileStamp => _indexLook?.Stamp;
 

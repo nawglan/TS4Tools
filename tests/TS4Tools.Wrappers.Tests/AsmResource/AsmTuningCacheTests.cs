@@ -994,13 +994,14 @@ public sealed class AsmTuningCacheTests : IDisposable
 
         var cache = LimitedCache(totalBytes: size * 5 / 2);
         SaveSource(cache, "s1"); // the first write of this object: the first look, with one file in the folder
+        string s1 = OnlyCacheFile(cache);
 
-        // Another object adds three files. Then the folder holds 4 S, and none of them has been looked at by `cache`.
+        // Another object adds three files. Then the folder holds 4 S, and `cache` did not look at the three new ones.
+        // They get write times in the past, so each of them was used longer ago than the file of s1.
         var other = NewCache();
         SaveSource(other, "s2");
         SaveSource(other, "s3");
         SaveSource(other, "s4");
-        string s1 = Directory.GetFiles(cache.Folder!, "*.json").OrderByDescending(File.GetLastWriteTimeUtc).First();
         var added = Directory.GetFiles(cache.Folder!, "*.json").Where(f => f != s1).ToArray();
         added.Should().HaveCount(3);
         Age(added[0], AsmTuningCache.MaxAge + TimeSpan.FromDays(1));
@@ -1014,6 +1015,7 @@ public sealed class AsmTuningCacheTests : IDisposable
         File.Exists(added[0]).Should().BeFalse("it is older than the age limit");
         File.Exists(added[1]).Should().BeFalse("the file that was not used for the longest time goes while the total is over the limit");
         File.Exists(added[2]).Should().BeFalse("the next one goes too: 3 files are over 2.5 files");
+        // What stays are the two files that were used last: the one of s1 and the one of s5, which was just written.
         var left = Directory.GetFiles(cache.Folder!, "*.json");
         left.Should().HaveCount(2).And.Contain(s1);
         left.Sum(f => new FileInfo(f).Length).Should().BeLessThanOrEqualTo(size * 5 / 2);
