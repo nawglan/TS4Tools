@@ -37,7 +37,9 @@ public class ClipInstanceRealDataTests(ITestOutputHelper output)
             var clip = new ClipResource(entry.Key, await package.GetResourceDataAsync(entry));
             if (!clip.IsValid)
             {
-                // A clip that does not parse has an empty name, and the rule cannot be read from it.
+                // A clip that does not parse can have no name or a part of its data only, so the test does not
+                // read the rule from it. It is an error of the clip parser (ClipResource), not of the rule, and
+                // the test fails for it: a clip that is left out with no report makes the test weaker.
                 unparsed.Add(entry.Key.ToString());
                 continue;
             }
@@ -54,7 +56,8 @@ public class ClipInstanceRealDataTests(ITestOutputHelper output)
 
         output.WriteLine($"{named} clips, {child} of a child, {topBit} with the top bit set, "
             + $"{legacy} that FNV64CLIP.GetHash finds");
-        unparsed.Should().BeEmpty("each clip of the package must parse, or its name is not read");
+        unparsed.Should().BeEmpty("ClipResource must parse each clip of the package before this test can read "
+            + "its name; a clip here is an error of the clip parser, not of the rule for the instance");
         wrong.Should().BeEmpty();
         named.Should().BeGreaterThan(9000);
         child.Should().BeGreaterThan(100, "the rule must hold for an actor that is not 'a'");

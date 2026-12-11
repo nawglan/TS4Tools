@@ -240,6 +240,8 @@ Application (`TS4Tools.UI`), the "CLIP IID" button:
   It is wrong also for a part of the names that start with `a_` or `a2o_`: those whose hash has the top bit set.
 - A clip that you stored under the old value keeps its key. To give it the instance of the game, open Resource
   Details for it, tick "Use resource name", enter the clip name, press "CLIP IID", press OK and save the package.
+  The clip name is the `ClipName` value that the preview of the clip shows. With "Use resource name" ticked, OK
+  also stores the name in the name map of the package, and adds a name map if the package has none.
   If the package holds a clip header (type `0xBC4A5044`) for the clip, give it the same instance: the game stores
   the header of a clip under the instance of the clip. A clip whose instance does not change with "CLIP IID"
   needs nothing.

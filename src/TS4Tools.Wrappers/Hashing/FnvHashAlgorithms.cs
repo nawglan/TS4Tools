@@ -8,9 +8,9 @@ namespace TS4Tools.Wrappers.Hashing;
 /// </summary>
 /// <remarks>
 /// Source: FNVHash.cs lines 28-65. NOTE: the legacy algorithm is FNV-1 (<c>hash *= prime; hash ^= byte</c>) and
-/// the string overload lower-cases the text and encodes it as ASCII. This is NOT what the static
-/// <see cref="FnvHash"/> helpers compute (they implement FNV-1a over UTF-8). Resource instance IDs and names in
-/// Sims 4 packages use the legacy FNV-1 form, so use these classes when matching s4pi output.
+/// the string overload lower-cases the text and encodes it as ASCII. The string overloads of the static
+/// <see cref="FnvHash"/> helpers call these classes and give the same values. Resource instance IDs and names in
+/// Sims 4 packages use this FNV-1 form.
 /// One deviation: legacy <c>Initialize()</c> is a no-op so a reused instance keeps accumulating; here
 /// <see cref="Initialize"/> resets the state so an instance can safely compute several hashes.
 /// </remarks>
@@ -174,7 +174,8 @@ public class FNV64 : FnvHashAlgorithm
 
 /// <summary>
 /// FNV64CLIP hash routine: the FNV64 hash that s4pe uses as the instance ID of a CLIP resource, with the actor
-/// age/species prefix (for example <c>a2o_</c>, <c>ad2ad_</c>) folded into the top bits.
+/// age/species prefix (for example <c>c_</c>, <c>a2c_</c>, <c>ad2ad_</c>) folded into the top bits. A prefix that
+/// has the actors <c>a</c> and <c>o</c> only (for example <c>a_</c>, <c>a2o_</c>) is not folded in.
 /// </summary>
 /// <remarks>
 /// Source: FNVHash.cs lines 137-273. This class is the faithful port, for code that must give the values of s4pe.
@@ -192,7 +193,8 @@ public class FNV64CLIP : FNV64
     }
 
     /// <summary>
-    /// Gets the FNV64 hash for use as the IID for a CLIP of a given name.
+    /// Gets the hash that s4pe uses as the IID for a CLIP of a given name. It is not the instance that the game
+    /// uses for the name: see <see cref="AsmDocument.ClipInstancesOf"/>.
     /// </summary>
     /// <param name="text">The CLIP name to get the hash for.</param>
     /// <returns>The hash value.</returns>
@@ -237,7 +239,8 @@ public class FNV64CLIP : FNV64
     }
 
     /// <summary>
-    /// Gets the FNV64 hash for use as the IID for a CLIP but ignoring age and species.
+    /// Gets the hash that s4pe uses as the IID for a CLIP but ignoring age and species. As for
+    /// <see cref="GetHash(string)"/>, the game does not use this value.
     /// </summary>
     /// <param name="text">The CLIP name to get the generic hash for.</param>
     /// <returns>The generic hash value.</returns>
