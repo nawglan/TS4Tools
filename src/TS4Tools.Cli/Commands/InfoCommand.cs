@@ -88,6 +88,48 @@ internal static class PackageFiles
             throw new CliException($"{path}: not a valid package: {ex.Message}");
         }
     }
+
+    /// <summary>
+    /// Writes <paramref name="output"/> as an edited copy of <paramref name="source"/>: copies the source to a temporary
+    /// file next to the output, runs <paramref name="edit"/> on that file, and moves it into place only when the edit
+    /// succeeded. A failure or Ctrl-C never leaves a half-written output and keeps an existing one. Used by
+    /// <c>replace --output</c> and <c>blender import</c>.
+    /// </summary>
+    public static async Task WriteEditedCopyAsync(string source, string output,
+        Func<string, CancellationToken, Task> edit, CancellationToken cancellationToken)
+    {
+        string fullOutput = Path.GetFullPath(output);
+        string temp = fullOutput + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
+        try
+        {
+            File.Copy(source, temp);
+            // The copy inherits a read-only source's attributes; the copy itself must be writable.
+            File.SetAttributes(temp, File.GetAttributes(temp) & ~FileAttributes.ReadOnly);
+            await edit(temp, cancellationToken).ConfigureAwait(false);
+            File.Move(temp, fullOutput, overwrite: true);
+        }
+        finally
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* best effort */ }
+        }
+    }
+
+    /// <summary>
+    /// The packages of one path of a list option (<c>asm --clips</c>): the path itself when it is a file, else every
+    /// <c>*.package</c> below the folder, in ordinal order of the path. A folder that cannot be read is an error: a
+    /// check must not leave a folder out. (<c>blender</c> looks for one resource and has its own list, which warns
+    /// and goes on.)
+    /// </summary>
+    /// <exception cref="CliException">The path does not exist.</exception>
+    public static IEnumerable<string> PackagesOf(string path, string option)
+    {
+        if (Directory.Exists(path))
+            return Directory.EnumerateFiles(path, "*.package", SearchOption.AllDirectories).Order(StringComparer.Ordinal);
+        if (File.Exists(path))
+            return [path];
+        throw new CliException($"{option} path not found: {path}");
+    }
 }
 
 /// <summary>An indented UTF-8 JSON writer onto a <see cref="TextWriter"/>.</summary>

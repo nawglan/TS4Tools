@@ -17,6 +17,7 @@
     <Using Include="System.Diagnostics" />
     <Using Include="System.Globalization" />
     <Using Include="System.Reflection" />
+    <Using Include="System.Runtime.InteropServices" />
     <Using Include="System.Security.Cryptography" />
     <Using Include="System.Text" />
     <Using Include="System.Text.Json" />
@@ -28,6 +29,7 @@
     <ProjectReference Include="..\TS4Tools.Interfaces\TS4Tools.Interfaces.csproj" />
     <ProjectReference Include="..\TS4Tools.Core\TS4Tools.Core.csproj" />
     <ProjectReference Include="..\TS4Tools.Wrappers\TS4Tools.Wrappers.csproj" />
+    <ProjectReference Include="..\TS4Tools.Blender\TS4Tools.Blender.csproj" />
   </ItemGroup>
 
   <ItemGroup>

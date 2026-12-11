@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <!-- xUnit v3 test projects are executables. xUnit1051 (pass TestContext.Current.CancellationToken to every
+         cancellable call) is off: it only makes cancelling a run more responsive. -->
+    <OutputType>Exe</OutputType>
+    <!-- Allow underscores in test method names; no XML docs for tests -->
+    <NoWarn>$(NoWarn);CA1707;CS1591;xUnit1051</NoWarn>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3.mtp-off" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="AwesomeAssertions" />
+    <PackageReference Include="coverlet.collector">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="System.Diagnostics" />
+    <Using Include="System.Text" />
+    <Using Include="System.Text.Json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The test-only script that makes changed copies of a .blend (TestBlendMaker.cs). -->
+    <None Update="Scripts\make_test_blend.py" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The rule that finds the Sims 4 Studio samples, shared with the real-data tests of the wrappers. -->
+    <Compile Include="..\TS4Tools.Wrappers.Tests\RealData\S4sSamples.cs" Link="S4sSamples.cs" />
+    <Compile Include="..\TS4Tools.Wrappers.Tests\RealData\GameCopies.cs" Link="GameCopies.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\TS4Tools.Blender\TS4Tools.Blender.csproj" />
+  </ItemGroup>
+
+</Project>

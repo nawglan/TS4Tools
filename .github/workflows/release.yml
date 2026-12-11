@@ -55,7 +55,7 @@ jobs:
       - name: Build
         run: dotnet build --configuration Release --no-restore -p:Version=${{ steps.version.outputs.version }}
 
-      # Only Core, Interfaces, Wrappers and Compatibility are packable (UI/Cli/tests set IsPackable=false).
+      # Only Core, Interfaces, Wrappers and Compatibility are packable (UI/Cli/Blender/tests set IsPackable=false).
       - name: Pack
         run: dotnet pack --configuration Release --no-build -p:PackageVersion=${{ steps.version.outputs.version }} --output ./nupkgs
 

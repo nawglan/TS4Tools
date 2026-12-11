@@ -28,13 +28,15 @@ internal static partial class KeyFormat
     /// <exception cref="UsageException">Not a recognised key.</exception>
     public static ResourceKey ParseKey(string text)
     {
-        if (ResourceKey.TryParse(text, out var key))
-            return key;
-        if (TryParseFileName(text, out key, out _))
+        if (TryParseKey(text, out var key))
             return key;
         throw new UsageException(
             $"invalid resource key '{text}' (expected TTTTTTTT:GGGGGGGG:IIIIIIIIIIIIIIII, 0xT-0xG-0xI or 'T:0x.. G:0x.. I:0x..')");
     }
+
+    /// <summary>The rule of <see cref="ParseKey"/>, without an exception: false when the text is not a key.</summary>
+    public static bool TryParseKey(string text, out ResourceKey key) =>
+        ResourceKey.TryParse(text, out key) || TryParseFileName(text, out key, out _);
 
     /// <summary>Parses a 32-bit hex number with or without a 0x prefix.</summary>
     public static bool TryParseHex32(string? text, out uint value)

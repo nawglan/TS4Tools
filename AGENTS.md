@@ -16,6 +16,8 @@ library plus Avalonia UI 12 app for reading and editing Sims 4 `.package` (DBPF)
   `LegacyWrapperBridge` registers `AResourceHandler` plugins from the UI's `Wrappers` folder with the TS4Tools registry
   (adapter `LegacyResourceFactory`/`LegacyResourceAdapter`). Source compatibility only: original s4pi DLLs (.NET Framework +
   WinForms) are **not** binary compatible and must be recompiled against TS4Tools.Compatibility.
+- `src/TS4Tools.Blender`: the exchange with Blender (the exchange file, the Blender runner and the embedded Python
+  script). It is optional at run time: only `ts4tools blender` starts Blender
 - `src/TS4Tools.Cli`: headless `ts4tools` command-line tool (inspect, extract/replace, unpack/pack, compare, scan)
 - `src/TS4Tools.UI`: Avalonia MVVM app
 - `tests/`: xUnit v3 + AwesomeAssertions (all test projects are in `TS4Tools.sln`); `tests/TS4Tools.TestLegacyPlugin` is
@@ -42,6 +44,12 @@ dotnet test tests/TS4Tools.Wrappers.Tests    # or one project
 dotnet run --project src/TS4Tools.UI         # the app
 scripts/check-format.sh                      # formatting check that CI runs; --fix rewrites the files
 ```
+
+Tests of `ts4tools blender` need files from outside the repository. Each test that needs one skips when it is absent.
+Set `TS4TOOLS_BLENDER` (the Blender executable), `TS4TOOLS_GAME_DIR` (the game folder that holds `Data/` and `Delta/`)
+and `TS4TOOLS_S4S_SAMPLES` (the folder with the Sims 4 Studio sample files, default `artifacts/s4s-dumps` under the
+repository root). Run them with `dotnet test tests/TS4Tools.Blender.Tests` and
+`dotnet test tests/TS4Tools.Cli.Tests --filter "FullyQualifiedName~Blender"`.
 
 `scripts/check-format.sh` runs `dotnet format` on the solution with the rules in `.editorconfig`. It skips files that
 `.gitignore` excludes. It exits 1 and prints the file and line of each problem. Run it before you commit.
@@ -97,7 +105,8 @@ earlier contain only the GUI.
 
 Keep it that way: the CLI must stay publishable as a self-contained single file (`SelfContained` + `PublishSingleFile` in
 `src/TS4Tools.Cli/Properties/PublishProfiles/`). Do not add anything to `TS4Tools.Cli` that needs an installed .NET
-runtime or SDK, a display, or files outside the executable at run time.
+runtime or SDK, a display, or files outside the executable at run time. The one exception is the `blender` command,
+which needs a Blender install (4.5 or later). No other command may depend on Blender.
 
 | Command | Purpose |
 |---|---|
@@ -125,6 +134,10 @@ runtime or SDK, a display, or files outside the executable at run time.
 | `$T asm remove-actor <path> <name>` | remove an actor; refuses one that a target, manifest, parameter or selector uses |
 | `$T asm add-parameter <path> <name> <type> [--values l1,..] [--default v]` | add a parameter (`enum` needs `--values`; `bool`, `string`) |
 | `$T asm remove-parameter <path> <name>` | remove a parameter; refuses one that a selector uses or that a controller expression names as `{name}` |
+| `$T blender check [--blender <path>]` | find Blender and print its version and path |
+| `$T blender export [<package>] <clip> <out.blend> [--rig r] [--rigs p,..]` | write a .blend with the rig and the animation of a clip |
+| `$T blender export-rig <rig> <out.blend> [--rigs p,..]` | write a .blend with a rig and no animation |
+| `$T blender import <in.blend> <package> <clip> --output <new.package> [--base p,..] [--name n] [--keep-ik]` | write a package with the clip replaced by the .blend animation |
 
 An `asm` edit that adds an error is not written unless you give `--force`. The errors include ASM071 and ASM072 of the tuning files of the folder: for example, `remove-state` is refused for a state that tuning still names. `--no-tuning` reads no tuning file, so those errors do not count and a rename changes no tuning file.
 
@@ -159,6 +172,8 @@ $T scan out.package --roundtrip       # 5. every wrapped resource still parses a
 | Create a package from nothing | put key-named files in `new/resources/` (no `manifest.json`), then `$T pack new/ out.package` |
 | Check the result | `$T compare in.package out.package` lists every difference; `$T scan out.package --roundtrip` |
 | Check or edit animation state machines | `$T asm check work/ --clips <game folder>`; `$T asm rename-state work/ <old> <new> --asm <name>`; many edits at once: `python3 scripts/asm_batch.py work/ edits.json` (see `docs/agent-guide.md`, "asm") |
+| Edit an animation in Blender | `$T blender export <clip> a.blend`, edit in Blender, `$T blender import a.blend <package> <clip> --output out.package`; see "Animations in Blender" |
+| Move an animation to another rig (for example adult to child) | `$T blender export-rig cuRig child.blend`, copy the movement onto it in Blender, then `import`; see "Animations in Blender" |
 
 There is no single-resource `add` or `delete` command: use `unpack`/`pack`, or the library. `pack` ignores (with a
 warning) files in `resources/` whose names are not keys. `scan` exits 1 when a package holds any type without a wrapper,
@@ -183,6 +198,159 @@ the path is a symbolic link to it. A hidden folder below a root that is a symbol
 `/tmp/alias` a link to `/home`, `scan /tmp/alias` gives `~/Mods/x.package`. When one root is below another root, a
 package goes to the deepest root that holds it, in any order: `scan /a /a/Mods` shows `/a/Mods/x.package` as
 `Mods/x.package`, in its package path and in its messages.
+
+### Animations in Blender
+
+`ts4tools blender` turns an animation clip and its rig into a Blender `.blend` file and back. Use it to edit a clip in
+Blender, or to move a clip to another rig. `$T blender --help` is the authority on options and messages.
+
+What it needs:
+
+- Blender 4.5 or later. The tool looks for it in this order: `--blender <path>`, the environment variable
+  `TS4TOOLS_BLENDER`, then `blender` on `PATH`. The first place that is given is the one used.
+- Run `$T blender check` first. It writes the version and the path that the tool found on stdout, and exits 1 when
+  there is none.
+- Blender runs in the background with `--factory-startup` and `--disable-autoexec`. Your Blender settings and add-ons
+  are not used. Scripts and Python drivers of the file do not run, and `import` warns when the file has some. No other
+  command needs Blender.
+- The Blender run of `export`, `export-rig` and `import` has a time limit: `--timeout <seconds>`, 1 to 86400,
+  default 600. The version check at the start (and `blender check`) has a fixed limit of 10 seconds.
+- A `blender` run that you cancel stops Blender too. Ctrl+C and Ctrl+\ cancel it, and so do SIGTERM and SIGHUP (from
+  `timeout`, `kill`, a service manager or a terminal that closes). The run then ends with `error: cancelled` and exit
+  code 1. A second Ctrl+C, Ctrl+\ or signal ends the tool at once, also when Blender does not end. A run that is
+  killed (SIGKILL) cannot stop Blender. The other commands start no program and behave as before: Ctrl+C and Ctrl+\
+  cancel them each time, and SIGTERM or SIGHUP end them at once. On Windows this is not tested.
+
+Where game data comes from:
+
+- The tool finds the game install by `TS4TOOLS_GAME_DIR`, then Steam's library list, then the EA app entry in the
+  Windows registry, then the default folders. It prints a `note:` line on stderr with the folder that it used.
+- The tool reads the packages of a folder (the game folder, or a folder of `--base` or `--rigs`) in the order of the
+  game, from `Data/Client/Resource.cfg`: `ClipHeader.package`, then `*DeltaBuild*.package`, then `*FullBuild*.package`,
+  then the others. Every clip of `ClientFullBuild0.package` has a newer copy in `ClientDeltaBuild0-8.package`, and the
+  game uses the newer copy, so the tool does too. A package file that you give is read as it is.
+- `export` takes the package as an optional first argument. Without it, the tool looks for the clip in the game install.
+- The rig of a clip is `--rig`, else the rig of the actor of the clip name. The actor is in the text before the first
+  `_`. In a name like `a2c_..`, `a` is the first actor and `c` the second. A name that ends in `_y` takes the second
+  actor, any other name the first. `a` and `t` give `auRig`, `c` gives `cuRig`. For other letters, give `--rig`. A
+  `note:` line names the rig.
+- The tool looks for the rig in `<package>`, then in each `--rigs` path. Without `--rigs`, it then looks in the game
+  install. With `--rigs`, it does not look in the game install.
+- `import` reads the clip from `<package>`, else from each `--base` path. Without `--base`, it then reads the clip from
+  the game install. With `--base`, it does not look in the game install.
+- A folder or a package file that the tool cannot read (no permission, or in use by another program) does not stop
+  the search. The tool writes one `warning:` line with its path and goes on with the others. A link to a folder is
+  followed, and each real folder is read one time, also when a link leads back to a parent folder.
+- A package that holds the clip or the rig, but cannot give its data, stops the run with an error. The tool does not
+  take the copy of a later package then, because that copy is an older one.
+- A `--rigs` or `--base` path that does not exist is an error, also when the search does not reach it.
+
+The workflow (each command was run as shown, with the game on Steam):
+
+```bash
+$T blender check                                             # 1. is Blender there?
+$T blender export a_motive_bladder_idle_dance_x adult.blend  # 2. clip and rig -> .blend (both come from the game install)
+$T blender export-rig cuRig child.blend                      # 3. the target rig, to move the clip to another rig
+#                                                              4. in Blender (by hand or with a transfer script), put the
+#                                                                 movement of adult.blend on the rig of child.blend, and save it
+$T blender import child.blend mymod.package a_motive_bladder_idle_dance_x --name c_motive_bladder_idle_dance_x --output out.package  # 5.
+$T scan out.package --roundtrip                              # 6. the result still parses and round-trips
+```
+
+Step 5 reads the movement from `child.blend`, the file of the child rig, and takes the events and the other data from
+the adult clip. To change a clip on its own rig, leave out steps 3 and 4 and `--name`, and import `adult.blend`.
+
+Real output of step 2 and step 5 (the `note:` lines on stderr, paths shortened). For this run, step 4 gave the action
+of `adult.blend` to the rig of `child.blend` with no change of its values:
+
+```
+note: clip 6B20C4F3:00000000:2200D68D84C323C0 from <game>/Data/Client/ClientDeltaBuild0.package
+note: rig auRig (the actor 'a' of the clip name)
+note: rig auRig from the game folder <game> (Steam)
+Wrote adult.blend: 165 bones, 97 bones with curves, 166 ticks
+note: clip 6B20C4F3:00000000:2200D68D84C323C0 from <game>/Data/Client/ClientDeltaBuild0.package in the game folder <game> (Steam)
+note: removed 21 IK channels (use --keep-ik to keep them)
+Wrote out.package: 6B20C4F3:00000000:777E318A4D1876B2, 166 ticks, 131 bone channels
+```
+
+What the `.blend` holds: one armature named `rig` with the game bone names, one action with the clip name, 30 frames
+per second, and frame 0 is tick 0. Only a bone that has a channel gets curves. It has no body mesh. The action has no
+manual frame range: its keys give the length of the clip. If no channel has a key at the last tick, export adds one key
+there with the value that holds. If no channel has a key at tick 0, export adds one key there in the same way. A key
+at or after the tick count of the clip is not exported, and a warning counts such keys. A channel whose keys all lie
+there keeps the value of its first key. No clip of the game has such a key.
+
+How the packages relate:
+
+- `<package>` receives the clip. It must exist. For a new mod, make an empty one: `$T pack <dir> <package>` with an
+  empty `<dir>/resources/` folder.
+- `--base` says where the base clip comes from when `<package>` does not hold it. For a mod, that is the game folder.
+- `--output` is required. It is a copy of `<package>` with the new clip. The tool never writes to `<package>`.
+  `import`, `export` and `export-rig` refuse an output that is one of their inputs. Add `--force` to replace an
+  existing output file.
+- `--name <clip name>` stores the clip under that name and under the instance of that name. If `<package>` holds the
+  old clip, the output holds the old clip and the new one. A clip that comes from `--base` or the game is not copied.
+  Without `--name`, the clip keeps its key.
+- The instance of a clip name is the FNV-64 hash of the lower-case name (`FnvHash.Fnv64Lower`), as the game stores
+  its clips and as a state machine finds them. In the example above, the output holds the clip under
+  `777E318A4D1876B2`, the instance of the game's own `c_motive_bladder_idle_dance_x`, so the mod replaces that clip.
+  The legacy routine `FNV64CLIP.GetHash` gives another value for most names, and the game does not use it.
+- If `<package>` holds another clip under the instance of the new name, the output holds the new clip in its place,
+  and a warning says so. If that other clip has a clip header and the new clip has none, the output does not hold
+  that header, and a second warning says so. If the new name gives the key of the clip itself (the same name in
+  another letter case), the clip is replaced.
+- The output is written under a temporary name beside it (`<output>.tmp-xxxxxxxx`) and renamed. A failed run removes
+  that file. If the tool is killed, a file with such a name can stay: delete it.
+
+What `import` does:
+
+- It reads an armature in pose position. An armature that is set to "Rest Position" shows its rest pose at every
+  frame, so import sets pose position for the read and writes a warning.
+- A solo NLA track (the star of a track) makes Blender play that track alone and not the action. Import turns solo
+  off for the read, so that the action moves the armature, and writes a warning.
+- Time stretching of the scene makes a frame show the keys of another frame. Import turns it off for the read and
+  writes a warning.
+- Import compares the pose with the keys of the action at nine frames of the clip. If they differ, it writes a
+  warning with the number of curves and one example. The causes are an NLA strip that Blender blends with the action,
+  a driver, or a muted curve. The result holds the pose as Blender shows it.
+- An action plays over an NLA strip only for the values that it has curves for. For those values, a strip below an
+  action that plays in full changes nothing and gives no warning. A value that only a strip moves is part of the
+  result, and import writes a warning with the number of such values and one example.
+- It reads the final pose of each frame, with constraints applied. You do not need "Bake Action" in Blender when the
+  armature has an action of its own. An armature with no action (moved only by constraints) needs `--action`: import
+  assigns that action to the armature for the read, as the Sims 4 Studio tutorial does when it sets the active
+  animation, and the constraints then apply on top.
+- The keys of the action give the length of the clip: the first key is tick 0 and the last key is the last tick. A
+  manual frame range of the action does not change that; a warning says when keys lie outside it. If the tick count
+  differs from the base clip, a `note:` gives both counts.
+- It keeps the events, the slot assignments and all other data of `<clip>`. It replaces the bone movement. Channels
+  that it keeps lose their frames after a new, shorter end. Events after the new end are kept, and a warning counts
+  them.
+- A bone gets a channel if the clip had one for it, or if it moves away from its rest pose.
+- It removes the IK channels and prints their count. Use `--keep-ik` to keep them.
+- It updates the clip header of the clip and stores it with the clip. For a clip of `<package>`, that is the header in
+  `<package>`. For a clip of a folder (`--base` or the game), it is the header in `<package>` if it holds one, else
+  the header of the `ClipHeader.package` files below that folder, else the header in the package of the clip. With no
+  header, a warning says that the output has none.
+- It reads the only armature of the file, or `--armature`, and the action of the armature, or `--action`.
+  The scene must run at 30 frames per second. The armature must be visible in the view layer: import makes an
+  armature visible that is disabled in viewports or hidden, and stops when its collection is excluded from the view
+  layer.
+
+Limits:
+
+- The `.blend` has bones only, with no body mesh.
+- Root motion is not exchanged. Channels whose target is no bone of the armature (the root motion channels of a walk
+  clip) keep the values of the base clip, and a warning says so. A walk that you move to another rig keeps the root
+  motion of the base clip.
+- `export` refuses a clip whose tick is not 1/30 second.
+- The feature is tested with Blender 5.3 only. 4.5 is the lowest version that the code accepts, and it is not tested.
+- A `.blend` opens only in the Blender version that saved it or a later one.
+- The search for the game install is tested on Linux with Steam. The Windows registry and the macOS locations are not
+  tested on a real install.
+- No clip that this feature wrote was played in the game.
+- Run the Blender tests as "Build and test" says.
+  `docs/agent-guide.md`, "Animations in Blender", describes the exchange file and the library entry points.
 
 ### Typed edits (library script)
 

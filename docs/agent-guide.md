@@ -296,7 +296,7 @@ The Sims 4 uses FNV-1 (multiply, then xor; not FNV-1a) over the lower-cased ASCI
 
 - `FnvHash.Fnv32(string)`, `Fnv64(string)`, `Fnv24(string)`, `Fnv32Lower`, `Fnv64Lower`; plus byte-span overloads `Fnv32(ReadOnlySpan<byte>)` and `Fnv64(ReadOnlySpan<byte>)` that hash the bytes exactly as given (no lower-casing).
 - The classes `FNV32`, `FNV64`, `FNV24`, `FNV64CLIP` (`GetHash(string)`, plus `HashAlgorithm` use) are the faithful ports. `FNV64CLIP.GetHash` is the CLIP instance id of s4pe (the top bit of the hash cleared, and the age/species prefix folded into the top bits). The game does not use it: see the next line.
-- Clip instance ids: the game stores a clip under `FnvHash.Fnv64Lower(name)`, and a state machine finds it by that value (`AsmDocument.ClipInstancesOf`). The packages of a game install hold 51,722 different clips (instances that have data in some package). 51,714 of them have that instance: all but the eight `_secondaryMotion_additiveClip_*` clips of the base game. `FNV64CLIP.GetHash` gives the instance of 13,883 of them only. The button "CLIP IID" of the application uses the game's rule.
+- Clip instance ids: the game stores a clip under `FnvHash.Fnv64Lower(name)`, and a state machine finds it by that value (`AsmDocument.ClipInstancesOf`). The packages of a game install hold 51,722 different clips (instances that have data in some package). 51,714 of them have that instance: all but the eight `_secondaryMotion_additiveClip_*` clips of the base game. `FNV64CLIP.GetHash` gives the instance of 13,883 of them only. The button "CLIP IID" of the application and `ts4tools blender` use the game's rule.
 - String-table key: `FnvHash.Fnv32("my_key")` is the 32-bit `keyHash` in a STBL.
 - Tuning and most game resources use `FnvHash.Fnv64(name)` as the instance id.
 - STBL instance ids: by convention the top byte is the locale (`0x00` English) and the lower 56 bits are the hash of a name. The libraries do not enforce this; match what the base game uses for the locale you target.
@@ -495,6 +495,10 @@ ts4tools scan    <path>... [--json <file>] [--markdown <file>] [--roundtrip] [--
 ts4tools extract <package> <key> <file>
 ts4tools replace <package> <key> <file> [--output <package>] [--force]
 ts4tools asm     <action> <path>... [--clips <path>[,..]] [--asm <name|key>] [--json] [--dry-run] [--force] [--no-tuning]
+ts4tools blender check
+ts4tools blender export [<package>] <clip> <out.blend> [--rig <name|key>] [--rigs <path>[,..]] [--force]
+ts4tools blender export-rig <rig> <out.blend> [--rigs <path>[,..]] [--force]
+ts4tools blender import <in.blend> <package> <clip> --output <new.package> [--base <path>[,..]] [--name <clip name>] [--action <name>] [--armature <object>] [--keep-ik] [--force]
 ```
 
 `<key>` accepts every `ResourceKey.Parse` form (for example `0x220557DA-0x00000000-0x00000000DEADBEEF`).
@@ -572,6 +576,17 @@ The real-data tests find the packs folder themselves: when `TS4TOOLS_GAME_DIR` i
 they also read `<dir>/The Sims 4 Packs`. Set `TS4TOOLS_PACKS_DIR` for a packs folder in another place.
 The macOS paths come from an install of game version 1.130 (2026-12-01): 2,618 packages in the base game folder and
 2,598 in the packs folder.
+
+The same key can be in more than one package of a game folder. The game reads the packages in the order of its
+priority files, `Data/Client/Resource.cfg` and the `ResourceClient.cfg` of each pack: `ClipHeader.package` (priority
+-15), then `ClientDeltaBuild*.package` (-20), then `ClientFullBuild*.package` (-30). The copy in the first package
+wins. A delta build holds the current copy of a resource whose old copy is still in the full build.
+`ts4tools blender` reads the packages of a folder in this order; within one priority it takes the ordinal order of the
+path. The walk reports a folder that cannot be read, without a stop. It follows a link to a folder and reads each real
+folder one time, so a link that leads back to a parent folder does not repeat the packages. This order is right for
+clips, clip headers and rigs only, which is what `ts4tools blender` reads. The other packages have priorities of their
+own in `Resource.cfg` (for example `thumbnails2.package` -30 and `thumbnails.package` -40), and the tool does not use
+those. The rule is inside the command-line tool (`GamePackages` in `TS4Tools.Cli`); it is no library API.
 
 ### asm
 
@@ -931,6 +946,146 @@ that file in the folder first.
 The script works on a copy. It runs `ts4tools asm check` before and after the edits, and it copies the changed files
 back only when the edits add no error. With `--clips`, a clip that the edits add and that is not found counts as an
 error too. An edit that selects or changes nothing stops the batch, because it is probably a mistake in the list.
+
+### Animations in Blender
+
+`ts4tools blender` turns an animation clip and its rig into a Blender `.blend` file and back. `ts4tools blender --help`
+lists the options and the rules, and wins over this section if they disagree. `AGENTS.md`, "Animations in Blender",
+has the workflow, the real output lines and the limits. This section adds what a library user needs.
+
+The CLI is the supported way to use the feature. The library entry points below can change, and so can the shape of
+the positional records `ClipRestBone` and `ClipBoneTrack`. `TS4Tools.Blender` is not a NuGet package: it serves the
+command. There is no "Sample N" block for these entry points, because `TS4Tools.Core.Tests` does not reference
+`TS4Tools.Blender`.
+
+#### Tests
+
+The tests of the feature need files from outside the repository. Each test that needs one skips when it is absent. Set
+`TS4TOOLS_BLENDER` (the Blender executable), `TS4TOOLS_GAME_DIR` (the game folder) and `TS4TOOLS_S4S_SAMPLES` (the
+Sims 4 Studio sample files, default `artifacts/s4s-dumps`). Run `dotnet test tests/TS4Tools.Blender.Tests` and
+`dotnet test tests/TS4Tools.Cli.Tests --filter "FullyQualifiedName~Blender"`.
+
+#### Library entry points
+
+```csharp
+// TS4Tools.Wrappers
+ClipAnimation ClipAnimation.FromClip(ClipResource clip, RigResource rig);          // decode the bone channels
+ClipApplyResult ClipAnimation.ApplyTo(ClipResource clip, ClipApplyOptions options);  // write an animation into a clip
+// TS4Tools.Blender
+Task<BlenderInstall> BlenderLocator.FindAsync(string? explicitPath, CancellationToken ct);
+Task BlenderClipExchange.BuildAsync(BlenderRunner runner, ClipAnimation animation, string blendPath,
+    TimeSpan timeout, CancellationToken ct);                                         // animation -> .blend
+Task<BlendContent> BlenderClipExchange.ReadAsync(BlenderRunner runner, string blendPath, string? armature,
+    string? action, TimeSpan timeout, CancellationToken ct);                         // .blend -> animation
+```
+
+`BlenderLocator.FindAsync` uses the explicit path, else `TS4TOOLS_BLENDER`, else `PATH`, and throws
+`BlenderNotFoundException` when there is no Blender of version 4.5 or later. A failed Blender run throws
+`BlenderScriptException`. `GameInstallLocator.Find()` (`TS4Tools.Core`) finds the game install.
+
+`ApplyTo` returns a `ClipApplyResult`: the bone channels written, the IK channels removed or kept, the channels kept
+because their target is no bone of the animation (for example root motion), `BaseTickCount` (the tick count of the
+clip before the change), `FramesDroppedAfterEnd` and `EventsAfterEnd`. A channel that `ApplyTo` keeps loses its frames
+at or after the new tick count, except its first frame. Events are kept, also after the new end. Each rotation key
+takes the sign of the key before it. Set the options by name (`new ClipApplyOptions { KeepIk = true }`) and read the
+result by name: both types can get more properties.
+
+`FromClip` leaves out a key at or after the tick count of the clip and counts it in `ClipAnimation.KeysAfterEnd`. A
+channel whose keys all lie there keeps the value of its first key, at tick 0. A second channel for the same bone is
+not read. `FromClip` refuses a rig that is not in the clear format. `BlendContent` has named properties, as the
+options and the result of `ApplyTo` have.
+`BuildAsync` throws `ArgumentException` for an animation whose tick is not 1/30 second, and `InvalidDataException` for
+a value that the exchange file cannot hold. It copies the built file to a temporary name beside the target and renames
+it, so a failed run or a failed copy leaves an existing file as it was. A `BlenderScriptException` has `TimedOut` set
+when Blender did not finish within the time limit.
+
+#### Rules of the exchange
+
+- Game order. The CLI reads the packages of a folder in the order of the game (`Data/Client/Resource.cfg`):
+  `ClipHeader.package` (priority -15), then `*DeltaBuild*.package` (-20), then `*FullBuild*.package` (-30), then the
+  others. The first package that holds a key has the copy that the game uses. Every clip of `ClientFullBuild0.package`
+  has a newer copy in `ClientDeltaBuild0-8.package`. For example, the dance clip `a_motive_bladder_idle_dance_x` has
+  152 channels (21 IK) in the delta build and 176 (45 IK) in the full build. The Sims 4 Studio samples were made from the
+  delta copies. See also "Game folders".
+- Length. The keys of the action give the length of the clip: the first key is tick 0, the last key the last tick.
+  `BuildAsync` sets no manual frame range. If no curve has a key at the last tick, it adds one key there with the value
+  that holds, and it does the same at tick 0. `ReadAsync` warns (`BlendContent.Warnings`) when the action has a manual frame range that the keys go
+  past.
+- Visibility. Blender moves only objects that the view layer shows. `ReadAsync` makes the armature visible when it is
+  disabled in viewports or hidden, and fails when its collection is excluded from the view layer.
+- Pose position. An armature in "Rest Position" shows its rest pose at every frame. `ReadAsync` sets pose position
+  for the read and gives a warning.
+- Switches. A solo NLA track turns the action off, and time stretching of the scene makes a frame show the keys of
+  another frame. The read turns each of them off first, with a warning.
+- Pose against keys. At nine frames of the clip, the read compares each value of the pose with the value of its curve
+  in the action. A difference (an NLA strip that Blender blends in, a driver, a muted curve) gives one warning with
+  the number of curves and an example. The result is the pose as Blender shows it. The influence of the action counts
+  only when the armature has an NLA strip.
+- Strips alone. The action plays over an NLA strip only for the values that it has curves for. A value that only a
+  strip moves has no key to compare with, so the read looks for such values and gives one warning with their number
+  and an example. They are part of the result.
+- Constraints. The read takes the final pose of each frame, with constraints applied. An armature with no action of
+  its own needs the action argument (`--action`): the read assigns that action to the armature, and the constraints
+  apply on top.
+- Drivers. Blender runs with `--disable-autoexec`, so Python drivers and scripts of the file do not run. `ReadAsync`
+  then gives a warning.
+- Clip names (CLI). A clip name stands for the instance `FnvHash.Fnv64Lower(name)`, for a lookup and for `--name`.
+  This is a planned difference from legacy, which uses `FNV64CLIP.GetHash`: see "8. Hashing".
+- Folders (CLI). A folder or a package file that cannot be read gets one `warning:` line in a run, and the search
+  goes on. Each folder is walked one time in a run. A `--rigs` or `--base` path that does not exist is an error. A
+  package that holds the key but cannot give its data is an error: a copy in a later package is an older copy.
+- Stop (CLI). For `blender`, Ctrl+C, Ctrl+\, SIGTERM and SIGHUP cancel the run, and a cancelled run stops Blender.
+  A second one of them ends the tool at once. Every other command behaves as in the released versions: Ctrl+C and
+  Ctrl+\ cancel the run each time, and SIGTERM or SIGHUP end the tool by the signal. The Blender run of `export`,
+  `export-rig` and `import` has the time limit `--timeout <seconds>` (default 600). The version check at the start,
+  and `blender check`, have a fixed limit of 10 seconds.
+- Clip header (CLI). For a clip that comes from a folder, the header search starts in `<package>`: the output is a
+  copy of it, so a header that it holds for the clip must follow the new clip.
+- Rig of a clip (CLI). The actor is in the text before the first `_` of the clip name. With a `2` (`a2c_..`), the
+  letters before it are the first actor and the letters after it the second. A name that ends in `_y` takes the second
+  actor. `a` and `t` give `auRig`, `c` gives `cuRig`.
+- Limit: root motion is not exchanged. Channels whose target is no bone of the armature (the root motion channels of
+  a walk clip, target `0x2AF0A8AE`) keep the values of the base clip. A walk that moves to another rig keeps the root
+  motion of the base clip.
+- Limit: `export` and `BuildAsync` refuse a clip whose tick is not 1/30 second, and `ReadAsync` refuses a scene that
+  does not run at 30 frames per second.
+
+#### The exchange file
+
+`BlenderExchange.Write` and `Read` handle one UTF-8 JSON file that holds a rig and, optionally, one animation. The
+Blender script reads and writes the same file. All values are in game coordinates, relative to the parent bone. A
+quaternion is x, y, z, w.
+
+| Property | Meaning |
+|---|---|
+| `format`, `version` | `ts4tools-blender-exchange` and `1` |
+| `clipName` | The clip name, or null |
+| `tickCount`, `tickLength` | The number of ticks, and the length of one tick in seconds (1/30 in the game clips) |
+| `bones` | In rig order: `name`, `parent` (index), and the rest pose as `t` (3 values), `r` (4 values) and `s` (3 values) |
+| `tracks` | One per animated bone: `bone` (index) and the keys `t`, `r`, `s` |
+
+`Read` ignores properties that it does not know. It refuses more than 4096 bones, more than 65535 ticks, and values
+out of range. `Write` refuses an animation that `Read` refuses (a number that is not finite, a key at or after the
+tick count, key ticks that do not ascend, a bone name that is empty, used twice or longer than the 63 bytes that
+Blender keeps), so a file from `Write` can always be read back. The message names the bone.
+
+#### How a clip becomes curves
+
+- Decoding: `value[i] = Offset + sign[i] * Scale * index[i] / max`. `sign[i]` is -1 if bit `i` of the frame flags is
+  set, else +1. `max` is 1023 for `F3HighPrecisionNormalized` and 4095 for `F4SuperHighPrecisionQuaternion`. A channel
+  with no frames (`F3Zero`, `F4Zero`) has each component equal to `Offset`. `F4QuaternionIdentity` is (0, 0, 0, 1).
+  `F3` reads `palette[index]` in place of `index / max`.
+- A value holds until the next frame, so the curves in Blender use constant interpolation.
+- The channel target of a bone is `FnvHash.Fnv32Lower(name)`. Channels whose target is no bone of the rig are ignored.
+- Conversion to Blender: game (x, y, z) is Blender (x, -z, y). The Blender matrix of a bone, in armature space, is
+  `Translation(0, 0, -0.001) * C * W`. `C` is that axis change and `W` is the game matrix of the bone from the root.
+  A bone is 0.001 long.
+- The pose value of a bone is `inverse(L_rest) * L_pose`, with both matrices in game coordinates and relative to the
+  parent. Its translation is the `location` curve and its rotation is the `rotation_quaternion` curve. No axis change
+  applies to them.
+- `Duration = (ticks - 1) * tick length`, as in all clips of `ClientFullBuild0.package`. Import encodes rotations as
+  `F4SuperHighPrecisionQuaternion` and translations as `F3HighPrecisionNormalized`, and drops a key that repeats the
+  value before it.
 
 ### extract / replace
 

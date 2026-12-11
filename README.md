@@ -44,6 +44,12 @@ The original s4pe (Sims 4 Package Editor), based on the s4pi (Sims 4 Package Int
   The app edits a state machine in a window (menu command "State Machine Editor..."), with the diagram, the content of
   each state, the problems of the checker, undo, and a save into the package or, for a game state machine, into an
   override package (`docs/agent-guide.md`, "asm")
+- Animations in Blender (a TS4Tools addition): `ts4tools blender export` writes an animation clip and its rig as a
+  `.blend` file. `blender import` writes a package with the clip replaced by the animation of a `.blend` file.
+  `blender export-rig` writes a rig with no animation. Use it as the target when you move a clip to another rig (for
+  example adult to child). The clip and the rig come from a package or from the game install, which the tool finds.
+  These commands need Blender 4.5 or later, and no other command needs Blender. The `.blend` has bones only, and root
+  motion is not exchanged (`docs/agent-guide.md`, "Animations in Blender")
 - `ts4tools` command-line tool: inspect, list, extract and replace resources, unpack and pack packages, compare packages and
   scan folders for wrapper coverage, without a display (`docs/agent-guide.md`)
 - s4pe GUI parity: multi-column browser and filter, editors/viewers for every wrapped type, property grid, commit/save workflow,
