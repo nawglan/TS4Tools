@@ -173,10 +173,14 @@ public class FNV64 : FnvHashAlgorithm
 }
 
 /// <summary>
-/// FNV64CLIP hash routine: the FNV64 hash used as the instance ID of a CLIP resource, with the actor
+/// FNV64CLIP hash routine: the FNV64 hash that s4pe uses as the instance ID of a CLIP resource, with the actor
 /// age/species prefix (for example <c>a2o_</c>, <c>ad2ad_</c>) folded into the top bits.
 /// </summary>
-/// <remarks>Source: FNVHash.cs lines 137-273.</remarks>
+/// <remarks>
+/// Source: FNVHash.cs lines 137-273. This class is the faithful port, for code that must give the values of s4pe.
+/// The game does not store its clips under these values: for the instance of a clip name in the game, use
+/// <see cref="AsmDocument.ClipInstancesOf"/> (FNV-64 of the lower-case name).
+/// </remarks>
 public class FNV64CLIP : FNV64
 {
     private static readonly string[] AgeOrOther = ["a", "o"];

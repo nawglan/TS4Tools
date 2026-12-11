@@ -229,6 +229,17 @@ Application (`TS4Tools.UI`), clipboard:
   text, Ctrl+A selects it, and Ctrl+C copies it (#257). The messages of the thumbnail helper, of the update check and
   of the helper information in the settings do not have selectable text yet.
 
+Application (`TS4Tools.UI`), the "CLIP IID" button:
+
+- In the Resource Details dialog, "CLIP IID" sets the instance that the game gives a clip of the name: the FNV-64
+  hash of the lower-case name (`FnvHash.Fnv64Lower`), the same value as the "FNV64" button. 0.5.0 set the value of
+  the s4pe routine `FNV64CLIP.GetHash`, which changes the actor prefix of the name and puts a code for it into the
+  top bits. The game does not look for a clip under that value. In a game install it is the instance of 13,837 of
+  the 51,722 clips only, for example not of a clip whose name starts with `c_`.
+- A clip that you stored under the old value keeps its key. To give it the instance of the game, open Resource
+  Details for it, tick "Use resource name", enter the clip name and press "CLIP IID".
+- `FNV64CLIP` itself does not change, in `TS4Tools.Wrappers` and in the s4pi layer (`TS4Tools.Compatibility`).
+
 Application (`TS4Tools.UI`), uncommitted edits and a change from outside the editor:
 
 - Replace Resource, the hex editor, and the commit of the text editor or a helper now ask "Commit changes to ...?"
