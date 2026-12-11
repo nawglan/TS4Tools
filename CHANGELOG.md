@@ -229,7 +229,7 @@ Application (`TS4Tools.UI`), clipboard:
   text, Ctrl+A selects it, and Ctrl+C copies it (#257). The messages of the thumbnail helper, of the update check and
   of the helper information in the settings do not have selectable text yet.
 
-Application (`TS4Tools.UI`), the "CLIP IID" button:
+Application (`TS4Tools.UI`), the "CLIP IID" button and the FNV Hash Calculator:
 
 - In the Resource Details dialog, "CLIP IID" sets the instance that the game gives a clip of the name: the FNV-64
   hash of the lower-case name (`FnvHash.Fnv64Lower`), the same value as the "FNV64" button. 0.5.0 set the value of
@@ -248,6 +248,9 @@ Application (`TS4Tools.UI`), the "CLIP IID" button:
   If the package holds a clip header (type `0xBC4A5044`) for the clip, give it the same instance: the game stores
   the header of a clip under the instance of the clip. A clip whose instance does not change with "CLIP IID"
   needs nothing.
+- The FNV Hash Calculator (Tools menu) has a new row "CLIP IID (hex)" with the same value. The row "FNV-24 (CLIP)"
+  is now "FNV-24": FNV-24 is not a clip hash. The check box "Convert to lowercase before hashing" is gone. It
+  changed no value, because each row was the hash of the lower-case text with and without it.
 - `FNV64CLIP` itself does not change, in `TS4Tools.Wrappers` and in the s4pi layer (`TS4Tools.Compatibility`).
 
 Application (`TS4Tools.UI`), uncommitted edits and a change from outside the editor:
