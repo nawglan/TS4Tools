@@ -43,6 +43,10 @@ public class FakeClipboardService(List<string>? calls = null) : IClipboardServic
     public byte[]? HelperResult { get; set; }
 
     /// <summary>Awaited by SetHelperDataAsync after it took the data: what happens while the helper has the resource.</summary>
+    /// <remarks>
+    /// An assertion that fails inside it, or inside <see cref="OnGetHelperData"/>, fails the test also when the
+    /// caller catches the exception: see <see cref="FakeFailures"/>.
+    /// </remarks>
     public Func<byte[], Task>? OnSetHelperData { get; set; }
 
     /// <summary>If set, GetHelperDataAsync returns its result in place of <see cref="HelperResult"/>.</summary>
@@ -103,13 +107,15 @@ public class FakeClipboardService(List<string>? calls = null) : IClipboardServic
         if (Begin(nameof(SetHelperDataAsync)) is { } error) throw error;
         Clear();
         HelperDataSet = data;
-        if (OnSetHelperData is { } action) await action(data);
+        if (OnSetHelperData is { } action) await FakeFailures.RunAsync(nameof(OnSetHelperData), () => action(data), FakeFailureScope.AssertionsOnly);
     }
 
     public Task<byte[]?> GetHelperDataAsync()
     {
         if (Begin(nameof(GetHelperDataAsync)) is { } error) return Task.FromException<byte[]?>(error);
-        return OnGetHelperData is { } read ? read() : Task.FromResult(HelperResult);
+        return OnGetHelperData is { } read
+            ? FakeFailures.RunAsync(nameof(OnGetHelperData), read, FakeFailureScope.AssertionsOnly)
+            : Task.FromResult(HelperResult);
     }
 
     /// <summary>Records the call. Returns what it must throw, or null when it runs.</summary>

@@ -8,6 +8,10 @@ namespace TS4Tools.UI.Tests.Mocks;
 /// (which may edit the dialog state) and pickers/prompts return queued answers. The clipboard has a fake of its own,
 /// <see cref="FakeClipboardService"/>, which can write its calls into <see cref="Calls"/>.
 /// </summary>
+/// <remarks>
+/// The callbacks (<c>On...</c>) and the hooks (<c>While...IsShown</c>) run inside a command of the view model, which
+/// catches their exceptions. An exception of one of them still fails the test: see <see cref="FakeFailures"/>.
+/// </remarks>
 public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
 {
     /// <summary>Called for each Resource Details dialog; returns whether OK was pressed. Default: OK.</summary>
@@ -75,7 +79,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
         Calls.Add(nameof(ShowResourceDetailsAsync));
         DetailsShown.Add(details);
         if (DetailsGate is { } gate) await gate;
-        return OnResourceDetails(details);
+        return FakeFailures.Run(nameof(OnResourceDetails), () => OnResourceDetails(details));
     }
 
     /// <summary>Awaited while the Import Batch dialog is shown: what the user does in the window meanwhile.</summary>
@@ -85,8 +89,8 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     {
         Calls.Add(nameof(ShowImportBatchAsync));
         BatchesShown.Add(batch);
-        if (WhileImportBatchIsShown is { } action) await action();
-        return OnImportBatch(batch);
+        if (WhileImportBatchIsShown is { } action) await FakeFailures.RunAsync(nameof(WhileImportBatchIsShown), action);
+        return FakeFailures.Run(nameof(OnImportBatch), () => OnImportBatch(batch));
     }
 
     public Task<IReadOnlyList<string>> PickImportFilesAsync(string title, bool allowMultiple)
@@ -101,7 +105,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     public async Task<IReadOnlyList<string>> PickPackagesAsync(string title)
     {
         Calls.Add(nameof(PickPackagesAsync));
-        if (WhilePackagesPickerIsShown is { } action) await action();
+        if (WhilePackagesPickerIsShown is { } action) await FakeFailures.RunAsync(nameof(WhilePackagesPickerIsShown), action);
         return Packages.Count > 0 ? Packages.Dequeue() : (IReadOnlyList<string>)[];
     }
 
@@ -126,7 +130,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
         Calls.Add(nameof(PickExportFileAsync));
         SuggestedExportNames.Add(suggestedFileName);
         ExportStartFolders.Add(startFolder);
-        if (WhileExportFilePickerIsShown is { } action) await action();
+        if (WhileExportFilePickerIsShown is { } action) await FakeFailures.RunAsync(nameof(WhileExportFilePickerIsShown), action);
         return ExportFiles.Count > 0 ? ExportFiles.Dequeue() : null;
     }
 
@@ -134,7 +138,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     {
         Calls.Add(nameof(PickExportFolderAsync));
         ExportStartFolders.Add(startFolder);
-        if (WhileExportFolderPickerIsShown is { } action) await action();
+        if (WhileExportFolderPickerIsShown is { } action) await FakeFailures.RunAsync(nameof(WhileExportFolderPickerIsShown), action);
         return ExportFolders.Count > 0 ? ExportFolders.Dequeue() : null;
     }
 
@@ -153,7 +157,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     public async Task<OverwritePromptResult> AskOverwriteAsync(string path)
     {
         Calls.Add(nameof(AskOverwriteAsync));
-        if (WhileOverwriteIsShown is { } action) await action();
+        if (WhileOverwriteIsShown is { } action) await FakeFailures.RunAsync(nameof(WhileOverwriteIsShown), action);
         return OverwriteAnswers.Count > 0 ? OverwriteAnswers.Dequeue() : OverwritePromptResult.No;
     }
 
@@ -163,7 +167,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     public async Task<YesNoCancelResult> AskYesNoCancelAsync(string message, string title)
     {
         Calls.Add(nameof(AskYesNoCancelAsync));
-        if (WhileYesNoCancelIsShown is { } action) await action();
+        if (WhileYesNoCancelIsShown is { } action) await FakeFailures.RunAsync(nameof(WhileYesNoCancelIsShown), action);
         return YesNoCancelAnswer;
     }
 
@@ -173,7 +177,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     public async Task<ExportDuplicatesPromptResult> AskExportDuplicatesAsync()
     {
         Calls.Add(nameof(AskExportDuplicatesAsync));
-        if (WhileExportDuplicatesIsShown is { } action) await action();
+        if (WhileExportDuplicatesIsShown is { } action) await FakeFailures.RunAsync(nameof(WhileExportDuplicatesIsShown), action);
         return ExportDuplicatesAnswer;
     }
 
@@ -192,7 +196,7 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     {
         Calls.Add(nameof(ConfirmDbcWarningAsync));
         DbcWarningsShown++;
-        if (WhileDbcWarningIsShown is { } action) await action();
+        if (WhileDbcWarningIsShown is { } action) await FakeFailures.RunAsync(nameof(WhileDbcWarningIsShown), action);
         return DbcWarningAnswer;
     }
 
@@ -216,6 +220,6 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
         MessageTitles.Add(title);
         var action = WhileMessageIsShown;
         WhileMessageIsShown = null;
-        if (action != null) await action();
+        if (action != null) await FakeFailures.RunAsync(nameof(WhileMessageIsShown), action);
     }
 }
