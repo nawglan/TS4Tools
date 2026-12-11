@@ -473,9 +473,10 @@ public partial class MainWindowViewModel
         List<(IResourceIndexEntry Entry, string Message)>? unreadable)
     {
         reads.Add(entry.Key);
-        var (data, failed) = await AsmTuningFile.ReadDataAsync(package, entry, ErrorText.Redactor);
-        if (failed is not null) unreadable?.Add((entry, failed));
-        return data;
+        var found = await AsmTuningFile.ReadDataAsync(package, entry, ErrorText.Redactor);
+        if (!found.IsUnreadable) return found.Data;
+        unreadable?.Add((entry, found.UnreadableMessage));
+        return null;
     }
 
     /// <summary>The name of a clip resource, or null for a clip that does not parse or has no name.</summary>

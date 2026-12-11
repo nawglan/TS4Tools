@@ -116,7 +116,7 @@ public sealed class DbpfPackage : IMutablePackage
             Interlocked.CompareExchange(ref _indexLook, null, look);
             return null;
         }
-        Interlocked.CompareExchange(ref _indexLook, look with { Proven = true }, look);
+        Interlocked.CompareExchange(ref _indexLook, look with { Digest = null }, look);
         return look.Stamp;
     }
 
@@ -125,18 +125,23 @@ public sealed class DbpfPackage : IMutablePackage
     /// whole, so that a reader on another thread never sees half of a change.
     /// </summary>
     /// <param name="Stamp">The stamp of the file, the same before and after the read.</param>
-    /// <param name="Proven">
-    /// True when the index in memory is proven to be the index of a file with this stamp: the file was settled when
-    /// the index was read, or <see cref="TrustedFileStamp"/> compared the index bytes after the settle time.
-    /// </param>
     /// <param name="IndexPosition">The position of the index that was read.</param>
     /// <param name="IndexSize">The size of the index that was read, in bytes.</param>
     /// <param name="Digest">
-    /// The SHA-256 of the header and the index as read (<see cref="DigestOf"/>), kept only until the index is
-    /// proven: null when <paramref name="Proven"/> is true. A digest and not the bytes, because the index of a large
-    /// package is several megabytes.
+    /// Null when the index in memory is proven to be the index of a file with this stamp (see <see cref="Proven"/>).
+    /// Else the SHA-256 of the header and the index as read (<see cref="DigestOf"/>), which
+    /// <see cref="TrustedFileStamp"/> compares with the file after the settle time. A digest and not the bytes,
+    /// because the index of a large package is several megabytes.
     /// </param>
-    private sealed record IndexLook(FileStamp Stamp, bool Proven, int IndexPosition, int IndexSize, byte[]? Digest);
+    private sealed record IndexLook(FileStamp Stamp, int IndexPosition, int IndexSize, byte[]? Digest)
+    {
+        /// <summary>
+        /// True when the index in memory is proven to be the index of a file with this stamp: the file was settled
+        /// when the index was read, or <see cref="TrustedFileStamp"/> compared the index bytes after the settle
+        /// time. The one sign of it is that no digest is left to compare.
+        /// </summary>
+        public bool Proven => Digest is null;
+    }
 
     private IndexLook? _indexLook;
 
@@ -190,20 +195,23 @@ public sealed class DbpfPackage : IMutablePackage
     /// <param name="lookedUtc">The time before <paramref name="before"/> was taken.</param>
     /// <param name="index">The index that was read: its position and its bytes (none for a package with no index).</param>
     /// <param name="replaces">
-    /// The stamp that the file had before a save wrote it, or null at open. A save that leaves the stamp as it was
-    /// gives no look: the stamp then does not tell the new bytes from the old ones. A file system that sets the
-    /// write time only when the writing handle closes can do that for a save that keeps the length.
+    /// The stamp that the file had before a save wrote it, or null at open. A save must give the file a later
+    /// write time, or it gives no look: a stamp with a write time that did not move forward does not tell the new
+    /// bytes from older ones (those before this save, or those of an earlier save with the same length). A file
+    /// system that sets the write time only when the writing handle closes leaves it as it was for each save of
+    /// an open package.
     /// </param>
     private void RecordIndexLook(FileStamp? before, DateTime lookedUtc, (int Position, byte[] Bytes) index, FileStamp? replaces = null)
     {
-        if (before is not { } first || ReadFileStamp() is not { } after || first != after || first == replaces)
+        if (before is not { } first || ReadFileStamp() is not { } after || first != after
+            || (replaces is { } old && first.WriteTimeUtcTicks <= old.WriteTimeUtcTicks))
         {
             _indexLook = null;
             return;
         }
         // The digest is needed only for a file that was not settled at the read: TrustedFileStamp compares it later.
-        bool settled = first.IsSettledAt(lookedUtc);
-        _indexLook = new IndexLook(first, settled, index.Position, index.Bytes.Length, settled ? null : DigestOf(_header, index.Bytes));
+        _indexLook = new IndexLook(first, index.Position, index.Bytes.Length,
+            first.IsSettledAt(lookedUtc) ? null : DigestOf(_header, index.Bytes));
     }
 
     /// <summary>

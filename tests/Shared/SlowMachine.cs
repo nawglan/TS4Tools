@@ -14,10 +14,19 @@ internal static class SlowMachine
     private static readonly TimeSpan Margin = TimeSpan.FromMilliseconds(300);
 
     /// <summary>
-    /// Skips the test when <paramref name="path"/> is no longer younger than the settle time minus 300 ms. Call it
-    /// right after the call whose result depends on the file being fresh.
+    /// True when <paramref name="path"/> is still younger than the settle time minus 300 ms. Call it right after the
+    /// call whose result depends on the file being fresh, keep the answer, and guard only the assertion about that
+    /// result with it. Every other assertion of the test runs in each case. At the end of the test, call
+    /// <see cref="SkipPart"/> when the answer was false.
     /// </summary>
-    internal static void SkipUnlessStillFresh(string path) =>
-        Assert.SkipWhen(DateTime.UtcNow - File.GetLastWriteTimeUtc(path) >= FileStamp.SettleTime - Margin,
-            "The machine was too slow for the timing of this test: the file was no longer fresh when the test checked it.");
+    internal static bool StillFresh(string path) =>
+        DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < FileStamp.SettleTime - Margin;
+
+    /// <summary>
+    /// Ends a test that skipped a part of itself because the machine was too slow, so that the report shows a skip and
+    /// not a pass. Call it at the very end, when <see cref="StillFresh"/> gave false.
+    /// </summary>
+    /// <param name="part">Which assertions did not run.</param>
+    internal static void SkipPart(string part) =>
+        Assert.Skip($"The machine was too slow for the timing of this test: the file was no longer fresh when the test checked it, so {part} did not run. The other assertions ran and passed.");
 }

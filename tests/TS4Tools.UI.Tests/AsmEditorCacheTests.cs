@@ -320,12 +320,13 @@ public sealed class AsmEditorCacheTests : IAsyncDisposable
         _package.IsDirty.Should().BeFalse();
 
         var result = await ResultOf(await OpenEditorAsync(vm));
-        SlowMachine.SkipUnlessStillFresh(PackagePath);
+        bool fresh = SlowMachine.StillFresh(PackagePath);
         vm.LastAsmReadKeys.Should().Equal(AllReadKeys, "the file changed, so the records are not valid");
         result.Problems.Should().BeEmpty("Bow is a state of the state machine");
         result.Clips.Should().Equal("c_wave_x", "a_wave_x");
         // The file changed less than 2 seconds ago: the cache keeps no record of it yet.
-        (await File.ReadAllTextAsync(CacheFileList().Single())).Should().Be(cacheBefore);
+        if (fresh)
+            (await File.ReadAllTextAsync(CacheFileList().Single())).Should().Be(cacheBefore);
 
         // A package that saved to its file records the file only once the file is 2 seconds old (see
         // ASavedPackage_GetsACacheRecord_OnceTheFileIsSettled). Here a package that is opened again on the file,
@@ -338,6 +339,8 @@ public sealed class AsmEditorCacheTests : IAsyncDisposable
         var warm = await ResultOf(await OpenEditorAsync(vm));
         vm.LastAsmReadKeys.Should().Equal(OwnTuningKeys);
         warm.Problems.Should().BeEmpty();
+        if (!fresh)
+            SlowMachine.SkipPart("the check that the cache file is unchanged right after the save");
     }
 
     /// <summary>
@@ -354,10 +357,11 @@ public sealed class AsmEditorCacheTests : IAsyncDisposable
 
         // The file is less than 2 seconds old: the read reads everything and writes no cache file.
         var atOnce = await ResultOf(await OpenEditorAsync(vm));
-        SlowMachine.SkipUnlessStillFresh(PackagePath);
+        bool fresh = SlowMachine.StillFresh(PackagePath);
         atOnce.Problems.Should().BeEmpty("Bow is a state of the state machine");
         vm.LastAsmReadKeys.Should().Equal(AllReadKeys);
-        CacheFileList().Should().BeEmpty();
+        if (fresh)
+            CacheFileList().Should().BeEmpty();
 
         // This test waits in real time: the rule is about the age of the file, which only the clock changes, and the
         // write time of the file that the save just wrote must not be set back (that would hide the rule).
@@ -371,6 +375,8 @@ public sealed class AsmEditorCacheTests : IAsyncDisposable
         // The third open uses the record.
         (await ResultOf(await OpenEditorAsync(vm))).Problems.Should().BeEmpty();
         vm.LastAsmReadKeys.Should().Equal(OwnTuningKeys);
+        if (!fresh)
+            SlowMachine.SkipPart("the check that no cache file is written right after the save");
     }
 
     [Fact]

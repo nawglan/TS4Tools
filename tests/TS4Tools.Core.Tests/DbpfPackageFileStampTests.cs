@@ -163,8 +163,12 @@ public sealed class DbpfPackageFileStampTests : IDisposable
         await using var package = await DbpfPackage.OpenAsync(path);
 
         var stamp = package.TrustedFileStamp();
-        SlowMachine.SkipUnlessStillFresh(path);
-        stamp.Should().BeNull();
+        bool fresh = SlowMachine.StillFresh(path);
+
+        if (fresh)
+            stamp.Should().BeNull();
+        else
+            SlowMachine.SkipPart("the check that the stamp is null");
     }
 
     [Fact]
@@ -230,13 +234,40 @@ public sealed class DbpfPackageFileStampTests : IDisposable
         package.AddResource(new ResourceKey(0x220557DA, 0, 3), new byte[500]);
         await package.SaveAsync();
         var atOnce = package.TrustedFileStamp();
-        SlowMachine.SkipUnlessStillFresh(path);
-        atOnce.Should().BeNull();
+        bool fresh = SlowMachine.StillFresh(path);
+        if (fresh)
+            atOnce.Should().BeNull();
 
         await Task.Delay(SlowWait);
 
         package.TrustedFileStamp().Should().Be(FileStamp.Of(path));
         package.TrustedFileStamp().Should().Be(FileStamp.Of(path));
+        if (!fresh)
+            SlowMachine.SkipPart("the check that the stamp is null right after the save");
+    }
+
+    // Slow on purpose, like the test above. The case is a file system that does not move the write time while the
+    // writing handle is open: the write time after the save is then not later than the one before it, so the stamp
+    // of the saved file could be the one that the package took before. A test makes it happen on any file system: it
+    // sets the write time one hour ahead, and the save then writes "now", which is earlier than that.
+    [Fact]
+    public async Task TrustedFileStamp_AfterASaveThatDidNotMoveTheWriteTimeForward_StaysNull_UntilAPackageIsOpenedAgain()
+    {
+        string path = await MakeAsync();
+        await using var package = await DbpfPackage.OpenAsync(path, readWrite: true);
+        package.TrustedFileStamp().Should().NotBeNull();
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddHours(1));
+
+        package.AddResource(new ResourceKey(0x220557DA, 0, 3), new byte[500]);
+        await package.SaveAsync();
+
+        package.TrustedFileStamp().Should().BeNull("the write time did not move forward at the save");
+        await Task.Delay(SlowWait);
+        package.TrustedFileStamp().Should().BeNull("a wait does not prove the index of a file that did not change its write time");
+        package.TrustedFileStamp().Should().BeNull();
+
+        await using var again = await DbpfPackage.OpenAsync(path);
+        again.TrustedFileStamp().Should().Be(FileStamp.Of(path), "a package opened after the settle time reads the file anew");
     }
 
     // Slow for the same reason: the package is opened less than SettleTime after the write, so the index is not
@@ -246,7 +277,7 @@ public sealed class DbpfPackageFileStampTests : IDisposable
     {
         string path = await MakeAsync(setBack: false);
         await using var package = await DbpfPackage.OpenAsync(path);
-        SlowMachine.SkipUnlessStillFresh(path); // the index must have been read before the file settled
+        bool fresh = SlowMachine.StillFresh(path); // the index must have been read before the file settled
         var stamp = FileStamp.Of(path)!.Value;
         int indexPosition = package.HeaderIndexPosition;
         int indexSize = package.HeaderIndexSize;
@@ -257,8 +288,15 @@ public sealed class DbpfPackageFileStampTests : IDisposable
 
         await Task.Delay(SlowWait);
 
-        package.TrustedFileStamp().Should().BeNull();
-        package.TrustedFileStamp().Should().BeNull();
+        if (fresh)
+        {
+            package.TrustedFileStamp().Should().BeNull();
+            package.TrustedFileStamp().Should().BeNull();
+        }
+        else
+        {
+            SlowMachine.SkipPart("the check that the stamp stays null (the index was read after the file settled)");
+        }
     }
 
     // The hash covers the header and the index only. A changed byte in the data of a resource leaves the index as
@@ -269,7 +307,7 @@ public sealed class DbpfPackageFileStampTests : IDisposable
     {
         string path = await MakeAsync(setBack: false);
         await using var package = await DbpfPackage.OpenAsync(path);
-        SlowMachine.SkipUnlessStillFresh(path); // the index must have been read before the file settled
+        bool fresh = SlowMachine.StillFresh(path); // the index must have been read before the file settled
         var stamp = FileStamp.Of(path)!.Value;
         package.HeaderIndexPosition.Should().BeGreaterThan(96);
 
@@ -277,7 +315,10 @@ public sealed class DbpfPackageFileStampTests : IDisposable
 
         await Task.Delay(SlowWait);
 
-        package.TrustedFileStamp().Should().Be(stamp);
+        if (fresh)
+            package.TrustedFileStamp().Should().Be(stamp);
+        else
+            SlowMachine.SkipPart("the check that the stamp comes back (the index was read after the file settled)");
     }
 
     private static void FlipByteThroughAnotherStream(string path, long position, FileStamp stamp)

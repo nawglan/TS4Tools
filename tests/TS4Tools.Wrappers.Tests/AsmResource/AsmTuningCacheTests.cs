@@ -176,7 +176,12 @@ public sealed class AsmTuningCacheTests : IDisposable
         string file = Source(source, age: TimeSpan.Zero);
         var first = NewCache().OpenFolder(source);
         Record(first, file, [Names()]);
-        SlowMachine.SkipUnlessStillFresh(file);
+        bool fresh = SlowMachine.StillFresh(file);
+        if (!fresh)
+        {
+            SlowMachine.SkipPart("the check that an unsettled file is not recorded");
+            return;
+        }
         first.Save().Should().BeFalse();
         Found(NewCache().OpenFolder(source), file).Should().BeNull();
         Directory.Exists(CacheRoot).Should().BeFalse();
@@ -200,13 +205,15 @@ public sealed class AsmTuningCacheTests : IDisposable
         File.WriteAllText(a, "abcde"); // the same length, a write time of now: another stamp that is not settled
         second.Look(a).Names.Should().BeNull();
         second.Set(second.Look(a), [Names()]);
-        SlowMachine.SkipUnlessStillFresh(a);
+        bool fresh = SlowMachine.StillFresh(a);
         second.Save().Should().BeTrue();
 
         File.SetLastWriteTimeUtc(a, writtenA); // the file has the stamp of the old record again
         var third = NewCache().OpenFolder(source);
         Found(third, a).Should().BeNull();
         Found(third, b).Should().NotBeNull();
+        if (!fresh)
+            SlowMachine.SkipPart("the proof that a set of an unsettled file drops the old record (the set recorded the file instead)");
     }
 
     [Fact]
@@ -477,17 +484,23 @@ public sealed class AsmTuningCacheTests : IDisposable
         var entry = await EntryAsync(unsettled, TuningA);
         var package = await CachedAsync(cache, unsettled);
         package.SetTuning([(entry, [Names()])], []);
+        bool fresh;
         await using (var raw = await DbpfPackage.OpenAsync(unsettled))
         {
             var stamp = raw.TrustedFileStamp();
-            SlowMachine.SkipUnlessStillFresh(unsettled);
-            stamp.Should().BeNull();
+            fresh = SlowMachine.StillFresh(unsettled);
+            if (fresh)
+                stamp.Should().BeNull();
         }
-        package.Save().Should().BeFalse();
+        if (fresh)
+            package.Save().Should().BeFalse();
 
         string settled = await MakePackageAsync("old.package");
         (await CachedAsync(cache, settled)).Save().Should().BeFalse();
-        Directory.Exists(cache.Folder!).Should().BeFalse();
+        if (fresh)
+            Directory.Exists(cache.Folder!).Should().BeFalse();
+        else
+            SlowMachine.SkipPart("the checks about the file that was not settled");
     }
 
     [Fact]
@@ -637,8 +650,9 @@ public sealed class AsmTuningCacheTests : IDisposable
         var atOnce = cache.OpenPackage(package);
         atOnce.SetTuning([(entry, [Names()])], []);
         var savedAtOnce = atOnce.Save();
-        SlowMachine.SkipUnlessStillFresh(path);
-        savedAtOnce.Should().BeFalse("the file changed less than the settle time ago");
+        bool fresh = SlowMachine.StillFresh(path);
+        if (fresh)
+            savedAtOnce.Should().BeFalse("the file changed less than the settle time ago");
 
         await Task.Delay(FileStamp.SettleTime + TimeSpan.FromMilliseconds(300), TestContext.Current.CancellationToken);
         var later = cache.OpenPackage(package);
@@ -648,6 +662,8 @@ public sealed class AsmTuningCacheTests : IDisposable
         var again = cache.OpenPackage(package);
         again.HasTuning.Should().BeTrue();
         again.TuningOf(entry).Should().ContainSingle();
+        if (!fresh)
+            SlowMachine.SkipPart("the check that nothing is saved at once after the save");
     }
 
     [Fact]
@@ -678,7 +694,12 @@ public sealed class AsmTuningCacheTests : IDisposable
         records.SetTuning([(entryA, [Names()])], []);
 
         var saved = records.Save();
-        SlowMachine.SkipUnlessStillFresh(path);
+        bool fresh = SlowMachine.StillFresh(path);
+        if (!fresh)
+        {
+            SlowMachine.SkipPart("the check that a file that is not settled saves nothing");
+            return;
+        }
         saved.Should().BeFalse();
         Directory.Exists(cache.Folder!).Should().BeFalse();
     }
@@ -909,10 +930,9 @@ public sealed class AsmTuningCacheTests : IDisposable
         cache.Clear().Should().Be(0);
     }
 
-    [Fact]
-    public void Save_RemovesOldFilesAtTheFirstWriteOfAnObjectOnly()
+    /// <summary>Two cache files of a cache, one older and one younger than <see cref="AsmTuningCache.MaxAge"/>, and an old temporary file.</summary>
+    private (string Old, string Young, string OldTemp) AgedFiles(AsmTuningCache cache)
     {
-        var cache = NewCache();
         foreach (string name in new[] { "old", "young" })
         {
             var folder = cache.OpenFolder(NewSourceFolder(name));
@@ -926,24 +946,78 @@ public sealed class AsmTuningCacheTests : IDisposable
         string tooOldTemp = Path.Combine(cache.Folder!, "dead.json.tmp-abc");
         File.WriteAllText(tooOldTemp, "left by a killed process");
         Age(tooOldTemp, AsmTuningCache.MaxAge + TimeSpan.FromDays(1));
+        return (files[0], files[1], tooOldTemp);
+    }
 
-        // The second write of the object that wrote before: old files stay.
-        var third = cache.OpenFolder(NewSourceFolder("third"));
-        Record(third, Source(NewSourceFolder("third")), [Names()]);
-        third.Save().Should().BeTrue();
-        File.Exists(files[0]).Should().BeTrue();
-        File.Exists(tooOldTemp).Should().BeTrue();
+    [Fact]
+    public void Save_RemovesOldFiles_AtTheFirstWriteOfAnObject()
+    {
+        var (old, young, oldTemp) = AgedFiles(NewCache());
 
-        // The first write of a new object removes them.
+        // The first write of a new object looks at the files and removes the ones that are too old.
         var other = NewCache();
         var fourth = other.OpenFolder(NewSourceFolder("fourth"));
         Record(fourth, Source(NewSourceFolder("fourth")), [Names()]);
         fourth.Save().Should().BeTrue();
 
-        File.Exists(files[0]).Should().BeFalse();
-        File.Exists(files[1]).Should().BeTrue();
-        File.Exists(tooOldTemp).Should().BeFalse();
-        other.Measure().Files.Should().Be(3);
+        File.Exists(old).Should().BeFalse();
+        File.Exists(young).Should().BeTrue();
+        File.Exists(oldTemp).Should().BeFalse();
+        other.Measure().Files.Should().Be(2 + 1 - 1, "the young file and the new one stay");
+    }
+
+    [Fact]
+    public void Save_DoesNotLookAgain_AtASecondWriteOfTheSameObjectSoonAfterWithLittleData()
+    {
+        var cache = NewCache();
+        var (old, _, oldTemp) = AgedFiles(cache);
+
+        // The object wrote before, a little time passed (far less than an hour) and it wrote far less than a
+        // quarter of the total limit: the old files stay. (The rule of one hour needs a clock, so no test runs it.)
+        var third = cache.OpenFolder(NewSourceFolder("third"));
+        Record(third, Source(NewSourceFolder("third")), [Names()]);
+        third.Save().Should().BeTrue();
+
+        File.Exists(old).Should().BeTrue();
+        File.Exists(oldTemp).Should().BeTrue();
+    }
+
+    [Fact]
+    public void Save_LooksAgain_WhenTheObjectWroteMoreThanAQuarterOfTheTotalLimitSinceTheLastLook()
+    {
+        // The files are alike, so they have one size S. The limit of the object is 2.5 S, and a quarter of it is less
+        // than S: one write of the object is enough to look again.
+        var probe = NewCache();
+        SaveSource(probe, "probe");
+        long size = new FileInfo(OnlyCacheFile(probe)).Length;
+        probe.Clear().Should().Be(1);
+
+        var cache = LimitedCache(totalBytes: size * 5 / 2);
+        SaveSource(cache, "s1"); // the first write of this object: the first look, with one file in the folder
+
+        // Another object adds three files. Then the folder holds 4 S, and none of them has been looked at by `cache`.
+        var other = NewCache();
+        SaveSource(other, "s2");
+        SaveSource(other, "s3");
+        SaveSource(other, "s4");
+        string s1 = Directory.GetFiles(cache.Folder!, "*.json").OrderByDescending(File.GetLastWriteTimeUtc).First();
+        var added = Directory.GetFiles(cache.Folder!, "*.json").Where(f => f != s1).ToArray();
+        added.Should().HaveCount(3);
+        Age(added[0], AsmTuningCache.MaxAge + TimeSpan.FromDays(1));
+        Age(added[1], TimeSpan.FromHours(3));
+        Age(added[2], TimeSpan.FromHours(2));
+        string notes = Path.Combine(cache.Folder!, "notes.txt");
+        File.WriteAllText(notes, "keep me");
+
+        SaveSource(cache, "s5"); // the second write: it looks again because of the bytes written since the last look
+
+        File.Exists(added[0]).Should().BeFalse("it is older than the age limit");
+        File.Exists(added[1]).Should().BeFalse("the file that was not used for the longest time goes while the total is over the limit");
+        File.Exists(added[2]).Should().BeFalse("the next one goes too: 3 files are over 2.5 files");
+        var left = Directory.GetFiles(cache.Folder!, "*.json");
+        left.Should().HaveCount(2).And.Contain(s1);
+        left.Sum(f => new FileInfo(f).Length).Should().BeLessThanOrEqualTo(size * 5 / 2);
+        File.Exists(notes).Should().BeTrue();
     }
 
     [Fact]
@@ -1057,7 +1131,12 @@ public sealed class AsmTuningCacheTests : IDisposable
         string fresh = await MakePackageAsync("fresh.package", settle: false);
         await using var package = await DbpfPackage.OpenAsync(fresh);
         var records = cache.OpenPackage(package);
-        SlowMachine.SkipUnlessStillFresh(fresh);
+        bool stillFresh = SlowMachine.StillFresh(fresh);
+        if (!stillFresh)
+        {
+            SlowMachine.SkipPart("the check that a file that is not settled gives an inactive object");
+            return;
+        }
         records.IsActive.Should().BeFalse("the file was written less than the settle time ago");
         Directory.Exists(cache.Folder!).Should().BeFalse();
     }
@@ -1233,6 +1312,262 @@ public sealed class AsmTuningCacheTests : IDisposable
         LeftOver(cache).Should().BeEmpty();
     }
 
+    // ---- the early stop of a write that does not fit ----
+
+    private const int FlushBytes = 64 * 1024;
+
+    /// <summary>Four names for each record, so that a record is large and the file grows fast.</summary>
+    private static IReadOnlyList<AsmTuningNames> ManyNames(int i) =>
+        [Names((ulong)i * 4), Names((ulong)i * 4 + 1, "Sit"), Names((ulong)i * 4 + 2, "Stand"), Names((ulong)i * 4 + 3, "Idle")];
+
+    private async Task<string> MakeManyResourcesPackageAsync(int count)
+    {
+        string folder = Path.Combine(_root, "many");
+        Directory.CreateDirectory(folder);
+        string path = Path.Combine(folder, "many.package");
+        using (var created = DbpfPackage.CreateNew())
+        {
+            for (int i = 0; i < count; i++)
+                created.AddResource(new ResourceKey(0x03B33DDF, 0, (ulong)(i + 1)), new byte[] { (byte)i, 1, 2 });
+            await created.SaveAsAsync(path);
+        }
+        Age(path, TimeSpan.FromHours(1));
+        return path;
+    }
+
+    private async Task<AsmPackageTuningCache> ManyPackageRecordsAsync(AsmTuningCache cache, string path)
+    {
+        var package = await DbpfPackage.OpenAsync(path);
+        _open.Add(package);
+        var records = cache.OpenPackage(package);
+        records.IsActive.Should().BeTrue();
+        records.SetTuning([.. package.Resources.Select((e, i) => (e, ManyNames(i)))], []);
+        return records;
+    }
+
+    [Fact]
+    public async Task Package_Save_StopsEarly_WhenTheFileIsOverTheLimit_AndGivesLittleToTheTemporaryFile()
+    {
+        const int count = 1000;
+        string path = await MakeManyResourcesPackageAsync(count);
+
+        var full = NewCache();
+        (await ManyPackageRecordsAsync(full, path)).Save().Should().BeTrue();
+        long fullSize = full.LastStoreBytes;
+        fullSize.Should().Be(new FileInfo(OnlyCacheFile(full)).Length);
+        fullSize.Should().BeGreaterThan(400 * 1024, "the full file must be several times larger than the limit plus 64 KB, or the test proves nothing");
+        long oneRecord = fullSize / count + 1;
+        full.Clear().Should().Be(1); // the limited run below uses the same cache folder
+
+        const long limit = 100 * 1024;
+        var limited = LimitedCache(fileBytes: limit);
+        (await ManyPackageRecordsAsync(limited, path)).Save().Should().BeFalse();
+
+        limited.LastStoreBytes.Should().BeLessThanOrEqualTo(limit + FlushBytes + oneRecord);
+        limited.LastStoreBytes.Should().BeLessThan(fullSize / 2, "the write stopped long before the end of the records");
+        LeftOver(limited).Should().BeEmpty("no cache file and no unfinished write stays");
+        Directory.GetFiles(limited.Folder!).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Folder_Save_StopsEarly_WhenTheLowerBoundPassesButTheFileIsOverTheLimit()
+    {
+        const int count = 1000;
+        string source = NewSourceFolder();
+        var paths = Enumerable.Range(0, count).Select(i => Source(source, $"f{i:D4}.xml")).ToArray();
+
+        var full = NewCache();
+        var fullFolder = full.OpenFolder(source);
+        for (int i = 0; i < count; i++)
+            Record(fullFolder, paths[i], ManyNames(i));
+        fullFolder.Save().Should().BeTrue();
+        long fullSize = full.LastStoreBytes;
+        fullSize.Should().Be(new FileInfo(OnlyCacheFile(full)).Length);
+        fullSize.Should().BeGreaterThan(400 * 1024);
+        long oneRecord = fullSize / count + 1;
+        full.Clear().Should().Be(1); // the limited run below uses the same cache folder
+
+        // The lower bound is the name length plus 60 for each record: 1000 * (9 + 60) = 69,000, under the limit.
+        const long limit = 100 * 1024;
+        var limited = LimitedCache(fileBytes: limit);
+        var folder = limited.OpenFolder(source);
+        for (int i = 0; i < count; i++)
+            Record(folder, paths[i], ManyNames(i));
+        folder.Save().Should().BeFalse();
+
+        limited.LastStoreBytes.Should().BeGreaterThan(0, "the lower bound passed, so a write started");
+        limited.LastStoreBytes.Should().BeLessThanOrEqualTo(limit + FlushBytes + oneRecord);
+        limited.LastStoreBytes.Should().BeLessThan(fullSize / 2);
+        LeftOver(limited).Should().BeEmpty();
+        Directory.GetFiles(limited.Folder!).Should().BeEmpty();
+    }
+
+    // One record of the direct tests below: {"s":"<100 characters>"} and a comma, 109 bytes.
+    private const int DirectRecordBytes = 109;
+    private static readonly string DirectText = new('x', 100);
+
+    private static void WriteDirectRecord(Utf8JsonWriter writer)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("s", DirectText);
+        writer.WriteEndObject();
+    }
+
+    [Fact]
+    public void Store_WithAFitsThatSaysNo_StopsAfterAboutTheLimitDividedByTheRecordSize_AndLeavesNoFile()
+    {
+        const long limit = 50_000;
+        var cache = LimitedCache(fileBytes: limit);
+        string file = Path.Combine(cache.Folder!, "direct.json");
+        int count = 0;
+
+        bool stored = cache.Store(file, writer =>
+        {
+            writer.WriteStartObject();
+            writer.WriteStartArray("a");
+            for (int i = 0; i < 100_000; i++)
+            {
+                WriteDirectRecord(writer);
+                count++;
+                if (!cache.Fits(writer))
+                    return false;
+            }
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+            return true;
+        });
+
+        stored.Should().BeFalse();
+        count.Should().BeInRange((int)(limit / DirectRecordBytes) - 1, (int)(limit / DirectRecordBytes) + 2,
+            "the callback stops at the record that takes the file over the limit, not at the end");
+        cache.LastStoreBytes.Should().BeLessThanOrEqualTo(limit + FlushBytes + DirectRecordBytes);
+        File.Exists(file).Should().BeFalse();
+        Directory.GetFiles(cache.Folder!).Should().BeEmpty("no cache file and no .tmp- file is left");
+    }
+
+    [Fact]
+    public void Store_OfAFileLargerThan64KB_WritesInChunks_AndEveryRecordComesBack()
+    {
+        const int count = 2000; // about 218 KB: Fits gives the bytes to the file each 64 KB
+        var cache = NewCache();
+        string file = Path.Combine(cache.Folder!, "direct.json");
+
+        bool stored = cache.Store(file, writer =>
+        {
+            writer.WriteStartObject();
+            writer.WriteStartArray("a");
+            for (int i = 0; i < count; i++)
+            {
+                writer.WriteStartObject();
+                writer.WriteNumber("n", i);
+                writer.WriteString("s", DirectText);
+                writer.WriteEndObject();
+                if (!cache.Fits(writer))
+                    return false;
+            }
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+            return true;
+        });
+
+        stored.Should().BeTrue();
+        long length = new FileInfo(file).Length;
+        length.Should().BeGreaterThan(3L * FlushBytes);
+        cache.LastStoreBytes.Should().Be(length);
+        using var document = JsonDocument.Parse(File.ReadAllBytes(file));
+        var items = document.RootElement.GetProperty("a").EnumerateArray().ToArray();
+        items.Should().HaveCount(count);
+        for (int i = 0; i < count; i++)
+        {
+            items[i].GetProperty("n").GetInt32().Should().Be(i);
+            items[i].GetProperty("s").GetString().Should().Be(DirectText);
+        }
+        Directory.GetFiles(cache.Folder!).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Package_AFileLargerThan64KB_RoundTripsEveryRecord()
+    {
+        const int count = 1000;
+        string path = await MakeManyResourcesPackageAsync(count);
+        var cache = NewCache();
+        var records = await ManyPackageRecordsAsync(cache, path);
+        records.Save().Should().BeTrue();
+        new FileInfo(OnlyCacheFile(cache)).Length.Should().BeGreaterThan(3L * FlushBytes, "the chunked write is used");
+
+        var package = await DbpfPackage.OpenAsync(path);
+        _open.Add(package);
+        var again = cache.OpenPackage(package);
+        again.HasTuning.Should().BeTrue();
+        var entries = package.Resources.ToArray();
+        for (int i = 0; i < count; i++)
+        {
+            var found = again.TuningOf(entries[i]);
+            found.Should().HaveCount(4);
+            found[0].Key.Instance.Should().Be((ulong)i * 4);
+            found[3].Key.Instance.Should().Be((ulong)i * 4 + 3);
+        }
+    }
+
+    [Fact]
+    public void Folder_AFileLargerThan64KB_RoundTripsEveryRecord()
+    {
+        const int count = 1000;
+        string source = NewSourceFolder();
+        var paths = Enumerable.Range(0, count).Select(i => Source(source, $"f{i:D4}.xml")).ToArray();
+        var cache = NewCache();
+        var folder = cache.OpenFolder(source);
+        for (int i = 0; i < count; i++)
+            Record(folder, paths[i], ManyNames(i));
+        folder.Save().Should().BeTrue();
+        new FileInfo(OnlyCacheFile(cache)).Length.Should().BeGreaterThan(3L * FlushBytes);
+
+        var again = NewCache().OpenFolder(source);
+        for (int i = 0; i < count; i++)
+        {
+            var found = Found(again, paths[i]);
+            found.Should().NotBeNull();
+            found.Should().HaveCount(4);
+            found![2].Key.Instance.Should().Be((ulong)i * 4 + 2);
+        }
+    }
+
+    // ---- a folder text that is no path ----
+
+    [Fact]
+    public void Constructor_WithAFolderTextThatHoldsANulCharacter_GivesNoFolderAndNoException()
+    {
+        AsmTuningCache? cache = null;
+
+        Action act = () => cache = new AsmTuningCache("a\0b");
+
+        act.Should().NotThrow();
+        cache!.Folder.Should().BeNull();
+        cache.Measure().State.Should().Be(AsmTuningCacheState.NoFolder);
+        cache.OpenFolder(NewSourceFolder()).IsActive.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Constructor_WithAFolderTextOf100000Characters_GivesNoException_AndAUsableObject()
+    {
+        string text = Path.Combine(_root, new string('a', 100_000));
+        AsmTuningCache? cache = null;
+
+        Action act = () => cache = new AsmTuningCache(text);
+
+        act.Should().NotThrow();
+        // On a system where Path.GetFullPath throws for such a text, the folder is null. Where it does not, the
+        // folder is not null, it cannot be created, and Measure says so. Both are a usable object.
+        var size = cache!.Measure();
+        size.State.Should().BeOneOf(AsmTuningCacheState.NoFolder, AsmTuningCacheState.CannotBeWritten);
+        (cache.Folder is null).Should().Be(size.State == AsmTuningCacheState.NoFolder);
+        string source = NewSourceFolder();
+        var folder = cache.OpenFolder(source);
+        Record(folder, Source(source), [Names()]);
+        folder.Save().Should().BeFalse("nothing can be written");
+        Directory.GetFileSystemEntries(source).Should().ContainSingle("nothing is written beside the source");
+    }
+
     // ---- the size limit of the folder ----
 
     /// <summary>Writes one cache file for a new source folder of the given name. All sources are alike, so their files have one size.</summary>
@@ -1276,7 +1611,7 @@ public sealed class AsmTuningCacheTests : IDisposable
     }
 
     [Fact]
-    public void FirstWrite_KeepsTheFileThatItWrote_EvenWhenThatFileAloneIsOverTheTotalLimit_AndASecondWriteRemovesNothing()
+    public void FirstWrite_KeepsTheFileThatItWrote_EvenWhenThatFileAloneIsOverTheTotalLimit_AndASecondWriteLooksAgainAndKeepsOnlyTheNewFile()
     {
         var first = NewCache();
         SaveSource(first, "s1");
@@ -1295,9 +1630,12 @@ public sealed class AsmTuningCacheTests : IDisposable
         olds.Should().NotContain(afterFirst);
         File.Exists(notes).Should().BeTrue();
 
-        // The second write of the same object removes nothing more: the new file and the one before stay.
+        // The limit is 1 byte, so a quarter of it is 0 bytes and the second write looks again (it wrote more than
+        // that since the last look): the file of the first write is over the limit now and goes, and the file
+        // that was just written stays.
         SaveSource(second, "s4");
-        Directory.GetFiles(first.Folder!, "*.json").Should().HaveCount(2).And.Contain(afterFirst[0]);
+        var afterSecond = Directory.GetFiles(first.Folder!, "*.json");
+        afterSecond.Should().ContainSingle().Which.Should().NotBe(afterFirst[0]);
         File.Exists(notes).Should().BeTrue();
     }
 

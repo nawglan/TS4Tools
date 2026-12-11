@@ -306,9 +306,9 @@ public class AsmTuningFileTests
             var read = await AsmTuningFile.ReadDataAsync(package, package.Find(TuningKey)!, PathRedactor.None,
                 TestContext.Current.CancellationToken);
 
+            read.IsUnreadable.Should().BeFalse();
             read.UnreadableMessage.Should().BeNull();
-            read.Data.Should().NotBeNull();
-            read.Data!.Value.ToArray().Should().Equal(Encoding.UTF8.GetBytes(Tuning));
+            read.Data.ToArray().Should().Equal(Encoding.UTF8.GetBytes(Tuning));
             return 0;
         });
     }
@@ -324,10 +324,43 @@ public class AsmTuningFileTests
             var read = await AsmTuningFile.ReadDataAsync(package, package.Find(DamagedKey)!, PathRedactor.None,
                 TestContext.Current.CancellationToken);
 
-            read.Data.Should().BeNull();
+            read.IsUnreadable.Should().BeTrue();
+            read.Data.IsEmpty.Should().BeTrue();
             read.UnreadableMessage.Should().Contain("Unknown compression format");
             return 0;
         });
+    }
+
+    [Fact]
+    public void AsmTuningData_Read_HoldsTheBytes_AndUnreadable_HoldsTheMessage()
+    {
+        var readable = AsmTuningData.Read(new byte[] { 1, 2, 3 });
+        readable.IsUnreadable.Should().BeFalse();
+        readable.UnreadableMessage.Should().BeNull();
+        readable.Data.ToArray().Should().Equal(1, 2, 3);
+
+        var unreadable = AsmTuningData.Unreadable("bad data");
+        unreadable.IsUnreadable.Should().BeTrue();
+        unreadable.UnreadableMessage.Should().Be("bad data");
+        unreadable.Data.IsEmpty.Should().BeTrue();
+    }
+
+    [Fact]
+    public void AsmTuningData_Unreadable_ThrowsForANullMessage()
+    {
+        Action act = () => AsmTuningData.Unreadable(null!);
+
+        act.Should().Throw<ArgumentNullException>();
+    }
+
+    [Fact]
+    public void AsmTuningData_Default_IsAReadableEmptyResult()
+    {
+        var value = default(AsmTuningData);
+
+        value.IsUnreadable.Should().BeFalse();
+        value.UnreadableMessage.Should().BeNull();
+        value.Data.IsEmpty.Should().BeTrue();
     }
 
     [Fact]

@@ -476,10 +476,11 @@ internal static class AsmCommand
                 // (AsmTuningFile.ReadDataAsync), so that the editor records the same. A state machine is reported
                 // as unreadable (ASM001); any other resource is not tuning, and a new read finds the same, so the
                 // cache still records a complete pass.
-                var (found, failed) = await AsmTuningFile.ReadDataAsync(package, entry, context.Redactor, ct).ConfigureAwait(false);
-                if (found is not { } data)
+                var found = await AsmTuningFile.ReadDataAsync(package, entry, context.Redactor, ct).ConfigureAwait(false);
+                var data = found.Data;
+                if (found.IsUnreadable)
                 {
-                    string message = failed ?? "not readable";
+                    string message = found.UnreadableMessage;
                     if (isMachine)
                     {
                         Machines.Add(new Machine { Source = source, Key = key, Form = AsmForm.Unknown, Error = message });

@@ -89,8 +89,19 @@ public sealed class AsmTuningCache
     private const string Extension = ".json";
     private const string TemporaryMark = ".tmp-";
 
-    // 1 after the first write of this object removed the old files. An int, for Interlocked.
-    private int _removedOldFiles;
+    /// <summary>The cache files are looked through again when this much time passed since the last time.</summary>
+    private static readonly TimeSpan CleanInterval = TimeSpan.FromHours(1);
+
+    /// <summary>A writer gives its bytes to the file each time it holds this many, so that a write needs little memory.</summary>
+    private const int FlushBytes = 64 * 1024;
+
+    // When RemoveOldFiles ran last (UTC ticks; 0 for never), and the bytes that this object wrote since then.
+    // Longs that are read and set with Interlocked: several threads store through one object.
+    private long _cleanedTicks;
+    private long _bytesSinceClean;
+
+    /// <summary>The bytes that the last <see cref="Store"/> of this object gave to its temporary file, for tests.</summary>
+    internal long LastStoreBytes { get; private set; }
 
     /// <summary>A cache that holds nothing and stores nothing.</summary>
     public static AsmTuningCache None { get; } = new(null);
@@ -118,8 +129,19 @@ public sealed class AsmTuningCache
     /// The cache folder of the tool (see <see cref="DefaultFolder"/>), or null for a cache that holds nothing and
     /// stores nothing. The cache files go into its sub-folder <c>asm-tuning</c>, which is created at the first write.
     /// </param>
-    public AsmTuningCache(string? folder) =>
-        Folder = string.IsNullOrWhiteSpace(folder) ? null : Path.Combine(Path.GetFullPath(folder), SubFolder);
+    public AsmTuningCache(string? folder)
+    {
+        try
+        {
+            Folder = string.IsNullOrWhiteSpace(folder) ? null : Path.Combine(Path.GetFullPath(folder), SubFolder);
+        }
+        catch (Exception ex) when (IsFileProblem(ex) || ex is ArgumentException)
+        {
+            // A folder text that is no path (too long, or with a character that a path cannot hold) is no cache
+            // folder. The tool must still start: the text can come from the environment.
+            Folder = null;
+        }
+    }
 
     /// <summary>The folder of the cache files, or null for a cache that holds nothing.</summary>
     public string? Folder { get; }
@@ -364,39 +386,46 @@ public sealed class AsmTuningCache
 
     /// <summary>
     /// Writes a cache file under a temporary name and renames it. A file that grows over <see cref="MaxFileBytes"/>
-    /// is not written to its end and not kept, because it would not be read. The first write of this object also
-    /// removes the cache files that are older than <see cref="MaxAge"/>, and then the least recently used ones
-    /// while the folder holds more than <see cref="MaxTotalBytes"/>.
+    /// is not written to its end and not kept, because it would not be read. From time to time a write also removes
+    /// old cache files (<see cref="RemoveOldFiles"/>).
     /// </summary>
     /// <param name="file">The cache file.</param>
-    /// <param name="write">Writes the JSON. It calls <see cref="StopIfTooLarge"/> after each record.</param>
+    /// <param name="write">
+    /// Writes the JSON. It calls <see cref="Fits"/> after each record and stops with false when that gives false.
+    /// It returns true when it wrote all.
+    /// </param>
     /// <returns>False when the file was not written.</returns>
-    internal bool Store(string file, Action<Utf8JsonWriter> write)
+    internal bool Store(string file, Func<Utf8JsonWriter, bool> write)
     {
         if (Folder is null)
             return false;
         string temp = file + TemporaryMark + Guid.NewGuid().ToString("N");
         bool stored = false;
+        long length = 0;
         try
         {
             Directory.CreateDirectory(Folder);
-            long length;
             using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
+                bool complete;
                 using (var writer = new Utf8JsonWriter(stream))
-                    write(writer);
+                {
+                    complete = write(writer);
+                    // What the writer still holds of a file that is too large is dropped, not written.
+                    if (!complete)
+                        writer.Reset();
+                }
                 length = stream.Length;
+                stored = complete && length <= FileBytesLimit;
             }
-            if (length <= FileBytesLimit)
-            {
+            LastStoreBytes = length;
+            if (stored)
                 File.Move(temp, file, overwrite: true);
-                stored = true;
-            }
         }
         catch (Exception ex) when (IsFileProblem(ex))
         {
-            // The cache file is not written (also a file that is too large: StopIfTooLarge). The tool reads the
-            // source again at the next run.
+            // The cache file is not written. The tool reads the source again at the next run.
+            stored = false;
         }
         if (!stored)
         {
@@ -410,24 +439,45 @@ public sealed class AsmTuningCache
             }
             return false;
         }
-        // One time for this object: a run that writes many cache files must not list the folder for each one.
-        if (Interlocked.Exchange(ref _removedOldFiles, 1) == 0)
-            RemoveOldFiles(keep: file);
+        RemoveOldFilesWhenDue(file, length);
         return true;
     }
 
     /// <summary>
-    /// Stops the write of a cache file that is over <see cref="MaxFileBytes"/> already, so that a source with too
-    /// many records does not cost a full write at each run.
+    /// Tells a writer of a cache file if the file still fits under <see cref="MaxFileBytes"/>, and gives the bytes
+    /// that the writer holds to the file when they are many. So a write needs little memory, and a source with too
+    /// many records costs a write up to the limit and not a full one.
     /// </summary>
-    /// <exception cref="IOException">The file is too large. <see cref="Store"/> takes it as a file that is not written.</exception>
-    internal void StopIfTooLarge(Utf8JsonWriter writer)
+    /// <returns>False when the file is too large: the writer stops.</returns>
+    internal bool Fits(Utf8JsonWriter writer)
     {
-        if (writer.BytesCommitted + writer.BytesPending > FileBytesLimit)
-            throw new IOException("The cache file is larger than the limit.");
+        if (writer.BytesPending >= FlushBytes)
+            writer.Flush();
+        return writer.BytesCommitted + writer.BytesPending <= FileBytesLimit;
     }
 
     /// <summary>
+    /// Runs <see cref="RemoveOldFiles"/> at the first write of this object, and again when
+    /// <see cref="CleanInterval"/> passed or this object wrote a quarter of <see cref="MaxTotalBytes"/> since the
+    /// last time. A command line run writes few files and looks one time. The application keeps one object for a
+    /// whole session, so it must look again, or the folder would grow without a limit until the next start. Not at
+    /// each write: a run that writes many cache files must not list the folder for each one.
+    /// </summary>
+    private void RemoveOldFilesWhenDue(string written, long length)
+    {
+        long now = DateTime.UtcNow.Ticks;
+        long last = Interlocked.Read(ref _cleanedTicks);
+        long since = Interlocked.Add(ref _bytesSinceClean, length);
+        bool due = last == 0 || now - last >= CleanInterval.Ticks || since > TotalBytesLimit / 4;
+        // One thread runs the pass: the one that moves the time.
+        if (!due || Interlocked.CompareExchange(ref _cleanedTicks, now, last) != last)
+            return;
+        Interlocked.Exchange(ref _bytesSinceClean, 0);
+        RemoveOldFiles(keep: written);
+    }
+
+    /// <summary>
+    /// Looks through the cache files (see <see cref="RemoveOldFilesWhenDue"/> for when).
     /// Removes the files that were not written or used for <see cref="MaxAge"/>. Then, while the files hold more
     /// than <see cref="MaxTotalBytes"/> together, removes the one that was not used for the longest time (a file
     /// in use gets a new write time, see <see cref="KeepAlive"/>). The file that was just written stays.
@@ -706,10 +756,12 @@ public sealed class AsmFolderTuningCache
                 writer.WriteNumber("writeTime", stamp.WriteTimeUtcTicks);
                 AsmTuningCache.WriteNames(writer, names);
                 writer.WriteEndObject();
-                _cache.StopIfTooLarge(writer);
+                if (!_cache.Fits(writer))
+                    return false;
             }
             writer.WriteEndArray();
             writer.WriteEndObject();
+            return true;
         });
         if (written)
         {
@@ -947,7 +999,8 @@ public sealed class AsmPackageTuningCache
                     place.Write(writer);
                     AsmTuningCache.WriteNames(writer, names);
                     writer.WriteEndObject();
-                    _cache.StopIfTooLarge(writer);
+                    if (!_cache.Fits(writer))
+                        return false;
                 }
                 writer.WriteEndArray();
                 writer.WriteStartArray("unreadable");
@@ -957,7 +1010,8 @@ public sealed class AsmPackageTuningCache
                     place.Write(writer);
                     writer.WriteString("message", message);
                     writer.WriteEndObject();
-                    _cache.StopIfTooLarge(writer);
+                    if (!_cache.Fits(writer))
+                        return false;
                 }
                 writer.WriteEndArray();
             }
@@ -970,11 +1024,13 @@ public sealed class AsmPackageTuningCache
                     place.Write(writer);
                     writer.WriteString("name", name);
                     writer.WriteEndObject();
-                    _cache.StopIfTooLarge(writer);
+                    if (!_cache.Fits(writer))
+                        return false;
                 }
                 writer.WriteEndArray();
             }
             writer.WriteEndObject();
+            return true;
         });
         if (written)
             _changed = false;

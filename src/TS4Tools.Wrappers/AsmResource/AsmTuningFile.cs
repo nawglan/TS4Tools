@@ -96,11 +96,11 @@ public sealed class AsmTuningFile : IAsmTuning
         ArgumentNullException.ThrowIfNull(redactor);
         try
         {
-            return new AsmTuningData(await package.GetResourceDataAsync(entry, cancellationToken).ConfigureAwait(false), null);
+            return AsmTuningData.Read(await package.GetResourceDataAsync(entry, cancellationToken).ConfigureAwait(false));
         }
         catch (Exception ex) when (ex is InvalidDataException or PackageFormatException)
         {
-            return new AsmTuningData(null, redactor.RedactMessage(ex));
+            return AsmTuningData.Unreadable(redactor.RedactMessage(ex));
         }
     }
 
@@ -189,9 +189,36 @@ public sealed class AsmTuningFile : IAsmTuning
     }
 }
 
-/// <summary>What <see cref="AsmTuningFile.ReadDataAsync"/> read of one resource of a package.</summary>
-/// <param name="Data">The data of the resource, or null when the read failed.</param>
-/// <param name="UnreadableMessage">
-/// For a read that failed, its message with the folders of the user hidden; else null.
-/// </param>
-public readonly record struct AsmTuningData(ReadOnlyMemory<byte>? Data, string? UnreadableMessage);
+/// <summary>
+/// What <see cref="AsmTuningFile.ReadDataAsync"/> read of one resource of a package: its data, or the message of a
+/// read that failed. One of the two, never both and never none.
+/// </summary>
+public readonly struct AsmTuningData
+{
+    private AsmTuningData(ReadOnlyMemory<byte> data, string? unreadableMessage)
+    {
+        Data = data;
+        UnreadableMessage = unreadableMessage;
+    }
+
+    /// <summary>The result of a read that gave the data of the resource.</summary>
+    public static AsmTuningData Read(ReadOnlyMemory<byte> data) => new(data, null);
+
+    /// <summary>The result of a read that failed.</summary>
+    /// <param name="message">The message of the read, with the folders of the user hidden.</param>
+    public static AsmTuningData Unreadable(string message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        return new(default, message);
+    }
+
+    /// <summary>True when the read failed: <see cref="UnreadableMessage"/> then tells why, and there is no data.</summary>
+    [MemberNotNullWhen(true, nameof(UnreadableMessage))]
+    public bool IsUnreadable => UnreadableMessage is not null;
+
+    /// <summary>The data of the resource. Empty when <see cref="IsUnreadable"/> is true.</summary>
+    public ReadOnlyMemory<byte> Data { get; }
+
+    /// <summary>For a read that failed, its message with the folders of the user hidden. Else null.</summary>
+    public string? UnreadableMessage { get; }
+}
