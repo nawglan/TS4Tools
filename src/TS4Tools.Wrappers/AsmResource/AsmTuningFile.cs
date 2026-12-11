@@ -127,10 +127,10 @@ public sealed class AsmTuningFile : IAsmTuning
     public bool IsModified => Xml.IsModified;
 
     /// <summary>
-    /// The references to one state machine: those whose key has the state machine type and this instance.
+    /// The references to one state machine: those whose key is for it (<see cref="AsmTuningNames.IsFor(ResourceKey, ulong)"/>).
     /// </summary>
     public IReadOnlyList<AsmTuningReference> ReferencesTo(ulong asmInstance) =>
-        References.Where(r => r.Key.ResourceType == AsmDocument.TypeId && r.Key.Instance == asmInstance).ToList();
+        References.Where(r => AsmTuningNames.IsFor(r.Key, asmInstance)).ToList();
 
     /// <summary>Changes each state name <paramref name="oldName"/> in the references to one state machine.</summary>
     /// <returns>The number of values that changed.</returns>
@@ -141,18 +141,6 @@ public sealed class AsmTuningFile : IAsmTuning
     /// <returns>The number of values that changed.</returns>
     public int RenameActor(ulong asmInstance, string oldName, string newName) =>
         Rename(asmInstance, oldName, newName, r => r.Actors);
-
-    /// <summary>
-    /// Checks the state and actor names of the references to one state machine against that state machine.
-    /// </summary>
-    /// <param name="target">The state machine.</param>
-    /// <param name="asmInstance">The instance of the state machine.</param>
-    /// <returns>
-    /// ASM071 and ASM072 (see <see cref="AsmTuningNames.Validate"/>). The message starts with
-    /// <see cref="Source"/>, and the line and column are those in the tuning.
-    /// </returns>
-    public IReadOnlyList<AsmIssue> Validate(AsmDocument target, ulong asmInstance) =>
-        [.. AsmValidator.TuningFindings(target, [this], asmInstance).Select(f => f.WithSource())];
 
     /// <summary>The bytes of the tuning: the bytes that were read, when no edit changed them.</summary>
     public byte[] ToBytes() => Xml.ToBytes();

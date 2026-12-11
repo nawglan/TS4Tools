@@ -68,12 +68,6 @@ public sealed record AsmTuningReference(ResourceKey Key, XElement KeyElement,
         [.. States.Select(e => NameOf(e, (string?)e.Parent?.Attribute("n") ?? string.Empty))],
         [.. Actors.Select(e => NameOf(e, (string?)e.Attribute("n") ?? string.Empty))]);
 
-    /// <summary>
-    /// Checks the state and actor names of this reference against the state machine that it names: the rule of
-    /// <see cref="AsmTuningNames.Validate"/>, on the names as they are now.
-    /// </summary>
-    public IReadOnlyList<AsmIssue> Validate(AsmDocument target) => ToNames().Validate(target);
-
     private static AsmTuningName NameOf(XElement element, string field)
     {
         var (line, column) = StyledXml.PositionOf(element);
@@ -156,8 +150,16 @@ public sealed class AsmTuningNames
     /// </summary>
     public static IReadOnlyList<string> Rules { get; } = [StateRule, ActorRule];
 
-    /// <summary>True when the key has the state machine type and this instance. The group is not compared.</summary>
-    public bool IsFor(ulong asmInstance) => Key.ResourceType == AsmDocument.TypeId && Key.Instance == asmInstance;
+    /// <summary>True when the key of these names is for the state machine with this instance (<see cref="IsFor(ResourceKey, ulong)"/>).</summary>
+    public bool IsFor(ulong asmInstance) => IsFor(Key, asmInstance);
+
+    /// <summary>
+    /// The one test for "this <c>asm_key</c> names the state machine with this instance": the key has the state
+    /// machine type and the instance. The group is not compared. The checks, the rename in tuning and the editor
+    /// all decide with it which tuning belongs to a state machine.
+    /// </summary>
+    public static bool IsFor(ResourceKey key, ulong asmInstance) =>
+        key.ResourceType == AsmDocument.TypeId && key.Instance == asmInstance;
 
     /// <summary>
     /// Checks the state and actor names against the state machine that the key names. This is the one place that

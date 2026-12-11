@@ -26,6 +26,10 @@ public class AsmTuningFileTests
 
     private static AsmTuningFile Read() => AsmTuningFile.TryRead("tuning.xml", null, Encoding.UTF8.GetBytes(Tuning))!;
 
+    /// <summary>The tuning findings of one file for one state machine, as the list of a state machine shows them (with the source).</summary>
+    private static List<AsmIssue> Check(AsmTuningFile file, AsmDocument document, ulong instance) =>
+        [.. AsmValidator.TuningFindings(document, [file], instance).Select(f => f.WithSource())];
+
     [Fact]
     public void TryRead_FindsTheReferences_AndRefusesWhatIsNotTuning()
     {
@@ -92,10 +96,10 @@ public class AsmTuningFileTests
     {
         var file = Read();
         var document = AsmTestData.Parse(AsmTestData.Valid);
-        file.Validate(document, AsmInstance).Should().BeEmpty();
+        Check(file, document, AsmInstance).Should().BeEmpty();
         document.RenameState("Wave", "Greet");
-        file.Validate(document, AsmInstance).Should().ContainSingle().Which.Should().BeEquivalentTo(new { Rule = "ASM071", Severity = AsmSeverity.Error });
-        file.Validate(document, AsmInstance).Single().Message.Should().StartWith("tuning.xml: ");
+        Check(file, document, AsmInstance).Should().ContainSingle().Which.Should().BeEquivalentTo(new { Rule = "ASM071", Severity = AsmSeverity.Error });
+        Check(file, document, AsmInstance).Single().Message.Should().StartWith("tuning.xml: ");
     }
 
     [Fact]
@@ -123,10 +127,10 @@ public class AsmTuningFileTests
         var file = Read();
         var document = AsmTestData.Parse(AsmTestData.Valid);
         document.RenameActor("x", "sim");
-        var issue = file.Validate(document, AsmInstance).Should().ContainSingle().Which;
+        var issue = Check(file, document, AsmInstance).Should().ContainSingle().Which;
         issue.Should().BeEquivalentTo(new { Rule = "ASM072", Severity = AsmSeverity.Error });
         issue.Message.Should().StartWith("tuning.xml: ");
-        file.Validate(document, 0x1).Should().BeEmpty();
+        Check(file, document, 0x1).Should().BeEmpty();
     }
 
     [Fact]

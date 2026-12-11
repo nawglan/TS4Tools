@@ -829,7 +829,8 @@ The library has the same functions for your own tools, all in `TS4Tools.Wrappers
   that list before and after an edit. `TuningFindings(document, tuning, instance)` gives ASM071 and ASM072 alone,
   each with its tuning resource: `asm check` uses it. Use these and do not join the checks by hand.
 - `AsmTuningReference`: the references from tuning. `AsmTuningNames` holds the state and actor names of one
-  reference without the XML, and `AsmTuningNames.Validate` is the one place that decides ASM071 and ASM072.
+  reference without the XML. `AsmTuningNames.Validate` is the one place that decides ASM071 and ASM072, and
+  `AsmTuningNames.IsFor` the one test for "this `asm_key` names that state machine".
 - `AsmTuningFile`: a tuning file, with its references and the rename of a state or an actor in them.
   `CanBeTuning(key, size)` is the rule for which resources the tool reads to find tuning.
   `ReadDataAsync(package, entry, redactor)` reads one such resource of a package and gives its data, or the

@@ -204,7 +204,7 @@ public class AsmValidatorTests
         reference.Key.Should().Be(new ResourceKey(AsmDocument.TypeId, 0, 0x0123456789ABCDEF));
         reference.States.Select(AsmTuningReference.DirectText).Should().Equal("Wave", "Sit", "exit");
         reference.Actors.Select(AsmTuningReference.DirectText).Should().Equal("x", "chair");
-        reference.Validate(AsmTestData.Parse(AsmTestData.Valid)).Should().BeEmpty();
+        reference.ToNames().Validate(AsmTestData.Parse(AsmTestData.Valid)).Should().BeEmpty();
     }
 
     [Fact]
@@ -213,7 +213,7 @@ public class AsmValidatorTests
         string tuning = Tuning.Replace(">Sit<", ">Stand<", StringComparison.Ordinal).Replace(">chair<", ">table<", StringComparison.Ordinal);
         var reference = AsmTuningReference.Find(StyledXml.Parse(AsmTestData.Bytes(tuning)).Root).Single();
 
-        var issues = reference.Validate(AsmTestData.Parse(AsmTestData.Valid));
+        var issues = reference.ToNames().Validate(AsmTestData.Parse(AsmTestData.Valid));
 
         issues.Select(i => (i.Rule, i.Severity)).Should().Equal(("ASM071", AsmSeverity.Error), ("ASM072", AsmSeverity.Error));
         issues[0].Message.Should().Contain("'Stand'").And.Contain("Test_Wave");
@@ -270,7 +270,6 @@ public class AsmValidatorTests
 
         var fromNames = reference.ToNames().Validate(document);
 
-        fromNames.Should().Equal(reference.Validate(document));
         fromNames.Select(i => i.Rule).Should().Equal("ASM071", "ASM072");
         fromNames[1].Message.Should().Contain("target_name 'table'");
         fromNames.Should().OnlyContain(i => i.Line > 0 && i.Column > 0);
