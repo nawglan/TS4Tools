@@ -233,11 +233,16 @@ Application (`TS4Tools.UI`), the "CLIP IID" button:
 
 - In the Resource Details dialog, "CLIP IID" sets the instance that the game gives a clip of the name: the FNV-64
   hash of the lower-case name (`FnvHash.Fnv64Lower`), the same value as the "FNV64" button. 0.5.0 set the value of
-  the s4pe routine `FNV64CLIP.GetHash`, which changes the actor prefix of the name and puts a code for it into the
-  top bits. The game does not look for a clip under that value. In a game install it is the instance of 13,837 of
-  the 51,722 clips only, for example not of a clip whose name starts with `c_`.
+  the s4pe routine `FNV64CLIP.GetHash`. That routine clears the top bit of the hash. For a name whose prefix has an
+  actor other than `a` or `o` (for example `c_` or `a2c_`), it also changes the prefix and puts a code for it into
+  the top bits. The game does not look for a clip under that value.
+- The old value was wrong for most clips. In a game install it is the instance of 13,837 of the 51,722 clips only.
+  It is wrong also for a part of the names that start with `a_` or `a2o_`: those whose hash has the top bit set.
 - A clip that you stored under the old value keeps its key. To give it the instance of the game, open Resource
-  Details for it, tick "Use resource name", enter the clip name and press "CLIP IID".
+  Details for it, tick "Use resource name", enter the clip name, press "CLIP IID", press OK and save the package.
+  If the package holds a clip header (type `0xBC4A5044`) for the clip, give it the same instance: the game stores
+  the header of a clip under the instance of the clip. A clip whose instance does not change with "CLIP IID"
+  needs nothing.
 - `FNV64CLIP` itself does not change, in `TS4Tools.Wrappers` and in the s4pi layer (`TS4Tools.Compatibility`).
 
 Application (`TS4Tools.UI`), uncommitted edits and a change from outside the editor:

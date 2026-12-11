@@ -295,7 +295,7 @@ await using (var package = await DbpfPackage.OpenAsync(path, readWrite: true))
 The Sims 4 uses FNV-1 (multiply, then xor; not FNV-1a) over the lower-cased ASCII text. Source of truth: legacy `FNVHash.cs`.
 
 - `FnvHash.Fnv32(string)`, `Fnv64(string)`, `Fnv24(string)`, `Fnv32Lower`, `Fnv64Lower`; plus byte-span overloads `Fnv32(ReadOnlySpan<byte>)` and `Fnv64(ReadOnlySpan<byte>)` that hash the bytes exactly as given (no lower-casing).
-- The classes `FNV32`, `FNV64`, `FNV24`, `FNV64CLIP` (`GetHash(string)`, plus `HashAlgorithm` use) are the faithful ports. `FNV64CLIP.GetHash` is the CLIP instance id of s4pe (age/species prefix folded into the top bits). The game does not use it: see the next line.
+- The classes `FNV32`, `FNV64`, `FNV24`, `FNV64CLIP` (`GetHash(string)`, plus `HashAlgorithm` use) are the faithful ports. `FNV64CLIP.GetHash` is the CLIP instance id of s4pe (the top bit of the hash cleared, and the age/species prefix folded into the top bits). The game does not use it: see the next line.
 - Clip instance ids: the game stores a clip under `FnvHash.Fnv64Lower(name)`, and a state machine finds it by that value (`AsmDocument.ClipInstancesOf`). In a game install, 51,587 of the 51,722 clips have that instance, and `FNV64CLIP.GetHash` gives it for 13,837 of them only. The button "CLIP IID" of the application uses the game's rule.
 - String-table key: `FnvHash.Fnv32("my_key")` is the 32-bit `keyHash` in a STBL.
 - Tuning and most game resources use `FnvHash.Fnv64(name)` as the instance id.
@@ -308,8 +308,8 @@ The Sims 4 uses FNV-1 (multiply, then xor; not FNV-1a) over the lower-cased ASCI
 uint stringKey = FnvHash.Fnv32("Mod:My_String");          // STBL key hash
 ulong instance = FnvHash.Fnv64("my_object_tuning");       // tuning/CAS instance (64-bit)
 uint viaClass = FNV32.GetHash("MY_OBJECT");               // same as FNV32 of "my_object"
-ulong clip = FnvHash.Fnv64Lower("a2o_idle_x");            // CLIP instance, as the game stores a clip
-ulong legacyClip = FNV64CLIP.GetHash("a2o_idle_x");       // the s4pe scheme (prefix folded in); not the game's
+ulong clip = FnvHash.Fnv64Lower("c_idle_x");              // CLIP instance, as the game stores a clip
+ulong legacyClip = FNV64CLIP.GetHash("c_idle_x");         // the s4pe scheme; another value, not the game's
 uint h24 = FnvHash.Fnv24("abc");
 // STBL instance convention: top byte = locale (0x00 = English), low 56 bits = hash of a name
 ulong stblInstance = (0x00UL << 56) | (FnvHash.Fnv64("my_stbl") & 0x00FFFFFFFFFFFFFF);

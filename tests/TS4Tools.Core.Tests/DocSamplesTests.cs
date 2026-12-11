@@ -287,8 +287,8 @@ public class DocSamplesTests
         uint stringKey = FnvHash.Fnv32("Mod:My_String");          // STBL key hash
         ulong instance = FnvHash.Fnv64("my_object_tuning");       // tuning/CAS instance (64-bit)
         uint viaClass = FNV32.GetHash("MY_OBJECT");               // same as FNV32 of "my_object"
-        ulong clip = FnvHash.Fnv64Lower("a2o_idle_x");            // CLIP instance, as the game stores a clip
-        ulong legacyClip = FNV64CLIP.GetHash("a2o_idle_x");       // the s4pe scheme (prefix folded in); not the game's
+        ulong clip = FnvHash.Fnv64Lower("c_idle_x");              // CLIP instance, as the game stores a clip
+        ulong legacyClip = FNV64CLIP.GetHash("c_idle_x");         // the s4pe scheme; another value, not the game's
         uint h24 = FnvHash.Fnv24("abc");
         // STBL instance convention: top byte = locale (0x00 = English), low 56 bits = hash of a name
         ulong stblInstance = (0x00UL << 56) | (FnvHash.Fnv64("my_stbl") & 0x00FFFFFFFFFFFFFF);
@@ -300,6 +300,8 @@ public class DocSamplesTests
         FnvHash.Fnv32("").Should().Be(0x811C9DC5);
         (stringKey ^ (uint)instance ^ (uint)clip ^ (uint)legacyClip ^ h24 ^ (uint)stblInstance).Should().NotBe(0);
         stblInstance.Should().BeLessThan(1UL << 56);
+        clip.Should().Be(AsmDocument.ClipInstancesOf("c_idle_x").Hash, "the sample must give the rule of the game");
+        legacyClip.Should().NotBe(clip, "the sample must show that the s4pe scheme gives another value");
     }
 
     [Fact]

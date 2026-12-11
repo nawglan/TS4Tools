@@ -178,8 +178,9 @@ public class FNV64 : FnvHashAlgorithm
 /// </summary>
 /// <remarks>
 /// Source: FNVHash.cs lines 137-273. This class is the faithful port, for code that must give the values of s4pe.
-/// The game does not store its clips under these values: for the instance of a clip name in the game, use
-/// <see cref="AsmDocument.ClipInstancesOf"/> (FNV-64 of the lower-case name).
+/// <see cref="GetHash(string)"/> also clears the top bit of each hash. The game does not store its clips under these
+/// values: for the instance of a clip name in the game, use <see cref="AsmDocument.ClipInstancesOf"/> (FNV-64 of
+/// the lower-case name, with the top bit as the hash gives it).
 /// </remarks>
 public class FNV64CLIP : FNV64
 {

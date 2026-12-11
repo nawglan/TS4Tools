@@ -187,27 +187,28 @@ public sealed partial class ResourceDetailsViewModel : ViewModelBase
     }
 
     /// <summary>Sets the instance to the FNV64 hash of the name.</summary>
-    /// <remarks>Source: ResourceDetails.cs lines 157-160</remarks>
+    /// <remarks>Source: ResourceDetails.cs lines 159-162</remarks>
     [RelayCommand]
     private void Fnv64() => InstanceText = $"0x{FNV64.GetHash(ResourceName ?? string.Empty):X16}";
 
     /// <summary>Sets the instance to the one that the game gives a clip of the name.</summary>
     /// <remarks>
-    /// Source: ResourceDetails.cs lines 162-165; ResourceDetails.designer.cs line 296 ("CLIP &amp;IID"). Planned
-    /// difference from legacy: legacy sets <see cref="FNV64CLIP.GetHash"/> of the name, which changes the actor prefix
-    /// of the name and puts a code for it into the top bits. The game does not use that value: it stores a clip under
-    /// the FNV-64 hash of the lower-case name, and a state machine finds the clip by that hash
-    /// (<see cref="AsmDocument.ClipInstancesOf"/>). In a game install the legacy value is the instance of 13,837 of
-    /// the 51,722 clips only, so a clip stored under it is one that the game does not find by its name. The result
-    /// is the same value as <see cref="Fnv64"/>; the button stays, because it is the one that a user of s4pe looks
-    /// for.
+    /// Source: ResourceDetails.cs lines 164-167; ResourceDetails.designer.cs line 296 ("CLIP &amp;IID"). Planned
+    /// difference from legacy: legacy sets <see cref="FNV64CLIP.GetHash"/> of the name. That routine clears the top
+    /// bit of the hash, and for a name whose prefix has an actor other than <c>a</c> or <c>o</c> it changes the
+    /// prefix and puts a code for it into the top bits. The game does not use that value: it stores a clip under the FNV-64 hash of
+    /// the lower-case name, and a state machine finds the clip by that hash
+    /// (<see cref="AsmDocument.ClipInstancesOf"/>). The legacy value is the instance of a part of the game's clips
+    /// only (ClipInstanceRealDataTests in TS4Tools.Wrappers.Tests counts them), so a clip stored under it is one
+    /// that the game does not find by its name. The result is the same value as <see cref="Fnv64"/>; the button
+    /// stays, because it is the one that a user of s4pe looks for.
     /// </remarks>
     [RelayCommand]
     private void ClipIid() =>
         InstanceText = $"0x{AsmDocument.ClipInstancesOf(ResourceName ?? string.Empty).Hash:X16}";
 
     /// <summary>Sets the instance to the FNV32 hash of the name.</summary>
-    /// <remarks>Source: ResourceDetails.cs lines 167-170 (formatted as 16 hex digits)</remarks>
+    /// <remarks>Source: ResourceDetails.cs lines 169-172 (formatted as 16 hex digits)</remarks>
     [RelayCommand]
     private void Fnv32() => InstanceText = $"0x{(ulong)FNV32.GetHash(ResourceName ?? string.Empty):X16}";
 

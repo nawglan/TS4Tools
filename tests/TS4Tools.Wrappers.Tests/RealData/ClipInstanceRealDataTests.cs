@@ -1,4 +1,4 @@
-// Source: legacy_references/Sims4Tools/CS System Classes/FNVHash.cs lines 153-196 (FNV64CLIP.GetHash, the s4pe rule for
+// Source: legacy_references/Sims4Tools/CS System Classes/FNVHash.cs lines 161-198 (FNV64CLIP.GetHash, the s4pe rule for
 // the instance of a clip name). Planned difference from legacy: the game does not store its clips under that value.
 // This file is the evidence: it reads the names and the instances of the clips of a game install.
 
@@ -18,10 +18,10 @@ public class ClipInstanceRealDataTests(ITestOutputHelper output)
     private const string Package = "Data/Client/ClientFullBuild0.package";
 
     /// <summary>
-    /// Each clip of the base game full build that has a name is stored under the first value of
-    /// <see cref="AsmDocument.ClipInstancesOf"/> for that name: FNV-64 of the lower-case name, with the top bit as the
-    /// hash gives it. The <c>_secondaryMotion_additiveClip_*</c> clips are the only ones of a game install that are
-    /// not, so the test leaves them out. The legacy routine gives the instance of a part of the clips only.
+    /// Each clip of the base game full build is stored under the first value of
+    /// <see cref="AsmDocument.ClipInstancesOf"/> for its name: FNV-64 of the lower-case name, with the top bit as the
+    /// hash gives it. The legacy routine gives the instance of a part of the clips only: it clears the top bit of
+    /// each hash, and it changes the prefix of a name whose prefix has an actor other than <c>a</c> or <c>o</c>.
     /// </summary>
     [Fact]
     public async Task ClipNames_HaveTheInstanceOfTheGame()
@@ -30,13 +30,17 @@ public class ClipInstanceRealDataTests(ITestOutputHelper output)
         Assert.SkipUnless(File.Exists(path), $"{Package} not found");
 
         int named = 0, child = 0, topBit = 0, legacy = 0;
-        List<string> wrong = [];
+        List<string> wrong = [], unparsed = [];
         await using var package = await DbpfPackage.OpenAsync(path);
-        foreach (var entry in package.FindAll(e => e.Key.ResourceType == ClipResource.TypeId).ToList())
+        foreach (var entry in package.FindAll(e => e.Key.ResourceType == ClipResource.TypeId))
         {
-            var clip = new ClipResource(entry.Key, (await package.GetResourceDataAsync(entry)).ToArray());
-            if (clip.ClipName.Length == 0 || clip.ClipName.StartsWith("_secondaryMotion_", StringComparison.Ordinal))
+            var clip = new ClipResource(entry.Key, await package.GetResourceDataAsync(entry));
+            if (!clip.IsValid)
+            {
+                // A clip that does not parse has an empty name, and the rule cannot be read from it.
+                unparsed.Add(entry.Key.ToString());
                 continue;
+            }
             named++;
             if (clip.ClipName.StartsWith("c_", StringComparison.Ordinal))
                 child++;
@@ -48,8 +52,9 @@ public class ClipInstanceRealDataTests(ITestOutputHelper output)
                 wrong.Add($"{clip.ClipName} {entry.Key.Instance:X16}");
         }
 
-        output.WriteLine($"{named} named clips, {child} of a child, {topBit} with the top bit set, "
+        output.WriteLine($"{named} clips, {child} of a child, {topBit} with the top bit set, "
             + $"{legacy} that FNV64CLIP.GetHash finds");
+        unparsed.Should().BeEmpty("each clip of the package must parse, or its name is not read");
         wrong.Should().BeEmpty();
         named.Should().BeGreaterThan(9000);
         child.Should().BeGreaterThan(100, "the rule must hold for an actor that is not 'a'");
