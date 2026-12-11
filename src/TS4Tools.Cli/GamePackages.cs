@@ -1,13 +1,19 @@
+// No legacy equivalent: legacy_references/Sims4Tools/s4pi Extras/Filetable/GameFolders.cs lists Sims 3 packages from
+// GameFolders.xml and has no priority between them. The nearest legacy code is that class. This one is new because a
+// command that looks for one clip or rig in a game folder must take the copy that the game uses.
+// It is in the command-line tool and not in TS4Tools.Core: its order is right for the packages of clips, clip headers
+// and rigs only (see InGameOrder), so it is no rule for a library user, and 'blender' is its one user.
+
 using TS4Tools.Package;
 
-namespace TS4Tools.FileTable;
+namespace TS4Tools.Cli;
 
-// Source: none. Legacy has no counterpart for The Sims 4: legacy_references/Sims4Tools/s4pi Extras/Filetable/GameFolders.cs
-// lists Sims 3 packages from GameFolders.xml and has no priority between them. The nearest legacy code is that class.
-// This one is new because a tool that looks for one resource in a game folder must take the copy that the game uses.
-
-/// <summary>The package files of a game folder and the order in which the game reads them.</summary>
-public static class GamePackages
+/// <summary>
+/// The package files of a game folder, and the order in which the game reads the packages that hold clips, clip headers
+/// and rigs. Not public: the order is right for those packages only (see <see cref="InGameOrder"/>), so it is no
+/// general rule for a library user. The <c>blender</c> command uses it.
+/// </summary>
+internal static class GamePackages
 {
     // One folder at a time, so that a folder that cannot be read is reported and the walk goes on. Hidden files are
     // listed, as Directory.EnumerateFiles(path, pattern, SearchOption) does.
@@ -79,13 +85,16 @@ public static class GamePackages
     }
 
     /// <summary>
-    /// Package files in the order in which the game looks for a resource: a resource of an earlier package wins over a copy
-    /// in a later one. The order comes from the game's own priority files, Data/Client/Resource.cfg and the
-    /// ResourceClient.cfg of each pack: ClipHeader.package has priority -15, ClientDeltaBuild*.package -20,
-    /// ClientFullBuild*.package -30, and the other client packages (strings, thumbnails, UI) less. A delta build holds the
-    /// current copy of a resource whose old copy is still in the full build (all clips of ClientFullBuild0 have a newer
-    /// copy in ClientDeltaBuild0-8), so the full build must come after it. Within one priority the order is the ordinal
-    /// order of the path. The same rule is in "Game folders" of docs/agent-guide.md.
+    /// Package files in the order in which the game looks for a clip, a clip header or a rig: a resource of an earlier
+    /// package wins over a copy in a later one. The order comes from the game's own priority files,
+    /// Data/Client/Resource.cfg and the ResourceClient.cfg of each pack: ClipHeader.package has priority -15,
+    /// ClientDeltaBuild*.package -20 and ClientFullBuild*.package -30. A delta build holds the current copy of a
+    /// resource whose old copy is still in the full build (all clips of ClientFullBuild0 have a newer copy in
+    /// ClientDeltaBuild0-8), so the full build must come after it. Within one priority the order is the ordinal order
+    /// of the path. The same rule is in "Game folders" of docs/agent-guide.md.
+    /// The other packages come last, in the ordinal order of the path, which is not the order of the game: Resource.cfg
+    /// gives them priorities of their own (thumbnails2.package -30, thumbnails.package -40, for example). They hold no
+    /// clip, clip header or rig, so the order between them does not change a result here.
     /// </summary>
     public static IReadOnlyList<string> InGameOrder(IEnumerable<string> files)
     {

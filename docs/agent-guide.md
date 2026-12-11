@@ -579,12 +579,14 @@ The macOS paths come from an install of game version 1.130 (2026-12-01): 2,618 p
 
 The same key can be in more than one package of a game folder. The game reads the packages in the order of its
 priority files, `Data/Client/Resource.cfg` and the `ResourceClient.cfg` of each pack: `ClipHeader.package` (priority
--15), then `ClientDeltaBuild*.package` (-20), then `ClientFullBuild*.package` (-30), then the other packages. The copy in
-the first package wins. A delta build holds the current copy of a resource whose old copy is still in the full build.
+-15), then `ClientDeltaBuild*.package` (-20), then `ClientFullBuild*.package` (-30). The copy in the first package
+wins. A delta build holds the current copy of a resource whose old copy is still in the full build.
 `ts4tools blender` reads the packages of a folder in this order; within one priority it takes the ordinal order of the
-path. The rule is `GamePackages.InGameOrder` (`TS4Tools.Core`). `GamePackages.Below` lists the packages below a folder
-and reports a folder that cannot be read, without a stop. It follows a link to a folder and reads each real folder one
-time, so a link that leads back to a parent folder does not repeat the packages.
+path. The walk reports a folder that cannot be read, without a stop. It follows a link to a folder and reads each real
+folder one time, so a link that leads back to a parent folder does not repeat the packages. This order is right for
+clips, clip headers and rigs only, which is what `ts4tools blender` reads. The other packages have priorities of their
+own in `Resource.cfg` (for example `thumbnails2.package` -30 and `thumbnails.package` -40), and the tool does not use
+those. The rule is inside the command-line tool (`GamePackages` in `TS4Tools.Cli`); it is no library API.
 
 ### asm
 
@@ -1025,9 +1027,12 @@ when Blender did not finish within the time limit.
 - Folders (CLI). A folder or a package file that cannot be read gets one `warning:` line in a run, and the search
   goes on. Each folder is walked one time in a run. A `--rigs` or `--base` path that does not exist is an error. A
   package that holds the key but cannot give its data is an error: a copy in a later package is an older copy.
-- Stop (CLI). For `blender`, Ctrl+C, SIGTERM and SIGHUP cancel the run, and a cancelled run stops Blender. A second
-  signal ends the tool at once. Every other command ends by the signal, as in the released versions. The time limit
-  of a Blender run is `--timeout <seconds>` (default 600).
+- Stop (CLI). For `blender`, Ctrl+C, Ctrl+\, SIGTERM and SIGHUP cancel the run, and a cancelled run stops Blender.
+  A second one of them ends the tool at once. Every other command behaves as in the released versions: Ctrl+C and
+  Ctrl+\ cancel the run each time, and SIGTERM or SIGHUP end the tool by the signal. The time limit of a Blender run
+  is `--timeout <seconds>` (default 600).
+- Clip header (CLI). For a clip that comes from a folder, the header search starts in `<package>`: the output is a
+  copy of it, so a header that it holds for the clip must follow the new clip.
 - Rig of a clip (CLI). The actor is in the text before the first `_` of the clip name. With a `2` (`a2c_..`), the
   letters before it are the first actor and the letters after it the second. A name that ends in `_y` takes the second
   actor. `a` and `t` give `auRig`, `c` gives `cuRig`.

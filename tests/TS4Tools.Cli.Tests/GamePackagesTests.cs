@@ -1,8 +1,7 @@
 using AwesomeAssertions;
-using TS4Tools.FileTable;
 using Xunit;
 
-namespace TS4Tools.Core.Tests;
+namespace TS4Tools.Cli.Tests;
 
 /// <summary>
 /// <see cref="GamePackages"/>. Legacy has no counterpart (its GameFolders.xml lists Sims 3 packages with no priority).

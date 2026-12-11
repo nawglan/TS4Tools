@@ -15,6 +15,10 @@ namespace TS4Tools.Cli.Commands;
 internal static class BlenderCommand
 {
     private const int MaxTimeoutSeconds = 86400;
+
+    /// <summary>The length of the text that a temporary name adds to the name of an output: ".tmp-" and 8 digits, as
+    /// BlenderClipExchange.BuildAsync, PackageFiles.WriteEditedCopyAsync and DbpfPackage.SaveAsync make it.</summary>
+    private const int TemporarySuffixLength = 13;
     private const ushort ZlibCompression = 0x5A42;
 
     public static readonly CommandSpec Spec = new(
@@ -43,8 +47,9 @@ internal static class BlenderCommand
               from the game folder after <package>. The output holds the resources of <package>
               and the new clip, and nothing else of a --base path or the game. The clip header of
               the clip is updated and stored with it: for a clip of <package>, the header in
-              <package>; for a clip of a folder, the header of the ClipHeader.package files below
-              that folder, else the one in the package of the clip. With no header, a warning.
+              <package>; for a clip of a folder, the header in <package> if it holds one, else
+              the header of the ClipHeader.package files below that folder, else the one in the
+              package of the clip. With no header, a warning.
 
         Game order. The packages of a folder (the game folder, or a folder of --base or --rigs) are
         read in the order of the game (Data/Client/Resource.cfg): ClipHeader.package, then
@@ -76,10 +81,14 @@ internal static class BlenderCommand
 
         A clip name stands for the instance that the game gives a clip of that name: the FNV-64
         hash of the lower-case name. If <package> holds another clip under the instance of --name,
-        the output holds the new clip in its place, and a warning says so. A folder or a package
-        file that cannot be read gets a warning, and the search goes on with the others. A --rigs
-        or --base path that does not exist is an error. An armature in rest position is read in
-        pose position, with a warning.
+        the output holds the new clip in its place, and a warning says so; a clip header of that
+        other clip is taken out of the output when the new clip has no header. A folder or a
+        package file that cannot be read gets a warning, and the search goes on with the others.
+        A package that holds the clip or the rig but cannot give its data stops the run: a later
+        package holds an older copy. A --rigs or --base path that does not exist is an error. An
+        armature in rest position is read in pose position, with a warning; NLA strips are part
+        of the result, with a warning. Ctrl+C, SIGTERM or SIGHUP cancel the run and stop Blender,
+        and a second one ends the tool at once.
 
         This is the only command that needs Blender. The tool looks for it in this order, and uses the
         first place that is given:
@@ -276,7 +285,9 @@ internal static class BlenderCommand
         if (match == FileMatch.Same)
             throw new UsageException("--output is the same file as <package>; import never changes its input package");
         CheckListPaths(args, "--base");
-        CheckOutput(output, args, context);
+        // Two temporary names, one on the other: the copy of <package> beside the output, and the file that the save
+        // of that copy writes beside it.
+        CheckOutput(output, args, context, temporaryNames: 2);
         if (!File.Exists(blend))
             throw new CliException($"file not found: {blend}");
         CheckNotAnInput(output, [blend]);
@@ -297,6 +308,12 @@ internal static class BlenderCommand
         if (headerFound is { } h)
             inputs = inputs.Append(h.Package);
         CheckNotAnInput(output, inputs);
+        // The key of the new clip, and what a new name replaces in <package>. Both are known before Blender starts.
+        var newKey = name is null ? clipKey : clipKey with { Instance = ClipInstanceOf(name) };
+        var removed = name is null || newKey == clipKey
+            ? []
+            : await ReplacedByNameAsync(package, name, newKey, headerKey with { Instance = newKey.Instance },
+                header is not null, context).ConfigureAwait(false);
 
         if (await FindBlenderAsync(args, context).ConfigureAwait(false) is not { } runner)
             return ExitCodes.Failure;
@@ -332,27 +349,8 @@ internal static class BlenderCommand
             throw new CliException($"clip {compact}: {context.Redactor.Redact(ex.Message)}");
         }
 
-        var newKey = clipKey;
-        List<ResourceKey> removed = [];
         if (name is not null)
         {
-            newKey = clipKey with { Instance = ClipInstanceOf(name) };
-            // The name can be the name of another clip of <package>. The output then holds the new clip in its place.
-            // The header of that other clip must not stay under the key of the new clip: when the new clip brings
-            // no header, the old one is taken out of the output.
-            if (newKey != clipKey)
-            {
-                var otherHeader = headerKey with { Instance = newKey.Instance };
-                bool hasClip = await ReadFromPackageAsync(package, newKey, ct).ConfigureAwait(false) is not null;
-                bool hasHeader = await ReadFromPackageAsync(package, otherHeader, ct).ConfigureAwait(false) is not null;
-                if (hasClip)
-                    context.Warn($"{package} holds a clip {KeyFormat.Compact(newKey)} already, the instance of the name '{name}'; the output holds the new clip in its place");
-                if (hasHeader && header is null)
-                {
-                    removed.Add(otherHeader);
-                    context.Warn($"{package} holds a clip header {KeyFormat.Compact(otherHeader)} for the name '{name}', and the new clip has none; the output does not hold that header");
-                }
-            }
             clip.ClipName = name;
             clip.CodecData.ClipName = name;
             if (header is not null)
@@ -392,6 +390,29 @@ internal static class BlenderCommand
                 $"kept {result.ChannelsKeptWithoutBone} channels whose target is no bone of the armature (for example the root motion channels of a walk clip); they keep the movement of the base clip"));
         }
         return ExitCodes.Success;
+    }
+
+    /// <summary>
+    /// What a new name takes the place of in <paramref name="package"/>, when the name gives another key than the clip
+    /// has. If the package holds a clip under <paramref name="newKey"/>, the output holds the new clip in its place: a
+    /// warning says so. If it holds a clip header under <paramref name="newHeaderKey"/> and the new clip brings no
+    /// header (<paramref name="hasHeader"/> is false), that header would stay under the key of the new clip with the
+    /// values of the clip that is replaced: its key is returned, to be taken out of the output, with a warning. Only
+    /// the index of the package is read.
+    /// </summary>
+    private static async Task<List<ResourceKey>> ReplacedByNameAsync(string package, string name, ResourceKey newKey,
+        ResourceKey newHeaderKey, bool hasHeader, CliContext context)
+    {
+        List<ResourceKey> removed = [];
+        await using var opened = await PackageFiles.OpenReadAsync(package, context.CancellationToken).ConfigureAwait(false);
+        if (opened.Find(newKey) is not null)
+            context.Warn($"{package} holds a clip {KeyFormat.Compact(newKey)} already, the instance of the name '{name}'; the output holds the new clip in its place");
+        if (!hasHeader && opened.Find(newHeaderKey) is not null)
+        {
+            removed.Add(newHeaderKey);
+            context.Warn($"{package} holds a clip header {KeyFormat.Compact(newHeaderKey)} for the name '{name}', and the new clip has none; the output does not hold that header");
+        }
+        return removed;
     }
 
     /// <summary>
@@ -445,7 +466,7 @@ internal static class BlenderCommand
                         .ConfigureAwait(false) is { } found)
                 {
                     return new BaseClip(found.Package, found.Data,
-                        HeaderPackages(found.Package, Directory.Exists(path) ? [path] : [], sources));
+                        HeaderPackages(package, found.Package, Directory.Exists(path) ? [path] : [], sources));
                 }
             }
             throw new CliException($"{where} not found in {string.Join(", ", searched)}");
@@ -457,25 +478,27 @@ internal static class BlenderCommand
         var fromGame = await FindInPackagesAsync(sources.OfGame(install), key, context, sources).ConfigureAwait(false)
             ?? throw new CliException($"{where} not found in {package} or in the game folder {install.Path} ({install.Source}); {advice}");
         context.Err.WriteLine($"note: {where} from {fromGame.Package} in the game folder {install.Path} ({install.Source})");
-        return new BaseClip(fromGame.Package, fromGame.Data, HeaderPackages(fromGame.Package, install.Roots, sources));
+        return new BaseClip(fromGame.Package, fromGame.Data,
+            HeaderPackages(package, fromGame.Package, install.Roots, sources));
     }
 
     /// <summary>
-    /// The packages that can hold the clip header of a clip in <paramref name="clipPackage"/>, in the order of the game
-    /// (<see cref="GamePackages.InGameOrder"/>): the ClipHeader.package files below <paramref name="folders"/> (priority
-    /// -15) before the package of the clip (a delta or full build, -20 or -30). Without folders, only the package of the
-    /// clip. The game keeps most headers with their clip and in ClipHeader.package files (see ClipHeaderResource); other
-    /// packages are not searched, so that a clip with no header does not open every package of the game. The folders
-    /// are not walked again: the list of each one is the list of the search for the clip.
+    /// The packages that can hold the clip header of a clip that was found in <paramref name="clipPackage"/>, outside
+    /// <paramref name="package"/>, in the order to look at them. First <paramref name="package"/> itself: the output
+    /// is a copy of it, so a header that it holds for the clip is the header of the output, and it must follow the
+    /// new clip. Then, in the order of the game (<see cref="GamePackages.InGameOrder"/>), the ClipHeader.package
+    /// files below <paramref name="folders"/> (priority -15) and the package of the clip (a delta or full build, -20
+    /// or -30). The game keeps most headers with their clip and in ClipHeader.package files (see ClipHeaderResource);
+    /// other packages are not searched, so that a clip with no header does not open every package of the game. The
+    /// folders are not walked again: the list of each one is the list of the search for the clip.
     /// </summary>
-    private static IEnumerable<string> HeaderPackages(string clipPackage, IReadOnlyList<string> folders, Sources sources)
+    private static IEnumerable<string> HeaderPackages(string package, string clipPackage, IReadOnlyList<string> folders,
+        Sources sources)
     {
-        if (folders.Count == 0)
-            return [clipPackage];
         var clipFull = Path.GetFullPath(clipPackage);
         var headers = folders.SelectMany(sources.Below).Where(GamePackages.IsClipHeaderPackage)
             .Where(f => !string.Equals(Path.GetFullPath(f), clipFull, StringComparison.Ordinal));
-        return GamePackages.InGameOrder([.. headers, clipPackage]).Distinct(StringComparer.Ordinal);
+        return GamePackages.InGameOrder([.. headers, clipPackage]).Prepend(package).Distinct(StringComparer.Ordinal);
     }
 
     /// <summary>The first clip header with the key in <paramref name="packages"/>, parsed, and its package, or null when
@@ -620,8 +643,9 @@ internal static class BlenderCommand
 
     /// <summary>Refuses an output that is a folder, an existing file without <c>--force</c>, or a path whose folder does
     /// not exist or takes no new file. Runs before Blender starts, so that a run of Blender is not lost to an output
-    /// that cannot be written.</summary>
-    private static string CheckOutput(string output, ParsedArgs args, CliContext context)
+    /// that cannot be written. <paramref name="temporaryNames"/> is the number of temporary names that the write puts
+    /// one on the other beside the output; the longest of them must be a name that the folder takes.</summary>
+    private static string CheckOutput(string output, ParsedArgs args, CliContext context, int temporaryNames)
     {
         if (Directory.Exists(output))
             throw new CliException($"the output is a folder: {output}");
@@ -632,9 +656,11 @@ internal static class BlenderCommand
             return output;
         if (!Directory.Exists(folder))
             throw new CliException($"the folder of the output does not exist: {folder}");
-        // The output is written as a new file beside its final name and renamed, so the folder must take a new file.
-        // The probe has the form of that name; it is empty and is deleted when it closes.
-        string probe = Path.GetFullPath(output) + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
+        // The output is written as a new file beside its final name and renamed, so the folder must take a new file
+        // with the longest temporary name. The probe has that name; it is empty and is deleted when it closes.
+        string probe = Path.GetFullPath(output);
+        for (int i = 0; i < temporaryNames; i++)
+            probe += ".tmp-" + Guid.NewGuid().ToString("N")[..8];
         try
         {
             using var stream = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1,
@@ -642,8 +668,8 @@ internal static class BlenderCommand
         }
         catch (PathTooLongException)
         {
-            // The folder is fine: the name of the temporary file is 13 characters longer than the name of the output.
-            throw new CliException($"the name of the output is too long: {Path.GetFileName(output)} (the output is written under this name with 13 more characters and then renamed)");
+            // The folder is fine: a temporary name is longer than the name of the output.
+            throw new CliException($"the name of the output is too long: {Path.GetFileName(output)} (the output is written under this name with {temporaryNames * TemporarySuffixLength} more characters and then renamed)");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -683,7 +709,8 @@ internal static class BlenderCommand
     {
         var timeout = ParseTimeout(args);
         CheckListPaths(args, "--rigs");
-        return (timeout, CheckOutput(output, args, context));
+        // One temporary name: the built .blend is copied beside the output and renamed.
+        return (timeout, CheckOutput(output, args, context, temporaryNames: 1));
     }
 
     /// <summary>Refuses a path of a list option (<c>--rigs</c>, <c>--base</c>) that does not exist, before any search:
@@ -900,7 +927,7 @@ internal static class BlenderCommand
                                                or InvalidDataException)
                 {
                     throw new CliException(
-                        $"{file} holds {KeyFormat.Compact(key)}, but its data cannot be read: {context.Redactor.Redact(ex.Message)}");
+                        $"{file} holds {KeyFormat.Compact(key)}, but its data cannot be read: {context.Redactor.Redact(ex.Message)} (a later package holds an older copy, so the search stops; repair or replace the file, or give a package that holds a good copy)");
                 }
             }
         }

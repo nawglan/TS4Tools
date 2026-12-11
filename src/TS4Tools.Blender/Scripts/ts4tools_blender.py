@@ -205,7 +205,11 @@ def use_pose_position(armature):
     data = armature.animation_data
     if data is None or not data.use_nla:
         return
-    strips = sum(len(track.strips) for track in data.nla_tracks if not track.mute)
+    # Blender plays the strips that are not muted, of the tracks that are not muted; with a solo track, of that track
+    # only.
+    solo = any(track.is_solo for track in data.nla_tracks)
+    strips = sum(1 for track in data.nla_tracks if not track.mute and (track.is_solo or not solo)
+                 for strip in track.strips if not strip.mute)
     if strips == 0:
         return
     influence = getattr(data, "action_influence", 1.0)

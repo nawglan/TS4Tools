@@ -214,10 +214,11 @@ What it needs:
   are not used. Scripts and Python drivers of the file do not run, and `import` warns when the file has some. No other
   command needs Blender.
 - A Blender run has a time limit: `--timeout <seconds>`, 1 to 86400, default 600.
-- A `blender` run that you cancel stops Blender too. Ctrl+C cancels it, and so do SIGTERM and SIGHUP (from `timeout`,
-  `kill`, a service manager or a terminal that closes). The run then ends with `error: cancelled` and exit code 1. A
-  second signal ends the tool at once. A run that is killed (SIGKILL) cannot stop Blender. The other commands start
-  no program: a signal ends them at once, as before. On Windows this is not tested.
+- A `blender` run that you cancel stops Blender too. Ctrl+C and Ctrl+\ cancel it, and so do SIGTERM and SIGHUP (from
+  `timeout`, `kill`, a service manager or a terminal that closes). The run then ends with `error: cancelled` and exit
+  code 1. A second Ctrl+C, Ctrl+\ or signal ends the tool at once, also when Blender does not end. A run that is
+  killed (SIGKILL) cannot stop Blender. The other commands start no program and behave as before: Ctrl+C and Ctrl+\
+  cancel them each time, and SIGTERM or SIGHUP end them at once. On Windows this is not tested.
 
 Where game data comes from:
 
@@ -315,8 +316,9 @@ What `import` does:
 - A bone gets a channel if the clip had one for it, or if it moves away from its rest pose.
 - It removes the IK channels and prints their count. Use `--keep-ik` to keep them.
 - It updates the clip header of the clip and stores it with the clip. For a clip of `<package>`, that is the header in
-  `<package>`. For a clip of a folder (`--base` or the game), it is the header of the `ClipHeader.package` files below
-  that folder, else the header in the package of the clip. With no header, a warning says that the output has none.
+  `<package>`. For a clip of a folder (`--base` or the game), it is the header in `<package>` if it holds one, else
+  the header of the `ClipHeader.package` files below that folder, else the header in the package of the clip. With no
+  header, a warning says that the output has none.
 - It reads the only armature of the file, or `--armature`, and the action of the armature, or `--action`.
   The scene must run at 30 frames per second. The armature must be visible in the view layer: import makes an
   armature visible that is disabled in viewports or hidden, and stops when its collection is excluded from the view

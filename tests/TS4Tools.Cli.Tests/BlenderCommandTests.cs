@@ -782,6 +782,73 @@ public class BlenderCommandTests
     }
 
     [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task Import_OutputNameTooLongForItsTwoTemporaryNames_SaysSoBeforeBlender()
+    {
+        // Import writes a copy of <package> beside the output, and the save of that copy writes a second temporary
+        // file beside it: the name grows by 26 characters. A name of 235 bytes takes one temporary name (248) and
+        // not two (261, above the 255 of a file name). Without the check, the run of Blender was lost at the save.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the limit of a file name is the one of Linux and macOS");
+        using var scratch = new Scratch();
+        var package = await ClipPackageAsync(scratch.PathOf("clip.package"), "a_test", withRig: true);
+        string name = new string('n', 227) + ".package";
+
+        var run = await CliRunner.RunAsync("blender", "import", scratch.PathOf("in.blend"), package, "a_test",
+            "--output", scratch.PathOf(name), "--blender", "/no/such/blender");
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Err.Should().StartWith("error: the name of the output is too long: ").And.Contain("with 26 more characters")
+            .And.NotContain("Blender");
+        Directory.GetFiles(scratch.Root, "*.tmp-*").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Import_HeaderInThePackage_IsTheHeaderOfAClipThatComesFromABaseFolder()
+    {
+        // <package> holds a clip header for the clip and not the clip. The clip comes from --base, which has no
+        // header for it. The header of <package> is the one that the output keeps, so it is the one to update:
+        // without that, the output held a header of the old movement beside the new clip.
+        using var scratch = new Scratch();
+        Directory.CreateDirectory(scratch.PathOf("base"));
+        await ClipPackageAsync(scratch.PathOf("base", "clips.package"), "a_test", withRig: true);
+        var headerKey = new ResourceKey(ClipHeaderResource.TypeId, 0, FnvHash.Fnv64Lower("a_test"));
+        var package = await TestPackages.CreateAsync(scratch.PathOf("mod.package"),
+            [new(headerKey, ClipTestData.BuildClipBytes("a_test", 4, []))]);
+        var blend = scratch.PathOf("in.blend");
+        await File.WriteAllTextAsync(blend, "not read: the run stops at the search for Blender");
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, "a_test", "--output",
+            scratch.PathOf("out.package"), "--base", scratch.PathOf("base"), "--blender", "/no/such/blender");
+
+        run.Err.Should().NotContain("no clip header").And.Contain("/no/such/blender");
+    }
+
+    [Fact]
+    public async Task Import_NameThatIsTaken_WarnsBeforeBlenderStarts()
+    {
+        // The warnings about a name that is taken need no Blender, so they come before the search for it.
+        using var scratch = new Scratch();
+        ulong other = FnvHash.Fnv64Lower("c_other");
+        var package = await TestPackages.CreateAsync(scratch.PathOf("two.package"),
+        [
+            new(new ResourceKey(ClipResource.TypeId, 0, FnvHash.Fnv64Lower("a_test")), ClipTestData.BuildClipBytes("a_test", 4, [])),
+            new(new ResourceKey(ClipResource.TypeId, 0, other), ClipTestData.BuildClipBytes("c_other", 4, [])),
+            new(new ResourceKey(ClipHeaderResource.TypeId, 0, other), ClipTestData.BuildClipBytes("c_other", 4, [])),
+        ]);
+        var blend = scratch.PathOf("in.blend");
+        await File.WriteAllTextAsync(blend, "not read: the run stops at the search for Blender");
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, "a_test", "--output",
+            scratch.PathOf("out.package"), "--name", "c_other", "--blender", "/no/such/blender");
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Err.Should().Contain("holds a clip " + KeyFormat.Compact(new ResourceKey(ClipResource.TypeId, 0, other)) + " already")
+            .And.Contain("the output does not hold that header").And.Contain("/no/such/blender");
+        run.Err.IndexOf("the output does not hold that header", StringComparison.Ordinal).Should()
+            .BeLessThan(run.Err.IndexOf("/no/such/blender", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Export_PackageThatIsNotValid_WarnsOneTimeForTwoSearches()
     {
         // Without a package argument, the clip and the rig both come from the game folder: two searches read the
@@ -1515,6 +1582,29 @@ public class BlenderCommandTests
 
         run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
         run.Err.Should().Contain("warning: the armature 'rig' has 1 NLA strip(s); Blender blends them with the action, and the result holds that blended movement (the action has the influence 0.5)");
+    }
+
+    [Fact]
+    public async Task Import_ArmatureWithAMutedNlaStrip_GivesNoWarning()
+    {
+        // Blender does not play a muted strip, so the result is the action alone and there is nothing to warn about.
+        var (blender, game) = RequireBlenderAndGame();
+        using var scratch = new Scratch();
+        var package = await DancePackageAsync(game, scratch.PathOf("dance.package"));
+        var plain = await ExportDanceAsync(blender, package, scratch.PathOf("dance.blend"));
+        var blend = scratch.PathOf("test.blend");
+        await TestBlendMaker.MakeAsync(blender, plain, blend, "nla-strip", "mute-strips");
+        var output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, DanceKey, "--output", output,
+            "--blender", blender);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        run.Err.Should().NotContain("NLA");
+        var rig = await ReadRigAsync(package);
+        BlendComparison.AssertClipValuesEqual(
+            ClipAnimation.FromClip(await ReadClipAsync(package, DanceInstance), rig),
+            ClipAnimation.FromClip(await ReadClipAsync(output, DanceInstance), rig), 1e-3f, []);
     }
 
     [Fact]

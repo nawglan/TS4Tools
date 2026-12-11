@@ -29,6 +29,7 @@
 #   rest-position    the armature of 'rig' is set to 'Rest Position' (Blender then shows the rest pose at every frame)
 #   half-influence   the action of 'rig' has the influence 0.5 (with no NLA strip, Blender still plays it in full)
 #   nla-strip        the object 'rig' gets an NLA track with one strip, of a copy of its action
+#   mute-strips      every NLA strip of 'rig' is muted (Blender then does not play it)
 
 import os
 import sys
@@ -175,6 +176,12 @@ def nla_strip():
     track.strips.new("strip", 0, action)
 
 
+def mute_strips():
+    for track in rig().animation_data.nla_tracks:
+        for strip in track.strips:
+            strip.mute = True
+
+
 CHANGES = {
     "second-armature": second_armature,
     "fps24": fps24,
@@ -191,6 +198,7 @@ CHANGES = {
     "rest-position": rest_position,
     "half-influence": half_influence,
     "nla-strip": nla_strip,
+    "mute-strips": mute_strips,
 }
 
 

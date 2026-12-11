@@ -9,37 +9,26 @@ internal static class Program
     public static async Task<int> Main(string[] args)
     {
         using var cts = new CancellationTokenSource();
-        Console.CancelKeyPress += (_, e) =>
-        {
-            e.Cancel = true;
-            cts.Cancel();
-        };
-        // 'blender' starts Blender, and only a cancelled run stops that process. So for this command a request to stop
-        // that is not Ctrl+C (the 'timeout' and 'kill' commands, a service manager, a terminal that closes) cancels the
-        // run too; with no handler the runtime ends this process at once and Blender goes on with no time limit. The
-        // run then ends as a cancelled run: "error: cancelled" and exit code 1. Every other command starts no
-        // process and ends by the signal, as before. A second signal ends the tool at once, also when a step does
-        // not look at the cancel request. SIGQUIT (Ctrl+\) is not handled: it stays the key that ends the tool at
-        // once. SIGKILL cannot be handled.
+        // 'blender' starts Blender, and only a cancelled run stops that process. So for this command every request
+        // to stop cancels the run: Ctrl+C and Ctrl+\ (which both arrive as CancelKeyPress), and SIGTERM and SIGHUP
+        // (the 'timeout' and 'kill' commands, a service manager, a terminal that closes). With no handler for the last
+        // two, the runtime ends this process at once and Blender goes on with no time limit. The run then ends as a
+        // cancelled run: "error: cancelled" and exit code 1. A second request ends the tool at once, also when a step
+        // does not look at the cancel request or Blender does not end. SIGKILL cannot be handled.
+        // Every other command starts no process and keeps the behavior of the released versions: Ctrl+C and Ctrl+\
+        // cancel the run each time, and SIGTERM and SIGHUP end the tool by the signal.
+        bool startsAProcess = args.Length > 0 && args[0] == "blender";
+        Console.CancelKeyPress += (_, e) => e.Cancel = StopRequests.Handle(cts, endOnSecond: startsAProcess);
+
         using var runEnded = new ManualResetEventSlim();
         void Stop(PosixSignalContext signal)
         {
-            bool first;
-            try
-            {
-                first = !cts.IsCancellationRequested;
-                if (first)
-                    cts.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
-                // The run ended at the moment of the signal, and the tool is on its way out.
-                return;
-            }
-            // The first signal is handled here. A second one is left to the runtime, which ends the process.
+            // With endOnSecond, Handle is true for the first request only.
+            bool first = StopRequests.Handle(cts, endOnSecond: true);
             signal.Cancel = first;
             // Windows ends the process when the handler of a console close or a shutdown returns, so the handler
-            // waits a short time for the run to stop Blender. Not tested on Windows.
+            // waits a short time for the run to stop Blender (Windows gives such a handler about 5 seconds). Not
+            // tested on Windows.
             if (first && OperatingSystem.IsWindows())
             {
                 try
@@ -53,10 +42,9 @@ internal static class Program
             }
         }
         // Declared after the source, so they are disposed before it. A handler that already runs can still meet a
-        // disposed source; Stop expects that.
-        bool startsAProcess = args.Length > 0 && args[0] == "blender";
-        using var onTerminate = startsAProcess ? PosixSignalRegistration.Create(PosixSignal.SIGTERM, Stop) : null;
-        using var onHangUp = startsAProcess ? PosixSignalRegistration.Create(PosixSignal.SIGHUP, Stop) : null;
+        // disposed source; StopRequests expects that.
+        using var onTerminate = startsAProcess ? StopRequests.Register(PosixSignal.SIGTERM, Stop) : null;
+        using var onHangUp = startsAProcess ? StopRequests.Register(PosixSignal.SIGHUP, Stop) : null;
 
         // Buffered stdout: list/scan can print hundreds of thousands of lines.
         var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false), 1 << 16) { AutoFlush = false };
@@ -111,5 +99,45 @@ internal static class Program
         {
         }
         return exitCode;
+    }
+}
+
+/// <summary>The rule for a request to stop the run (Ctrl+C, Ctrl+\, SIGTERM, SIGHUP).</summary>
+internal static class StopRequests
+{
+    /// <summary>
+    /// Cancels the run for the first request and tells whether the request is handled now. True: the request is used
+    /// up and the process goes on to its cancelled end. False: the request is left to the runtime, which ends the
+    /// process. With <paramref name="endOnSecond"/>, only the first request is handled, so a second one ends the tool.
+    /// Without it every request is handled, as the released versions do for Ctrl+C. A source that is disposed belongs
+    /// to a run that ended: nothing is cancelled then.
+    /// </summary>
+    internal static bool Handle(CancellationTokenSource source, bool endOnSecond)
+    {
+        bool first;
+        try
+        {
+            first = !source.IsCancellationRequested;
+            if (first)
+                source.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            first = false;
+        }
+        return first || !endOnSecond;
+    }
+
+    /// <summary>A handler for the signal, or null on a system that has no such signal: the tool then runs without it.</summary>
+    internal static PosixSignalRegistration? Register(PosixSignal signal, Action<PosixSignalContext> handler)
+    {
+        try
+        {
+            return PosixSignalRegistration.Create(signal, handler);
+        }
+        catch (PlatformNotSupportedException)
+        {
+            return null;
+        }
     }
 }
