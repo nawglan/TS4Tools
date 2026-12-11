@@ -1,6 +1,5 @@
 using Avalonia.Controls;
 using Avalonia.Input;
-using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.ViewModels;
