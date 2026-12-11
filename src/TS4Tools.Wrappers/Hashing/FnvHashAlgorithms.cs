@@ -121,7 +121,7 @@ public class FNV32 : FnvHashAlgorithm
 /// <summary>
 /// FNV24 hash routine: the FNV32 value folded to 24 bits as <c>(hash >> 24) ^ (hash &amp; 0xFFFFFF)</c>.
 /// </summary>
-/// <remarks>Source: FNVHash.cs lines 92-110. Note this differs from the plain mask used by <see cref="FnvHash.Fnv24(string)"/>.</remarks>
+/// <remarks>Source: FNVHash.cs lines 92-110. <see cref="FnvHash.Fnv24(string)"/> calls this class.</remarks>
 public class FNV24 : FNV32
 {
     private const uint Fnv24Mask = 0xFFFFFF;
@@ -179,9 +179,10 @@ public class FNV64 : FnvHashAlgorithm
 /// </summary>
 /// <remarks>
 /// Source: FNVHash.cs lines 137-273. This class is the faithful port, for code that must give the values of s4pe.
-/// <see cref="GetHash(string)"/> also clears the top bit of each hash. The game does not store its clips under these
-/// values: for the instance of a clip name in the game, use <see cref="AsmDocument.ClipInstancesOf"/> (FNV-64 of
-/// the lower-case name, with the top bit as the hash gives it).
+/// <see cref="GetHash(string)"/> also clears the top bit of each hash. This is not the rule of the game: for the
+/// instance of a clip name in the game, use <see cref="AsmDocument.ClipInstancesOf"/> (FNV-64 of the lower-case
+/// name, with the top bit as the hash gives it). The two rules give the same value only for a name whose prefix
+/// is not folded in and whose hash has the top bit clear.
 /// </remarks>
 public class FNV64CLIP : FNV64
 {
@@ -193,8 +194,9 @@ public class FNV64CLIP : FNV64
     }
 
     /// <summary>
-    /// Gets the hash that s4pe uses as the IID for a CLIP of a given name. It is not the instance that the game
-    /// uses for the name: see <see cref="AsmDocument.ClipInstancesOf"/>.
+    /// Gets the hash that s4pe uses as the IID for a CLIP of a given name. This is not the rule of the game, and
+    /// for most names the value is not the instance of the clip in the game: see
+    /// <see cref="AsmDocument.ClipInstancesOf"/>.
     /// </summary>
     /// <param name="text">The CLIP name to get the hash for.</param>
     /// <returns>The hash value.</returns>
@@ -239,8 +241,9 @@ public class FNV64CLIP : FNV64
     }
 
     /// <summary>
-    /// Gets the hash that s4pe uses as the IID for a CLIP but ignoring age and species. As for
-    /// <see cref="GetHash(string)"/>, the game does not use this value.
+    /// Gets the FNV64 hash of a CLIP name with the age and species removed (<see cref="GetGenericValue"/>) and the
+    /// top bit cleared. It is a routine of the s4pi library that s4pe does not call. As for
+    /// <see cref="GetHash(string)"/>, it is not the rule of the game for the instance of a clip.
     /// </summary>
     /// <param name="text">The CLIP name to get the generic hash for.</param>
     /// <returns>The generic hash value.</returns>

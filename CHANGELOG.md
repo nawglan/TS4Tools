@@ -235,7 +235,7 @@ Application (`TS4Tools.UI`), the "CLIP IID" button:
   hash of the lower-case name (`FnvHash.Fnv64Lower`), the same value as the "FNV64" button. 0.5.0 set the value of
   the s4pe routine `FNV64CLIP.GetHash`. That routine clears the top bit of the hash. For a name whose prefix has an
   actor other than `a` or `o` (for example `c_` or `a2c_`), it also changes the prefix and puts a code for it into
-  the top bits. The game does not look for a clip under that value.
+  the top bits. The game does not use that rule.
 - The old value was wrong for most clips. In a game install it is the instance of 13,837 of the 51,722 clips only.
   It is wrong also for a part of the names that start with `a_` or `a2o_`: those whose hash has the top bit set.
 - A clip that you stored under the old value keeps its key. To give it the instance of the game, open Resource

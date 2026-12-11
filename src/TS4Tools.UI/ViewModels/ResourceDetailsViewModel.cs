@@ -196,12 +196,12 @@ public sealed partial class ResourceDetailsViewModel : ViewModelBase
     /// Source: ResourceDetails.cs lines 164-167; ResourceDetails.designer.cs line 296 ("CLIP &amp;IID"). Planned
     /// difference from legacy: legacy sets <see cref="FNV64CLIP.GetHash"/> of the name. That routine clears the top
     /// bit of the hash, and for a name whose prefix has an actor other than <c>a</c> or <c>o</c> it changes the
-    /// prefix and puts a code for it into the top bits. The game does not use that value: it stores a clip under the FNV-64 hash of
-    /// the lower-case name, and a state machine finds the clip by that hash
-    /// (<see cref="AsmDocument.ClipInstancesOf"/>). The legacy value is the instance of a part of the game's clips
-    /// only (ClipInstanceRealDataTests in TS4Tools.Wrappers.Tests counts them), so a clip stored under it is one
-    /// that the game does not find by its name. The result is the same value as <see cref="Fnv64"/>; the button
-    /// stays, because it is the one that a user of s4pe looks for.
+    /// prefix and puts a code for it into the top bits. The game does not use that rule: it stores a clip under
+    /// the FNV-64 hash of the lower-case name, and a state machine finds the clip by that hash
+    /// (<see cref="AsmDocument.ClipInstancesOf"/>). The two rules give the same value for a part of the game's
+    /// clips only (ClipInstanceRealDataTests in TS4Tools.Wrappers.Tests counts them). For each other name, a clip
+    /// stored under the legacy value is one that the game does not find by its name. The result is the same value
+    /// as <see cref="Fnv64"/>; the button stays, because it is the one that a user of s4pe looks for.
     /// </remarks>
     [RelayCommand]
     private void ClipIid() =>

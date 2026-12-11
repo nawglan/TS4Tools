@@ -421,9 +421,10 @@ public sealed class ResourceOpsTests : IDisposable
         d.InstanceText.Should().Be($"0x{FNV32.GetHash("a2o_test_clip"):X16}");
     }
 
-    // Planned difference from legacy: s4pe gives FNV64CLIP.GetHash (ResourceDetails.cs lines 164-167), which the game
-    // does not use. Each instance below is the one of that clip in the game (ClipInstanceRealDataTests in
-    // TS4Tools.Wrappers.Tests reads the names and the instances there). The last column is the value of the legacy
+    // Planned difference from legacy: s4pe gives FNV64CLIP.GetHash (ResourceDetails.cs lines 164-167), which is not
+    // the rule of the game. Each instance below is the one of that clip in the game (ClipInstanceRealDataTests in
+    // TS4Tools.Wrappers.Tests reads the names and the instances there: the first three clips are in
+    // ClientFullBuild0.package, the fourth is in ClientDeltaBuild0.package). The last column is the value of the legacy
     // routine: it is another value for the second name (an actor that is not 'a') and for the third and fourth (the
     // routine clears the top bit of the hash).
     [Theory]

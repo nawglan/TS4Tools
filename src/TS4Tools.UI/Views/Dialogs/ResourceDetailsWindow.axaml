@@ -44,7 +44,7 @@
                     <!-- Planned difference from legacy: the value is the one of the game, not FNV64CLIP of s4pe
                          (see ResourceDetailsViewModel.ClipIid). The tooltip says so to a user who knows s4pe. -->
                     <Button Content="CLIP _IID" Command="{Binding ClipIidCommand}" Padding="12,4"
-                            ToolTip.Tip="Sets the instance that the game gives a clip of this name: the FNV-64 hash of the lower-case name, the same value as FNV64. s4pe set another value here, which the game does not use." />
+                            ToolTip.Tip="Sets the instance that the game gives a clip of this name: the FNV-64 hash of the lower-case name, the same value as FNV64. s4pe used another rule here, which gives the value of the game for a part of the names only." />
                     <Button Content="FNV_32" Command="{Binding Fnv32Command}" Padding="12,4" />
                 </StackPanel>
             </Grid>
