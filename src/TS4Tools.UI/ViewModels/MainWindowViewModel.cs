@@ -2881,7 +2881,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 data,
                 item.InstanceName,
                 properties,
-                HelperClipboard,
+                Clipboard,
                 processExited: () => pending ??= BeginExternalEdit());
 
             if (!result.Success)

@@ -27,6 +27,7 @@ public sealed class ResourceOpsTests : IDisposable
     private readonly List<string> _tempFiles = [];
     private readonly FakeDialogService _dialogs = new();
     private readonly FakeResourceOpsDialogService _ops = new();
+    private readonly FakeClipboardService _clipboard = new();
     private readonly MockFileSystemService _fileSystem = new();
 
     public void Dispose()
@@ -45,7 +46,7 @@ public sealed class ResourceOpsTests : IDisposable
     }
 
     private MainWindowViewModel CreateViewModel() =>
-        new(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = _ops };
+        new(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = _ops, Clipboard = _clipboard };
 
     private static byte[] StblData(string value)
     {
@@ -244,8 +245,8 @@ public sealed class ResourceOpsTests : IDisposable
 
         await vm.CopyResourceCommand.ExecuteAsync(null);
 
-        _ops.ClipboardPayload.Should().NotBeNull();
-        _ops.ClipboardText.Should().Be("0x220557DA-0x00000000-0x0000000000001111\r\n0x03B33DDF-0x00000000-0x0000000000002222");
+        _clipboard.Resources.Should().NotBeNull();
+        _clipboard.Text.Should().Be("0x220557DA-0x00000000-0x0000000000001111\r\n0x03B33DDF-0x00000000-0x0000000000002222");
 
         var target = DbpfPackage.CreateNew();
         var vm2 = CreateViewModel();
@@ -764,7 +765,7 @@ public sealed class ResourceOpsTests : IDisposable
 
         await vm.CopyResourceKeyCommand.ExecuteAsync(null);
 
-        _ops.ClipboardText.Should().Be("0x220557DA-0x00000000-0x0000000000001111");
+        _clipboard.Text.Should().Be("0x220557DA-0x00000000-0x0000000000001111");
     }
 
     [Fact]

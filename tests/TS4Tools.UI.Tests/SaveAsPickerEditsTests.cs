@@ -33,6 +33,7 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
     private readonly FakeDialogService _dialogs = new();
     private readonly MockFileSystemService _fileSystem = new();
     private readonly FakeResourceOpsDialogService _ops = new();
+    private readonly FakeClipboardService _clipboard = new();
     private readonly List<MainWindowViewModel> _viewModels = [];
 
     public SaveAsPickerEditsTests() => Directory.CreateDirectory(_tempDir);
@@ -63,6 +64,7 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
             model => _viewFactoryFailure is { } failure ? throw failure : new Border { DataContext = model })
         {
             ResourceOpsDialogs = _ops,
+            Clipboard = _clipboard,
             SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
             ShellSettings = new AppSettings(),
         };
@@ -1009,7 +1011,7 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
                 await vm.ImportDroppedFilesAsync([sources[0]]);
                 break;
             case NotStartedImportCommand.PastedPackage:
-                _ops.ClipboardFiles = [sources[0]];
+                _clipboard.Files = [sources[0]];
                 await vm.PasteResourceCommand.ExecuteAsync(null);
                 break;
         }
@@ -1211,7 +1213,7 @@ public sealed class SaveAsPickerEditsTests : IAsyncDisposable
         var vm = await NewPackageWithCommittedEditAsync();
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var clipboard = new GatedHelperClipboard(result.Task);
-        vm.HelperClipboard = clipboard;
+        vm.Clipboard = clipboard;
         var helper = vm.ExecuteHelperAsync(new HelperInstance(
             new HelperDefinition { Id = "test", Label = "Test helper", Command = "sh", Arguments = "-c \"exit 0\"" },
             StblKey.ResourceType, 0, 1));

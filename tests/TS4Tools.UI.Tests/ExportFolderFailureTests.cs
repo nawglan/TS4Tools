@@ -27,6 +27,7 @@ public sealed class ExportFolderFailureTests : IDisposable
     private readonly FakeDialogService _dialogs = new();
     private readonly MockFileSystemService _fileSystem = new();
     private readonly FakeResourceOpsDialogService _ops = new();
+    private readonly FakeClipboardService _clipboard = new();
     private readonly string? _savedExportPath = SettingsService.Instance.Settings.LastExportPath;
 
     public ExportFolderFailureTests() => Directory.CreateDirectory(_tempDir);
@@ -97,7 +98,7 @@ public sealed class ExportFolderFailureTests : IDisposable
 
     private async Task<MainWindowViewModel> OpenSelectedAsync(string path)
     {
-        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = _ops };
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = _ops, Clipboard = _clipboard };
         await vm.OpenRecentFileCommand.ExecuteAsync(path);
         vm.HasOpenPackage.Should().BeTrue();
         foreach (var row in vm.Resources.ToList()) vm.SelectedResources.Add(row);
@@ -562,7 +563,7 @@ public sealed class ExportFolderFailureTests : IDisposable
             "Copy List puts the name and the cause of each failed file on the clipboard.");
         message.Should().NotContain(Path.GetFileName(OutFile(10)), "the dialog lists the first 10 files only");
 
-        var clipboard = _ops.ClipboardText;
+        var clipboard = _clipboard.Text;
         clipboard.Should().NotBeNull();
         clipboard.Should().StartWith($"12 of 12 files could not be written to {OutDir}.");
         for (var i = 0; i < 12; i++)
@@ -589,8 +590,8 @@ public sealed class ExportFolderFailureTests : IDisposable
         await vm.ExportToFolderCommand.ExecuteAsync(null);
 
         _ops.Choices.Should().ContainSingle();
-        _ops.Calls.Should().NotContain(nameof(_ops.SetClipboardTextAsync));
-        _ops.ClipboardText.Should().BeNull();
+        _clipboard.Calls.Should().BeEmpty();
+        _clipboard.Text.Should().BeNull();
         vm.StatusMessage.Should().Be("Exported 0 resources (12 errors)");
         await vm.DisposeAsync();
     }
@@ -613,10 +614,10 @@ public sealed class ExportFolderFailureTests : IDisposable
 
         var message = _ops.Choices.Should().ContainSingle().Which.Message;
         message.Should().Contain("...and 2 more. 1 of them can have left a file with part of the data in the folder.");
-        _ops.ClipboardText.Should().Contain(
+        _clipboard.Text.Should().Contain(
             $"{Path.GetFileName(OutFile(11))}: The network name is no longer available: '{OutFile(11)}' " +
             "A file with part of the data is still in the folder.");
-        _ops.ClipboardText.Should().NotContain($"'{OutFile(10)}' A file with part of the data", "the partial file was deleted");
+        _clipboard.Text.Should().NotContain($"'{OutFile(10)}' A file with part of the data", "the partial file was deleted");
         await vm.DisposeAsync();
     }
 
@@ -634,7 +635,7 @@ public sealed class ExportFolderFailureTests : IDisposable
         var vm = await OpenSelectedAsync(path);
         _ops.ExportFolders.Enqueue(OutDir);
         FailEveryWriteWithTwoCauses();
-        _ops.ClipboardTextErrors.Enqueue(new TimeoutException("The clipboard is busy."));
+        _clipboard.FailNext(nameof(IClipboardService.SetTextAsync), new TimeoutException("The clipboard is busy."));
         _ops.ChoiceAnswers.Enqueue(0);
         _ops.ChoiceAnswers.Enqueue(0);
         _ops.ChoiceAnswer = 1;
@@ -645,7 +646,7 @@ public sealed class ExportFolderFailureTests : IDisposable
         _ops.Choices[1].Message.Should().Be(
             "The list could not be copied to the clipboard: The clipboard is busy.\n\n" + _ops.Choices[0].Message);
         _ops.Choices[1].Options.Should().Equal("_Copy List", "Close");
-        _ops.ClipboardText.Should().StartWith($"12 of 12 files could not be written to {OutDir}.")
+        _clipboard.Text.Should().StartWith($"12 of 12 files could not be written to {OutDir}.")
             .And.Contain(Path.GetFileName(OutFile(11)));
         vm.StatusMessage.Should().Be("Copied the list of 12 failed files to the clipboard. Exported 0 resources (12 errors)");
         await vm.DisposeAsync();
@@ -660,8 +661,8 @@ public sealed class ExportFolderFailureTests : IDisposable
         var vm = await OpenSelectedAsync(path);
         _ops.ExportFolders.Enqueue(OutDir);
         FailEveryWriteWithTwoCauses();
-        // No clipboard: what the clipboard seam throws then (issue #257).
-        _ops.ClipboardTextErrors.Enqueue(noClipboard
+        // No clipboard: what the clipboard service throws then (issue #257).
+        _clipboard.FailNext(nameof(IClipboardService.SetTextAsync), noClipboard
             ? new InvalidOperationException(ClipboardCall.NotAvailable)
             : new TimeoutException("The clipboard is busy."));
         _ops.ChoiceAnswers.Enqueue(0);
@@ -670,7 +671,7 @@ public sealed class ExportFolderFailureTests : IDisposable
         await vm.ExportToFolderCommand.ExecuteAsync(null);
 
         _ops.Choices.Should().HaveCount(2);
-        _ops.ClipboardText.Should().BeNull();
+        _clipboard.Text.Should().BeNull();
         vm.StatusMessage.Should().Be(
             "The list of failed files could not be copied to the clipboard. Exported 0 resources (12 errors)");
         await vm.DisposeAsync();
@@ -697,7 +698,7 @@ public sealed class ExportFolderFailureTests : IDisposable
 
         WriteAttempts().Should().HaveCount(17);
         _ops.Choices.Should().ContainSingle();
-        _ops.ClipboardText.Should().NotBeNull();
+        _clipboard.Text.Should().NotBeNull();
         vm.StatusMessage.Should().Be(
             "Copied the list of 17 failed files to the clipboard. " +
             "Export stopped after 5 failures in a row with the same cause. 0 of 20 files written; 3 not tried.");
@@ -723,7 +724,7 @@ public sealed class ExportFolderFailureTests : IDisposable
 
         WriteAttempts().Should().HaveCount(12);
         _ops.Choices.Should().ContainSingle();
-        _ops.ClipboardText.Should().NotBeNull();
+        _clipboard.Text.Should().NotBeNull();
         vm.StatusMessage.Should().Be(
             $"Copied the list of 12 failed files to the clipboard. Stopped. 0 of 14 files written to {OutDir} (12 errors).");
         await vm.DisposeAsync();
@@ -750,7 +751,7 @@ public sealed class ExportFolderFailureTests : IDisposable
         message.Should().Contain(
             $"...and {count - ExportFailureReport.ExportFailuresListed:N0} more. " +
             "1 of them can have left a file with part of the data in the folder.");
-        _ops.ClipboardText!.TrimEnd().Should().EndWith("...and 2 more.");
+        _clipboard.Text!.TrimEnd().Should().EndWith("...and 2 more.");
         vm.StatusMessage.Should().Be(
             $"Copied the list of the first {kept:N0} of {count:N0} failed files to the clipboard. " +
             $"Exported 0 resources ({count:N0} errors)");
@@ -769,7 +770,7 @@ public sealed class ExportFolderFailureTests : IDisposable
         await vm.ExportToFolderCommand.ExecuteAsync(null);
 
         _ops.Choices.Should().BeEmpty();
-        _ops.Calls.Should().NotContain(nameof(_ops.SetClipboardTextAsync));
+        _clipboard.Calls.Should().BeEmpty();
         _ops.Messages.Should().ContainSingle().Which.Should().NotContain("more").And.NotContain("Copy List");
         vm.StatusMessage.Should().Be("Exported 0 resources (10 errors)");
         await vm.DisposeAsync();

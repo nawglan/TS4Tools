@@ -1065,7 +1065,7 @@ public sealed class BusyStateTests : IDisposable
         var vm = await OpenAsync(path);
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var clipboard = new GatedHelperClipboard(result.Task);
-        vm.HelperClipboard = clipboard;
+        vm.Clipboard = clipboard;
         vm.SelectedResource = vm.Resources[0];
         await vm.PendingSelectionTask;
         var oldKey = vm.Resources[0].Key;
@@ -1112,7 +1112,7 @@ public sealed class BusyStateTests : IDisposable
         var vm = await OpenAsync(path);
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var clipboard = new GatedHelperClipboard(result.Task);
-        vm.HelperClipboard = clipboard;
+        vm.Clipboard = clipboard;
         vm.SelectedResource = vm.Resources[0];
         await vm.PendingSelectionTask;
         var key = vm.Resources[0].Key;
@@ -1151,7 +1151,7 @@ public sealed class BusyStateTests : IDisposable
         var path = await CreatePackageFileAsync(1);
         var vm = await OpenAsync(path);
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        vm.HelperClipboard = new GatedHelperClipboard(result.Task);
+        vm.Clipboard = new GatedHelperClipboard(result.Task);
         vm.SelectedResource = vm.Resources[0];
         await vm.PendingSelectionTask;
         var key = vm.Resources[0].Key;
@@ -1192,7 +1192,7 @@ public sealed class BusyStateTests : IDisposable
         var vm = await OpenAsync(path);
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var clipboard = new GatedHelperClipboard(result.Task);
-        vm.HelperClipboard = clipboard;
+        vm.Clipboard = clipboard;
         vm.SelectedResource = vm.Resources[0];
         await vm.PendingSelectionTask;
         var key = vm.Resources[0].Key;
@@ -1230,7 +1230,7 @@ public sealed class BusyStateTests : IDisposable
         var vm = await OpenAsync(path);
         vm.SaveSettingsAsync = MainWindowViewModel.NoSettingsSave;
         var clipboard = new GatedHelperClipboard(result.Task);
-        vm.HelperClipboard = clipboard;
+        vm.Clipboard = clipboard;
         vm.SelectedResource = vm.Resources[0];
         await vm.PendingSelectionTask;
         vm.ToggleCompressedCommand.Execute(null); // an unsaved change: the close asks to save
@@ -1294,7 +1294,7 @@ public sealed class BusyStateTests : IDisposable
         var vm = await OpenAsync(path);
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var clipboard = new GatedHelperClipboard(result.Task);
-        vm.HelperClipboard = clipboard;
+        vm.Clipboard = clipboard;
         vm.SelectedResource = vm.Resources[0];
         await vm.PendingSelectionTask;
         var helper = vm.ExecuteHelperAsync(new HelperInstance(
@@ -1491,14 +1491,6 @@ public sealed class BusyStateTests : IDisposable
         (await saved.GetResourceDataAsync(entry)).ToArray().Should().Equal(9, 9);
     }
 
-    /// <summary>A clipboard whose read of the helper's result runs <paramref name="read"/>.</summary>
-    private sealed class ReadingClipboard(Func<Task<byte[]?>> read) : IHelperClipboard
-    {
-        public Task SetResourceAsync(byte[] data) => Task.CompletedTask;
-
-        public Task<byte[]?> TryGetResourceAsync() => read();
-    }
-
     [Fact]
     public async Task CloseWindow_WhileTheResultOfAHelperThatEndedIsRead_TheCloseIsRefused()
     {
@@ -1508,11 +1500,14 @@ public sealed class BusyStateTests : IDisposable
         var vm = await OpenAsync(path);
         vm.SaveSettingsAsync = MainWindowViewModel.NoSettingsSave;
         bool? canClose = null;
-        vm.HelperClipboard = new ReadingClipboard(async () =>
+        vm.Clipboard = new FakeClipboardService
         {
-            canClose = await vm.PrepareWindowCloseAsync();
-            return [9, 9];
-        });
+            OnGetHelperData = async () =>
+            {
+                canClose = await vm.PrepareWindowCloseAsync();
+                return [9, 9];
+            }
+        };
         vm.SelectedResource = vm.Resources[0];
         await vm.PendingSelectionTask;
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
@@ -1626,7 +1621,7 @@ public sealed class BusyStateTests : IDisposable
         var vm = await OpenAsync(path);
         var result = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var clipboard = new GatedHelperClipboard(result.Task);
-        vm.HelperClipboard = clipboard;
+        vm.Clipboard = clipboard;
         vm.SelectedResource = vm.Resources[0];
         await vm.PendingSelectionTask;
         var key = vm.Resources[0].Key;

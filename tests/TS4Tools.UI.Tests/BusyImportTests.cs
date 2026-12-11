@@ -29,9 +29,15 @@ public sealed class BusyImportTests : IDisposable
     private readonly FakeDialogService _dialogs = new();
     private readonly MockFileSystemService _fileSystem = new();
     private readonly FakeResourceOpsDialogService _ops = new();
+    private readonly FakeClipboardService _clipboard;
     private readonly bool _promptDbcAutosave = SettingsService.Instance.Settings.PromptDbcAutosave;
 
-    public BusyImportTests() => Directory.CreateDirectory(_tempDir);
+    public BusyImportTests()
+    {
+        // One list of calls for the dialogs and the clipboard: a refused command must make no call of either.
+        _clipboard = new FakeClipboardService(_ops.Calls);
+        Directory.CreateDirectory(_tempDir);
+    }
 
     public void Dispose()
     {
@@ -72,7 +78,7 @@ public sealed class BusyImportTests : IDisposable
 
     private async Task<MainWindowViewModel> OpenAsync(string path)
     {
-        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = _ops };
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = _ops, Clipboard = _clipboard };
         await vm.OpenRecentFileCommand.ExecuteAsync(path);
         vm.HasOpenPackage.Should().BeTrue();
         return vm;
@@ -113,7 +119,7 @@ public sealed class BusyImportTests : IDisposable
 
         // Execute does not check CanExecute: this is the second line of defense.
         // The pickers have answers queued, so that a command that got past its check would import something.
-        _ops.ClipboardFiles = [otherPath];
+        _clipboard.Files = [otherPath];
         _ops.Packages.Enqueue([otherPath]);
         _ops.ImportFiles.Enqueue([otherPath]);
         _ops.ThumbnailFiles = [("other.png", new byte[] { 1 })];
@@ -141,7 +147,7 @@ public sealed class BusyImportTests : IDisposable
         _ops.Packages.Clear();
         _ops.ImportFiles.Clear();
         _ops.ThumbnailFiles = [];
-        _ops.ClipboardFiles = [];
+        _clipboard.Files = [];
         _ops.DbcWarningsShown.Should().Be(dbcWarnings);
         _ops.BatchesShown.Should().HaveCount(batches);
         _ops.DetailsShown.Should().HaveCount(details);
@@ -306,7 +312,7 @@ public sealed class BusyImportTests : IDisposable
         // the package that was opened again, and each later auto-save must write the chosen file.
         var sources = await CreateSourcesAsync(3);
         var saved = Path.Combine(_tempDir, "saved.package");
-        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = _ops };
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = _ops, Clipboard = _clipboard };
         await vm.NewPackageCommand.ExecuteAsync(null);
         _dialogs.SavePaths.Enqueue(saved);
         _ops.Packages.Enqueue(sources);
@@ -329,7 +335,7 @@ public sealed class BusyImportTests : IDisposable
     {
         var sources = await CreateDbcSourcesAsync(3);
         var saved = Path.Combine(_tempDir, "saved.package");
-        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = _ops };
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = _ops, Clipboard = _clipboard };
         await vm.NewPackageCommand.ExecuteAsync(null);
         SettingsService.Instance.Settings.PromptDbcAutosave = false;
         _dialogs.SavePaths.Enqueue(saved);
@@ -838,7 +844,7 @@ public sealed class BusyImportTests : IDisposable
         // Legacy: FileSaveAs returns false when no file is chosen, ImportPackagesCommon breaks its loop, and
         // ResourceImportAsDbc goes on with the clean up.
         var sources = await CreateDbcSourcesAsync(3);
-        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = _ops };
+        var vm = new MainWindowViewModel(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = _ops, Clipboard = _clipboard };
         await vm.NewPackageCommand.ExecuteAsync(null);
         SettingsService.Instance.Settings.PromptDbcAutosave = false;
         _ops.Packages.Enqueue(sources);

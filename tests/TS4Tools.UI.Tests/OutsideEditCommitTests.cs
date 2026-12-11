@@ -224,7 +224,7 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
         // the one the user edited.
         var path = await CreatePackageFileAsync(2);
         var vm = await OpenAsync(path);
-        vm.HelperClipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>([9, 9]));
+        vm.Clipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>([9, 9]));
         await SelectAsync(vm, 1);
         var first = vm.Resources[0];
         var second = vm.Resources[1];
@@ -343,7 +343,7 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
         {
             ResourceOpsDialogs = _ops,
             SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
-            HelperClipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>([9, 9])),
+            Clipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>([9, 9])),
         };
         await AttachAsync(vm, package, path, readOnly: true);
         await SelectAsync(vm, 0);
@@ -470,7 +470,7 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
         {
             ResourceOpsDialogs = _ops,
             SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
-            HelperClipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>([9, 9])),
+            Clipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>([9, 9])),
         };
         await AttachAsync(vm, package, path, readOnly: true);
         await SelectAsync(vm, 0);
@@ -493,7 +493,7 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
         ResourceKey? key = null)
     {
         var clipboard = new GatedHelperClipboard(result.Task);
-        vm.HelperClipboard = clipboard;
+        vm.Clipboard = clipboard;
         var helper = vm.ExecuteHelperAsync(Helper(key));
         await clipboard.WaitUntilTheHelperRunsAsync(helper, () => vm.StatusMessage);
         return helper;
@@ -505,7 +505,7 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
     /// </summary>
     private async Task CommitHelperEditAsync(MainWindowViewModel vm, byte[] data)
     {
-        vm.HelperClipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>(data));
+        vm.Clipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>(data));
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit);
         await vm.ExecuteHelperAsync(Helper());
         await vm.PendingSelectionTask;
@@ -811,7 +811,7 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
         {
             ResourceOpsDialogs = _ops,
             SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
-            HelperClipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>([9, 9])),
+            Clipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>([9, 9])),
         };
         await AttachAsync(vm, package, path, readOnly: false);
         await SelectAsync(vm, 0);

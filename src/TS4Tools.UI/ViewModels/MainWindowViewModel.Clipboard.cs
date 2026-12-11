@@ -16,6 +16,18 @@ namespace TS4Tools.UI.ViewModels;
 /// </remarks>
 public partial class MainWindowViewModel
 {
+    private IClipboardService? _clipboard;
+
+    /// <summary>
+    /// The clipboard of every command of the main window: text, the image of the preview, copied resources, files and
+    /// the data of a helper (issue #260). Settable so that tests can script it.
+    /// </summary>
+    internal IClipboardService Clipboard
+    {
+        get => _clipboard ?? AvaloniaClipboardService.Instance;
+        set => _clipboard = value;
+    }
+
     /// <summary>
     /// Runs a copy to the clipboard. When it cannot run (no clipboard, or the clipboard throws), it shows a message
     /// with the cause and returns false.

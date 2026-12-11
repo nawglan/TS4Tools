@@ -41,7 +41,8 @@ public enum ExportDuplicatesPromptResult
 
 /// <summary>
 /// User interaction needed by the resource operations (add, import, export, copy/paste, details),
-/// abstracted so the operations can be tested without UI.
+/// abstracted so the operations can be tested without UI. The clipboard is not here: see
+/// <see cref="IClipboardService"/> (issue #260).
 /// </summary>
 public interface IResourceOpsDialogService
 {
@@ -104,29 +105,4 @@ public interface IResourceOpsDialogService
 
     /// <summary>Shows a message.</summary>
     Task ShowMessageAsync(string message, string title);
-
-    // The clipboard calls below keep the contract of every clipboard seam: see the remarks of ClipboardCall (issue #257).
-
-    /// <summary>Puts text on the system clipboard.</summary>
-    /// <remarks>Throws as <see cref="ClipboardCall"/> says.</remarks>
-    Task SetClipboardTextAsync(string text);
-
-    /// <summary>Puts copied resources (serialized) and their keys (text) on the system clipboard.</summary>
-    /// <remarks>Throws as <see cref="ClipboardCall"/> says.</remarks>
-    Task SetClipboardResourcesAsync(byte[] payload, string keysText);
-
-    /// <summary>Gets copied resources (serialized) from the system clipboard, or null when it holds none.</summary>
-    /// <remarks>Throws as <see cref="ClipboardCall"/> says. Null also when the platform cannot hold that kind of data
-    /// (<see cref="ClipboardCall.ReadOrNoDataAsync"/>).</remarks>
-    Task<byte[]?> GetClipboardResourcesAsync();
-
-    /// <summary>Gets file paths from the system clipboard; empty when it holds none.</summary>
-    /// <remarks>Throws as <see cref="ClipboardCall"/> says. Empty also when the platform cannot hold file paths
-    /// (<see cref="ClipboardCall.ReadOrNoDataAsync"/>).</remarks>
-    Task<IReadOnlyList<string>> GetClipboardFilesAsync();
-
-    /// <summary>Gets the text on the system clipboard, or null when it holds none.</summary>
-    /// <remarks>Throws as <see cref="ClipboardCall"/> says. It passes on every exception, also a
-    /// <see cref="NotSupportedException"/>.</remarks>
-    Task<string?> GetClipboardTextAsync();
 }

@@ -345,7 +345,7 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         await SelectAsync(vm, DamagedKey);
         var row = vm.SelectedResource!;
         vm.IsResourceDirty = true;
-        vm.HelperClipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>(StringTable("from the helper")));
+        vm.Clipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>(StringTable("from the helper")));
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the data of the helper
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the edits: nothing can be written
 
@@ -733,7 +733,7 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         await SelectAsync(vm, StblKey);
         var row = vm.SelectedResource!;
         EditStringTable(vm, "edited");
-        vm.HelperClipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>(StringTable("from the helper")));
+        vm.Clipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>(StringTable("from the helper")));
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the data of the helper
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the edits in the built-in editor
         var rowsAtTheSecondPrompt = -1;
@@ -777,7 +777,7 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         await SelectAsync(vm, StblKey);
         var row = vm.SelectedResource!;
         EditStringTable(vm, "edited");
-        vm.HelperClipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>(StringTable("from the helper")));
+        vm.Clipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>(StringTable("from the helper")));
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the data of the helper
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the edits in the built-in editor
 
@@ -799,7 +799,7 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         await SelectAsync(vm, StblKey);
         var row = vm.SelectedResource!;
         EditStringTable(vm, "edited");
-        vm.HelperClipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>(helperData));
+        vm.Clipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>(helperData));
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the data of the helper
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Cancel); // the edits in the built-in editor
 
@@ -822,7 +822,7 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         await SelectAsync(vm, StblKey);
         var row = vm.SelectedResource!;
         EditStringTable(vm, "edited");
-        vm.HelperClipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>(helperData));
+        vm.Clipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>(helperData));
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Commit); // the data of the helper
         _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard); // the edits in the built-in editor
         _dialogs.WhileCommitPromptIsShown = () =>
@@ -1359,7 +1359,7 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         var vm = await OpenAsync(await CreatePackageFileAsync());
         await SelectAsync(vm, StblKey);
         var row = vm.SelectedResource!;
-        vm.HelperClipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>(helperData));
+        vm.Clipboard = new GatedHelperClipboard(Task.FromResult<byte[]?>(helperData));
         _dialogs.CommitAnswers.Enqueue(answer);
 
         await vm.ExecuteHelperAsync(Helper());

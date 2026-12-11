@@ -28,6 +28,7 @@ public sealed class ClipboardFailureTests
     private static readonly ResourceKey HelperKey = new(0x00AA0001, 0, 0x42);
 
     private readonly FakeResourceOpsDialogService _ops = new();
+    private readonly FakeClipboardService _clipboard = new();
     private readonly FakeDialogService _dialogs = new();
 
     /// <summary>The two ways a clipboard call fails: no clipboard, and a clipboard that throws.</summary>
@@ -39,31 +40,16 @@ public sealed class ClipboardFailureTests
 
     private static string Cause(string kind) => kind == "none" ? ClipboardCall.NotAvailable : "held by another program";
 
-    private sealed class FailingPreviewClipboard(Exception error) : IPreviewClipboard
-    {
-        public Task SetTextAsync(string text) => Task.FromException(error);
-
-        public Task SetBitmapAsync(Bitmap bitmap) => Task.FromException(error);
-    }
-
-    private sealed class FailingHelperClipboard(Exception? writeError, Exception? readError) : IHelperClipboard
-    {
-        public Task SetResourceAsync(byte[] data) => writeError == null ? Task.CompletedTask : Task.FromException(writeError);
-
-        public Task<byte[]?> TryGetResourceAsync() =>
-            readError == null ? Task.FromResult<byte[]?>([9, 9]) : Task.FromException<byte[]?>(readError);
-    }
-
-    private async Task<MainWindowViewModel> CreateAsync(IPreviewClipboard? previewClipboard = null)
+    private async Task<MainWindowViewModel> CreateAsync()
     {
         var package = DbpfPackage.CreateNew();
         var text = new TextResource(TextKey, ReadOnlyMemory<byte>.Empty) { Text = "line one\nline two" };
         package.AddResource(TextKey, text.Data);
         var vm = new MainWindowViewModel(new MockFileSystemService(), _dialogs, model => new Border { DataContext = model })
         {
-            ResourceOpsDialogs = _ops
+            ResourceOpsDialogs = _ops,
+            Clipboard = _clipboard
         };
-        if (previewClipboard != null) vm.PreviewClipboard = previewClipboard;
         await vm.AttachPackageAsync(package, "");
         vm.SelectedResource = vm.Resources.Single(r => r.Key == TextKey);
         await vm.PendingSelectionTask;
@@ -77,11 +63,11 @@ public sealed class ClipboardFailureTests
     public async Task CopyResourceKey_ClipboardFails_ShowsAMessageWithTheKey_AndTheStatusSaysItWasNotCopied(string kind)
     {
         var vm = await CreateAsync();
-        _ops.ClipboardErrors.Enqueue(Failure(kind));
+        _clipboard.FailNext(nameof(IClipboardService.SetTextAsync), Failure(kind));
 
         await vm.CopyResourceKeyCommand.ExecuteAsync(null);
 
-        _ops.ClipboardText.Should().BeNull();
+        _clipboard.Text.Should().BeNull();
         _ops.Messages.Should().ContainSingle().Which.Should()
             .Contain("could not be copied to the clipboard").And.Contain(Cause(kind))
             .And.EndWith("0x03B33DDF-0x00000000-0x0000000000003333", "the user can still read the key");
@@ -93,11 +79,11 @@ public sealed class ClipboardFailureTests
     public async Task CopyResource_ClipboardFails_ShowsAMessage_AndKeepsNoCopy(string kind)
     {
         var vm = await CreateAsync();
-        _ops.ClipboardErrors.Enqueue(Failure(kind));
+        _clipboard.FailNext(nameof(IClipboardService.SetResourcesAsync), Failure(kind));
 
         await vm.CopyResourceCommand.ExecuteAsync(null);
 
-        _ops.ClipboardPayload.Should().BeNull();
+        _clipboard.Resources.Should().BeNull();
         _ops.Messages.Should().ContainSingle().Which.Should()
             .Contain("could not be copied to the clipboard").And.Contain(Cause(kind));
         vm.StatusMessage.Should().NotStartWith("Copied").And.Contain("could not be copied");
@@ -108,7 +94,8 @@ public sealed class ClipboardFailureTests
     [MemberData(nameof(Failures))]
     public async Task CopyPreview_ClipboardFails_ShowsAMessage_AndTheStatusSaysItWasNotCopied(string kind)
     {
-        var vm = await CreateAsync(new FailingPreviewClipboard(Failure(kind)));
+        var vm = await CreateAsync();
+        _clipboard.FailNext(nameof(IClipboardService.SetTextAsync), Failure(kind));
         vm.SelectedTextFinder = _ => null;
 
         await vm.CopyPreviewCommand.ExecuteAsync(null);
@@ -123,7 +110,7 @@ public sealed class ClipboardFailureTests
     {
         var vm = await CreateAsync();
         vm.StatusMessage = "A status";
-        _ops.ClipboardErrors.Enqueue(Failure("none"));
+        _clipboard.FailNext(nameof(IClipboardService.SetTextAsync), Failure("none"));
 
         await vm.CopyStatusCommand.ExecuteAsync(null);
 
@@ -144,7 +131,7 @@ public sealed class ClipboardFailureTests
         await vm.CopyResourceCommand.ExecuteAsync(null);
         vm.HasClipboardResource.Should().BeTrue();
         var before = vm.Resources.Count;
-        _ops.ClipboardErrors.Enqueue(Failure(kind));
+        _clipboard.FailNext(nameof(IClipboardService.GetResourcesAsync), Failure(kind));
 
         await vm.PasteResourceCommand.ExecuteAsync(null);
 
@@ -163,13 +150,13 @@ public sealed class ClipboardFailureTests
         var vm = await CreateAsync();
         await vm.CopyResourceCommand.ExecuteAsync(null);
         vm.HasClipboardResource.Should().BeTrue("a fallback to the copy of this session would paste it");
-        _ops.ClipboardPayload = null;
-        _ops.ClipboardErrorsByCall[nameof(FakeResourceOpsDialogService.GetClipboardFilesAsync)] = Failure(kind);
+        _clipboard.Resources = null;
+        _clipboard.FailNext(nameof(IClipboardService.GetFilesAsync), Failure(kind));
         var before = vm.Resources.Count;
 
         await vm.PasteResourceCommand.ExecuteAsync(null);
 
-        _ops.Calls.Should().Contain(nameof(FakeResourceOpsDialogService.GetClipboardFilesAsync));
+        _clipboard.Calls.Should().Contain(nameof(IClipboardService.GetFilesAsync));
         _ops.DetailsShown.Should().BeEmpty("the clipboard may hold files that the user wants, not the older copy");
         _ops.BatchesShown.Should().BeEmpty();
         vm.Resources.Should().HaveCount(before);
@@ -182,7 +169,7 @@ public sealed class ClipboardFailureTests
     public async Task FilterPasteKey_FillsTheFilterFromTheKeyOnTheClipboard()
     {
         var vm = await CreateAsync();
-        _ops.ClipboardText = "0x220557DA-0x00000001-0x0000000000001111";
+        _clipboard.Text = "0x220557DA-0x00000001-0x0000000000001111";
 
         await vm.FilterPasteKeyCommand.ExecuteAsync(null);
 
@@ -197,7 +184,7 @@ public sealed class ClipboardFailureTests
     {
         var vm = await CreateAsync();
         var type = vm.Filter[BrowserColumns.Type].EntryText;
-        _ops.ClipboardErrors.Enqueue(Failure(kind));
+        _clipboard.FailNext(nameof(IClipboardService.GetTextAsync), Failure(kind));
 
         await vm.FilterPasteKeyCommand.ExecuteAsync(null);
 
@@ -214,13 +201,13 @@ public sealed class ClipboardFailureTests
         new HelperDefinition { Id = "test", Label = "Test helper", Command = "sh", Arguments = "-c \"exit 0\"" },
         HelperKey.ResourceType, 0, 1);
 
-    private async Task<(MainWindowViewModel Vm, DbpfPackage Package)> CreateHelperAsync(IHelperClipboard clipboard)
+    private async Task<(MainWindowViewModel Vm, DbpfPackage Package)> CreateHelperAsync()
     {
         var package = DbpfPackage.CreateNew();
         package.AddResource(HelperKey, new byte[] { 1, 2, 3 });
         var vm = new MainWindowViewModel(new MockFileSystemService(), _dialogs, model => new Border { DataContext = model })
         {
-            HelperClipboard = clipboard,
+            Clipboard = _clipboard,
             ResourceOpsDialogs = _ops
         };
         await vm.AttachPackageAsync(package, "");
@@ -233,7 +220,8 @@ public sealed class ClipboardFailureTests
     [MemberData(nameof(Failures))]
     public async Task Helper_ClipboardWriteFails_TheStatusGivesTheError_AndNothingChanges(string kind)
     {
-        var (vm, package) = await CreateHelperAsync(new FailingHelperClipboard(Failure(kind), null));
+        var (vm, package) = await CreateHelperAsync();
+        _clipboard.FailNext(nameof(IClipboardService.SetHelperDataAsync), Failure(kind));
 
         await vm.ExecuteHelperAsync(ClipboardHelper());
 
@@ -246,7 +234,9 @@ public sealed class ClipboardFailureTests
     [MemberData(nameof(Failures))]
     public async Task Helper_ClipboardReadFails_TheStatusGivesTheError_AndDoesNotSayNoChanges(string kind)
     {
-        var (vm, package) = await CreateHelperAsync(new FailingHelperClipboard(null, Failure(kind)));
+        var (vm, package) = await CreateHelperAsync();
+        _clipboard.HelperResult = [9, 9];
+        _clipboard.FailNext(nameof(IClipboardService.GetHelperDataAsync), Failure(kind));
 
         await vm.ExecuteHelperAsync(ClipboardHelper());
 
@@ -265,7 +255,9 @@ public sealed class ClipboardFailureTests
     {
         var details = new ResourceDetailsViewModel(useName: true, displayFilename: false, TextKey);
 
-        await details.CopyKeyAsync(_ => Task.FromException(Failure(kind)));
+        _clipboard.FailNext(nameof(IClipboardService.SetTextAsync), Failure(kind));
+
+        await details.CopyKeyAsync(_clipboard);
 
         details.ClipboardMessage.Should().Contain("could not be copied to the clipboard").And.Contain(Cause(kind));
     }
@@ -274,16 +266,13 @@ public sealed class ClipboardFailureTests
     public async Task ResourceDetails_CopyKey_PutsTheKeyOnTheClipboard_AndClearsAnEarlierMessage()
     {
         var details = new ResourceDetailsViewModel(useName: true, displayFilename: false, TextKey);
-        await details.CopyKeyAsync(_ => Task.FromException(Failure("timeout")));
-        string? copied = null;
+        _clipboard.FailNext(nameof(IClipboardService.SetTextAsync), Failure("timeout"));
+        await details.CopyKeyAsync(_clipboard);
+        details.ClipboardMessage.Should().NotBeEmpty();
 
-        await details.CopyKeyAsync(text =>
-        {
-            copied = text;
-            return Task.CompletedTask;
-        });
+        await details.CopyKeyAsync(_clipboard);
 
-        copied.Should().Be("0x03B33DDF-0x00000000-0x0000000000003333");
+        _clipboard.Text.Should().Be("0x03B33DDF-0x00000000-0x0000000000003333");
         details.ClipboardMessage.Should().BeEmpty();
     }
 
@@ -293,7 +282,9 @@ public sealed class ClipboardFailureTests
     {
         var details = new ResourceDetailsViewModel(useName: true, displayFilename: false, TextKey);
 
-        await details.PasteKeyAsync(() => Task.FromException<string?>(Failure(kind)));
+        _clipboard.FailNext(nameof(IClipboardService.GetTextAsync), Failure(kind));
+
+        await details.PasteKeyAsync(_clipboard);
 
         details.Key.Should().Be(TextKey);
         details.ClipboardMessage.Should().Contain("could not be read").And.Contain(Cause(kind));
@@ -305,7 +296,9 @@ public sealed class ClipboardFailureTests
         var details = new ResourceDetailsViewModel(useName: true, displayFilename: false, TextKey);
         var key = new ResourceKey(0x220557DA, 1, 0x1111);
 
-        await details.PasteKeyAsync(() => Task.FromResult<string?>("0x220557DA-0x00000001-0x0000000000001111"));
+        _clipboard.Text = "0x220557DA-0x00000001-0x0000000000001111";
+
+        await details.PasteKeyAsync(_clipboard);
 
         details.Key.Should().Be(key);
         details.ClipboardMessage.Should().BeEmpty();
@@ -313,26 +306,23 @@ public sealed class ClipboardFailureTests
 
     #endregion
 
-    #region Seams with no clipboard
+    #region The service with no clipboard
 
     [Fact]
-    public async Task Seams_WithNoMainWindow_ThrowOnEveryCall_InsteadOfDoingNothing()
+    public async Task Service_WithNoMainWindow_ThrowsOnEveryCall_InsteadOfDoingNothing()
     {
         AvaloniaStorageService.Instance.MainWindow.Should().BeNull("the test runs without an application window");
-        var service = ResourceOpsDialogService.Instance;
-        var preview = new AvaloniaPreviewClipboard();
-        var helper = new AvaloniaHelperClipboard();
+        var service = AvaloniaClipboardService.Instance;
 
         List<Func<Task>> calls =
         [
-            () => service.SetClipboardTextAsync("x"),
-            () => service.SetClipboardResourcesAsync([1], "x"),
-            () => service.GetClipboardResourcesAsync(),
-            () => service.GetClipboardFilesAsync(),
-            () => service.GetClipboardTextAsync(),
-            () => preview.SetTextAsync("x"),
-            () => helper.SetResourceAsync([1]),
-            () => helper.TryGetResourceAsync()
+            () => service.SetTextAsync("x"),
+            () => service.GetTextAsync(),
+            () => service.SetResourcesAsync([1], "x"),
+            () => service.GetResourcesAsync(),
+            () => service.GetFilesAsync(),
+            () => service.SetHelperDataAsync([1]),
+            () => service.GetHelperDataAsync()
         ];
 
         foreach (var call in calls)
@@ -342,17 +332,55 @@ public sealed class ClipboardFailureTests
     }
 
     [Fact]
-    public Task PreviewSeam_SetBitmap_WithNoMainWindow_Throws() => HeadlessSession.RunAsync<HeadlessSession.PlainApp>(async () =>
+    public Task Service_SetBitmap_WithNoMainWindow_Throws() => HeadlessSession.RunAsync<HeadlessSession.PlainApp>(async () =>
     {
         // A bitmap needs the platform, so this call runs in a headless session, which has no main window either.
         AvaloniaStorageService.Instance.MainWindow.Should().BeNull();
         using var stream = new MemoryStream(HeadlessSession.Png(2, 2, SkiaSharp.SKColors.Red));
         using var bitmap = new Bitmap(stream);
 
-        Func<Task> copy = () => new AvaloniaPreviewClipboard().SetBitmapAsync(bitmap);
+        Func<Task> copy = () => AvaloniaClipboardService.Instance.SetBitmapAsync(bitmap);
 
         (await copy.Should().ThrowAsync<InvalidOperationException>()).WithMessage(ClipboardCall.NotAvailable);
     });
+
+    #endregion
+
+    #region The service on the clipboard of a window
+
+    [Fact]
+    public Task Service_OfAWindow_WritesAndReadsEachKindOfData() => HeadlessSession.RunAsync<HeadlessSession.PlainApp>(async () =>
+    {
+        // The real service on the clipboard of the headless platform: the two dialogs use the service this way
+        // (Resource Details and Search, issue #260).
+        var window = new Window();
+        window.Show();
+        try
+        {
+            var service = AvaloniaClipboardService.Of(window);
+
+            await service.SetTextAsync("some text");
+            (await service.GetTextAsync()).Should().Be("some text");
+            (await service.GetResourcesAsync()).Should().BeNull("the clipboard holds text only");
+            (await service.GetFilesAsync()).Should().BeEmpty();
+
+            await service.SetResourcesAsync([1, 2, 3], "the keys");
+            (await service.GetResourcesAsync()).Should().Equal(1, 2, 3);
+            (await service.GetTextAsync()).Should().Be("the keys", "Copy Resource puts the keys beside the resources");
+
+            await service.SetHelperDataAsync([4, 5]);
+            (await service.GetHelperDataAsync()).Should().Equal(4, 5);
+            (await service.GetResourcesAsync()).Should().BeNull("a write replaces what the clipboard holds");
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    #endregion
+
+    #region ClipboardCall
 
     [Fact]
     public async Task ClipboardCall_ReadOrNoData_AnswersNoData_WhenThePlatformCannotHoldTheData()

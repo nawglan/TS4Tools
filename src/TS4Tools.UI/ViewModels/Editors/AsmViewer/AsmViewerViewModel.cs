@@ -50,7 +50,7 @@ public sealed partial class AsmViewerViewModel : ObservableObject
     private readonly AsmDocument? _viewDocument;
     private readonly AsmEditSession? _session;
     private readonly ulong? _instance;
-    private readonly IPreviewClipboard? _clipboard;
+    private readonly IClipboardService? _clipboard;
     private readonly string _baseTitle;
     private readonly Dictionary<string, AsmState> _states = new(StringComparer.Ordinal);
     private IReadOnlyList<AsmConnection> _connections = [];
@@ -98,7 +98,7 @@ public sealed partial class AsmViewerViewModel : ObservableObject
     /// <param name="clips">The clips of the package and, when it was scanned, of the game.</param>
     /// <param name="instance">The instance ID of the resource, for the hash check of the name (ASM060), or null.</param>
     /// <param name="clipboard">The clipboard for Copy as Mermaid, or null when there is none.</param>
-    public AsmViewerViewModel(AsmDocument document, string title, AsmClipIndex clips, ulong? instance = null, IPreviewClipboard? clipboard = null)
+    public AsmViewerViewModel(AsmDocument document, string title, AsmClipIndex clips, ulong? instance = null, IClipboardService? clipboard = null)
         : this(null, document ?? throw new ArgumentNullException(nameof(document)), instance, title, clips, NoDialogs.Instance, null, false, clipboard)
     {
     }
@@ -118,14 +118,14 @@ public sealed partial class AsmViewerViewModel : ObservableObject
     /// </param>
     /// <param name="clipboard">The clipboard for Copy as Mermaid, or null when there is none.</param>
     public AsmViewerViewModel(AsmEditSession session, string title, AsmClipIndex clips, IAsmEditorDialogs? dialogs,
-        IAsmSaveTarget? saveTarget, bool editable, IPreviewClipboard? clipboard = null)
+        IAsmSaveTarget? saveTarget, bool editable, IClipboardService? clipboard = null)
         : this(session ?? throw new ArgumentNullException(nameof(session)), null, session.Instance, title, clips, dialogs ?? NoDialogs.Instance,
             saveTarget, editable, clipboard)
     {
     }
 
     private AsmViewerViewModel(AsmEditSession? session, AsmDocument? document, ulong? instance, string title, AsmClipIndex clips,
-        IAsmEditorDialogs dialogs, IAsmSaveTarget? saveTarget, bool editable, IPreviewClipboard? clipboard)
+        IAsmEditorDialogs dialogs, IAsmSaveTarget? saveTarget, bool editable, IClipboardService? clipboard)
     {
         ArgumentNullException.ThrowIfNull(title);
         ArgumentNullException.ThrowIfNull(clips);

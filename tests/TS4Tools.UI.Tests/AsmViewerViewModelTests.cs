@@ -1,6 +1,7 @@
 using Avalonia.Media.Imaging;
 using AwesomeAssertions;
 using TS4Tools.UI.Services;
+using TS4Tools.UI.Tests.Mocks;
 using TS4Tools.UI.ViewModels.Editors.AsmViewer;
 using TS4Tools.Wrappers;
 using TS4Tools.Wrappers.Hashing;
@@ -64,25 +65,12 @@ public sealed class AsmViewerViewModelTests
     // By default, every clip of the fixture is in the package, so that the clip check adds no problem.
     private static readonly AsmClipIndex AllClips = new([Id("c_wave_x"), Id("a_wave_x"), Id("a_bow_x"), Id("a_bow2_x")], new Dictionary<ulong, string>());
 
-    private static AsmViewerViewModel Open(string xml, IPreviewClipboard? clipboard = null, AsmClipIndex? clips = null, ulong? instance = null) =>
+    private static AsmViewerViewModel Open(string xml, IClipboardService? clipboard = null, AsmClipIndex? clips = null, ulong? instance = null) =>
         new(AsmDocument.Parse(Encoding.UTF8.GetBytes(xml)), "02D5DF13:00000000:0123456789ABCDEF", clips ?? AllClips, instance, clipboard);
 
     /// <summary>An item and all items below it.</summary>
     private static IEnumerable<AsmTreeItemViewModel> Flatten(IEnumerable<AsmTreeItemViewModel> items) =>
         items.SelectMany(i => new[] { i }.Concat(Flatten(i.Children)));
-
-    private sealed class FakeClipboard : IPreviewClipboard
-    {
-        public string? Text { get; private set; }
-
-        public Task SetTextAsync(string text)
-        {
-            Text = text;
-            return Task.CompletedTask;
-        }
-
-        public Task SetBitmapAsync(Bitmap bitmap) => throw new NotSupportedException();
-    }
 
     [Fact]
     public void Nodes_AreEntryTheStatesAndExit_WithTheirClips()
@@ -245,7 +233,7 @@ public sealed class AsmViewerViewModelTests
     [Fact]
     public async Task CopyMermaid_PutsTheGraphTextOnTheClipboard_AndZoomHasLimits()
     {
-        var clipboard = new FakeClipboard();
+        var clipboard = new FakeClipboardService();
         var vm = Open(Machine, clipboard);
         await vm.CopyMermaidCommand.ExecuteAsync(null);
         clipboard.Text.Should().Be(AsmGraph.ToMermaid(AsmDocument.Parse(Encoding.UTF8.GetBytes(Machine))));

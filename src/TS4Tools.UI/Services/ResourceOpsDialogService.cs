@@ -11,23 +11,15 @@ namespace TS4Tools.UI.Services;
 
 /// <summary>
 /// Avalonia implementation of <see cref="IResourceOpsDialogService"/>: modal dialogs and pickers owned
-/// by the main window, and the system clipboard.
+/// by the main window.
 /// </summary>
 /// <remarks>
 /// Source: legacy_references/Sims4Tools/s4pe/MainForm.Designer.cs lines 191-220 (file dialog titles
-/// and filters) and legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 42-43 (the s4pe
-/// clipboard formats, here a cross-platform application format).
+/// and filters).
 /// </remarks>
 public sealed class ResourceOpsDialogService : IResourceOpsDialogService
 {
     private const string AppName = "TS4Tools";
-
-    /// <summary>
-    /// Clipboard format for copied resources, shared between TS4Tools instances.
-    /// </summary>
-    // Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 42-43 ("x-application/s3pe.batch")
-    private static readonly DataFormat<byte[]> ResourcesFormat =
-        DataFormat.CreateBytesApplicationFormat("ts4tools.resources");
 
     // Source: MainForm.Designer.cs lines 191, 200 ("Exported files (S4_*.*)|S4_*.*|All files (*.*)|*.*")
     private static readonly FilePickerFileType ExportedFilesType = new("Exported files (S4_*.*)") { Patterns = ["S4_*.*"] };
@@ -194,45 +186,6 @@ public sealed class ResourceOpsDialogService : IResourceOpsDialogService
     {
         await ShowButtonsAsync(message, title, ["OK"], defaultIndex: 0, cancelIndex: 0);
     }
-
-    /// <inheritdoc />
-    public async Task SetClipboardTextAsync(string text)
-    {
-        // Throws with no clipboard (issue #257): a silent return made the caller report a copy that did not happen.
-        await ClipboardCall.Require(GetMainWindow()?.Clipboard).SetTextAsync(text);
-    }
-
-    /// <inheritdoc />
-    public async Task SetClipboardResourcesAsync(byte[] payload, string keysText)
-    {
-        var clipboard = ClipboardCall.Require(GetMainWindow()?.Clipboard);
-
-        var item = new DataTransferItem();
-        item.Set(ResourcesFormat, payload);
-        item.SetText(keysText);
-        var data = new DataTransfer();
-        data.Add(item);
-        await clipboard.SetDataAsync(data);
-    }
-
-    /// <inheritdoc />
-    public async Task<byte[]?> GetClipboardResourcesAsync()
-    {
-        var clipboard = ClipboardCall.Require(GetMainWindow()?.Clipboard);
-        return await ClipboardCall.ReadOrNoDataAsync(() => clipboard.TryGetValueAsync(ResourcesFormat), null);
-    }
-
-    /// <inheritdoc />
-    public async Task<IReadOnlyList<string>> GetClipboardFilesAsync()
-    {
-        var clipboard = ClipboardCall.Require(GetMainWindow()?.Clipboard);
-        var files = await ClipboardCall.ReadOrNoDataAsync(clipboard.TryGetFilesAsync, null);
-        return files == null ? [] : LocalPaths(files);
-    }
-
-    /// <inheritdoc />
-    public async Task<string?> GetClipboardTextAsync() =>
-        await ClipboardCall.Require(GetMainWindow()?.Clipboard).TryGetTextAsync();
 
     private static List<string> LocalPaths(IEnumerable<IStorageItem> items) => StorageItemPaths.LocalPaths(items);
 

@@ -401,7 +401,7 @@ public partial class SearchWindow : Window, IDisposable
 
         var count = ResultsListBox.SelectedItems.Count;
 
-        var failure = await ClipboardCall.TryAsync(() => ClipboardCall.Require(TopLevel.GetTopLevel(this)?.Clipboard).SetTextAsync(text));
+        var failure = await ClipboardCall.TryAsync(() => AvaloniaClipboardService.Of(this).SetTextAsync(text));
         StatusText.Text = CopyKeysStatus(count, failure);
     }
 
