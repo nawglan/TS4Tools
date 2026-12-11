@@ -184,6 +184,9 @@ public sealed partial class AsmDocument
     /// <summary>
     /// The two instance IDs that a clip resource of this name can have: FNV-64 of the lower-case name, and that value
     /// with the top bit set (the same rule as for tuning instance IDs). The game finds the clip by either one.
+    /// The game stores its own clips under the first value, the hash as it is: no clip of the two base game
+    /// packages that ClipInstanceRealDataTests (TS4Tools.Wrappers.Tests) reads is under the second value when the
+    /// two differ. To store a clip, use the first value.
     /// </summary>
     public static (ulong Hash, ulong WithTopBit) ClipInstancesOf(string clipName)
     {

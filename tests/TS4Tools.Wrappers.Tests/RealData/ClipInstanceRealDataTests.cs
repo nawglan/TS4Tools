@@ -30,7 +30,8 @@ public class ClipInstanceRealDataTests(ITestOutputHelper output)
     /// A deletion record (an entry with no data and the label <see cref="DeletionRecordLabel"/>, by which a delta
     /// build removes a resource of the full build) is not a clip and is left out. The clips whose name starts
     /// with <see cref="AdditivePrefix"/> are the exception to the rule: the game stores them under another instance.
-    /// The test lists them and accepts no other exception.
+    /// The test lists them and accepts no other exception. No clip, an exception or not, is under the second value
+    /// of <see cref="AsmDocument.ClipInstancesOf"/> when it differs from the first.
     /// </summary>
     [Theory]
     [InlineData("Data/Client/ClientFullBuild0.package")]
@@ -41,7 +42,7 @@ public class ClipInstanceRealDataTests(ITestOutputHelper output)
         Assert.SkipUnless(File.Exists(path), $"{relative} not found");
 
         int named = 0, child = 0, topBit = 0, legacy = 0, deleted = 0;
-        List<string> wrong = [], additive = [], unparsed = [];
+        List<string> wrong = [], additive = [], unparsed = [], underSecond = [];
         await using var package = await DbpfPackage.OpenAsync(path);
         foreach (var entry in package.FindAll(e => e.Key.ResourceType == ClipResource.TypeId))
         {
@@ -68,8 +69,11 @@ public class ClipInstanceRealDataTests(ITestOutputHelper output)
                 topBit++;
             if (FNV64CLIP.GetHash(clip.ClipName) == entry.Key.Instance)
                 legacy++;
-            if (AsmDocument.ClipInstancesOf(clip.ClipName).Hash != entry.Key.Instance)
+            var (hash, withTopBit) = AsmDocument.ClipInstancesOf(clip.ClipName);
+            if (hash != entry.Key.Instance)
             {
+                if (withTopBit == entry.Key.Instance)
+                    underSecond.Add($"{clip.ClipName} {entry.Key.Instance:X16}");
                 var known = clip.ClipName.StartsWith(AdditivePrefix, StringComparison.Ordinal);
                 (known ? additive : wrong).Add($"{clip.ClipName} {entry.Key.Instance:X16}");
             }
@@ -80,6 +84,8 @@ public class ClipInstanceRealDataTests(ITestOutputHelper output)
         output.WriteLine($"{additive.Count} clips under another instance: {string.Join(", ", additive)}");
         unparsed.Should().BeEmpty("ClipResource must parse each clip of the package before this test can read "
             + "its name; a clip here is an error of the clip parser, not of the rule for the instance");
+        underSecond.Should().BeEmpty("the game stores no clip under the hash with the top bit set when the hash "
+            + "has no top bit; the summary of AsmDocument.ClipInstancesOf says so");
         wrong.Should().BeEmpty("each clip of the game is under the hash of its lower-case name. A clip here is a "
             + "change of the game data or an error of the rule: look at the names before you add an exception");
         named.Should().BeGreaterThan(9000);
