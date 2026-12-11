@@ -270,11 +270,28 @@ def pose_differences(curves, frame, found):
 
 
 def played_strips(armature):
-    """The NLA strips of the armature that Blender plays: not muted, on a track that is not muted, with NLA on."""
+    """The NLA strips of the armature that Blender plays: not muted, on a track that is not muted, with NLA on. A
+    meta strip (strips that the user made into one group) has no action of its own and plays the strips inside it, so
+    those are listed in its place, at any depth. No test builds a meta strip: Blender makes one only with an operator
+    of the NLA editor, which a background session does not have."""
     data = armature.animation_data
     if data is None or not data.use_nla:
         return []
-    return [strip for track in data.nla_tracks if not track.mute for strip in track.strips if not strip.mute]
+    played = []
+
+    def add(strips):
+        for strip in strips:
+            if strip.mute:
+                continue
+            if strip.type == "META":
+                add(strip.strips)
+            else:
+                played.append(strip)
+
+    for track in data.nla_tracks:
+        if not track.mute:
+            add(track.strips)
+    return played
 
 
 def values_of_strips_alone(armature, curves):
