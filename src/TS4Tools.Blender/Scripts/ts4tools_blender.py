@@ -109,7 +109,12 @@ def find_action(armature, name):
         names = sorted(a.name for a in bpy.data.actions)
         fail("the file has no action '" + name + "'; actions: " + (", ".join(names) if names else "none"))
     data = armature.animation_data or armature.animation_data_create()
-    data.action = action
+    if getattr(data, "use_tweak_mode", False):
+        # In tweak mode Blender shows the action of one NLA strip as the action of the armature, and that action
+        # cannot be changed.
+        fail("the armature '" + armature.name + "' is in NLA tweak mode, so its action cannot be set to '" + name
+             + "'; leave tweak mode in Blender (Tab in the NLA editor) and save the file")
+    set_for_read(data, "action", action, "the action of the armature '" + armature.name + "'")
     assign_slot(armature, data, action, warn=False)
     return action
 
@@ -128,7 +133,7 @@ def assign_slot(armature, data, action, warn):
              + armature.name + "'")
     last = getattr(data, "last_slot_identifier", "")
     slot = next((s for s in fitting if s.identifier == last), fitting[0])
-    data.action_slot = slot
+    set_for_read(data, "action_slot", slot, "the action slot of the armature '" + armature.name + "'")
     if warn:
         print("TS4TOOLS-WARNING: the armature '" + armature.name + "' has no slot of the action '" + action.name
               + "' assigned; the slot '" + slot.identifier + "' is used", flush=True)

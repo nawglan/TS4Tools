@@ -32,6 +32,8 @@
 #                    has half its value (the action of 'rig' still plays over it in full)
 #   drop-hand-curves the action of 'rig' loses its curves for the bone b__R_Hand__ (a strip that was made before
 #                    still has them)
+#   tweak-mode       'rig' is in NLA tweak mode on a strip (use after nla-strip): the action of the armature cannot
+#                    be changed then
 #   time-stretch     the scene has time stretching 100 to 200 (frame 80 then shows the keys of frame 40)
 #   stray-solo       a solo NLA track of 'rig' is removed by a script, which leaves the solo state of the armature
 #                    set, and an empty track is added: Blender then plays no action, and no track is solo
@@ -197,6 +199,17 @@ def drop_hand_curves():
                     bag.fcurves.remove(curve)
 
 
+def tweak_mode():
+    data = rig().animation_data
+    track = data.nla_tracks[0]
+    data.nla_tracks.active = track
+    track.select = True
+    track.strips[0].select = True
+    data.use_tweak_mode = True
+    if not data.use_tweak_mode:
+        fail("tweak mode could not be turned on")
+
+
 def time_stretch():
     render = bpy.context.scene.render
     render.frame_map_old = 100
@@ -240,6 +253,7 @@ CHANGES = {
     "half-influence": half_influence,
     "nla-strip": nla_strip,
     "drop-hand-curves": drop_hand_curves,
+    "tweak-mode": tweak_mode,
     "time-stretch": time_stretch,
     "stray-solo": stray_solo,
     "mute-strips": mute_strips,

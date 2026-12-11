@@ -1629,6 +1629,27 @@ public class BlenderCommandTests
     }
 
     [Fact]
+    public async Task Import_ActionOptionInNlaTweakMode_IsRefusedWithOneLine()
+    {
+        // In tweak mode Blender does not let a script change the action of the armature. Without the check, the run
+        // ended with the last lines of a Python traceback.
+        var (blender, game) = RequireBlenderAndGame();
+        using var scratch = new Scratch();
+        var package = await DancePackageAsync(game, scratch.PathOf("dance.package"));
+        var plain = await ExportDanceAsync(blender, package, scratch.PathOf("dance.blend"));
+        var blend = scratch.PathOf("test.blend");
+        await TestBlendMaker.MakeAsync(blender, plain, blend, "nla-strip", "tweak-mode");
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, DanceKey, "--output",
+            scratch.PathOf("out.package"), "--action", DanceName, "--blender", blender);
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Err.Should().Contain("error: Blender failed: the armature 'rig' is in NLA tweak mode, so its action cannot be set to '" + DanceName + "'; leave tweak mode in Blender")
+            .And.NotContain("Traceback");
+        File.Exists(scratch.PathOf("out.package")).Should().BeFalse();
+    }
+
+    [Fact]
     public async Task Import_SceneWithTimeStretching_IsReadWithoutItAndWithAWarning()
     {
         // With time stretching 100 to 200, frame 80 shows the keys of frame 40. Without the fix, import wrote the

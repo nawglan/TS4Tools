@@ -250,13 +250,18 @@ The workflow (each command was run as shown, with the game on Steam):
 ```bash
 $T blender check                                             # 1. is Blender there?
 $T blender export a_motive_bladder_idle_dance_x adult.blend  # 2. clip and rig -> .blend (both come from the game install)
-$T blender export-rig cuRig child.blend                      # 3. a target rig, if you move the clip to another rig
-#                                                              4. edit in Blender, or run a transfer script on the files
-$T blender import adult.blend mymod.package a_motive_bladder_idle_dance_x --name c_motive_bladder_idle_dance_x --output out.package
-$T scan out.package --roundtrip                              # 5. the result still parses and round-trips
+$T blender export-rig cuRig child.blend                      # 3. the target rig, to move the clip to another rig
+#                                                              4. in Blender (by hand or with a transfer script), put the
+#                                                                 movement of adult.blend on the rig of child.blend, and save it
+$T blender import child.blend mymod.package a_motive_bladder_idle_dance_x --name c_motive_bladder_idle_dance_x --output out.package  # 5.
+$T scan out.package --roundtrip                              # 6. the result still parses and round-trips
 ```
 
-Real output of step 2 and step 4 (the `note:` lines on stderr, paths shortened):
+Step 5 reads the movement from `child.blend`, the file of the child rig, and takes the events and the other data from
+the adult clip. To change a clip on its own rig, leave out steps 3 and 4 and `--name`, and import `adult.blend`.
+
+Real output of step 2 and step 5 (the `note:` lines on stderr, paths shortened). For this run, step 4 gave the action
+of `adult.blend` to the rig of `child.blend` with no change of its values:
 
 ```
 note: clip 6B20C4F3:00000000:2200D68D84C323C0 from <game>/Data/Client/ClientDeltaBuild0.package
