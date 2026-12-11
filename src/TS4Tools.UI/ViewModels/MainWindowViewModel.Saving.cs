@@ -183,8 +183,12 @@ public partial class MainWindowViewModel
     /// <returns>False if the caller must not continue.</returns>
     private bool TryGetPackageAfterPicker(int packageSession, [NotNullWhen(true)] out DbpfPackage? package)
     {
-        package = _package;
-        if (package != null && packageSession == _packageSession) return true;
+        if (!IsPackageGone(packageSession) && _package is { } open)
+        {
+            package = open;
+            return true;
+        }
+
         package = null;
         StatusMessage = "Not saved: the open package changed while the file picker was open.";
         return false;

@@ -284,4 +284,94 @@ public class FileSystemServiceTests
         // Assert
         vm.Should().NotBeNull();
     }
+
+    [Fact]
+    public void GetApplicationDataPath_InTheTestProcess_IsATempFolder_NotTheUsersFolder()
+    {
+        // TestAssemblySetup replaces the folder before any test runs. Without it, a view model that has the real
+        // file system reads the recent-files list of the user.
+        var path = Path.GetFullPath(FileSystemService.Instance.GetApplicationDataPath());
+        var real = Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
+
+        path.Should().Be(Path.GetFullPath(TestAssemblySetup.ApplicationDataFolder));
+        path.Should().NotBe(real);
+    }
+
+    [Fact]
+    public void CrashLogDefaultPath_InTheTestProcess_IsBelowTheTempApplicationDataFolder()
+    {
+        var path = Path.GetFullPath(CrashLog.DefaultPath);
+        var folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(TestAssemblySetup.ApplicationDataFolder));
+
+        path.Should().StartWith(folder + Path.DirectorySeparatorChar);
+    }
+
+    [Fact]
+    public async Task MainWindowViewModel_DefaultConstructor_ReadsRecentFilesFromTheTempFolder()
+    {
+        var folder = Path.Combine(TestAssemblySetup.ApplicationDataFolder, "TS4Tools");
+        var file = Path.Combine(folder, "recent.json");
+        Directory.CreateDirectory(folder);
+        var recent = Path.Combine(Path.GetTempPath(), "ts4tools-recent-marker.package");
+        await File.WriteAllTextAsync(file, JsonSerializer.Serialize(new[] { recent }));
+        try
+        {
+            // The constructor starts the load and does not await it: poll until the entry appears.
+            await using var vm = new MainWindowViewModel();
+            var deadline = DateTime.UtcNow.AddSeconds(30);
+            while (vm.RecentFiles.Count == 0 && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(10);
+            }
+
+            vm.RecentFiles.Should().ContainSingle().Which.Path.Should().Be(recent);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public void DeleteFile_WhenTheDeleteFails_DoesNotThrow()
+    {
+        // The export relies on this rule (see IFileSystemService.DeleteFile). Only the catch of the real service
+        // holds it. On Windows the file is held open. Elsewhere the folder loses its write permission.
+        var folder = Path.Combine(Path.GetTempPath(), "ts4tools-delete-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var file = Path.Combine(folder, "locked.tmp");
+        File.WriteAllText(file, "x");
+        FileStream? held = null;
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                held = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None);
+            }
+            else
+            {
+                Assert.SkipWhen(Environment.IsPrivilegedProcess, "a privileged process can delete in any folder");
+                File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            }
+
+            // The setup must make a plain delete fail, or the test would pass where nothing fails.
+            var plain = () => File.Delete(file);
+            var failure = plain.Should().Throw<Exception>().Which;
+            (failure is IOException or UnauthorizedAccessException).Should().BeTrue("the delete fails: {0}", failure);
+
+            var act = () => FileSystemService.Instance.DeleteFile(file);
+
+            act.Should().NotThrow();
+            File.Exists(file).Should().BeTrue();
+        }
+        finally
+        {
+            held?.Dispose();
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+            Directory.Delete(folder, recursive: true);
+        }
+    }
 }

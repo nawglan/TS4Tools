@@ -124,4 +124,33 @@ public sealed class SettingsServiceTests : IDisposable
 
         File.Exists(path).Should().BeTrue("the save writes the file of the instance");
     }
+
+    [Fact]
+    public async Task InitializeAsync_WithAnInstance_LoadsTheFileOfThatInstance()
+    {
+        // The instance of the test process has its own file. InitializeAsync must read that file, and keep the
+        // instance, and must not fall back to the default path.
+        var before = SettingsService.Instance;
+        var path = before.SettingsPath;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        try
+        {
+            await File.WriteAllTextAsync(path,
+                JsonSerializer.Serialize(new AppSettings { Bookmarks = ["initialize-marker"] }));
+
+            await SettingsService.InitializeAsync();
+
+            SettingsService.Instance.Should().BeSameAs(before);
+            SettingsService.Instance.SettingsPath.Should().Be(path);
+            Path.GetFullPath(path).Should().StartWith(
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(TestAssemblySetup.SettingsFolder))
+                + Path.DirectorySeparatorChar);
+            SettingsService.Instance.Settings.Bookmarks.Should().Contain("initialize-marker");
+        }
+        finally
+        {
+            File.Delete(path);
+            await SettingsService.InitializeAsync();
+        }
+    }
 }

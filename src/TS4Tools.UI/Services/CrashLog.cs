@@ -19,9 +19,7 @@ public static class CrashLog
     private static readonly Lock Gate = new();
 
     /// <summary>The crash log of the current user.</summary>
-    public static string DefaultPath { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "TS4Tools", "crash.log");
+    public static string DefaultPath => Path.Combine(UserDataFolder.AppFolder, "crash.log");
 
     /// <summary>
     /// Records <paramref name="exception"/> in the user's crash log.

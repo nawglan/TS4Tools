@@ -74,7 +74,7 @@ public sealed class FileSystemService : IFileSystemService
 
     /// <inheritdoc />
     public string GetApplicationDataPath()
-        => Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        => UserDataFolder.ApplicationData;
 
     /// <inheritdoc />
     public string GetFileName(string path)

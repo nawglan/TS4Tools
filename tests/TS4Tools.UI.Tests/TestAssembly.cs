@@ -29,8 +29,36 @@ namespace TS4Tools.UI.Tests
         internal static void Initialize()
         {
             _ = ErrorText.UseFallback(PathRedactor.None);
+            UseTempApplicationDataFolder();
             UseTempSettingsFile();
             UseTempCacheFolder();
+        }
+
+        /// <summary>
+        /// The application-data folder of the user in this process (<see cref="UserDataFolder.ApplicationData"/>).
+        /// </summary>
+        internal static readonly string ApplicationDataFolder =
+            Path.Combine(Path.GetTempPath(), "ts4tools-ui-tests-appdata-" + Guid.NewGuid().ToString("N"));
+
+        /// <summary>
+        /// Points the application-data folder at a temp folder before any test runs. The settings file has its own
+        /// guard, but other files of the user are in the same folder. Without this, a view model that has the real
+        /// file system reads (and writes) the real recent-files list, the crash log takes its default path there,
+        /// and the default settings path points there.
+        /// </summary>
+        private static void UseTempApplicationDataFolder()
+        {
+            UserDataFolder.UseApplicationDataForTesting(ApplicationDataFolder);
+
+            // Process lifetime: the handler is never removed, on purpose.
+            AppDomain.CurrentDomain.ProcessExit += DeleteApplicationDataFolder;
+        }
+
+        private static void DeleteApplicationDataFolder(object? sender, EventArgs e)
+        {
+            try { Directory.Delete(ApplicationDataFolder, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         /// <summary>

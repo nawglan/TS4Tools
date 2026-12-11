@@ -8,9 +8,7 @@ namespace TS4Tools.UI.Services;
 /// </remarks>
 public sealed class SettingsService
 {
-    private static readonly string DefaultSettingsPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "TS4Tools", "settings.json");
+    private static string DefaultSettingsPath => Path.Combine(UserDataFolder.AppFolder, "settings.json");
 
     // The settings file this instance reads and writes (the user's file, or a test's).
     private readonly string _settingsPath;
@@ -68,16 +66,19 @@ public sealed class SettingsService
     public static async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         // The file of the instance, if there is one: a test instance (UseInstanceForTesting) keeps its own file.
-        var settingsPath = _instance?._settingsPath ?? DefaultSettingsPath;
+        var instance = _instance;
+        var settingsPath = instance?._settingsPath ?? DefaultSettingsPath;
         RemoveStaleTempFiles(settingsPath);
         var settings = await LoadSettingsAsync(settingsPath, cancellationToken).ConfigureAwait(false);
-        if (_instance == null)
+        if (instance != null)
         {
-            _instance = new SettingsService(settingsPath, settings);
+            instance._settings = settings;
         }
         else
         {
-            _instance._settings = settings;
+            // No instance when the load started. If one was installed meanwhile, it stays: the settings of this file
+            // do not go into an instance of another file.
+            Interlocked.CompareExchange(ref _instance, new SettingsService(settingsPath, settings), null);
         }
     }
 
