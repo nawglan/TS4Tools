@@ -86,9 +86,10 @@ internal static class BlenderCommand
         package file that cannot be read gets a warning, and the search goes on with the others.
         A package that holds the clip or the rig but cannot give its data stops the run: a later
         package holds an older copy. A --rigs or --base path that does not exist is an error. An
-        armature in rest position is read in pose position, with a warning; NLA strips are part
-        of the result, with a warning. Ctrl+C, SIGTERM or SIGHUP cancel the run and stop Blender,
-        and a second one ends the tool at once.
+        armature in rest position is read in pose position, and a solo NLA track is read with
+        solo turned off, each with a warning; NLA strips are part of the result, with a warning.
+        Ctrl+C, Ctrl+\, SIGTERM or SIGHUP cancel the run and stop Blender, and a second one ends
+        the tool at once.
 
         This is the only command that needs Blender. The tool looks for it in this order, and uses the
         first place that is given:

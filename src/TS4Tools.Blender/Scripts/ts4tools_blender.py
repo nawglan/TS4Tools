@@ -191,9 +191,14 @@ def make_visible(armature):
 
 
 def use_pose_position(armature):
-    """An armature in 'Rest Position' (a switch of the armature data, used to look at the bind pose) shows its rest
-    pose at every frame, so every tick of the clip would be the rest pose. In this session, which is never saved, the
-    armature is set to 'Pose Position', with a warning.
+    """Makes the action move the armature, where a switch of the file stops that. The session is never saved.
+
+    An armature in 'Rest Position' (a switch of the armature data, used to look at the bind pose) shows its rest pose
+    at every frame, so every tick of the clip would be the rest pose. The armature is set to 'Pose Position', with a
+    warning.
+
+    A solo NLA track (the star of a track) makes Blender play that track alone: the action of the armature and the
+    other tracks are off. With an empty solo track every frame is the rest pose. Solo is turned off, with a warning.
 
     NLA strips change the pose too: Blender blends them with the action, and only then does the influence of the
     action count (with no strip, Blender plays the action in full, whatever its influence is). The read takes the pose
@@ -205,11 +210,18 @@ def use_pose_position(armature):
     data = armature.animation_data
     if data is None or not data.use_nla:
         return
-    # Blender plays the strips that are not muted, of the tracks that are not muted; with a solo track, of that track
-    # only.
-    solo = any(track.is_solo for track in data.nla_tracks)
-    strips = sum(1 for track in data.nla_tracks if not track.mute and (track.is_solo or not solo)
-                 for strip in track.strips if not strip.mute)
+    solo = [track for track in data.nla_tracks if track.is_solo]
+    if solo:
+        for track in solo:
+            track.is_solo = False
+        if any(track.is_solo for track in data.nla_tracks):
+            fail("the armature '" + armature.name + "' has the solo NLA track '" + solo[0].name + "', so Blender"
+                 " does not play its action; turn solo off (the star of the track) and save the file")
+        print("TS4TOOLS-WARNING: the armature '%s' has the solo NLA track '%s', so Blender plays that track alone and"
+              " not the action; the read turns solo off, so that the action moves the armature"
+              % (armature.name, solo[0].name), flush=True)
+    # Blender plays the strips that are not muted, of the tracks that are not muted.
+    strips = sum(1 for track in data.nla_tracks if not track.mute for strip in track.strips if not strip.mute)
     if strips == 0:
         return
     influence = getattr(data, "action_influence", 1.0)

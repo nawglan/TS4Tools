@@ -1016,7 +1016,8 @@ when Blender did not finish within the time limit.
 - Pose position. An armature in "Rest Position" shows its rest pose at every frame. `ReadAsync` sets pose position
   for the read and gives a warning.
 - NLA. Blender blends the NLA strips of the armature with its action, and the read takes that blended pose, with a
-  warning. The influence of the action counts only when there is a strip.
+  warning. The influence of the action counts only when there is a strip. A solo track turns the action off, so the
+  read turns solo off first, with a warning.
 - Constraints. The read takes the final pose of each frame, with constraints applied. An armature with no action of
   its own needs the action argument (`--action`): the read assigns that action to the armature, and the constraints
   apply on top.

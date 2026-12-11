@@ -303,6 +303,8 @@ What `import` does:
 - NLA strips of the armature are part of the result: Blender blends them with the action, and import reads that
   blended movement and writes a warning. The influence of the action counts only then. With no strip, Blender plays
   the action in full.
+- A solo NLA track (the star of a track) makes Blender play that track alone and not the action. Import turns solo
+  off for the read, so that the action moves the armature, and writes a warning.
 - It reads the final pose of each frame, with constraints applied. You do not need "Bake Action" in Blender when the
   armature has an action of its own. An armature with no action (moved only by constraints) needs `--action`: import
   assigns that action to the armature for the read, as the Sims 4 Studio tutorial does when it sets the active

@@ -1585,6 +1585,28 @@ public class BlenderCommandTests
     }
 
     [Fact]
+    public async Task Import_ArmatureWithASoloNlaTrack_IsReadWithSoloOffAndAWarning()
+    {
+        // With a solo track, Blender plays that track alone and not the action: every frame of this file is the rest
+        // pose. Without the fix, import wrote a clip with no movement and exit code 0.
+        var (blender, game) = RequireBlenderAndGame();
+        using var scratch = new Scratch();
+        var (package, blend) = await DanceTestBlendAsync(blender, game, scratch, "solo-track");
+        var output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, DanceKey, "--output", output,
+            "--blender", blender);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        run.Err.Should().Contain("warning: the armature 'rig' has the solo NLA track 'alone', so Blender plays that track alone and not the action; the read turns solo off");
+        run.Err.Should().NotContain("NLA strip(s)", "the track has no strip");
+        var rig = await ReadRigAsync(package);
+        BlendComparison.AssertClipValuesEqual(
+            ClipAnimation.FromClip(await ReadClipAsync(package, DanceInstance), rig),
+            ClipAnimation.FromClip(await ReadClipAsync(output, DanceInstance), rig), 1e-3f, []);
+    }
+
+    [Fact]
     public async Task Import_ArmatureWithAMutedNlaStrip_GivesNoWarning()
     {
         // Blender does not play a muted strip, so the result is the action alone and there is nothing to warn about.

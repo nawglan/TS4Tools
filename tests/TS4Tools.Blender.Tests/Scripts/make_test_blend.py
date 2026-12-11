@@ -30,6 +30,8 @@
 #   half-influence   the action of 'rig' has the influence 0.5 (with no NLA strip, Blender still plays it in full)
 #   nla-strip        the object 'rig' gets an NLA track with one strip, of a copy of its action
 #   mute-strips      every NLA strip of 'rig' is muted (Blender then does not play it)
+#   solo-track       the object 'rig' gets an empty NLA track that is solo (Blender then plays that track alone, and
+#                    not the action)
 
 import os
 import sys
@@ -182,6 +184,12 @@ def mute_strips():
             strip.mute = True
 
 
+def solo_track():
+    track = rig().animation_data.nla_tracks.new()
+    track.name = "alone"
+    track.is_solo = True
+
+
 CHANGES = {
     "second-armature": second_armature,
     "fps24": fps24,
@@ -199,6 +207,7 @@ CHANGES = {
     "half-influence": half_influence,
     "nla-strip": nla_strip,
     "mute-strips": mute_strips,
+    "solo-track": solo_track,
 }
 
 
