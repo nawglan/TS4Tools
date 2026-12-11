@@ -586,10 +586,10 @@ internal static class BlenderCommand
     /// <summary>
     /// The instance of a clip name: FNV-64 of the lower-case name, as <see cref="AsmDocument.ClipInstancesOf"/> gives.
     /// Planned difference from legacy: s4pe computes the instance of a clip with FNV64CLIP.GetHash
-    /// (legacy_references/Sims4Tools/CS System Classes/FNVHash.cs lines 153-196), which clears the top bit and, for an
+    /// (legacy_references/Sims4Tools/CS System Classes/FNVHash.cs lines 156-198), which clears the top bit and, for an
     /// actor other than 'a' and 'o', hashes the name with the prefix 'a' and puts the age of the actor into the top
-    /// bits. The game does not: of the 51,722 clips of a game install, 51,587 have the plain hash of their name as
-    /// their instance, and FNV64CLIP gives that value for 13,837 of them only (the names with the actors 'a' and 'o'
+    /// bits. The game does not: of the 51,722 clips of a game install, 51,714 have the plain hash of their name as
+    /// their instance, and FNV64CLIP gives that value for 13,883 of them only (the names with the actors 'a' and 'o'
     /// whose hash has no top bit). A state machine names a clip by its name, so a clip under the legacy instance is
     /// never played. BlenderCommandTests.ClipNames_HaveTheInstanceOfTheGame keeps this rule against the game.
     /// </summary>
@@ -609,7 +609,7 @@ internal static class BlenderCommand
     /// prefix with a '2' (a clip of two actors, "a2c_..."), the letters before the '2' are the first actor and the letters
     /// after it the second; a name that ends in "_y" is the clip of the second actor, every other name the clip of the
     /// first. 'a' (adult) and 't' (teen) use auRig, 'c' (child) uses cuRig. Source: the prefix rule of FNV64CLIP.GetHash
-    /// (legacy_references/Sims4Tools/CS System Classes/FNVHash.cs lines 153-196), which reads the same letters. Planned
+    /// (legacy_references/Sims4Tools/CS System Classes/FNVHash.cs lines 156-198), which reads the same letters. Planned
     /// difference from that rule, which looks only at the first actor: game data shows that a "_y" clip moves the second
     /// actor (the root of a2c_*_y clips is at the height of a child at tick 0, of c2a_*_y clips at that of an adult).
     /// </summary>
