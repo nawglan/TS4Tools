@@ -216,6 +216,8 @@ Application (`TS4Tools.UI`), clipboard:
   "Copied: ...". Copy Resource, Copy Resource Key and Copy Preview did not catch a clipboard error (#257).
 - After a Copy Resource that failed, Paste Resource does not paste the resources of that copy (#257), and it does
   not paste the resources of an earlier Copy Resource (#261).
+- Ctrl+C with the focus in the resource list runs Edit > Copy Resource. In 0.5.0 the list took the key itself and
+  put the text of the selected rows on the clipboard, so Copy Resource ran only from the menu.
 - Paste Resource pastes only what the clipboard holds. In 0.5.0, when the clipboard held no resources and no files,
   it pasted the last Copy Resource of the session, also when the clipboard held other data since then (for example
   after Copy Resource Key, or a copy in another program). Now it says "Nothing to paste". One case still takes the

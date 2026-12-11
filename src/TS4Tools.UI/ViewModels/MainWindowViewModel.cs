@@ -3581,6 +3581,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
 
+        // The two windows below keep their own layout (issue #263 moved only the failure message to ButtonsDialog):
+        // "Update Available" has a button that opens the download page, and the text of both is two fixed lines with
+        // a version number, not an error that a user puts into an issue.
         if (result.UpdateAvailable)
         {
             var updateDialog = new Window
