@@ -86,8 +86,10 @@ internal static class BlenderCommand
         package file that cannot be read gets a warning, and the search goes on with the others.
         A package that holds the clip or the rig but cannot give its data stops the run: a later
         package holds an older copy. A --rigs or --base path that does not exist is an error. An
-        armature in rest position is read in pose position, and a solo NLA track is read with
-        solo turned off, each with a warning; NLA strips are part of the result, with a warning.
+        armature in rest position is read in pose position, a solo NLA track is read with solo
+        turned off, and a scene with time stretching is read without it, each with a warning. A
+        pose that differs from the keys of the action (an NLA strip that Blender blends in, a
+        driver, a muted curve) gets a warning, and the result holds the pose as Blender shows it.
         Ctrl+C, Ctrl+\, SIGTERM or SIGHUP cancel the run and stop Blender, and a second one ends
         the tool at once.
 
@@ -116,7 +118,9 @@ internal static class BlenderCommand
           --action <name>     import: the action to read.
           --armature <object> import: the armature object to read.
           --keep-ik           import: keep the IK channels of the clip.
-          --timeout <seconds> The time limit of the Blender run, 1 to {{MaxTimeoutSeconds}} (default {{BlenderRunner.DefaultTimeoutSeconds}}).
+          --timeout <seconds> export, export-rig, import: the time limit of the Blender run that
+                              builds or reads the .blend, 1 to {{MaxTimeoutSeconds}} (default {{BlenderRunner.DefaultTimeoutSeconds}}). The
+                              version check at the start has a fixed limit of 10 seconds.
           --force             Overwrite an existing output file.
         """,
         1, 4, ["--force", "--keep-ik"],

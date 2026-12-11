@@ -213,7 +213,8 @@ What it needs:
 - Blender runs in the background with `--factory-startup` and `--disable-autoexec`. Your Blender settings and add-ons
   are not used. Scripts and Python drivers of the file do not run, and `import` warns when the file has some. No other
   command needs Blender.
-- A Blender run has a time limit: `--timeout <seconds>`, 1 to 86400, default 600.
+- The Blender run of `export`, `export-rig` and `import` has a time limit: `--timeout <seconds>`, 1 to 86400,
+  default 600. The version check at the start (and `blender check`) has a fixed limit of 10 seconds.
 - A `blender` run that you cancel stops Blender too. Ctrl+C and Ctrl+\ cancel it, and so do SIGTERM and SIGHUP (from
   `timeout`, `kill`, a service manager or a terminal that closes). The run then ends with `error: cancelled` and exit
   code 1. A second Ctrl+C, Ctrl+\ or signal ends the tool at once, also when Blender does not end. A run that is
@@ -300,11 +301,14 @@ What `import` does:
 
 - It reads an armature in pose position. An armature that is set to "Rest Position" shows its rest pose at every
   frame, so import sets pose position for the read and writes a warning.
-- NLA strips of the armature are part of the result: Blender blends them with the action, and import reads that
-  blended movement and writes a warning. The influence of the action counts only then. With no strip, Blender plays
-  the action in full.
 - A solo NLA track (the star of a track) makes Blender play that track alone and not the action. Import turns solo
   off for the read, so that the action moves the armature, and writes a warning.
+- Time stretching of the scene makes a frame show the keys of another frame. Import turns it off for the read and
+  writes a warning.
+- Import compares the pose with the keys of the action at nine frames of the clip. If they differ, it writes a
+  warning with the number of curves and one example. The causes are an NLA strip that Blender blends with the action,
+  a driver, or a muted curve. The result holds the pose as Blender shows it. An NLA strip below an action that plays
+  in full changes nothing, so it gives no warning.
 - It reads the final pose of each frame, with constraints applied. You do not need "Bake Action" in Blender when the
   armature has an action of its own. An armature with no action (moved only by constraints) needs `--action`: import
   assigns that action to the armature for the read, as the Sims 4 Studio tutorial does when it sets the active

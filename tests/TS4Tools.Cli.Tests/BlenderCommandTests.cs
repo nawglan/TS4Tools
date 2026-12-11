@@ -1560,7 +1560,7 @@ public class BlenderCommandTests
             "--blender", blender);
 
         run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
-        run.Err.Should().NotContain("influence").And.NotContain("NLA");
+        run.Err.Should().NotContain("warning:");
         var rig = await ReadRigAsync(package);
         BlendComparison.AssertClipValuesEqual(
             ClipAnimation.FromClip(await ReadClipAsync(package, DanceInstance), rig),
@@ -1568,8 +1568,10 @@ public class BlenderCommandTests
     }
 
     [Fact]
-    public async Task Import_ArmatureWithAnNlaStrip_WarnsThatTheStripIsPartOfTheResult()
+    public async Task Import_NlaStripThatIsBlendedIn_WarnsThatThePoseDiffersFromTheKeys()
     {
+        // The strip plays an action with half the values, and the action of the armature has the influence 0.5: Blender
+        // shows a blend of the two. The script compares the pose with the keys of the action, so it sees the blend.
         var (blender, game) = RequireBlenderAndGame();
         using var scratch = new Scratch();
         var package = await DancePackageAsync(game, scratch.PathOf("dance.package"));
@@ -1581,7 +1583,71 @@ public class BlenderCommandTests
             scratch.PathOf("out.package"), "--blender", blender);
 
         run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
-        run.Err.Should().Contain("warning: the armature 'rig' has 1 NLA strip(s); Blender blends them with the action, and the result holds that blended movement (the action has the influence 0.5)");
+        run.Err.Should().MatchRegex(
+            @"warning: the pose of the armature 'rig' differs from the keys of the action 'a_motive_bladder_idle_dance_x' in \d+ of \d+ curves \(for example pose\.bones\[""[^""]+""\]\.\w+\[\d\] at frame \d+: \S+ in the pose, \S+ in the keys\); the armature has 1 NLA strip\(s\), which Blender blends with the action \(the action has the influence 0\.5\); the result holds the pose as Blender shows it");
+    }
+
+    [Fact]
+    public async Task Import_NlaStripBelowAnActionInFull_GivesTheActionAndNoWarning()
+    {
+        // The action of the armature plays over the strip in full, so the pose is the action: nothing to warn about.
+        var (blender, game) = RequireBlenderAndGame();
+        using var scratch = new Scratch();
+        var (package, blend) = await DanceTestBlendAsync(blender, game, scratch, "nla-strip");
+        var output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, DanceKey, "--output", output,
+            "--blender", blender);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        run.Err.Should().NotContain("warning:");
+        var rig = await ReadRigAsync(package);
+        BlendComparison.AssertClipValuesEqual(
+            ClipAnimation.FromClip(await ReadClipAsync(package, DanceInstance), rig),
+            ClipAnimation.FromClip(await ReadClipAsync(output, DanceInstance), rig), 1e-3f, []);
+    }
+
+    [Fact]
+    public async Task Import_SceneWithTimeStretching_IsReadWithoutItAndWithAWarning()
+    {
+        // With time stretching 100 to 200, frame 80 shows the keys of frame 40. Without the fix, import wrote the
+        // first half of the movement at half speed, with exit code 0 and no warning.
+        var (blender, game) = RequireBlenderAndGame();
+        using var scratch = new Scratch();
+        var (package, blend) = await DanceTestBlendAsync(blender, game, scratch, "time-stretch");
+        var output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, DanceKey, "--output", output,
+            "--blender", blender);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        run.Err.Should().Contain("warning: the scene has time stretching (100 to 200), so a frame does not show the keys of that frame; the read turns time stretching off");
+        run.Err.Should().NotContain("differs from the keys");
+        var rig = await ReadRigAsync(package);
+        BlendComparison.AssertClipValuesEqual(
+            ClipAnimation.FromClip(await ReadClipAsync(package, DanceInstance), rig),
+            ClipAnimation.FromClip(await ReadClipAsync(output, DanceInstance), rig), 1e-3f, []);
+    }
+
+    [Fact]
+    public async Task Import_SoloStateWithNoSoloTrack_IsReadWithTheAction()
+    {
+        // A script removed a solo track: the armature keeps its solo state, no track is solo, and Blender plays no
+        // action. Without the fix, import wrote a clip with no movement, with exit code 0 and no warning.
+        var (blender, game) = RequireBlenderAndGame();
+        using var scratch = new Scratch();
+        var (package, blend) = await DanceTestBlendAsync(blender, game, scratch, "stray-solo");
+        var output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, DanceKey, "--output", output,
+            "--blender", blender);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        run.Err.Should().NotContain("differs from the keys");
+        var rig = await ReadRigAsync(package);
+        BlendComparison.AssertClipValuesEqual(
+            ClipAnimation.FromClip(await ReadClipAsync(package, DanceInstance), rig),
+            ClipAnimation.FromClip(await ReadClipAsync(output, DanceInstance), rig), 1e-3f, []);
     }
 
     [Fact]
@@ -1599,7 +1665,7 @@ public class BlenderCommandTests
 
         run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
         run.Err.Should().Contain("warning: the armature 'rig' has the solo NLA track 'alone', so Blender plays that track alone and not the action; the read turns solo off");
-        run.Err.Should().NotContain("NLA strip(s)", "the track has no strip");
+        run.Err.Should().NotContain("differs from the keys", "with solo off, the pose is the action");
         var rig = await ReadRigAsync(package);
         BlendComparison.AssertClipValuesEqual(
             ClipAnimation.FromClip(await ReadClipAsync(package, DanceInstance), rig),
@@ -1622,7 +1688,7 @@ public class BlenderCommandTests
             "--blender", blender);
 
         run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
-        run.Err.Should().NotContain("NLA");
+        run.Err.Should().NotContain("warning:");
         var rig = await ReadRigAsync(package);
         BlendComparison.AssertClipValuesEqual(
             ClipAnimation.FromClip(await ReadClipAsync(package, DanceInstance), rig),

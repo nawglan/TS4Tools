@@ -28,7 +28,11 @@
 #   unassign-slot    the object 'rig' keeps its action but has no slot of it assigned
 #   rest-position    the armature of 'rig' is set to 'Rest Position' (Blender then shows the rest pose at every frame)
 #   half-influence   the action of 'rig' has the influence 0.5 (with no NLA strip, Blender still plays it in full)
-#   nla-strip        the object 'rig' gets an NLA track with one strip, of a copy of its action
+#   nla-strip        the object 'rig' gets an NLA track with one strip, of a copy of its action in which every key
+#                    has half its value (the action of 'rig' still plays over it in full)
+#   time-stretch     the scene has time stretching 100 to 200 (frame 80 then shows the keys of frame 40)
+#   stray-solo       a solo NLA track of 'rig' is removed by a script, which leaves the solo state of the armature
+#                    set, and an empty track is added: Blender then plays no action, and no track is solo
 #   mute-strips      every NLA strip of 'rig' is muted (Blender then does not play it)
 #   solo-track       the object 'rig' gets an empty NLA track that is solo (Blender then plays that track alone, and
 #                    not the action)
@@ -174,8 +178,26 @@ def nla_strip():
     data = rig().animation_data
     action = data.action.copy()
     action.name = "strip_action"
+    for curve in fcurves(action):
+        for point in curve.keyframe_points:
+            point.co.y *= 0.5
+        curve.update()
     track = data.nla_tracks.new()
     track.strips.new("strip", 0, action)
+
+
+def time_stretch():
+    render = bpy.context.scene.render
+    render.frame_map_old = 100
+    render.frame_map_new = 200
+
+
+def stray_solo():
+    data = rig().animation_data
+    track = data.nla_tracks.new()
+    track.is_solo = True
+    data.nla_tracks.remove(track)
+    data.nla_tracks.new()
 
 
 def mute_strips():
@@ -206,6 +228,8 @@ CHANGES = {
     "rest-position": rest_position,
     "half-influence": half_influence,
     "nla-strip": nla_strip,
+    "time-stretch": time_stretch,
+    "stray-solo": stray_solo,
     "mute-strips": mute_strips,
     "solo-track": solo_track,
 }

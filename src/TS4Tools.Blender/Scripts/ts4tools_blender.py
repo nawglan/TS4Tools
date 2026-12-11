@@ -174,12 +174,23 @@ def curve_key_counts(action, slot):
     return counts
 
 
+def set_for_read(owner, name, value, what):
+    """Sets a property for this read. The session is never saved, so the file does not change. A property of data that
+    is linked from another file cannot be set: the read stops then, with the property in the message."""
+    try:
+        setattr(owner, name, value)
+    except (AttributeError, TypeError, RuntimeError) as e:
+        fail(what + " cannot be changed for the read (" + str(e) + "); change it in Blender and save the file")
+
+
 def make_visible(armature):
     """Blender evaluates only the objects that the view layer shows: the pose of a hidden armature is the rest pose or
     an old pose. In this session, which is never saved, the armature is made visible where one property of the object
     hides it (disabled in viewports, or hidden with the eye icon). An armature that is still not visible (its
     collection is excluded from the view layer or hidden) stops the read."""
-    armature.hide_viewport = False
+    if armature.hide_viewport:
+        set_for_read(armature, "hide_viewport", False,
+                     "the armature '" + armature.name + "' is disabled in viewports, which")
     try:
         armature.hide_set(False)
     except RuntimeError:
@@ -190,46 +201,93 @@ def make_visible(armature):
              " include its collection in the view layer and make the collection visible, then save the file")
 
 
-def use_pose_position(armature):
-    """Makes the action move the armature, where a switch of the file stops that. The session is never saved.
+def play_the_action(armature, scene):
+    """Turns off, for this read, the switches of the file that make a frame show something else than the keys of the
+    action at that frame. Each switch that was on gets a warning. The session is never saved.
 
-    An armature in 'Rest Position' (a switch of the armature data, used to look at the bind pose) shows its rest pose
-    at every frame, so every tick of the clip would be the rest pose. The armature is set to 'Pose Position', with a
-    warning.
+    Rest position. An armature in 'Rest Position' (a switch of the armature data, used to look at the bind pose) shows
+    its rest pose at every frame. The armature is set to 'Pose Position'.
 
-    A solo NLA track (the star of a track) makes Blender play that track alone: the action of the armature and the
-    other tracks are off. With an empty solo track every frame is the rest pose. Solo is turned off, with a warning.
+    Time stretching. With the 'Time Stretching' values of the scene not equal (old 100, new 200), frame 80 shows the
+    keys of frame 40. The two values are made equal.
 
-    NLA strips change the pose too: Blender blends them with the action, and only then does the influence of the
-    action count (with no strip, Blender plays the action in full, whatever its influence is). The read takes the pose
-    as Blender shows it, as for a constraint, and a warning says that strips are part of it."""
+    Solo. A solo NLA track (the star of a track) makes Blender play that track alone: the action of the armature and
+    the other tracks are off. Solo is turned off. This is done also when no track is solo: the armature keeps a solo
+    state of its own, which stays set when a script removes a solo track, and which turns the action off in the same
+    way. The write to a track clears it.
+
+    What these do not cover (NLA strips, a driver, a muted curve) is found by the comparison of the pose with the
+    keys (pose_differences)."""
     if armature.data.pose_position != "POSE":
-        armature.data.pose_position = "POSE"
+        set_for_read(armature.data, "pose_position", "POSE", "the rest position of the armature '" + armature.name + "'")
         print("TS4TOOLS-WARNING: the armature '" + armature.name + "' is in rest position; the read uses pose"
               " position, so that the action moves the armature", flush=True)
+    render = scene.render
+    if render.frame_map_old != render.frame_map_new:
+        old, new = render.frame_map_old, render.frame_map_new
+        set_for_read(render, "frame_map_new", old, "the time stretching of the scene")
+        print("TS4TOOLS-WARNING: the scene has time stretching (%d to %d), so a frame does not show the keys of that"
+              " frame; the read turns time stretching off" % (old, new), flush=True)
     data = armature.animation_data
-    if data is None or not data.use_nla:
+    if data is not None and data.use_nla and len(data.nla_tracks) > 0:
+        solo = [track.name for track in data.nla_tracks if track.is_solo]
+        for track in data.nla_tracks:
+            set_for_read(track, "is_solo", False, "the solo state of the NLA track '" + track.name + "'")
+        if solo:
+            print("TS4TOOLS-WARNING: the armature '%s' has the solo NLA track '%s', so Blender plays that track alone"
+                  " and not the action; the read turns solo off, so that the action moves the armature"
+                  % (armature.name, solo[0]), flush=True)
+
+
+POSE_VALUES = ("location", "rotation_quaternion", "rotation_euler", "rotation_axis_angle", "scale")
+
+
+def pose_curves(armature, action, slot):
+    """The curves of the action that give one value of a pose bone of the armature, each with its bone and property."""
+    result = []
+    for curve in action_fcurves(action, slot):
+        match = POSE_BONE_PATH.match(curve.data_path)
+        if match is None or match.group(2) not in POSE_VALUES:
+            continue
+        bone = armature.pose.bones.get(bpy.utils.unescape_identifier(match.group(1)))
+        if bone is not None and curve.array_index < len(getattr(bone, match.group(2))):
+            result.append((curve, bone, match.group(2)))
+    return result
+
+
+def pose_differences(curves, frame, found):
+    """At the frame that is set: adds to found each curve whose value at the frame is not the value that the pose bone
+    shows, with the frame and both values. When Blender plays the action alone and in full, the two are the same
+    number. A difference says that something else is part of the pose (an NLA strip that is blended in, a driver) or
+    that the curve is not played (a muted curve, a switch that this script does not know)."""
+    for curve, bone, name in curves:
+        shown = getattr(bone, name)[curve.array_index]
+        keyed = curve.evaluate(frame)
+        if abs(shown - keyed) > 1e-4:
+            found.setdefault((curve.data_path, curve.array_index), (frame, shown, keyed))
+
+
+def warn_about_differences(armature, action, curves, found):
+    """One warning for the curves that pose_differences found, with one of them as the example and with the cause when
+    the armature has NLA strips that Blender plays."""
+    if not found:
         return
-    solo = [track for track in data.nla_tracks if track.is_solo]
-    if solo:
-        for track in solo:
-            track.is_solo = False
-        if any(track.is_solo for track in data.nla_tracks):
-            fail("the armature '" + armature.name + "' has the solo NLA track '" + solo[0].name + "', so Blender"
-                 " does not play its action; turn solo off (the star of the track) and save the file")
-        print("TS4TOOLS-WARNING: the armature '%s' has the solo NLA track '%s', so Blender plays that track alone and"
-              " not the action; the read turns solo off, so that the action moves the armature"
-              % (armature.name, solo[0].name), flush=True)
-    # Blender plays the strips that are not muted, of the tracks that are not muted.
-    strips = sum(1 for track in data.nla_tracks if not track.mute for strip in track.strips if not strip.mute)
-    if strips == 0:
-        return
-    influence = getattr(data, "action_influence", 1.0)
-    text = ("TS4TOOLS-WARNING: the armature '%s' has %d NLA strip(s); Blender blends them with the action, and the"
-            " result holds that blended movement" % (armature.name, strips))
-    if influence < 1.0 - 1e-6:
-        text += " (the action has the influence %g)" % influence
-    print(text, flush=True)
+    (path, index), (frame, shown, keyed) = next(iter(found.items()))
+    data = armature.animation_data
+    strips = 0
+    if data is not None and data.use_nla:
+        strips = sum(1 for track in data.nla_tracks if not track.mute for strip in track.strips if not strip.mute)
+    if strips > 0:
+        cause = "the armature has %d NLA strip(s), which Blender blends with the action" % strips
+        influence = getattr(data, "action_influence", 1.0)
+        if influence < 1.0 - 1e-6:
+            cause += " (the action has the influence %g)" % influence
+    else:
+        cause = "something in the file changes how the action plays (for example a driver or a muted curve)"
+    print("TS4TOOLS-WARNING: the pose of the armature '%s' differs from the keys of the action '%s' in %d of %d curves"
+          " (for example %s[%d] at frame %d: %g in the pose, %g in the keys); %s; the result holds the pose as Blender"
+          " shows it" % (armature.name, action.name, len(found), len(curves), path, index, frame, shown, keyed, cause),
+          flush=True)
 
 
 def key_frame_range(action, slot):
@@ -256,9 +314,9 @@ def mode_read(args):
     armature = find_armature(options.get("--armature"))
     action = find_action(armature, options.get("--action"))
     make_visible(armature)
-    use_pose_position(armature)
-
     scene = bpy.context.scene
+    play_the_action(armature, scene)
+
     fps = scene.render.fps / scene.render.fps_base
     if abs(fps - 30.0) > 1e-6:
         fail("the scene runs at %g frames per second, a clip needs 30" % fps)
@@ -301,8 +359,15 @@ def mode_read(args):
             fail("the action '" + action.name + "' has %d frames, a clip has 1 to 65535" % tick_count)
         pose_bones = [armature.pose.bones[bone.name] for bone in bones]
         keys = [([], [], []) for _ in bones]
+        # The pose is compared with the keys at nine frames, spread over the clip: enough to see that something else
+        # than the action is in the pose, at a cost that does not grow with the length of the clip.
+        curves = pose_curves(armature, action, slot)
+        compared = {first + round(step * (last - first) / 8) for step in range(9)}
+        differences = {}
         for frame in range(first, last + 1):
             scene.frame_set(frame)
+            if frame in compared:
+                pose_differences(curves, frame, differences)
             tick = frame - first
             matrices = [pose_bone.matrix.copy() for pose_bone in pose_bones]
             for i, matrix in enumerate(matrices):
@@ -313,6 +378,7 @@ def mode_read(args):
                 keys[i][2].append([tick] + s)
         tracks = [{"bone": i, "t": t, "r": r, "s": s} for i, (t, r, s) in enumerate(keys)]
         counts = curve_key_counts(action, slot)
+        warn_about_differences(armature, action, curves, differences)
 
     if bpy.app.autoexec_fail:
         print("TS4TOOLS-WARNING: the file has scripts or drivers that did not run (Blender runs with"
