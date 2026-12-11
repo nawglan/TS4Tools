@@ -556,17 +556,11 @@ public sealed class AsmEditorCacheTests : IAsyncDisposable
         var damagedKey = new ResourceKey(0x03B33DDF, 0, 0x9999);
         await WritePackageAsync(package =>
             package.SetCompression(package.AddResource(damagedKey, Encoding.UTF8.GetBytes(new string('A', 4000)))!, 0x5A42));
-        uint offset;
+        int index;
         await using (var package = await DbpfPackage.OpenAsync(PackagePath))
-        {
-            var entry = package.Find(damagedKey)!;
-            entry.FileSize.Should().BeLessThan(entry.MemorySize, "the fixture must be stored compressed");
-            offset = entry.ChunkOffset;
-        }
-        byte[] bytes = await File.ReadAllBytesAsync(PackagePath);
-        bytes[offset] = 0x00;
-        bytes[offset + 1] = 0x00;
-        await File.WriteAllBytesAsync(PackagePath, bytes);
+            index = package.Resources.ToList().FindIndex(e => e.Key == damagedKey);
+        index.Should().BeGreaterThanOrEqualTo(0);
+        uint offset = (await DamagedPackage.BreakStoredHeadersAsync(PackagePath, index)).Single();
         SetWriteTimeBack();
         return (damagedKey, offset);
     }

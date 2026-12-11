@@ -23,17 +23,6 @@ public sealed class ShellEditTests
     private static readonly ResourceKey TextKey = new(0x03B33DDF, 0, 0x3333);
     private static readonly ResourceKey StblKey = new(0x220557DA, 0, 0x1111);
 
-    private sealed class FakeLauncher(Func<string, string, Task>? onRun = null) : IProcessLauncher
-    {
-        public List<(string Command, string Arguments)> Runs { get; } = [];
-
-        public Task<int> RunAsync(string command, string arguments, CancellationToken cancellationToken = default)
-        {
-            Runs.Add((command, arguments));
-            return onRun == null ? Task.FromResult(0) : onRun(command, arguments).ContinueWith(_ => 0, TaskScheduler.Default);
-        }
-    }
-
     private static DbpfPackage CreatePackage()
     {
         var package = DbpfPackage.CreateNew();

@@ -61,15 +61,6 @@ public sealed class OutsideReplaceCommitPromptTests : IAsyncDisposable
         try { Directory.Delete(_tempDir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
-    private sealed class FakeLauncher(Func<string, Task> onRun) : IProcessLauncher
-    {
-        public async Task<int> RunAsync(string command, string arguments, CancellationToken cancellationToken = default)
-        {
-            await onRun(arguments);
-            return 0;
-        }
-    }
-
     private static byte[] StringTable(string value)
     {
         var stbl = new StblResource(StblKey, ReadOnlyMemory<byte>.Empty);

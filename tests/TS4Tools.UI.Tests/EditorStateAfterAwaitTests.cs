@@ -51,15 +51,6 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
         try { Directory.Delete(_tempDir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
-    private sealed class FakeLauncher(Func<string, Task> onRun) : IProcessLauncher
-    {
-        public async Task<int> RunAsync(string command, string arguments, CancellationToken cancellationToken = default)
-        {
-            await onRun(arguments);
-            return 0;
-        }
-    }
-
     private static byte[] StringTable(string value)
     {
         var stbl = new StblResource(StblKey, ReadOnlyMemory<byte>.Empty);
@@ -87,33 +78,7 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
     private async Task<string> CreateDamagedPackageFileAsync(ResourceKey[] keys, params int[] damaged)
     {
         var path = Path.Combine(_tempDir, "damaged.package");
-        await using (var package = DbpfPackage.CreateNew())
-        {
-            for (var i = 0; i < keys.Length; i++)
-            {
-                var entry = package.AddResource(keys[i], Enumerable.Repeat((byte)i, 400).ToArray(), rejectDuplicates: false)!;
-                if (damaged.Contains(i)) package.SetCompression(entry, 0x5A42);
-            }
-            await package.SaveAsAsync(path);
-        }
-
-        var offsets = new List<uint>();
-        await using (var check = await DbpfPackage.OpenAsync(path))
-        {
-            foreach (var i in damaged)
-            {
-                var entry = check.Resources[i];
-                entry.FileSize.Should().BeLessThan(entry.MemorySize, "the fixture must be stored compressed");
-                offsets.Add(entry.ChunkOffset);
-            }
-        }
-        var bytes = await File.ReadAllBytesAsync(path);
-        foreach (var offset in offsets)
-        {
-            bytes[offset] = 0;
-            bytes[offset + 1] = 0;
-        }
-        await File.WriteAllBytesAsync(path, bytes);
+        await DamagedPackage.CreateAsync(path, keys, damaged);
         _fileSystem.SetupFile(path, []);
         return path;
     }
