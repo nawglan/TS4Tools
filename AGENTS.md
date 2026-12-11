@@ -307,8 +307,10 @@ What `import` does:
   writes a warning.
 - Import compares the pose with the keys of the action at nine frames of the clip. If they differ, it writes a
   warning with the number of curves and one example. The causes are an NLA strip that Blender blends with the action,
-  a driver, or a muted curve. The result holds the pose as Blender shows it. An NLA strip below an action that plays
-  in full changes nothing, so it gives no warning.
+  a driver, or a muted curve. The result holds the pose as Blender shows it.
+- An action plays over an NLA strip only for the values that it has curves for. For those values, a strip below an
+  action that plays in full changes nothing and gives no warning. A value that only a strip moves is part of the
+  result, and import writes a warning with the number of such values and one example.
 - It reads the final pose of each frame, with constraints applied. You do not need "Bake Action" in Blender when the
   armature has an action of its own. An armature with no action (moved only by constraints) needs `--action`: import
   assigns that action to the armature for the read, as the Sims 4 Studio tutorial does when it sets the active

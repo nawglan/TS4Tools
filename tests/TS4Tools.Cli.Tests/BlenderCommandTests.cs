@@ -1608,6 +1608,27 @@ public class BlenderCommandTests
     }
 
     [Fact]
+    public async Task Import_NlaStripThatMovesABoneWithNoCurveInTheAction_WarnsAboutThoseValues()
+    {
+        // The action plays over the strip in full, but it has no curve for one bone: that bone gets the movement of
+        // the strip. The comparison of the pose with the keys cannot see it, because the action has no key for it.
+        var (blender, game) = RequireBlenderAndGame();
+        using var scratch = new Scratch();
+        var package = await DancePackageAsync(game, scratch.PathOf("dance.package"));
+        var plain = await ExportDanceAsync(blender, package, scratch.PathOf("dance.blend"));
+        var blend = scratch.PathOf("test.blend");
+        await TestBlendMaker.MakeAsync(blender, plain, blend, "nla-strip", "drop-hand-curves");
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, DanceKey, "--output",
+            scratch.PathOf("out.package"), "--blender", blender);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        run.Err.Should().MatchRegex(
+            @"warning: NLA strips of the armature 'rig' move \d+ value\(s\) that the action 'a_motive_bladder_idle_dance_x' has no curve for \(for example pose\.bones\[""b__R_Hand__""\]\.\w+\[\d\], strip 'strip'\); the result holds that movement");
+        run.Err.Should().NotContain("differs from the keys", "the values that the action keys are the keys");
+    }
+
+    [Fact]
     public async Task Import_SceneWithTimeStretching_IsReadWithoutItAndWithAWarning()
     {
         // With time stretching 100 to 200, frame 80 shows the keys of frame 40. Without the fix, import wrote the

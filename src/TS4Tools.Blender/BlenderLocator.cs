@@ -18,7 +18,11 @@ public static partial class BlenderLocator
     /// <summary>The oldest Blender that TS4Tools runs (the version that saved the older Sims 4 Studio samples).</summary>
     public static readonly Version MinimumVersion = new(4, 5);
 
-    private static readonly TimeSpan VersionTimeout = TimeSpan.FromSeconds(10);
+    /// <summary>The seconds of the time limit of <c>blender --version</c>. A constant, so that the help of the command
+    /// names the value that the code uses.</summary>
+    internal const int VersionTimeoutSeconds = 10;
+
+    private static readonly TimeSpan VersionTimeout = TimeSpan.FromSeconds(VersionTimeoutSeconds);
     private const int MaxShownLineLength = 100;
 
     /// <summary>

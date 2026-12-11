@@ -30,6 +30,8 @@
 #   half-influence   the action of 'rig' has the influence 0.5 (with no NLA strip, Blender still plays it in full)
 #   nla-strip        the object 'rig' gets an NLA track with one strip, of a copy of its action in which every key
 #                    has half its value (the action of 'rig' still plays over it in full)
+#   drop-hand-curves the action of 'rig' loses its curves for the bone b__R_Hand__ (a strip that was made before
+#                    still has them)
 #   time-stretch     the scene has time stretching 100 to 200 (frame 80 then shows the keys of frame 40)
 #   stray-solo       a solo NLA track of 'rig' is removed by a script, which leaves the solo state of the armature
 #                    set, and an empty track is added: Blender then plays no action, and no track is solo
@@ -186,6 +188,15 @@ def nla_strip():
     track.strips.new("strip", 0, action)
 
 
+def drop_hand_curves():
+    action = rig().animation_data.action
+    for layer in action.layers:
+        for strip in layer.strips:
+            for bag in strip.channelbags:
+                for curve in [c for c in bag.fcurves if '"b__R_Hand__"' in c.data_path]:
+                    bag.fcurves.remove(curve)
+
+
 def time_stretch():
     render = bpy.context.scene.render
     render.frame_map_old = 100
@@ -228,6 +239,7 @@ CHANGES = {
     "rest-position": rest_position,
     "half-influence": half_influence,
     "nla-strip": nla_strip,
+    "drop-hand-curves": drop_hand_curves,
     "time-stretch": time_stretch,
     "stray-solo": stray_solo,
     "mute-strips": mute_strips,

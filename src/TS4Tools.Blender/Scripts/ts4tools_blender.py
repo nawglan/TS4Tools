@@ -175,8 +175,9 @@ def curve_key_counts(action, slot):
 
 
 def set_for_read(owner, name, value, what):
-    """Sets a property for this read. The session is never saved, so the file does not change. A property of data that
-    is linked from another file cannot be set: the read stops then, with the property in the message."""
+    """Sets a property for this read. The session is never saved, so the file does not change. Blender takes these
+    writes, also for data that is linked from another file (tested with Blender 5.3.1). If it ever refuses one, the
+    read stops with the property in the message, and not with a Python traceback."""
     try:
         setattr(owner, name, value)
     except (AttributeError, TypeError, RuntimeError) as e:
@@ -216,8 +217,9 @@ def play_the_action(armature, scene):
     state of its own, which stays set when a script removes a solo track, and which turns the action off in the same
     way. The write to a track clears it.
 
-    What these do not cover (NLA strips, a driver, a muted curve) is found by the comparison of the pose with the
-    keys (pose_differences)."""
+    What these do not cover is found by two checks: the comparison of the pose with the keys (pose_differences: an
+    NLA strip that is blended in, a driver, a muted curve) and the values that only a strip moves
+    (values_of_strips_alone)."""
     if armature.data.pose_position != "POSE":
         set_for_read(armature.data, "pose_position", "POSE", "the rest position of the armature '" + armature.name + "'")
         print("TS4TOOLS-WARNING: the armature '" + armature.name + "' is in rest position; the read uses pose"
@@ -267,19 +269,51 @@ def pose_differences(curves, frame, found):
             found.setdefault((curve.data_path, curve.array_index), (frame, shown, keyed))
 
 
+def played_strips(armature):
+    """The NLA strips of the armature that Blender plays: not muted, on a track that is not muted, with NLA on."""
+    data = armature.animation_data
+    if data is None or not data.use_nla:
+        return []
+    return [strip for track in data.nla_tracks if not track.mute for strip in track.strips if not strip.mute]
+
+
+def values_of_strips_alone(armature, curves):
+    """The pose values that a played NLA strip moves and the action has no curve for, as (data path, index), in the
+    order of the strips. The action plays over a strip only for the values that it has curves for, so these values
+    come from the strip alone. The comparison of the pose with the keys cannot see them: it has no key to compare."""
+    keyed = {(curve.data_path, curve.array_index) for curve, _, _ in curves}
+    alone = {}
+    for strip in played_strips(armature):
+        if strip.action is None:
+            continue
+        for curve, _, _ in pose_curves(armature, strip.action, getattr(strip, "action_slot", None)):
+            value = (curve.data_path, curve.array_index)
+            if value not in keyed:
+                alone.setdefault(value, strip.name)
+    return alone
+
+
+def warn_about_strips_alone(armature, action, curves):
+    """One warning for the values of values_of_strips_alone, with one of them as the example."""
+    alone = values_of_strips_alone(armature, curves)
+    if not alone:
+        return
+    (path, index), strip = next(iter(alone.items()))
+    print("TS4TOOLS-WARNING: NLA strips of the armature '%s' move %d value(s) that the action '%s' has no curve for"
+          " (for example %s[%d], strip '%s'); the result holds that movement"
+          % (armature.name, len(alone), action.name, path, index, strip), flush=True)
+
+
 def warn_about_differences(armature, action, curves, found):
     """One warning for the curves that pose_differences found, with one of them as the example and with the cause when
     the armature has NLA strips that Blender plays."""
     if not found:
         return
     (path, index), (frame, shown, keyed) = next(iter(found.items()))
-    data = armature.animation_data
-    strips = 0
-    if data is not None and data.use_nla:
-        strips = sum(1 for track in data.nla_tracks if not track.mute for strip in track.strips if not strip.mute)
+    strips = len(played_strips(armature))
     if strips > 0:
         cause = "the armature has %d NLA strip(s), which Blender blends with the action" % strips
-        influence = getattr(data, "action_influence", 1.0)
+        influence = getattr(armature.animation_data, "action_influence", 1.0)
         if influence < 1.0 - 1e-6:
             cause += " (the action has the influence %g)" % influence
     else:
@@ -379,6 +413,7 @@ def mode_read(args):
         tracks = [{"bone": i, "t": t, "r": r, "s": s} for i, (t, r, s) in enumerate(keys)]
         counts = curve_key_counts(action, slot)
         warn_about_differences(armature, action, curves, differences)
+        warn_about_strips_alone(armature, action, curves)
 
     if bpy.app.autoexec_fail:
         print("TS4TOOLS-WARNING: the file has scripts or drivers that did not run (Blender runs with"

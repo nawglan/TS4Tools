@@ -1021,6 +1021,9 @@ when Blender did not finish within the time limit.
   in the action. A difference (an NLA strip that Blender blends in, a driver, a muted curve) gives one warning with
   the number of curves and an example. The result is the pose as Blender shows it. The influence of the action counts
   only when the armature has an NLA strip.
+- Strips alone. The action plays over an NLA strip only for the values that it has curves for. A value that only a
+  strip moves has no key to compare with, so the read looks for such values and gives one warning with their number
+  and an example. They are part of the result.
 - Constraints. The read takes the final pose of each frame, with constraints applied. An armature with no action of
   its own needs the action argument (`--action`): the read assigns that action to the armature, and the constraints
   apply on top.
@@ -1033,8 +1036,9 @@ when Blender did not finish within the time limit.
   package that holds the key but cannot give its data is an error: a copy in a later package is an older copy.
 - Stop (CLI). For `blender`, Ctrl+C, Ctrl+\, SIGTERM and SIGHUP cancel the run, and a cancelled run stops Blender.
   A second one of them ends the tool at once. Every other command behaves as in the released versions: Ctrl+C and
-  Ctrl+\ cancel the run each time, and SIGTERM or SIGHUP end the tool by the signal. The time limit of a Blender run
-  is `--timeout <seconds>` (default 600).
+  Ctrl+\ cancel the run each time, and SIGTERM or SIGHUP end the tool by the signal. The Blender run of `export`,
+  `export-rig` and `import` has the time limit `--timeout <seconds>` (default 600). The version check at the start,
+  and `blender check`, have a fixed limit of 10 seconds.
 - Clip header (CLI). For a clip that comes from a folder, the header search starts in `<package>`: the output is a
   copy of it, so a header that it holds for the clip must follow the new clip.
 - Rig of a clip (CLI). The actor is in the text before the first `_` of the clip name. With a `2` (`a2c_..`), the

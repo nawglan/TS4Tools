@@ -89,7 +89,8 @@ internal static class BlenderCommand
         armature in rest position is read in pose position, a solo NLA track is read with solo
         turned off, and a scene with time stretching is read without it, each with a warning. A
         pose that differs from the keys of the action (an NLA strip that Blender blends in, a
-        driver, a muted curve) gets a warning, and the result holds the pose as Blender shows it.
+        driver, a muted curve) gets a warning, and so does a value that only an NLA strip moves.
+        The result holds the pose as Blender shows it.
         Ctrl+C, Ctrl+\, SIGTERM or SIGHUP cancel the run and stop Blender, and a second one ends
         the tool at once.
 
@@ -120,7 +121,7 @@ internal static class BlenderCommand
           --keep-ik           import: keep the IK channels of the clip.
           --timeout <seconds> export, export-rig, import: the time limit of the Blender run that
                               builds or reads the .blend, 1 to {{MaxTimeoutSeconds}} (default {{BlenderRunner.DefaultTimeoutSeconds}}). The
-                              version check at the start has a fixed limit of 10 seconds.
+                              version check at the start has a fixed limit of {{BlenderLocator.VersionTimeoutSeconds}} seconds.
           --force             Overwrite an existing output file.
         """,
         1, 4, ["--force", "--keep-ik"],
