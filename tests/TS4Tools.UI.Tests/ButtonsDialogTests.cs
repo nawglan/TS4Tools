@@ -104,7 +104,7 @@ public sealed class ButtonsDialogTests
                 // A click that left the window open would make every commit and save question wait forever.
                 dialog.IsVisible.Should().BeFalse("a click closes the dialog");
                 result().Should().Be(index);
-                DialogService.ToCommitPromptResult(result()).Should().Be(expected);
+                DialogService.ToCommitPromptResult(ButtonsDialog.ToYesNoCancel(result())).Should().Be(expected);
             }
             finally
             {
@@ -127,13 +127,15 @@ public sealed class ButtonsDialogTests
     });
 
     [Fact]
-    public void YesNoCancelResult_HasTheOrderOfTheButtons()
+    public void ToYesNoCancel_GivesTheAnswerOfEachButton_AndCancelForEveryOtherIndex()
     {
-        // ResourceOpsDialogService.AskYesNoCancelAsync casts the index of the button to the answer.
+        // The one mapping from the index of a button to the answer, for both dialog services.
         ButtonsDialog.YesNoCancelLabels.Should().Equal("_Yes", "_No", "Cancel");
-        ((YesNoCancelResult)0).Should().Be(YesNoCancelResult.Yes);
-        ((YesNoCancelResult)1).Should().Be(YesNoCancelResult.No);
-        ((YesNoCancelResult)ButtonsDialog.YesNoCancelCancelIndex).Should().Be(YesNoCancelResult.Cancel);
+        ButtonsDialog.ToYesNoCancel(0).Should().Be(YesNoCancelResult.Yes);
+        ButtonsDialog.ToYesNoCancel(1).Should().Be(YesNoCancelResult.No);
+        ButtonsDialog.ToYesNoCancel(ButtonsDialog.YesNoCancelCancelIndex).Should().Be(YesNoCancelResult.Cancel);
+        ButtonsDialog.ToYesNoCancel(-1).Should().Be(YesNoCancelResult.Cancel);
+        ButtonsDialog.ToYesNoCancel(3).Should().Be(YesNoCancelResult.Cancel);
     }
 
     /// <summary>Shows a message through <paramref name="show"/> and checks the text control of the window it opens.</summary>

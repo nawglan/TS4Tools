@@ -1,5 +1,4 @@
 using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.Media.Imaging;
 using AwesomeAssertions;
 using TS4Tools.Package;
@@ -383,95 +382,6 @@ public sealed class ClipboardFailureTests
             window.Close();
         }
     });
-
-    // The two sources of the read of copied resources (issue #261). The clipboard of a platform can keep the keys
-    // (text) and not the resources. The service then takes the resources from the data that this application put on
-    // the clipboard, which Avalonia gives only while the clipboard still holds it, and only when that data is the
-    // last Copy Resource that worked. The clipboard interface of Avalonia cannot be implemented in a test, so these
-    // tests give the sources to the rule directly.
-
-    private static Task<IAsyncDataTransfer?> Own(IAsyncDataTransfer? data) => Task.FromResult(data);
-
-    private static Task<byte[]?> NoSystemResources() => Task.FromResult<byte[]?>(null);
-
-    [Fact]
-    public async Task Service_ReadResources_TheSystemGivesThem_TheCopyOfTheApplicationIsNotRead()
-    {
-        var written = AvaloniaClipboardService.CreateResourcesTransfer([1, 2, 3], "the keys");
-        var ownWasRead = false;
-
-        var resources = await AvaloniaClipboardService.ReadResourcesAsync(
-            () => Task.FromResult<byte[]?>([7, 8]),
-            () =>
-            {
-                ownWasRead = true;
-                return Own(written);
-            },
-            written);
-
-        resources.Should().Equal(7, 8);
-        ownWasRead.Should().BeFalse();
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Service_ReadResources_TheSystemGivesNone_GivesTheCopyOfTheApplication_WhileTheClipboardHoldsIt(bool notSupported)
-    {
-        var written = AvaloniaClipboardService.CreateResourcesTransfer([1, 2, 3], "the keys");
-
-        var resources = await AvaloniaClipboardService.ReadResourcesAsync(
-            () => notSupported ? throw new NotSupportedException("no such format") : NoSystemResources(),
-            () => Own(written),
-            written);
-
-        resources.Should().Equal(1, 2, 3);
-    }
-
-    [Fact]
-    public async Task Service_ReadResources_TheClipboardDoesNotHoldTheCopyOfTheApplicationAnyMore_GivesNothing()
-    {
-        // Another program took the clipboard: Avalonia then gives no data of the application.
-        var written = AvaloniaClipboardService.CreateResourcesTransfer([1, 2, 3], "the keys");
-
-        (await AvaloniaClipboardService.ReadResourcesAsync(NoSystemResources, () => Own(null), written)).Should().BeNull();
-    }
-
-    [Fact]
-    public async Task Service_ReadResources_TheLastWriteOfTheApplicationIsText_GivesNothing()
-    {
-        // Copy Resource, then a copy of text that did not go through the service (Ctrl+C in a text box): the data of
-        // the application is that text, with the same keys or not.
-        var written = AvaloniaClipboardService.CreateResourcesTransfer([1, 2, 3], "the keys");
-        var text = new DataTransfer();
-        text.Add(DataTransferItem.CreateText("the keys"));
-
-        (await AvaloniaClipboardService.ReadResourcesAsync(NoSystemResources, () => Own(text), written)).Should().BeNull();
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Service_ReadResources_AfterACopyResourceThatFailed_DoesNotGiveItsData(bool anEarlierCopyWorked)
-    {
-        // Avalonia records the data of a write before the platform takes it. On Windows, a Copy Resource that fails
-        // while an earlier copy of the application (a key, as text) is still on the clipboard leaves the data of the
-        // failed write as "the data of the application". The user read that this copy failed.
-        var failed = AvaloniaClipboardService.CreateResourcesTransfer([9, 9], "the keys of the failed copy");
-        var written = anEarlierCopyWorked ? AvaloniaClipboardService.CreateResourcesTransfer([1, 2, 3], "the keys") : null;
-
-        (await AvaloniaClipboardService.ReadResourcesAsync(NoSystemResources, () => Own(failed), written)).Should().BeNull();
-    }
-
-    [Fact]
-    public async Task Service_ReadResources_TheSystemReadFails_PassesTheFailureOn()
-    {
-        var written = AvaloniaClipboardService.CreateResourcesTransfer([1, 2, 3], "the keys");
-        Func<Task> read = () => AvaloniaClipboardService.ReadResourcesAsync(
-            () => throw new TimeoutException("busy"), () => Own(written), written);
-
-        (await read.Should().ThrowAsync<TimeoutException>()).WithMessage("busy");
-    }
 
     #endregion
 

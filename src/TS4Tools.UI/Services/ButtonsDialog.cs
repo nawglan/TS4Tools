@@ -20,22 +20,33 @@ namespace TS4Tools.UI.Services;
 internal static class ButtonsDialog
 {
     /// <summary>
-    /// The buttons of a Yes/No/Cancel question, in the order that the callers map to their answers: index 0 is Yes,
-    /// 1 is No, <see cref="YesNoCancelCancelIndex"/> is Cancel. One list for both services, so that a change of the
-    /// order cannot reach one question and not another.
+    /// The buttons of a Yes/No/Cancel question. <see cref="ToYesNoCancel"/> gives the answer for the index of a
+    /// button, and <see cref="YesNoCancelCancelIndex"/> is the index of Cancel. One list and one mapping for both
+    /// services, so that a change of the order cannot reach one question and not another.
     /// </summary>
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 643-672 and 2617-2641 (CopyableMessageBoxButtons.YesNoCancel).</remarks>
-    public static readonly string[] YesNoCancelLabels = ["_Yes", "_No", "Cancel"];
+    public static IReadOnlyList<string> YesNoCancelLabels { get; } = ["_Yes", "_No", "Cancel"];
 
     /// <summary>The index of Cancel in <see cref="YesNoCancelLabels"/>: also the answer when the window is closed.</summary>
     public const int YesNoCancelCancelIndex = 2;
+
+    /// <summary>
+    /// The answer to a Yes/No/Cancel question, from the index of the button in <see cref="YesNoCancelLabels"/>. Every
+    /// index that is not Yes or No is Cancel: no index can commit, save or drop edits by accident.
+    /// </summary>
+    public static YesNoCancelResult ToYesNoCancel(int index) => index switch
+    {
+        0 => YesNoCancelResult.Yes,
+        1 => YesNoCancelResult.No,
+        _ => YesNoCancelResult.Cancel
+    };
 
     /// <summary>
     /// Shows a modal message with the given buttons. Returns the index of the button pressed (or
     /// <paramref name="cancelIndex"/> if the window was closed, or when there is no <paramref name="owner"/>).
     /// </summary>
     public static Task<int> ShowAsync(
-        Window? owner, string message, string title, string[] labels, int defaultIndex, int cancelIndex) =>
+        Window? owner, string message, string title, IReadOnlyList<string> labels, int defaultIndex, int cancelIndex) =>
         ShowAsync(owner, () => Build(message, title, labels, defaultIndex, cancelIndex), cancelIndex);
 
     /// <summary>
@@ -65,7 +76,7 @@ internal static class ButtonsDialog
     /// <paramref name="cancelIndex"/> while none was pressed.
     /// </summary>
     public static (Window Dialog, Func<int> Result) Build(
-        string message, string title, string[] labels, int defaultIndex, int cancelIndex)
+        string message, string title, IReadOnlyList<string> labels, int defaultIndex, int cancelIndex)
     {
         var result = cancelIndex;
         var dialog = new Window
@@ -86,7 +97,7 @@ internal static class ButtonsDialog
             Margin = new Avalonia.Thickness(0, 16, 0, 0)
         };
 
-        for (var i = 0; i < labels.Length; i++)
+        for (var i = 0; i < labels.Count; i++)
         {
             var index = i;
             var button = new Button

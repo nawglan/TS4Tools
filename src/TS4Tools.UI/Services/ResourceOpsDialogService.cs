@@ -140,10 +140,9 @@ public sealed class ResourceOpsDialogService : IResourceOpsDialogService
     /// <inheritdoc />
     public async Task<YesNoCancelResult> AskYesNoCancelAsync(string message, string title)
     {
-        // The order of YesNoCancelResult is the order of the buttons.
         var choice = await ShowButtonsAsync(message, title, ButtonsDialog.YesNoCancelLabels, defaultIndex: 0,
             cancelIndex: ButtonsDialog.YesNoCancelCancelIndex);
-        return (YesNoCancelResult)choice;
+        return ButtonsDialog.ToYesNoCancel(choice);
     }
 
     /// <inheritdoc />
@@ -158,7 +157,7 @@ public sealed class ResourceOpsDialogService : IResourceOpsDialogService
 
     /// <inheritdoc />
     public Task<int> AskChoiceAsync(string message, string title, IReadOnlyList<string> options, int defaultIndex, int cancelIndex)
-        => ShowButtonsAsync(message, title, [.. options], defaultIndex, cancelIndex);
+        => ShowButtonsAsync(message, title, options, defaultIndex, cancelIndex);
 
     /// <inheritdoc />
     public async Task<bool> ConfirmDbcWarningAsync()
@@ -190,6 +189,6 @@ public sealed class ResourceOpsDialogService : IResourceOpsDialogService
 
     private static Window? GetMainWindow() => AvaloniaStorageService.Instance.MainWindow;
 
-    private static Task<int> ShowButtonsAsync(string message, string title, string[] labels, int defaultIndex, int cancelIndex) =>
+    private static Task<int> ShowButtonsAsync(string message, string title, IReadOnlyList<string> labels, int defaultIndex, int cancelIndex) =>
         ButtonsDialog.ShowAsync(GetMainWindow(), message, title, labels, defaultIndex, cancelIndex);
 }

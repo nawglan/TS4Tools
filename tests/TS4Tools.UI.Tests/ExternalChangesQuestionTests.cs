@@ -15,14 +15,17 @@ namespace TS4Tools.UI.Tests;
 /// </remarks>
 public class ExternalChangesQuestionTests
 {
+    /// <summary>The answer that the dialog service gives for the button with this index, as it maps it itself.</summary>
+    private static CommitPromptResult AnswerOfButton(int index) =>
+        DialogService.ToCommitPromptResult(ButtonsDialog.ToYesNoCancel(index));
+
     [Fact]
     public void TheDefaultButton_IsCancel_SoEnterKeepsTheDataInAFile()
     {
         // The mapping, not the constant, says what a button means: a reorder of the mapping fails here.
-        DialogService.ToCommitPromptResult(0).Should().Be(CommitPromptResult.Commit);
-        DialogService.ToCommitPromptResult(1).Should().Be(CommitPromptResult.Discard);
-        DialogService.ToCommitPromptResult(DialogService.ExternalChangesDefaultIndex)
-            .Should().Be(CommitPromptResult.Cancel);
+        AnswerOfButton(0).Should().Be(CommitPromptResult.Commit);
+        AnswerOfButton(1).Should().Be(CommitPromptResult.Discard);
+        AnswerOfButton(DialogService.ExternalChangesDefaultIndex).Should().Be(CommitPromptResult.Cancel);
     }
 
     [Fact]
@@ -31,7 +34,7 @@ public class ExternalChangesQuestionTests
         var (message, defaultIndex) = DialogService.ExternalChangesPrompt("Example");
 
         message.Should().Be(DialogService.ExternalChangesQuestion("Example"));
-        DialogService.ToCommitPromptResult(defaultIndex).Should().Be(CommitPromptResult.Cancel);
+        AnswerOfButton(defaultIndex).Should().Be(CommitPromptResult.Cancel);
     }
 
     [Fact]

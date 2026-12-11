@@ -1477,7 +1477,7 @@ public partial class MainWindowViewModel
     /// copy when the clipboard held no resources and no files. So a paste added resources that the clipboard did not
     /// hold: after Copy Resource on A and Copy Resource Key on B, it added A (issue #261). That copy is gone. For a
     /// platform whose clipboard does not give the resources back, the clipboard service has a source that cannot go
-    /// out of date: see <see cref="AvaloniaClipboardService.GetResourcesAsync"/>.</para>
+    /// out of date: see <see cref="CopiedResourcesClipboard"/>.</para>
     /// </remarks>
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task PasteResourceAsync()
@@ -1497,42 +1497,37 @@ public partial class MainWindowViewModel
             return;
         }
 
-        var resources = ResourceClipboardFormat.TryDeserialize(payload);
-        if (resources == null || resources.Count == 0)
+        if (ResourceClipboardFormat.TryDeserialize(payload) is { Count: > 0 } resources)
         {
-            IReadOnlyList<string> files = [];
-            if (!await ReadClipboardAsync(async () => files = await Clipboard.GetFilesAsync(),
-                    title, failureStatus))
+            if (resources.Count == 1)
             {
-                return;
+                await ImportSingleAsync(resources[0]);
+            }
+            else
+            {
+                await ImportBatchAsync(resources);
             }
 
-            if (files.Count == 1)
-            {
-                await ImportSingleFileAsync(files[0], "Resource->Paste");
-                return;
-            }
-
-            if (files.Count > 1)
-            {
-                await ImportBatchFilesAsync(files, "Resource->Paste");
-                return;
-            }
-
-            // The clipboard holds no resources and no files.
-            resources = [];
+            return;
         }
 
-        if (resources.Count == 1)
+        IReadOnlyList<string> files = [];
+        if (!await ReadClipboardAsync(async () => files = await Clipboard.GetFilesAsync(), title, failureStatus))
         {
-            await ImportSingleAsync(resources[0]);
+            return;
         }
-        else if (resources.Count > 1)
+
+        if (files.Count == 1)
         {
-            await ImportBatchAsync(resources);
+            await ImportSingleFileAsync(files[0], "Resource->Paste");
+        }
+        else if (files.Count > 1)
+        {
+            await ImportBatchFilesAsync(files, "Resource->Paste");
         }
         else
         {
+            // The clipboard holds no resources and no files.
             StatusMessage = "Nothing to paste";
         }
     }

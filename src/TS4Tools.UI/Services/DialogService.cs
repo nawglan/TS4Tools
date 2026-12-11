@@ -31,8 +31,7 @@ public sealed class DialogService : IDialogService
     public async Task<CommitPromptResult> AskCommitChangesAsync(string resourceName)
     {
         // Source: MainForm.cs lines 2619-2628 - default button is "No" (index 1)
-        var choice = await ShowYesNoCancelAsync($"Commit changes to {resourceName}?", defaultIndex: 1);
-        return ToCommitPromptResult(choice);
+        return ToCommitPromptResult(await ShowYesNoCancelAsync($"Commit changes to {resourceName}?", defaultIndex: 1));
     }
 
     /// <inheritdoc />
@@ -47,8 +46,7 @@ public sealed class DialogService : IDialogService
         // did in the external program (No drops the data). Cancel keeps the data in a file
         // (MainWindowViewModel.AfterEditAsync). Issue #239.
         var (message, defaultIndex) = ExternalChangesPrompt(resourceName);
-        var choice = await ShowYesNoCancelAsync(message, defaultIndex);
-        return ToCommitPromptResult(choice);
+        return ToCommitPromptResult(await ShowYesNoCancelAsync(message, defaultIndex));
     }
 
     /// <summary>The index of the default button of the question about the data of an external program: Cancel.</summary>
@@ -65,12 +63,12 @@ public sealed class DialogService : IDialogService
     internal static (string Message, int DefaultIndex) ExternalChangesPrompt(string resourceName) =>
         (ExternalChangesQuestion(resourceName), ExternalChangesDefaultIndex);
 
-    /// <summary>The answer to a commit question, from the index of the button that the user clicked.</summary>
-    /// <param name="choice">The index of the button: 0 Yes, 1 No, any other value Cancel.</param>
-    internal static CommitPromptResult ToCommitPromptResult(int choice) => choice switch
+    /// <summary>The answer to a commit question, from the button that the user clicked.</summary>
+    /// <param name="answer">Yes commits, No discards, Cancel (also a closed window) cancels.</param>
+    internal static CommitPromptResult ToCommitPromptResult(YesNoCancelResult answer) => answer switch
     {
-        0 => CommitPromptResult.Commit,
-        1 => CommitPromptResult.Discard,
+        YesNoCancelResult.Yes => CommitPromptResult.Commit,
+        YesNoCancelResult.No => CommitPromptResult.Discard,
         _ => CommitPromptResult.Cancel
     };
 
@@ -78,11 +76,10 @@ public sealed class DialogService : IDialogService
     public async Task<SavePromptResult> AskSaveChangesAsync()
     {
         // Source: MainForm.cs lines 645-649 - default button is "Cancel" (index 2)
-        var choice = await ShowYesNoCancelAsync("Current package has unsaved changes.\nSave now?", defaultIndex: 2);
-        return choice switch
+        return await ShowYesNoCancelAsync("Current package has unsaved changes.\nSave now?", defaultIndex: 2) switch
         {
-            0 => SavePromptResult.Save,
-            1 => SavePromptResult.DontSave,
+            YesNoCancelResult.Yes => SavePromptResult.Save,
+            YesNoCancelResult.No => SavePromptResult.DontSave,
             _ => SavePromptResult.Cancel
         };
     }
@@ -100,18 +97,18 @@ public sealed class DialogService : IDialogService
     private static Window? GetMainWindow() => AvaloniaStorageService.Instance.MainWindow;
 
     /// <summary>
-    /// Shows a modal Yes/No/Cancel prompt. Returns 0 (Yes), 1 (No) or 2 (Cancel / closed).
+    /// Shows a modal Yes/No/Cancel prompt. Cancel also when the window is closed, or when there is no main window.
     /// </summary>
-    private static Task<int> ShowYesNoCancelAsync(string message, int defaultIndex) =>
-        ButtonsDialog.ShowAsync(GetMainWindow(), () => BuildYesNoCancelDialog(message, defaultIndex),
-            ButtonsDialog.YesNoCancelCancelIndex);
+    private static async Task<YesNoCancelResult> ShowYesNoCancelAsync(string message, int defaultIndex) =>
+        ButtonsDialog.ToYesNoCancel(await ButtonsDialog.ShowAsync(GetMainWindow(),
+            () => BuildYesNoCancelDialog(message, defaultIndex), ButtonsDialog.YesNoCancelCancelIndex));
 
     /// <summary>
     /// Builds the window of <see cref="ShowYesNoCancelAsync"/>: the window of <see cref="ButtonsDialog"/> with the
     /// title of the application and the buttons Yes, No and Cancel. The tests build the questions through this
     /// method, so that they check the labels, the order and the cancel button that the commit and save questions
-    /// really get: <see cref="ToCommitPromptResult"/> and <see cref="AskSaveChangesAsync"/> map the index of the
-    /// button to the answer. Its text can be selected and copied (issue #257), as legacy: s4pe asks its questions in
+    /// really get: <see cref="ButtonsDialog.ToYesNoCancel"/> maps the index of the button to Yes, No or Cancel, and
+    /// <see cref="ToCommitPromptResult"/> and <see cref="AskSaveChangesAsync"/> map that to their answers. Its text can be selected and copied (issue #257), as legacy: s4pe asks its questions in
     /// CopyableMessageBox (legacy_references/Sims4Tools/s4pi Extras/CustomForms/CopyableMessageBox/
     /// CopyableMessageBoxInternal.designer.cs lines 95-103).
     /// </summary>
