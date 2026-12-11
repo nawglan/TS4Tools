@@ -72,10 +72,11 @@ public class ClipInstanceRealDataTests(ITestOutputHelper output)
             var (hash, withTopBit) = AsmDocument.ClipInstancesOf(clip.ClipName);
             if (hash != entry.Key.Instance)
             {
-                if (withTopBit == entry.Key.Instance)
-                    underSecond.Add($"{clip.ClipName} {entry.Key.Instance:X16}");
-                var known = clip.ClipName.StartsWith(AdditivePrefix, StringComparison.Ordinal);
-                (known ? additive : wrong).Add($"{clip.ClipName} {entry.Key.Instance:X16}");
+                // One list for each clip, so that a failure names the clip one time, with the text for its case.
+                var list = withTopBit == entry.Key.Instance ? underSecond
+                    : clip.ClipName.StartsWith(AdditivePrefix, StringComparison.Ordinal) ? additive
+                    : wrong;
+                list.Add($"{clip.ClipName} {entry.Key.Instance:X16}");
             }
         }
 
@@ -85,7 +86,8 @@ public class ClipInstanceRealDataTests(ITestOutputHelper output)
         unparsed.Should().BeEmpty("ClipResource must parse each clip of the package before this test can read "
             + "its name; a clip here is an error of the clip parser, not of the rule for the instance");
         underSecond.Should().BeEmpty("the game stores no clip under the hash with the top bit set when the hash "
-            + "has no top bit; the summary of AsmDocument.ClipInstancesOf says so");
+            + "has no top bit. A clip here is a change of the game data: look at the names, then correct the "
+            + "summary of AsmDocument.ClipInstancesOf, which says to store a clip under the first value");
         wrong.Should().BeEmpty("each clip of the game is under the hash of its lower-case name. A clip here is a "
             + "change of the game data or an error of the rule: look at the names before you add an exception");
         named.Should().BeGreaterThan(9000);
