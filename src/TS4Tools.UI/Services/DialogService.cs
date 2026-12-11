@@ -102,23 +102,8 @@ public sealed class DialogService : IDialogService
     /// <summary>
     /// Shows a modal Yes/No/Cancel prompt. Returns 0 (Yes), 1 (No) or 2 (Cancel / closed).
     /// </summary>
-    private static async Task<int> ShowYesNoCancelAsync(string message, int defaultIndex)
-    {
-        var owner = GetMainWindow();
-        if (owner == null) return 2;
+    private static Task<int> ShowYesNoCancelAsync(string message, int defaultIndex) =>
+        ButtonsDialog.ShowAsync(GetMainWindow(), message, AppName, YesNoCancelLabels, defaultIndex, cancelIndex: 2);
 
-        var (dialog, result) = BuildYesNoCancelDialog(message, defaultIndex);
-        await dialog.ShowDialog(owner);
-        return result();
-    }
-
-    /// <summary>
-    /// Builds the window of <see cref="ShowYesNoCancelAsync"/>: the window of the message dialog
-    /// (<see cref="ResourceOpsDialogService.BuildButtonsDialog"/>) with the buttons Yes, No and Cancel. Its text can be
-    /// selected and copied (issue #257), as legacy: s4pe asks its questions in CopyableMessageBox, whose text is a
-    /// read-only TextBox (legacy_references/Sims4Tools/s4pi Extras/CustomForms/CopyableMessageBox/
-    /// CopyableMessageBoxInternal.designer.cs lines 95-103).
-    /// </summary>
-    internal static (Window Dialog, Func<int> Result) BuildYesNoCancelDialog(string message, int defaultIndex) =>
-        ResourceOpsDialogService.BuildButtonsDialog(message, AppName, ["_Yes", "_No", "Cancel"], defaultIndex, cancelIndex: 2);
+    private static readonly string[] YesNoCancelLabels = ["_Yes", "_No", "Cancel"];
 }

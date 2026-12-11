@@ -209,10 +209,6 @@ public sealed class AsmEditorDialogs : IAsmEditorDialogs
         return dialog.AskAsync(_owner);
     }
 
-    private async Task<int> ShowButtonsAsync(string text, string[] labels, int defaultIndex, int cancelIndex)
-    {
-        var (dialog, result) = ResourceOpsDialogService.BuildButtonsDialog(text, Title, labels, defaultIndex, cancelIndex);
-        await dialog.ShowDialog(_owner);
-        return result();
-    }
+    private Task<int> ShowButtonsAsync(string text, string[] labels, int defaultIndex, int cancelIndex) =>
+        ButtonsDialog.ShowAsync(_owner, text, Title, labels, defaultIndex, cancelIndex);
 }

@@ -233,34 +233,12 @@ public partial class ThumbnailHelperWindow : Window
 }
 
 /// <summary>
-/// Simple message box helper.
+/// Simple message box helper. The text can be selected and copied (issue #263), as legacy: CopyableMessageBox
+/// (legacy_references/Sims4Tools/s4pi Extras/CustomForms/CopyableMessageBox/CopyableMessageBoxInternal.designer.cs
+/// lines 95-103).
 /// </summary>
 internal static class MessageBox
 {
-    public static async Task ShowAsync(Window owner, string message, string title)
-    {
-        var dialog = new Window
-        {
-            Title = title,
-            Width = 300,
-            Height = 150,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new StackPanel
-            {
-                Margin = new Avalonia.Thickness(16),
-                Children =
-                {
-                    new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
-                    new Button { Content = "OK", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right, Margin = new Avalonia.Thickness(0, 16, 0, 0) }
-                }
-            }
-        };
-
-        if (dialog.Content is StackPanel panel && panel.Children.LastOrDefault() is Button btn)
-        {
-            btn.Click += (_, _) => dialog.Close();
-        }
-
-        await dialog.ShowDialog(owner);
-    }
+    public static Task ShowAsync(Window owner, string message, string title) =>
+        ButtonsDialog.ShowMessageAsync(owner, message, title);
 }
