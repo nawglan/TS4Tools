@@ -30,13 +30,14 @@ public class ClipInstanceRealDataTests(ITestOutputHelper output)
     /// A deletion record (an entry with no data and the label <see cref="DeletionRecordLabel"/>, by which a delta
     /// build removes a resource of the full build) is not a clip and is left out. The clips whose name starts
     /// with <see cref="AdditivePrefix"/> are the exception to the rule: the game stores them under another instance.
-    /// The test lists them and accepts no other exception. No clip, an exception or not, is under the second value
-    /// of <see cref="AsmDocument.ClipInstancesOf"/> when it differs from the first.
+    /// The test lists them, accepts no other exception, and holds their number for each package. No clip, an
+    /// exception or not, is under the second value of <see cref="AsmDocument.ClipInstancesOf"/> when it differs
+    /// from the first.
     /// </summary>
     [Theory]
-    [InlineData("Data/Client/ClientFullBuild0.package")]
-    [InlineData("Data/Client/ClientDeltaBuild0.package")]
-    public async Task ClipNames_HaveTheInstanceOfTheGame(string relative)
+    [InlineData("Data/Client/ClientFullBuild0.package", 0)]
+    [InlineData("Data/Client/ClientDeltaBuild0.package", 8)]
+    public async Task ClipNames_HaveTheInstanceOfTheGame(string relative, int exceptions)
     {
         var path = RealDataCorpus.GamePath(relative);
         Assert.SkipUnless(File.Exists(path), $"{relative} not found");
@@ -88,6 +89,9 @@ public class ClipInstanceRealDataTests(ITestOutputHelper output)
         underSecond.Should().BeEmpty("the game stores no clip under the hash with the top bit set when the hash "
             + "has no top bit. A clip here is a change of the game data: look at the names, then correct the "
             + "summary of AsmDocument.ClipInstancesOf, which says to store a clip under the first value");
+        additive.Should().HaveCount(exceptions, "the summary of AsmDocument.ClipInstancesOf, docs/agent-guide.md "
+            + "(Hashing) and CHANGELOG.md give the number of these clips. Another number is a change of the game "
+            + "data: correct those texts and this number");
         wrong.Should().BeEmpty("each clip of the game is under the hash of its lower-case name. A clip here is a "
             + "change of the game data or an error of the rule: look at the names before you add an exception");
         named.Should().BeGreaterThan(9000);

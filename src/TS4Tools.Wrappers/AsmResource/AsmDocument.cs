@@ -187,7 +187,7 @@ public sealed partial class AsmDocument
     /// The game stores its own clips under the first value, the hash as it is: no clip of the two base game
     /// packages that ClipInstanceRealDataTests (TS4Tools.Wrappers.Tests) reads is under the second value when the
     /// two differ. The eight <c>_secondaryMotion_additiveClip_*</c> clips of the base game are the exception: they
-    /// are under neither value, so a lookup by their name does not find them. To store a clip, use the first value.
+    /// are under neither value, so this method does not give their instance. To store a clip, use the first value.
     /// </summary>
     public static (ulong Hash, ulong WithTopBit) ClipInstancesOf(string clipName)
     {
