@@ -85,6 +85,28 @@ public class AsmCommandTests
     }
 
     [Fact]
+    public async Task Check_APackageThatAnotherProgramHoldsOpenForWriting_IsStillRead()
+    {
+        // The application keeps an open package open for writing (DbpfPackage.OpenAsync with readWrite, which shares
+        // read and write). 'asm' first reads four bytes of the path to tell a package from a file. On Windows that
+        // read was refused when it did not share write access, so a check of a package that is open in the
+        // application stopped with an error. Linux and macOS do not enforce the share mode, so there this test also
+        // passed before the fix.
+        using var scratch = new Scratch();
+        string package = await PackageAsync(scratch, Machine);
+        await using var held = new FileStream(package, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+
+        var check = await CliRunner.RunAsync("asm", "check", package);
+        check.ExitCode.Should().Be(0, check.Out + check.Err);
+        check.Err.Should().NotContain("error:");
+        check.Out.Should().Contain("Checked 1 state machine(s)");
+
+        var list = await CliRunner.RunAsync("asm", "list", package);
+        list.ExitCode.Should().Be(0, list.Out + list.Err);
+        list.Out.Should().Contain("Test_Wave");
+    }
+
+    [Fact]
     public async Task Graph_OneStateMachine_WritesMermaidToStandardOutput()
     {
         using var scratch = new Scratch();

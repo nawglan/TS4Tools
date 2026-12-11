@@ -677,7 +677,9 @@ internal static class AsmCommand
     private static async Task<bool> IsPackageAsync(string path, CancellationToken ct)
     {
         var magic = new byte[4];
-        await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, useAsync: true);
+        // FileShare.ReadWrite, as DbpfPackage.OpenAsync opens the package itself: the application holds an open
+        // package for writing, and Windows refuses a second open that does not share that.
+        await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096, useAsync: true);
         int read = await fs.ReadAtLeastAsync(magic, 4, throwOnEndOfStream: false, ct).ConfigureAwait(false);
         return read == 4 && magic.AsSpan().SequenceEqual("DBPF"u8);
     }
