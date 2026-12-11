@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using TS4Tools.Wrappers;
 using Xunit;
 
 namespace TS4Tools.Cli.Tests;
@@ -90,8 +91,8 @@ public class AsmCommandTests
         // The application keeps an open package open for writing (DbpfPackage.OpenAsync with readWrite, which shares
         // read and write). 'asm' first reads four bytes of the path to tell a package from a file. On Windows that
         // read was refused when it did not share write access, so a check of a package that is open in the
-        // application stopped with an error. Linux and macOS do not enforce the share mode, so there this test also
-        // passed before the fix.
+        // application stopped with an error. Linux and macOS do not refuse a read for this share mode, so there this
+        // test also passed before the fix.
         using var scratch = new Scratch();
         string package = await PackageAsync(scratch, Machine);
         await using var held = new FileStream(package, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
@@ -104,6 +105,47 @@ public class AsmCommandTests
         var list = await CliRunner.RunAsync("asm", "list", package);
         list.ExitCode.Should().Be(0, list.Out + list.Err);
         list.Out.Should().Contain("Test_Wave");
+    }
+
+    [Fact]
+    public async Task Check_AFolderWithFilesThatAnotherProgramHoldsOpenForWriting_IsStillRead_WithAndWithoutTheCache()
+    {
+        // The same rule for the loose files of a folder: the state machine, the tuning, and a file that is no
+        // resource at all (here a package that lies in the folder, as in a mod folder that is checked as a folder).
+        // On Windows a read that does not share write access is refused for each of them. With the tuning cache, a
+        // second run does not open the files that the cache knows, so without the rule a cold run failed where a
+        // warm run passed: the result depended on the cache. Linux and macOS do not refuse a read for this share
+        // mode, so there this test also passed before the fix.
+        using var scratch = new Scratch();
+        var (dir, machineFile, tuningFile) = Folder(scratch);
+        string inner = Path.Combine(Path.GetDirectoryName(machineFile)!, "inner.package");
+        File.Copy(await PackageAsync(scratch, Machine), inner);
+        foreach (string file in Directory.GetFiles(Path.GetDirectoryName(machineFile)!))
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddHours(-1));
+        var held = new[] { machineFile, tuningFile, inner }
+            .Select(f => new FileStream(f, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite)).ToList();
+        try
+        {
+            var none = await CliRunner.RunAsync("asm", "check", dir);
+            none.ExitCode.Should().Be(0, none.Out + none.Err);
+            none.Err.Should().NotContain("error:");
+            none.Out.Should().Contain("Checked 1 state machine(s)").And.Contain("Tuning references: 1");
+
+            var cache = new AsmTuningCache(scratch.PathOf("cache"));
+            var cold = await CliRunner.RunAsync(cache, "asm", "check", dir);
+            var warm = await CliRunner.RunAsync(cache, "asm", "check", dir);
+            foreach (var run in new[] { cold, warm })
+            {
+                run.ExitCode.Should().Be(none.ExitCode, run.Out + run.Err);
+                run.Out.Should().Be(none.Out);
+                run.Err.Should().Be(none.Err);
+            }
+        }
+        finally
+        {
+            foreach (var stream in held)
+                await stream.DisposeAsync();
+        }
     }
 
     [Fact]

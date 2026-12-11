@@ -421,7 +421,7 @@ internal static class AsmCommand
                     continue;
                 if (tuning.Item is not AsmTuningFile xml)
                 {
-                    var data = await File.ReadAllBytesAsync(file, ct).ConfigureAwait(false);
+                    var data = await ReadSharedAsync(file, ct).ConfigureAwait(false);
                     // A file that changed since the cache recorded it and names no state machine now has nothing to
                     // rename: its item then names nothing either.
                     if (AsmTuningFile.TryRead(tuning.Item.Source, tuning.Item.Key, data) is not { } read)
@@ -576,7 +576,7 @@ internal static class AsmCommand
                 // Without a key in the name, the content decides: XML with an ASM root, or tuning that names one.
                 var head = new byte[512];
                 int read;
-                await using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, useAsync: true))
+                await using (var fs = OpenShared(file))
                     read = await fs.ReadAtLeastAsync(head, head.Length, throwOnEndOfStream: false, ct).ConfigureAwait(false);
                 if (AsmDocument.DetectForm(head.AsSpan(0, read)) != AsmForm.Xml)
                 {
@@ -588,7 +588,7 @@ internal static class AsmCommand
                 if (!isMachine && !withTuning)
                     return;
             }
-            var data = await File.ReadAllBytesAsync(file, ct).ConfigureAwait(false);
+            var data = await ReadSharedAsync(file, ct).ConfigureAwait(false);
             if (isMachine && data.Length == 0)
             {
                 Empty++;
@@ -677,11 +677,28 @@ internal static class AsmCommand
     private static async Task<bool> IsPackageAsync(string path, CancellationToken ct)
     {
         var magic = new byte[4];
-        // FileShare.ReadWrite, as DbpfPackage.OpenAsync opens the package itself: the application holds an open
-        // package for writing, and Windows refuses a second open that does not share that.
-        await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096, useAsync: true);
+        await using var fs = OpenShared(path);
         int read = await fs.ReadAtLeastAsync(magic, 4, throwOnEndOfStream: false, ct).ConfigureAwait(false);
         return read == 4 && magic.AsSpan().SequenceEqual("DBPF"u8);
+    }
+
+    /// <summary>
+    /// Opens a file of the given paths for reading, with FileShare.ReadWrite, as DbpfPackage.OpenAsync opens a
+    /// package. Another program can hold the file open for writing (the application holds an open package so), and
+    /// Windows refuses a second open that does not share that. Each read of 'asm' on a given path opens this way:
+    /// a read that fails only when the tuning cache does not answer would make a result depend on the cache.
+    /// </summary>
+    private static FileStream OpenShared(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096, useAsync: true);
+
+    /// <summary>The bytes of a file, read through <see cref="OpenShared"/>.</summary>
+    private static async Task<byte[]> ReadSharedAsync(string path, CancellationToken ct)
+    {
+        await using var fs = OpenShared(path);
+        // Not a buffer of the length of the file: another program can change the length while this one reads.
+        using var bytes = new MemoryStream();
+        await fs.CopyToAsync(bytes, ct).ConfigureAwait(false);
+        return bytes.ToArray();
     }
 
     // ---- list ----
