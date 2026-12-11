@@ -89,9 +89,10 @@ public class ClipInstanceRealDataTests(ITestOutputHelper output)
         underSecond.Should().BeEmpty("the game stores no clip under the hash with the top bit set when the hash "
             + "has no top bit. A clip here is a change of the game data: look at the names, then correct the "
             + "summary of AsmDocument.ClipInstancesOf, which says to store a clip under the first value");
-        additive.Should().HaveCount(exceptions, "the summary of AsmDocument.ClipInstancesOf, docs/agent-guide.md "
-            + "(Hashing) and CHANGELOG.md give the number of these clips. Another number is a change of the game "
-            + "data: correct those texts and this number");
+        additive.Should().HaveCount(exceptions, "the column is the number of these clips in this package. The "
+            + "summary of AsmDocument.ClipInstancesOf and docs/agent-guide.md (Hashing) give their number in the "
+            + "whole install. Another number here is a change of the game data: correct the column, count the "
+            + "clips of the whole install again, and correct those two texts if that number changed");
         wrong.Should().BeEmpty("each clip of the game is under the hash of its lower-case name. A clip here is a "
             + "change of the game data or an error of the rule: look at the names before you add an exception");
         named.Should().BeGreaterThan(9000);
