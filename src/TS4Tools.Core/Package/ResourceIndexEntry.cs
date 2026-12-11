@@ -125,6 +125,13 @@ internal sealed class ResourceIndexEntry : IMutableResourceIndexEntry
     internal Memory<byte>? ResourceData { get; set; }
 
     /// <summary>
+    /// The key that the package file gives this entry, or null for an entry that was added in memory. Legacy has
+    /// no counterpart. <see cref="DbpfPackage.IsChangedInMemory"/> compares it with <see cref="Key"/>: a cache that
+    /// describes the package file must not be asked about an entry that was given another key and not saved.
+    /// </summary>
+    internal ResourceKey? StoredKey { get; init; }
+
+    /// <summary>
     /// Whether the resource must be re-encoded on save (new/replaced data or compression change).
     /// </summary>
     internal bool IsDirty { get; set; }
@@ -153,6 +160,7 @@ internal sealed class ResourceIndexEntry : IMutableResourceIndexEntry
             Unknown2 = Unknown2,
             _isDeleted = _isDeleted,
             ResourceData = ResourceData,
+            StoredKey = StoredKey,
             IsDirty = IsDirty
         };
     }
@@ -221,9 +229,11 @@ internal static class ResourceIndexEntrySerializer
 
         ulong instance = ((ulong)instanceHigh << 32) | instanceLow;
 
+        var key = new ResourceKey(type, group, instance);
         return new ResourceIndexEntry
         {
-            Key = new ResourceKey(type, group, instance),
+            Key = key,
+            StoredKey = key,
             ChunkOffset = chunkOffset,
             FileSize = fileSize,
             MemorySize = memSize,

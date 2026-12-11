@@ -300,4 +300,128 @@ public class DbpfPackageTests
 
         return header;
     }
+
+    private sealed class ForeignEntry : IResourceIndexEntry
+    {
+        public ResourceKey Key => default;
+        public uint ChunkOffset => 0;
+        public uint FileSize => 0;
+        public uint MemorySize => 0;
+        public bool IsCompressed => false;
+        public ushort CompressionType => 0;
+        public bool IsDeleted => false;
+    }
+
+    [Fact]
+    public async Task IsDataInMemory_FollowsReadReplaceAddAndSave()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "ts4tools-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string path = Path.Combine(dir, "a.package");
+            var key1 = new ResourceKey(0x220557DA, 0, 1);
+            var key2 = new ResourceKey(0x220557DA, 0, 2);
+            var key3 = new ResourceKey(0x220557DA, 0, 3);
+            using (var created = DbpfPackage.CreateNew())
+            {
+                created.AddResource(key1, new byte[] { 1, 2, 3 });
+                created.AddResource(key2, new byte[] { 4, 5, 6 });
+                await created.SaveAsAsync(path);
+            }
+
+            await using var package = await DbpfPackage.OpenAsync(path, readWrite: true);
+            var first = package.Find(key1)!;
+            var second = package.Find(key2)!;
+            package.IsDataInMemory(first).Should().BeFalse();
+            package.IsDataInMemory(second).Should().BeFalse();
+
+            package.ReplaceResource(first, new byte[] { 9, 9 });
+            var added = package.AddResource(key3, new byte[] { 7 })!;
+            package.IsDataInMemory(first).Should().BeTrue();
+            package.IsDataInMemory(second).Should().BeFalse();
+            package.IsDataInMemory(added).Should().BeTrue();
+
+            // A save re-reads the index, so the entries are new objects: ask for them again by key.
+            await package.SaveAsync();
+            package.IsDataInMemory(package.Find(key1)!).Should().BeFalse();
+            package.IsDataInMemory(package.Find(key2)!).Should().BeFalse();
+            package.IsDataInMemory(package.Find(key3)!).Should().BeFalse();
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
+    public void IsDataInMemory_ThrowsForAnEntryThatIsNotFromThisPackageType()
+    {
+        using var package = DbpfPackage.CreateNew();
+        var act = () => package.IsDataInMemory(new ForeignEntry());
+        act.Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
+    public async Task IsChangedInMemory_FollowsReadReplaceAddKeyChangeCompressionDeleteAndSave()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "ts4tools-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string path = Path.Combine(dir, "a.package");
+            var key1 = new ResourceKey(0x220557DA, 0, 1);
+            var key2 = new ResourceKey(0x220557DA, 0, 2);
+            var key3 = new ResourceKey(0x220557DA, 0, 3);
+            var key4 = new ResourceKey(0x220557DA, 0, 4);
+            var key5 = new ResourceKey(0x220557DA, 0, 5);
+            var moved = new ResourceKey(0x220557DA, 9, 99);
+            using (var created = DbpfPackage.CreateNew())
+            {
+                foreach (var key in new[] { key1, key2, key3, key4 })
+                    created.AddResource(key, new byte[] { 1, 2, 3 });
+                await created.SaveAsAsync(path);
+            }
+
+            await using var package = await DbpfPackage.OpenAsync(path, readWrite: true);
+            var replaced = package.Find(key1)!;
+            var rekeyed = package.Find(key2)!;
+            var compressed = package.Find(key3)!;
+            var deleted = package.Find(key4)!;
+            package.IsChangedInMemory(replaced).Should().BeFalse();
+            package.IsChangedInMemory(rekeyed).Should().BeFalse();
+
+            package.ReplaceResource(replaced, new byte[] { 9, 9 });
+            var added = package.AddResource(key5, new byte[] { 7 })!;
+            package.IsChangedInMemory(replaced).Should().BeTrue();
+            package.IsChangedInMemory(added).Should().BeTrue();
+
+            ((IMutableResourceIndexEntry)rekeyed).Key = moved;
+            package.IsChangedInMemory(rekeyed).Should().BeTrue();
+            package.IsDataInMemory(rekeyed).Should().BeFalse();
+            ((IMutableResourceIndexEntry)rekeyed).Key = key2;
+            package.IsChangedInMemory(rekeyed).Should().BeFalse();
+
+            package.SetCompression(compressed, 0x5A42);
+            package.IsChangedInMemory(compressed).Should().BeFalse();
+            package.DeleteResource(deleted);
+            package.IsChangedInMemory(deleted).Should().BeFalse();
+
+            await package.SaveAsync();
+            foreach (var key in new[] { key1, key2, key3, key5 })
+                package.IsChangedInMemory(package.Find(key)!).Should().BeFalse();
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
+    public void IsChangedInMemory_ThrowsForAnEntryThatIsNotFromThisPackageType()
+    {
+        using var package = DbpfPackage.CreateNew();
+        var act = () => package.IsChangedInMemory(new ForeignEntry());
+        act.Should().Throw<ArgumentException>();
+    }
 }

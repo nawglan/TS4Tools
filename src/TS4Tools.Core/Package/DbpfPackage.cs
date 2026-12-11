@@ -41,6 +41,10 @@ public sealed class DbpfPackage : IMutablePackage
     private uint _indexType;
     private bool _disposed;
 
+    // The handle of the package file, taken once before the first read: ReadFileStamp asks the system about the
+    // handle and does not touch _stream, which another thread can be reading through. Null without a file.
+    private readonly Microsoft.Win32.SafeHandles.SafeFileHandle? _fileHandle;
+
     // Set when an in-place save failed after it started overwriting the backing file: the file then no longer
     // matches the in-memory index, so reading or saving from it would produce garbage. Holds the recovery copy.
     private string? _damagedRecoveryPath;
@@ -60,6 +64,24 @@ public sealed class DbpfPackage : IMutablePackage
     public bool IsDirty { get; private set; }
     /// <summary>Whether the package is read-only.</summary>
     public bool IsReadOnly { get; }
+
+    /// <summary>
+    /// The stamp of the package file when its index was last read (at open, and after a save to its file), or null:
+    /// for a package that was not opened from a file, when the file changed while the index was read, and after a
+    /// save that failed while it overwrote the file.
+    /// </summary>
+    /// <remarks>
+    /// Legacy has no counterpart. A cache that describes the package file needs it: the index in memory describes
+    /// the file only while <see cref="ReadFileStamp"/> gives this stamp.
+    /// </remarks>
+    public FileStamp? IndexFileStamp { get; private set; }
+
+    /// <summary>
+    /// The stamp of the open package file now, read through the open handle, or null for a package that was not
+    /// opened from a file. The handle names the file that this package reads, also when another program put a new
+    /// file under <see cref="FilePath"/>.
+    /// </summary>
+    public FileStamp? ReadFileStamp() => _fileHandle is { } handle ? FileStamp.Of(handle) : null;
 
     /// <summary>
     /// Gets or sets the registry used to resolve resource wrappers in <see cref="GetResourceAsync(IResourceIndexEntry, CancellationToken)"/>.
@@ -249,6 +271,7 @@ public sealed class DbpfPackage : IMutablePackage
         FilePath = filePath;
         IsReadOnly = isReadOnly;
         _leaveOpen = leaveOpen;
+        _fileHandle = filePath is not null && stream is FileStream file ? file.SafeFileHandle : null;
     }
 
     /// <summary>
@@ -317,6 +340,7 @@ public sealed class DbpfPackage : IMutablePackage
     {
         if (_stream == null) return;
 
+        var before = ReadFileStamp();
         _stream.Position = 0;
 
         // Read header
@@ -326,8 +350,13 @@ public sealed class DbpfPackage : IMutablePackage
 
         // Read index
         await ReadIndexAsync(cancellationToken).ConfigureAwait(false);
+        IndexFileStamp = SameStamp(before, ReadFileStamp());
         OnResourceIndexInvalidated();
     }
+
+    /// <summary>The stamp, when the file had it before and after a read; else null.</summary>
+    private static FileStamp? SameStamp(FileStamp? before, FileStamp? after) =>
+        before is { } first && after is { } second && first.Equals(second) ? first : null;
 
     /// <summary>
     /// Reads exactly <paramref name="buffer"/>.Length bytes, translating a short stream into a format error.
@@ -587,6 +616,37 @@ public sealed class DbpfPackage : IMutablePackage
 
         // Awaits the reader directly, and not GetResourceDataWithRepairAsync: one async layer fewer per read.
         return (await ReadResourceAsync(rie, cancellationToken).ConfigureAwait(false)).Data;
+    }
+
+    /// <summary>
+    /// Tells if the data of a resource is held in memory: the resource was added or replaced and not saved yet.
+    /// The data of every other resource is in the package file, at the place that its index entry gives.
+    /// </summary>
+    /// <remarks>
+    /// Legacy has no counterpart. A cache that describes the package file (<c>AsmTuningCache</c> of
+    /// <c>TS4Tools.Wrappers</c>) needs it: a record of the file does not describe data that is only in memory.
+    /// </remarks>
+    /// <param name="entry">The resource entry.</param>
+    /// <exception cref="ArgumentException">The entry is not from this package.</exception>
+    public bool IsDataInMemory(IResourceIndexEntry entry) => OwnEntry(entry).ResourceData.HasValue;
+
+    /// <summary>
+    /// Tells if a resource differs in memory from what the package file holds at the place of its index entry: its
+    /// data is held in memory (<see cref="IsDataInMemory"/>), or it was given another key and not saved yet. A
+    /// change of the compression type or of the deleted mark does not count: the key and the data are still those
+    /// of the file.
+    /// </summary>
+    /// <remarks>
+    /// Legacy has no counterpart. A cache that describes the package file (<c>AsmTuningCache</c> of
+    /// <c>TS4Tools.Wrappers</c>) holds a record for each resource by the key that the file gives it. A caller must
+    /// read a resource for which this method gives true itself, and must not ask the cache about it.
+    /// </remarks>
+    /// <param name="entry">The resource entry.</param>
+    /// <exception cref="ArgumentException">The entry is not from this package.</exception>
+    public bool IsChangedInMemory(IResourceIndexEntry entry)
+    {
+        var own = OwnEntry(entry);
+        return own.ResourceData.HasValue || own.StoredKey != own.Key;
     }
 
     /// <summary>
@@ -956,6 +1016,7 @@ public sealed class DbpfPackage : IMutablePackage
 
             // From here on the original file is being overwritten: no cancellation, and on failure keep the
             // complete new image in the temp file so the user can recover it.
+            IndexFileStamp = null;
             try
             {
                 BeforeOverwriteForTesting?.Invoke();
@@ -984,6 +1045,7 @@ public sealed class DbpfPackage : IMutablePackage
 
             // Re-read header to sync internal state
             // Source: s4pi/Package/Package.cs lines 81-82
+            var written = ReadFileStamp();
             _stream.Position = 0;
             await ReadExactlyAsync(_stream, _header, "header after save", CancellationToken.None).ConfigureAwait(false);
             ValidateHeader();
@@ -994,6 +1056,7 @@ public sealed class DbpfPackage : IMutablePackage
             // would use stale offsets into the rewritten file.
             // Source: s4pi/Package/Package.cs lines 81-86 (index = null; re-read on demand)
             await ReadIndexAsync(CancellationToken.None).ConfigureAwait(false);
+            IndexFileStamp = SameStamp(written, ReadFileStamp());
 
             IsDirty = false;
             OnResourceIndexInvalidated();
