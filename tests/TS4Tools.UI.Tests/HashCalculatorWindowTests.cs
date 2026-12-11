@@ -18,6 +18,11 @@ namespace TS4Tools.UI.Tests;
 /// </remarks>
 public sealed class HashCalculatorWindowTests
 {
+    private static readonly string[] ResultNames =
+    [
+        "Fnv32Result", "Fnv32HexResult", "Fnv64Result", "Fnv64HexResult", "ClipIidResult", "Fnv24Result", "Fnv24HexResult"
+    ];
+
     private static Task WithWindowAsync(Action<HashCalculatorWindow> test) =>
         HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
         {
@@ -36,6 +41,10 @@ public sealed class HashCalculatorWindowTests
     private static string? Result(HashCalculatorWindow window, string name) =>
         window.FindControl<SelectableTextBlock>(name)!.Text;
 
+    /// <summary>The text of each result row, from the top.</summary>
+    private static List<string?> Rows(HashCalculatorWindow window) =>
+        [.. ResultNames.Select(name => Result(window, name))];
+
     private static void Type(HashCalculatorWindow window, string text)
     {
         window.FindControl<TextBox>("InputTextBox")!.Text = text;
@@ -44,8 +53,9 @@ public sealed class HashCalculatorWindowTests
     }
 
     /// <summary>
-    /// The names are clips of the game with their instance there and the value of legacy
-    /// (<c>FNV64CLIP.GetHash</c>), as in <c>ResourceOpsTests.ResourceDetails_ClipIid_IsTheInstanceOfTheClipInTheGame</c>.
+    /// The names are clips of the game, each with its instance there. The comment of a row gives the value of legacy
+    /// (<c>FNV64CLIP.GetHash</c>) where it is another value. This test does not hold the legacy values:
+    /// <c>ResourceOpsTests.ResourceDetails_ClipIid_IsTheInstanceOfTheClipInTheGame</c> does, for the same names.
     /// </summary>
     [Theory]
     [InlineData("a_motive_bladder_idle_dance_x", "0x2200D68D84C323C0")]
@@ -57,10 +67,11 @@ public sealed class HashCalculatorWindowTests
         Result(window, "ClipIidResult").Should().Be(instance);
         Result(window, "Fnv64HexResult").Should().Be(instance, "the game stores a clip under FNV-64 of its name");
 
-        // Each row is the hash of the lower-case text.
+        // Each row is the hash of the lower-case text, so the upper-case name gives the same rows.
+        var rows = Rows(window);
         Type(window, name.ToUpperInvariant());
         Result(window, "ClipIidResult").Should().Be(instance);
-        Result(window, "Fnv64HexResult").Should().Be(instance);
+        Rows(window).Should().Equal(rows);
     });
 
     [Fact]
@@ -70,13 +81,12 @@ public sealed class HashCalculatorWindowTests
         Result(window, "ClipIidResult").Should().NotBeNullOrEmpty();
 
         Type(window, string.Empty);
-        Result(window, "ClipIidResult").Should().BeEmpty();
-        Result(window, "Fnv24HexResult").Should().BeEmpty();
+        Rows(window).Should().OnlyContain(text => text == string.Empty);
     });
 
     /// <summary>
     /// FNV-24 is not a clip hash in s4pe (its dialog has the fields "FNV24" and "CLIP IID"). The window has no check
-    /// box: an option for letter case can do nothing, because each string hash is the hash of the lower-case text.
+    /// box: an option for letter case can do nothing, because each row is the hash of the lower-case text.
     /// </summary>
     [Fact]
     public Task Labels_NameTheClipRowOnly_AsAClipValue() => WithWindowAsync(window =>

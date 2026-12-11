@@ -186,6 +186,7 @@ public class FNV64 : FnvHashAlgorithm
 /// </remarks>
 public class FNV64CLIP : FNV64
 {
+    // Source: FNVHash.cs line 249 (ao).
     private static readonly string[] AgeOrOther = ["a", "o"];
 
     /// <summary>Initialises the hash algorithm.</summary>
@@ -293,7 +294,7 @@ public class FNV64CLIP : FNV64
         return value;
     }
 
-    /// <summary>Source: FNVHash.cs lines 249-271 (Mask).</summary>
+    /// <summary>Source: FNVHash.cs lines 250-271 (Mask).</summary>
     private static byte Mask(string actor) => actor switch
     {
         "b" => 0x01,

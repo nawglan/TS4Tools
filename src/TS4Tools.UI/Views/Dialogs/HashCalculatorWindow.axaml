@@ -16,12 +16,12 @@
             <TextBox x:Name="InputTextBox" PlaceholderText="Enter text to hash (letter case does not matter)..." />
         </StackPanel>
 
-        <!-- Legacy has no option for letter case (FNVHashDialog.cs lines 38-44): each string hash of s4pi is the hash
-             of the lower-case text (FNVHash.cs line 50), and FnvHash does the same. -->
+        <!-- Legacy has no option for letter case (FNVHashDialog.cs lines 38-44): each FNV32, FNV64 and FNV24 hash of a
+             string in s4pi is the hash of the lower-case text (FNVHash.cs line 50), and FnvHash does the same. -->
         <!-- Results -->
         <Border Grid.Row="1" Margin="0,16,0,0" BorderBrush="{DynamicResource SystemControlForegroundBaseMediumLowBrush}"
                 BorderThickness="1" CornerRadius="4" Padding="12">
-            <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnDefinitions="Auto,*">
+            <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnDefinitions="Auto,*">
                 <TextBlock Grid.Row="0" Grid.Column="0" Text="FNV-32:" FontWeight="SemiBold" Margin="0,0,16,8" />
                 <SelectableTextBlock Grid.Row="0" Grid.Column="1" x:Name="Fnv32Result" Margin="0,0,0,8" />
 
