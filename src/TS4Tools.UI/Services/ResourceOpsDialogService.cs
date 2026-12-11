@@ -182,7 +182,7 @@ public sealed class ResourceOpsDialogService : IResourceOpsDialogService
     /// <inheritdoc />
     public async Task ShowMessageAsync(string message, string title)
     {
-        await ShowButtonsAsync(message, title, ["OK"], defaultIndex: 0, cancelIndex: 0);
+        await ButtonsDialog.ShowMessageAsync(GetMainWindow(), message, title);
     }
 
     private static List<string> LocalPaths(IEnumerable<IStorageItem> items) => StorageItemPaths.LocalPaths(items);

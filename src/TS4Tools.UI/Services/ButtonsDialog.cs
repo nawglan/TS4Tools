@@ -67,7 +67,10 @@ internal static class ButtonsDialog
         return result();
     }
 
-    /// <summary>Shows a modal message with one OK button.</summary>
+    /// <summary>
+    /// Shows a modal message with one OK button: the one message window of the application. Each caller that shows a
+    /// message comes here, so that a change of the message window is made one time.
+    /// </summary>
     public static Task ShowMessageAsync(Window? owner, string message, string title) =>
         ShowAsync(owner, message, title, ["OK"], defaultIndex: 0, cancelIndex: 0);
 

@@ -12,7 +12,7 @@ namespace TS4Tools.UI.ViewModels;
 /// failure reaches the default handler of WinForms. Here the user gets a message with the cause, and no status says
 /// that a copy or a paste worked. The catch is in <see cref="ClipboardCall.TryAsync"/>, for every caller here. The
 /// helper commands do not come here: <see cref="HelperInstance.ExecuteAsync"/> catches the failure of their clipboard
-/// calls and returns a failed run (see the remarks of <see cref="ClipboardCall"/>).
+/// calls and returns a failed run (see the remarks of <see cref="IClipboardService"/>).
 /// </remarks>
 public partial class MainWindowViewModel
 {

@@ -198,7 +198,7 @@ public sealed class AsmEditorDialogs : IAsmEditorDialogs
     }
 
     /// <inheritdoc />
-    public Task ShowMessageAsync(string text) => ShowButtonsAsync(text, ["OK"], defaultIndex: 0, cancelIndex: 0);
+    public Task ShowMessageAsync(string text) => ButtonsDialog.ShowMessageAsync(_owner, text, Title);
 
     /// <summary>Shows an <see cref="AsmInputDialog"/>. A clip field opens the clip picker over the input dialog.</summary>
     private Task<IReadOnlyList<string>?> AskAsync(string title, params AsmInputField[] fields)
