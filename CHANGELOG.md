@@ -238,6 +238,8 @@ Application (`TS4Tools.UI`), the "CLIP IID" button:
   the top bits. The game does not use that rule.
 - The old value was wrong for most clips. In a game install it is the instance of 13,837 of the 51,722 clips only.
   It is wrong also for a part of the names that start with `a_` or `a2o_`: those whose hash has the top bit set.
+- The game has a few clips that it does not store under the hash of their name: the eight
+  `_secondaryMotion_additiveClip_*` clips of the base game. "CLIP IID" does not give their instance.
 - A clip that you stored under the old value keeps its key. To give it the instance of the game, open Resource
   Details for it, tick "Use resource name", enter the clip name, press "CLIP IID", press OK and save the package.
   The clip name is the `ClipName` value that the preview of the clip shows. With "Use resource name" ticked, OK
