@@ -46,6 +46,13 @@ public partial class MainWindowViewModel
 
     private IResourceOpsDialogService? _resourceOpsDialogs;
     private List<CopiedResource> _copiedResources = [];
+
+    /// <summary>
+    /// The keys of <see cref="_copiedResources"/>, as Copy Resource wrote them on the clipboard as text; empty when
+    /// the session holds no copy. Paste Resource compares it with the text of the clipboard
+    /// (<see cref="ClipboardTextIsTheSessionCopy"/>).
+    /// </summary>
+    private string _copiedResourcesKeysText = string.Empty;
     private NotifyCollectionChangedEventHandler? _selectionCollectionHandler;
     private PropertyChangedEventHandler? _selectionPropertyHandler;
 
@@ -58,7 +65,7 @@ public partial class MainWindowViewModel
         set => _resourceOpsDialogs = value;
     }
 
-    /// <summary>Whether resources have been copied in this session.</summary>
+    /// <summary>Whether the session holds a copy of the resources of the last Copy Resource.</summary>
     public bool HasClipboardResource => _copiedResources.Count > 0;
 
     /// <summary>
@@ -1430,7 +1437,8 @@ public partial class MainWindowViewModel
     /// </summary>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1484-1538 (ResourceCopy). The resources
-    /// are kept in-process and put on the system clipboard in a TS4Tools format, with their keys as text.
+    /// are put on the system clipboard in a TS4Tools format, with their keys as text. The session also keeps them:
+    /// see <see cref="PasteResourceAsync"/> for the rule of that copy.
     /// </remarks>
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task CopyResourceAsync()
@@ -1456,15 +1464,17 @@ public partial class MainWindowViewModel
             var keys = string.Join("\r\n", copied.Select(c => ResourceDetailsViewModel.FormatKey(c.Tgin.Key)));
             var payload = ResourceClipboardFormat.Serialize(copied);
             // The copy of this session is kept only when the clipboard took it: after a copy that the user was told
-            // failed, a paste must not add these resources (issue #257).
+            // failed, a paste must not add these resources (issue #257). A copy that failed also drops the copy of
+            // an earlier Copy Resource (issue #261): the user just read that the copy failed, and the write can have
+            // left the clipboard empty or with those keys as text, so a paste must not add the older resources.
             if (!await CopyToClipboardAsync(() => Clipboard.SetResourcesAsync(payload, keys),
                     copied.Count == 1 ? "The resource" : "The resources", "Copy Resource"))
             {
+                SetSessionCopy([], string.Empty);
                 return;
             }
 
-            _copiedResources = copied;
-            OnPropertyChanged(nameof(HasClipboardResource));
+            SetSessionCopy(copied, keys);
 
             StatusMessage = copied.Count == 1 ? $"Copied resource: {items[0].TypeName}" : $"Copied {copied.Count} resources";
         }
@@ -1474,11 +1484,34 @@ public partial class MainWindowViewModel
         }
     }
 
+    /// <summary>Keeps <paramref name="copied"/> as the copy of the session, with the keys that the clipboard got as text.</summary>
+    private void SetSessionCopy(List<CopiedResource> copied, string keysText)
+    {
+        _copiedResources = copied;
+        _copiedResourcesKeysText = keysText;
+        OnPropertyChanged(nameof(HasClipboardResource));
+    }
+
     /// <summary>
     /// Pastes copied resources (via Resource Details for one, Import Batch for several), or files on the
     /// clipboard.
     /// </summary>
-    /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 512-559 (ResourcePaste)</remarks>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 512-559 (ResourcePaste), which pastes only
+    /// what the clipboard holds: its own data format, or a list of files.
+    /// <para>Planned difference from legacy: the copy of the session (issue #261). Copy Resource keeps the resources
+    /// in the session too, and this command takes that copy when the clipboard gives back no resources and no files
+    /// but still holds the keys that Copy Resource wrote beside them as text. The reason is the clipboard of macOS:
+    /// Avalonia 12.2 writes a data format of an application there only when the system gives a type name for it, it
+    /// does not report a write that the system refused, and a read can get the format back under another type name.
+    /// In each of these cases the copy reports no error, the text is on the clipboard and the resources are not. This
+    /// comes from a reading of the Avalonia source (clipboard.mm and ClipboardImpl of Avalonia.Native); nobody ran it
+    /// on a Mac. On Windows and on X11 the format comes back, so the copy of the session is not used there.</para>
+    /// <para>The text is the proof that the clipboard still holds this copy. Without it the session copy is not
+    /// pasted: after Copy Resource Key of another resource, a copy in another program, or a Copy Resource that
+    /// failed, the clipboard holds other data or none, and a paste of the older copy would add resources that the
+    /// user did not ask for.</para>
+    /// </remarks>
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task PasteResourceAsync()
     {
@@ -1521,8 +1554,22 @@ public partial class MainWindowViewModel
                 return;
             }
 
-            // The system clipboard holds no resources and no files: use this session's copy.
-            resources = _copiedResources;
+            // The system clipboard gave no resources and no files. The copy of the session is pasted only while the
+            // clipboard still holds the keys that Copy Resource wrote beside the resources (see the remarks).
+            if (_copiedResources.Count == 0)
+            {
+                resources = [];
+            }
+            else
+            {
+                string? text = null;
+                if (!await ReadClipboardAsync(async () => text = await Clipboard.GetTextAsync(), title, failureStatus))
+                {
+                    return;
+                }
+
+                resources = ClipboardTextIsTheSessionCopy(text) ? _copiedResources : [];
+            }
         }
 
         if (resources.Count == 1)
@@ -1538,6 +1585,18 @@ public partial class MainWindowViewModel
             StatusMessage = "Nothing to paste";
         }
     }
+
+    /// <summary>
+    /// Whether <paramref name="clipboardText"/>, the text of the clipboard, is the keys that the last Copy Resource
+    /// wrote: the clipboard then still holds the copy of the session. The line ends do not count: the clipboard of a
+    /// platform can change them.
+    /// </summary>
+    private bool ClipboardTextIsTheSessionCopy(string? clipboardText) =>
+        clipboardText != null
+        && _copiedResourcesKeysText.Length > 0
+        && string.Equals(NormaliseLineEnds(clipboardText), NormaliseLineEnds(_copiedResourcesKeysText), StringComparison.Ordinal);
+
+    private static string NormaliseLineEnds(string text) => text.ReplaceLineEndings("\n");
 
     /// <summary>
     /// Imports one copied resource through the Resource Details dialog.
