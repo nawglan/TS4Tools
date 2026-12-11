@@ -20,15 +20,38 @@ namespace TS4Tools.UI.Services;
 internal static class ButtonsDialog
 {
     /// <summary>
+    /// The buttons of a Yes/No/Cancel question, in the order that the callers map to their answers: index 0 is Yes,
+    /// 1 is No, <see cref="YesNoCancelCancelIndex"/> is Cancel. One list for both services, so that a change of the
+    /// order cannot reach one question and not another.
+    /// </summary>
+    /// <remarks>Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 643-672 and 2617-2641 (CopyableMessageBoxButtons.YesNoCancel).</remarks>
+    public static readonly string[] YesNoCancelLabels = ["_Yes", "_No", "Cancel"];
+
+    /// <summary>The index of Cancel in <see cref="YesNoCancelLabels"/>: also the answer when the window is closed.</summary>
+    public const int YesNoCancelCancelIndex = 2;
+
+    /// <summary>
     /// Shows a modal message with the given buttons. Returns the index of the button pressed (or
     /// <paramref name="cancelIndex"/> if the window was closed, or when there is no <paramref name="owner"/>).
     /// </summary>
-    public static async Task<int> ShowAsync(
-        Window? owner, string message, string title, string[] labels, int defaultIndex, int cancelIndex)
+    public static Task<int> ShowAsync(
+        Window? owner, string message, string title, string[] labels, int defaultIndex, int cancelIndex) =>
+        ShowAsync(owner, () => Build(message, title, labels, defaultIndex, cancelIndex), cancelIndex);
+
+    /// <summary>
+    /// The show steps, one time: shows the window that <paramref name="build"/> makes (a result of
+    /// <see cref="Build"/>) as a modal dialog of <paramref name="owner"/> and returns its answer. With no
+    /// <paramref name="owner"/> nothing is built, and the answer is <paramref name="cancelIndex"/>.
+    /// </summary>
+    /// <remarks>
+    /// A caller that has a build method of its own (<see cref="DialogService.BuildYesNoCancelDialog"/>) shows it
+    /// through here, so that its tests check the same window that the user gets.
+    /// </remarks>
+    public static async Task<int> ShowAsync(Window? owner, Func<(Window Dialog, Func<int> Result)> build, int cancelIndex)
     {
         if (owner == null) return cancelIndex;
 
-        var (dialog, result) = Build(message, title, labels, defaultIndex, cancelIndex);
+        var (dialog, result) = build();
         await dialog.ShowDialog(owner);
         return result();
     }
@@ -38,7 +61,7 @@ internal static class ButtonsDialog
         ShowAsync(owner, message, title, ["OK"], defaultIndex: 0, cancelIndex: 0);
 
     /// <summary>
-    /// Builds the window of <see cref="ShowAsync"/>. <c>Result</c> gives the index of the button pressed, or
+    /// Builds the window of the two <c>ShowAsync</c> methods. <c>Result</c> gives the index of the button pressed, or
     /// <paramref name="cancelIndex"/> while none was pressed.
     /// </summary>
     public static (Window Dialog, Func<int> Result) Build(

@@ -140,7 +140,9 @@ public sealed class ResourceOpsDialogService : IResourceOpsDialogService
     /// <inheritdoc />
     public async Task<YesNoCancelResult> AskYesNoCancelAsync(string message, string title)
     {
-        var choice = await ShowButtonsAsync(message, title, ["_Yes", "_No", "Cancel"], defaultIndex: 0, cancelIndex: 2);
+        // The order of YesNoCancelResult is the order of the buttons.
+        var choice = await ShowButtonsAsync(message, title, ButtonsDialog.YesNoCancelLabels, defaultIndex: 0,
+            cancelIndex: ButtonsDialog.YesNoCancelCancelIndex);
         return (YesNoCancelResult)choice;
     }
 

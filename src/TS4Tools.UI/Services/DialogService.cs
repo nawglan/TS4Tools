@@ -103,7 +103,18 @@ public sealed class DialogService : IDialogService
     /// Shows a modal Yes/No/Cancel prompt. Returns 0 (Yes), 1 (No) or 2 (Cancel / closed).
     /// </summary>
     private static Task<int> ShowYesNoCancelAsync(string message, int defaultIndex) =>
-        ButtonsDialog.ShowAsync(GetMainWindow(), message, AppName, YesNoCancelLabels, defaultIndex, cancelIndex: 2);
+        ButtonsDialog.ShowAsync(GetMainWindow(), () => BuildYesNoCancelDialog(message, defaultIndex),
+            ButtonsDialog.YesNoCancelCancelIndex);
 
-    private static readonly string[] YesNoCancelLabels = ["_Yes", "_No", "Cancel"];
+    /// <summary>
+    /// Builds the window of <see cref="ShowYesNoCancelAsync"/>: the window of <see cref="ButtonsDialog"/> with the
+    /// title of the application and the buttons Yes, No and Cancel. The tests build the questions through this
+    /// method, so that they check the labels, the order and the cancel button that the commit and save questions
+    /// really get: <see cref="ToCommitPromptResult"/> and <see cref="AskSaveChangesAsync"/> map the index of the
+    /// button to the answer. Its text can be selected and copied (issue #257), as legacy: s4pe asks its questions in
+    /// CopyableMessageBox (legacy_references/Sims4Tools/s4pi Extras/CustomForms/CopyableMessageBox/
+    /// CopyableMessageBoxInternal.designer.cs lines 95-103).
+    /// </summary>
+    internal static (Window Dialog, Func<int> Result) BuildYesNoCancelDialog(string message, int defaultIndex) =>
+        ButtonsDialog.Build(message, AppName, ButtonsDialog.YesNoCancelLabels, defaultIndex, ButtonsDialog.YesNoCancelCancelIndex);
 }

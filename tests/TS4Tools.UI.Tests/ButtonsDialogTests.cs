@@ -51,8 +51,9 @@ public sealed class ButtonsDialogTests
         HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
         {
             // The Yes/No/Cancel questions of DialogService (commit, external changes, save) use the window of the
-            // message dialog, so their text is selectable too.
-            var (dialog, result) = ButtonsDialog.Build(message, "TS4Tools", ["_Yes", "_No", "Cancel"], defaultIndex, cancelIndex: 2);
+            // message dialog, so their text is selectable too. The window comes from the build method of
+            // DialogService, so that the test checks the buttons that these questions really get.
+            var (dialog, result) = DialogService.BuildYesNoCancelDialog(message, defaultIndex);
             dialog.Show();
             try
             {
@@ -90,7 +91,7 @@ public sealed class ButtonsDialogTests
         {
             // DialogService maps the index of the clicked button to the answer: Yes commits (or saves), No discards
             // (or does not save), Cancel cancels. A change of the button order would turn No into a commit.
-            var (dialog, result) = ButtonsDialog.Build("Commit changes to x?", "TS4Tools", ["_Yes", "_No", "Cancel"], 1, cancelIndex: 2);
+            var (dialog, result) = DialogService.BuildYesNoCancelDialog("Commit changes to x?", defaultIndex: 1);
             dialog.Show();
             try
             {
@@ -112,10 +113,28 @@ public sealed class ButtonsDialogTests
         });
 
     [Fact]
-    public Task ShowAsync_WithNoOwner_GivesTheCancelIndex() => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(async () =>
+    public Task ShowAsync_WithNoOwner_GivesTheCancelIndex_AndBuildsNoWindow() => HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(async () =>
     {
-        (await ButtonsDialog.ShowAsync(null, "m", "t", ["_Yes", "_No", "Cancel"], 0, 2)).Should().Be(2);
+        (await ButtonsDialog.ShowAsync(null, "m", "t", ButtonsDialog.YesNoCancelLabels, 0, 2)).Should().Be(2);
+
+        var built = false;
+        (await ButtonsDialog.ShowAsync(null, () =>
+        {
+            built = true;
+            return ButtonsDialog.Build("m", "t", ["OK"], 0, 0);
+        }, cancelIndex: 7)).Should().Be(7);
+        built.Should().BeFalse();
     });
+
+    [Fact]
+    public void YesNoCancelResult_HasTheOrderOfTheButtons()
+    {
+        // ResourceOpsDialogService.AskYesNoCancelAsync casts the index of the button to the answer.
+        ButtonsDialog.YesNoCancelLabels.Should().Equal("_Yes", "_No", "Cancel");
+        ((YesNoCancelResult)0).Should().Be(YesNoCancelResult.Yes);
+        ((YesNoCancelResult)1).Should().Be(YesNoCancelResult.No);
+        ((YesNoCancelResult)ButtonsDialog.YesNoCancelCancelIndex).Should().Be(YesNoCancelResult.Cancel);
+    }
 
     /// <summary>Shows a message through <paramref name="show"/> and checks the text control of the window it opens.</summary>
     private static async Task AssertTextCanBeSelectedAsync(

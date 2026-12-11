@@ -33,9 +33,6 @@ public class FakeClipboardService(List<string>? calls = null) : IClipboardServic
     /// <summary>Each text that a call of SetTextAsync put on the clipboard, in order.</summary>
     public List<string> TextsSet { get; } = [];
 
-    /// <summary>Each image that a call of SetBitmapAsync put on the clipboard, in order.</summary>
-    public List<Bitmap> BitmapsSet { get; } = [];
-
     /// <summary>Each image that a call of SetBitmapAsync was given, in order: also by a call that failed.</summary>
     public List<Bitmap> BitmapsOffered { get; } = [];
 
@@ -83,7 +80,6 @@ public class FakeClipboardService(List<string>? calls = null) : IClipboardServic
         if (Begin(nameof(SetBitmapAsync)) is { } error) return Task.FromException(error);
         Clear();
         Bitmap = bitmap;
-        BitmapsSet.Add(bitmap);
         return Task.CompletedTask;
     }
 
