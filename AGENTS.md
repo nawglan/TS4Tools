@@ -134,12 +134,15 @@ which needs a Blender install (4.5 or later). No other command may depend on Ble
 | `$T asm remove-actor <path> <name>` | remove an actor; refuses one that a target, manifest, parameter or selector uses |
 | `$T asm add-parameter <path> <name> <type> [--values l1,..] [--default v]` | add a parameter (`enum` needs `--values`; `bool`, `string`) |
 | `$T asm remove-parameter <path> <name>` | remove a parameter; refuses one that a selector uses or that a controller expression names as `{name}` |
+| `$T asm cache [--clear]` | print the folder and the size of the tuning cache, or remove its files |
 | `$T blender check [--blender <path>]` | find Blender and print its version and path |
 | `$T blender export [<package>] <clip> <out.blend> [--rig r] [--rigs p,..]` | write a .blend with the rig and the animation of a clip |
 | `$T blender export-rig <rig> <out.blend> [--rigs p,..]` | write a .blend with a rig and no animation |
 | `$T blender import <in.blend> <package> <clip> --output <new.package> [--base p,..] [--name n] [--keep-ik]` | write a package with the clip replaced by the .blend animation |
 
-An `asm` edit that adds an error is not written unless you give `--force`. The errors include ASM071 and ASM072 of the tuning files of the folder: for example, `remove-state` is refused for a state that tuning still names. `--no-tuning` reads no tuning file, so those errors do not count and a rename changes no tuning file.
+An `asm` edit that adds an error is not written unless you give `--force`. The errors include ASM071 and ASM072 of the tuning files of the folder: for example, `remove-state` is refused for a state that tuning still names. `--no-tuning` reads no tuning file, so those errors do not count and a rename changes no tuning file. When the added errors come from tuning, the refusal names the tuning files and `--no-tuning`.
+
+`asm check` and the `asm` edits keep what they found in the tuning files in a cache, so that the next run on a folder or package that did not change reads no tuning file. The cache is in the cache folder of the user (`~/.cache/TS4Tools` on Linux, `~/Library/Caches/TS4Tools` on macOS, `%LOCALAPPDATA%\TS4Tools\Cache` on Windows, or the folder that `TS4TOOLS_CACHE_DIR` names), never beside a package or in an unpack folder. It never changes a result: a file that changed is read again. `$T asm cache --clear` removes it. See `docs/agent-guide.md`, "The tuning cache".
 
 Keys: `TTTTTTTT:GGGGGGGG:IIIIIIIIIIIIIIII`, `0xT-0xG-0xI`, `'T:0x.. G:0x.. I:0x..'`, or an unpack file name (with or
 without its extension). Leading zeros may be omitted in the first three forms. Exit codes: 0 ok, 1 failure / differences /
