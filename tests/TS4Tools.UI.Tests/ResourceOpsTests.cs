@@ -414,14 +414,46 @@ public sealed class ResourceOpsTests : IDisposable
     {
         var d = new ResourceDetailsViewModel(useName: true, displayFilename: false) { ResourceName = "a2o_test_clip" };
 
-        d.ClipIidCommand.Execute(null);
-        d.InstanceText.Should().Be($"0x{FNV64CLIP.GetHash("a2o_test_clip"):X16}");
-
         d.Fnv64Command.Execute(null);
         d.InstanceText.Should().Be($"0x{FNV64.GetHash("a2o_test_clip"):X16}");
 
         d.Fnv32Command.Execute(null);
         d.InstanceText.Should().Be($"0x{FNV32.GetHash("a2o_test_clip"):X16}");
+    }
+
+    // Planned difference from legacy: s4pe gives FNV64CLIP.GetHash (ResourceDetails.cs lines 164-167), which is not
+    // the rule of the game. Each instance below is the one of that clip in the game (ClipInstanceRealDataTests in
+    // TS4Tools.Wrappers.Tests reads the names and the instances there: the first three clips are in
+    // ClientFullBuild0.package, the fourth is in ClientDeltaBuild0.package). The last column is the value of the legacy
+    // routine: it is another value for the second name (an actor that is not 'a') and for the third and fourth (the
+    // routine clears the top bit of the hash).
+    [Theory]
+    [InlineData("a_motive_bladder_idle_dance_x", 0x2200D68D84C323C0, 0x2200D68D84C323C0)]
+    [InlineData("c_motive_bladder_idle_dance_x", 0x777E318A4D1876B2, 0xA100D68D84C323C0)]
+    [InlineData("a_react_dislike_handsOnFace_seated_x", 0xD2C0CED507689BE1, 0x52C0CED507689BE1)]
+    [InlineData("a2o_bathtub_mermaid_takeBath_getIn_jets_bathtub", 0x8D4314F46096231F, 0x0D4314F46096231F)]
+    public void ResourceDetails_ClipIid_IsTheInstanceOfTheClipInTheGame(string name, ulong instance, ulong legacy)
+    {
+        var d = new ResourceDetailsViewModel(useName: true, displayFilename: false) { ResourceName = name };
+
+        d.ClipIidCommand.Execute(null);
+        d.InstanceText.Should().Be($"0x{instance:X16}");
+        FNV64CLIP.GetHash(name).Should().Be(legacy);
+
+        // The game finds a clip by the lower-case name, so the letter case of the name does not count.
+        d.InstanceText = string.Empty;
+        d.ResourceName = name.ToUpperInvariant();
+        d.ClipIidCommand.Execute(null);
+        d.InstanceText.Should().Be($"0x{instance:X16}");
+    }
+
+    [Fact]
+    public void ResourceDetails_ClipIid_OfAnEmptyName_IsTheHashOfNoText()
+    {
+        var d = new ResourceDetailsViewModel(useName: true, displayFilename: false);
+
+        d.ClipIidCommand.Execute(null);
+        d.InstanceText.Should().Be("0xCBF29CE484222325");
     }
 
     [Fact]

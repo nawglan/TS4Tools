@@ -229,6 +229,30 @@ Application (`TS4Tools.UI`), clipboard:
   text, Ctrl+A selects it, and Ctrl+C copies it (#257). The messages of the thumbnail helper, of the update check and
   of the helper information in the settings do not have selectable text yet.
 
+Application (`TS4Tools.UI`), the "CLIP IID" button and the FNV Hash Calculator:
+
+- In the Resource Details dialog, "CLIP IID" sets the instance that the game gives a clip of the name: the FNV-64
+  hash of the lower-case name (`FnvHash.Fnv64Lower`), the same value as the "FNV64" button. 0.5.0 set the value of
+  the s4pe routine `FNV64CLIP.GetHash`. That routine clears the top bit of the hash. For a name whose prefix has an
+  actor other than `a` or `o` (for example `c_` or `a2c_`), it also changes the prefix and puts a code for it into
+  the top bits. The game does not use that rule.
+- The old value was wrong for most clips. In a game install it is the instance of 13,883 of the 51,722 clips only.
+  It is wrong also for a part of the names that start with `a_` or `a2o_`: those whose hash has the top bit set.
+- A game install has eight clips that are not under the hash of their name: the
+  `_secondaryMotion_additiveClip_*` clips of the base game. "CLIP IID" does not give their instance. The other
+  51,714 clips of the install are under the hash of their name.
+- A clip that you stored under the old value keeps its key. To give it the instance of the game, open Resource
+  Details for it, tick "Use resource name", enter the clip name, press "CLIP IID", press OK and save the package.
+  The clip name is the `ClipName` value that the preview of the clip shows. With "Use resource name" ticked, OK
+  also stores the name in the name map of the package, and adds a name map if the package has none.
+  If the package holds a clip header (type `0xBC4A5044`) for the clip, give it the same instance: the game stores
+  the header of a clip under the instance of the clip. A clip whose instance does not change with "CLIP IID"
+  needs nothing.
+- The FNV Hash Calculator (Tools menu) has a new row "CLIP IID (hex)" with the value of the "CLIP IID" button. The
+  row "FNV-24 (CLIP)" is now "FNV-24": FNV-24 is not a clip hash. The check box "Convert to lowercase before
+  hashing" is gone. It changed no value, because each row was the hash of the lower-case text with and without it.
+- `FNV64CLIP` itself does not change, in `TS4Tools.Wrappers` and in the s4pi layer (`TS4Tools.Compatibility`).
+
 Application (`TS4Tools.UI`), uncommitted edits and a change from outside the editor:
 
 - Replace Resource, the hex editor, and the commit of the text editor or a helper now ask "Commit changes to ...?"

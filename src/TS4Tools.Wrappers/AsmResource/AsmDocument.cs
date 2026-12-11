@@ -182,8 +182,13 @@ public sealed partial class AsmDocument
     public static ulong InstanceOf(string name) => FnvHash.Fnv64Lower(name);
 
     /// <summary>
-    /// The two instance IDs that a clip resource of this name can have: FNV-64 of the lower-case name, and that value
-    /// with the top bit set (the same rule as for tuning instance IDs). The game finds the clip by either one.
+    /// The two instance IDs under which the tools look for a clip resource of this name: FNV-64 of the lower-case
+    /// name, and that value with the top bit set (the same rule as for tuning instance IDs).
+    /// The game stores its own clips under the first value, the hash as it is: no clip of the two base game
+    /// packages that ClipInstanceRealDataTests (TS4Tools.Wrappers.Tests) reads is under the second value when the
+    /// two differ. The eight <c>_secondaryMotion_additiveClip_*</c> clips of the base game are the exception: they
+    /// are under neither value, so this method does not give their instance. To store a clip, use the first value.
+    /// No data shows that the game finds a clip under the second value.
     /// </summary>
     public static (ulong Hash, ulong WithTopBit) ClipInstancesOf(string clipName)
     {

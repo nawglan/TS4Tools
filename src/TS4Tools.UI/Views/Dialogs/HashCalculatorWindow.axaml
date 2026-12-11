@@ -9,22 +9,19 @@
         WindowStartupLocation="CenterOwner"
         CanResize="False">
 
-    <Grid Margin="16" RowDefinitions="Auto,Auto,*,Auto">
+    <Grid Margin="16" RowDefinitions="Auto,*,Auto">
         <!-- Input -->
         <StackPanel Grid.Row="0" Spacing="8">
             <TextBlock Text="Input String:" FontWeight="SemiBold" />
-            <TextBox x:Name="InputTextBox" PlaceholderText="Enter text to hash..." />
+            <TextBox x:Name="InputTextBox" PlaceholderText="Enter text to hash (letter case does not matter)..." />
         </StackPanel>
 
-        <!-- Options -->
-        <StackPanel Grid.Row="1" Margin="0,16,0,0" Spacing="8">
-            <CheckBox x:Name="LowercaseCheckBox" Content="Convert to lowercase before hashing" IsChecked="True" />
-        </StackPanel>
-
+        <!-- Legacy has no option for letter case (FNVHashDialog.cs lines 38-44): each FNV32, FNV64 and FNV24 hash of a
+             string in s4pi is the hash of the lower-case text (FNVHash.cs line 50), and FnvHash does the same. -->
         <!-- Results -->
-        <Border Grid.Row="2" Margin="0,16,0,0" BorderBrush="{DynamicResource SystemControlForegroundBaseMediumLowBrush}"
+        <Border Grid.Row="1" Margin="0,16,0,0" BorderBrush="{DynamicResource SystemControlForegroundBaseMediumLowBrush}"
                 BorderThickness="1" CornerRadius="4" Padding="12">
-            <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnDefinitions="Auto,*">
+            <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnDefinitions="Auto,*">
                 <TextBlock Grid.Row="0" Grid.Column="0" Text="FNV-32:" FontWeight="SemiBold" Margin="0,0,16,8" />
                 <SelectableTextBlock Grid.Row="0" Grid.Column="1" x:Name="Fnv32Result" Margin="0,0,0,8" />
 
@@ -37,16 +34,24 @@
                 <TextBlock Grid.Row="3" Grid.Column="0" Text="FNV-64 (hex):" FontWeight="SemiBold" Margin="0,0,16,8" />
                 <SelectableTextBlock Grid.Row="3" Grid.Column="1" x:Name="Fnv64HexResult" Margin="0,0,0,8" />
 
-                <TextBlock Grid.Row="4" Grid.Column="0" Text="FNV-24 (CLIP):" FontWeight="SemiBold" Margin="0,0,16,8" />
-                <SelectableTextBlock Grid.Row="4" Grid.Column="1" x:Name="Fnv24Result" Margin="0,0,0,8" />
+                <!-- Source: legacy_references/Sims4Tools/s4pe/Tools/FNVHashDialog.cs line 42 and
+                     FNVHashDialog.Designer.cs line 206 ("CLIP &IID"). Planned difference from legacy: legacy shows
+                     FNV64CLIP.GetHash here, which is not the rule of the game. This row shows the instance that the
+                     game gives a clip of the name (see ResourceDetailsViewModel.ClipIid). -->
+                <TextBlock Grid.Row="4" Grid.Column="0" Text="CLIP IID (hex):" FontWeight="SemiBold" Margin="0,0,16,8"
+                           ToolTip.Tip="The instance that the game gives a clip of this name: the FNV-64 hash of the lower-case name, the same value as FNV-64. s4pe used another rule here, which gives the value of the game for a part of the names only." />
+                <SelectableTextBlock Grid.Row="4" Grid.Column="1" x:Name="ClipIidResult" Margin="0,0,0,8" />
 
-                <TextBlock Grid.Row="5" Grid.Column="0" Text="FNV-24 (hex):" FontWeight="SemiBold" Margin="0,0,16,0" />
-                <SelectableTextBlock Grid.Row="5" Grid.Column="1" x:Name="Fnv24HexResult" />
+                <TextBlock Grid.Row="5" Grid.Column="0" Text="FNV-24:" FontWeight="SemiBold" Margin="0,0,16,8" />
+                <SelectableTextBlock Grid.Row="5" Grid.Column="1" x:Name="Fnv24Result" Margin="0,0,0,8" />
+
+                <TextBlock Grid.Row="6" Grid.Column="0" Text="FNV-24 (hex):" FontWeight="SemiBold" Margin="0,0,16,0" />
+                <SelectableTextBlock Grid.Row="6" Grid.Column="1" x:Name="Fnv24HexResult" />
             </Grid>
         </Border>
 
         <!-- Buttons -->
-        <StackPanel Grid.Row="3" Margin="0,16,0,0" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+        <StackPanel Grid.Row="2" Margin="0,16,0,0" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
             <Button Content="Calculate" x:Name="CalculateButton" Click="CalculateButton_Click" />
             <Button Content="Close" Click="CloseButton_Click" />
         </StackPanel>

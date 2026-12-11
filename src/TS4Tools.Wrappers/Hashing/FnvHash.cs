@@ -8,7 +8,7 @@ namespace TS4Tools.Wrappers.Hashing;
 /// </summary>
 /// <remarks>
 /// Source: CS System Classes/FNVHash.cs
-/// - HashCore (line 65): <c>hash *= prime; hash ^= b;</c> — FNV-1, NOT FNV-1.
+/// - HashCore (line 65): <c>hash *= prime; hash ^= b;</c> — FNV-1, NOT FNV-1a.
 /// - ComputeHash(string) (line 50): ASCII bytes of <c>value.ToLowerInvariant()</c>, so every
 ///   string overload here is case-insensitive, exactly like legacy.
 /// - FNV24: 32-bit hash folded <c>(h &gt;&gt; 24) ^ (h &amp; 0xFFFFFF)</c>, see <see cref="FNV24"/>.
