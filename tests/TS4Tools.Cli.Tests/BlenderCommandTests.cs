@@ -396,7 +396,7 @@ public class BlenderCommandTests
             "--blender", "/no/such/blender");
 
         run.Err.Should().Contain(
-            $"warning: clip {TestClipKey("a_late")}: 2 keys lie at or after the end of the clip (4 ticks); they are not exported");
+            $"warning: clip {TestClipKey("a_late")}: 2 keys lie at or after the end of the clip (4 ticks); the .blend does not have them (a channel whose keys all lie there keeps the value of its first key)");
     }
 
     [Fact]
@@ -761,6 +761,129 @@ public class BlenderCommandTests
         run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
         run.Err.Should().Contain($"warning: {package} holds a clip {ClipResource.TypeId:X8}:00000000:{taken:X16} already, the instance of the name '{name}'; the output holds the new clip in its place");
         (await ReadClipAsync(output, taken)).CodecData.NumTicks.Should().Be(166, "the new clip is in the place of the old one");
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task Export_OutputNameTooLongForItsTemporaryName_SaysSo()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the limit of a file name is the one of Linux and macOS");
+        using var scratch = new Scratch();
+        var package = await ClipPackageAsync(scratch.PathOf("clip.package"), "a_test", withRig: true);
+        // 250 bytes fit a file name (255 at most), but the temporary name beside it has 13 more.
+        string name = new string('n', 244) + ".blend";
+
+        var run = await CliRunner.RunAsync("blender", "export", package, "a_test", scratch.PathOf(name),
+            "--blender", "/no/such/blender");
+
+        run.ExitCode.Should().Be(ExitCodes.Failure);
+        run.Err.Should().StartWith("error: the name of the output is too long: ").And.NotContain("cannot be written")
+            .And.NotContain("Blender");
+    }
+
+    [Fact]
+    public async Task Export_PackageThatIsNotValid_WarnsOneTimeForTwoSearches()
+    {
+        // Without a package argument, the clip and the rig both come from the game folder: two searches read the
+        // same list. The package that is not valid comes first in both, and gets one warning.
+        using var scratch = new Scratch();
+        var gameDir = scratch.PathOf("game");
+        var client = Path.Combine(gameDir, "Data", "Client");
+        Directory.CreateDirectory(client);
+        await ClipPackageAsync(Path.Combine(client, "ClientFullBuild0.package"), "a_test", withRig: true);
+        var bad = Path.Combine(client, "ClientDeltaBuild0.package");
+        await File.WriteAllTextAsync(bad, "this is not a package");
+        var install = new GameInstall(gameDir, [gameDir], "test");
+
+        var run = await RunWithGameCapturedAsync(() => install, "export", "a_test", scratch.PathOf("out.blend"),
+            "--blender", "/no/such/blender");
+
+        run.Err.Should().Contain("/no/such/blender", "the clip and the rig are found, so the run goes on to Blender");
+        run.Err.Split('\n').Count(l => l.Contains("not a valid package", StringComparison.Ordinal)).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Import_NameOfAClipWithAHeader_TakesThatHeaderOutWhenTheNewClipHasNone()
+    {
+        // <package> holds the clip a_test with no header, and a clip c_other with a header. The clip a_test goes under
+        // the name c_other: the header that stays would belong to the clip that is replaced.
+        var blender = BlenderPath;
+        Assert.SkipWhen(blender is null, $"{BlenderLocator.EnvironmentVariable} is not set");
+        using var scratch = new Scratch();
+        var source = await ClipPackageAsync(scratch.PathOf("clip.package"), "a_test", withRig: true);
+        var blend = scratch.PathOf("a.blend");
+        (await CliRunner.RunAsync("blender", "export", source, "a_test", blend, "--blender", blender!))
+            .ExitCode.Should().Be(ExitCodes.Success);
+        ulong other = FnvHash.Fnv64Lower("c_other");
+        List<TestResource> resources = [];
+        await using (var opened = await DbpfPackage.OpenAsync(source))
+        {
+            foreach (var entry in opened.Resources)
+                resources.Add(new(entry.Key, (await opened.GetResourceDataAsync(entry)).ToArray()));
+        }
+        resources.Add(new(new ResourceKey(ClipResource.TypeId, 0, other), ClipTestData.BuildClipBytes("c_other", 4, [])));
+        resources.Add(new(new ResourceKey(ClipHeaderResource.TypeId, 0, other), ClipTestData.BuildClipBytes("c_other", 4, [])));
+        var package = await TestPackages.CreateAsync(scratch.PathOf("two.package"), resources);
+        var output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, "a_test", "--output", output,
+            "--name", "c_other", "--blender", blender!);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        string headerKey = KeyFormat.Compact(new ResourceKey(ClipHeaderResource.TypeId, 0, other));
+        run.Err.Should().Contain("holds a clip " + KeyFormat.Compact(new ResourceKey(ClipResource.TypeId, 0, other)) + " already")
+            .And.Contain($"holds a clip header {headerKey} for the name 'c_other', and the new clip has none; the output does not hold that header");
+        (await ReadHeaderAsync(output, other)).Should().BeNull();
+        (await ReadClipAsync(output, other)).ClipName.Should().Be("c_other");
+        (await ReadClipAsync(output, FnvHash.Fnv64Lower("a_test"))).ClipName.Should().Be("a_test", "the old clip stays");
+    }
+
+    [Fact]
+    [Trait("Category", "RealData")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task TerminateSignal_ToACommandThatStartsNoProcess_EndsItByTheSignal()
+    {
+        // Only 'blender' turns a terminate signal into a cancelled run. Every other command ends by the signal, as
+        // the released versions do: a script that reads the exit status still sees the signal, and for 'compare'
+        // and 'scan' exit code 1 keeps its one meaning.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the test sends a POSIX signal");
+        var gameDir = Environment.GetEnvironmentVariable(GameInstallLocator.EnvironmentVariable);
+        var client = string.IsNullOrWhiteSpace(gameDir) ? null : Path.Combine(gameDir, "Data", "Client");
+        Assert.SkipWhen(client is null || !Directory.Exists(client), "the game folder is not found (TS4TOOLS_GAME_DIR)");
+        var tool = Path.Combine(AppContext.BaseDirectory, "ts4tools.dll");
+        var host = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..", "dotnet"));
+        Assert.SkipUnless(File.Exists(host), $"the dotnet host is not at {host}");
+
+        // A scan of the client packages with a round trip takes minutes; it reads the game and writes nothing.
+        var start = new ProcessStartInfo(host)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (var argument in (string[])[tool, "scan", client!, "--roundtrip", "--quiet"])
+            start.ArgumentList.Add(argument);
+        using var run = Process.Start(start)!;
+        var stderr = run.StandardError.ReadToEndAsync();
+        var stdout = run.StandardOutput.ReadToEndAsync();
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2));
+            run.HasExited.Should().BeFalse("the scan is still at work after 2 seconds");
+            using (var kill = Process.Start("kill", ["-TERM", run.Id.ToString(CultureInfo.InvariantCulture)]))
+                await kill.WaitForExitAsync();
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await run.WaitForExitAsync(limit.Token);
+
+            run.ExitCode.Should().Be(128 + 15, "the process ends by SIGTERM");
+            (await stderr).Should().NotContain("error: cancelled");
+            await stdout;
+        }
+        finally
+        {
+            if (!run.HasExited)
+                run.Kill(entireProcessTree: true);
+        }
     }
 
     [Fact]
@@ -1357,17 +1480,41 @@ public class BlenderCommandTests
     }
 
     [Fact]
-    public async Task Import_ActionWithHalfInfluence_Warns()
+    public async Task Import_ActionWithHalfInfluenceAndNoStrip_GivesTheFullMovementAndNoWarning()
     {
+        // Blender uses the influence of the action only when it blends NLA strips. With no strip the action plays in
+        // full, so the result is the full movement, and a warning about the influence would be false.
         var (blender, game) = RequireBlenderAndGame();
         using var scratch = new Scratch();
         var (package, blend) = await DanceTestBlendAsync(blender, game, scratch, "half-influence");
+        var output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("blender", "import", blend, package, DanceKey, "--output", output,
+            "--blender", blender);
+
+        run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
+        run.Err.Should().NotContain("influence").And.NotContain("NLA");
+        var rig = await ReadRigAsync(package);
+        BlendComparison.AssertClipValuesEqual(
+            ClipAnimation.FromClip(await ReadClipAsync(package, DanceInstance), rig),
+            ClipAnimation.FromClip(await ReadClipAsync(output, DanceInstance), rig), 1e-3f, []);
+    }
+
+    [Fact]
+    public async Task Import_ArmatureWithAnNlaStrip_WarnsThatTheStripIsPartOfTheResult()
+    {
+        var (blender, game) = RequireBlenderAndGame();
+        using var scratch = new Scratch();
+        var package = await DancePackageAsync(game, scratch.PathOf("dance.package"));
+        var plain = await ExportDanceAsync(blender, package, scratch.PathOf("dance.blend"));
+        var blend = scratch.PathOf("test.blend");
+        await TestBlendMaker.MakeAsync(blender, plain, blend, "nla-strip", "half-influence");
 
         var run = await CliRunner.RunAsync("blender", "import", blend, package, DanceKey, "--output",
             scratch.PathOf("out.package"), "--blender", blender);
 
         run.ExitCode.Should().Be(ExitCodes.Success, run.Err);
-        run.Err.Should().Contain("warning: the action of the armature 'rig' has the influence 0.5; the movement in the result is reduced by it");
+        run.Err.Should().Contain("warning: the armature 'rig' has 1 NLA strip(s); Blender blends them with the action, and the result holds that blended movement (the action has the influence 0.5)");
     }
 
     [Fact]

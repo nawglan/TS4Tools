@@ -3,6 +3,9 @@
   <PropertyGroup>
     <RootNamespace>TS4Tools.Blender</RootNamespace>
     <Description>Exchange of rigs and animations between TS4Tools and Blender</Description>
+    <!-- Not a NuGet package: the project serves the ts4tools command, and its entry points can change. The release
+         workflow packs every project that does not say this. -->
+    <IsPackable>false</IsPackable>
   </PropertyGroup>
 
   <ItemGroup>
@@ -10,7 +13,6 @@
     <Using Include="System.Text.Json" />
     <Using Include="System.Diagnostics" />
     <Using Include="System.Globalization" />
-    <Using Include="System.Reflection" />
     <Using Include="System.ComponentModel" />
     <Using Include="System.Text.RegularExpressions" />
   </ItemGroup>

@@ -32,8 +32,8 @@ public static class BlenderExchange
     /// </summary>
     /// <exception cref="InvalidDataException">The animation has a value that an exchange file cannot hold: a number that
     /// is not finite, a key at or after the tick count, key ticks that do not ascend, a parent or a track that names no
-    /// bone, a bone name that is empty, used twice or longer than <see cref="MaxBoneNameBytes"/>. The message names the
-    /// bone.</exception>
+    /// bone, a bone name that is empty, used twice or longer than the 63 bytes that Blender keeps. The message names
+    /// the bone.</exception>
     public static void Write(Stream stream, ClipAnimation animation)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -169,8 +169,8 @@ public static class BlenderExchange
     }
 
     /// <summary>The most bytes of a bone name in UTF-8. Blender cuts a longer name, and then the script does not find
-    /// the bone that it made.</summary>
-    public const int MaxBoneNameBytes = 63;
+    /// the bone that it made. Not public: a constant is copied into the code that reads it.</summary>
+    internal const int MaxBoneNameBytes = 63;
 
     /// <summary>
     /// The rules for the bones of an exchange file, for <see cref="Read(Stream)"/> and for <see cref="Write"/>, so that

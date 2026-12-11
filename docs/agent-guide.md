@@ -951,8 +951,10 @@ error too. An edit that selects or changes nothing stops the batch, because it i
 lists the options and the rules, and wins over this section if they disagree. `AGENTS.md`, "Animations in Blender",
 has the workflow, the real output lines and the limits. This section adds what a library user needs.
 
-The CLI is the supported way to use the feature. The library entry points below can change. There is no "Sample N"
-block for them, because `TS4Tools.Core.Tests` does not reference `TS4Tools.Blender`.
+The CLI is the supported way to use the feature. The library entry points below can change, and so can the shape of
+the positional records `ClipRestBone` and `ClipBoneTrack`. `TS4Tools.Blender` is not a NuGet package: it serves the
+command. There is no "Sample N" block for these entry points, because `TS4Tools.Core.Tests` does not reference
+`TS4Tools.Blender`.
 
 #### Tests
 
@@ -1010,7 +1012,9 @@ when Blender did not finish within the time limit.
 - Visibility. Blender moves only objects that the view layer shows. `ReadAsync` makes the armature visible when it is
   disabled in viewports or hidden, and fails when its collection is excluded from the view layer.
 - Pose position. An armature in "Rest Position" shows its rest pose at every frame. `ReadAsync` sets pose position
-  for the read and gives a warning. It also warns when the action has an influence below 1.
+  for the read and gives a warning.
+- NLA. Blender blends the NLA strips of the armature with its action, and the read takes that blended pose, with a
+  warning. The influence of the action counts only when there is a strip.
 - Constraints. The read takes the final pose of each frame, with constraints applied. An armature with no action of
   its own needs the action argument (`--action`): the read assigns that action to the armature, and the constraints
   apply on top.
@@ -1018,9 +1022,11 @@ when Blender did not finish within the time limit.
   then gives a warning.
 - Clip names (CLI). A clip name stands for the instance `FnvHash.Fnv64Lower(name)`, for a lookup and for `--name`.
   This is a planned difference from legacy, which uses `FNV64CLIP.GetHash`: see "8. Hashing".
-- Folders (CLI). A folder or a package file that cannot be read gets one `warning:` line, and the search goes on.
-  Each folder is walked one time in a run. A `--rigs` or `--base` path that does not exist is an error.
-- Stop (CLI). Ctrl+C, SIGTERM, SIGHUP and SIGQUIT cancel the run, and a cancelled run stops Blender. The time limit
+- Folders (CLI). A folder or a package file that cannot be read gets one `warning:` line in a run, and the search
+  goes on. Each folder is walked one time in a run. A `--rigs` or `--base` path that does not exist is an error. A
+  package that holds the key but cannot give its data is an error: a copy in a later package is an older copy.
+- Stop (CLI). For `blender`, Ctrl+C, SIGTERM and SIGHUP cancel the run, and a cancelled run stops Blender. A second
+  signal ends the tool at once. Every other command ends by the signal, as in the released versions. The time limit
   of a Blender run is `--timeout <seconds>` (default 600).
 - Rig of a clip (CLI). The actor is in the text before the first `_` of the clip name. With a `2` (`a2c_..`), the
   letters before it are the first actor and the letters after it the second. A name that ends in `_y` takes the second

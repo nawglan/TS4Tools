@@ -184,7 +184,15 @@ internal static class CliApp
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            stderr.WriteLine("error: cancelled");
+            try
+            {
+                stderr.WriteLine("error: cancelled");
+            }
+            catch (IOException)
+            {
+                // The terminal that cancelled the run by its close is gone, so there is no place for the line. An
+                // exception from a catch clause would end the tool with a crash report in place of exit code 1.
+            }
             return ExitCodes.Failure;
         }
         catch (Exception ex) when (ex is CliException or IOException or UnauthorizedAccessException

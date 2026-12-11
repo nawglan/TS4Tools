@@ -100,7 +100,7 @@ public sealed class BlendBuildTests : IDisposable
     public async Task Build_ChannelsThatStartLate_GetOneKeyAtTheFirstTick()
     {
         // The first key is tick 0 on the way back. A clip whose channels all start after tick 0 gets one key at frame
-        // 0 (ts4tools_blender.py start_with_a_key), so it comes back with its length and with its movement in place.
+        // 0 (ts4tools_blender.py keys_give_the_length), so it comes back with its length and with its movement in place.
         Assert.SkipWhen(BlenderTestEnv.BlenderPath is null, $"{BlenderLocator.EnvironmentVariable} is not set");
         var animation = new ClipAnimation
         {
@@ -129,7 +129,7 @@ public sealed class BlendBuildTests : IDisposable
     public async Task Build_ChannelsThatEndEarly_GetOneKeyAtTheLastTick()
     {
         // The keys give the length of the clip, so a clip whose keys all end before its last tick gets one key more
-        // (planned difference from the clip's own frames, in ts4tools_blender.py end_with_a_key).
+        // (planned difference from the clip's own frames, in ts4tools_blender.py keys_give_the_length).
         Assert.SkipWhen(BlenderTestEnv.BlenderPath is null, $"{BlenderLocator.EnvironmentVariable} is not set");
         var animation = new ClipAnimation
         {

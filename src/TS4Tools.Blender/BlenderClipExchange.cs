@@ -35,7 +35,7 @@ public sealed record BlendContent
 }
 
 /// <summary>Reads and writes .blend files with Blender (<see cref="BlenderRunner"/>).</summary>
-public static partial class BlenderClipExchange
+public static class BlenderClipExchange
 {
     private const string WarningPrefix = "TS4TOOLS-WARNING: ";
 

@@ -27,7 +27,8 @@
 #                    constraint to the bone b__R_Hand__ of 'rig'
 #   unassign-slot    the object 'rig' keeps its action but has no slot of it assigned
 #   rest-position    the armature of 'rig' is set to 'Rest Position' (Blender then shows the rest pose at every frame)
-#   half-influence   the action of 'rig' has the influence 0.5
+#   half-influence   the action of 'rig' has the influence 0.5 (with no NLA strip, Blender still plays it in full)
+#   nla-strip        the object 'rig' gets an NLA track with one strip, of a copy of its action
 
 import os
 import sys
@@ -166,6 +167,14 @@ def half_influence():
     rig().animation_data.action_influence = 0.5
 
 
+def nla_strip():
+    data = rig().animation_data
+    action = data.action.copy()
+    action.name = "strip_action"
+    track = data.nla_tracks.new()
+    track.strips.new("strip", 0, action)
+
+
 CHANGES = {
     "second-armature": second_armature,
     "fps24": fps24,
@@ -181,6 +190,7 @@ CHANGES = {
     "unassign-slot": unassign_slot,
     "rest-position": rest_position,
     "half-influence": half_influence,
+    "nla-strip": nla_strip,
 }
 
 

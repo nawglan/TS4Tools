@@ -8,8 +8,9 @@ namespace TS4Tools.Blender;
 public sealed class BlenderRunner(BlenderInstall install)
 {
     /// <summary>The seconds of <see cref="DefaultTimeout"/>. A constant, so that a text that names the limit (the help
-    /// of the command) does not depend on the order in which static fields get their values.</summary>
-    public const int DefaultTimeoutSeconds = 600;
+    /// of the command) does not depend on the order in which static fields get their values. Not public: a constant
+    /// is copied into the code that reads it, and the command is in the same build.</summary>
+    internal const int DefaultTimeoutSeconds = 600;
 
     /// <summary>The time limit of a run when the caller has no other.</summary>
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(DefaultTimeoutSeconds);

@@ -6,7 +6,9 @@ using TS4Tools.Wrappers.Hashing;
 
 namespace TS4Tools.Wrappers;
 
-/// <summary>A bone at rest, in game coordinates, relative to its parent. Parent is an index into Bones, or -1.</summary>
+/// <summary>A bone at rest, in game coordinates, relative to its parent. Parent is an index into Bones, or -1. A
+/// positional record: a later version can add a value, which changes its constructor (docs/agent-guide.md, "Animations
+/// in Blender", says that these entry points can change).</summary>
 public sealed record ClipRestBone(string Name, int Parent,
     float Tx, float Ty, float Tz, float Rx, float Ry, float Rz, float Rw, float Sx, float Sy, float Sz)
 {
@@ -14,7 +16,8 @@ public sealed record ClipRestBone(string Name, int Parent,
     public uint Hash => FnvHash.Fnv32Lower(Name);
 }
 
-/// <summary>The keys of one bone. A null list means that the bone has no such channel.</summary>
+/// <summary>The keys of one bone. A null list means that the bone has no such channel. A positional record, as
+/// <see cref="ClipRestBone"/>: a later version can add a channel.</summary>
 public sealed record ClipBoneTrack(int Bone, IReadOnlyList<ClipKey>? Translation, IReadOnlyList<ClipKey>? Rotation, IReadOnlyList<ClipKey>? Scale);
 
 /// <summary>How <see cref="ClipAnimation.ApplyTo"/> treats a clip. The properties are set by name, so that a new
@@ -68,11 +71,14 @@ public sealed class ClipAnimation
     /// <summary>The length of one tick in seconds.</summary>
     public float TickLength { get; init; } = 1f / 30f;
 
-    /// <summary>The bones of the rig in rig order.</summary>
-    public required IReadOnlyList<ClipRestBone> Bones { get; init; }
+    /// <summary>The bones of the rig in rig order. The animation keeps a copy of the list, so a later change of the
+    /// list that was given does not reach it.</summary>
+    public required IReadOnlyList<ClipRestBone> Bones { get; init => field = [.. value]; }
 
-    /// <summary>The keys of the bones that the clip animates.</summary>
-    public IReadOnlyList<ClipBoneTrack> Tracks { get; init; } = [];
+    /// <summary>The keys of the bones that the clip animates. The animation keeps a copy of the list, as for
+    /// <see cref="Bones"/>: the lookup table of the tracks is built one time. The key lists of a track are not copied
+    /// and must not change.</summary>
+    public IReadOnlyList<ClipBoneTrack> Tracks { get; init => field = [.. value]; } = [];
 
     /// <summary>
     /// The number of keys that <see cref="FromClip"/> left out because their tick is at or after <see cref="TickCount"/>.
@@ -148,12 +154,17 @@ public sealed class ClipAnimation
             if (inRange < keys.Length)
             {
                 keysAfterEnd += keys.Length - inRange;
-                // The value of the first key holds before that key too (see KeyAt). So a channel whose keys all lie
-                // after the end has that value at every tick of the clip: it keeps one key at tick 0 with it. A clip
-                // with no ticks has no tick to hold a value.
-                keys = inRange > 0 ? [.. keys.Where(k => k.Tick < codec.NumTicks)]
-                    : codec.NumTicks > 0 && keys.Length > 0 ? [keys[0] with { Tick = 0 }]
-                    : [];
+                if (inRange > 0)
+                {
+                    keys = [.. keys.Where(k => k.Tick < codec.NumTicks)];
+                }
+                else
+                {
+                    // Every key lies after the end. The value of the first key holds before that key too (see
+                    // KeyAt), so the channel has that value at every tick of the clip: it keeps one key at tick 0
+                    // with it. A clip with no ticks has no tick to hold a value.
+                    keys = codec.NumTicks > 0 ? [keys[0] with { Tick = 0 }] : [];
+                }
             }
             target.Add(bone, keys);
         }
@@ -215,6 +226,7 @@ public sealed class ClipAnimation
     /// is not changed.
     /// </summary>
     /// <exception cref="InvalidOperationException">The animation has no ticks, or more than a clip can hold.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><see cref="ClipApplyOptions.Tolerance"/> is negative or not a number.</exception>
     /// <exception cref="InvalidDataException">
     /// The clip codec data is not structured, its tick length differs from the animation's, or it has a single-axis channel.
     /// </exception>
@@ -465,7 +477,7 @@ public sealed class ClipAnimation
         var table = _byBone;
         if (table is null)
         {
-            // Bones and Tracks are set at construction, so the table is built once. The first track of a bone wins.
+            // Bones and Tracks are copies made at construction, so the table is built once. The first track of a bone wins.
             table = new BoneEntry[Bones.Count];
             foreach (var track in Tracks)
             {

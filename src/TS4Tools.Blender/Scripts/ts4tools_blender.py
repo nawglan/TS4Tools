@@ -193,17 +193,27 @@ def make_visible(armature):
 def use_pose_position(armature):
     """An armature in 'Rest Position' (a switch of the armature data, used to look at the bind pose) shows its rest
     pose at every frame, so every tick of the clip would be the rest pose. In this session, which is never saved, the
-    armature is set to 'Pose Position', with a warning. An action with an influence below 1 moves the armature less
-    than its keys say; the read takes the pose as it is, as for a constraint, and a warning says so."""
+    armature is set to 'Pose Position', with a warning.
+
+    NLA strips change the pose too: Blender blends them with the action, and only then does the influence of the
+    action count (with no strip, Blender plays the action in full, whatever its influence is). The read takes the pose
+    as Blender shows it, as for a constraint, and a warning says that strips are part of it."""
     if armature.data.pose_position != "POSE":
         armature.data.pose_position = "POSE"
         print("TS4TOOLS-WARNING: the armature '" + armature.name + "' is in rest position; the read uses pose"
               " position, so that the action moves the armature", flush=True)
     data = armature.animation_data
-    influence = getattr(data, "action_influence", 1.0) if data is not None else 1.0
+    if data is None or not data.use_nla:
+        return
+    strips = sum(len(track.strips) for track in data.nla_tracks if not track.mute)
+    if strips == 0:
+        return
+    influence = getattr(data, "action_influence", 1.0)
+    text = ("TS4TOOLS-WARNING: the armature '%s' has %d NLA strip(s); Blender blends them with the action, and the"
+            " result holds that blended movement" % (armature.name, strips))
     if influence < 1.0 - 1e-6:
-        print("TS4TOOLS-WARNING: the action of the armature '%s' has the influence %g; the movement in the result"
-              " is reduced by it" % (armature.name, influence), flush=True)
+        text += " (the action has the influence %g)" % influence
+    print(text, flush=True)
 
 
 def key_frame_range(action, slot):
@@ -361,37 +371,33 @@ def set_rest_matrix(edit_bone, matrix):
     edit_bone.roll = math.atan2(x0.cross(wanted).dot(axis), x0.dot(wanted))
 
 
-def end_with_a_key(action, curves, tick_count):
-    """Makes the keys give the length of the clip: if no curve has a key at the last tick, adds one key there, with the
-    value that holds (the curves are constant), to the first curve. Planned difference from the clip's own frames: a
-    clip whose channels all end before its last tick gets this one key more, so that mode 'read' gives the same tick
-    count. With no curve at all there is no key to add, so the action gets a manual frame range instead."""
-    last = tick_count - 1
+def key_at(curves, frame, held_of):
+    """Makes sure that a key lies at the frame: if no curve has one there, adds one to the first curve, with the value
+    of the key that held_of picks from its keys (the curves are constant, so a value holds). Returns nothing."""
+    if any(abs(point.co.x - frame) < 0.5 for curve in curves for point in curve.keyframe_points):
+        return
+    curve = curves[0]
+    held = held_of(curve.keyframe_points, key=lambda point: point.co.x).co.y
+    point = curve.keyframe_points.insert(frame, held)
+    point.interpolation = "CONSTANT"
+    curve.update()
+
+
+def keys_give_the_length(action, curves, tick_count):
+    """Makes the keys give the length of the clip, because mode 'read' takes the first key as tick 0 and the last key
+    as the last tick. If no curve has a key at the last tick, one is added there with the value of the last key. If no
+    curve has a key at frame 0, one is added there with the value of the first key (a value holds before the first key
+    too). Planned difference from the clip's own frames: a clip whose channels all end before its last tick, or all
+    start after tick 0, gets this one key more. Without it such a clip comes back shorter, and in the second case
+    earlier. No clip of the game starts late. With no curve at all there is no key to add, so the action gets a manual
+    frame range instead."""
     if not curves:
         action.use_frame_range = True
         action.frame_start = 0
-        action.frame_end = last
+        action.frame_end = tick_count - 1
         return
-    if any(abs(point.co.x - last) < 0.5 for curve in curves for point in curve.keyframe_points):
-        return
-    curve = curves[0]
-    held = max(curve.keyframe_points, key=lambda point: point.co.x).co.y
-    point = curve.keyframe_points.insert(last, held)
-    point.interpolation = "CONSTANT"
-    curve.update()
-
-
-def start_with_a_key(curves):
-    """Makes frame 0 the first key: if no curve has a key there, adds one to the first curve, with the value of its
-    first key (a value holds before the first key too). Without it, mode 'read' takes the first key as tick 0, so a
-    clip whose channels all start after tick 0 comes back shorter and earlier. No clip of the game is such a clip."""
-    if not curves or any(abs(point.co.x) < 0.5 for curve in curves for point in curve.keyframe_points):
-        return
-    curve = curves[0]
-    held = min(curve.keyframe_points, key=lambda point: point.co.x).co.y
-    point = curve.keyframe_points.insert(0, held)
-    point.interpolation = "CONSTANT"
-    curve.update()
+    key_at(curves, 0, min)
+    key_at(curves, tick_count - 1, max)
 
 
 def mode_build(args):
@@ -515,8 +521,7 @@ def mode_build(args):
                     made.append(add_curve(curves, name, "scale", axis,
                                           [(k[0], k[1 + axis] / rest_scale[axis] if rest_scale[axis] != 0
                                             else k[1 + axis]) for k in track["s"]]))
-        start_with_a_key(made)
-        end_with_a_key(action, made, tick_count)
+        keys_give_the_length(action, made, tick_count)
 
     try:
         bpy.ops.wm.save_as_mainfile(filepath=out_path, compress=True)

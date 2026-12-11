@@ -168,6 +168,24 @@ public class ClipAnimationTests
     }
 
     [Fact]
+    public void Tracks_AreCopied_SoALaterChangeOfTheListDoesNotHalfApply()
+    {
+        // The lookup table of the tracks is built at the first read. A list that the caller changes after that would
+        // give an animation whose table and whose track list differ.
+        var bones = new List<ClipRestBone> { new("b__ROOT__", -1, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1) };
+        var tracks = new List<ClipBoneTrack>();
+        var anim = new ClipAnimation { TickCount = 2, Bones = bones, Tracks = tracks };
+        anim.TranslationAt(0, 0).Should().Be((0f, 1f, 0f));
+
+        tracks.Add(new ClipBoneTrack(0, [new ClipKey(0, 5, 5, 5, 0)], null, null));
+        bones.Add(new ClipRestBone("b__Other__", 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1));
+
+        anim.Tracks.Should().BeEmpty();
+        anim.Bones.Should().ContainSingle();
+        anim.TranslationAt(0, 0).Should().Be((0f, 1f, 0f));
+    }
+
+    [Fact]
     public void ValueAt_WithoutChannel_GivesRest()
     {
         var anim = ClipAnimation.FromClip(ClipTestData.CreateClip("empty", 4, []), TwoBoneRig());

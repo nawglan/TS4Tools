@@ -174,9 +174,7 @@ internal static class BlenderCommand
             throw new UsageException("'blender export' needs [<package>] <clip> <out.blend>");
         string? package = p.Count == 4 ? p[1] : null;
         var clipKey = ParseKeyOrName(p[^2], ClipResource.TypeId, ClipInstanceOf, "clip");
-        var timeout = ParseTimeout(args);
-        CheckListPaths(args, "--rigs");
-        var output = CheckOutput(p[^1], args, context);
+        var (timeout, output) = CheckRigOutput(p[^1], args, context);
 
         var (clipPackage, clipFrom, clipData) = await FindClipAsync(package, clipKey, context, sources).ConfigureAwait(false);
         string compact = KeyFormat.Compact(clipKey);
@@ -204,24 +202,40 @@ internal static class BlenderCommand
             context.Err.WriteLine($"note: rig {rig.Label} (the actor '{actor}' of the clip name)");
         }
 
+        return await BuildWithRigAsync(rig, clipPackage, clipFrom, r => ClipAnimation.FromClip(clip, r), $"clip {compact}",
+            output, timeout, args, context, sources).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The part that <c>export</c> and <c>export-rig</c> share: finds the rig (in <paramref name="clipPackage"/> first,
+    /// when there is one), makes sure that the output is none of the inputs, makes the animation from the rig with
+    /// <paramref name="animate"/> and writes the .blend. <paramref name="what"/> names the source in a message ("clip
+    /// ..", "rig ..").
+    /// </summary>
+    private static async Task<int> BuildWithRigAsync(RigRef rig, string? clipPackage, string? clipFrom,
+        Func<RigResource, ClipAnimation> animate, string what, string output, TimeSpan timeout, ParsedArgs args,
+        CliContext context, Sources sources)
+    {
         var (rigFrom, rigData) = await FindRigAsync(rig, clipPackage is null ? [] : [clipPackage], args, context, sources)
             .ConfigureAwait(false);
-        CheckNotAnInput(output, RigsPackages(args, sources).Prepend(rigFrom).Prepend(clipFrom));
+        var inputs = RigsPackages(args, sources).Prepend(rigFrom);
+        CheckNotAnInput(output, clipFrom is null ? inputs : inputs.Prepend(clipFrom));
         ClipAnimation animation;
         try
         {
-            animation = ClipAnimation.FromClip(clip, new RigResource(rig.Key, rigData));
+            animation = animate(new RigResource(rig.Key, rigData));
         }
         catch (Exception ex) when (ex is NotSupportedException or InvalidDataException)
         {
-            throw new CliException($"clip {compact}: {context.Redactor.Redact(ex.Message)}");
+            throw new CliException($"{what}: {context.Redactor.Redact(ex.Message)}");
         }
         if (animation.KeysAfterEnd > 0)
         {
+            // Not all of these keys are lost: a channel whose keys all lie there keeps the value of its first key.
             context.Warn(string.Create(CultureInfo.InvariantCulture,
-                $"clip {compact}: {animation.KeysAfterEnd} keys lie at or after the end of the clip ({animation.TickCount} ticks); they are not exported"));
+                $"{what}: {animation.KeysAfterEnd} keys lie at or after the end of the clip ({animation.TickCount} ticks); the .blend does not have them (a channel whose keys all lie there keeps the value of its first key)"));
         }
-        return await BuildAsync(animation, output, timeout, args, context, $"clip {compact}").ConfigureAwait(false);
+        return await BuildAsync(animation, output, timeout, args, context, what).ConfigureAwait(false);
     }
 
     private static async Task<int> ExportRigAsync(ParsedArgs args, CliContext context, Sources sources)
@@ -230,22 +244,10 @@ internal static class BlenderCommand
         if (p.Count != 3)
             throw new UsageException("'blender export-rig' needs <rig> <out.blend>");
         var rig = ParseRig(p[1]);
-        var timeout = ParseTimeout(args);
-        CheckListPaths(args, "--rigs");
-        var output = CheckOutput(p[2], args, context);
+        var (timeout, output) = CheckRigOutput(p[2], args, context);
 
-        var (rigFrom, rigData) = await FindRigAsync(rig, [], args, context, sources).ConfigureAwait(false);
-        CheckNotAnInput(output, RigsPackages(args, sources).Prepend(rigFrom));
-        ClipAnimation animation;
-        try
-        {
-            animation = ClipAnimation.FromRig(new RigResource(rig.Key, rigData));
-        }
-        catch (InvalidDataException ex)
-        {
-            throw new CliException($"rig {rig.Label}: {context.Redactor.Redact(ex.Message)}");
-        }
-        return await BuildAsync(animation, output, timeout, args, context, $"rig {rig.Label}").ConfigureAwait(false);
+        return await BuildWithRigAsync(rig, null, null, ClipAnimation.FromRig, $"rig {rig.Label}", output, timeout, args,
+            context, sources).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -285,7 +287,7 @@ internal static class BlenderCommand
         if (!clip.IsValid)
             throw new CliException($"clip {compact} in {found.Package} is not a valid clip");
         var headerKey = new ResourceKey(ClipHeaderResource.TypeId, clipKey.ResourceGroup, clipKey.Instance);
-        var headerFound = await ReadHeaderAsync(headerKey, found.HeaderPackages, context).ConfigureAwait(false);
+        var headerFound = await ReadHeaderAsync(headerKey, found.HeaderPackages, context, sources).ConfigureAwait(false);
         var header = headerFound?.Resource;
         if (header is null)
             context.Warn($"no clip header {KeyFormat.Compact(headerKey)} was found for the clip, so the output has none");
@@ -331,14 +333,25 @@ internal static class BlenderCommand
         }
 
         var newKey = clipKey;
+        List<ResourceKey> removed = [];
         if (name is not null)
         {
             newKey = clipKey with { Instance = ClipInstanceOf(name) };
             // The name can be the name of another clip of <package>. The output then holds the new clip in its place.
-            if (newKey != clipKey
-                && await ReadFromPackageAsync(package, newKey, ct).ConfigureAwait(false) is not null)
+            // The header of that other clip must not stay under the key of the new clip: when the new clip brings
+            // no header, the old one is taken out of the output.
+            if (newKey != clipKey)
             {
-                context.Warn($"{package} holds a clip {KeyFormat.Compact(newKey)} already, the instance of the name '{name}'; the output holds the new clip in its place");
+                var otherHeader = headerKey with { Instance = newKey.Instance };
+                bool hasClip = await ReadFromPackageAsync(package, newKey, ct).ConfigureAwait(false) is not null;
+                bool hasHeader = await ReadFromPackageAsync(package, otherHeader, ct).ConfigureAwait(false) is not null;
+                if (hasClip)
+                    context.Warn($"{package} holds a clip {KeyFormat.Compact(newKey)} already, the instance of the name '{name}'; the output holds the new clip in its place");
+                if (hasHeader && header is null)
+                {
+                    removed.Add(otherHeader);
+                    context.Warn($"{package} holds a clip header {KeyFormat.Compact(otherHeader)} for the name '{name}', and the new clip has none; the output does not hold that header");
+                }
             }
             clip.ClipName = name;
             clip.CodecData.ClipName = name;
@@ -354,7 +367,7 @@ internal static class BlenderCommand
         List<(ResourceKey Key, ReadOnlyMemory<byte> Data)> resources = [(newKey, clip.Data)];
         if (header is not null)
             resources.Add((headerKey with { Instance = newKey.Instance }, header.Data));
-        await SaveCopyAsync(package, output, resources, ct).ConfigureAwait(false);
+        await SaveCopyAsync(package, output, resources, removed, ct).ConfigureAwait(false);
 
         context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"Wrote {output}: {KeyFormat.Compact(newKey)}, {content.Animation.TickCount} ticks, {result.BoneChannelsWritten} bone channels"));
@@ -383,13 +396,20 @@ internal static class BlenderCommand
 
     /// <summary>
     /// Writes <paramref name="output"/> as a copy of <paramref name="source"/> in which each resource replaces the entry
-    /// with its key, or is added with ZLIB compression (<see cref="PackageFiles.WriteEditedCopyAsync"/>).
+    /// with its key, or is added with ZLIB compression (<see cref="PackageFiles.WriteEditedCopyAsync"/>), and the
+    /// entries with the keys of <paramref name="removed"/> are taken out.
     /// </summary>
     private static Task SaveCopyAsync(string source, string output,
-        IReadOnlyList<(ResourceKey Key, ReadOnlyMemory<byte> Data)> resources, CancellationToken ct) =>
+        IReadOnlyList<(ResourceKey Key, ReadOnlyMemory<byte> Data)> resources, IReadOnlyList<ResourceKey> removed,
+        CancellationToken ct) =>
         PackageFiles.WriteEditedCopyAsync(source, output, async (temp, token) =>
         {
             await using var package = await DbpfPackage.OpenAsync(temp, readWrite: true, token).ConfigureAwait(false);
+            foreach (var key in removed)
+            {
+                if (package.Find(key) is { } old)
+                    package.DeleteResource(old);
+            }
             foreach (var (key, data) in resources)
             {
                 if (package.Find(key) is { } entry)
@@ -421,7 +441,7 @@ internal static class BlenderCommand
             foreach (var path in ListPaths(list))
             {
                 searched.Add(path);
-                if (await FindInPackagesAsync(sources.Of(path, "--base"), key, context)
+                if (await FindInPackagesAsync(sources.Of(path, "--base"), key, context, sources)
                         .ConfigureAwait(false) is { } found)
                 {
                     return new BaseClip(found.Package, found.Data,
@@ -434,7 +454,7 @@ internal static class BlenderCommand
         string advice = $"give --base <path> or set {GameInstallLocator.EnvironmentVariable}";
         var install = sources.Game
             ?? throw new CliException($"{where} not found in {package}, and {NoGameFolderHere()}; {advice}");
-        var fromGame = await FindInPackagesAsync(sources.OfGame(install), key, context).ConfigureAwait(false)
+        var fromGame = await FindInPackagesAsync(sources.OfGame(install), key, context, sources).ConfigureAwait(false)
             ?? throw new CliException($"{where} not found in {package} or in the game folder {install.Path} ({install.Source}); {advice}");
         context.Err.WriteLine($"note: {where} from {fromGame.Package} in the game folder {install.Path} ({install.Source})");
         return new BaseClip(fromGame.Package, fromGame.Data, HeaderPackages(fromGame.Package, install.Roots, sources));
@@ -461,9 +481,9 @@ internal static class BlenderCommand
     /// <summary>The first clip header with the key in <paramref name="packages"/>, parsed, and its package, or null when
     /// none has one.</summary>
     private static async Task<(string Package, ClipHeaderResource Resource)?> ReadHeaderAsync(ResourceKey key,
-        IEnumerable<string> packages, CliContext context)
+        IEnumerable<string> packages, CliContext context, Sources sources)
     {
-        if (await FindInPackagesAsync(packages, key, context).ConfigureAwait(false) is not { } found)
+        if (await FindInPackagesAsync(packages, key, context, sources).ConfigureAwait(false) is not { } found)
             return null;
         string where = $"clip header {KeyFormat.Compact(key)} in {found.Package}";
         ClipHeaderResource header;
@@ -620,6 +640,11 @@ internal static class BlenderCommand
             using var stream = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1,
                 FileOptions.DeleteOnClose);
         }
+        catch (PathTooLongException)
+        {
+            // The folder is fine: the name of the temporary file is 13 characters longer than the name of the output.
+            throw new CliException($"the name of the output is too long: {Path.GetFileName(output)} (the output is written under this name with 13 more characters and then renamed)");
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             throw new CliException($"the folder of the output cannot be written: {folder} ({context.Redactor.Redact(ex.Message)})");
@@ -651,6 +676,15 @@ internal static class BlenderCommand
     /// <summary>The paths of a list option (<c>--rigs</c>, <c>--base</c>): separated by ',', empty ones left out.</summary>
     private static string[] ListPaths(string? list) =>
         list is null ? [] : list.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>The checks of <c>export</c> and <c>export-rig</c> that need no package: the time limit, the
+    /// <c>--rigs</c> paths and the output. Returns the time limit and the output.</summary>
+    private static (TimeSpan Timeout, string Output) CheckRigOutput(string output, ParsedArgs args, CliContext context)
+    {
+        var timeout = ParseTimeout(args);
+        CheckListPaths(args, "--rigs");
+        return (timeout, CheckOutput(output, args, context));
+    }
 
     /// <summary>Refuses a path of a list option (<c>--rigs</c>, <c>--base</c>) that does not exist, before any search:
     /// a search stops at the first hit, so it does not reach every path.</summary>
@@ -694,7 +728,7 @@ internal static class BlenderCommand
 
         var install = sources.Game
             ?? throw new CliException($"clip {compact}: {NoGameFolderHere()}; give the package of the clip, or set {GameInstallLocator.EnvironmentVariable}");
-        var found = await FindInPackagesAsync(sources.OfGame(install), key, context).ConfigureAwait(false)
+        var found = await FindInPackagesAsync(sources.OfGame(install), key, context, sources).ConfigureAwait(false)
             ?? throw new CliException($"clip {compact} not found in the game folder {install.Path} ({install.Source})");
         context.Err.WriteLine($"note: clip {compact} from {found.Package}");
         return (null, found.Package, found.Data);
@@ -722,7 +756,7 @@ internal static class BlenderCommand
             foreach (var path in ListPaths(list))
             {
                 searched.Add(path);
-                if (await FindInPackagesAsync(sources.Of(path, "--rigs"), rig.Key, context)
+                if (await FindInPackagesAsync(sources.Of(path, "--rigs"), rig.Key, context, sources)
                         .ConfigureAwait(false) is { } found)
                     return found;
             }
@@ -736,7 +770,7 @@ internal static class BlenderCommand
             throw new CliException($"{where} not found{inPackage}, and {NoGameFolderHere()}; {advice}");
         }
         searched.Add($"the game folder {install.Path}");
-        var fromGame = await FindInPackagesAsync(sources.OfGame(install), rig.Key, context).ConfigureAwait(false)
+        var fromGame = await FindInPackagesAsync(sources.OfGame(install), rig.Key, context, sources).ConfigureAwait(false)
             ?? throw new CliException($"{where} not found in {string.Join(", ", searched)}; {advice}");
         context.Err.WriteLine($"note: rig {rig.Label} from the game folder {install.Path} ({install.Source})");
         return fromGame;
@@ -768,8 +802,18 @@ internal static class BlenderCommand
         private readonly Lazy<GameInstall?> _game = new(findGame);
         private readonly Dictionary<string, IReadOnlyList<string>> _byFolder = new(StringComparer.Ordinal);
 
+        private readonly HashSet<string> _warned = new(StringComparer.Ordinal);
+
         /// <summary>The game install, or null when there is none.</summary>
         public GameInstall? Game => _game.Value;
+
+        /// <summary>Writes a warning about a file one time in a run: the searches for the clip, the rig and the clip
+        /// header read the same package lists.</summary>
+        public void WarnOnce(string file, string message)
+        {
+            if (_warned.Add(file))
+                context.Warn(message);
+        }
 
         /// <summary>The packages below a folder, in the order of the game (<see cref="GamePackages.InGameOrder"/>): the
         /// first package that holds a key has the copy that the game uses.</summary>
@@ -813,31 +857,51 @@ internal static class BlenderCommand
 
     /// <summary>
     /// The first package that holds the key, and the data of that resource. Each package is opened read-only and only
-    /// its index is read until the key is found. A file that is not a valid package, or that cannot be read, is skipped
-    /// with a warning, as <c>asm --clips</c> does for a file that is not valid.
+    /// its index is read until the key is found. A file that is not a valid package, or that cannot be opened, is
+    /// skipped with one warning in a run, as <c>asm --clips</c> does for a file that is not valid. A package that holds
+    /// the key but cannot give its data stops the search with an error: the packages come in the order of the game, so
+    /// a copy in a later package is an older copy, which the game does not use.
     /// </summary>
+    /// <exception cref="CliException">A package holds the key, and its data cannot be read.</exception>
     private static async Task<(string Package, byte[] Data)?> FindInPackagesAsync(IEnumerable<string> packages,
-        ResourceKey key, CliContext context)
+        ResourceKey key, CliContext context, Sources sources)
     {
         var ct = context.CancellationToken;
         foreach (var file in packages)
         {
             ct.ThrowIfCancellationRequested();
+            DbpfPackage package;
             try
             {
-                await using var package = await DbpfPackage.OpenAsync(file, readWrite: false, ct).ConfigureAwait(false);
-                if (package.Find(key) is { } entry)
-                    return (file, (await package.GetResourceDataAsync(entry, ct).ConfigureAwait(false)).ToArray());
+                package = await DbpfPackage.OpenAsync(file, readWrite: false, ct).ConfigureAwait(false);
             }
             catch (PackageFormatException ex)
             {
-                context.Warn($"{file}: not a valid package, skipped: {context.Redactor.Redact(ex.Message)}");
+                sources.WarnOnce(file, $"{file}: not a valid package, skipped: {context.Redactor.Redact(ex.Message)}");
+                continue;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // As for a folder that cannot be read: one file (no permission, or in use by another program) must
                 // not hide the packages after it.
-                context.Warn($"{file}: cannot be read, skipped: {context.Redactor.Redact(ex.Message)}");
+                sources.WarnOnce(file, $"{file}: cannot be read, skipped: {context.Redactor.Redact(ex.Message)}");
+                continue;
+            }
+
+            await using (package.ConfigureAwait(false))
+            {
+                if (package.Find(key) is not { } entry)
+                    continue;
+                try
+                {
+                    return (file, (await package.GetResourceDataAsync(entry, ct).ConfigureAwait(false)).ToArray());
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PackageFormatException
+                                               or InvalidDataException)
+                {
+                    throw new CliException(
+                        $"{file} holds {KeyFormat.Compact(key)}, but its data cannot be read: {context.Redactor.Redact(ex.Message)}");
+                }
             }
         }
         return null;

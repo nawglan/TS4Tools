@@ -14,19 +14,49 @@ internal static class Program
             e.Cancel = true;
             cts.Cancel();
         };
-        // A request to stop that is not Ctrl+C (the 'timeout' and 'kill' commands, a service manager, a terminal that
-        // closes) must cancel the run too: 'blender' starts Blender, and only a cancelled run stops that process. With
-        // no handler the runtime ends this process at once and Blender goes on with no time limit. The run then ends
-        // as a cancelled run, "error: cancelled" and exit code 1. SIGKILL cannot be handled.
+        // 'blender' starts Blender, and only a cancelled run stops that process. So for this command a request to stop
+        // that is not Ctrl+C (the 'timeout' and 'kill' commands, a service manager, a terminal that closes) cancels the
+        // run too; with no handler the runtime ends this process at once and Blender goes on with no time limit. The
+        // run then ends as a cancelled run: "error: cancelled" and exit code 1. Every other command starts no
+        // process and ends by the signal, as before. A second signal ends the tool at once, also when a step does
+        // not look at the cancel request. SIGQUIT (Ctrl+\) is not handled: it stays the key that ends the tool at
+        // once. SIGKILL cannot be handled.
+        using var runEnded = new ManualResetEventSlim();
         void Stop(PosixSignalContext signal)
         {
-            signal.Cancel = true;
-            cts.Cancel();
+            bool first;
+            try
+            {
+                first = !cts.IsCancellationRequested;
+                if (first)
+                    cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The run ended at the moment of the signal, and the tool is on its way out.
+                return;
+            }
+            // The first signal is handled here. A second one is left to the runtime, which ends the process.
+            signal.Cancel = first;
+            // Windows ends the process when the handler of a console close or a shutdown returns, so the handler
+            // waits a short time for the run to stop Blender. Not tested on Windows.
+            if (first && OperatingSystem.IsWindows())
+            {
+                try
+                {
+                    runEnded.Wait(TimeSpan.FromSeconds(4));
+                }
+                catch (ObjectDisposedException)
+                {
+                    // The run ended.
+                }
+            }
         }
-        // Declared after the source, so they are disposed before it: no signal reaches a disposed source.
-        using var onTerminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Stop);
-        using var onHangUp = PosixSignalRegistration.Create(PosixSignal.SIGHUP, Stop);
-        using var onQuit = PosixSignalRegistration.Create(PosixSignal.SIGQUIT, Stop);
+        // Declared after the source, so they are disposed before it. A handler that already runs can still meet a
+        // disposed source; Stop expects that.
+        bool startsAProcess = args.Length > 0 && args[0] == "blender";
+        using var onTerminate = startsAProcess ? PosixSignalRegistration.Create(PosixSignal.SIGTERM, Stop) : null;
+        using var onHangUp = startsAProcess ? PosixSignalRegistration.Create(PosixSignal.SIGHUP, Stop) : null;
 
         // Buffered stdout: list/scan can print hundreds of thousands of lines.
         var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false), 1 << 16) { AutoFlush = false };
@@ -45,6 +75,7 @@ internal static class Program
         }
         finally
         {
+            runEnded.Set();
             // Output that fits the buffer is only written here. A write failure (disk full, I/O error) must not be
             // reported as success, and must not crash with a stack trace either: report it and exit 1.
             try
