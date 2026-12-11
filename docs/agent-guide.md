@@ -625,6 +625,9 @@ Actions that read. A `<path>` is a package, an unpack folder or one state machin
   states has a `states` array with their names (after `line` and `column`). A problem at a connection, an actor, a
   parameter or the root has no `states`. A problem in tuning (`ASM071`, `ASM072`) has `stateMachine`: the source of
   the state machine that the tuning was checked against. `source` is then the tuning resource.
+  A resource of a package that cannot be read (stored data that is damaged or has an unknown compression) does not
+  stop the check: a state machine gets `ASM001`, and any other resource gets one `warning:` line and is not checked
+  as tuning.
 - `ts4tools asm cache [--clear]`: prints the folder of the tuning cache and the number and size of its files.
   `--clear` removes the files. It takes no path. See "The tuning cache" below.
 
