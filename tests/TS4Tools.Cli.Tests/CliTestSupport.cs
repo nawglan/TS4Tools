@@ -50,11 +50,21 @@ internal static class CliRunner
     /// </summary>
     public static Task<CliRun> RunAsync(AsmTuningCache cache, params string[] args) => RunAsync(PathRedactor.None, cache, args);
 
-    private static async Task<CliRun> RunAsync(PathRedactor redactor, AsmTuningCache cache, string[] args)
+    /// <summary>
+    /// Runs the CLI with the tuning cache <paramref name="cache"/> and the text <paramref name="tuningCacheProblem"/>
+    /// that the program gives for a <c>TS4TOOLS_CACHE_DIR</c> that it ignores. A test passes the text here and never
+    /// sets the environment variable: the variable is process-wide and the tests run in parallel.
+    /// </summary>
+    public static Task<CliRun> RunWithCacheProblemAsync(string? tuningCacheProblem, AsmTuningCache cache, params string[] args) =>
+        RunAsync(PathRedactor.None, cache, args, tuningCacheProblem);
+
+    private static async Task<CliRun> RunAsync(PathRedactor redactor, AsmTuningCache cache, string[] args,
+        string? tuningCacheProblem = null)
     {
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
-        int code = await CliApp.RunAsync(args, stdout, stderr, redactor, tuningCache: cache);
+        int code = await CliApp.RunAsync(args, stdout, stderr, redactor, tuningCache: cache,
+            tuningCacheProblem: tuningCacheProblem);
         return new CliRun(code, stdout.ToString(), stderr.ToString());
     }
 }

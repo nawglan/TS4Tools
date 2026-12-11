@@ -1,6 +1,8 @@
 using Avalonia.Controls;
 using AwesomeAssertions;
+using TS4Tools.Cli;
 using TS4Tools.Package;
+using TS4Tools.Privacy;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.Tests.Mocks;
 using TS4Tools.UI.ViewModels;
@@ -295,7 +297,7 @@ public sealed class AsmEditorCacheTests : IAsyncDisposable
         var binary = _package!.Find(BinaryKey)!;
         _package.SetCompression(binary, 0x5A42);
         _package.IsDirty.Should().BeTrue();
-        _package.Resources.Should().NotContain(e => _package.IsDataInMemory(e));
+        _package.Resources.Should().NotContain(e => _package.IsChangedInMemory(e));
 
         ShouldBeTheFixtureResult(await ResultOf(await OpenEditorAsync(vm)));
         CacheFileList().Should().BeEmpty();
@@ -324,8 +326,9 @@ public sealed class AsmEditorCacheTests : IAsyncDisposable
         // The file changed less than 2 seconds ago: the cache keeps no record of it yet.
         (await File.ReadAllTextAsync(CacheFileList().Single())).Should().Be(cacheBefore);
 
-        // The stamp that the package took at its save is not settled, so this package never records its file. A
-        // package that is opened again on the file, once it is older, records it, and the next read uses the records.
+        // A package that saved to its file records the file only once the file is 2 seconds old (see
+        // ASavedPackage_GetsACacheRecord_OnceTheFileIsSettled). Here a package that is opened again on the file,
+        // once its write time is set back, records it at once, and the next read uses the records.
         await ReopenAsync();
         SetWriteTimeBack();
         vm = await OpenAsync();
@@ -334,6 +337,90 @@ public sealed class AsmEditorCacheTests : IAsyncDisposable
         var warm = await ResultOf(await OpenEditorAsync(vm));
         vm.LastAsmReadKeys.Should().Equal(OwnTuningKeys);
         warm.Problems.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// A package that the application saved gets a cache record without being closed and opened again, once its file
+    /// is settled: not in the first 2 seconds after the save, then yes.
+    /// </summary>
+    [Fact]
+    public async Task ASavedPackage_GetsACacheRecord_OnceTheFileIsSettled()
+    {
+        await WritePackageAsync();
+        var vm = await OpenAsync();
+        _package!.ReplaceResource(_package.Find(MissingTuningKey)!, TuningBytes(Instance, "Bow"));
+        (await vm.SaveCurrentPackageAsync()).Should().BeTrue();
+
+        // The file is less than 2 seconds old: the read reads everything and writes no cache file.
+        (await ResultOf(await OpenEditorAsync(vm))).Problems.Should().BeEmpty("Bow is a state of the state machine");
+        vm.LastAsmReadKeys.Should().Equal(AllReadKeys);
+        CacheFileList().Should().BeEmpty();
+
+        // This test waits in real time: the rule is about the age of the file, which only the clock changes, and the
+        // write time of the file that the save just wrote must not be set back (that would hide the rule).
+        await Task.Delay(FileStamp.SettleTime + TimeSpan.FromMilliseconds(300));
+
+        // The file is settled now: the package proves its index again, reads everything, and writes the cache file.
+        (await ResultOf(await OpenEditorAsync(vm))).Problems.Should().BeEmpty();
+        vm.LastAsmReadKeys.Should().Equal(AllReadKeys);
+        CacheFileList().Should().ContainSingle();
+
+        // The third open uses the record.
+        (await ResultOf(await OpenEditorAsync(vm))).Problems.Should().BeEmpty();
+        vm.LastAsmReadKeys.Should().Equal(OwnTuningKeys);
+    }
+
+    [Fact]
+    public async Task ACacheFileMadeByOtherRules_IsNotUsed_AndIsWrittenAgain()
+    {
+        await WritePackageAsync();
+        var vm = await OpenAsync();
+        await OpenEditorAsync(vm);
+        string file = CacheFileList().Single();
+        var node = JsonNode.Parse(await File.ReadAllTextAsync(file))!.AsObject();
+        node["rules"]!.GetValue<string>().Should().NotBeEmpty();
+        node["rules"] = "other rules of an older version";
+        await File.WriteAllTextAsync(file, node.ToJsonString());
+
+        ShouldBeTheFixtureResult(await ResultOf(await OpenEditorAsync(vm)));
+        vm.LastAsmReadKeys.Should().Equal(AllReadKeys);
+
+        // The read wrote a good cache file: the rules are the current ones, and the next open uses it.
+        JsonNode.Parse(await File.ReadAllTextAsync(CacheFileList().Single()))!["rules"]!.GetValue<string>()
+            .Should().Be(AsmTuningCache.Rules);
+        ShouldBeTheFixtureResult(await ResultOf(await OpenEditorAsync(vm)));
+        vm.LastAsmReadKeys.Should().Equal(OwnTuningKeys);
+    }
+
+    [Fact]
+    public async Task TheCacheRecordOfAResourceThatCannotBeRead_IsRepeatedByTheCommandLine()
+    {
+        var (damagedKey, offset) = await WriteDamagedPackageAsync();
+        var vm = await OpenAsync();
+        ShouldBeTheFixtureResult(await ResultOf(await OpenEditorAsync(vm)));
+
+        using var document = JsonDocument.Parse(await File.ReadAllTextAsync(CacheFileList().Single()));
+        var unreadable = document.RootElement.GetProperty("unreadable");
+        unreadable.GetArrayLength().Should().Be(1);
+        unreadable[0].GetProperty("offset").GetUInt32().Should().Be(offset);
+        unreadable[0].GetProperty("message").GetString().Should().NotBeNullOrWhiteSpace();
+
+        // The command line reads the record that the editor made, and still tells the user about the resource.
+        const string warning = "cannot be read, not checked as tuning";
+        string warm = await CheckStderrAsync(new AsmTuningCache(CacheRoot));
+        warm.Split('\n').Where(l => l.Contains(warning, StringComparison.Ordinal)).Should().ContainSingle()
+            .Which.Should().Contain(unreadable[0].GetProperty("message").GetString()!);
+        string cold = await CheckStderrAsync(AsmTuningCache.None);
+        warm.Should().Be(cold, "a run with the cache has the stderr of a run without it");
+        damagedKey.ResourceType.Should().Be(0x03B33DDF);
+    }
+
+    private async Task<string> CheckStderrAsync(AsmTuningCache cache)
+    {
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        await CliApp.RunAsync(["asm", "check", PackagePath], stdout, stderr, PathRedactor.None, cache);
+        return stderr.ToString();
     }
 
     /// <summary>Closes the main window and the package, so that <see cref="OpenAsync"/> can open the file again.</summary>
@@ -452,13 +539,10 @@ public sealed class AsmEditorCacheTests : IAsyncDisposable
     }
 
     /// <summary>
-    /// A resource whose stored bytes are neither ZLIB nor RefPack (seen in a real mod package) is skipped: the editor
-    /// gets its tuning and its clip names with no cache, with a warm cache, and the cache records the package.
+    /// Writes the fixture package with one more resource whose stored bytes are damaged (neither ZLIB nor RefPack).
     /// </summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AResourceThatCannotBeDecompressed_IsSkipped(bool withCache)
+    /// <returns>The key and the offset of that resource.</returns>
+    private async Task<(ResourceKey Key, uint Offset)> WriteDamagedPackageAsync()
     {
         var damagedKey = new ResourceKey(0x03B33DDF, 0, 0x9999);
         await WritePackageAsync(package =>
@@ -475,6 +559,19 @@ public sealed class AsmEditorCacheTests : IAsyncDisposable
         bytes[offset + 1] = 0x00;
         await File.WriteAllBytesAsync(PackagePath, bytes);
         SetWriteTimeBack();
+        return (damagedKey, offset);
+    }
+
+    /// <summary>
+    /// A resource whose stored bytes are neither ZLIB nor RefPack (seen in a real mod package) is skipped: the editor
+    /// gets its tuning and its clip names with no cache, with a warm cache, and the cache records the package.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AResourceThatCannotBeDecompressed_IsSkipped(bool withCache)
+    {
+        var (damagedKey, _) = await WriteDamagedPackageAsync();
 
         var vm = await OpenAsync(withCache ? null : AsmTuningCache.None);
         var act = async () => await _package!.GetResourceDataAsync(_package.Find(damagedKey)!);

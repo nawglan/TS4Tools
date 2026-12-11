@@ -150,14 +150,57 @@ public class AsmTuningFileTests
         AsmTuningFile.CanBeTuning(other, AsmTuningFile.MaxSize + 1L).Should().BeFalse();
     }
 
+    private static IReadOnlyList<AsmTuningNames> NamesOf(ReadOnlyMemory<byte> data) =>
+        AsmTuningFile.TryRead("x", null, data)?.Names ?? [];
+
     [Fact]
-    public void NamesOf_GivesTheNamesOfTuning_AndNothingForOtherData()
+    public void Names_GiveTheNamesOfTuning_AndNothingForOtherData()
     {
-        var names = AsmTuningFile.NamesOf(Encoding.UTF8.GetBytes(Tuning));
+        var names = NamesOf(Encoding.UTF8.GetBytes(Tuning));
         names.Should().ContainSingle().Which.States.Single().Name.Should().Be("Wave");
-        AsmTuningFile.NamesOf(new byte[] { 1, 2, 3 }).Should().BeEmpty();
-        AsmTuningFile.NamesOf(Encoding.UTF8.GetBytes(Tuning.Replace("asm_key", "other_key", StringComparison.Ordinal))).Should().BeEmpty();
-        AsmTuningFile.NamesOf(Encoding.UTF8.GetBytes(Tuning.Replace("</I>", "", StringComparison.Ordinal))).Should().BeEmpty();
-        AsmTuningFile.NamesOf(ReadOnlyMemory<byte>.Empty).Should().BeEmpty();
+        NamesOf(new byte[] { 1, 2, 3 }).Should().BeEmpty();
+        NamesOf(Encoding.UTF8.GetBytes(Tuning.Replace("asm_key", "other_key", StringComparison.Ordinal))).Should().BeEmpty();
+        NamesOf(Encoding.UTF8.GetBytes(Tuning.Replace("</I>", "", StringComparison.Ordinal))).Should().BeEmpty();
+        NamesOf(ReadOnlyMemory<byte>.Empty).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Names_TwoReads_GiveTheSameListObject()
+    {
+        var file = Read();
+
+        file.Names.Should().BeSameAs(file.Names);
+    }
+
+    [Fact]
+    public void Names_AfterARenameThatChangesAValue_AreANewListWithTheNewName()
+    {
+        var file = Read();
+        var before = file.Names;
+        before.Single().States.Single().Name.Should().Be("Wave");
+
+        file.RenameState(AsmInstance, "Wave", "Greet").Should().Be(1);
+
+        var after = file.Names;
+        after.Should().NotBeSameAs(before);
+        after.Single().States.Single().Name.Should().Be("Greet");
+        after.Should().BeSameAs(file.Names);
+
+        file.RenameActor(AsmInstance, "x", "y").Should().Be(1);
+        file.Names.Should().NotBeSameAs(after);
+        file.Names.Single().Actors.Single().Name.Should().Be("y");
+    }
+
+    [Fact]
+    public void Names_AfterARenameThatChangesNothing_AreTheSameList()
+    {
+        var file = Read();
+        var before = file.Names;
+
+        file.RenameState(AsmInstance, "Nope", "X").Should().Be(0);
+        file.RenameState(0x1, "Wave", "Greet").Should().Be(0);
+        file.RenameActor(AsmInstance, "Nope", "X").Should().Be(0);
+
+        file.Names.Should().BeSameAs(before);
     }
 }

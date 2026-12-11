@@ -33,6 +33,13 @@ internal sealed record CliContext(TextWriter Out, RedactingTextWriter Err, Cance
     /// </summary>
     public AsmTuningCache TuningCache { get; init; } = AsmTuningCache.None;
 
+    /// <summary>
+    /// A sentence for the user about a setting of the cache that the tool ignored
+    /// (<see cref="AsmTuningCache.FolderVariableProblem"/>), or null. 'asm' writes it as a warning when it uses the
+    /// cache, so that a user who set the variable does not think that the cache is in that folder.
+    /// </summary>
+    public string? TuningCacheProblem { get; init; }
+
     public void Warn(string message) => Err.WriteLine("warning: " + message);
 }
 
@@ -102,12 +109,18 @@ internal static class CliApp
     /// scan output. The tool passes <see cref="PathRedactor.Default"/>, the redactor for the user that runs it.
     /// <paramref name="stdout"/> gets the normal output as it is. <paramref name="tuningCache"/> is the cache of
     /// 'asm' (<see cref="CliContext.TuningCache"/>); without it the run has no cache.
+    /// <paramref name="tuningCacheProblem"/> is <see cref="CliContext.TuningCacheProblem"/>.
     /// </summary>
     public static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr,
-        PathRedactor redactor, AsmTuningCache? tuningCache = null, CancellationToken cancellationToken = default)
+        PathRedactor redactor, AsmTuningCache? tuningCache = null, string? tuningCacheProblem = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(redactor);
-        var context = CreateContext(stdout, stderr, redactor, cancellationToken) with { TuningCache = tuningCache ?? AsmTuningCache.None };
+        var context = CreateContext(stdout, stderr, redactor, cancellationToken) with
+        {
+            TuningCache = tuningCache ?? AsmTuningCache.None,
+            TuningCacheProblem = tuningCacheProblem,
+        };
         try
         {
             return await DispatchAsync(args, context).ConfigureAwait(false);

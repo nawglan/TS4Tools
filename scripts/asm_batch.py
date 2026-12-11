@@ -100,7 +100,6 @@ double quotes. Files that only `ts4tools asm` changes keep every byte that the e
 from __future__ import annotations
 
 import argparse
-import contextlib
 import difflib
 import fnmatch
 import importlib.util
@@ -250,32 +249,23 @@ def tuning_option(op: str) -> list[str]:
     return [] if op in ("rename-state", "rename-actor") else ["--no-tuning"]
 
 
-# The environment of each ts4tools run, or None for the environment of this process (see tool_cache).
-TOOL_ENV: dict[str, str] | None = None
-
-
-@contextlib.contextmanager
-def tool_cache(temp: pathlib.Path):
-    """Gives each ts4tools run of the block the tuning cache folder `<temp>/cache` (TS4TOOLS_CACHE_DIR).
+def tool_env(temp: pathlib.Path) -> dict[str, str]:
+    """The environment of each ts4tools run of a batch: the tuning cache folder is `<temp>/cache` (TS4TOOLS_CACHE_DIR).
 
     The batch works on a copy of the folder in a temporary folder. In the cache folder of the user, the records of
     that copy would stay after the copy is gone. In the temporary folder they go with it, and the runs of one batch
     still gain from them: the check after the edits reads only the tuning files that the edits changed.
     """
-    global TOOL_ENV
-    previous = TOOL_ENV
-    TOOL_ENV = {**os.environ, "TS4TOOLS_CACHE_DIR": str((temp / "cache").resolve())}
-    try:
-        yield
-    finally:
-        TOOL_ENV = previous
+    return {**os.environ, "TS4TOOLS_CACHE_DIR": str((temp / "cache").resolve())}
 
 
-def run_tool(tool: list[str], *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run([*tool, *args], capture_output=True, text=True, check=False, env=TOOL_ENV)
+def run_tool(tool: list[str], *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    """Runs ts4tools. `env` is the environment of the run (see tool_env); None is the environment of this process."""
+    return subprocess.run([*tool, *args], capture_output=True, text=True, check=False, env=env)
 
 
-def check(tool: list[str], folder: pathlib.Path, clips: str | None) -> tuple[set[tuple[str, str, str, str]], dict]:
+def check(tool: list[str], folder: pathlib.Path, clips: str | None,
+          env: dict[str, str] | None = None) -> tuple[set[tuple[str, str, str, str]], dict]:
     """The errors of `ts4tools asm check` as (file name, rule, message, state machine file name), and the summary.
 
     The state machine is that of a tuning error (ASM071, ASM072): the file that the tuning was checked against. Two
@@ -285,7 +275,7 @@ def check(tool: list[str], folder: pathlib.Path, clips: str | None) -> tuple[set
     args = ["asm", "check", str(folder), "--json"]
     if clips:
         args += ["--clips", clips]
-    result = run_tool(tool, *args)
+    result = run_tool(tool, *args, env=env)
     if result.returncode not in (0, 1) or not result.stdout.strip():
         raise BatchError(f"ts4tools asm check failed (exit {result.returncode}): {result.stderr.strip()}")
     report = json.loads(result.stdout)
@@ -303,7 +293,8 @@ def as_list(value, where: str, key: str) -> list[str]:
     raise BatchError(f"{where}: \"{key}\" is a name or an array of names")
 
 
-def apply_edit(index: int, edit: dict, machines: list[pathlib.Path], work: pathlib.Path, tool: list[str], log: list[str]) -> None:
+def apply_edit(index: int, edit: dict, machines: list[pathlib.Path], work: pathlib.Path, tool: list[str], log: list[str],
+               env: dict[str, str] | None = None) -> None:
     where = f"edit {index + 1}"
     if not isinstance(edit, dict) or "op" not in edit:
         raise BatchError(f"{where}: an edit is an object with an \"op\"")
@@ -375,7 +366,8 @@ def apply_edit(index: int, edit: dict, machines: list[pathlib.Path], work: pathl
                 continue  # A clip swap over '*' names all state machines; most do not play the clip.
             # The names come after "--": a posture value such as "-stand-FullBody" starts with a dash, and the tool
             # reads a word with a dash as an option unless it comes after "--".
-            result = run_tool(tool, "asm", op, *arguments, *tuning_option(op), "--asm", machine.name, "--", str(work), *names)
+            result = run_tool(tool, "asm", op, *arguments, *tuning_option(op), "--asm", machine.name, "--", str(work), *names,
+                              env=env)
             if result.returncode != 0:
                 message = result.stderr.strip() or result.stdout.strip()
                 if "option --no-tuning is not used by" in message:
@@ -494,7 +486,8 @@ def main(argv: list[str]) -> int:
             if not isinstance(edits, list):
                 raise BatchError("the edits file holds a JSON array")
 
-        with tempfile.TemporaryDirectory(prefix="asm_batch_") as temp, tool_cache(pathlib.Path(temp)):
+        with tempfile.TemporaryDirectory(prefix="asm_batch_") as temp:
+            env = tool_env(pathlib.Path(temp))
             work = pathlib.Path(temp) / "resources"
             work.mkdir()
             machines, names = stage(resources, work)
@@ -502,15 +495,15 @@ def main(argv: list[str]) -> int:
                 raise BatchError(f"no XML state machine in {resources}")
             # The clips of the folder itself count as found, as for 'ts4tools asm check <folder>'.
             clips = ",".join([str(resources), args.clips]) if args.clips else None
-            before, _ = check(tool, work, clips)
+            before, _ = check(tool, work, clips, env)
 
             log: list[str] = []
             for index, edit in enumerate(edits):
-                apply_edit(index, edit, machines, work, tool, log)
+                apply_edit(index, edit, machines, work, tool, log, env)
             if args.edit_module:
                 apply_module(args.edit_module, machines, log)
 
-            after, summary = check(tool, work, clips)
+            after, summary = check(tool, work, clips, env)
             changed = [name for name in names if (work / name).read_bytes() != (resources / name).read_bytes()]
             for line in log:
                 print(line)

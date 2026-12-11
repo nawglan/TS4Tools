@@ -6,8 +6,8 @@
 namespace TS4Tools.Package;
 
 /// <summary>
-/// The length and the write time of a file when the tool looked at it. A cache record of a file is valid only while
-/// the file has the same stamp.
+/// The length and the write time of a file. A cache record of a file is valid only while the file has the same
+/// stamp.
 /// </summary>
 /// <param name="Length">The length of the file in bytes.</param>
 /// <param name="WriteTimeUtcTicks">The last write time of the file (UTC ticks).</param>
@@ -19,20 +19,15 @@ public readonly record struct FileStamp(long Length, long WriteTimeUtcTicks)
     /// </summary>
     public static readonly TimeSpan SettleTime = TimeSpan.FromSeconds(2);
 
-    /// <summary>When the stamp was taken (UTC ticks). Not part of the comparison of two stamps.</summary>
-    public long TakenUtcTicks { get; init; }
-
     /// <summary>
-    /// True when the file was unchanged for <see cref="SettleTime"/> when the stamp was taken. Each write after that
-    /// moment gives the file another write time, so a record with this stamp cannot describe older bytes.
+    /// True when a file with this stamp was unchanged for <see cref="SettleTime"/> at the moment
+    /// <paramref name="lookedUtc"/>. Each write after that moment gives the file another write time. So what a
+    /// caller reads after that moment from a file that still has this stamp are the bytes that the stamp stands for.
     /// </summary>
-    public bool IsSettled => TakenUtcTicks - WriteTimeUtcTicks >= SettleTime.Ticks;
-
-    /// <summary>Two stamps are equal when the length and the write time are equal.</summary>
-    public bool Equals(FileStamp other) => Length == other.Length && WriteTimeUtcTicks == other.WriteTimeUtcTicks;
-
-    /// <inheritdoc />
-    public override int GetHashCode() => HashCode.Combine(Length, WriteTimeUtcTicks);
+    /// <param name="lookedUtc">
+    /// A moment that is not later than the read of the stamp: take the time first, then the stamp.
+    /// </param>
+    public bool IsSettledAt(DateTime lookedUtc) => lookedUtc.Ticks - WriteTimeUtcTicks >= SettleTime.Ticks;
 
     /// <summary>The stamp of a file now, or null when the file does not exist or cannot be looked at.</summary>
     /// <param name="path">The path of the file.</param>
@@ -41,11 +36,8 @@ public readonly record struct FileStamp(long Length, long WriteTimeUtcTicks)
         ArgumentNullException.ThrowIfNull(path);
         try
         {
-            long taken = DateTime.UtcNow.Ticks;
             var info = new FileInfo(path);
-            if (!info.Exists)
-                return null;
-            return new FileStamp(info.Length, info.LastWriteTimeUtc.Ticks) { TakenUtcTicks = taken };
+            return info.Exists ? new FileStamp(info.Length, info.LastWriteTimeUtc.Ticks) : null;
         }
         catch (Exception ex) when (IsFileProblem(ex) || ex is ArgumentException)
         {
@@ -62,8 +54,7 @@ public readonly record struct FileStamp(long Length, long WriteTimeUtcTicks)
     {
         try
         {
-            long taken = DateTime.UtcNow.Ticks;
-            return new FileStamp(RandomAccess.GetLength(handle), File.GetLastWriteTimeUtc(handle).Ticks) { TakenUtcTicks = taken };
+            return new FileStamp(RandomAccess.GetLength(handle), File.GetLastWriteTimeUtc(handle).Ticks);
         }
         catch (Exception ex) when (IsFileProblem(ex) || ex is ObjectDisposedException)
         {

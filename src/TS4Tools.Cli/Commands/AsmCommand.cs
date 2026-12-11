@@ -107,13 +107,14 @@ internal static class AsmCommand
           asm to-xml <path>... --output <folder>
                                 Write each state machine as XML into <folder>, named by its key.
 
-          asm cache [--clear]   Show the folder of the tuning cache and the number and size of its
-                                files. --clear removes the files. It takes no path.
+          asm cache [--clear]   Show the folder of the tuning cache, the number and size of its files,
+                                and whether it is in use. --clear removes the files. It takes no path.
 
         The tuning cache keeps, for each package and unpack folder, which of its resources are tuning
         that names a state machine, with the names in it. The next check or edit of a source that did
         not change then reads no tuning file. The cache is in the cache folder of the user, never
-        beside a package or in an unpack folder. The variable TS4TOOLS_CACHE_DIR names another folder.
+        beside a package or in an unpack folder. The variable TS4TOOLS_CACHE_DIR names another folder
+        (a full path), or turns the cache off with the value 'off'.
         A cache that is missing or damaged changes no result: the tool then reads the files again.
 
         Rules of 'check' (E error, W warning, N note):
@@ -219,12 +220,15 @@ internal static class AsmCommand
                 if (rest.Count > 0)
                     throw new UsageException("'asm cache' takes no path; usage: ts4tools asm cache [--clear]");
                 RejectOptions(args, action, [.. Spec.Flags.Concat(Spec.ValueOptions).Except(["--clear"])]);
+                WarnAboutCacheVariable(context);
                 return Cache(args.Has("--clear"), context);
             case "list":
             case "check":
                 RejectOptions(args, action, EditOnlyOptions);
                 if (action == "list" && args.Get("--clips") is not null)
                     throw new UsageException("option --clips is not used by 'asm list'");
+                if (action == "check")
+                    WarnAboutCacheVariable(context);
                 var workspace = await Workspace.LoadAsync(rest, withTuning: action == "check", context).ConfigureAwait(false);
                 return action == "list"
                     ? List(workspace, args.Has("--json"), context)
@@ -321,7 +325,24 @@ internal static class AsmCommand
         var size = cache.Measure();
         context.Out.WriteLine($"Cache folder: {folder}");
         context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Cache files: {size.Files} ({size.Bytes} bytes)"));
+        // The state tells a user why no run gets faster: the cache is off, or its folder cannot be written.
+        context.Out.WriteLine("Cache state: " + size.State switch
+        {
+            AsmTuningCacheState.CanBeWritten => "in use",
+            AsmTuningCacheState.CannotBeWritten => $"not in use, the folder cannot be written ({context.Redactor.Redact(size.Problem ?? "")})",
+            _ => $"off (no cache folder; {AsmTuningCache.FolderVariable} can name one)",
+        });
         return ExitCodes.Success;
+    }
+
+    /// <summary>
+    /// Warns one time when TS4TOOLS_CACHE_DIR holds a value that the tool ignores, so that a user who set it does
+    /// not think that the cache is in that folder.
+    /// </summary>
+    private static void WarnAboutCacheVariable(CliContext context)
+    {
+        if (context.TuningCacheProblem is { } problem)
+            context.Warn(problem);
     }
 
     private static void RejectOptions(ParsedArgs args, string action, params string[] options)
@@ -425,6 +446,7 @@ internal static class AsmCommand
             var cache = withTuning ? context.TuningCache.OpenPackage(package) : null;
             bool cached = cache is { HasTuning: true };
             var read = cache is not null && !cached ? new List<(IResourceIndexEntry, IReadOnlyList<AsmTuningNames>)>() : null;
+            var unreadable = new List<(IResourceIndexEntry, string)>();
             foreach (var entry in package.Resources)
             {
                 ct.ThrowIfCancellationRequested();
@@ -440,7 +462,11 @@ internal static class AsmCommand
                 string source = path + ":" + KeyFormat.Compact(key);
                 if (!isMachine && cached)
                 {
-                    var names = cache!.TuningOf(entry);
+                    // The warning of the read that failed comes from the cache too: a run with the cache says what
+                    // a run without it says.
+                    if (cache!.UnreadableMessageOf(entry) is { } failed)
+                        WarnNotTuning(context, source, failed);
+                    var names = cache.TuningOf(entry);
                     if (names.Count > 0)
                         TuningFiles.Add(new Tuning(new AsmTuningSummary(source, key, names), null));
                     continue;
@@ -455,15 +481,16 @@ internal static class AsmCommand
                     // Mods hold resources whose stored data cannot be decompressed. One of them must not stop the
                     // check of the others. A state machine is reported as unreadable (ASM001); any other resource
                     // is not tuning, and a new read finds the same, so the cache still records a complete pass.
-                    string message = context.Redactor.Redact(ex.Message);
                     if (isMachine)
                     {
-                        Machines.Add(new Machine { Source = source, Key = key, Form = AsmForm.Unknown, Error = message });
+                        Machines.Add(new Machine { Source = source, Key = key, Form = AsmForm.Unknown, Error = context.Redactor.Redact(ex.Message) });
                     }
                     else
                     {
-                        context.Warn($"{source}: cannot be read, not checked as tuning: {message}");
-                        read?.Add((entry, []));
+                        // The cache keeps the text with the folders of the user hidden, as each tool shows it.
+                        string message = context.Redactor.Redact(ex.Message);
+                        WarnNotTuning(context, source, message);
+                        unreadable.Add((entry, message));
                     }
                     continue;
                 }
@@ -479,16 +506,26 @@ internal static class AsmCommand
                 {
                     var tuning = AsmTuningFile.TryRead(source, key, data);
                     if (tuning is not null)
+                    {
                         TuningFiles.Add(new Tuning(tuning, null));
-                    read?.Add((entry, tuning?.Names ?? []));
+                        read?.Add((entry, tuning.Names));
+                    }
                 }
             }
             if (read is not null)
             {
-                cache!.SetTuning(read);
+                cache!.SetTuning(read, unreadable);
                 cache.Save();
             }
         }
+
+        /// <summary>
+        /// The warning for a resource of a package that can be tuning and cannot be read.
+        /// <paramref name="message"/> is the message of the read with the folders of the user hidden: from this
+        /// run, or from the cache, which holds it in that form.
+        /// </summary>
+        private static void WarnNotTuning(CliContext context, string source, string message) =>
+            context.Warn($"{source}: cannot be read, not checked as tuning: {message}");
 
         private async Task AddFolderAsync(string path, bool withTuning, CliContext context)
         {
@@ -514,36 +551,39 @@ internal static class AsmCommand
                 return;
             }
             bool isMachine = alwaysMachine || key?.ResourceType == AsmDocument.TypeId;
-            // The stamp is taken before the file is read, so that a record never describes older bytes than the file.
-            FileStamp? stamp = null;
+            // The look takes the stamp of the file before the file is read, so that a record never describes older
+            // bytes than the file had. Without a stamp (the file cannot be looked at), the file gets no record.
+            AsmFileLook? look = null;
             if (!isMachine)
             {
-                if (cache is not null && FileStamp.Of(file) is { } now)
+                look = cache?.Look(file);
+                if (look?.Stamp is { } stamp)
                 {
-                    if (now.Length > AsmTuningFile.MaxSize)
+                    if (stamp.Length > AsmTuningFile.MaxSize)
                         return;
-                    if (cache.Find(Path.GetFileName(file), now) is { } known)
+                    if (look.Names is { } known)
                     {
                         // The cache knows the file as it is: nothing of it is read.
                         if (known.Count > 0)
                             TuningFiles.Add(new Tuning(new AsmTuningSummary(source, key, known), file));
                         return;
                     }
-                    stamp = now;
+                }
+                else
+                {
+                    look = null;
+                    if (new FileInfo(file).Length > AsmTuningFile.MaxSize)
+                        return;
                 }
                 // Without a key in the name, the content decides: XML with an ASM root, or tuning that names one.
-                else if (new FileInfo(file).Length > AsmTuningFile.MaxSize)
-                {
-                    return;
-                }
                 var head = new byte[512];
                 int read;
                 await using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, useAsync: true))
                     read = await fs.ReadAtLeastAsync(head, head.Length, throwOnEndOfStream: false, ct).ConfigureAwait(false);
                 if (AsmDocument.DetectForm(head.AsSpan(0, read)) != AsmForm.Xml)
                 {
-                    if (stamp is { } notXml)
-                        cache!.Set(Path.GetFileName(file), notXml, []);
+                    if (look is not null)
+                        cache!.Set(look, []);
                     return;
                 }
                 isMachine = key is null && head.AsSpan(0, read).IndexOf("<ASM"u8) >= 0;
@@ -565,8 +605,8 @@ internal static class AsmCommand
                 var tuning = AsmTuningFile.TryRead(source, key, data);
                 if (tuning is not null)
                     TuningFiles.Add(new Tuning(tuning, file));
-                if (stamp is { } taken)
-                    cache!.Set(Path.GetFileName(file), taken, tuning?.Names ?? []);
+                if (look is not null)
+                    cache!.Set(look, tuning?.Names ?? []);
             }
         }
 
@@ -764,29 +804,38 @@ internal static class AsmCommand
         // (AsmValidator.TuningFindings), one state machine at a time. So a state machine that shares its instance
         // with another file is checked too, as an edit of that file checks it. The lines keep the order of the
         // tuning resources, and for one resource the order of the state machines.
+        // The tuning resources by the instance that they name, in the order of the resources: each state machine
+        // is then checked against the tuning that names it only, and not against every resource.
         var tuning = workspace.TuningItems.ToList();
         var order = new Dictionary<IAsmTuning, int>(ReferenceEqualityComparer.Instance);
+        var byInstance = new Dictionary<ulong, List<IAsmTuning>>();
+        int references = 0, external = 0;
         foreach (var resource in tuning)
-            order.TryAdd(resource, order.Count);
+        {
+            if (!order.TryAdd(resource, order.Count))
+                continue;
+            foreach (var names in resource.Names)
+            {
+                if (names.Key.ResourceType != AsmDocument.TypeId)
+                    continue;
+                references++;
+                if (!withInstance.ContainsKey(names.Key.Instance))
+                    external++;
+                if (!byInstance.TryGetValue(names.Key.Instance, out var list))
+                    byInstance.Add(names.Key.Instance, list = []);
+                if (list.Count == 0 || !ReferenceEquals(list[^1], resource))
+                    list.Add(resource);
+            }
+        }
         var inTuning = new List<(int Order, Finding Finding)>();
         foreach (var machine in workspace.Machines)
         {
-            if (machine.Document is not { } document || machine.Key is not { } key)
+            if (machine.Document is not { } document || machine.Key is not { } key || !byInstance.TryGetValue(key.Instance, out var naming))
                 continue;
-            foreach (var (resource, issue) in AsmValidator.TuningFindings(document, tuning, key.Instance))
+            foreach (var (resource, issue) in AsmValidator.TuningFindings(document, naming, key.Instance))
                 inTuning.Add((order[resource], new Finding(resource.Source, issue, machine.Source, withInstance[key.Instance] > 1)));
         }
         findings.AddRange(inTuning.OrderBy(f => f.Order).Select(f => f.Finding));
-
-        int references = 0, external = 0;
-        foreach (var names in tuning.SelectMany(t => t.Names))
-        {
-            if (names.Key.ResourceType != AsmDocument.TypeId)
-                continue;
-            references++;
-            if (!withInstance.ContainsKey(names.Key.Instance))
-                external++;
-        }
 
         int errors = findings.Count(f => f.Issue.Severity == AsmSeverity.Error);
         int warnings = findings.Count(f => f.Issue.Severity == AsmSeverity.Warning);
@@ -1131,6 +1180,8 @@ internal static class AsmCommand
         // as the state machine editor refuses it. --no-tuning turns the read off, and with it the check and the
         // rename in the tuning files.
         bool withTuning = !args.Has("--no-tuning");
+        if (withTuning)
+            WarnAboutCacheVariable(context);
         bool tuningToo = withTuning && action is "rename-state" or "rename-actor";
         var workspace = await Workspace.LoadAsync([path], withTuning, context).ConfigureAwait(false);
         var swaps = ParsePairs(args.Get("--swap-clip"), "--swap-clip");

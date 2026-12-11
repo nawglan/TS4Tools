@@ -11,10 +11,14 @@ namespace TS4Tools.Wrappers;
 /// </summary>
 public sealed class AsmTuningFile : IAsmTuning
 {
-    /// <summary>The largest tuning resource that <see cref="TryRead"/> reads, in bytes.</summary>
+    /// <summary>
+    /// The largest tuning resource that <see cref="TryRead"/> reads, in bytes. The value is a part of
+    /// <see cref="AsmTuningCache.Rules"/>, because the cache records a larger resource as "not tuning".
+    /// </summary>
     public const int MaxSize = 4 * 1024 * 1024;
 
     private IReadOnlyList<AsmTuningReference>? _references;
+    private IReadOnlyList<AsmTuningNames>? _names;
 
     private AsmTuningFile(string source, ResourceKey? key, StyledXml xml, IReadOnlyList<AsmTuningReference> references)
     {
@@ -62,13 +66,6 @@ public sealed class AsmTuningFile : IAsmTuning
     public static bool CanBeTuning(ResourceKey key, long size) =>
         key.ResourceType != AsmDocument.TypeId && key.ResourceType != AsmDocument.ClipTypeId && size <= MaxSize;
 
-    /// <summary>
-    /// The names that resource data gives for state machines: those of <see cref="TryRead"/>, and none for data
-    /// that is not such tuning. <see cref="AsmTuningCache"/> stores this result.
-    /// </summary>
-    public static IReadOnlyList<AsmTuningNames> NamesOf(ReadOnlyMemory<byte> data) =>
-        TryRead(string.Empty, null, data)?.Names ?? [];
-
     /// <summary>The name of the resource in messages.</summary>
     public string Source { get; }
 
@@ -81,8 +78,12 @@ public sealed class AsmTuningFile : IAsmTuning
     /// <summary>The references to state machines, read again after an edit.</summary>
     public IReadOnlyList<AsmTuningReference> References => _references ??= AsmTuningReference.Find(Xml.Root);
 
-    /// <summary>The names of each reference as they are now (<see cref="AsmTuningReference.ToNames"/>).</summary>
-    public IReadOnlyList<AsmTuningNames> Names => [.. References.Select(r => r.ToNames())];
+    /// <summary>
+    /// The names of each reference (<see cref="AsmTuningReference.ToNames"/>), read again after an edit of this
+    /// object (<see cref="RenameState"/>, <see cref="RenameActor"/>). The list is kept between two edits, because
+    /// each check of a state machine reads it.
+    /// </summary>
+    public IReadOnlyList<AsmTuningNames> Names => _names ??= [.. References.Select(r => r.ToNames())];
 
     /// <summary>True when an edit changed the tuning.</summary>
     public bool IsModified => Xml.IsModified;
@@ -129,7 +130,10 @@ public sealed class AsmTuningFile : IAsmTuning
                 count += SetDirectText(element, oldName, newName);
         }
         if (count > 0)
+        {
             _references = null;
+            _names = null;
+        }
         return count;
     }
 

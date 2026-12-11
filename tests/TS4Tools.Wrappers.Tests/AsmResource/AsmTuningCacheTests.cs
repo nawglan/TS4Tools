@@ -44,12 +44,6 @@ public sealed class AsmTuningCacheTests : IDisposable
 
     private AsmTuningCache NewCache() => new(CacheRoot);
 
-    private static FileStamp Settled(long length = 5, long writeTime = 1000) =>
-        new(length, writeTime) { TakenUtcTicks = writeTime + TimeSpan.FromHours(1).Ticks };
-
-    private static FileStamp Unsettled(long length = 5, long writeTime = 1000) =>
-        new(length, writeTime) { TakenUtcTicks = writeTime + TimeSpan.FromSeconds(1).Ticks };
-
     private static AsmTuningNames Names(ulong instance = 0x10, string state = "Wave") =>
         new(new ResourceKey(AsmDocument.TypeId, 0x5, instance),
             [new AsmTuningName("begin_states", state, 3, 7), new AsmTuningName("end_states", "exit", 4, 9)],
@@ -64,58 +58,112 @@ public sealed class AsmTuningCacheTests : IDisposable
 
     // ---- folder ----
 
-    [Fact]
-    public void Folder_Find_OnAnEmptyCache_GivesNull()
+    /// <summary>Writes a source file with a write time one hour in the past (settled) unless told otherwise.</summary>
+    private static string Source(string folder, string name = "a.xml", string text = "12345", TimeSpan? age = null)
     {
-        var folder = NewCache().OpenFolder(NewSourceFolder());
-        folder.Find("a.xml", Settled()).Should().BeNull();
+        string path = Path.Combine(folder, name);
+        File.WriteAllText(path, text);
+        Age(path, age ?? TimeSpan.FromHours(1));
+        return path;
+    }
+
+    private static void Record(AsmFolderTuningCache cache, string path, IReadOnlyList<AsmTuningNames> names) =>
+        cache.Set(cache.Look(path), names);
+
+    private static IReadOnlyList<AsmTuningNames>? Found(AsmFolderTuningCache cache, string path) => cache.Look(path).Names;
+
+    [Fact]
+    public void Folder_Look_OnAnEmptyCache_GivesTheStampAndNoNames()
+    {
+        string source = NewSourceFolder();
+        string file = Source(source);
+        var folder = NewCache().OpenFolder(source);
+
+        var look = folder.Look(file);
+
+        look.FileName.Should().Be("a.xml");
+        look.Stamp.Should().Be(FileStamp.Of(file));
+        look.Names.Should().BeNull();
         folder.Hits.Should().Be(0);
+    }
+
+    [Fact]
+    public void Folder_Look_AtAMissingFile_GivesANullStamp_AndSetRecordsNothing()
+    {
+        string source = NewSourceFolder();
+        var cache = NewCache();
+        var first = cache.OpenFolder(source);
+        string missing = Path.Combine(source, "missing.xml");
+
+        var look = first.Look(missing);
+        first.Set(look, [Names()]);
+
+        look.Stamp.Should().BeNull();
+        look.Names.Should().BeNull();
+        look.FileName.Should().Be("missing.xml");
+        first.Save().Should().BeFalse();
+        Directory.Exists(CacheRoot).Should().BeFalse();
     }
 
     [Fact]
     public void Folder_SetAndSave_GiveTheSameNamesBackInANewObject()
     {
         string source = NewSourceFolder();
+        string file = Source(source);
         var expected = new[] { Names(0x10, "Wave"), Names(0x11, "Sit") };
         var first = NewCache().OpenFolder(source);
-        first.Set("a.xml", Settled(), expected);
+        Record(first, file, expected);
         first.Save().Should().BeTrue();
 
         var second = NewCache().OpenFolder(source);
-        var found = second.Find("a.xml", Settled());
+        var found = Found(second, file);
 
         found.Should().NotBeNull();
         found!.Should().BeEquivalentTo(expected, o => o.WithStrictOrdering());
         found.Select(n => n.Key).Should().Equal(expected.Select(n => n.Key));
         second.Hits.Should().Be(1);
-        second.Find("a.xml", Settled());
+        Found(second, file);
         second.Hits.Should().Be(2);
     }
 
     [Fact]
-    public void Folder_Find_GivesNullForAnotherLengthAnotherWriteTimeOrAnotherName()
+    public void Folder_Look_GivesNoNamesForAnotherLengthAnotherWriteTimeOrAnotherName()
     {
         string source = NewSourceFolder();
+        string file = Source(source);
+        var written = File.GetLastWriteTimeUtc(file);
         var first = NewCache().OpenFolder(source);
-        first.Set("a.xml", Settled(5, 1000), [Names()]);
+        Record(first, file, [Names()]);
         first.Save().Should().BeTrue();
 
         var second = NewCache().OpenFolder(source);
-        second.Find("a.xml", Settled(6, 1000)).Should().BeNull();
-        second.Find("a.xml", Settled(5, 1001)).Should().BeNull();
-        second.Find("b.xml", Settled(5, 1000)).Should().BeNull();
-        second.Hits.Should().Be(0);
+        Found(second, file).Should().NotBeNull(); // the record is there for the file as it is
+        second.Hits.Should().Be(1);
+
+        File.WriteAllText(file, "123456");
+        File.SetLastWriteTimeUtc(file, written);
+        Found(second, file).Should().BeNull("another length");
+
+        File.WriteAllText(file, "12345");
+        File.SetLastWriteTimeUtc(file, written.AddSeconds(-10));
+        Found(second, file).Should().BeNull("another write time");
+
+        string other = Source(source, "b.xml");
+        File.SetLastWriteTimeUtc(other, written);
+        Found(second, other).Should().BeNull("another name");
+        second.Hits.Should().Be(1);
     }
 
     [Fact]
     public void Folder_ARecordWithNoNames_ComesBackAsAnEmptyList_NotNull()
     {
         string source = NewSourceFolder();
+        string file = Source(source, "plain.xml");
         var first = NewCache().OpenFolder(source);
-        first.Set("plain.xml", Settled(), []);
+        Record(first, file, []);
         first.Save().Should().BeTrue();
 
-        var found = NewCache().OpenFolder(source).Find("plain.xml", Settled());
+        var found = Found(NewCache().OpenFolder(source), file);
 
         found.Should().NotBeNull();
         found.Should().BeEmpty();
@@ -125,10 +173,11 @@ public sealed class AsmTuningCacheTests : IDisposable
     public void Folder_AFileThatIsNotSettled_IsNotRecorded()
     {
         string source = NewSourceFolder();
+        string file = Source(source, age: TimeSpan.Zero);
         var first = NewCache().OpenFolder(source);
-        first.Set("a.xml", Unsettled(), [Names()]);
+        Record(first, file, [Names()]);
         first.Save().Should().BeFalse();
-        NewCache().OpenFolder(source).Find("a.xml", Unsettled()).Should().BeNull();
+        Found(NewCache().OpenFolder(source), file).Should().BeNull();
         Directory.Exists(CacheRoot).Should().BeFalse();
     }
 
@@ -136,54 +185,63 @@ public sealed class AsmTuningCacheTests : IDisposable
     public void Folder_AnUnsettledSet_DropsTheRecordThatWasThere()
     {
         string source = NewSourceFolder();
+        string a = Source(source, "a.xml");
+        string b = Source(source, "b.xml");
+        var writtenA = File.GetLastWriteTimeUtc(a);
         var first = NewCache().OpenFolder(source);
-        first.Set("a.xml", Settled(), [Names()]);
-        first.Set("b.xml", Settled(), [Names()]);
+        Record(first, a, [Names()]);
+        Record(first, b, [Names()]);
         first.Save().Should().BeTrue();
 
         var second = NewCache().OpenFolder(source);
-        second.Find("a.xml", Settled()).Should().NotBeNull();
-        second.Find("b.xml", Settled()).Should().NotBeNull();
-        second.Set("a.xml", Unsettled(), [Names()]);
+        Found(second, a).Should().NotBeNull();
+        Found(second, b).Should().NotBeNull();
+        File.WriteAllText(a, "abcde"); // the same length, a write time of now: another stamp that is not settled
+        second.Look(a).Names.Should().BeNull();
+        second.Set(second.Look(a), [Names()]);
         second.Save().Should().BeTrue();
 
+        File.SetLastWriteTimeUtc(a, writtenA); // the file has the stamp of the old record again
         var third = NewCache().OpenFolder(source);
-        third.Find("a.xml", Settled()).Should().BeNull();
-        third.Find("b.xml", Settled()).Should().NotBeNull();
+        Found(third, a).Should().BeNull();
+        Found(third, b).Should().NotBeNull();
     }
 
     [Fact]
     public void Folder_ARecordThatIsNotAskedForAgain_IsDroppedByTheNextSave()
     {
         string source = NewSourceFolder();
+        string a = Source(source, "a.xml");
+        string gone = Source(source, "gone.xml");
         var first = NewCache().OpenFolder(source);
-        first.Set("a.xml", Settled(), [Names()]);
-        first.Set("gone.xml", Settled(), [Names()]);
+        Record(first, a, [Names()]);
+        Record(first, gone, [Names()]);
         first.Save().Should().BeTrue();
 
         var second = NewCache().OpenFolder(source);
-        second.Find("a.xml", Settled()).Should().NotBeNull();
+        Found(second, a).Should().NotBeNull();
         second.Save().Should().BeTrue();
 
         var third = NewCache().OpenFolder(source);
-        third.Find("gone.xml", Settled()).Should().BeNull();
-        third.Find("a.xml", Settled()).Should().NotBeNull();
+        Found(third, gone).Should().BeNull();
+        Found(third, a).Should().NotBeNull();
     }
 
     [Fact]
     public void Folder_Save_WritesNothingWhenNothingChanged()
     {
         string source = NewSourceFolder();
+        string a = Source(source);
         var fresh = NewCache().OpenFolder(source);
         fresh.Save().Should().BeFalse();
 
         var first = NewCache().OpenFolder(source);
-        first.Set("a.xml", Settled(), [Names()]);
+        Record(first, a, [Names()]);
         first.Save().Should().BeTrue();
         first.Save().Should().BeFalse();
 
         var second = NewCache().OpenFolder(source);
-        second.Find("a.xml", Settled()).Should().NotBeNull();
+        Found(second, a).Should().NotBeNull();
         second.Save().Should().BeFalse();
     }
 
@@ -192,13 +250,15 @@ public sealed class AsmTuningCacheTests : IDisposable
     {
         string one = NewSourceFolder("one");
         string two = NewSourceFolder("two");
+        string inOne = Source(one);
+        string inTwo = Source(two);
         var cache = NewCache();
         var first = cache.OpenFolder(one);
-        first.Set("a.xml", Settled(), [Names()]);
+        Record(first, inOne, [Names()]);
         first.Save().Should().BeTrue();
 
-        cache.OpenFolder(two).Find("a.xml", Settled()).Should().BeNull();
-        cache.OpenFolder(one).Find("a.xml", Settled()).Should().NotBeNull();
+        Found(cache.OpenFolder(two), inTwo).Should().BeNull();
+        Found(cache.OpenFolder(one), inOne).Should().NotBeNull();
         cache.Measure().Files.Should().Be(1);
     }
 
@@ -206,15 +266,17 @@ public sealed class AsmTuningCacheTests : IDisposable
     public void Folder_TwoSpellingsOfOneFolder_ShareTheCacheFile()
     {
         string source = NewSourceFolder();
+        string a = Source(source, "a.xml");
+        string b = Source(source, "b.xml");
         string other = source + Path.DirectorySeparatorChar + "." + Path.DirectorySeparatorChar;
         var cache = NewCache();
         var first = cache.OpenFolder(source);
-        first.Set("a.xml", Settled(), [Names()]);
+        Record(first, a, [Names()]);
         first.Save().Should().BeTrue();
 
-        cache.OpenFolder(other).Find("a.xml", Settled()).Should().NotBeNull();
+        Found(cache.OpenFolder(other), a).Should().NotBeNull();
         var second = cache.OpenFolder(other);
-        second.Set("b.xml", Settled(), [Names()]);
+        Record(second, b, [Names()]);
         second.Save().Should().BeTrue();
         cache.Measure().Files.Should().Be(1);
     }
@@ -224,9 +286,10 @@ public sealed class AsmTuningCacheTests : IDisposable
     {
         // The kind is part of the name of the cache file, so a folder and a package cannot take each other's record.
         string path = await MakePackageAsync();
+        string file = Source(NewSourceFolder("other"));
         var cache = NewCache();
         var folder = cache.OpenFolder(path);
-        folder.Set("a.xml", Settled(), [Names()]);
+        Record(folder, file, [Names()]);
         folder.Save().Should().BeTrue();
         (await CachedAsync(cache, path)).HasTuning.Should().BeFalse();
     }
@@ -284,7 +347,7 @@ public sealed class AsmTuningCacheTests : IDisposable
         var first = await CachedAsync(cache, path);
         first.HasTuning.Should().BeFalse();
         first.HasClips.Should().BeFalse();
-        first.SetTuning([(entryA, names)]);
+        first.SetTuning([(entryA, names)], []);
         first.Save().Should().BeTrue();
 
         var second = await CachedAsync(cache, path);
@@ -322,7 +385,7 @@ public sealed class AsmTuningCacheTests : IDisposable
         var clipA = await EntryAsync(path, ClipA);
 
         var first = await CachedAsync(cache, path);
-        first.SetTuning([(entryA, [Names()])]);
+        first.SetTuning([(entryA, [Names()])], []);
         first.Save().Should().BeTrue();
         var second = await CachedAsync(cache, path);
         second.SetClips([(clipA, "a_wave_x")]);
@@ -343,7 +406,7 @@ public sealed class AsmTuningCacheTests : IDisposable
         var entryA = await EntryAsync(path, TuningA);
         var entryB = await EntryAsync(path, TuningB);
         var first = await CachedAsync(cache, path);
-        first.SetTuning([(entryA, [Names()]), (entryB, [])]);
+        first.SetTuning([(entryA, [Names()]), (entryB, [])], []);
         first.Save().Should().BeTrue();
 
         var second = await CachedAsync(cache, path);
@@ -372,7 +435,7 @@ public sealed class AsmTuningCacheTests : IDisposable
         var cache = NewCache();
         var entryA = await EntryAsync(path, TuningA);
         var first = await CachedAsync(cache, path);
-        first.SetTuning([(entryA, [Names()])]);
+        first.SetTuning([(entryA, [Names()])], []);
         first.Save().Should().BeTrue();
         (await CachedAsync(cache, path)).HasTuning.Should().BeTrue();
         var written = File.GetLastWriteTimeUtc(path);
@@ -396,7 +459,7 @@ public sealed class AsmTuningCacheTests : IDisposable
         var cache = NewCache();
         var entryA = await EntryAsync(path, TuningA);
         var package = await CachedAsync(cache, path);
-        package.SetTuning([(entryA, [Names()])]);
+        package.SetTuning([(entryA, [Names()])], []);
 
         File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-30));
 
@@ -411,8 +474,9 @@ public sealed class AsmTuningCacheTests : IDisposable
         var cache = NewCache();
         var entry = await EntryAsync(unsettled, TuningA);
         var package = await CachedAsync(cache, unsettled);
-        package.SetTuning([(entry, [Names()])]);
-        package.Stamp!.Value.IsSettled.Should().BeFalse();
+        package.SetTuning([(entry, [Names()])], []);
+        await using (var raw = await DbpfPackage.OpenAsync(unsettled))
+            raw.TrustedFileStamp().Should().BeNull();
         package.Save().Should().BeFalse();
 
         string settled = await MakePackageAsync("old.package");
@@ -426,7 +490,7 @@ public sealed class AsmTuningCacheTests : IDisposable
         string path = await MakePackageAsync();
         var entryA = await EntryAsync(path, TuningA);
         var package = await CachedAsync(NewCache(), path);
-        package.SetTuning([(entryA, [Names()])]);
+        package.SetTuning([(entryA, [Names()])], []);
         package.Save().Should().BeTrue();
         package.Save().Should().BeFalse();
     }
@@ -440,10 +504,10 @@ public sealed class AsmTuningCacheTests : IDisposable
         using var memory = DbpfPackage.CreateNew();
         var package = cache.OpenPackage(memory);
 
-        package.Stamp.Should().BeNull();
+        memory.TrustedFileStamp().Should().BeNull();
         package.HasTuning.Should().BeFalse();
         package.HasClips.Should().BeFalse();
-        package.SetTuning([(entryA, [Names()])]);
+        package.SetTuning([(entryA, [Names()])], []);
         package.SetClips([(entryA, "x")]);
         package.Save().Should().BeFalse();
         Directory.Exists(cache.Folder!).Should().BeFalse();
@@ -456,7 +520,7 @@ public sealed class AsmTuningCacheTests : IDisposable
         var cache = NewCache();
         var entryA = await EntryAsync(path, TuningA);
         var first = await CachedAsync(cache, path);
-        first.SetTuning([(entryA, [Names()])]);
+        first.SetTuning([(entryA, [Names()])], []);
         first.Save().Should().BeTrue();
 
         await using var package = await DbpfPackage.OpenAsync(path);
@@ -474,7 +538,7 @@ public sealed class AsmTuningCacheTests : IDisposable
         var before = Listing(folder);
         var entryA = await EntryAsync(path, TuningA);
         var package = await CachedAsync(NewCache(), path);
-        package.SetTuning([(entryA, [Names()])]);
+        package.SetTuning([(entryA, [Names()])], []);
         package.Save().Should().BeTrue();
         (await CachedAsync(NewCache(), path)).HasTuning.Should().BeTrue();
 
@@ -485,12 +549,12 @@ public sealed class AsmTuningCacheTests : IDisposable
     public void Folder_WritesNothingIntoTheSourceFolder()
     {
         string source = NewSourceFolder();
-        File.WriteAllText(Path.Combine(source, "a.xml"), "x");
+        string file = Source(source);
         var before = Listing(source);
         var folder = NewCache().OpenFolder(source);
-        folder.Set("a.xml", Settled(), [Names()]);
+        Record(folder, file, [Names()]);
         folder.Save().Should().BeTrue();
-        NewCache().OpenFolder(source).Find("a.xml", Settled()).Should().NotBeNull();
+        Found(NewCache().OpenFolder(source), file).Should().NotBeNull();
 
         Listing(source).Should().Equal(before);
     }
@@ -501,7 +565,7 @@ public sealed class AsmTuningCacheTests : IDisposable
         var cache = NewCache();
         var entryA = await EntryAsync(path, TuningA);
         var warm = await CachedAsync(cache, path);
-        warm.SetTuning([(entryA, [Names()])]);
+        warm.SetTuning([(entryA, [Names()])], []);
         warm.Save().Should().BeTrue();
         (await CachedAsync(cache, path)).HasTuning.Should().BeTrue();
         return (cache, path);
@@ -522,9 +586,9 @@ public sealed class AsmTuningCacheTests : IDisposable
 
         var records = cache.OpenPackage(package);
 
-        records.Stamp.Should().BeNull();
+        package.TrustedFileStamp().Should().BeNull();
         records.HasTuning.Should().BeFalse();
-        records.SetTuning([(entryA, [Names()])]);
+        records.SetTuning([(entryA, [Names()])], []);
         records.Save().Should().BeFalse();
     }
 
@@ -541,19 +605,21 @@ public sealed class AsmTuningCacheTests : IDisposable
 
         var records = cache.OpenPackage(package);
 
-        records.Stamp.Should().BeNull();
+        package.TrustedFileStamp().Should().BeNull();
         records.HasTuning.Should().BeFalse();
-        records.SetTuning([(entryA, [Names()])]);
+        records.SetTuning([(entryA, [Names()])], []);
         records.Save().Should().BeFalse();
     }
 
     [Fact]
     public async Task Package_ThatSavedToItsFile_IsRecordedOnceTheFileIsSettled()
     {
-        // The application keeps a package open after it saves it. The stamp that the package took at the save is
-        // fresh, so records made at once are not kept. After the settle time, the file still has that stamp, and a
-        // new look records it: the package does not have to be closed and opened again. The test waits for real,
-        // because a write time that is set back would not be the stamp that the package took.
+        // The application keeps a package open after it saves it. The package read its index at the save, less than
+        // the settle time after the write, so it gives no trusted stamp at once and the records made then are not
+        // kept. After the settle time, the file still has that stamp, the package compares the index of the file
+        // with the index that it read (the hash), and gives the stamp: a new look records it, and the package does
+        // not have to be closed and opened again. The test waits for real, because a write time that is set back
+        // would not be the stamp that the package took.
         string path = await MakePackageAsync();
         var cache = NewCache();
         var package = await DbpfPackage.OpenAsync(path, readWrite: true);
@@ -563,12 +629,12 @@ public sealed class AsmTuningCacheTests : IDisposable
         var entry = package.Find(TuningA)!;
 
         var atOnce = cache.OpenPackage(package);
-        atOnce.SetTuning([(entry, [Names()])]);
+        atOnce.SetTuning([(entry, [Names()])], []);
         atOnce.Save().Should().BeFalse("the file changed less than the settle time ago");
 
         await Task.Delay(FileStamp.SettleTime + TimeSpan.FromMilliseconds(300), TestContext.Current.CancellationToken);
         var later = cache.OpenPackage(package);
-        later.SetTuning([(entry, [Names()])]);
+        later.SetTuning([(entry, [Names()])], []);
         later.Save().Should().BeTrue();
 
         var again = cache.OpenPackage(package);
@@ -584,8 +650,8 @@ public sealed class AsmTuningCacheTests : IDisposable
         await using var package = await DbpfPackage.OpenAsync(path, readWrite: true);
         var entryA = package.Find(TuningA)!;
         var records = cache.OpenPackage(package);
-        records.Stamp.Should().NotBeNull();
-        records.SetTuning([(entryA, [Names()])]);
+        package.TrustedFileStamp().Should().NotBeNull();
+        records.SetTuning([(entryA, [Names()])], []);
 
         package.AddResource(new ResourceKey(0x220557DA, 0, 77), new byte[] { 1, 2, 3 });
         await package.SaveAsync();
@@ -601,10 +667,71 @@ public sealed class AsmTuningCacheTests : IDisposable
         var cache = NewCache();
         var entryA = await EntryAsync(path, TuningA);
         var records = await CachedAsync(cache, path);
-        records.SetTuning([(entryA, [Names()])]);
+        records.SetTuning([(entryA, [Names()])], []);
 
         records.Save().Should().BeFalse();
         Directory.Exists(cache.Folder!).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Package_UnreadableResources_RoundTrip_WithTheirMessage()
+    {
+        string path = await MakePackageAsync();
+        var cache = NewCache();
+        var entryA = await EntryAsync(path, TuningA);
+        var entryB = await EntryAsync(path, TuningB);
+        var first = await CachedAsync(cache, path);
+        first.SetTuning([(entryA, [Names()])], [(entryB, "The zlib stream is damaged.")]);
+        first.UnreadableMessageOf(entryB).Should().Be("The zlib stream is damaged.");
+        first.Save().Should().BeTrue();
+
+        var second = await CachedAsync(cache, path);
+        second.HasTuning.Should().BeTrue();
+        second.UnreadableMessageOf(entryB).Should().Be("The zlib stream is damaged.");
+        second.UnreadableMessageOf(entryA).Should().BeNull();
+        second.UnreadableMessageOf(await EntryAsync(path, ClipA)).Should().BeNull();
+        second.TuningOf(entryB).Should().BeEmpty();
+        second.TuningOf(entryA).Should().HaveCount(1);
+    }
+
+    [Fact]
+    public async Task Package_UnreadableMessageOf_ThrowsWithoutTheList()
+    {
+        string path = await MakePackageAsync();
+        var entryA = await EntryAsync(path, TuningA);
+        var package = await CachedAsync(NewCache(), path);
+
+        var act = () => package.UnreadableMessageOf(entryA);
+
+        act.Should().Throw<InvalidOperationException>();
+    }
+
+    [Theory]
+    [InlineData("message", "messagx")]
+    [InlineData("\"unreadable\"", "\"unreadablx\"")]
+    public async Task Package_ADamagedUnreadableRecord_GivesNoRecordAtAll_AndTheNextSaveWritesAGoodFile(string from, string to)
+    {
+        string path = await MakePackageAsync();
+        var cache = NewCache();
+        var entryA = await EntryAsync(path, TuningA);
+        var entryB = await EntryAsync(path, TuningB);
+        var clipA = await EntryAsync(path, ClipA);
+        var first = await CachedAsync(cache, path);
+        first.SetTuning([(entryA, [Names()])], [(entryB, "bad")]);
+        first.SetClips([(clipA, "a_wave_x")]);
+        first.Save().Should().BeTrue();
+        string file = OnlyCacheFile(cache);
+        string good = File.ReadAllText(file);
+        good.Should().Contain(from);
+        File.WriteAllText(file, good.Replace(from, to, StringComparison.Ordinal));
+
+        var second = await CachedAsync(cache, path);
+        second.HasTuning.Should().BeFalse();
+        second.HasClips.Should().BeFalse();
+        second.SetTuning([(entryA, [Names()])], [(entryB, "bad")]);
+        second.Save().Should().BeTrue();
+
+        (await CachedAsync(cache, path)).UnreadableMessageOf(entryB).Should().Be("bad");
     }
 
     // ---- damage and versions ----
@@ -612,6 +739,7 @@ public sealed class AsmTuningCacheTests : IDisposable
     public static TheoryData<string> DamageKinds() => new()
     {
         "empty", "not json", "cut", "version", "kind", "path", "missing property", "negative length", "negative line", "key not hex",
+        "other rules", "no rules",
     };
 
     private static string Damage(string kind, string good) => kind switch
@@ -625,6 +753,8 @@ public sealed class AsmTuningCacheTests : IDisposable
         "missing property" => good.Replace("\"length\"", "\"lengthx\"", StringComparison.Ordinal),
         "negative length" => Regex.Replace(good, "\"length\":\\d+", "\"length\":-1"),
         "negative line" => Regex.Replace(good, "\"line\":\\d+", "\"line\":-1"),
+        "other rules" => good.Replace("\"rules\":\"", "\"rules\":\"x", StringComparison.Ordinal),
+        "no rules" => good.Replace("\"rules\":", "\"rulesx\":", StringComparison.Ordinal),
         "key not hex" => Regex.Replace(good, "\"key\":\"[^\"]*\"", "\"key\":\"zz:zz:zz\""),
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
@@ -634,19 +764,20 @@ public sealed class AsmTuningCacheTests : IDisposable
     public void Folder_ADamagedCacheFile_GivesNoRecord_AndTheNextSaveWritesAGoodFile(string kind)
     {
         string source = NewSourceFolder();
+        string a = Source(source);
         var cache = NewCache();
         var first = cache.OpenFolder(source);
-        first.Set("a.xml", Settled(), [Names()]);
+        Record(first, a, [Names()]);
         first.Save().Should().BeTrue();
         string file = OnlyCacheFile(cache);
         File.WriteAllText(file, Damage(kind, File.ReadAllText(file)));
 
         var second = cache.OpenFolder(source);
-        second.Find("a.xml", Settled()).Should().BeNull();
-        second.Set("a.xml", Settled(), [Names()]);
+        Found(second, a).Should().BeNull();
+        Record(second, a, [Names()]);
         second.Save().Should().BeTrue();
 
-        cache.OpenFolder(source).Find("a.xml", Settled()).Should().NotBeNull();
+        Found(cache.OpenFolder(source), a).Should().NotBeNull();
     }
 
     [Theory]
@@ -657,14 +788,14 @@ public sealed class AsmTuningCacheTests : IDisposable
         var cache = NewCache();
         var entryA = await EntryAsync(path, TuningA);
         var first = await CachedAsync(cache, path);
-        first.SetTuning([(entryA, [Names()])]);
+        first.SetTuning([(entryA, [Names()])], []);
         first.Save().Should().BeTrue();
         string file = OnlyCacheFile(cache);
         File.WriteAllText(file, Damage(kind, File.ReadAllText(file)));
 
         var second = await CachedAsync(cache, path);
         second.HasTuning.Should().BeFalse();
-        second.SetTuning([(entryA, [Names()])]);
+        second.SetTuning([(entryA, [Names()])], []);
         second.Save().Should().BeTrue();
 
         (await CachedAsync(cache, path)).HasTuning.Should().BeTrue();
@@ -694,10 +825,11 @@ public sealed class AsmTuningCacheTests : IDisposable
         {
             cache.Folder.Should().BeNull();
             var folder = cache.OpenFolder(NewSourceFolder());
-            folder.Find("a.xml", Settled()).Should().BeNull();
-            folder.Set("a.xml", Settled(), [Names()]);
+            string a = Source(NewSourceFolder());
+            Found(folder, a).Should().BeNull();
+            Record(folder, a, [Names()]);
             folder.Save().Should().BeFalse();
-            cache.Measure().Should().Be(new AsmTuningCacheSize(null, 0, 0));
+            cache.Measure().Should().Be(new AsmTuningCacheSize(null, 0, 0, AsmTuningCacheState.NoFolder, null));
             cache.Clear().Should().Be(0);
         }
     }
@@ -708,7 +840,7 @@ public sealed class AsmTuningCacheTests : IDisposable
         string path = await MakePackageAsync();
         var entryA = await EntryAsync(path, TuningA);
         var package = await CachedAsync(AsmTuningCache.None, path);
-        package.SetTuning([(entryA, [Names()])]);
+        package.SetTuning([(entryA, [Names()])], []);
         package.Save().Should().BeFalse();
         package.HasTuning.Should().BeTrue();
         (await CachedAsync(AsmTuningCache.None, path)).HasTuning.Should().BeFalse();
@@ -721,18 +853,21 @@ public sealed class AsmTuningCacheTests : IDisposable
         File.WriteAllText(blocker, "a file, not a folder");
         var cache = new AsmTuningCache(Path.Combine(blocker, "sub"));
 
+        string a = Source(NewSourceFolder());
         var folder = cache.OpenFolder(NewSourceFolder());
-        folder.Set("a.xml", Settled(), [Names()]);
+        Record(folder, a, [Names()]);
         folder.Save().Should().BeFalse();
-        cache.OpenFolder(NewSourceFolder()).Find("a.xml", Settled()).Should().BeNull();
+        Found(cache.OpenFolder(NewSourceFolder()), a).Should().BeNull();
 
         string path = await MakePackageAsync();
         var entryA = await EntryAsync(path, TuningA);
         var package = await CachedAsync(cache, path);
-        package.SetTuning([(entryA, [Names()])]);
+        package.SetTuning([(entryA, [Names()])], []);
         package.Save().Should().BeFalse();
         (await CachedAsync(cache, path)).HasTuning.Should().BeFalse();
-        cache.Measure().Files.Should().Be(0);
+        var size = cache.Measure();
+        size.Files.Should().Be(0);
+        size.State.Should().Be(AsmTuningCacheState.CannotBeWritten);
         cache.Clear().Should().Be(0);
     }
 
@@ -742,11 +877,11 @@ public sealed class AsmTuningCacheTests : IDisposable
     public void Measure_CountsTheFilesAndTheirBytes_AndClearRemovesThemButNotOtherFiles()
     {
         var cache = NewCache();
-        cache.Measure().Should().Be(new AsmTuningCacheSize(cache.Folder, 0, 0));
+        cache.Measure().Should().Be(new AsmTuningCacheSize(cache.Folder, 0, 0, AsmTuningCacheState.CanBeWritten, null));
         foreach (string name in new[] { "one", "two" })
         {
             var folder = cache.OpenFolder(NewSourceFolder(name));
-            folder.Set("a.xml", Settled(), [Names()]);
+            Record(folder, Source(NewSourceFolder(name)), [Names()]);
             folder.Save().Should().BeTrue();
         }
         string stranger = Path.Combine(cache.Folder!, "notes.txt");
@@ -765,13 +900,13 @@ public sealed class AsmTuningCacheTests : IDisposable
     }
 
     [Fact]
-    public void Save_RemovesACacheFileOlderThanMaxAge_AndKeepsANewerOne()
+    public void Save_RemovesOldFilesAtTheFirstWriteOfAnObjectOnly()
     {
         var cache = NewCache();
         foreach (string name in new[] { "old", "young" })
         {
             var folder = cache.OpenFolder(NewSourceFolder(name));
-            folder.Set("a.xml", Settled(), [Names()]);
+            Record(folder, Source(NewSourceFolder(name)), [Names()]);
             folder.Save().Should().BeTrue();
         }
         var files = Directory.GetFiles(cache.Folder!, "*.json");
@@ -782,14 +917,92 @@ public sealed class AsmTuningCacheTests : IDisposable
         File.WriteAllText(tooOldTemp, "left by a killed process");
         Age(tooOldTemp, AsmTuningCache.MaxAge + TimeSpan.FromDays(1));
 
+        // The second write of the object that wrote before: old files stay.
         var third = cache.OpenFolder(NewSourceFolder("third"));
-        third.Set("a.xml", Settled(), [Names()]);
+        Record(third, Source(NewSourceFolder("third")), [Names()]);
         third.Save().Should().BeTrue();
+        File.Exists(files[0]).Should().BeTrue();
+        File.Exists(tooOldTemp).Should().BeTrue();
+
+        // The first write of a new object removes them.
+        var other = NewCache();
+        var fourth = other.OpenFolder(NewSourceFolder("fourth"));
+        Record(fourth, Source(NewSourceFolder("fourth")), [Names()]);
+        fourth.Save().Should().BeTrue();
 
         File.Exists(files[0]).Should().BeFalse();
         File.Exists(files[1]).Should().BeTrue();
         File.Exists(tooOldTemp).Should().BeFalse();
-        cache.Measure().Files.Should().Be(2);
+        other.Measure().Files.Should().Be(3);
+    }
+
+    [Fact]
+    public void Measure_CountsAnUnfinishedWrite_AndClearRemovesIt_ButNeitherTouchesOtherFiles()
+    {
+        var cache = NewCache();
+        cache.Measure();
+        string temp = Path.Combine(cache.Folder!, "x.json.tmp-123");
+        string stranger = Path.Combine(cache.Folder!, "notes.txt");
+        File.WriteAllText(temp, "12345");
+        File.WriteAllText(stranger, "keep me");
+
+        var size = cache.Measure();
+
+        size.Files.Should().Be(1);
+        size.Bytes.Should().Be(5);
+        cache.Clear().Should().Be(1);
+        File.Exists(temp).Should().BeFalse();
+        File.Exists(stranger).Should().BeTrue();
+        cache.Measure().Files.Should().Be(0);
+    }
+
+    [Fact]
+    public void Measure_WithNoFolder_GivesNoFolder()
+    {
+        var size = AsmTuningCache.None.Measure();
+        size.State.Should().Be(AsmTuningCacheState.NoFolder);
+        size.Folder.Should().BeNull();
+        size.Problem.Should().BeNull();
+    }
+
+    [Fact]
+    public void Measure_CreatesTheFolder_LeavesNoProbeFile_AndSaysItCanBeWritten()
+    {
+        var cache = NewCache();
+        Directory.Exists(cache.Folder!).Should().BeFalse();
+
+        var size = cache.Measure();
+
+        size.State.Should().Be(AsmTuningCacheState.CanBeWritten);
+        size.Problem.Should().BeNull();
+        Directory.Exists(cache.Folder!).Should().BeTrue();
+        Directory.GetFileSystemEntries(cache.Folder!).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Measure_OfAFolderBelowAFile_SaysItCannotBeWritten_WithAProblem()
+    {
+        string blocker = Path.Combine(_root, "blocker");
+        File.WriteAllText(blocker, "a file, not a folder");
+        var cache = new AsmTuningCache(Path.Combine(blocker, "sub"));
+
+        var size = cache.Measure();
+
+        size.State.Should().Be(AsmTuningCacheState.CannotBeWritten);
+        size.Problem.Should().NotBeNullOrWhiteSpace();
+        size.Files.Should().Be(0);
+    }
+
+    [Fact]
+    public void Rules_HoldTheSizeLimitAndEachFieldNameOfTheTables()
+    {
+        AsmTuningCache.Rules.Should().Contain(AsmTuningFile.MaxSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        foreach (string field in new[]
+        {
+            "begin_states", "end_states", "actor_name", "target_name", "carry_target_name", "create_target_name",
+            "base_object_name", "surface_target_name",
+        })
+            AsmTuningCache.Rules.Should().Contain(field);
     }
 
     [Fact]
@@ -798,12 +1011,13 @@ public sealed class AsmTuningCacheTests : IDisposable
         string source = NewSourceFolder();
         var cache = NewCache();
         var first = cache.OpenFolder(source);
-        first.Set("a.xml", Settled(), [Names()]);
+        string a = Source(source);
+        Record(first, a, [Names()]);
         first.Save().Should().BeTrue();
         string file = OnlyCacheFile(cache);
         Age(file, TimeSpan.FromDays(30));
 
-        cache.OpenFolder(source).Find("a.xml", Settled()).Should().NotBeNull();
+        Found(cache.OpenFolder(source), a).Should().NotBeNull();
 
         (DateTime.UtcNow - File.GetLastWriteTimeUtc(file)).Should().BeLessThan(TimeSpan.FromDays(1));
     }
@@ -838,6 +1052,35 @@ public sealed class AsmTuningCacheDefaultFolderTests
     {
         string full = Path.Combine(Path.GetTempPath(), "ts4tools-cache-variable-test");
         WithVariable(full, () => AsmTuningCache.DefaultFolder().Should().Be(full));
+    }
+
+    [Theory]
+    [InlineData("off")]
+    [InlineData("OFF")]
+    [InlineData("Off")]
+    public void DefaultFolder_IsNull_ForTheValueOff(string value)
+    {
+        WithVariable(value, () =>
+        {
+            AsmTuningCache.DefaultFolder().Should().BeNull();
+            AsmTuningCache.FolderVariableProblem().Should().BeNull();
+        });
+    }
+
+    [Fact]
+    public void FolderVariableProblem_GivesASentence_ForARelativeValue()
+    {
+        WithVariable("relative/cache", () =>
+            AsmTuningCache.FolderVariableProblem().Should().NotBeNullOrWhiteSpace().And.Contain(AsmTuningCache.FolderVariable));
+    }
+
+    [Fact]
+    public void FolderVariableProblem_IsNull_ForAFullPathAndForAnUnsetOrEmptyVariable()
+    {
+        WithVariable(Path.Combine(Path.GetTempPath(), "ts4tools-cache-variable-test"),
+            () => AsmTuningCache.FolderVariableProblem().Should().BeNull());
+        WithVariable(null, () => AsmTuningCache.FolderVariableProblem().Should().BeNull());
+        WithVariable("", () => AsmTuningCache.FolderVariableProblem().Should().BeNull());
     }
 
     [Fact]

@@ -34,14 +34,16 @@ class ToolEditTests(unittest.TestCase):
         self.machine = self.work / "02D5DF13_00000000_0123456789ABCDEF.jazz"
         self.machine.write_bytes(MACHINE)
         self.calls: list[list[str]] = []
+        self.envs: list[dict | None] = []
         self.stdout = "x.jazz: changed: something\n"
         self.returncode = 0
         original = asm_batch.run_tool
         asm_batch.run_tool = self.record
         self.addCleanup(setattr, asm_batch, "run_tool", original)
 
-    def record(self, tool: list[str], *args: str) -> subprocess.CompletedProcess:
+    def record(self, tool: list[str], *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
         self.calls.append(list(args))
+        self.envs.append(env)
         return subprocess.CompletedProcess(args, self.returncode, stdout=self.stdout, stderr="tool error")
 
     def apply(self, edit: dict) -> list[str]:
@@ -58,14 +60,19 @@ class ToolEditTests(unittest.TestCase):
         self.returncode = 2
         original = self.record
 
-        def old_tool(tool: list[str], *args: str) -> subprocess.CompletedProcess:
-            result = original(tool, *args)
+        def old_tool(tool: list[str], *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
+            result = original(tool, *args, env=env)
             result.stderr = "error: option --no-tuning is not used by 'asm remove-state'"
             return result
 
         asm_batch.run_tool = old_tool
         with self.assertRaisesRegex(asm_batch.BatchError, "ts4tools is older than this script"):
             asm_batch.apply_edit(0, {"op": "remove-state", "state": "Wave"}, [self.machine], self.work, ["ts4tools"], [])
+
+    def test_apply_edit_gives_its_env_to_the_tool(self) -> None:
+        env = {"TS4TOOLS_CACHE_DIR": "/somewhere/cache"}
+        asm_batch.apply_edit(0, {"op": "remove-state", "state": "Wave"}, [self.machine], self.work, ["ts4tools"], [], env)
+        self.assertEqual(self.envs, [env])
 
     def test_the_tuning_is_judged_by_the_batch_and_not_by_each_edit(self) -> None:
         # Each edit but a rename gets --no-tuning: the check at the end of the batch judges the tuning errors, and
@@ -193,7 +200,7 @@ class CheckTests(unittest.TestCase):
                               "severity": "error", "message": "connection ends at 'X', which is not a state",
                               "line": 4, "column": 3}]}
         original = asm_batch.run_tool
-        asm_batch.run_tool = lambda tool, *args: subprocess.CompletedProcess(args, 1, stdout=json.dumps(report), stderr="")
+        asm_batch.run_tool = lambda tool, *args, env=None: subprocess.CompletedProcess(args, 1, stdout=json.dumps(report), stderr="")
         self.addCleanup(setattr, asm_batch, "run_tool", original)
 
         issues, summary = asm_batch.check(["ts4tools"], pathlib.Path("/work"), None)
@@ -208,36 +215,64 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(summary["xml"], 2)
 
 
-class ToolCacheTests(unittest.TestCase):
+class ToolEnvTests(unittest.TestCase):
     """The runs of one batch use a tuning cache folder inside the temporary folder of the batch."""
 
     PRINT_CACHE_DIR = "import os, sys; sys.stdout.write(os.environ.get('TS4TOOLS_CACHE_DIR', '<unset>'))"
 
-    def test_each_run_in_the_block_gets_the_cache_folder_of_the_temporary_folder(self) -> None:
+    def test_tool_env_names_the_cache_folder_and_leaves_the_process_environment_alone(self) -> None:
+        with unittest.mock.patch.dict(os.environ, clear=False):
+            os.environ["TS4TOOLS_CACHE_DIR"] = "/user/cache"
+            os.environ["TS4TOOLS_OTHER"] = "kept"
+            with tempfile.TemporaryDirectory() as temp:
+                env = asm_batch.tool_env(pathlib.Path(temp))
+                self.assertEqual(env["TS4TOOLS_CACHE_DIR"], str((pathlib.Path(temp) / "cache").resolve()))
+                self.assertEqual(env["TS4TOOLS_OTHER"], "kept", "the rest of the environment is copied")
+            self.assertEqual(os.environ["TS4TOOLS_CACHE_DIR"], "/user/cache")
+            self.assertIsNot(env, os.environ)
+
+    def test_run_tool_gives_its_env_to_the_child_process_and_none_means_the_process_environment(self) -> None:
         with unittest.mock.patch.dict(os.environ, clear=False):
             os.environ.pop("TS4TOOLS_CACHE_DIR", None)
             with tempfile.TemporaryDirectory() as temp:
-                with asm_batch.tool_cache(pathlib.Path(temp)):
-                    inside = asm_batch.run_tool([sys.executable, "-c", self.PRINT_CACHE_DIR])
+                env = asm_batch.tool_env(pathlib.Path(temp))
+                inside = asm_batch.run_tool([sys.executable, "-c", self.PRINT_CACHE_DIR], env=env)
                 self.assertEqual(inside.stdout, str((pathlib.Path(temp) / "cache").resolve()))
-            self.assertIsNone(asm_batch.TOOL_ENV)
-            after = asm_batch.run_tool([sys.executable, "-c", self.PRINT_CACHE_DIR])
-            self.assertEqual(after.stdout, "<unset>", "a run after the batch has the environment of the process")
+            plain = asm_batch.run_tool([sys.executable, "-c", self.PRINT_CACHE_DIR])
+            self.assertEqual(plain.stdout, "<unset>")
+
+    def test_check_gives_its_env_to_the_tool(self) -> None:
+        seen: list[dict | None] = []
+
+        def record(tool: list[str], *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
+            seen.append(env)
+            return subprocess.CompletedProcess(args, 0, stdout=json.dumps({"summary": {}, "issues": []}), stderr="")
+
+        original = asm_batch.run_tool
+        asm_batch.run_tool = record
+        self.addCleanup(setattr, asm_batch, "run_tool", original)
+        env = {"TS4TOOLS_CACHE_DIR": "/somewhere/cache"}
+        asm_batch.check(["ts4tools"], pathlib.Path("/work"), None, env)
+        self.assertEqual(seen, [env])
 
     @unittest.skipUnless(importlib.util.find_spec("lxml"), "main needs lxml")
-    def test_main_runs_each_check_with_the_cache_of_its_temporary_folder(self) -> None:
+    def test_main_gives_the_same_env_to_both_checks_and_to_each_edit(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             resources = pathlib.Path(folder) / "resources"
             resources.mkdir()
             (resources / "02D5DF13_00000000_0123456789ABCDEF.jazz").write_bytes(MACHINE)
             edits = pathlib.Path(folder) / "edits.json"
-            edits.write_text("[]", encoding="utf-8")
-            seen: list[tuple[str, str]] = []
+            edits.write_text(json.dumps([{"op": "remove-state", "state": "A"}, {"op": "remove-state", "state": "B"}]),
+                             encoding="utf-8")
+            seen: list[tuple[str, dict | None]] = []
 
-            def record(tool: list[str], *args: str) -> subprocess.CompletedProcess:
-                seen.append((args[2], (asm_batch.TOOL_ENV or {}).get("TS4TOOLS_CACHE_DIR", "")))
-                report = {"summary": {"xml": 1, "binary": 0}, "issues": []}
-                return subprocess.CompletedProcess(args, 0, stdout=json.dumps(report), stderr="")
+            def record(tool: list[str], *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
+                seen.append((args[1], env))
+                if args[1] == "check":
+                    out = json.dumps({"summary": {"xml": 1, "binary": 0}, "issues": []})
+                else:
+                    out = "x.jazz: changed: something\n"
+                return subprocess.CompletedProcess(args, 0, stdout=out, stderr="")
 
             original = asm_batch.run_tool
             asm_batch.run_tool = record
@@ -246,11 +281,14 @@ class ToolCacheTests(unittest.TestCase):
                 code = asm_batch.main([folder, str(edits), "--dry-run", "--ts4tools", sys.executable])
 
         self.assertEqual(code, 0)
-        self.assertEqual(len(seen), 2)
-        for work, cache in seen:
-            self.assertEqual(pathlib.Path(cache), (pathlib.Path(work).parent / "cache").resolve())
-            self.assertFalse(pathlib.Path(cache).is_relative_to(pathlib.Path(work)), "the cache is not in the checked folder")
-        self.assertIsNone(asm_batch.TOOL_ENV)
+        self.assertEqual([name for name, _ in seen], ["check", "remove-state", "remove-state", "check"])
+        first = seen[0][1]
+        self.assertIsNotNone(first)
+        for _, env in seen:
+            self.assertIs(env, first, "one environment for the whole batch")
+        cache = pathlib.Path(first["TS4TOOLS_CACHE_DIR"])
+        self.assertEqual(cache.name, "cache")
+        self.assertFalse(cache.is_relative_to(pathlib.Path(folder)), "the cache is not in the checked folder")
 
 
 if __name__ == "__main__":

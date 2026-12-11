@@ -627,9 +627,9 @@ Actions that read. A `<path>` is a package, an unpack folder or one state machin
   the state machine that the tuning was checked against. `source` is then the tuning resource.
   A resource of a package that cannot be read (stored data that is damaged or has an unknown compression) does not
   stop the check: a state machine gets `ASM001`, and any other resource gets one `warning:` line and is not checked
-  as tuning.
-- `ts4tools asm cache [--clear]`: prints the folder of the tuning cache and the number and size of its files.
-  `--clear` removes the files. It takes no path. See "The tuning cache" below.
+  as tuning. A run that takes the tuning from the cache writes the same warning.
+- `ts4tools asm cache [--clear]`: prints the folder of the tuning cache, the number and size of its files, and
+  whether the cache is in use. `--clear` removes the files. It takes no path. See "The tuning cache" below.
 
 `check` reports these things:
 
@@ -778,21 +778,29 @@ that the next `asm check` or edit on a source that did not change reads no tunin
 files that it changes: the state machine, and for a rename the tuning files that name it.
 
 - The cache is in the cache folder of the user: `%LOCALAPPDATA%\TS4Tools\Cache` on Windows,
-  `~/Library/Caches/TS4Tools` on macOS, and `$XDG_CACHE_HOME/TS4Tools` or `~/.cache/TS4Tools` on Linux. The variable
-  `TS4TOOLS_CACHE_DIR` names another folder (a full path). The cache files are in its sub-folder `asm-tuning`, one
-  for each folder or package, named by a hash of the path.
+  `~/Library/Caches/TS4Tools` on macOS, and `$XDG_CACHE_HOME/TS4Tools` or `~/.cache/TS4Tools` on Linux. The cache
+  files are in its sub-folder `asm-tuning`, one for each folder or package, named by a hash of the path.
+- The variable `TS4TOOLS_CACHE_DIR` names another folder (a full path). The value `off` turns the cache off: use it
+  to find out if a result comes from the cache. For any other value the tool writes a warning and uses the default
+  folder.
 - The tool writes no cache file beside a package or into an unpack folder. So `pack` and `compare` never see one,
   and nothing is written into a game folder or a Mods folder.
-- The cache is a speed-up only. It never changes a result. A record of a loose file is used only while the file has
-  the same length and the same write time. The records of a package are used only while the package file has the
-  same length and the same write time. A file that changed is read again, and only that file. A package that
-  changed is read again in full.
+- The cache is a speed-up only. It never changes a result, also not the warnings of a run. A record of a loose
+  file is used only while the file has the same length and the same write time. The records of a package are used
+  only while the package file has the same length and the same write time. A file that changed is read again, and
+  only that file. A package that changed is read again in full.
 - A file that changed in the last 2 seconds gets no record, because a file system stores a write time in steps. The
   next run reads such a file again.
+- A record holds what the tool read, not the bytes. So each cache file names the build of the tool and the rules
+  that made it (the tuning fields that give a state or an actor name, and the size limit). A cache file of another
+  build is ignored: the first run after an update of the tool reads each source again.
 - A cache file that is missing, damaged, or of another format version is ignored and written again. A cache folder
   that cannot be written is no error: the tool then reads the tuning on each run.
-- `ts4tools asm cache` prints the folder and the size of the cache. `ts4tools asm cache --clear` removes its files.
-  A cache file that was not used for 90 days is removed when the tool writes another one.
+- A source with more records than fit into 64 MB (about 400,000 loose files) gets no cache file.
+- `ts4tools asm cache` prints three lines: `Cache folder:`, `Cache files:` with their number and size, and
+  `Cache state:`. The state is `in use`, `not in use, the folder cannot be written (<reason>)`, or `off`.
+  `ts4tools asm cache --clear` removes the files. A cache file that was not used for 90 days is removed when the
+  tool writes another one.
 - A run that reads no tuning does not use the cache: `list`, `to-xml`, `graph`, `selectors`, an edit with
   `--no-tuning`, and an edit of one state machine file.
 
@@ -826,11 +834,11 @@ The library has the same functions for your own tools, all in `TS4Tools.Wrappers
   form without it, which the cache gives.
 - `AsmTuningCache`: the tuning cache. `new AsmTuningCache(AsmTuningCache.DefaultFolder())` is the cache of the
   user, and `AsmTuningCache.None` holds nothing. `OpenFolder(folder)` gives the records of a folder of loose files
-  (`Find`, `Set`, `Save`), and `OpenPackage(package)` those of the file of an open package (`HasTuning`,
-  `TuningOf`, `SetTuning`, and the same for the clip names, `Save`). Take a `FileStamp` (`TS4Tools.Core`) of a
-  loose file before you read it. For a package, the cache compares the stamp that the package took when it read
-  its index (`DbpfPackage.IndexFileStamp`) with the file now, so it gives and stores nothing for a file that
-  changed or was replaced while the package was open.
+  (`Look` at a file before you read it, `Set`, `Save`), and `OpenPackage(package)` those of the file of an open
+  package (`HasTuning`, `TuningOf`, `UnreadableMessageOf`, `SetTuning`, and the same for the clip names, `Save`).
+  For a package, the cache asks the package for proof that its index is the index of the file
+  (`DbpfPackage.TrustedFileStamp()` in `TS4Tools.Core`), so it gives and stores nothing for a file that changed or
+  was replaced while the package was open.
 - `StyledXml`: an `XDocument` that is written back in the style it was read in.
 
 The app edits a state machine in a window. Select the resource and use Edit > Viewer Tools > "State Machine
@@ -899,7 +907,8 @@ tuning (the resources that the command line reads: not a state machine or a clip
 check) and keeps those that name this state machine. It keeps the result in the tuning cache of the command line
 (see "The tuning cache"), with the clip names of the package. The next window on a package file that did not change
 then reads only the tuning resources that name its state machine, and no clip. A resource that has a change in
-memory that is not saved is always read from memory, and a package with such changes writes no cache.
+memory that is not saved is always read from memory, and a package with such changes writes no cache. A package
+that was saved less than 2 seconds ago gets no cache at that open. The next open after that writes it.
 The window is usable at once. The checker then
 reports `ASM071` (a state that the state machine does not have) and `ASM072` (an actor) for that tuning after each edit,
 so a remove of a state that tuning names adds an error, and a save is refused unless you choose "Save anyway". A rename

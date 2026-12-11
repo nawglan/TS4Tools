@@ -5,7 +5,7 @@ using Xunit;
 namespace TS4Tools.Core.Tests;
 
 /// <summary>
-/// Tests for <see cref="DbpfPackage.IndexFileStamp"/> and <see cref="DbpfPackage.ReadFileStamp"/>. Legacy has no
+/// Tests for <see cref="DbpfPackage.IndexFileStamp"/>, <see cref="DbpfPackage.ReadFileStamp"/> and <see cref="DbpfPackage.TrustedFileStamp"/>. Legacy has no
 /// counterpart: a cache that describes the package file needs them.
 /// </summary>
 public sealed class DbpfPackageFileStampTests : IDisposable
@@ -28,14 +28,15 @@ public sealed class DbpfPackageFileStampTests : IDisposable
         }
     }
 
-    private async Task<string> MakeAsync(string name = "a.package")
+    private async Task<string> MakeAsync(string name = "a.package", bool setBack = true)
     {
         string path = Path.Combine(_dir, name);
         using var package = DbpfPackage.CreateNew();
         package.AddResource(Key1, new byte[] { 1, 2, 3, 4 });
         package.AddResource(Key2, new byte[] { 5, 6 });
         await package.SaveAsAsync(path);
-        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddHours(-1));
+        if (setBack)
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddHours(-1));
         return path;
     }
 
@@ -130,5 +131,158 @@ public sealed class DbpfPackageFileStampTests : IDisposable
         var data = await package.GetResourceDataAsync(package.Find(Key1)!);
 
         data.ToArray().Should().Equal(1, 2, 3, 4);
+    }
+
+    private static readonly TimeSpan SlowWait = FileStamp.SettleTime + TimeSpan.FromMilliseconds(300);
+
+    [Fact]
+    public async Task TrustedFileStamp_IsNull_ForAPackageWithoutAFile()
+    {
+        using var created = DbpfPackage.CreateNew();
+        created.TrustedFileStamp().Should().BeNull();
+
+        string path = await MakeAsync();
+        using var memory = await DbpfPackage.OpenAsync(new MemoryStream(await File.ReadAllBytesAsync(path)));
+        memory.TrustedFileStamp().Should().BeNull();
+    }
+
+    [Fact]
+    public async Task TrustedFileStamp_GivesTheStamp_ForAPackageWhoseFileIsAnHourOld()
+    {
+        string path = await MakeAsync();
+        await using var package = await DbpfPackage.OpenAsync(path);
+
+        package.TrustedFileStamp().Should().Be(FileStamp.Of(path));
+        package.TrustedFileStamp().Should().Be(FileStamp.Of(path)); // a second call (no new read of the index)
+    }
+
+    [Fact]
+    public async Task TrustedFileStamp_IsNull_ForAPackageOpenedRightAfterItsFileWasWritten()
+    {
+        string path = await MakeAsync(setBack: false);
+        await using var package = await DbpfPackage.OpenAsync(path);
+
+        package.TrustedFileStamp().Should().BeNull();
+    }
+
+    [Fact]
+    public async Task TrustedFileStamp_IsNull_WhenAnotherStreamChangedTheFileInPlace()
+    {
+        string path = await MakeAsync();
+        await using var package = await DbpfPackage.OpenAsync(path);
+        package.TrustedFileStamp().Should().NotBeNull();
+        await using (var other = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+            other.WriteByte(1);
+
+        package.TrustedFileStamp().Should().BeNull();
+    }
+
+    [Fact]
+    public async Task TrustedFileStamp_IsNull_WhenAnotherFileWasMovedOverThePath()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "A file that is open cannot be replaced on Windows.");
+        string path = await MakeAsync();
+        await using var package = await DbpfPackage.OpenAsync(path);
+        string copy = path + ".copy";
+        File.Copy(path, copy);
+        File.AppendAllText(copy, "x");
+        File.SetLastWriteTimeUtc(copy, DateTime.UtcNow.AddHours(-2));
+        File.Move(copy, path, overwrite: true);
+
+        package.TrustedFileStamp().Should().BeNull();
+    }
+
+    [Fact]
+    public async Task TrustedFileStamp_StillGivesTheStamp_WhenTheWriteTimeIsSetToTheSameValue()
+    {
+        // Setting the write time to the value it has changes nothing in the stamp.
+        string path = await MakeAsync();
+        await using var package = await DbpfPackage.OpenAsync(path);
+        var stamp = FileStamp.Of(path)!.Value;
+        File.SetLastWriteTimeUtc(path, new DateTime(stamp.WriteTimeUtcTicks, DateTimeKind.Utc));
+
+        package.TrustedFileStamp().Should().Be(stamp);
+    }
+
+    [Fact]
+    public async Task TrustedFileStamp_IsNull_AfterDispose()
+    {
+        string path = await MakeAsync();
+        var package = await DbpfPackage.OpenAsync(path);
+        package.TrustedFileStamp().Should().NotBeNull();
+        await package.DisposeAsync();
+
+        package.TrustedFileStamp().Should().BeNull();
+    }
+
+    // Slow on purpose: the stamp of a file that was written less than FileStamp.SettleTime ago is not trusted, and
+    // the only way to see it become trusted is to let real time pass (the write time of a file is set by the
+    // system at the save, a test cannot move it back without making the stamp differ).
+    [Fact]
+    public async Task TrustedFileStamp_AfterSaveToItsFile_IsNullAtOnce_AndGivesTheStampOnceTheFileIsSettled()
+    {
+        string path = await MakeAsync();
+        await using var package = await DbpfPackage.OpenAsync(path, readWrite: true);
+        package.TrustedFileStamp().Should().NotBeNull();
+
+        package.AddResource(new ResourceKey(0x220557DA, 0, 3), new byte[500]);
+        await package.SaveAsync();
+        package.TrustedFileStamp().Should().BeNull();
+
+        await Task.Delay(SlowWait);
+
+        package.TrustedFileStamp().Should().Be(FileStamp.Of(path));
+        package.TrustedFileStamp().Should().Be(FileStamp.Of(path));
+    }
+
+    // Slow for the same reason: the package is opened less than SettleTime after the write, so the index is not
+    // proven, and the test waits until the file is settled.
+    [Fact]
+    public async Task TrustedFileStamp_IsNullForGood_WhenTheIndexOfAnUnsettledFileWasChangedAndTheWriteTimeSetBack()
+    {
+        string path = await MakeAsync(setBack: false);
+        await using var package = await DbpfPackage.OpenAsync(path);
+        var stamp = FileStamp.Of(path)!.Value;
+        int indexPosition = package.HeaderIndexPosition;
+        int indexSize = package.HeaderIndexSize;
+        indexSize.Should().BeGreaterThan(0);
+
+        FlipByteThroughAnotherStream(path, indexPosition + indexSize - 1, stamp);
+        FileStamp.Of(path)!.Value.Should().Be(stamp); // same length, same write time: the stamp alone cannot tell
+
+        await Task.Delay(SlowWait);
+
+        package.TrustedFileStamp().Should().BeNull();
+        package.TrustedFileStamp().Should().BeNull();
+    }
+
+    // The hash covers the header and the index only. A changed byte in the data of a resource leaves the index as
+    // it is, so the package gives the stamp: this is by design (the cache describes the index and what the
+    // wrappers parsed from the resources that it read through this package, not the data bytes of the file).
+    [Fact]
+    public async Task TrustedFileStamp_GivesTheStamp_WhenOnlyTheDataOfAResourceWasChangedAndTheWriteTimeSetBack()
+    {
+        string path = await MakeAsync(setBack: false);
+        await using var package = await DbpfPackage.OpenAsync(path);
+        var stamp = FileStamp.Of(path)!.Value;
+        package.HeaderIndexPosition.Should().BeGreaterThan(96);
+
+        FlipByteThroughAnotherStream(path, 96, stamp); // the first data byte, which lies before the index
+
+        await Task.Delay(SlowWait);
+
+        package.TrustedFileStamp().Should().Be(stamp);
+    }
+
+    private static void FlipByteThroughAnotherStream(string path, long position, FileStamp stamp)
+    {
+        using (var other = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+        {
+            other.Position = position;
+            int value = other.ReadByte();
+            other.Position = position;
+            other.WriteByte((byte)(value ^ 0xFF));
+        }
+        File.SetLastWriteTimeUtc(path, new DateTime(stamp.WriteTimeUtcTicks, DateTimeKind.Utc));
     }
 }

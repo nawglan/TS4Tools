@@ -9,11 +9,26 @@ using TS4Tools.Package;
 
 namespace TS4Tools.Wrappers;
 
+/// <summary>Whether the cache folder can be used, as <see cref="AsmTuningCache.Measure"/> found it.</summary>
+public enum AsmTuningCacheState
+{
+    /// <summary>There is no cache folder: the cache holds nothing and stores nothing.</summary>
+    NoFolder,
+
+    /// <summary>The folder exists (or the test created it) and a file can be written into it.</summary>
+    CanBeWritten,
+
+    /// <summary>The folder cannot be created or written. The tool then reads the tuning on each run.</summary>
+    CannotBeWritten,
+}
+
 /// <summary>What <see cref="AsmTuningCache.Measure"/> found.</summary>
 /// <param name="Folder">The folder of the cache files, or null when there is no cache folder.</param>
-/// <param name="Files">The number of cache files.</param>
+/// <param name="Files">The number of files in it that the cache wrote (cache files, and files of a write that did not end).</param>
 /// <param name="Bytes">Their total length.</param>
-public sealed record AsmTuningCacheSize(string? Folder, int Files, long Bytes);
+/// <param name="State">Whether the folder can be used.</param>
+/// <param name="Problem">For <see cref="AsmTuningCacheState.CannotBeWritten"/>, the message of the system. Else null.</param>
+public sealed record AsmTuningCacheSize(string? Folder, int Files, long Bytes, AsmTuningCacheState State, string? Problem);
 
 /// <summary>
 /// The cache of the tuning that names state machines: for a package file or a folder of loose files, which of its
@@ -21,9 +36,9 @@ public sealed record AsmTuningCacheSize(string? Folder, int Files, long Bytes);
 /// </summary>
 /// <remarks>
 /// <para>The cache is a speed-up only. A record is used only while its source has the length and the write time
-/// that it had when the record was made. A cache file that is missing, damaged, of another
-/// <see cref="FormatVersion"/> or of another source gives no record, and the caller then reads the source. A cache
-/// file that cannot be written is not an error.</para>
+/// that it had when the record was made, and only when the same rules made it (<see cref="Rules"/>). A cache file
+/// that is missing, damaged, of another <see cref="FormatVersion"/>, of other rules or of another source gives no
+/// record, and the caller then reads the source. A cache file that cannot be written is not an error.</para>
 /// <para>The files are in the cache folder of the user (<see cref="DefaultFolder"/>), one for each source, named by
 /// a hash of the path of the source. Nothing is written beside a package or into an unpack folder, so
 /// <c>ts4tools pack</c> and <c>compare</c> never see a cache file, and nothing is written into a game folder or a
@@ -39,20 +54,47 @@ public sealed class AsmTuningCache
     /// <summary>The environment variable that names the cache folder of the tool, in the place of the default.</summary>
     public const string FolderVariable = "TS4TOOLS_CACHE_DIR";
 
+    /// <summary>The value of <see cref="FolderVariable"/> that turns the cache off.</summary>
+    public const string FolderVariableOff = "off";
+
     /// <summary>A cache file that was not written or used for this time is removed when another one is written.</summary>
     public static readonly TimeSpan MaxAge = TimeSpan.FromDays(90);
 
     /// <summary>A cache file that was not written or used for this time gets a new write time when it is used.</summary>
     private static readonly TimeSpan TouchAge = TimeSpan.FromDays(1);
 
-    /// <summary>The largest cache file that is read. A larger one is ignored.</summary>
+    /// <summary>
+    /// The largest cache file that is read, and the largest that is kept after a write. A source with more records
+    /// than fit gets no cache (about 400,000 loose files).
+    /// </summary>
     internal const long MaxFileBytes = 64L * 1024 * 1024;
 
     private const string SubFolder = "asm-tuning";
     private const string Extension = ".json";
+    private const string TemporaryMark = ".tmp-";
+
+    private bool _removedOldFiles;
 
     /// <summary>A cache that holds nothing and stores nothing.</summary>
     public static AsmTuningCache None { get; } = new(null);
+
+    /// <summary>
+    /// The rules that make a record, as a text. A cache file holds it, and a file with another text is ignored.
+    /// </summary>
+    /// <remarks>
+    /// A record holds the result of the read of a resource, not its bytes: the names that
+    /// <see cref="AsmTuningReference.Find"/> gave, "not tuning" for a resource that
+    /// <see cref="AsmTuningFile.TryRead"/> did not take, and the name of a clip. So a record of one build is wrong
+    /// for a build that reads in another way (one more actor field, another size limit, a corrected clip name).
+    /// The text holds the version of this assembly, which a release build gives the commit, so each release reads
+    /// each source again one time. It also holds the tables of the rules themselves, for a build with no commit in
+    /// its version.
+    /// </remarks>
+    public static string Rules { get; } = string.Join(";",
+        typeof(AsmTuningCache).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion ?? "",
+        AsmTuningFile.MaxSize.ToString(CultureInfo.InvariantCulture),
+        AsmTuningReference.RuleFields);
 
     /// <summary>Creates a cache in a folder.</summary>
     /// <param name="folder">
@@ -66,17 +108,24 @@ public sealed class AsmTuningCache
     public string? Folder { get; }
 
     /// <summary>
-    /// The cache folder of the tool for this user, or null when the system names none.
+    /// The cache folder of the tool for this user, or null when the variable turns the cache off or the system
+    /// names no folder.
     /// </summary>
     /// <remarks>
-    /// The variable <see cref="FolderVariable"/> names it when it holds a full path. Else it is
-    /// <c>%LOCALAPPDATA%\TS4Tools\Cache</c> on Windows, <c>~/Library/Caches/TS4Tools</c> on macOS, and
+    /// The variable <see cref="FolderVariable"/> names the folder when it holds a full path, and turns the cache
+    /// off when it holds <c>off</c>. Any other value is ignored (see <see cref="FolderVariableProblem"/>). The
+    /// default is <c>%LOCALAPPDATA%\TS4Tools\Cache</c> on Windows, <c>~/Library/Caches/TS4Tools</c> on macOS, and
     /// <c>$XDG_CACHE_HOME/TS4Tools</c> or <c>~/.cache/TS4Tools</c> elsewhere.
     /// </remarks>
     public static string? DefaultFolder()
     {
-        if (Environment.GetEnvironmentVariable(FolderVariable) is { Length: > 0 } named && Path.IsPathFullyQualified(named))
-            return named;
+        if (Environment.GetEnvironmentVariable(FolderVariable) is { Length: > 0 } named)
+        {
+            if (string.Equals(named, FolderVariableOff, StringComparison.OrdinalIgnoreCase))
+                return null;
+            if (Path.IsPathFullyQualified(named))
+                return named;
+        }
         if (OperatingSystem.IsWindows())
         {
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -90,6 +139,16 @@ public sealed class AsmTuningCache
         return home.Length == 0 ? null : Path.Combine(home, ".cache", "TS4Tools");
     }
 
+    /// <summary>
+    /// A sentence for the user when <see cref="FolderVariable"/> holds a value that <see cref="DefaultFolder"/>
+    /// ignores (not a full path and not <c>off</c>), or null. The value is not part of the sentence.
+    /// </summary>
+    public static string? FolderVariableProblem() =>
+        Environment.GetEnvironmentVariable(FolderVariable) is { Length: > 0 } named
+        && !string.Equals(named, FolderVariableOff, StringComparison.OrdinalIgnoreCase) && !Path.IsPathFullyQualified(named)
+            ? $"{FolderVariable} is not a full path and not '{FolderVariableOff}', so the default cache folder is used"
+            : null;
+
     /// <summary>Opens the records of a folder of loose files (an unpack folder, or its <c>resources</c> folder).</summary>
     /// <param name="folder">The folder that holds the files.</param>
     public AsmFolderTuningCache OpenFolder(string folder)
@@ -97,28 +156,51 @@ public sealed class AsmTuningCache
         ArgumentException.ThrowIfNullOrEmpty(folder);
         string? path = Canonical(folder);
         string? file = FileFor("folder", path);
-        return new AsmFolderTuningCache(this, file, path, file is null ? null : Load(file, "folder", path!));
+        var records = new AsmFolderTuningCache(this, file, path);
+        if (file is not null)
+            Load(file, "folder", path!, records.Read);
+        return records;
     }
 
     /// <summary>Opens the records of the file of an open package.</summary>
     /// <param name="package">
-    /// The open package. The records are for its file, so the object holds nothing and stores nothing for a package
-    /// without a file, and when the file is not the one that the index of the package describes: the file changed
-    /// since the package read its index (<see cref="DbpfPackage.IndexFileStamp"/>), or another file is now under
-    /// its path.
+    /// The open package. The records are for its file, so the object holds nothing and stores nothing unless the
+    /// package can prove that its index is the index of that file (<see cref="DbpfPackage.TrustedFileStamp"/>): not
+    /// for a package without a file, a file that changed since the package read its index, another file under the
+    /// path of the package, or a file that changed in the last <see cref="FileStamp.SettleTime"/>.
     /// </param>
     public AsmPackageTuningCache OpenPackage(DbpfPackage package)
     {
         ArgumentNullException.ThrowIfNull(package);
-        var stamp = AsmPackageTuningCache.StampOf(package);
+        var stamp = package.TrustedFileStamp();
         string? path = stamp is null ? null : Canonical(package.FilePath!);
         string? file = FileFor("package", path);
-        return new AsmPackageTuningCache(this, file, path, package, stamp, file is null ? null : Load(file, "package", path!));
+        var records = new AsmPackageTuningCache(this, file, path, package, stamp);
+        if (file is not null)
+            Load(file, "package", path!, records.Read);
+        return records;
     }
 
-    /// <summary>Counts the cache files and their bytes.</summary>
+    /// <summary>
+    /// Counts the files of the cache and their bytes, and tests if the folder can be written. The test creates the
+    /// folder when it is missing, and writes and removes one empty file.
+    /// </summary>
     public AsmTuningCacheSize Measure()
     {
+        if (Folder is null)
+            return new AsmTuningCacheSize(null, 0, 0, AsmTuningCacheState.NoFolder, null);
+        string? problem = null;
+        try
+        {
+            Directory.CreateDirectory(Folder);
+            string probe = Path.Combine(Folder, "probe" + TemporaryMark + Guid.NewGuid().ToString("N"));
+            File.WriteAllBytes(probe, []);
+            File.Delete(probe);
+        }
+        catch (Exception ex) when (IsFileProblem(ex))
+        {
+            problem = ex.Message;
+        }
         int files = 0;
         long bytes = 0;
         foreach (var info in CacheFiles())
@@ -133,10 +215,14 @@ public sealed class AsmTuningCache
                 // A file that another process removed in the meantime does not count.
             }
         }
-        return new AsmTuningCacheSize(Folder, files, bytes);
+        return new AsmTuningCacheSize(Folder, files, bytes,
+            problem is null ? AsmTuningCacheState.CanBeWritten : AsmTuningCacheState.CannotBeWritten, problem);
     }
 
-    /// <summary>Removes each cache file. A file that cannot be removed stays.</summary>
+    /// <summary>
+    /// Removes each file that the cache wrote: the cache files, and the files of a write that did not end. A file
+    /// that cannot be removed stays.
+    /// </summary>
     /// <returns>The number of files that were removed.</returns>
     public int Clear() => Remove(_ => true);
 
@@ -164,14 +250,20 @@ public sealed class AsmTuningCache
         return Path.Combine(Folder, Convert.ToHexStringLower(hash.AsSpan(0, 16)) + Extension);
     }
 
-    private IEnumerable<FileInfo> CacheFiles()
+    /// <summary>
+    /// The files in the cache folder that the cache wrote: <c>*.json</c>, and the <c>.tmp-</c> files of a write that
+    /// a killed process did not end. Any other file in the folder is not a file of the cache.
+    /// </summary>
+    private List<FileInfo> CacheFiles()
     {
         if (Folder is null)
             return [];
         try
         {
             var folder = new DirectoryInfo(Folder);
-            return folder.Exists ? [.. folder.EnumerateFiles("*" + Extension)] : [];
+            return folder.Exists
+                ? [.. folder.EnumerateFiles().Where(f => f.Name.EndsWith(Extension, StringComparison.Ordinal) || f.Name.Contains(TemporaryMark, StringComparison.Ordinal))]
+                : [];
         }
         catch (Exception ex) when (IsFileProblem(ex))
         {
@@ -200,31 +292,38 @@ public sealed class AsmTuningCache
     }
 
     /// <summary>
-    /// Reads a cache file. Null for a file that is missing, too large, not JSON, of another version, of another
-    /// kind or of another source.
+    /// Reads a cache file and gives its root to <paramref name="read"/>. Nothing is given for a file that is
+    /// missing, too large, not JSON, of another version, of other rules, of another kind or of another source.
     /// </summary>
-    private static JsonElement? Load(string file, string kind, string canonicalPath)
+    /// <param name="file">The cache file.</param>
+    /// <param name="kind"><c>folder</c> or <c>package</c>.</param>
+    /// <param name="canonicalPath">The path of the source, which the file must hold.</param>
+    /// <param name="read">Takes the records. It drops what it took and throws <see cref="FormatException"/> for a damaged file.</param>
+    private static void Load(string file, string kind, string canonicalPath, Action<JsonElement> read)
     {
         try
         {
             var info = new FileInfo(file);
             if (!info.Exists || info.Length > MaxFileBytes)
-                return null;
-            byte[] bytes = File.ReadAllBytes(file);
-            using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 16 });
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object
-                || !root.TryGetProperty("version", out var version) || !version.TryGetInt32(out int number) || number != FormatVersion
-                || !root.TryGetProperty("kind", out var storedKind) || storedKind.GetString() != kind
-                || !root.TryGetProperty("path", out var storedPath) || storedPath.GetString() != canonicalPath)
-                return null;
+                return;
+            using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+            using (var document = JsonDocument.Parse(stream, new JsonDocumentOptions { MaxDepth = 16 }))
+            {
+                var root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object
+                    || !root.TryGetProperty("version", out var version) || !version.TryGetInt32(out int number) || number != FormatVersion
+                    || !root.TryGetProperty("rules", out var rules) || rules.GetString() != Rules
+                    || !root.TryGetProperty("kind", out var storedKind) || storedKind.GetString() != kind
+                    || !root.TryGetProperty("path", out var storedPath) || storedPath.GetString() != canonicalPath)
+                    return;
+                read(root);
+            }
             if (DateTime.UtcNow - info.LastWriteTimeUtc > TouchAge)
                 KeepAlive(file);
-            return root.Clone();
         }
-        catch (Exception ex) when (IsFileProblem(ex) || ex is JsonException or InvalidOperationException)
+        catch (Exception ex) when (IsFileProblem(ex) || ex is JsonException or InvalidOperationException or FormatException)
         {
-            return null;
+            // A cache file that cannot be read gives no record.
         }
     }
 
@@ -245,58 +344,57 @@ public sealed class AsmTuningCache
     }
 
     /// <summary>
-    /// Writes a cache file under a temporary name and renames it, then removes the cache files that are older than
-    /// <see cref="MaxAge"/>.
+    /// Writes a cache file under a temporary name and renames it. A file that is larger than
+    /// <see cref="MaxFileBytes"/> is not kept, because it would not be read. The first write of this object also
+    /// removes the cache files that are older than <see cref="MaxAge"/>.
     /// </summary>
-    /// <returns>False when the file could not be written.</returns>
+    /// <returns>False when the file was not written.</returns>
     internal bool Store(string file, Action<Utf8JsonWriter> write)
     {
         if (Folder is null)
             return false;
-        string temp = file + ".tmp-" + Guid.NewGuid().ToString("N");
+        string temp = file + TemporaryMark + Guid.NewGuid().ToString("N");
+        bool stored = false;
         try
         {
             Directory.CreateDirectory(Folder);
+            long length;
             using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            using (var writer = new Utf8JsonWriter(stream))
             {
-                write(writer);
+                using (var writer = new Utf8JsonWriter(stream))
+                    write(writer);
+                length = stream.Length;
             }
-            File.Move(temp, file, overwrite: true);
+            if (length <= MaxFileBytes)
+            {
+                File.Move(temp, file, overwrite: true);
+                stored = true;
+            }
         }
         catch (Exception ex) when (IsFileProblem(ex))
+        {
+            // The cache file is not written. The tool reads the source again at the next run.
+        }
+        if (!stored)
         {
             try
             {
                 File.Delete(temp);
             }
-            catch (Exception inner) when (IsFileProblem(inner))
+            catch (Exception ex) when (IsFileProblem(ex))
             {
                 // Nothing more to do: the removal of old files takes it later.
             }
             return false;
         }
-        var limit = DateTime.UtcNow - MaxAge;
-        Remove(info => info.LastWriteTimeUtc < limit);
-        RemoveOldTemporaryFiles(limit);
+        if (!_removedOldFiles)
+        {
+            // One time for this object: a run that writes many cache files must not list the folder for each one.
+            _removedOldFiles = true;
+            var limit = DateTime.UtcNow - MaxAge;
+            Remove(info => info.LastWriteTimeUtc < limit);
+        }
         return true;
-    }
-
-    /// <summary>Removes the temporary files that a killed process left.</summary>
-    private void RemoveOldTemporaryFiles(DateTime limit)
-    {
-        try
-        {
-            foreach (var info in new DirectoryInfo(Folder!).EnumerateFiles("*" + Extension + ".tmp-*"))
-            {
-                if (info.LastWriteTimeUtc < limit)
-                    info.Delete();
-            }
-        }
-        catch (Exception ex) when (IsFileProblem(ex))
-        {
-            // The files stay.
-        }
     }
 
     internal static bool IsFileProblem(Exception ex) =>
@@ -307,6 +405,7 @@ public sealed class AsmTuningCache
     internal static void WriteHeader(Utf8JsonWriter writer, string kind, string canonicalPath)
     {
         writer.WriteNumber("version", FormatVersion);
+        writer.WriteString("rules", Rules);
         writer.WriteString("kind", kind);
         writer.WriteString("path", canonicalPath);
     }
@@ -381,13 +480,43 @@ public sealed class AsmTuningCache
 }
 
 /// <summary>
+/// One look at a loose file for <see cref="AsmFolderTuningCache"/>: its stamp, and what the cache knows about a
+/// file with that name and stamp.
+/// </summary>
+public sealed class AsmFileLook
+{
+    internal AsmFileLook(string fileName, FileStamp? stamp, bool settled, IReadOnlyList<AsmTuningNames>? names)
+    {
+        FileName = fileName;
+        Stamp = stamp;
+        IsSettled = settled;
+        Names = names;
+    }
+
+    /// <summary>The name of the file in the folder, without a path.</summary>
+    public string FileName { get; }
+
+    /// <summary>The stamp of the file at the look, or null when the file could not be looked at.</summary>
+    public FileStamp? Stamp { get; }
+
+    /// <summary>
+    /// The names that the file gives for state machines, from the cache: none for a file that is not such tuning.
+    /// Null when the cache has no record of a file with this name and stamp: the caller then reads the file.
+    /// </summary>
+    public IReadOnlyList<AsmTuningNames>? Names { get; }
+
+    /// <summary>True when the file was unchanged for <see cref="FileStamp.SettleTime"/> at the look.</summary>
+    internal bool IsSettled { get; }
+}
+
+/// <summary>
 /// The cache records of one folder of loose files: for each file that was read and is not a state machine or a
 /// clip, the names that it gives for state machines (none for a file that is not such tuning).
 /// </summary>
 /// <remarks>
-/// Use: take the stamp of a file (<see cref="FileStamp.Of"/>), ask <see cref="Find"/>, and on a miss read the
-/// file and give its names to <see cref="Set"/>. Call <see cref="Save"/> at the end. The saved cache keeps only the
-/// records that this object gave or took, so a file that is gone leaves the cache.
+/// Use: <see cref="Look"/> at a file before you read it. When the look has no names, read the file and give its
+/// names to <see cref="Set"/>. Call <see cref="Save"/> at the end. The saved cache keeps only the records that
+/// this object gave or took, so a file that is gone leaves the cache.
 /// </remarks>
 public sealed class AsmFolderTuningCache
 {
@@ -398,13 +527,17 @@ public sealed class AsmFolderTuningCache
     private readonly Dictionary<string, (FileStamp Stamp, IReadOnlyList<AsmTuningNames> Names)> _kept = new(StringComparer.Ordinal);
     private bool _changed;
 
-    internal AsmFolderTuningCache(AsmTuningCache cache, string? file, string? path, JsonElement? stored)
+    internal AsmFolderTuningCache(AsmTuningCache cache, string? file, string? path)
     {
         _cache = cache;
         _file = file;
         _path = path;
-        if (stored is not { } root)
-            return;
+    }
+
+    /// <summary>Takes the records of a cache file. A damaged file gives no record.</summary>
+    /// <exception cref="FormatException">The file is damaged.</exception>
+    internal void Read(JsonElement root)
+    {
         try
         {
             foreach (var record in AsmTuningCache.Array(root, "files"))
@@ -415,46 +548,53 @@ public sealed class AsmFolderTuningCache
         }
         catch (FormatException)
         {
-            // A damaged cache file gives no record.
             _loaded.Clear();
+            throw;
         }
     }
 
-    /// <summary>The number of records that <see cref="Find"/> gave: the files that were not read.</summary>
+    /// <summary>The number of looks that the cache answered: the files that were not read.</summary>
     public int Hits { get; private set; }
 
     /// <summary>
-    /// The names of a file from the cache, or null when the cache has no record of a file with this name and stamp.
+    /// Looks at a file of the folder: takes its stamp, and finds what the cache knows about it. Call it before the
+    /// file is read, so that a record never describes older bytes than the file had at the look.
     /// </summary>
-    /// <param name="fileName">The name of the file in the folder, without a path.</param>
-    /// <param name="stamp">The stamp of the file now.</param>
-    public IReadOnlyList<AsmTuningNames>? Find(string fileName, FileStamp stamp)
+    /// <param name="filePath">The path of the file.</param>
+    public AsmFileLook Look(string filePath)
     {
-        ArgumentNullException.ThrowIfNull(fileName);
-        if (!_loaded.TryGetValue(fileName, out var record) || !record.Stamp.Equals(stamp))
-            return null;
-        _kept[fileName] = record;
+        ArgumentException.ThrowIfNullOrEmpty(filePath);
+        string name = Path.GetFileName(filePath);
+        // The time first, then the stamp: the settle test must not count time that passed after the stamp.
+        var lookedUtc = DateTime.UtcNow;
+        if (FileStamp.Of(filePath) is not { } stamp)
+            return new AsmFileLook(name, null, false, null);
+        if (!_loaded.TryGetValue(name, out var record) || record.Stamp != stamp)
+            return new AsmFileLook(name, stamp, stamp.IsSettledAt(lookedUtc), null);
+        _kept[name] = record;
         Hits++;
-        return record.Names;
+        return new AsmFileLook(name, stamp, true, record.Names);
     }
 
-    /// <summary>Records what a read of a file found. A file that changed less than <see cref="FileStamp.SettleTime"/> before its stamp was taken is not recorded.</summary>
-    /// <param name="fileName">The name of the file in the folder, without a path.</param>
-    /// <param name="stamp">The stamp of the file, taken before the file was read.</param>
+    /// <summary>
+    /// Records what a read of a file found. A file that changed less than <see cref="FileStamp.SettleTime"/> before
+    /// its look, or that could not be looked at, is not recorded.
+    /// </summary>
+    /// <param name="look">The look at the file, taken before the file was read.</param>
     /// <param name="names">The names that the file gives for state machines: none for a file that is not such tuning.</param>
-    public void Set(string fileName, FileStamp stamp, IReadOnlyList<AsmTuningNames> names)
+    public void Set(AsmFileLook look, IReadOnlyList<AsmTuningNames> names)
     {
-        ArgumentNullException.ThrowIfNull(fileName);
+        ArgumentNullException.ThrowIfNull(look);
         ArgumentNullException.ThrowIfNull(names);
-        if (stamp.IsSettled)
+        if (look.Stamp is { } stamp && look.IsSettled)
         {
-            _kept[fileName] = (stamp, names);
+            _kept[look.FileName] = (stamp, names);
             _changed = true;
         }
         else
         {
             // The record of the file, if there is one, is not kept: Save sees that a record is gone.
-            _kept.Remove(fileName);
+            _kept.Remove(look.FileName);
         }
     }
 
@@ -496,8 +636,8 @@ public sealed class AsmFolderTuningCache
 }
 
 /// <summary>
-/// The cache records of one package file: its resources that are tuning of a state machine with their names, and
-/// the names of its clips.
+/// The cache records of one package file: its resources that are tuning of a state machine with their names, its
+/// resources that can be tuning and cannot be read, and the names of its clips.
 /// </summary>
 /// <remarks>
 /// <para>The records describe the package file, not a package that is open with changes in memory. They are valid
@@ -506,9 +646,9 @@ public sealed class AsmFolderTuningCache
 /// that differs in memory from the file (<see cref="DbpfPackage.IsChangedInMemory"/>: its data is in memory, or it
 /// has another key than in the file): it reads that one itself. A resource without a record is "not tuning" or "a
 /// clip with no name" only by the key that the file gives it.</para>
-/// <para>The two lists are complete or absent: <see cref="SetTuning"/> and <see cref="SetClips"/> take the result
-/// of a read of every resource of the file that can be tuning, or of every clip. A caller that did not read all of
-/// them (a package with changes in memory) must not call them.</para>
+/// <para>The lists are complete or absent: <see cref="SetTuning"/> and <see cref="SetClips"/> take the result of a
+/// read of every resource of the file that can be tuning, or of every clip. A caller that did not read all of them
+/// (a package with changes in memory) must not call them.</para>
 /// </remarks>
 public sealed class AsmPackageTuningCache
 {
@@ -518,29 +658,43 @@ public sealed class AsmPackageTuningCache
     private readonly DbpfPackage _package;
     private readonly FileStamp? _stamp;
     private Dictionary<(uint Offset, uint FileSize, uint MemorySize), IReadOnlyList<AsmTuningNames>>? _tuning;
+    private Dictionary<(uint Offset, uint FileSize, uint MemorySize), string>? _unreadable;
     private Dictionary<(uint Offset, uint FileSize, uint MemorySize), string>? _clips;
     private bool _changed;
 
-    internal AsmPackageTuningCache(AsmTuningCache cache, string? file, string? path, DbpfPackage package, FileStamp? stamp, JsonElement? stored)
+    internal AsmPackageTuningCache(AsmTuningCache cache, string? file, string? path, DbpfPackage package, FileStamp? stamp)
     {
         _cache = cache;
         _file = file;
         _path = path;
         _package = package;
         _stamp = stamp;
-        if (stored is not { } root || stamp is not { } now)
+    }
+
+    /// <summary>
+    /// Takes the records of a cache file, when they are for the stamp of the package file. A damaged file gives no
+    /// record.
+    /// </summary>
+    /// <exception cref="FormatException">The file is damaged.</exception>
+    internal void Read(JsonElement root)
+    {
+        if (_stamp is not { } now)
             return;
         try
         {
             var recorded = new FileStamp(AsmTuningCache.Number(root, "length", long.MaxValue), AsmTuningCache.Number(root, "writeTime", long.MaxValue));
-            if (!recorded.Equals(now))
+            if (recorded != now)
                 return;
             if (root.TryGetProperty("tuning", out _))
             {
                 var tuning = new Dictionary<(uint, uint, uint), IReadOnlyList<AsmTuningNames>>();
+                var unreadable = new Dictionary<(uint, uint, uint), string>();
                 foreach (var record in AsmTuningCache.Array(root, "tuning"))
                     tuning[PlaceOf(record)] = AsmTuningCache.ReadNames(record);
+                foreach (var record in AsmTuningCache.Array(root, "unreadable"))
+                    unreadable[PlaceOf(record)] = AsmTuningCache.Text(record, "message");
                 _tuning = tuning;
+                _unreadable = unreadable;
             }
             if (root.TryGetProperty("clips", out _))
             {
@@ -552,37 +706,11 @@ public sealed class AsmPackageTuningCache
         }
         catch (FormatException)
         {
-            // A damaged cache file gives no record.
             _tuning = null;
+            _unreadable = null;
             _clips = null;
+            throw;
         }
-    }
-
-    /// <summary>
-    /// The stamp of the package file when this object was opened. Null when the records cannot be for the file of
-    /// the package (see <see cref="AsmTuningCache.OpenPackage"/>): the object then holds nothing and stores nothing.
-    /// </summary>
-    public FileStamp? Stamp => _stamp;
-
-    /// <summary>
-    /// The stamp of the file of an open package, when the index of the package describes that file: the file has
-    /// the stamp that it had when the package read its index, and the file under the path of the package has that
-    /// stamp too. Else null.
-    /// </summary>
-    /// <remarks>
-    /// The package reads through its open handle. When another program puts a new file under the path, the handle
-    /// still reads the old file, and a record of what the package reads must not get the stamp of the new file.
-    /// When another program changes the file in place, the index in memory is stale. One case is not seen: a write
-    /// by another program in the same step of the write time as the read of the index (see
-    /// <see cref="FileStamp.SettleTime"/>), which leaves the stamp as it was.
-    /// </remarks>
-    internal static FileStamp? StampOf(DbpfPackage package)
-    {
-        if (package.FilePath is not { } path || package.IndexFileStamp is not { } atIndex
-            || package.ReadFileStamp() is not { } open || !open.Equals(atIndex)
-            || FileStamp.Of(path) is not { } now || !now.Equals(atIndex))
-            return null;
-        return now;
     }
 
     /// <summary>True when the cache knows the tuning of the package file as it is now.</summary>
@@ -607,6 +735,22 @@ public sealed class AsmPackageTuningCache
     }
 
     /// <summary>
+    /// The message of the read that failed, for a resource of the package file that can be tuning and could not be
+    /// read when the records were made (stored data that is damaged or cannot be decompressed). Null for every other
+    /// resource. A caller that warns about such a resource when it reads it gives the same warning from this
+    /// message, so that a run with the cache says what a run without it says. Same conditions as
+    /// <see cref="TuningOf"/>.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The cache does not know the tuning (<see cref="HasTuning"/> is false).</exception>
+    public string? UnreadableMessageOf(IResourceIndexEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        if (_unreadable is null)
+            throw new InvalidOperationException("The cache does not know the tuning of this package.");
+        return _unreadable.GetValueOrDefault(PlaceOf(entry));
+    }
+
+    /// <summary>
     /// The name of a clip resource of the package file, or null for a clip without a name. Only with
     /// <see cref="HasClips"/>, and only for a clip resource that does not differ in memory from the file
     /// (<see cref="DbpfPackage.IsChangedInMemory"/>).
@@ -621,19 +765,31 @@ public sealed class AsmPackageTuningCache
     }
 
     /// <summary>
-    /// Gives the cache the tuning of the package file: each resource of the file that names a state machine. The
-    /// caller read every resource of the file that can be tuning (<see cref="AsmTuningFile.CanBeTuning"/>).
+    /// Gives the cache the tuning of the package file. The caller read every resource of the file that can be
+    /// tuning (<see cref="AsmTuningFile.CanBeTuning"/>).
     /// </summary>
-    public void SetTuning(IEnumerable<(IResourceIndexEntry Entry, IReadOnlyList<AsmTuningNames> Names)> tuning)
+    /// <param name="tuning">Each resource of the file that names a state machine, with its names.</param>
+    /// <param name="unreadable">
+    /// Each resource of the file that can be tuning and could not be read, with the message of the read
+    /// (see <see cref="UnreadableMessageOf"/>). Give the message as the tool shows it to the user, with the folders
+    /// of the user hidden (<c>PathRedactor</c>): the cache file keeps it, and another tool shows it as it is.
+    /// </param>
+    public void SetTuning(IEnumerable<(IResourceIndexEntry Entry, IReadOnlyList<AsmTuningNames> Names)> tuning,
+        IEnumerable<(IResourceIndexEntry Entry, string Message)> unreadable)
     {
         ArgumentNullException.ThrowIfNull(tuning);
+        ArgumentNullException.ThrowIfNull(unreadable);
         var records = new Dictionary<(uint, uint, uint), IReadOnlyList<AsmTuningNames>>();
         foreach (var (entry, names) in tuning)
         {
             if (names.Count > 0)
                 records[PlaceOf(entry)] = names;
         }
+        var failed = new Dictionary<(uint, uint, uint), string>();
+        foreach (var (entry, message) in unreadable)
+            failed[PlaceOf(entry)] = message;
         _tuning = records;
+        _unreadable = failed;
         _changed = true;
     }
 
@@ -653,15 +809,15 @@ public sealed class AsmPackageTuningCache
 
     /// <summary>
     /// Writes the cache file when <see cref="SetTuning"/> or <see cref="SetClips"/> gave new records. Nothing is
-    /// written when the package file changed since this object was opened, when it changed less than
-    /// <see cref="FileStamp.SettleTime"/> before that, or when the package saved to its file in the meantime (its
-    /// index is then another one). A failure to write is not an error.
+    /// written when the package can no longer prove that its index is the index of the file with the stamp of this
+    /// object (<see cref="DbpfPackage.TrustedFileStamp"/>): the file changed, another file is under its path, or
+    /// the package saved to its file in the meantime. A failure to write is not an error.
     /// </summary>
     /// <returns>True when the cache file was written.</returns>
     public bool Save()
     {
-        if (!_changed || _file is null || _path is null || _stamp is not { IsSettled: true } stamp
-            || StampOf(_package) is not { } now || !now.Equals(stamp))
+        if (!_changed || _file is null || _path is null || _stamp is not { } stamp
+            || _package.TrustedFileStamp() is not { } now || now != stamp)
             return false;
         bool written = _cache.Store(_file, writer =>
         {
@@ -677,6 +833,15 @@ public sealed class AsmPackageTuningCache
                     writer.WriteStartObject();
                     WritePlace(writer, place);
                     AsmTuningCache.WriteNames(writer, names);
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+                writer.WriteStartArray("unreadable");
+                foreach (var (place, message) in (_unreadable ?? []).OrderBy(u => u.Key.Offset))
+                {
+                    writer.WriteStartObject();
+                    WritePlace(writer, place);
+                    writer.WriteString("message", message);
                     writer.WriteEndObject();
                 }
                 writer.WriteEndArray();

@@ -16,6 +16,10 @@ namespace TS4Tools.Wrappers;
 public sealed record AsmTuningReference(ResourceKey Key, XElement KeyElement,
     IReadOnlyList<XElement> States, IReadOnlyList<XElement> Actors)
 {
+    // These two tables decide which names a tuning resource gives, and the tuning cache stores those names
+    // (AsmTuningCache). A cache file holds RuleFields, so a change of a table makes each old cache file invalid.
+    // A change of how Find reads a reference, with no change of a table, needs a new AsmTuningCache.FormatVersion
+    // in a build that has no commit in its assembly version.
     private static readonly FrozenSet<string> StateLists =
         new[] { "begin_states", "end_states" }.ToFrozenSet(StringComparer.Ordinal);
 
@@ -23,6 +27,10 @@ public sealed record AsmTuningReference(ResourceKey Key, XElement KeyElement,
     {
         "actor_name", "target_name", "carry_target_name", "create_target_name", "base_object_name", "surface_target_name",
     }.ToFrozenSet(StringComparer.Ordinal);
+
+    /// <summary>The state lists and the actor fields as one text, in a fixed order: a part of <see cref="AsmTuningCache.Rules"/>.</summary>
+    internal static string RuleFields { get; } =
+        string.Join(",", StateLists.Order(StringComparer.Ordinal)) + "|" + string.Join(",", ActorFields.Order(StringComparer.Ordinal));
 
     /// <summary>Finds the references in a tuning document (root <c>I</c> or <c>M</c>).</summary>
     public static IReadOnlyList<AsmTuningReference> Find(XElement tuningRoot)

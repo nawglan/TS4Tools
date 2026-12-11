@@ -313,7 +313,7 @@ public class DbpfPackageTests
     }
 
     [Fact]
-    public async Task IsDataInMemory_FollowsReadReplaceAddAndSave()
+    public async Task IsChangedInMemory_FollowsReadReplaceAddAndSave()
     {
         string dir = Path.Combine(Path.GetTempPath(), "ts4tools-tests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
@@ -333,33 +333,25 @@ public class DbpfPackageTests
             await using var package = await DbpfPackage.OpenAsync(path, readWrite: true);
             var first = package.Find(key1)!;
             var second = package.Find(key2)!;
-            package.IsDataInMemory(first).Should().BeFalse();
-            package.IsDataInMemory(second).Should().BeFalse();
+            package.IsChangedInMemory(first).Should().BeFalse();
+            package.IsChangedInMemory(second).Should().BeFalse();
 
             package.ReplaceResource(first, new byte[] { 9, 9 });
             var added = package.AddResource(key3, new byte[] { 7 })!;
-            package.IsDataInMemory(first).Should().BeTrue();
-            package.IsDataInMemory(second).Should().BeFalse();
-            package.IsDataInMemory(added).Should().BeTrue();
+            package.IsChangedInMemory(first).Should().BeTrue();
+            package.IsChangedInMemory(second).Should().BeFalse();
+            package.IsChangedInMemory(added).Should().BeTrue();
 
             // A save re-reads the index, so the entries are new objects: ask for them again by key.
             await package.SaveAsync();
-            package.IsDataInMemory(package.Find(key1)!).Should().BeFalse();
-            package.IsDataInMemory(package.Find(key2)!).Should().BeFalse();
-            package.IsDataInMemory(package.Find(key3)!).Should().BeFalse();
+            package.IsChangedInMemory(package.Find(key1)!).Should().BeFalse();
+            package.IsChangedInMemory(package.Find(key2)!).Should().BeFalse();
+            package.IsChangedInMemory(package.Find(key3)!).Should().BeFalse();
         }
         finally
         {
             try { Directory.Delete(dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
-    }
-
-    [Fact]
-    public void IsDataInMemory_ThrowsForAnEntryThatIsNotFromThisPackageType()
-    {
-        using var package = DbpfPackage.CreateNew();
-        var act = () => package.IsDataInMemory(new ForeignEntry());
-        act.Should().Throw<ArgumentException>();
     }
 
     [Fact]
@@ -398,7 +390,6 @@ public class DbpfPackageTests
 
             ((IMutableResourceIndexEntry)rekeyed).Key = moved;
             package.IsChangedInMemory(rekeyed).Should().BeTrue();
-            package.IsDataInMemory(rekeyed).Should().BeFalse();
             ((IMutableResourceIndexEntry)rekeyed).Key = key2;
             package.IsChangedInMemory(rekeyed).Should().BeFalse();
 

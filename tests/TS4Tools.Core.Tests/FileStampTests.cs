@@ -36,29 +36,41 @@ public sealed class FileStampTests : IDisposable
 
         stamp.Length.Should().Be(5);
         stamp.WriteTimeUtcTicks.Should().Be(File.GetLastWriteTimeUtc(path).Ticks);
-        stamp.TakenUtcTicks.Should().BeGreaterThan(0);
         FileStamp.Of(Path.Combine(_dir, "missing.xml")).Should().BeNull();
     }
 
     [Fact]
-    public void Equality_IgnoresTheMomentTheStampWasTaken()
+    public void Equality_IsByLengthAndWriteTime()
     {
-        var a = new FileStamp(5, 100) { TakenUtcTicks = 1 };
-        var b = new FileStamp(5, 100) { TakenUtcTicks = 999999 };
-        a.Equals(b).Should().BeTrue();
-        (a == b).Should().BeTrue();
-        a.GetHashCode().Should().Be(b.GetHashCode());
+        var a = new FileStamp(5, 100);
+        a.Equals(new FileStamp(5, 100)).Should().BeTrue();
+        (a == new FileStamp(5, 100)).Should().BeTrue();
+        a.GetHashCode().Should().Be(new FileStamp(5, 100).GetHashCode());
         a.Equals(new FileStamp(6, 100)).Should().BeFalse();
         a.Equals(new FileStamp(5, 101)).Should().BeFalse();
+        (a != new FileStamp(5, 101)).Should().BeTrue();
     }
 
     [Fact]
-    public void IsSettled_IsFalseForAFileWrittenNow_AndTrueForAnOldFile()
+    public void IsSettledAt_IsFalseOneTickBeforeTheSettleTime_AndTrueAtIt()
+    {
+        var written = new DateTime(2024, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        var stamp = new FileStamp(1, written.Ticks);
+        var settled = written + FileStamp.SettleTime;
+
+        stamp.IsSettledAt(settled.AddTicks(-1)).Should().BeFalse();
+        stamp.IsSettledAt(settled).Should().BeTrue();
+        stamp.IsSettledAt(settled.AddTicks(1)).Should().BeTrue();
+        stamp.IsSettledAt(written).Should().BeFalse();
+    }
+
+    [Fact]
+    public void IsSettledAt_IsFalseForAFileWrittenNow_AndTrueForAnOldFile()
     {
         string path = Path.Combine(_dir, "a.xml");
         File.WriteAllText(path, "x");
-        FileStamp.Of(path)!.Value.IsSettled.Should().BeFalse();
+        FileStamp.Of(path)!.Value.IsSettledAt(DateTime.UtcNow).Should().BeFalse();
         File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddHours(-1));
-        FileStamp.Of(path)!.Value.IsSettled.Should().BeTrue();
+        FileStamp.Of(path)!.Value.IsSettledAt(DateTime.UtcNow).Should().BeTrue();
     }
 }

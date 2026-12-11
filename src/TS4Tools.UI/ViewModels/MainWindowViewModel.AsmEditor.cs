@@ -320,7 +320,7 @@ public partial class MainWindowViewModel
             bool recorded = false;
             if (read.TuningRecords is { } tuning && WalksEveryEntry(package, entries, IsTuningEntry))
             {
-                records.SetTuning(tuning);
+                records.SetTuning(tuning, read.UnreadableTuning);
                 recorded = true;
             }
             if (read.ClipRecords is { } clips && WalksEveryEntry(package, entries, IsClipEntry))
@@ -378,6 +378,9 @@ public partial class MainWindowViewModel
         // kind has its data in memory.
         List<(IResourceIndexEntry Entry, IReadOnlyList<AsmTuningNames> Names)>? tuningRecords = records is null || knowsTuning ? null : [];
         List<(IResourceIndexEntry Entry, string Name)>? clipRecords = records is null || knowsClips ? null : [];
+        // The resources that can be tuning and that the pass could not read from the file, with the message of the
+        // read: the cache keeps them, so that the command line repeats its warning for them.
+        List<(IResourceIndexEntry Entry, string Message)> unreadableTuning = [];
         List<AsmReadPart> batch = [];
         long batchBytes = 0;
 
@@ -432,7 +435,7 @@ public partial class MainWindowViewModel
             {
                 // Not tuning of this state machine: nothing to read.
             }
-            else if (await ReadAsmDataAsync(package, entry, reads) is { } data
+            else if (await ReadAsmDataAsync(package, entry, reads, isClip || inMemory ? null : unreadableTuning) is { } data
                 // The cheap tests of AsmTuningFile.TryRead here, so that only possible tuning is kept for the parse.
                 && (isClip || (AsmDocument.DetectForm(data.Span) == AsmForm.Xml && data.Span.IndexOf("asm_key"u8) >= 0)))
             {
@@ -448,6 +451,7 @@ public partial class MainWindowViewModel
         {
             Complete = i == entries.Count,
             TuningRecords = tuningRecords,
+            UnreadableTuning = unreadableTuning,
             ClipRecords = clipRecords,
         };
     }
@@ -458,7 +462,12 @@ public partial class MainWindowViewModel
     /// decompressed (<see cref="PackageFormatException"/>, seen in a real mod package). A read that failed because the
     /// package changed under it is caught by the test of the marks after the pass.
     /// </summary>
-    private static async Task<ReadOnlyMemory<byte>?> ReadAsmDataAsync(DbpfPackage package, IResourceIndexEntry entry, List<ResourceKey> reads)
+    /// <param name="package">The open package.</param>
+    /// <param name="entry">The resource.</param>
+    /// <param name="reads">Gets the key of the resource (the reads of the pass, for tests).</param>
+    /// <param name="unreadable">Gets the resource and the message when the read fails in one of these ways; null to keep nothing.</param>
+    private static async Task<ReadOnlyMemory<byte>?> ReadAsmDataAsync(DbpfPackage package, IResourceIndexEntry entry, List<ResourceKey> reads,
+        List<(IResourceIndexEntry Entry, string Message)>? unreadable)
     {
         reads.Add(entry.Key);
         try
@@ -467,6 +476,8 @@ public partial class MainWindowViewModel
         }
         catch (Exception ex) when (ex is InvalidDataException or PackageFormatException)
         {
+            // The cache keeps the text with the folders of the user hidden, as the command line stores and shows it.
+            unreadable?.Add((entry, ErrorText.Of(ex)));
             return null;
         }
     }
@@ -545,6 +556,12 @@ public partial class MainWindowViewModel
         /// null when the cache knew the tuning or a resource that can be tuning has its data in memory.
         /// </summary>
         public IReadOnlyList<(IResourceIndexEntry Entry, IReadOnlyList<AsmTuningNames> Names)>? TuningRecords { get; init; }
+
+        /// <summary>
+        /// The resources that can be tuning and that the pass could not read from the file, with the message of
+        /// each read, for <see cref="AsmPackageTuningCache.SetTuning"/>.
+        /// </summary>
+        public IReadOnlyList<(IResourceIndexEntry Entry, string Message)> UnreadableTuning { get; init; } = [];
 
         /// <summary>
         /// The name of each clip that the pass read from the file, for <see cref="AsmPackageTuningCache.SetClips"/>;

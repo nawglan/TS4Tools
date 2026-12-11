@@ -330,18 +330,19 @@ public class AsmTuningCacheCliTests
 
         var empty = await CliRunner.RunAsync(cache, "asm", "cache");
         empty.ExitCode.Should().Be(0, empty.Err);
-        empty.Out.Should().Be($"Cache folder: {folder}\nCache files: 0 (0 bytes)\n".ReplaceLineEndings());
+        empty.Out.Should().Be($"Cache folder: {folder}\nCache files: 0 (0 bytes)\nCache state: in use\n".ReplaceLineEndings());
+        Directory.Exists(folder).Should().BeTrue("asm cache makes the folder when it can");
 
         (await CliRunner.RunAsync(cache, "asm", "check", dir)).ExitCode.Should().Be(0);
         long length = new FileInfo(CacheFiles(scratch).Single()).Length;
         (await CliRunner.RunAsync(cache, "asm", "cache")).Out
-            .Should().Be($"Cache folder: {folder}\nCache files: 1 ({length} bytes)\n".ReplaceLineEndings());
+            .Should().Be($"Cache folder: {folder}\nCache files: 1 ({length} bytes)\nCache state: in use\n".ReplaceLineEndings());
 
         var clear = await CliRunner.RunAsync(cache, "asm", "cache", "--clear");
         clear.ExitCode.Should().Be(0, clear.Err);
         clear.Out.Should().Be($"Removed 1 cache file(s) from {folder}\n".ReplaceLineEndings());
         CacheFiles(scratch).Should().BeEmpty();
-        (await CliRunner.RunAsync(cache, "asm", "cache")).Out.Should().EndWith("Cache files: 0 (0 bytes)" + Environment.NewLine);
+        (await CliRunner.RunAsync(cache, "asm", "cache")).Out.Should().Contain("Cache files: 0 (0 bytes)" + Environment.NewLine);
     }
 
     [Fact]
@@ -349,7 +350,8 @@ public class AsmTuningCacheCliTests
     {
         var run = await CliRunner.RunAsync("asm", "cache");
         run.ExitCode.Should().Be(0, run.Err);
-        run.Out.Should().Be("Cache folder: none\nCache files: 0 (0 bytes)\n".ReplaceLineEndings());
+        run.Out.Should().Be("Cache folder: none\nCache files: 0 (0 bytes)\nCache state: off (no cache folder; TS4TOOLS_CACHE_DIR can name one)\n"
+            .ReplaceLineEndings());
         (await CliRunner.RunAsync("asm", "cache", "--clear")).Out.Should().Be("Removed 0 cache file(s) from none" + Environment.NewLine);
     }
 
@@ -469,9 +471,11 @@ public class AsmTuningCacheCliTests
         first.Should().Be(uncached);
         CacheFiles(scratch).Should().ContainSingle("the pass is complete: a new read finds the same");
         var second = await CliRunner.RunAsync(cache, "asm", "check", package);
-        second.ExitCode.Should().Be(first.ExitCode);
-        second.Out.Should().Be(first.Out);
-        second.Err.Should().NotContain("cannot be read", "the tuning comes from the cache, so the resource is not read");
+        // The cache keeps the resources that could not be read, so a warm run repeats the warning: stdout, stderr and
+        // the exit code equal those of a run with no cache.
+        second.Should().Be(uncached);
+        second.Err.Should().Contain(warning);
+        (await CliRunner.RunAsync(cache, "asm", "check", package)).Should().Be(uncached);
     }
 
     [Fact]
@@ -493,5 +497,253 @@ public class AsmTuningCacheCliTests
         var cache = CacheIn(scratch);
         (await CliRunner.RunAsync(cache, "asm", "check", package)).Should().Be(uncached);
         (await CliRunner.RunAsync(cache, "asm", "check", package)).Should().Be(uncached);
+    }
+
+    // ---- the state of the cache, the problem of the variable, other rules, a read-only source ----
+
+    [Fact]
+    public async Task Cache_WithACacheFolderBelowAFile_SaysThatTheFolderCannotBeWritten()
+    {
+        using var scratch = new Scratch();
+        string blocker = scratch.PathOf("blocker");
+        File.WriteAllText(blocker, "a file, not a folder");
+        var cache = new AsmTuningCache(Path.Combine(blocker, "cache"));
+
+        var run = await CliRunner.RunAsync(cache, "asm", "cache");
+
+        run.ExitCode.Should().Be(0, run.Err);
+        var lines = run.Out.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n');
+        lines.Should().HaveCount(3);
+        lines[1].Should().Be("Cache files: 0 (0 bytes)");
+        lines[2].Should().StartWith("Cache state: not in use, the folder cannot be written (").And.EndWith(")")
+            .And.NotBe("Cache state: not in use, the folder cannot be written ()");
+    }
+
+    [Fact]
+    public async Task CacheClear_RemovesAnUnfinishedWrite_AndCountsIt_AndLeavesAnotherFile()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, tuningFile) = Folder(scratch);
+        SetOld(machineFile, tuningFile);
+        var cache = CacheIn(scratch);
+        (await CliRunner.RunAsync(cache, "asm", "check", dir)).ExitCode.Should().Be(0);
+        string folder = scratch.PathOf("cache", "asm-tuning");
+        string real = CacheFiles(scratch).Single();
+        string temporary = real + ".tmp-abc";
+        string notes = Path.Combine(folder, "notes.txt");
+        File.WriteAllText(temporary, "half a file");
+        File.WriteAllText(notes, "not a cache file");
+
+        var shown = await CliRunner.RunAsync(cache, "asm", "cache");
+        shown.Out.Should().Contain("Cache files: 2 (");
+
+        var clear = await CliRunner.RunAsync(cache, "asm", "cache", "--clear");
+
+        clear.ExitCode.Should().Be(0, clear.Err);
+        clear.Out.Should().Be($"Removed 2 cache file(s) from {folder}\n".ReplaceLineEndings());
+        File.Exists(temporary).Should().BeFalse();
+        File.Exists(real).Should().BeFalse();
+        File.ReadAllText(notes).Should().Be("not a cache file");
+    }
+
+    private const string CacheProblem = "TS4TOOLS_CACHE_DIR is not a full path, so the cache folder is not used";
+
+    private static string[] Warnings(CliRun run) =>
+        [.. run.Err.ReplaceLineEndings("\n").Split('\n').Where(l => l.StartsWith("warning:", StringComparison.Ordinal))];
+
+    [Theory]
+    [InlineData("check")]
+    [InlineData("edit")]
+    [InlineData("cache")]
+    public async Task ACacheVariableProblem_IsWarnedOnceByTheCommandsThatUseTheCache(string command)
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, tuningFile) = Folder(scratch);
+        SetOld(machineFile, tuningFile);
+        string[] args = command switch
+        {
+            "check" => ["asm", "check", dir],
+            "edit" => ["asm", "add-actor", dir, "y", "Sim"],
+            _ => ["asm", "cache"],
+        };
+
+        var run = await CliRunner.RunWithCacheProblemAsync(CacheProblem, CacheIn(scratch), args);
+
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        Warnings(run).Should().Equal("warning: " + CacheProblem);
+    }
+
+    [Theory]
+    [InlineData("check")]
+    [InlineData("edit")]
+    [InlineData("cache")]
+    public async Task ARunWithNoCacheVariableProblem_WritesNoWarning(string command)
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, tuningFile) = Folder(scratch);
+        SetOld(machineFile, tuningFile);
+        string[] args = command switch
+        {
+            "check" => ["asm", "check", dir],
+            "edit" => ["asm", "add-actor", dir, "y", "Sim"],
+            _ => ["asm", "cache"],
+        };
+
+        var run = await CliRunner.RunWithCacheProblemAsync(null, CacheIn(scratch), args);
+
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        Warnings(run).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("list")]
+    [InlineData("edit-no-tuning")]
+    public async Task ACacheVariableProblem_IsNotWarnedByTheCommandsThatReadNoTuning(string command)
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, tuningFile) = Folder(scratch);
+        SetOld(machineFile, tuningFile);
+        string[] args = command == "list"
+            ? ["asm", "list", dir]
+            : ["asm", "add-actor", dir, "y", "Sim", "--no-tuning"];
+
+        var run = await CliRunner.RunWithCacheProblemAsync(CacheProblem, CacheIn(scratch), args);
+
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        run.Err.Should().NotContain(CacheProblem);
+        Warnings(run).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ACacheFileMadeByOtherRules_GivesTheOutputOfARunWithoutACache_AndIsWrittenAgain()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, tuningFile) = Folder(scratch, tuning: Tuning.Replace(">Wave<!--", ">Dance<!--", StringComparison.Ordinal));
+        SetOld(machineFile, tuningFile);
+        var cache = CacheIn(scratch);
+        var uncached = await CliRunner.RunAsync("asm", "check", dir);
+        uncached.ExitCode.Should().Be(1);
+        (await CliRunner.RunAsync(cache, "asm", "check", dir)).Should().Be(uncached);
+        string cacheFile = CacheFiles(scratch).Single();
+        string good = File.ReadAllText(cacheFile);
+        string rulesText;
+        using (var document = JsonDocument.Parse(good))
+            rulesText = document.RootElement.GetProperty("rules").GetString()!;
+        string quotedRules = JsonSerializer.Serialize(rulesText);
+        good.Should().Contain(quotedRules);
+
+        // The same file with the text of other rules, and the tuning file with other bytes of the same length and the
+        // old write time. A run that trusted the cache file would give the names of the old bytes (Dance).
+        File.WriteAllText(cacheFile, good.Replace(quotedRules, JsonSerializer.Serialize(rulesText + "+other"), StringComparison.Ordinal));
+        File.ReadAllText(cacheFile).Should().NotBe(good);
+        SwapKeepingStamp(tuningFile, Bytes(Tuning.Replace(">Wave<!--", ">Xance<!--", StringComparison.Ordinal)));
+        var other = await CliRunner.RunAsync("asm", "check", dir);
+        other.Out.Should().Contain("'Xance'").And.NotContain("'Dance'", "the swapped file names another state");
+
+        (await CliRunner.RunAsync(cache, "asm", "check", dir)).Should().Be(other, "the files are read again");
+
+        // The run wrote the cache file again with the rules of the program, from the bytes that it read.
+        string again = File.ReadAllText(cacheFile);
+        again.Should().Contain(quotedRules).And.NotContain("+other");
+        SwapKeepingStamp(tuningFile, Bytes(Tuning.Replace(">Wave<!--", ">Yance<!--", StringComparison.Ordinal)));
+        (await CliRunner.RunAsync(cache, "asm", "check", dir)).Should().Be(other, "the cache file is good again and is used");
+    }
+
+    /// <summary>Makes each file below <paramref name="folder"/> and the folders read-only (or writable again).</summary>
+    [UnsupportedOSPlatform("windows")]
+    private static void SetReadOnly(string folder, bool readOnly)
+    {
+        var folders = Directory.GetDirectories(folder, "*", SearchOption.AllDirectories).Append(folder)
+            .OrderByDescending(f => f.Length).ToList();
+        var folderMode = UnixFileMode.UserRead | UnixFileMode.UserExecute | (readOnly ? 0 : UnixFileMode.UserWrite);
+        var fileMode = UnixFileMode.UserRead | (readOnly ? 0 : UnixFileMode.UserWrite);
+        if (!readOnly)
+            foreach (var f in folders.AsEnumerable().Reverse())
+                File.SetUnixFileMode(f, folderMode);
+        foreach (var file in Directory.GetFiles(folder, "*", SearchOption.AllDirectories))
+            File.SetUnixFileMode(file, fileMode);
+        if (readOnly)
+            foreach (var f in folders)
+                File.SetUnixFileMode(f, folderMode);
+    }
+
+    [Fact]
+    public async Task Check_OnAReadOnlyUnpackFolder_WorksAndTheSecondRunComesFromTheCache()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("read-only modes are those of Unix");
+            return;
+        }
+        using var scratch = new Scratch();
+        var (dir, machineFile, tuningFile) = Folder(scratch);
+        SetOld(machineFile, tuningFile);
+        var cache = CacheIn(scratch);
+        var uncached = await CliRunner.RunAsync("asm", "check", dir);
+        uncached.ExitCode.Should().Be(0);
+        SetReadOnly(dir, readOnly: true);
+        try
+        {
+            var first = await CliRunner.RunAsync(cache, "asm", "check", dir);
+            first.Should().Be(uncached);
+            first.Err.Should().BeEmpty();
+            CacheFiles(scratch).Should().ContainSingle();
+
+            // Other bytes of the same length and the old write time: only a run that reads the file sees them.
+            SetReadOnly(dir, readOnly: false);
+            SwapKeepingStamp(tuningFile, Bytes(OtherTuning));
+            SetReadOnly(dir, readOnly: true);
+
+            var second = await CliRunner.RunAsync(cache, "asm", "check", dir);
+
+            second.Should().Be(first, "the names come from the cache: a read would find ASM071");
+        }
+        finally
+        {
+            SetReadOnly(dir, readOnly: false);
+        }
+        (await CliRunner.RunAsync("asm", "check", dir)).ExitCode.Should().Be(1, "a read of the swapped file finds ASM071");
+    }
+
+    [Fact]
+    public async Task Check_OnAReadOnlyPackage_WorksAndTheSecondRunComesFromTheCache()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("read-only modes are those of Unix");
+            return;
+        }
+        using var scratch = new Scratch();
+        Directory.CreateDirectory(scratch.PathOf("pkg"));
+        string package = await RawTuningPackageAsync(scratch);
+        string folder = scratch.PathOf("pkg");
+        var cache = CacheIn(scratch);
+        var uncached = await CliRunner.RunAsync("asm", "check", package);
+        uncached.ExitCode.Should().Be(0);
+        SetReadOnly(folder, readOnly: true);
+        try
+        {
+            var first = await CliRunner.RunAsync(cache, "asm", "check", package);
+            first.Should().Be(uncached);
+            first.Err.Should().BeEmpty();
+            CacheFiles(scratch).Should().ContainSingle();
+
+            SetReadOnly(folder, readOnly: false);
+            byte[] bytes = File.ReadAllBytes(package);
+            int at = bytes.AsSpan().IndexOf(Encoding.UTF8.GetBytes(">Wave<!--"));
+            at.Should().BePositive("the tuning is stored raw");
+            Encoding.UTF8.GetBytes(">Xave<!--").CopyTo(bytes, at);
+            SwapKeepingStamp(package, bytes);
+            SetReadOnly(folder, readOnly: true);
+
+            var second = await CliRunner.RunAsync(cache, "asm", "check", package);
+
+            second.Should().Be(first, "the names come from the cache: a read would find ASM071");
+        }
+        finally
+        {
+            SetReadOnly(folder, readOnly: false);
+        }
+        (await CliRunner.RunAsync("asm", "check", package)).ExitCode.Should().Be(1, "a read of the swapped file finds ASM071");
     }
 }
