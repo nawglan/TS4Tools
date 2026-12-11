@@ -207,7 +207,7 @@ public sealed partial class AsmViewerViewModel
         await ApplyAsync((document, _) =>
         {
             document.AddConnection(from, to);
-            return $"added connection '{from}' -> '{to}'";
+            return AsmEditText.Connect(from, to);
         });
     }
 
@@ -217,8 +217,7 @@ public sealed partial class AsmViewerViewModel
         if (connection is null)
             return;
         string from = connection.From, to = connection.To;
-        await ApplyAsync((document, _) =>
-            string.Create(CultureInfo.InvariantCulture, $"removed {document.RemoveConnection(from, to)} connection(s) '{from}' -> '{to}'"));
+        await ApplyAsync((document, _) => AsmEditText.Disconnect(from, to, document.RemoveConnection(from, to)));
     }
 
     /// <summary>Asks for a name, an actor and a clip, adds the state, and selects it.</summary>
@@ -238,7 +237,7 @@ public sealed partial class AsmViewerViewModel
         await ApplyAsync((document, _) =>
         {
             document.AddState(state.Name, state.Actor, state.Clip);
-            return $"added state '{state.Name}' (actor '{state.Actor}', clip '{state.Clip}') with 0 connection(s)";
+            return AsmEditText.AddState(state.Name, state.Actor, state.Clip, 0);
         }, select: state.Name);
     }
 
@@ -256,8 +255,7 @@ public sealed partial class AsmViewerViewModel
         await ApplyAsync((document, _) =>
         {
             int connections = document.CloneState(name, answer.Name, answer.WithConnections);
-            return string.Create(CultureInfo.InvariantCulture,
-                $"cloned state '{name}' as '{answer.Name}' with {connections} connection(s), 0 clip(s) swapped, 0 attribute(s) set");
+            return AsmEditText.CloneState(name, answer.Name, connections, 0, 0);
         }, select: answer.Name);
     }
 
@@ -291,8 +289,7 @@ public sealed partial class AsmViewerViewModel
     {
         if (RefuseEdit() || (question is not null && !await Dialogs.ConfirmAsync(question)))
             return;
-        await ApplyAsync((document, _) =>
-            string.Create(CultureInfo.InvariantCulture, $"removed state '{name}' with {document.RemoveState(name)} connection(s)"));
+        await ApplyAsync((document, _) => AsmEditText.RemoveState(name, document.RemoveState(name)));
     }
 
     /// <summary>
@@ -329,8 +326,7 @@ public sealed partial class AsmViewerViewModel
                 string selector = SelectorName(document, state, element.Parent!);
                 string choice = ChoiceName(element);
                 var edit = document.SetChoiceClip(state, selector, choice, clip, oldClip);
-                return string.Create(CultureInfo.InvariantCulture,
-                    $"state '{state}': choice '{choice}' plays '{clip}' in {edit.Controllers} controller(s)") + CopiesText(edit.Copies);
+                return AsmEditText.SetChoiceClip(state, choice, clip, edit);
             });
             return;
         }
@@ -338,8 +334,7 @@ public sealed partial class AsmViewerViewModel
         {
             string controller = ControllerName(document, state, element);
             var edit = document.SetControllerClip(state, controller, clip);
-            return string.Create(CultureInfo.InvariantCulture,
-                $"state '{state}': controller '{controller}' plays '{clip}' in {edit.Controllers} controller(s)") + CopiesText(edit.Copies);
+            return AsmEditText.SetControllerClip(state, controller, clip, edit);
         });
     }
 
@@ -398,8 +393,7 @@ public sealed partial class AsmViewerViewModel
         if (await Dialogs.AskClipToReplaceAsync("Replace clip", clips) is not { Length: > 0 } oldClip
             || await Dialogs.PickClipAsync(await CreateClipPickerAsync(oldClip)) is not { Length: > 0 } newClip)
             return;
-        await ApplyAsync((document, _) => string.Create(CultureInfo.InvariantCulture,
-            $"clip '{oldClip}' -> '{newClip}' in {document.ReplaceClip(oldClip, newClip, state)} controller(s)"));
+        await ApplyAsync((document, _) => AsmEditText.ReplaceClip(oldClip, newClip, document.ReplaceClip(oldClip, newClip, state)));
     }
 
     /// <summary>A clip picker over the clips of the state machine and of the open package (<see cref="PackageClipNames"/>).</summary>
@@ -423,8 +417,7 @@ public sealed partial class AsmViewerViewModel
             await RefuseAsync("The parameter cannot be empty.");
             return;
         }
-        await ApplyAsync((document, _) => string.Create(CultureInfo.InvariantCulture,
-            $"state '{state}': added a ParameterSelector on '{answer.Parameter}' with {document.AddSelector(state, answer.Parameter, answer.Values)} choice(s)"));
+        await ApplyAsync((document, _) => AsmEditText.AddSelector(state, answer.Parameter, document.AddSelector(state, answer.Parameter, answer.Values)));
     }
 
     /// <summary>
@@ -464,10 +457,7 @@ public sealed partial class AsmViewerViewModel
         await ApplyAsync((document, _) =>
         {
             var edit = document.AddChoice(state, SelectorName(document, state, element), answer.Value, like, clip, oldClip);
-            string what = string.Create(CultureInfo.InvariantCulture, $"state '{state}': added choice '{answer.Value}' (#{edit.Choice})");
-            if (clip is not null)
-                what += string.Create(CultureInfo.InvariantCulture, $", clip '{clip}' in {edit.Controllers} controller(s)");
-            return what + CopiesText(edit.Copies);
+            return AsmEditText.AddChoice(state, answer.Value, edit, clip);
         });
     }
 
@@ -481,7 +471,7 @@ public sealed partial class AsmViewerViewModel
         {
             string name = ChoiceName(element);
             document.RemoveChoice(state, SelectorName(document, state, element.Parent!), name);
-            return $"state '{state}': removed choice '{name}'";
+            return AsmEditText.RemoveChoice(state, name);
         });
     }
 
@@ -496,7 +486,7 @@ public sealed partial class AsmViewerViewModel
         {
             string name = ChoiceName(element);
             int copies = document.UnshareChoice(state, SelectorName(document, state, element.Parent!), name);
-            return $"state '{state}': choice '{name}' has its own content" + CopiesText(copies);
+            return AsmEditText.UnshareChoice(state, name, copies);
         });
     }
 
@@ -508,7 +498,7 @@ public sealed partial class AsmViewerViewModel
         await ApplyAsync((document, _) =>
         {
             document.AddActor(actor.Name, actor.Type);
-            return $"added actor '{actor.Name}' ({actor.Type})";
+            return AsmEditText.AddActor(actor.Name, actor.Type);
         });
     }
 
@@ -530,7 +520,7 @@ public sealed partial class AsmViewerViewModel
         await ApplyAsync((document, _) =>
         {
             document.RemoveActor(name);
-            return $"removed actor '{name}'";
+            return AsmEditText.RemoveActor(name);
         });
     }
 
@@ -546,10 +536,7 @@ public sealed partial class AsmViewerViewModel
         {
             document.AddParameter(answer.Name, answer.Type, labels, defaultValue);
             var parameter = document.Parameters.Last(p => p.Name == answer.Name);
-            string what = $"added parameter '{answer.Name}' ({answer.Type}";
-            if (answer.Type == "enum")
-                what += $": {string.Join(", ", parameter.Labels!)}";
-            return what + (parameter.Default is { } shown ? $"; default {shown})" : ")");
+            return AsmEditText.AddParameter(parameter);
         });
     }
 
@@ -561,7 +548,7 @@ public sealed partial class AsmViewerViewModel
         await ApplyAsync((document, _) =>
         {
             document.RemoveParameter(name);
-            return $"removed parameter '{name}'";
+            return AsmEditText.RemoveParameter(name);
         });
     }
 
@@ -598,14 +585,10 @@ public sealed partial class AsmViewerViewModel
         {
             int attributes = inDocument(document, name, newName);
             int values = instance is { } id ? tuning.Sum(t => inTuning(t, id, name, newName)) : 0;
-            string text = string.Create(CultureInfo.InvariantCulture, $"{what} '{name}' -> '{newName}' in {attributes} attribute(s)");
-            return values > 0 ? text + string.Create(CultureInfo.InvariantCulture, $", {values} tuning value(s)") : text;
+            string text = state ? AsmEditText.RenameState(name, newName, attributes) : AsmEditText.RenameActor(name, newName, attributes);
+            return text + AsmEditText.TuningValuesSuffix(values);
         }, select: state ? newName : null, renamedFrom: state ? name : null);
     }
-
-    /// <summary>The part of a status text that gives the copies of shared content, as on the command line.</summary>
-    private static string CopiesText(int copies) =>
-        copies == 0 ? "" : string.Create(CultureInfo.InvariantCulture, $", {copies} Reference(s) replaced by a copy of the shared content");
 
     /// <summary>The name of the state that holds the element of a tree item.</summary>
     private static string? StateOf(AsmTreeItemViewModel item) => (string?)item.Element.Ancestors("State").LastOrDefault()?.Attribute("name");

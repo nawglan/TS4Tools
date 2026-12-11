@@ -26,6 +26,31 @@ namespace TS4Tools.UI.Tests
         {
             _ = ErrorText.UseFallback(PathRedactor.None);
             UseTempSettingsFile();
+            UseTempCacheFolder();
+        }
+
+        /// <summary>
+        /// The cache folder of the tool in this process (<see cref="Wrappers.AsmTuningCache.FolderVariable"/>).
+        /// </summary>
+        internal static readonly string CacheFolder =
+            Path.Combine(Path.GetTempPath(), "ts4tools-ui-tests-cache-" + Guid.NewGuid().ToString("N"));
+
+        /// <summary>
+        /// Points the cache folder of the tool at a temp folder before any test runs. A main window takes its tuning
+        /// cache from <see cref="Wrappers.AsmTuningCache.DefaultFolder"/>, which is a folder of the user. With this,
+        /// a test that opens a state machine editor and sets no cache of its own writes only to the temp folder.
+        /// </summary>
+        private static void UseTempCacheFolder()
+        {
+            Environment.SetEnvironmentVariable(Wrappers.AsmTuningCache.FolderVariable, CacheFolder);
+            AppDomain.CurrentDomain.ProcessExit += DeleteCacheFolder;
+        }
+
+        private static void DeleteCacheFolder(object? sender, EventArgs e)
+        {
+            try { Directory.Delete(CacheFolder, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         /// <summary>

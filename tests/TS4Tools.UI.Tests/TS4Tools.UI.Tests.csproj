@@ -50,6 +50,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\TS4Tools.UI\TS4Tools.UI.csproj" />
+    <!-- AsmEditTextCrossTests runs the same edit through the command line and through the editor. -->
+    <ProjectReference Include="..\..\src\TS4Tools.Cli\TS4Tools.Cli.csproj" />
     <!-- Built but not referenced: LegacyPluginBridgeTests load it from a plugin folder, like the app's Wrappers folder. -->
     <ProjectReference Include="..\TS4Tools.TestLegacyPlugin\TS4Tools.TestLegacyPlugin.csproj"
                       ReferenceOutputAssembly="false" OutputItemType="LegacyTestPlugin" />
