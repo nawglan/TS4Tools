@@ -198,7 +198,7 @@ public sealed class AsmEditorDialogs : IAsmEditorDialogs
     }
 
     /// <inheritdoc />
-    public Task ShowMessageAsync(string text) => ShowButtonsAsync(text, ["OK"], defaultIndex: 0, cancelIndex: 0);
+    public Task ShowMessageAsync(string text) => ButtonsDialog.ShowMessageAsync(_owner, text, Title);
 
     /// <summary>Shows an <see cref="AsmInputDialog"/>. A clip field opens the clip picker over the input dialog.</summary>
     private Task<IReadOnlyList<string>?> AskAsync(string title, params AsmInputField[] fields)
@@ -209,10 +209,6 @@ public sealed class AsmEditorDialogs : IAsmEditorDialogs
         return dialog.AskAsync(_owner);
     }
 
-    private async Task<int> ShowButtonsAsync(string text, string[] labels, int defaultIndex, int cancelIndex)
-    {
-        var (dialog, result) = ResourceOpsDialogService.BuildButtonsDialog(text, Title, labels, defaultIndex, cancelIndex);
-        await dialog.ShowDialog(_owner);
-        return result();
-    }
+    private Task<int> ShowButtonsAsync(string text, string[] labels, int defaultIndex, int cancelIndex) =>
+        ButtonsDialog.ShowAsync(_owner, text, Title, labels, defaultIndex, cancelIndex);
 }

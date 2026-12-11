@@ -310,11 +310,13 @@ public partial class SettingsWindow : Window
         LoadHelpers();
     }
 
-    private void HelperInfoButton_Click(object? sender, RoutedEventArgs e)
+    // async void: an event handler. It awaits the window, so that a fault reaches the handler of the dispatcher and is
+    // not lost with a task that nothing reads.
+    private async void HelperInfoButton_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: HelperSettingItem item })
         {
-            ShowHelperInfo(item);
+            await ShowHelperInfoAsync(item);
         }
     }
 
@@ -324,29 +326,16 @@ public partial class SettingsWindow : Window
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/Settings/ExternalProgramsDialog.cs lines 117-131
     /// </remarks>
-    private async void ShowHelperInfo(HelperSettingItem item)
+    internal async Task ShowHelperInfoAsync(HelperSettingItem item)
     {
         var info = $"ID: {item.Id}\n";
         info += $"Label: {item.Label}\n";
         info += $"Description: {item.Description}\n";
         info += $"Command: {item.Command}";
 
-        var dialog = new Window
-        {
-            Title = $"Helper: {item.Label}",
-            Width = 400,
-            Height = 200,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            CanResize = false,
-            Content = new TextBlock
-            {
-                Text = info,
-                Margin = new Avalonia.Thickness(16),
-                TextWrapping = Avalonia.Media.TextWrapping.Wrap
-            }
-        };
-
-        await dialog.ShowDialog(this);
+        // The text can be selected and copied (issue #263), as legacy: CopyableMessageBox (legacy_references/
+        // Sims4Tools/s4pi Extras/CustomForms/CopyableMessageBox/CopyableMessageBoxInternal.designer.cs lines 95-103).
+        await ButtonsDialog.ShowMessageAsync(this, info, $"Helper: {item.Label}");
     }
 
     private void SaveHelperSettings()

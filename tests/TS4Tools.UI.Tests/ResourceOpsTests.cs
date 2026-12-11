@@ -27,6 +27,7 @@ public sealed class ResourceOpsTests : IDisposable
     private readonly List<string> _tempFiles = [];
     private readonly FakeDialogService _dialogs = new();
     private readonly FakeResourceOpsDialogService _ops = new();
+    private readonly FakeClipboardService _clipboard = new();
     private readonly MockFileSystemService _fileSystem = new();
 
     public void Dispose()
@@ -45,7 +46,7 @@ public sealed class ResourceOpsTests : IDisposable
     }
 
     private MainWindowViewModel CreateViewModel() =>
-        new(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = _ops };
+        new(_fileSystem, _dialogs, _ => null) { ResourceOpsDialogs = _ops, Clipboard = _clipboard };
 
     private static byte[] StblData(string value)
     {
@@ -244,8 +245,8 @@ public sealed class ResourceOpsTests : IDisposable
 
         await vm.CopyResourceCommand.ExecuteAsync(null);
 
-        _ops.ClipboardPayload.Should().NotBeNull();
-        _ops.ClipboardText.Should().Be("0x220557DA-0x00000000-0x0000000000001111\r\n0x03B33DDF-0x00000000-0x0000000000002222");
+        _clipboard.Resources.Should().NotBeNull();
+        _clipboard.Text.Should().Be("0x220557DA-0x00000000-0x0000000000001111\r\n0x03B33DDF-0x00000000-0x0000000000002222");
 
         var target = DbpfPackage.CreateNew();
         var vm2 = CreateViewModel();
@@ -303,6 +304,98 @@ public sealed class ResourceOpsTests : IDisposable
 
         package.Find(newKey).Should().NotBeNull();
         vm.SelectedResource!.Key.Should().Be(newKey);
+    }
+
+    // Paste Resource pastes only what the clipboard holds (issue #261), as legacy: ResourcePaste
+    // (legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 512-559). The first port also kept the resources of
+    // the last Copy Resource in the view model, and pasted that copy when the clipboard held no resources and no files.
+
+    private async Task<(MainWindowViewModel Vm, DbpfPackage Package)> CopyTheFirstOfTwoResourcesAsync()
+    {
+        var package = DbpfPackage.CreateNew();
+        package.AddResource(StblKey, StblData("a"));
+        package.AddResource(OtherKey, new byte[] { 1, 2, 3 });
+        var vm = CreateViewModel();
+        await vm.AttachPackageAsync(package, "");
+        await SelectAsync(vm, vm.Resources.Single(r => r.Key == StblKey));
+        await vm.CopyResourceCommand.ExecuteAsync(null);
+        _clipboard.Resources.Should().NotBeNull();
+        return (vm, package);
+    }
+
+    /// <summary>Paste Resource added nothing, showed no dialog and says so.</summary>
+    private void NothingWasPasted(MainWindowViewModel vm, DbpfPackage package)
+    {
+        _ops.DetailsShown.Should().BeEmpty();
+        _ops.BatchesShown.Should().BeEmpty();
+        package.Resources.Should().HaveCount(2);
+        vm.StatusMessage.Should().Be("Nothing to paste");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Paste_AfterCopyResourceKey_PastesNothing(bool keyOfTheSameResource)
+    {
+        // The key of the same resource is the hard case: Copy Resource wrote the same text beside the resources, so
+        // the text of the clipboard cannot tell the two copies apart.
+        var (vm, package) = await CopyTheFirstOfTwoResourcesAsync();
+        var key = keyOfTheSameResource ? StblKey : OtherKey;
+        await SelectAsync(vm, vm.Resources.Single(r => r.Key == key));
+        await vm.CopyResourceKeyCommand.ExecuteAsync(null);
+        _clipboard.Resources.Should().BeNull("the clipboard now holds only a key, as text");
+        _clipboard.Text.Should().Be(ResourceDetailsViewModel.FormatKey(key));
+
+        await vm.PasteResourceCommand.ExecuteAsync(null);
+
+        NothingWasPasted(vm, package);
+    }
+
+    [Fact]
+    public async Task Paste_AfterACopyResourceThatFailedAndLeftTheClipboardEmpty_PastesNothing()
+    {
+        var (vm, package) = await CopyTheFirstOfTwoResourcesAsync();
+        await SelectAsync(vm, vm.Resources.Single(r => r.Key == OtherKey));
+        _clipboard.FailNext(nameof(IClipboardService.SetResourcesAsync), new TimeoutException("busy"));
+        await vm.CopyResourceCommand.ExecuteAsync(null);
+        _ops.Messages.Should().ContainSingle().Which.Should().Contain("could not be copied");
+        // The failed write left the clipboard empty.
+        _clipboard.Resources = null;
+        _clipboard.Text = null;
+
+        await vm.PasteResourceCommand.ExecuteAsync(null);
+
+        NothingWasPasted(vm, package);
+    }
+
+    [Fact]
+    public async Task Paste_AfterACopyResourceThatFailedAndLeftTheClipboardAsItWas_PastesWhatTheClipboardHolds()
+    {
+        // The usual failure on Windows (another program holds the clipboard) leaves the content of the clipboard. It
+        // still holds the resource of the copy before, and a paste adds what the clipboard holds, as legacy.
+        var (vm, package) = await CopyTheFirstOfTwoResourcesAsync();
+        await SelectAsync(vm, vm.Resources.Single(r => r.Key == OtherKey));
+        _clipboard.FailNext(nameof(IClipboardService.SetResourcesAsync), new TimeoutException("busy"));
+        await vm.CopyResourceCommand.ExecuteAsync(null);
+        _ops.Messages.Should().ContainSingle().Which.Should().Contain("could not be copied");
+        _clipboard.Resources.Should().NotBeNull("a failed write leaves the content of the clipboard");
+
+        await vm.PasteResourceCommand.ExecuteAsync(null);
+
+        _ops.DetailsShown.Should().ContainSingle().Which.Key.Should().Be(StblKey);
+    }
+
+    [Fact]
+    public async Task Paste_ReadsTheResourcesAndTheFiles_AndNeverTheText()
+    {
+        var (vm, package) = await CopyTheFirstOfTwoResourcesAsync();
+        _clipboard.Resources = null;
+        _clipboard.Calls.Clear();
+
+        await vm.PasteResourceCommand.ExecuteAsync(null);
+
+        _clipboard.Calls.Should().Equal(nameof(IClipboardService.GetResourcesAsync), nameof(IClipboardService.GetFilesAsync));
+        NothingWasPasted(vm, package);
     }
 
     #endregion
@@ -764,7 +857,7 @@ public sealed class ResourceOpsTests : IDisposable
 
         await vm.CopyResourceKeyCommand.ExecuteAsync(null);
 
-        _ops.ClipboardText.Should().Be("0x220557DA-0x00000000-0x0000000000001111");
+        _clipboard.Text.Should().Be("0x220557DA-0x00000000-0x0000000000001111");
     }
 
     [Fact]

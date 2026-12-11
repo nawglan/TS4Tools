@@ -1,7 +1,4 @@
 using Avalonia.Controls;
-using Avalonia.Input;
-using Avalonia.Input.Platform;
-using Avalonia.Layout;
 using Avalonia.Platform.Storage;
 using TS4Tools.Extensions;
 using TS4Tools.UI.ViewModels;
@@ -11,23 +8,15 @@ namespace TS4Tools.UI.Services;
 
 /// <summary>
 /// Avalonia implementation of <see cref="IResourceOpsDialogService"/>: modal dialogs and pickers owned
-/// by the main window, and the system clipboard.
+/// by the main window.
 /// </summary>
 /// <remarks>
 /// Source: legacy_references/Sims4Tools/s4pe/MainForm.Designer.cs lines 191-220 (file dialog titles
-/// and filters) and legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 42-43 (the s4pe
-/// clipboard formats, here a cross-platform application format).
+/// and filters).
 /// </remarks>
 public sealed class ResourceOpsDialogService : IResourceOpsDialogService
 {
     private const string AppName = "TS4Tools";
-
-    /// <summary>
-    /// Clipboard format for copied resources, shared between TS4Tools instances.
-    /// </summary>
-    // Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 42-43 ("x-application/s3pe.batch")
-    private static readonly DataFormat<byte[]> ResourcesFormat =
-        DataFormat.CreateBytesApplicationFormat("ts4tools.resources");
 
     // Source: MainForm.Designer.cs lines 191, 200 ("Exported files (S4_*.*)|S4_*.*|All files (*.*)|*.*")
     private static readonly FilePickerFileType ExportedFilesType = new("Exported files (S4_*.*)") { Patterns = ["S4_*.*"] };
@@ -151,8 +140,9 @@ public sealed class ResourceOpsDialogService : IResourceOpsDialogService
     /// <inheritdoc />
     public async Task<YesNoCancelResult> AskYesNoCancelAsync(string message, string title)
     {
-        var choice = await ShowButtonsAsync(message, title, ["_Yes", "_No", "Cancel"], defaultIndex: 0, cancelIndex: 2);
-        return (YesNoCancelResult)choice;
+        var choice = await ShowButtonsAsync(message, title, ButtonsDialog.YesNoCancelLabels, defaultIndex: 0,
+            cancelIndex: ButtonsDialog.YesNoCancelCancelIndex);
+        return ButtonsDialog.ToYesNoCancel(choice);
     }
 
     /// <inheritdoc />
@@ -167,7 +157,7 @@ public sealed class ResourceOpsDialogService : IResourceOpsDialogService
 
     /// <inheritdoc />
     public Task<int> AskChoiceAsync(string message, string title, IReadOnlyList<string> options, int defaultIndex, int cancelIndex)
-        => ShowButtonsAsync(message, title, [.. options], defaultIndex, cancelIndex);
+        => ShowButtonsAsync(message, title, options, defaultIndex, cancelIndex);
 
     /// <inheritdoc />
     public async Task<bool> ConfirmDbcWarningAsync()
@@ -192,131 +182,13 @@ public sealed class ResourceOpsDialogService : IResourceOpsDialogService
     /// <inheritdoc />
     public async Task ShowMessageAsync(string message, string title)
     {
-        await ShowButtonsAsync(message, title, ["OK"], defaultIndex: 0, cancelIndex: 0);
+        await ButtonsDialog.ShowMessageAsync(GetMainWindow(), message, title);
     }
-
-    /// <inheritdoc />
-    public async Task SetClipboardTextAsync(string text)
-    {
-        // Throws with no clipboard (issue #257): a silent return made the caller report a copy that did not happen.
-        await ClipboardCall.Require(GetMainWindow()?.Clipboard).SetTextAsync(text);
-    }
-
-    /// <inheritdoc />
-    public async Task SetClipboardResourcesAsync(byte[] payload, string keysText)
-    {
-        var clipboard = ClipboardCall.Require(GetMainWindow()?.Clipboard);
-
-        var item = new DataTransferItem();
-        item.Set(ResourcesFormat, payload);
-        item.SetText(keysText);
-        var data = new DataTransfer();
-        data.Add(item);
-        await clipboard.SetDataAsync(data);
-    }
-
-    /// <inheritdoc />
-    public async Task<byte[]?> GetClipboardResourcesAsync()
-    {
-        var clipboard = ClipboardCall.Require(GetMainWindow()?.Clipboard);
-        return await ClipboardCall.ReadOrNoDataAsync(() => clipboard.TryGetValueAsync(ResourcesFormat), null);
-    }
-
-    /// <inheritdoc />
-    public async Task<IReadOnlyList<string>> GetClipboardFilesAsync()
-    {
-        var clipboard = ClipboardCall.Require(GetMainWindow()?.Clipboard);
-        var files = await ClipboardCall.ReadOrNoDataAsync(clipboard.TryGetFilesAsync, null);
-        return files == null ? [] : LocalPaths(files);
-    }
-
-    /// <inheritdoc />
-    public async Task<string?> GetClipboardTextAsync() =>
-        await ClipboardCall.Require(GetMainWindow()?.Clipboard).TryGetTextAsync();
 
     private static List<string> LocalPaths(IEnumerable<IStorageItem> items) => StorageItemPaths.LocalPaths(items);
 
     private static Window? GetMainWindow() => AvaloniaStorageService.Instance.MainWindow;
 
-    /// <summary>
-    /// Shows a modal message with the given buttons. Returns the index of the button pressed
-    /// (or <paramref name="cancelIndex"/> if the window was closed).
-    /// </summary>
-    private static async Task<int> ShowButtonsAsync(string message, string title, string[] labels, int defaultIndex, int cancelIndex)
-    {
-        var owner = GetMainWindow();
-        if (owner == null) return cancelIndex;
-
-        var (dialog, result) = BuildButtonsDialog(message, title, labels, defaultIndex, cancelIndex);
-        await dialog.ShowDialog(owner);
-        return result();
-    }
-
-    /// <summary>
-    /// Builds the window of <see cref="ShowButtonsAsync"/>. <c>Result</c> gives the index of the button pressed, or
-    /// <paramref name="cancelIndex"/> while none was pressed.
-    /// </summary>
-    internal static (Window Dialog, Func<int> Result) BuildButtonsDialog(
-        string message, string title, string[] labels, int defaultIndex, int cancelIndex)
-    {
-        var result = cancelIndex;
-        var dialog = new Window
-        {
-            Title = title,
-            SizeToContent = SizeToContent.WidthAndHeight,
-            MinWidth = 320,
-            CanResize = false,
-            ShowInTaskbar = false,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner
-        };
-
-        var buttons = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Spacing = 8,
-            Margin = new Avalonia.Thickness(0, 16, 0, 0)
-        };
-
-        for (var i = 0; i < labels.Length; i++)
-        {
-            var index = i;
-            var button = new Button
-            {
-                Content = labels[i],
-                MinWidth = 72,
-                IsDefault = i == defaultIndex,
-                IsCancel = i == cancelIndex
-            };
-            button.Click += (_, _) =>
-            {
-                result = index;
-                dialog.Close();
-            };
-            buttons.Children.Add(button);
-        }
-
-        dialog.Content = new StackPanel
-        {
-            Margin = new Avalonia.Thickness(16),
-            Children =
-            {
-                // Selectable and focusable (issue #257): a message can hold text that the user needs, for example
-                // the status that Copy Status Line could not put on the clipboard. Tab reaches the text, Ctrl+A
-                // selects it and Ctrl+C copies it. As legacy: s4pe shows its messages in CopyableMessageBox, whose
-                // text is a read-only TextBox (legacy_references/Sims4Tools/s4pi Extras/CustomForms/
-                // CopyableMessageBox/CopyableMessageBoxInternal.designer.cs lines 95-103).
-                new SelectableTextBlock
-                {
-                    Text = message,
-                    TextWrapping = Avalonia.Media.TextWrapping.Wrap,
-                    MaxWidth = 480,
-                    Focusable = true
-                },
-                buttons
-            }
-        };
-
-        return (dialog, () => result);
-    }
+    private static Task<int> ShowButtonsAsync(string message, string title, IReadOnlyList<string> labels, int defaultIndex, int cancelIndex) =>
+        ButtonsDialog.ShowAsync(GetMainWindow(), message, title, labels, defaultIndex, cancelIndex);
 }

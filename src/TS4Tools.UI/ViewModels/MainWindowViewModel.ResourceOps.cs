@@ -45,21 +45,17 @@ public partial class MainWindowViewModel
     }
 
     private IResourceOpsDialogService? _resourceOpsDialogs;
-    private List<CopiedResource> _copiedResources = [];
     private NotifyCollectionChangedEventHandler? _selectionCollectionHandler;
     private PropertyChangedEventHandler? _selectionPropertyHandler;
 
     /// <summary>
-    /// Dialogs, pickers and clipboard used by the resource operations. Settable so tests can script them.
+    /// Dialogs and pickers used by the resource operations. Settable so tests can script them.
     /// </summary>
     internal IResourceOpsDialogService ResourceOpsDialogs
     {
         get => _resourceOpsDialogs ?? ResourceOpsDialogService.Instance;
         set => _resourceOpsDialogs = value;
     }
-
-    /// <summary>Whether resources have been copied in this session.</summary>
-    public bool HasClipboardResource => _copiedResources.Count > 0;
 
     /// <summary>
     /// Compressed state of the selection: true if all selected are compressed, false if none
@@ -1418,7 +1414,7 @@ public partial class MainWindowViewModel
         if (items.Count != 1) return;
 
         var keyString = ResourceDetailsViewModel.FormatKey(items[0].Key);
-        if (await CopyToClipboardAsync(() => ResourceOpsDialogs.SetClipboardTextAsync(keyString), "The resource key",
+        if (await CopyToClipboardAsync(() => Clipboard.SetTextAsync(keyString), "The resource key",
             "Copy Resource Key", shownText: keyString))
         {
             StatusMessage = $"Copied: {keyString}";
@@ -1430,7 +1426,8 @@ public partial class MainWindowViewModel
     /// </summary>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 1484-1538 (ResourceCopy). The resources
-    /// are kept in-process and put on the system clipboard in a TS4Tools format, with their keys as text.
+    /// are put on the system clipboard in a TS4Tools format, with their keys as text. As legacy, the clipboard holds
+    /// the only copy: the view model keeps none (issue #261).
     /// </remarks>
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task CopyResourceAsync()
@@ -1455,16 +1452,11 @@ public partial class MainWindowViewModel
 
             var keys = string.Join("\r\n", copied.Select(c => ResourceDetailsViewModel.FormatKey(c.Tgin.Key)));
             var payload = ResourceClipboardFormat.Serialize(copied);
-            // The copy of this session is kept only when the clipboard took it: after a copy that the user was told
-            // failed, a paste must not add these resources (issue #257).
-            if (!await CopyToClipboardAsync(() => ResourceOpsDialogs.SetClipboardResourcesAsync(payload, keys),
+            if (!await CopyToClipboardAsync(() => Clipboard.SetResourcesAsync(payload, keys),
                     copied.Count == 1 ? "The resource" : "The resources", "Copy Resource"))
             {
                 return;
             }
-
-            _copiedResources = copied;
-            OnPropertyChanged(nameof(HasClipboardResource));
 
             StatusMessage = copied.Count == 1 ? $"Copied resource: {items[0].TypeName}" : $"Copied {copied.Count} resources";
         }
@@ -1478,63 +1470,64 @@ public partial class MainWindowViewModel
     /// Pastes copied resources (via Resource Details for one, Import Batch for several), or files on the
     /// clipboard.
     /// </summary>
-    /// <remarks>Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 512-559 (ResourcePaste)</remarks>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 512-559 (ResourcePaste). As legacy, the
+    /// command pastes only what the clipboard holds: copied resources, or a list of files.
+    /// <para>The first port also kept the resources of the last Copy Resource in the view model, and pasted that
+    /// copy when the clipboard held no resources and no files. So a paste added resources that the clipboard did not
+    /// hold: after Copy Resource on A and Copy Resource Key on B, it added A (issue #261). That copy is gone. For a
+    /// platform whose clipboard does not give the resources back, the clipboard service has a source that cannot go
+    /// out of date: see <see cref="CopiedResourcesClipboard"/>.</para>
+    /// </remarks>
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task PasteResourceAsync()
     {
         if (_package == null || RefuseWhileBusy()) return;
 
         // A read of the clipboard that cannot run (no clipboard, or the clipboard throws, also with a COM error on
-        // Windows when another program holds it) pastes nothing and tells the user (issue #257). It does not fall back
-        // to the copy of this session: the user may have put something else on the clipboard since (files, or
-        // resources from another window), and a paste of the older copy would add resources that the user did not
-        // ask for. Only a platform that cannot hold that kind of data reads as "none" (ClipboardCall.ReadOrNoDataAsync).
+        // Windows when another program holds it) pastes nothing and tells the user (issue #257). Only a platform that
+        // cannot hold that kind of data reads as "none" (ClipboardCall.ReadOrNoDataAsync).
         // Only the clipboard calls run under the catch: a fault of the deserializer is not a clipboard failure.
         const string title = "Paste Resource";
         const string failureStatus = "Nothing was pasted: the clipboard could not be read";
         byte[]? payload = null;
-        if (!await ReadClipboardAsync(async () => payload = await ResourceOpsDialogs.GetClipboardResourcesAsync(),
+        if (!await ReadClipboardAsync(async () => payload = await Clipboard.GetResourcesAsync(),
                 title, failureStatus))
         {
             return;
         }
 
-        var resources = ResourceClipboardFormat.TryDeserialize(payload);
-        if (resources == null || resources.Count == 0)
+        if (ResourceClipboardFormat.TryDeserialize(payload) is { Count: > 0 } resources)
         {
-            IReadOnlyList<string> files = [];
-            if (!await ReadClipboardAsync(async () => files = await ResourceOpsDialogs.GetClipboardFilesAsync(),
-                    title, failureStatus))
+            if (resources.Count == 1)
             {
-                return;
+                await ImportSingleAsync(resources[0]);
+            }
+            else
+            {
+                await ImportBatchAsync(resources);
             }
 
-            if (files.Count == 1)
-            {
-                await ImportSingleFileAsync(files[0], "Resource->Paste");
-                return;
-            }
-
-            if (files.Count > 1)
-            {
-                await ImportBatchFilesAsync(files, "Resource->Paste");
-                return;
-            }
-
-            // The system clipboard holds no resources and no files: use this session's copy.
-            resources = _copiedResources;
+            return;
         }
 
-        if (resources.Count == 1)
+        IReadOnlyList<string> files = [];
+        if (!await ReadClipboardAsync(async () => files = await Clipboard.GetFilesAsync(), title, failureStatus))
         {
-            await ImportSingleAsync(resources[0]);
+            return;
         }
-        else if (resources.Count > 1)
+
+        if (files.Count == 1)
         {
-            await ImportBatchAsync(resources);
+            await ImportSingleFileAsync(files[0], "Resource->Paste");
+        }
+        else if (files.Count > 1)
+        {
+            await ImportBatchFilesAsync(files, "Resource->Paste");
         }
         else
         {
+            // The clipboard holds no resources and no files.
             StatusMessage = "Nothing to paste";
         }
     }
@@ -3504,7 +3497,7 @@ public partial class MainWindowViewModel
             // The catch of ClipboardCall is broad on purpose (it also takes "no clipboard", issue #257): the list must
             // not be lost to the crash handler. The failure goes in this dialog, not in a message of its own: the
             // dialog comes back with it, because it holds the only copy of the list.
-            if (await ClipboardCall.TryAsync(() => ResourceOpsDialogs.SetClipboardTextAsync(list)) is { } failure)
+            if (await ClipboardCall.TryAsync(() => Clipboard.SetTextAsync(list)) is { } failure)
             {
                 prompt = $"{ClipboardCall.CopyFailed("The list", failure)}\n\n{message}";
                 StatusMessage = $"{ClipboardCall.NotCopied("The list of failed files")}. {exportStatus}";

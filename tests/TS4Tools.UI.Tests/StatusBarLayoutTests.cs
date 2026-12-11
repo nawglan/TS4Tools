@@ -49,7 +49,8 @@ public sealed class StatusBarLayoutTests
             var viewModel = new MainWindowViewModel(new MockFileSystemService(), dialogs, _ => null)
             {
                 ShellSettings = settings,
-                ResourceOpsDialogs = new FakeResourceOpsDialogService()
+                ResourceOpsDialogs = new FakeResourceOpsDialogService(),
+                Clipboard = new FakeClipboardService()
             };
             var window = new MainWindow(viewModel);
             try
@@ -366,11 +367,11 @@ public sealed class StatusBarLayoutTests
             ShownText(status).Should().StartWith("Commit error: the data cannot be written.");
             ToolTip.GetTip(status).Should().Be(lines, "the tooltip has all lines");
 
-            var ops = (FakeResourceOpsDialogService)viewModel.ResourceOpsDialogs;
+            var clipboard = (FakeClipboardService)viewModel.Clipboard;
             var copy = viewModel.CopyStatusCommand.ExecuteAsync(null);
             copy.IsCompleted.Should().BeTrue("the fake clipboard does not wait");
             copy.GetAwaiter().GetResult();
-            ops.ClipboardText.Should().Be(lines, "the copy has all lines");
+            clipboard.Text.Should().Be(lines, "the copy has all lines");
         });
 
     /// <summary>

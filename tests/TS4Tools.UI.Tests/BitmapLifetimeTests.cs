@@ -248,19 +248,6 @@ public sealed class BitmapLifetimeTests
         first.Bitmap.Dispose();
     });
 
-    private sealed class FailingPreviewClipboard : IPreviewClipboard
-    {
-        public Bitmap? Offered { get; private set; }
-
-        public Task SetTextAsync(string text) => Task.FromException(new TimeoutException("busy"));
-
-        public Task SetBitmapAsync(Bitmap bitmap)
-        {
-            Offered = bitmap;
-            return Task.FromException(new TimeoutException("busy"));
-        }
-    }
-
     [Fact]
     public Task MainWindow_CopyPreviewOfAnImage_ClipboardFails_ShowsAMessage_AndTheViewerReleasesTheBitmap() => InSessionAsync(async () =>
     {
@@ -268,14 +255,15 @@ public sealed class BitmapLifetimeTests
         package.AddResource(PngKey, Png(16, 16, SKColors.Red));
         package.AddResource(OtherPngKey, Png(16, 16, SKColors.Blue));
         var ops = new FakeResourceOpsDialogService();
-        var clipboard = new FailingPreviewClipboard();
+        var clipboard = new FakeClipboardService();
+        clipboard.FailNext(nameof(IClipboardService.SetBitmapAsync), new TimeoutException("busy"));
         // Copy Preview reads the preview from the data context of the shown editor view.
         var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(),
             model => new Avalonia.Controls.Border { DataContext = model })
         {
             ShellSettings = new AppSettings(),
             ResourceOpsDialogs = ops,
-            PreviewClipboard = clipboard
+            Clipboard = clipboard
         };
         await vm.AttachPackageAsync(package, "");
         vm.SelectedResource = vm.Resources.Single(r => r.Key == PngKey);
@@ -285,7 +273,7 @@ public sealed class BitmapLifetimeTests
 
         await vm.CopyPreviewCommand.ExecuteAsync(null);
 
-        clipboard.Offered.Should().BeSameAs(bitmap);
+        clipboard.BitmapsOffered.Should().ContainSingle().Which.Should().BeSameAs(bitmap);
         ops.Messages.Should().ContainSingle().Which.Should()
             .StartWith(ClipboardCall.CopyFailed("The image", new TimeoutException("busy")));
         vm.StatusMessage.Should().Be(ClipboardCall.NotCopied("The image"));
@@ -297,24 +285,6 @@ public sealed class BitmapLifetimeTests
         await vm.DisposeAsync();
     });
 
-    /// <summary>A clipboard whose bitmap sets work or fail in the order of <see cref="Failures"/>.</summary>
-    private sealed class SequencedPreviewClipboard : IPreviewClipboard
-    {
-        public Queue<Exception?> Failures { get; } = new();
-
-        public Bitmap? Held { get; private set; }
-
-        public Task SetTextAsync(string text) => Task.CompletedTask;
-
-        public Task SetBitmapAsync(Bitmap bitmap)
-        {
-            // A failed set leaves the old content of the clipboard.
-            if (Failures.Count > 0 && Failures.Dequeue() is { } failure) return Task.FromException(failure);
-            Held = bitmap;
-            return Task.CompletedTask;
-        }
-    }
-
     [Fact]
     public Task MainWindow_CopyPreviewOfAnImage_WorksThenFails_TheClipboardStillServesTheBitmap() => InSessionAsync(async () =>
     {
@@ -322,16 +292,16 @@ public sealed class BitmapLifetimeTests
         package.AddResource(PngKey, Png(16, 16, SKColors.Red));
         package.AddResource(OtherPngKey, Png(16, 16, SKColors.Blue));
         var ops = new FakeResourceOpsDialogService();
-        var clipboard = new SequencedPreviewClipboard();
-        clipboard.Failures.Enqueue(null);
-        clipboard.Failures.Enqueue(new TimeoutException("busy"));
+        // The first copy works and the second one fails. A failed set leaves the old content of the clipboard.
+        var clipboard = new FakeClipboardService();
+        clipboard.FailNext(nameof(IClipboardService.SetBitmapAsync), null, new TimeoutException("busy"));
         // Copy Preview reads the preview from the data context of the shown editor view.
         var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(),
             model => new Avalonia.Controls.Border { DataContext = model })
         {
             ShellSettings = new AppSettings(),
             ResourceOpsDialogs = ops,
-            PreviewClipboard = clipboard
+            Clipboard = clipboard
         };
         await vm.AttachPackageAsync(package, "");
         vm.SelectedResource = vm.Resources.Single(r => r.Key == PngKey);
@@ -342,7 +312,7 @@ public sealed class BitmapLifetimeTests
         await vm.CopyPreviewCommand.ExecuteAsync(null);
         await vm.CopyPreviewCommand.ExecuteAsync(null);
 
-        clipboard.Held.Should().BeSameAs(bitmap);
+        clipboard.Bitmap.Should().BeSameAs(bitmap);
         ops.Messages.Should().ContainSingle("only the second copy failed");
 
         vm.SelectedResource = vm.Resources.Single(r => r.Key == OtherPngKey);

@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using TS4Tools.UI.Services;
+using TS4Tools.UI.Tests.Mocks;
 using Xunit;
 
 namespace TS4Tools.UI.Tests;
@@ -33,18 +34,8 @@ public sealed class ShellHelperTests : IDisposable
         return new HelperManager(_folder);
     }
 
-    private sealed class FakeHelperClipboard(byte[]? result) : IHelperClipboard
-    {
-        public byte[]? Set { get; private set; }
-
-        public Task SetResourceAsync(byte[] data)
-        {
-            Set = data;
-            return Task.CompletedTask;
-        }
-
-        public Task<byte[]?> TryGetResourceAsync() => Task.FromResult(result);
-    }
+    /// <summary>A clipboard on which the helper leaves <paramref name="result"/>.</summary>
+    private static FakeClipboardService HelperClipboard(byte[]? result) => new() { HelperResult = result };
 
     private sealed class SampleResource
     {
@@ -213,12 +204,12 @@ public sealed class ShellHelperTests : IDisposable
     {
         if (OperatingSystem.IsWindows()) return;
         var edited = new byte[] { 9, 9 };
-        var clipboard = new FakeHelperClipboard(edited);
+        var clipboard = HelperClipboard(edited);
 
         var result = await Instance("sh", "-c \"exit 0\"").ExecuteAsync(new byte[] { 1, 2, 3 }, clipboard: clipboard);
 
         result.Success.Should().BeTrue();
-        clipboard.Set.Should().Equal(1, 2, 3);
+        clipboard.HelperDataSet.Should().Equal(1, 2, 3);
         result.ModifiedData.Should().Equal(edited);
     }
 
@@ -227,7 +218,7 @@ public sealed class ShellHelperTests : IDisposable
     {
         if (OperatingSystem.IsWindows()) return;
 
-        var result = await Instance("sh", "-c \"exit 0\"").ExecuteAsync(new byte[] { 1 }, clipboard: new FakeHelperClipboard(null));
+        var result = await Instance("sh", "-c \"exit 0\"").ExecuteAsync(new byte[] { 1 }, clipboard: HelperClipboard(null));
 
         result.Success.Should().BeTrue();
         result.ModifiedData.Should().BeNull();
@@ -239,7 +230,7 @@ public sealed class ShellHelperTests : IDisposable
         if (OperatingSystem.IsWindows()) return;
 
         var result = await Instance("sh", "-c \"exit 0\"", readOnly: true)
-            .ExecuteAsync(new byte[] { 1 }, clipboard: new FakeHelperClipboard(new byte[] { 5 }));
+            .ExecuteAsync(new byte[] { 1 }, clipboard: HelperClipboard(new byte[] { 5 }));
 
         result.Success.Should().BeTrue();
         result.ModifiedData.Should().BeNull();
@@ -250,7 +241,7 @@ public sealed class ShellHelperTests : IDisposable
     {
         if (OperatingSystem.IsWindows()) return;
 
-        var result = await Instance("sh", "-c \"exit 3\"").ExecuteAsync(new byte[] { 1 }, clipboard: new FakeHelperClipboard(new byte[] { 5 }));
+        var result = await Instance("sh", "-c \"exit 3\"").ExecuteAsync(new byte[] { 1 }, clipboard: HelperClipboard(new byte[] { 5 }));
 
         result.Success.Should().BeFalse();
         result.ModifiedData.Should().BeNull();

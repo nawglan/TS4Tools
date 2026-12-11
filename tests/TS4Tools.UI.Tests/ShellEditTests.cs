@@ -1,5 +1,4 @@
 using Avalonia.Controls;
-using Avalonia.Media.Imaging;
 using AwesomeAssertions;
 using TS4Tools.Package;
 using TS4Tools.Privacy;
@@ -24,25 +23,6 @@ public sealed class ShellEditTests
     private static readonly ResourceKey TextKey = new(0x03B33DDF, 0, 0x3333);
     private static readonly ResourceKey StblKey = new(0x220557DA, 0, 0x1111);
 
-    private sealed class FakeClipboard : IPreviewClipboard
-    {
-        public List<string> Texts { get; } = [];
-
-        public List<Bitmap> Bitmaps { get; } = [];
-
-        public Task SetTextAsync(string text)
-        {
-            Texts.Add(text);
-            return Task.CompletedTask;
-        }
-
-        public Task SetBitmapAsync(Bitmap bitmap)
-        {
-            Bitmaps.Add(bitmap);
-            return Task.CompletedTask;
-        }
-    }
-
     private sealed class FakeLauncher(Func<string, string, Task>? onRun = null) : IProcessLauncher
     {
         public List<(string Command, string Arguments)> Runs { get; } = [];
@@ -65,14 +45,14 @@ public sealed class ShellEditTests
         return package;
     }
 
-    private static async Task<(MainWindowViewModel Vm, MockFileSystemService Fs, FakeClipboard Clipboard)> CreateAsync(AppSettings? settings = null, IProcessLauncher? launcher = null, FakeDialogService? dialogs = null)
+    private static async Task<(MainWindowViewModel Vm, MockFileSystemService Fs, FakeClipboardService Clipboard)> CreateAsync(AppSettings? settings = null, IProcessLauncher? launcher = null, FakeDialogService? dialogs = null)
     {
         var fs = new MockFileSystemService();
-        var clipboard = new FakeClipboard();
+        var clipboard = new FakeClipboardService();
         var vm = new MainWindowViewModel(fs, dialogs ?? new FakeDialogService(), model => new Border { DataContext = model })
         {
             ShellSettings = settings ?? new AppSettings(),
-            PreviewClipboard = clipboard,
+            Clipboard = clipboard,
             ProcessLauncher = launcher ?? new FakeLauncher()
         };
         await vm.AttachPackageAsync(CreatePackage(), "");
@@ -108,7 +88,7 @@ public sealed class ShellEditTests
 
         await vm.CopyPreviewCommand.ExecuteAsync(null);
 
-        clipboard.Texts.Should().ContainSingle().Which.TrimEnd().Should().Be("two");
+        clipboard.TextsSet.Should().ContainSingle().Which.TrimEnd().Should().Be("two");
     }
 
     [Fact]
@@ -120,7 +100,7 @@ public sealed class ShellEditTests
 
         await vm.CopyPreviewCommand.ExecuteAsync(null);
 
-        clipboard.Texts.Should().ContainSingle().Which.Should().Contain("line one").And.Contain("line two");
+        clipboard.TextsSet.Should().ContainSingle().Which.Should().Contain("line one").And.Contain("line two");
     }
 
     [Fact]
@@ -132,7 +112,7 @@ public sealed class ShellEditTests
 
         await vm.CopyPreviewCommand.ExecuteAsync(null);
 
-        clipboard.Texts.Should().ContainSingle().Which.Should().Contain("0x0000000000000010: Hello");
+        clipboard.TextsSet.Should().ContainSingle().Which.Should().Contain("0x0000000000000010: Hello");
     }
 
     [Fact]
@@ -142,7 +122,7 @@ public sealed class ShellEditTests
 
         await vm.CopyPreviewCommand.ExecuteAsync(null);
 
-        clipboard.Texts.Should().BeEmpty();
+        clipboard.TextsSet.Should().BeEmpty();
         vm.StatusMessage.Should().Be("Nothing to copy");
     }
 

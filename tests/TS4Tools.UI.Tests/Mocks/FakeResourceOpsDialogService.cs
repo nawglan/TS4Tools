@@ -5,7 +5,8 @@ namespace TS4Tools.UI.Tests.Mocks;
 
 /// <summary>
 /// Scripted <see cref="IResourceOpsDialogService"/> for resource operation tests: dialogs run a callback
-/// (which may edit the dialog state) and pickers/prompts return queued answers. The clipboard is in memory.
+/// (which may edit the dialog state) and pickers/prompts return queued answers. The clipboard has a fake of its own,
+/// <see cref="FakeClipboardService"/>, which can write its calls into <see cref="Calls"/>.
 /// </summary>
 public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
 {
@@ -42,22 +43,6 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     /// <summary>The answers to the next choice prompts, in order; when it is empty, <see cref="ChoiceAnswer"/>.</summary>
     public Queue<int> ChoiceAnswers { get; } = new();
 
-    /// <summary>The errors that the next calls of SetClipboardTextAsync throw, in order; when it is empty, none.</summary>
-    public Queue<Exception> ClipboardTextErrors { get; } = new();
-
-    /// <summary>
-    /// The errors that the next clipboard calls (each write and each read) throw, in order, after
-    /// <see cref="ClipboardTextErrors"/>; when it is empty, none. An <see cref="InvalidOperationException"/> here is
-    /// what the real service throws when there is no clipboard.
-    /// </summary>
-    public Queue<Exception> ClipboardErrors { get; } = new();
-
-    /// <summary>
-    /// The error that the next call of one clipboard method throws, by the name of the method (for example
-    /// <c>nameof(GetClipboardFilesAsync)</c>), before <see cref="ClipboardErrors"/>. Each entry fails one call.
-    /// </summary>
-    public Dictionary<string, Exception> ClipboardErrorsByCall { get; } = [];
-
     public bool DbcWarningAnswer { get; set; } = true;
 
     public int DbcWarningsShown { get; private set; }
@@ -73,19 +58,14 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
     public List<(string Message, string Title, IReadOnlyList<string> Options)> Choices { get; } = [];
 
     /// <summary>
-    /// The name of every dialog, picker and clipboard call, in order. A test that a command does nothing checks that
+    /// The name of every dialog and picker call, in order, and of every clipboard call of a
+    /// <see cref="FakeClipboardService"/> that was made with this list. A test that a command does nothing checks that
     /// no call was added: a picker with an empty queue returns nothing, so its result alone does not show that the
     /// command refused before it.
     /// </summary>
     public List<string> Calls { get; } = [];
 
     public List<string> SuggestedExportNames { get; } = [];
-
-    public string? ClipboardText { get; set; }
-
-    public byte[]? ClipboardPayload { get; set; }
-
-    public IReadOnlyList<string> ClipboardFiles { get; set; } = [];
 
     /// <summary>If set, the Resource Details dialog stays open until this task completes.</summary>
     public Task? DetailsGate { get; set; }
@@ -237,50 +217,5 @@ public sealed class FakeResourceOpsDialogService : IResourceOpsDialogService
         var action = WhileMessageIsShown;
         WhileMessageIsShown = null;
         if (action != null) await action();
-    }
-
-    public Task SetClipboardTextAsync(string text)
-    {
-        Calls.Add(nameof(SetClipboardTextAsync));
-        if (ClipboardErrorsByCall.Remove(nameof(SetClipboardTextAsync), out var byCall)) return Task.FromException(byCall);
-        if (ClipboardTextErrors.Count > 0) return Task.FromException(ClipboardTextErrors.Dequeue());
-        if (ClipboardErrors.Count > 0) return Task.FromException(ClipboardErrors.Dequeue());
-        ClipboardText = text;
-        ClipboardPayload = null;
-        return Task.CompletedTask;
-    }
-
-    public Task SetClipboardResourcesAsync(byte[] payload, string keysText)
-    {
-        Calls.Add(nameof(SetClipboardResourcesAsync));
-        if (ClipboardErrorsByCall.Remove(nameof(SetClipboardResourcesAsync), out var byCall)) return Task.FromException(byCall);
-        if (ClipboardErrors.Count > 0) return Task.FromException(ClipboardErrors.Dequeue());
-        ClipboardPayload = payload;
-        ClipboardText = keysText;
-        return Task.CompletedTask;
-    }
-
-    public Task<byte[]?> GetClipboardResourcesAsync()
-    {
-        Calls.Add(nameof(GetClipboardResourcesAsync));
-        if (ClipboardErrorsByCall.Remove(nameof(GetClipboardResourcesAsync), out var byCall)) return Task.FromException<byte[]?>(byCall);
-        if (ClipboardErrors.Count > 0) return Task.FromException<byte[]?>(ClipboardErrors.Dequeue());
-        return Task.FromResult(ClipboardPayload);
-    }
-
-    public Task<IReadOnlyList<string>> GetClipboardFilesAsync()
-    {
-        Calls.Add(nameof(GetClipboardFilesAsync));
-        if (ClipboardErrorsByCall.Remove(nameof(GetClipboardFilesAsync), out var byCall)) return Task.FromException<IReadOnlyList<string>>(byCall);
-        if (ClipboardErrors.Count > 0) return Task.FromException<IReadOnlyList<string>>(ClipboardErrors.Dequeue());
-        return Task.FromResult(ClipboardFiles);
-    }
-
-    public Task<string?> GetClipboardTextAsync()
-    {
-        Calls.Add(nameof(GetClipboardTextAsync));
-        if (ClipboardErrorsByCall.Remove(nameof(GetClipboardTextAsync), out var byCall)) return Task.FromException<string?>(byCall);
-        if (ClipboardErrors.Count > 0) return Task.FromException<string?>(ClipboardErrors.Dequeue());
-        return Task.FromResult(ClipboardText);
     }
 }

@@ -44,7 +44,14 @@ public static class MainWindowShortcuts
         // context menu of the status) but the gesture cannot: while busy only Escape resolves.
         new(Key.L, CtrlShift, false, vm => vm.CopyStatusCommand),
 
-        // Browser shortcuts (BrowserWidget has the focus in legacy)
+        // Browser shortcuts (BrowserWidget has the focus in legacy).
+        // Planned difference from legacy, in the keys of the copy and paste commands. Legacy
+        // (legacy_references/Sims4Tools/s4pe/MenuBarWidget/MenuBarWidget.Designer.cs): Resource > Copy is Ctrl+Shift+C
+        // (lines 414-419), Resource > Paste is Ctrl+Shift+V (lines 424-429), and Ctrl+C with the focus in the list is
+        // "Copy ResourceKey" of its context menu (lines 886-890). Here Ctrl+C copies the selected resources and
+        // Ctrl+V pastes them, so that the two keys work as the pair that a user of a current desktop program
+        // expects, and Ctrl+Shift+C copies the key. The menus of the application show these keys (MainWindow.axaml),
+        // and Ctrl+Shift+V pastes a key into the filter (MainWindow.axaml.cs).
         new(Key.C, Ctrl, true, vm => vm.CopyResourceCommand, vm => vm.HasSelectedResource),
         new(Key.V, Ctrl, true, vm => vm.PasteResourceCommand, vm => vm.HasOpenPackage),
         new(Key.D, Ctrl, true, vm => vm.DuplicateResourceCommand, vm => vm.HasSelectedResource),

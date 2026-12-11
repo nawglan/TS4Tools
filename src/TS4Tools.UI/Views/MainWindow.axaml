@@ -322,7 +322,13 @@
                               CanUserReorderColumns="True"
                               CanUserSortColumns="True"
                               GridLinesVisibility="None"
-                              HeadersVisibility="Column">
+                              HeadersVisibility="Column"
+                              ClipboardCopyMode="None">
+                        <!-- ClipboardCopyMode None: with its default, the grid takes Ctrl+C itself. It puts the text of the
+                             selected rows on the clipboard and marks the key as handled, so the gesture of Edit > Copy
+                             Resource (Ctrl+C) never ran from the list. The legacy list has no copy of its own either: its
+                             Ctrl+C is a menu shortcut. Which command Ctrl+C runs is a planned difference from legacy: see
+                             the comment at the browser shortcuts in MainWindowShortcuts.cs. -->
                         <!-- Deleted resources stay listed struck out (legacy BrowserWidget.cs line 713) -->
                         <DataGrid.Styles>
                             <Style Selector="DataGridRow.deleted DataGridCell TextBlock">

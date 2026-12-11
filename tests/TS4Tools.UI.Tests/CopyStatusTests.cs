@@ -25,9 +25,10 @@ public sealed class CopyStatusTests
         "so that the status is longer than a window of 1920 pixels can show on one line of the status bar at the bottom.";
 
     private readonly FakeResourceOpsDialogService _ops = new();
+    private readonly FakeClipboardService _clipboard = new();
 
     private MainWindowViewModel CreateViewModel() =>
-        new(new MockFileSystemService(), new FakeDialogService(), _ => null) { ResourceOpsDialogs = _ops };
+        new(new MockFileSystemService(), new FakeDialogService(), _ => null) { ResourceOpsDialogs = _ops, Clipboard = _clipboard };
 
     [Fact]
     public async Task CopyStatus_PutsTheFullStatusOnTheClipboard_AndLeavesTheStatusAsItWas()
@@ -38,7 +39,7 @@ public sealed class CopyStatusTests
         vm.CopyStatusCommand.CanExecute(null).Should().BeTrue();
         await vm.CopyStatusCommand.ExecuteAsync(null);
 
-        _ops.ClipboardText.Should().Be(LongStatus, "the whole text, not the part that the status bar shows");
+        _clipboard.Text.Should().Be(LongStatus, "the whole text, not the part that the status bar shows");
         vm.StatusMessage.Should().Be(LongStatus, "the user may still want to read what was copied");
         _ops.Messages.Should().BeEmpty();
     }
@@ -72,11 +73,11 @@ public sealed class CopyStatusTests
     {
         var vm = CreateViewModel();
         vm.StatusMessage = LongStatus;
-        _ops.ClipboardTextErrors.Enqueue(new TimeoutException("The clipboard is held by another program."));
+        _clipboard.FailNext(nameof(IClipboardService.SetTextAsync), new TimeoutException("The clipboard is held by another program."));
 
         await vm.CopyStatusCommand.ExecuteAsync(null);
 
-        _ops.ClipboardText.Should().BeNull();
+        _clipboard.Text.Should().BeNull();
         _ops.Messages.Should().ContainSingle().Which.Should()
             .Contain("could not be copied").And.Contain("held by another program").And.EndWith(LongStatus);
         vm.StatusMessage.Should().Be(LongStatus);
@@ -93,7 +94,7 @@ public sealed class CopyStatusTests
 
             await vm.CopyStatusCommand.ExecuteAsync(null);
 
-            _ops.ClipboardText.Should().Be("Duplicating...");
+            _clipboard.Text.Should().Be("Duplicating...");
         }
     }
 
@@ -116,6 +117,6 @@ public sealed class CopyStatusTests
 
         (await MainWindowShortcuts.TryExecuteAsync(Key.L, KeyModifiers.Control | KeyModifiers.Shift, vm, null))
             .Should().BeFalse();
-        _ops.Calls.Should().NotContain(nameof(FakeResourceOpsDialogService.SetClipboardTextAsync));
+        _clipboard.Calls.Should().BeEmpty();
     }
 }

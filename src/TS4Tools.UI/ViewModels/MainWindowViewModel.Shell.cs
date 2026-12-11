@@ -1,5 +1,4 @@
 using Avalonia.Controls;
-using Avalonia.Input.Platform;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using TS4Tools.UI.Services;
@@ -447,14 +446,13 @@ public partial class MainWindowViewModel
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2593-2601 (FilterPaste). As legacy, text that is
     /// not a key changes nothing and says nothing. Planned difference from legacy: a read of the clipboard that cannot
     /// run (no clipboard, or the clipboard throws) shows a message, where legacy has no catch and an earlier version
-    /// of this command did nothing (issue #257). The read goes through the clipboard seam of the resource operations,
-    /// so that tests can script it.
+    /// of this command did nothing (issue #257).
     /// </remarks>
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task FilterPasteKeyAsync()
     {
         string? text = null;
-        if (!await ReadClipboardAsync(async () => text = await ResourceOpsDialogs.GetClipboardTextAsync(),
+        if (!await ReadClipboardAsync(async () => text = await Clipboard.GetTextAsync(),
                 "Paste Resource Key", "The filter was not changed: the clipboard could not be read"))
         {
             return;

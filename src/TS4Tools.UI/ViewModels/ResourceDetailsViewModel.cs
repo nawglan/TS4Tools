@@ -135,30 +135,32 @@ public sealed partial class ResourceDetailsViewModel : ViewModelBase
     [ObservableProperty]
     private string _clipboardMessage = string.Empty;
 
-    /// <summary>Copy RK: puts the key on the clipboard through <paramref name="setText"/>.</summary>
+    /// <summary>Copy RK: puts the key on <paramref name="clipboard"/>.</summary>
     /// <remarks>
     /// Source: ResourceDetails.cs lines 214-219 (Copy RK). Planned difference from legacy: legacy calls
     /// Clipboard.SetText with no catch. A copy that cannot run (no clipboard, or the clipboard throws) sets
     /// <see cref="ClipboardMessage"/>, which the dialog shows (issue #257).
     /// </remarks>
-    public async Task CopyKeyAsync(Func<string, Task> setText)
+    public async Task CopyKeyAsync(IClipboardService clipboard)
     {
+        ArgumentNullException.ThrowIfNull(clipboard);
         var key = KeyText;
-        ClipboardMessage = await ClipboardCall.TryAsync(() => setText(key)) is { } failure
+        ClipboardMessage = await ClipboardCall.TryAsync(() => clipboard.SetTextAsync(key)) is { } failure
             ? ClipboardCall.CopyFailed("The key", failure)
             : string.Empty;
     }
 
-    /// <summary>Paste RK: fills the key fields from the text that <paramref name="getText"/> reads.</summary>
+    /// <summary>Paste RK: fills the key fields from the text on <paramref name="clipboard"/>.</summary>
     /// <remarks>
     /// Source: ResourceDetails.cs lines 225-238 (Paste RK). As legacy, text that is not a key changes nothing. Planned
     /// difference from legacy: legacy calls Clipboard.GetText with no catch. A read that cannot run sets
     /// <see cref="ClipboardMessage"/> and leaves the key as it is (issue #257).
     /// </remarks>
-    public async Task PasteKeyAsync(Func<Task<string?>> getText)
+    public async Task PasteKeyAsync(IClipboardService clipboard)
     {
+        ArgumentNullException.ThrowIfNull(clipboard);
         string? text = null;
-        if (await ClipboardCall.TryAsync(async () => text = await getText()) is { } failure)
+        if (await ClipboardCall.TryAsync(async () => text = await clipboard.GetTextAsync()) is { } failure)
         {
             ClipboardMessage = ClipboardCall.ReadFailed(failure);
             return;

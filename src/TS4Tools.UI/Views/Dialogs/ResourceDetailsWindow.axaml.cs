@@ -1,6 +1,5 @@
 using Avalonia.Controls;
 using Avalonia.Input;
-using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.ViewModels;
@@ -67,7 +66,7 @@ public partial class ResourceDetailsWindow : Window
     {
         if (_viewModel != null)
         {
-            await _viewModel.CopyKeyAsync(text => ClipboardCall.Require(Clipboard).SetTextAsync(text));
+            await _viewModel.CopyKeyAsync(AvaloniaClipboardService.Of(this));
         }
     }
 
@@ -76,7 +75,7 @@ public partial class ResourceDetailsWindow : Window
     {
         if (_viewModel != null)
         {
-            await _viewModel.PasteKeyAsync(() => ClipboardCall.Require(Clipboard).TryGetTextAsync());
+            await _viewModel.PasteKeyAsync(AvaloniaClipboardService.Of(this));
         }
     }
 

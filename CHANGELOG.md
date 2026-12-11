@@ -215,6 +215,13 @@ Application (`TS4Tools.UI`), clipboard:
   says that the copy worked. In 0.5.0 a copy with no clipboard did nothing and Copy Resource Key still showed
   "Copied: ...". Copy Resource, Copy Resource Key and Copy Preview did not catch a clipboard error (#257).
 - After a Copy Resource that failed, Paste Resource does not paste the resources of that copy (#257).
+- Ctrl+C with the focus in the resource list runs Edit > Copy Resource, as the menu shows. In 0.5.0 the list took
+  the key itself and put the text of the selected rows on the clipboard, so Copy Resource ran only from the menu.
+  s4pe has other keys: there Ctrl+C in the list copies the resource key, and Ctrl+Shift+C copies the resource.
+- Paste Resource pastes only what the clipboard holds. In 0.5.0, when the clipboard held no resources and no files,
+  it pasted the last Copy Resource of the session, also when the clipboard held other data since then (for example
+  after Copy Resource Key, or a copy in another program). Now it says "Nothing to paste". `MainWindowViewModel` has
+  no `HasClipboardResource` property any more (#261).
 - Paste Resource and the paste of a key into the filter (Ctrl+Shift+V) show a message when they cannot read the
   clipboard, and paste nothing. This is so when there is no clipboard, and when the clipboard gives an error (on
   Windows, for example, when another program holds it). In 0.5.0, Paste Resource pasted the last copy of the session
@@ -226,8 +233,10 @@ Application (`TS4Tools.UI`), clipboard:
   (#257).
 - The text of the messages and the Yes/No/Cancel questions of the main window can be selected and copied. Examples
   are a clipboard failure, an import or export message, "Commit changes to ...?" and "Save now?". Tab moves to the
-  text, Ctrl+A selects it, and Ctrl+C copies it (#257). The messages of the thumbnail helper, of the update check and
-  of the helper information in the settings do not have selectable text yet.
+  text, Ctrl+A selects it, and Ctrl+C copies it (#257). The messages of the thumbnail helper, the "Update Check
+  Failed" message and the helper information in the settings have selectable text too. These three windows now
+  have an OK button and take the size of their text. In 0.5.0 they had a fixed size, and the last two had no
+  button (#263).
 
 Application (`TS4Tools.UI`), the "CLIP IID" button and the FNV Hash Calculator:
 

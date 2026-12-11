@@ -1,5 +1,4 @@
 using Avalonia.Controls;
-using Avalonia.Input.Platform;
 using Avalonia.Platform.Storage;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -2881,7 +2880,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
                 data,
                 item.InstanceName,
                 properties,
-                HelperClipboard,
+                Clipboard,
                 processExited: () => pending ??= BeginExternalEdit());
 
             if (!result.Success)
@@ -3552,6 +3551,15 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     }
 
     /// <summary>
+    /// Shows the "Update Check Failed" message. The text can be selected and copied (issue #263), as legacy:
+    /// CopyableMessageBox (legacy_references/Sims4Tools/s4pi Extras/CustomForms/CopyableMessageBox/
+    /// CopyableMessageBoxInternal.designer.cs lines 95-103).
+    /// </summary>
+    internal static Task ShowUpdateCheckFailedAsync(Window owner, string? errorMessage) =>
+        ButtonsDialog.ShowMessageAsync(owner,
+            $"Failed to check for updates\n{errorMessage ?? "Unknown error"}", "Update Check Failed");
+
+    /// <summary>
     /// Checks for application updates.
     /// </summary>
     /// <remarks>
@@ -3568,28 +3576,13 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         if (!result.Success)
         {
-            var errorDialog = new Window
-            {
-                Title = "Update Check Failed",
-                Width = 400,
-                Height = 150,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                CanResize = false,
-                Content = new StackPanel
-                {
-                    Margin = new Avalonia.Thickness(24),
-                    Spacing = 8,
-                    Children =
-                    {
-                        new TextBlock { Text = "Failed to check for updates", FontWeight = Avalonia.Media.FontWeight.SemiBold },
-                        new TextBlock { Text = result.ErrorMessage ?? "Unknown error", TextWrapping = Avalonia.Media.TextWrapping.Wrap }
-                    }
-                }
-            };
-            await errorDialog.ShowDialog(window);
+            await ShowUpdateCheckFailedAsync(window, result.ErrorMessage);
             return;
         }
 
+        // The two windows below keep their own layout (issue #263 moved only the failure message to ButtonsDialog):
+        // "Update Available" has a button that opens the download page, and the text of both is two fixed lines with
+        // a version number, not an error that a user puts into an issue.
         if (result.UpdateAvailable)
         {
             var updateDialog = new Window

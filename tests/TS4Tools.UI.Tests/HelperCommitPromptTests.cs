@@ -19,13 +19,6 @@ public sealed class HelperCommitPromptTests
 {
     private static readonly ResourceKey Key = new(0x00AA0001, 0, 0x42);
 
-    private sealed class ReturningClipboard(byte[]? result) : IHelperClipboard
-    {
-        public Task SetResourceAsync(byte[] data) => Task.CompletedTask;
-
-        public Task<byte[]?> TryGetResourceAsync() => Task.FromResult(result);
-    }
-
     private static HelperInstance ClipboardHelper() => new(
         new HelperDefinition { Id = "test", Label = "Test helper", Command = "sh", Arguments = "-c \"exit 0\"" },
         Key.ResourceType, 0, 1);
@@ -38,7 +31,7 @@ public sealed class HelperCommitPromptTests
         package.SetCompression(entry, 0x5A42);
         var vm = new MainWindowViewModel(new MockFileSystemService(), dialogs, model => new Border { DataContext = model })
         {
-            HelperClipboard = new ReturningClipboard(helperResult)
+            Clipboard = new FakeClipboardService { HelperResult = helperResult }
         };
         await vm.AttachPackageAsync(package, "");
         vm.SelectedResource = vm.Resources[0];

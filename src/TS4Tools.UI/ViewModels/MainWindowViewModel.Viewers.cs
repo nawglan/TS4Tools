@@ -259,7 +259,7 @@ public partial class MainWindowViewModel
             : null;
         var clipNames = new TaskCompletionSource<IReadOnlyList<string>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var clips = new AsmClipIndex(AsmClipIndex.ClipInstances(package.Resources.Where(r => !r.IsDeleted).Select(r => r.Key)));
-        var viewer = new AsmViewerViewModel(session, item.DisplayKey, clips, dialogs: null, target, editable && target is not null, PreviewClipboard)
+        var viewer = new AsmViewerViewModel(session, item.DisplayKey, clips, dialogs: null, target, editable && target is not null, Clipboard)
         {
             // Never throws: the read always ends the task with a list.
             PackageClipNames = () => clipNames.Task,

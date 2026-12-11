@@ -636,7 +636,7 @@ public sealed class HelperInstance
         ReadOnlyMemory<byte> resourceData,
         string? resourceName = null,
         IReadOnlyDictionary<string, string>? properties = null,
-        IHelperClipboard? clipboard = null,
+        IClipboardService? clipboard = null,
         Action? processExited = null)
     {
         return UsesFileExport
@@ -737,7 +737,7 @@ public sealed class HelperInstance
     private async Task<HelperExecutionResult> ExecuteWithClipboardAsync(
         ReadOnlyMemory<byte> resourceData,
         IReadOnlyDictionary<string, string>? properties,
-        IHelperClipboard? clipboard,
+        IClipboardService? clipboard,
         Action? processExited)
     {
         if (clipboard == null)
@@ -751,7 +751,7 @@ public sealed class HelperInstance
 
         try
         {
-            await clipboard.SetResourceAsync(resourceData.ToArray());
+            await clipboard.SetHelperDataAsync(resourceData.ToArray());
 
             var (cmd, args) = ExpandArgumentList(null, properties);
             var success = await ExecuteProcessAsync(cmd, args);
@@ -767,7 +767,7 @@ public sealed class HelperInstance
 
             if (IsReadOnly) return new HelperExecutionResult { Success = true };
 
-            var result = await clipboard.TryGetResourceAsync();
+            var result = await clipboard.GetHelperDataAsync();
             return new HelperExecutionResult { Success = true, ModifiedData = result };
         }
         catch (Exception ex)
@@ -809,30 +809,6 @@ public sealed class HelperInstance
 
         return process.ExitCode == 0;
     }
-}
-
-/// <summary>
-/// The clipboard a helper without <c>{}</c> in its command line uses to receive the resource and return
-/// the changed resource.
-/// </summary>
-/// <remarks>
-/// Source: legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 176-205 (Clipboard.SetData /
-/// GetData with DataFormats.Serializable) and RunHelper.cs lines 54-117 (the helper reads and clears it,
-/// then puts its result back). The data is a binary clipboard format named
-/// <see cref="HelperClipboardFormat.Name"/>.
-/// <para>Both methods keep the contract of every clipboard seam: see the remarks of <see cref="ClipboardCall"/>.
-/// <see cref="HelperInstance.ExecuteAsync"/> returns a failure as a failed run, which the caller shows in the status
-/// as "Helper error: ..." (issue #257).</para>
-/// </remarks>
-public interface IHelperClipboard
-{
-    /// <summary>Places the resource data on the clipboard.</summary>
-    /// <remarks>Throws as <see cref="ClipboardCall"/> says.</remarks>
-    Task SetResourceAsync(byte[] data);
-
-    /// <summary>Reads resource data from the clipboard, or null when it holds none.</summary>
-    /// <remarks>Throws as <see cref="ClipboardCall"/> says.</remarks>
-    Task<byte[]?> TryGetResourceAsync();
 }
 
 /// <summary>The binary clipboard format used to exchange a resource with helpers.</summary>
