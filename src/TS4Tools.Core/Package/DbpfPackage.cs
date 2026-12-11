@@ -41,6 +41,10 @@ public sealed class DbpfPackage : IMutablePackage
     private uint _indexType;
     private bool _disposed;
 
+    // The handle of the package file, taken once before the first read: ReadFileStamp asks the system about the
+    // handle and does not touch _stream, which another thread can be reading through. Null without a file.
+    private readonly Microsoft.Win32.SafeHandles.SafeFileHandle? _fileHandle;
+
     // Set when an in-place save failed after it started overwriting the backing file: the file then no longer
     // matches the in-memory index, so reading or saving from it would produce garbage. Holds the recovery copy.
     private string? _damagedRecoveryPath;
@@ -60,6 +64,156 @@ public sealed class DbpfPackage : IMutablePackage
     public bool IsDirty { get; private set; }
     /// <summary>Whether the package is read-only.</summary>
     public bool IsReadOnly { get; }
+
+    /// <summary>
+    /// The stamp of the package file when its index was last read (at open, and after a save to its file), or null:
+    /// for a package that was not opened from a file, when the file changed while the index was read, after a save
+    /// that failed while it overwrote the file, after a save that did not give the file a later write time, and
+    /// after <see cref="TrustedFileStamp"/> found another index in the file than the one that was read.
+    /// </summary>
+    internal FileStamp? IndexFileStamp => _indexLook?.Stamp;
+
+    /// <summary>
+    /// The stamp of the open package file now, read through the open handle, or null for a package that was not
+    /// opened from a file. The handle names the file that this package reads, also when another program put a new
+    /// file under <see cref="FilePath"/>.
+    /// </summary>
+    internal FileStamp? ReadFileStamp() => _fileHandle is { } handle ? FileStamp.Of(handle) : null;
+
+    /// <summary>
+    /// The stamp of the package file, when the index in memory is proven to be the index of that file and the file
+    /// cannot change any more without a new stamp. Else null.
+    /// </summary>
+    /// <remarks>
+    /// <para>Legacy has no counterpart. A cache that describes the package file (<c>AsmTuningCache</c> of
+    /// <c>TS4Tools.Wrappers</c>) uses it: what a caller reads through this package after a call that gave a stamp
+    /// is what the file with that stamp holds, as long as later calls give the same stamp.</para>
+    /// <para>The method gives a stamp only when all of this holds. The file that the open handle reads has the
+    /// stamp that it had when the index was read, so no other program changed it in place. The file under
+    /// <see cref="FilePath"/> has that stamp too, so no other program put a new file there. The last write is
+    /// older than <see cref="FileStamp.SettleTime"/>, so a later write must change the stamp. And the index was
+    /// read after that settle time, or the index of the file now has the same bytes as the index that was read.
+    /// The last test covers a package that was opened or saved right after a write: another write in the same
+    /// step of the write time would leave the stamp as it was.</para>
+    /// <para>The method reads the file through the handle and not through the stream of the package, so it is
+    /// safe on any thread while another thread reads resources.</para>
+    /// </remarks>
+    public FileStamp? TrustedFileStamp()
+    {
+        if (FilePath is not { } path || _fileHandle is not { } handle || _indexLook is not { } look)
+            return null;
+        var lookedUtc = DateTime.UtcNow;
+        if (FileStamp.Of(handle) is not { } open || open != look.Stamp
+            || FileStamp.Of(path) is not { } named || named != look.Stamp
+            || !look.Stamp.IsSettledAt(lookedUtc))
+            return null;
+        if (look.Proven)
+            return look.Stamp;
+
+        // The index was read less than the settle time after the last write. The file is settled now, so one
+        // comparison of the index bytes decides for as long as the stamp stays.
+        if (!IndexOfFileIs(handle, look))
+        {
+            Interlocked.CompareExchange(ref _indexLook, null, look);
+            return null;
+        }
+        Interlocked.CompareExchange(ref _indexLook, look with { Digest = null }, look);
+        return look.Stamp;
+    }
+
+    /// <summary>
+    /// What the package knows about its file from the last read of the index. An object that is replaced as a
+    /// whole, so that a reader on another thread never sees half of a change.
+    /// </summary>
+    /// <param name="Stamp">The stamp of the file, the same before and after the read.</param>
+    /// <param name="IndexPosition">The position of the index that was read.</param>
+    /// <param name="IndexSize">The size of the index that was read, in bytes.</param>
+    /// <param name="Digest">
+    /// Null when the index in memory is proven to be the index of a file with this stamp (see <see cref="Proven"/>).
+    /// Else the SHA-256 of the header and the index as read (<see cref="DigestOf"/>), which
+    /// <see cref="TrustedFileStamp"/> compares with the file after the settle time. A digest and not the bytes,
+    /// because the index of a large package is several megabytes.
+    /// </param>
+    private sealed record IndexLook(FileStamp Stamp, int IndexPosition, int IndexSize, byte[]? Digest)
+    {
+        /// <summary>
+        /// True when the index in memory is proven to be the index of a file with this stamp: the file was settled
+        /// when the index was read, or <see cref="TrustedFileStamp"/> compared the index bytes after the settle
+        /// time. The one sign of it is that no digest is left to compare.
+        /// </summary>
+        public bool Proven => Digest is null;
+    }
+
+    private IndexLook? _indexLook;
+
+    private static byte[] DigestOf(ReadOnlySpan<byte> header, ReadOnlySpan<byte> index)
+    {
+        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        hash.AppendData(header);
+        hash.AppendData(index);
+        return hash.GetHashAndReset();
+    }
+
+    /// <summary>
+    /// Reads the header and the index of the file again, through the handle, and compares them with the digest of
+    /// what the package read.
+    /// </summary>
+    private static bool IndexOfFileIs(Microsoft.Win32.SafeHandles.SafeFileHandle handle, IndexLook look)
+    {
+        if (look.Digest is not { } digest)
+            return false;
+        try
+        {
+            var header = new byte[PackageLimits.HeaderSize];
+            var index = new byte[look.IndexSize];
+            return ReadFully(handle, header, 0) && ReadFully(handle, index, look.IndexPosition)
+                && DigestOf(header, index).AsSpan().SequenceEqual(digest);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ObjectDisposedException)
+        {
+            return false;
+        }
+    }
+
+    private static bool ReadFully(Microsoft.Win32.SafeHandles.SafeFileHandle handle, Span<byte> buffer, long offset)
+    {
+        int done = 0;
+        while (done < buffer.Length)
+        {
+            int read = RandomAccess.Read(handle, buffer[done..], offset + done);
+            if (read == 0)
+                return false;
+            done += read;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Records the state of the file for the index that was just read. <paramref name="before"/> and
+    /// <paramref name="lookedUtc"/> were taken before the read of the header.
+    /// </summary>
+    /// <param name="before">The stamp of the file before the read, or null.</param>
+    /// <param name="lookedUtc">The time before <paramref name="before"/> was taken.</param>
+    /// <param name="index">The index that was read: its position and its bytes (none for a package with no index).</param>
+    /// <param name="replaces">
+    /// The stamp that the file had before a save wrote it, or null at open. A save must give the file a later
+    /// write time, or it gives no look: a stamp with a write time that did not move forward does not tell the new
+    /// bytes from older ones (those before this save, or those of an earlier save with the same length). A file
+    /// system that sets the write time only when the writing handle closes leaves it as it was for each save of
+    /// an open package.
+    /// </param>
+    private void RecordIndexLook(FileStamp? before, DateTime lookedUtc, (int Position, byte[] Bytes) index, FileStamp? replaces = null)
+    {
+        if (before is not { } first || ReadFileStamp() is not { } after || first != after
+            || (replaces is { } old && first.WriteTimeUtcTicks <= old.WriteTimeUtcTicks))
+        {
+            _indexLook = null;
+            return;
+        }
+        // The digest is needed only for a file that was not settled at the read: TrustedFileStamp compares it later.
+        _indexLook = new IndexLook(first, index.Position, index.Bytes.Length,
+            first.IsSettledAt(lookedUtc) ? null : DigestOf(_header, index.Bytes));
+    }
 
     /// <summary>
     /// Gets or sets the registry used to resolve resource wrappers in <see cref="GetResourceAsync(IResourceIndexEntry, CancellationToken)"/>.
@@ -249,6 +403,7 @@ public sealed class DbpfPackage : IMutablePackage
         FilePath = filePath;
         IsReadOnly = isReadOnly;
         _leaveOpen = leaveOpen;
+        _fileHandle = filePath is not null && stream is FileStream file ? file.SafeFileHandle : null;
     }
 
     /// <summary>
@@ -317,6 +472,8 @@ public sealed class DbpfPackage : IMutablePackage
     {
         if (_stream == null) return;
 
+        var lookedUtc = DateTime.UtcNow;
+        var before = ReadFileStamp();
         _stream.Position = 0;
 
         // Read header
@@ -325,7 +482,8 @@ public sealed class DbpfPackage : IMutablePackage
         ValidateHeader();
 
         // Read index
-        await ReadIndexAsync(cancellationToken).ConfigureAwait(false);
+        var index = await ReadIndexAsync(cancellationToken).ConfigureAwait(false);
+        RecordIndexLook(before, lookedUtc, index);
         OnResourceIndexInvalidated();
     }
 
@@ -371,9 +529,10 @@ public sealed class DbpfPackage : IMutablePackage
                 $"Invalid index count: {indexCount}. Max allowed: {PackageLimits.MaxResourceCount}");
     }
 
-    private async Task ReadIndexAsync(CancellationToken cancellationToken)
+    /// <returns>The position and the bytes of the index that was read: no bytes for a package with no index.</returns>
+    private async Task<(int Position, byte[] Bytes)> ReadIndexAsync(CancellationToken cancellationToken)
     {
-        if (_stream == null) return;
+        if (_stream == null) return (0, []);
 
         // Always start from an empty index: this is also used to re-sync after an
         // in-place save, where an empty package must not keep stale entries.
@@ -386,7 +545,7 @@ public sealed class DbpfPackage : IMutablePackage
 
         // Source: legacy_references/Sims4Tools/s4pi/Package/PackageIndex.cs lines 52-53
         if (indexPosition == 0)
-            return;
+            return (0, []);
 
         // Validate index position
         if (indexPosition < PackageLimits.HeaderSize || indexPosition > _stream.Length)
@@ -406,7 +565,7 @@ public sealed class DbpfPackage : IMutablePackage
         // An index with no entries may legitimately be empty on disk.
         if (indexSize < 4)
         {
-            if (indexCount == 0) return;
+            if (indexCount == 0) return (0, []);
             throw new PackageFormatException($"Invalid index size: {indexSize} for {indexCount} entries.");
         }
 
@@ -470,6 +629,7 @@ public sealed class DbpfPackage : IMutablePackage
             _resources.Add(entry);
             offset += entrySize;
         }
+        return (indexPosition, indexData);
     }
 
     private void InitializeHeader(int major, int minor)
@@ -587,6 +747,25 @@ public sealed class DbpfPackage : IMutablePackage
 
         // Awaits the reader directly, and not GetResourceDataWithRepairAsync: one async layer fewer per read.
         return (await ReadResourceAsync(rie, cancellationToken).ConfigureAwait(false)).Data;
+    }
+
+    /// <summary>
+    /// Tells if a resource differs in memory from what the package file holds at the place of its index entry: its
+    /// data is held in memory (it was added or replaced and not saved yet), or it was given another key and not saved yet. A
+    /// change of the compression type or of the deleted mark does not count: the key and the data are still those
+    /// of the file.
+    /// </summary>
+    /// <remarks>
+    /// Legacy has no counterpart. A cache that describes the package file (<c>AsmTuningCache</c> of
+    /// <c>TS4Tools.Wrappers</c>) holds a record for each resource by the key that the file gives it. A caller must
+    /// read a resource for which this method gives true itself, and must not ask the cache about it.
+    /// </remarks>
+    /// <param name="entry">The resource entry.</param>
+    /// <exception cref="ArgumentException">The entry is not from this package.</exception>
+    public bool IsChangedInMemory(IResourceIndexEntry entry)
+    {
+        var own = OwnEntry(entry);
+        return own.ResourceData.HasValue || own.StoredKey != own.Key;
     }
 
     /// <summary>
@@ -956,6 +1135,8 @@ public sealed class DbpfPackage : IMutablePackage
 
             // From here on the original file is being overwritten: no cancellation, and on failure keep the
             // complete new image in the temp file so the user can recover it.
+            var replaced = ReadFileStamp();
+            _indexLook = null;
             try
             {
                 BeforeOverwriteForTesting?.Invoke();
@@ -984,6 +1165,8 @@ public sealed class DbpfPackage : IMutablePackage
 
             // Re-read header to sync internal state
             // Source: s4pi/Package/Package.cs lines 81-82
+            var writtenUtc = DateTime.UtcNow;
+            var written = ReadFileStamp();
             _stream.Position = 0;
             await ReadExactlyAsync(_stream, _header, "header after save", CancellationToken.None).ConfigureAwait(false);
             ValidateHeader();
@@ -993,7 +1176,8 @@ public sealed class DbpfPackage : IMutablePackage
             // and cached data are cleared. Without this, later reads (and a second save)
             // would use stale offsets into the rewritten file.
             // Source: s4pi/Package/Package.cs lines 81-86 (index = null; re-read on demand)
-            await ReadIndexAsync(CancellationToken.None).ConfigureAwait(false);
+            var savedIndex = await ReadIndexAsync(CancellationToken.None).ConfigureAwait(false);
+            RecordIndexLook(written, writtenUtc, savedIndex, replaced);
 
             IsDirty = false;
             OnResourceIndexInvalidated();

@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using TS4Tools.Wrappers;
 using Xunit;
 
 namespace TS4Tools.Cli.Tests;
@@ -13,17 +14,17 @@ namespace TS4Tools.Cli.Tests;
 /// </summary>
 public class AsmCommandTests
 {
-    private const uint AsmType = 0x02D5DF13;
+    internal const uint AsmType = 0x02D5DF13;
     private const uint ClipType = 0x6B20C4F3;
     private const uint AnimationTuningType = 0xEE17C6AD;
 
-    private static readonly ResourceKey AsmKey = new(AsmType, 0, 0x0123456789ABCDEF);
-    private static readonly ResourceKey TuningKey = new(AnimationTuningType, 0, 0x11);
+    internal static readonly ResourceKey AsmKey = new(AsmType, 0, 0x0123456789ABCDEF);
+    internal static readonly ResourceKey TuningKey = new(AnimationTuningType, 0, 0x11);
 
     // FNV-64 of "a_wave_x", the hash that the game looks a clip up by.
-    private static readonly ResourceKey ClipKey = new(ClipType, 0, TS4Tools.Wrappers.Hashing.FnvHash.Fnv64Lower("a_wave_x"));
+    internal static readonly ResourceKey ClipKey = new(ClipType, 0, TS4Tools.Wrappers.Hashing.FnvHash.Fnv64Lower("a_wave_x"));
 
-    private const string Machine = """
+    internal const string Machine = """
         <?xml version="1.0" encoding="utf-8"?>
         <ASM name="Test_Wave" dcc="sage">
           <Actor name="x" type="Sim" master="true" virtual="false" />
@@ -37,7 +38,7 @@ public class AsmCommandTests
         </ASM>
         """;
 
-    private const string Tuning = """
+    internal const string Tuning = """
         <?xml version="1.0" encoding="utf-8"?>
         <I c="AnimationElement" i="animation" m="animation.animation_element" n="Test:Wave" s="17">
           <T n="actor_name">x</T>
@@ -46,7 +47,7 @@ public class AsmCommandTests
         </I>
         """;
 
-    private static byte[] Bytes(string text) => Encoding.UTF8.GetBytes(text.ReplaceLineEndings("\r\n"));
+    internal static byte[] Bytes(string text) => Encoding.UTF8.GetBytes(text.ReplaceLineEndings("\r\n"));
 
     private static Task<string> PackageAsync(Scratch scratch, string machine, string tuning = Tuning, string name = "in.package") =>
         TestPackages.CreateAsync(scratch.PathOf(name),
@@ -57,7 +58,7 @@ public class AsmCommandTests
         ]);
 
     /// <summary>An unpack folder (<c>resources/</c> with key-named files) that holds the state machine and its tuning.</summary>
-    private static (string Dir, string MachineFile, string TuningFile) Folder(Scratch scratch, string machine = Machine, string tuning = Tuning)
+    internal static (string Dir, string MachineFile, string TuningFile) Folder(Scratch scratch, string machine = Machine, string tuning = Tuning)
     {
         string dir = scratch.PathOf("work");
         string resources = Path.Combine(dir, "resources");
@@ -82,6 +83,69 @@ public class AsmCommandTests
         run.Out.Should().Contain("ASM060", "the test key is not the hash of the name");
         run.Out.Should().Contain("Tuning references: 1, of which 0 name a state machine outside the checked paths");
         run.Out.Should().Contain("Clips: 1 name(s), 1 in the checked paths");
+    }
+
+    [Fact]
+    public async Task Check_APackageThatAnotherProgramHoldsOpenForWriting_IsStillRead()
+    {
+        // The application keeps an open package open for writing (DbpfPackage.OpenAsync with readWrite, which shares
+        // read and write). 'asm' first reads four bytes of the path to tell a package from a file. On Windows that
+        // read was refused when it did not share write access, so a check of a package that is open in the
+        // application stopped with an error. Linux and macOS do not refuse a read for this share mode, so there this
+        // test also passed before the fix.
+        using var scratch = new Scratch();
+        string package = await PackageAsync(scratch, Machine);
+        await using var held = new FileStream(package, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+
+        var check = await CliRunner.RunAsync("asm", "check", package);
+        check.ExitCode.Should().Be(0, check.Out + check.Err);
+        check.Err.Should().NotContain("error:");
+        check.Out.Should().Contain("Checked 1 state machine(s)");
+
+        var list = await CliRunner.RunAsync("asm", "list", package);
+        list.ExitCode.Should().Be(0, list.Out + list.Err);
+        list.Out.Should().Contain("Test_Wave");
+    }
+
+    [Fact]
+    public async Task Check_AFolderWithFilesThatAnotherProgramHoldsOpenForWriting_IsStillRead_WithAndWithoutTheCache()
+    {
+        // The same rule for the loose files of a folder: the state machine, the tuning, and a file that is no
+        // resource at all (here a package that lies in the folder, as in a mod folder that is checked as a folder).
+        // On Windows a read that does not share write access is refused for each of them. With the tuning cache, a
+        // second run does not open the files that the cache knows, so without the rule a cold run failed where a
+        // warm run passed: the result depended on the cache. Linux and macOS do not refuse a read for this share
+        // mode, so there this test also passed before the fix.
+        using var scratch = new Scratch();
+        var (dir, machineFile, tuningFile) = Folder(scratch);
+        string inner = Path.Combine(Path.GetDirectoryName(machineFile)!, "inner.package");
+        File.Copy(await PackageAsync(scratch, Machine), inner);
+        foreach (string file in Directory.GetFiles(Path.GetDirectoryName(machineFile)!))
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddHours(-1));
+        var held = new[] { machineFile, tuningFile, inner }
+            .Select(f => new FileStream(f, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite)).ToList();
+        try
+        {
+            var none = await CliRunner.RunAsync("asm", "check", dir);
+            none.ExitCode.Should().Be(0, none.Out + none.Err);
+            none.Err.Should().NotContain("error:");
+            none.Out.Should().Contain("Checked 1 state machine(s)").And.Contain("Tuning references: 1");
+
+            var cache = new AsmTuningCache(scratch.PathOf("cache"));
+            var cold = await CliRunner.RunAsync(cache, "asm", "check", dir);
+            var warm = await CliRunner.RunAsync(cache, "asm", "check", dir);
+            foreach (var run in new[] { cold, warm })
+            {
+                run.ExitCode.Should().Be(none.ExitCode, run.Out + run.Err);
+                run.Out.Should().Be(none.Out);
+                run.Err.Should().Be(none.Err);
+            }
+        }
+        finally
+        {
+            foreach (var stream in held)
+                await stream.DisposeAsync();
+        }
     }
 
     [Fact]
@@ -575,6 +639,58 @@ public class AsmCommandTests
     }
 
     [Fact]
+    public async Task Check_TwoStateMachineFilesWithOneInstance_ReportsTheTuningOfEachFile()
+    {
+        // GitHub issue 273. An unpack folder can hold a copy beside the original (the same key, with ".1" in the
+        // name). Tuning names a state machine by its instance, so it names both files. An edit of the copy checks
+        // the copy against the tuning, and 'asm check' must judge the same file by the same rule: it reports the
+        // findings of each file, and names the file.
+        using var scratch = new Scratch();
+        var (dir, machineFile, tuningFile) = Folder(scratch);
+        string copy = Path.Combine(Path.GetDirectoryName(machineFile)!, "02D5DF13_00000000_0123456789ABCDEF.1.jazz");
+        File.WriteAllBytes(copy, Bytes(Machine.Replace("\"Wave\"", "\"Greet\"")));
+
+        var run = await CliRunner.RunAsync("asm", "check", dir);
+
+        run.ExitCode.Should().Be(1, run.Out + run.Err);
+        string line = run.Out.Split('\n').Single(l => l.Contains("ASM071")).TrimEnd();
+        line.Should().StartWith(tuningFile + "(")
+            .And.EndWith($"error ASM071: state 'Wave' is not a state of state machine 'Test_Wave' (state machine {copy})");
+        run.Out.Should().Contain("Checked 2 state machine(s) (2 XML, 0 binary): 1 error(s)");
+        run.Out.Should().Contain("Tuning references: 1, of which 0 name a state machine outside the checked paths");
+
+        var json = await CliRunner.RunAsync("asm", "check", dir, "--json");
+        using var doc = JsonDocument.Parse(json.Out);
+        var issue = doc.RootElement.GetProperty("issues").EnumerateArray().Single(i => i.GetProperty("rule").GetString() == "ASM071");
+        issue.GetProperty("source").GetString().Should().Be(tuningFile);
+        issue.GetProperty("message").GetString().Should().Be("state 'Wave' is not a state of state machine 'Test_Wave'");
+        issue.GetProperty("stateMachine").GetString().Should().Be(copy);
+
+        // The edit of the copy and the check agree: with the state back, neither reports the tuning.
+        var edit = await CliRunner.RunAsync("asm", "rename-state", dir, "Greet", "Wave", "--asm", Path.GetFileName(copy), "--no-tuning");
+        edit.ExitCode.Should().Be(0, edit.Out + edit.Err);
+        (await CliRunner.RunAsync("asm", "check", dir)).Out.Should().NotContain("ASM071");
+    }
+
+    [Fact]
+    public async Task Check_Json_OfOneStateMachine_NamesItForATuningFinding_AndTheTextLineDoesNot()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, _) = Folder(scratch, tuning: Tuning.Replace("Wave<!--the only state-->", "Dance"));
+
+        var text = await CliRunner.RunAsync("asm", "check", dir);
+        text.Out.Split('\n').Single(l => l.Contains("ASM071")).TrimEnd()
+            .Should().EndWith("error ASM071: state 'Dance' is not a state of state machine 'Test_Wave'");
+
+        var json = await CliRunner.RunAsync("asm", "check", dir, "--json");
+        using var doc = JsonDocument.Parse(json.Out);
+        var issues = doc.RootElement.GetProperty("issues").EnumerateArray().ToList();
+        issues.Single(i => i.GetProperty("rule").GetString() == "ASM071").GetProperty("stateMachine").GetString().Should().Be(machineFile);
+        issues.Where(i => i.GetProperty("rule").GetString() != "ASM071").Select(i => i.TryGetProperty("stateMachine", out _))
+            .Should().NotBeEmpty().And.OnlyContain(has => !has);
+    }
+
+    [Fact]
     public async Task Check_Json_HasTheSummaryAndTheIssues()
     {
         using var scratch = new Scratch();
@@ -780,6 +896,43 @@ public class AsmCommandTests
     }
 
     [Fact]
+    public async Task ARefusalForTuningErrorsOnly_NamesTheTuningAndNoTuning()
+    {
+        using var scratch = new Scratch();
+        var (dir, machineFile, tuningFile) = Folder(scratch);
+
+        var refused = await CliRunner.RunAsync("asm", "remove-state", dir, "Wave");
+
+        refused.ExitCode.Should().Be(1, refused.Out + refused.Err);
+        string[] lines = refused.Err.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        int notWritten = Array.FindIndex(lines, l => l.EndsWith("not written (give --force to write it)", StringComparison.Ordinal));
+        notWritten.Should().BeGreaterThanOrEqualTo(0);
+        lines[notWritten + 1].Should().EndWith(
+            ": these errors come from the tuning files of the folder. Change the tuning, or give --no-tuning to skip the check.");
+        File.ReadAllBytes(machineFile).Should().Equal(Bytes(Machine));
+        File.ReadAllBytes(tuningFile).Should().Equal(Bytes(Tuning));
+
+        var forced = await CliRunner.RunAsync("asm", "remove-state", dir, "Wave", "--force");
+        forced.Err.Should().NotContain("--no-tuning");
+    }
+
+    [Fact]
+    public void TuningRefusalLine_IsMadeForTuningErrorsOnly_AndForMixedErrors()
+    {
+        // No single edit of the tool adds a state machine error and a tuning error at once with these fixtures
+        // (a rename changes the tuning with the state machine), so the text is built from the added errors.
+        string[] machineOnly = ["ASM030: parameter 'y:age' is defined more than once"];
+        string[] tuningOnly = ["ASM071: t.xml: state 'Wave' is not a state of state machine 'Test_Wave'", "ASM072: t.xml: x"];
+        string[] mixed = [.. machineOnly, .. tuningOnly];
+
+        TS4Tools.Cli.Commands.AsmCommand.TuningRefusalLine("s", machineOnly).Should().BeNull();
+        TS4Tools.Cli.Commands.AsmCommand.TuningRefusalLine("s", tuningOnly).Should().Be(
+            "error: s: these errors come from the tuning files of the folder. Change the tuning, or give --no-tuning to skip the check.");
+        TS4Tools.Cli.Commands.AsmCommand.TuningRefusalLine("s", mixed).Should().Be(
+            "error: s: the ASM071 and ASM072 errors come from the tuning files of the folder. Change the tuning, or give --no-tuning to skip the check of the tuning.");
+    }
+
+    [Fact]
     public async Task ATuningErrorThatWasThereBeforeTheEdit_DoesNotRefuseTheEdit()
     {
         using var scratch = new Scratch();
@@ -821,6 +974,8 @@ public class AsmCommandTests
 
         refused.ExitCode.Should().Be(1);
         refused.Err.Should().Contain("the edit adds: ASM030").And.Contain("not written");
+        refused.Err.Should().NotContain("--no-tuning", "a refusal with state machine errors only has no tuning line");
+        refused.Err.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().HaveCount(2);
         File.ReadAllBytes(machineFile).Should().Equal(Bytes(machine));
         File.ReadAllBytes(tuningFile).Should().Equal(Bytes(Tuning), "the tuning names actor x: a refused rename writes neither file");
 

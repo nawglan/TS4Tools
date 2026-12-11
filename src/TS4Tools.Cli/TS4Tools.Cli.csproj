@@ -34,6 +34,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="TS4Tools.Cli.Tests" />
+    <!-- AsmEditTextCrossTests runs a command line edit next to the same edit of the state machine editor. -->
+    <InternalsVisibleTo Include="TS4Tools.UI.Tests" />
   </ItemGroup>
 
 </Project>

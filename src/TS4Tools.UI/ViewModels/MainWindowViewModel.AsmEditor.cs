@@ -57,6 +57,15 @@ public partial class MainWindowViewModel
     /// <summary>For tests: ends when the last editor that the command opened has its tuning and its clip names.</summary>
     internal Task AsmTuningTask { get; private set; } = Task.CompletedTask;
 
+    /// <summary>
+    /// The cache of the tuning and of the clip names of a package file (GitHub issue 270): the read for an editor
+    /// skips the resources that the cache describes. Tests set their own folder, or <see cref="AsmTuningCache.None"/>.
+    /// </summary>
+    internal AsmTuningCache AsmCache { get; set; } = new(AsmTuningCache.DefaultFolder());
+
+    /// <summary>For tests: the keys of the resources whose data the last read for an editor read, in read order.</summary>
+    internal IReadOnlyList<ResourceKey> LastAsmReadKeys { get; private set; } = [];
+
     /// <summary>A window that the user closed leaves the list of the open editors.</summary>
     internal void OnAsmEditorClosed(AsmViewerViewModel viewModel) =>
         _asmEditors.RemoveAll(e => ReferenceEquals(e.ViewModel, viewModel));
@@ -172,7 +181,7 @@ public partial class MainWindowViewModel
         IReadOnlyList<string> names = [];
         try
         {
-            if (await ReadAsmResourcesWithNoSaveAsync(packageSession) is not { } read)
+            if (await ReadAsmResourcesWithNoSaveAsync(packageSession, instance) is not { } read)
             {
                 session.SetTuning([]);
                 viewer.MarkTuningReadFailed();
@@ -216,30 +225,52 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// Reads each resource of the open package that can be tuning of a state machine (each one that is not a state
-    /// machine or a clip, up to <see cref="AsmTuningFile.MaxSize"/>, as the command line reads), and the name of each
-    /// clip. The bytes are read on the UI thread, as <see cref="ReadWithNoSaveAsync"/> reads, because the entries of
-    /// the package are changed there with no lock; it yields between the reads so that the window stays live. Only the
-    /// parse of the tuning and of the clips runs on a thread pool thread. A read that a save, a batch or a change of the
-    /// package overlapped (<see cref="PackageMarks"/>) is done again, also when it threw.
+    /// Reads each resource of the open package that can be tuning of a state machine
+    /// (<see cref="AsmTuningFile.CanBeTuning"/>, the rule of the command line), and the name of each clip. The bytes
+    /// are read on the UI thread, as <see cref="ReadWithNoSaveAsync"/> reads, because the entries of the package are
+    /// changed there with no lock; it yields between the reads so that the window stays live. Only the parse of the
+    /// tuning and of the clips runs on a thread pool thread. A read that a save, a batch or a change of the package
+    /// overlapped (<see cref="PackageMarks"/>) is done again, also when it threw.
     /// </summary>
+    /// <remarks>
+    /// For a package with a file, the records of <see cref="AsmCache"/> (GitHub issue 270) replace the reads of the
+    /// resources whose data is in the file: a clip gives its name with no read, and a resource that can be tuning is
+    /// read only when its records name the state machine <paramref name="instance"/> (the editor needs its XML for a
+    /// rename, an undo and a save). A resource that differs in memory from the file (<see cref="DbpfPackage.IsChangedInMemory"/>: its data, or its key) is always read. A pass that read every such
+    /// resource of a package with no change in memory gives its result to the cache. A failure of the cache never
+    /// changes the result.
+    /// </remarks>
+    /// <param name="packageSession"><see cref="_packageSession"/> of the editor.</param>
+    /// <param name="instance">The instance of the state machine of the editor.</param>
     /// <returns>Null when the package is no longer open.</returns>
-    private async Task<AsmPackageRead?> ReadAsmResourcesWithNoSaveAsync(int packageSession)
+    private async Task<AsmPackageRead?> ReadAsmResourcesWithNoSaveAsync(int packageSession, ulong instance)
     {
         while (true)
         {
             if (!await WaitUntilIdleInSamePackageAsync(packageSession) || _package is not { } package) return null;
 
-            List<(ResourceItemViewModel Row, IResourceIndexEntry Entry)> entries = [.. Resources
-                .Where(r => r.Entry is { IsDeleted: false } e
-                    && (e.Key.ResourceType == AsmDocument.ClipTypeId
-                        || (e.Key.ResourceType != AsmDocument.TypeId && e.MemorySize <= AsmTuningFile.MaxSize)))
-                .Select(r => (r, r.Entry!))];
             var marks = PackageMarks();
+            AsmPackageTuningCache? records = null;
+            if (package.FilePath is { Length: > 0 })
+            {
+                var cache = AsmCache;
+                // The open reads and parses a file: off the UI thread (it does not touch the stream of the package).
+                // The records describe the file only while it is the one that the index of the package describes, so
+                // a save, a batch or a change of the package meanwhile reads again.
+                // An object that is not active (no cache folder, or a package that cannot prove its file) is no cache.
+                records = await Task.Run(() => OpenAsmCacheRecords(cache, package)) is { IsActive: true } opened ? opened : null;
+                if (IsPackageGone(packageSession)) return null;
+                if (_busy != null || PackageMarks() != marks) continue;
+            }
+
+            bool cleanAtStart = !package.IsDirty;
+            List<(ResourceItemViewModel Row, IResourceIndexEntry Entry)> entries = [.. Resources
+                .Where(r => r.Entry is { IsDeleted: false } e && (IsClipEntry(e) || IsTuningEntry(e)))
+                .Select(r => (r, r.Entry!))];
             AsmPackageRead read;
             try
             {
-                read = await ReadAsmResourcesAsync(package, entries, () => _busy == null && PackageMarks() == marks);
+                read = await ReadAsmResourcesAsync(package, entries, records, instance, () => _busy == null && PackageMarks() == marks);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException && (IsPackageGone(packageSession) || _busy != null || PackageMarks() != marks))
             {
@@ -248,23 +279,111 @@ public partial class MainWindowViewModel
                 continue;
             }
             if (_busy == null && PackageMarks() == marks && !IsPackageGone(packageSession))
+            {
+                // No await since the end of the read: the package and its entries are the ones that were read.
+                if (records != null && read.Complete && cleanAtStart && !package.IsDirty)
+                    await RecordAsmCacheAsync(package, entries, records, read);
                 return read;
+            }
         }
+    }
+
+    /// <summary>True for a clip resource.</summary>
+    private static bool IsClipEntry(IResourceIndexEntry entry) => entry.Key.ResourceType == AsmDocument.ClipTypeId;
+
+    /// <summary>True for a resource that can be tuning of a state machine.</summary>
+    private static bool IsTuningEntry(IResourceIndexEntry entry) => AsmTuningFile.CanBeTuning(entry.Key, entry.MemorySize);
+
+    /// <summary>The cache records of a package file, or null when the cache fails: it is a speed-up only.</summary>
+    private static AsmPackageTuningCache? OpenAsmCacheRecords(AsmTuningCache cache, DbpfPackage package)
+    {
+        try
+        {
+            return cache.OpenPackage(package);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Debug.WriteLine($"[TS4Tools] The tuning cache could not be read: {ErrorText.Full(ex)}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Gives the cache what a complete pass read from the file: the tuning when the pass read every resource of the
+    /// package that can be tuning from the file, the clip names when it read every clip from the file. The caller
+    /// checked that the package has no change in memory and did not change during the pass. Then it writes the cache
+    /// file off the UI thread. A failure is not an error: the result of the pass stays as it is.
+    /// </summary>
+    private static async Task RecordAsmCacheAsync(DbpfPackage package,
+        List<(ResourceItemViewModel Row, IResourceIndexEntry Entry)> entries, AsmPackageTuningCache records, AsmPackageRead read)
+    {
+        try
+        {
+            bool recorded = false;
+            if (read.TuningRecords is { } tuning && WalksEveryEntry(package, entries, IsTuningEntry))
+            {
+                records.SetTuning(tuning, read.UnreadableTuning);
+                recorded = true;
+            }
+            if (read.ClipRecords is { } clips && WalksEveryEntry(package, entries, IsClipEntry))
+            {
+                records.SetClips(clips);
+                recorded = true;
+            }
+            if (recorded) await Task.Run(records.Save);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Debug.WriteLine($"[TS4Tools] The tuning cache could not be written: {ErrorText.Full(ex)}");
+        }
+    }
+
+    /// <summary>
+    /// True when the entries that the pass walked (the rows of the list) are exactly the entries of the package that
+    /// <paramref name="which"/> takes, and the package holds no entry that is marked deleted or that differs in memory from the file:
+    /// then the pass read each such resource of the file.
+    /// </summary>
+    private static bool WalksEveryEntry(DbpfPackage package,
+        List<(ResourceItemViewModel Row, IResourceIndexEntry Entry)> entries, Func<IResourceIndexEntry, bool> which)
+    {
+        HashSet<IResourceIndexEntry> walked = new(entries.Select(e => e.Entry).Where(which), ReferenceEqualityComparer.Instance);
+        int count = 0;
+        foreach (var entry in package.Resources)
+        {
+            if (entry.IsDeleted || package.IsChangedInMemory(entry)) return false;
+            if (!which(entry)) continue;
+            if (!walked.Contains(entry)) return false;
+            count++;
+        }
+        return count == walked.Count;
     }
 
     /// <summary>
     /// The reads of <see cref="ReadAsmResourcesWithNoSaveAsync"/>, on the calling (UI) thread, with the parse on a
     /// thread pool thread in batches. It stops early when <paramref name="unchanged"/> turns false (the caller reads
-    /// again then). A resource that is damaged is skipped.
+    /// again then). A resource that is damaged or cannot be decompressed is skipped: it is neither a clip with a name
+    /// nor tuning, as each new read finds. With <paramref name="records"/>, a resource whose data is in the file is
+    /// read only when the records do not describe it, or describe it as tuning of <paramref name="instance"/>.
     /// </summary>
-    private static async Task<AsmPackageRead> ReadAsmResourcesAsync(DbpfPackage package,
-        List<(ResourceItemViewModel Row, IResourceIndexEntry Entry)> entries, Func<bool> unchanged)
+    private async Task<AsmPackageRead> ReadAsmResourcesAsync(DbpfPackage package,
+        List<(ResourceItemViewModel Row, IResourceIndexEntry Entry)> entries, AsmPackageTuningCache? records, ulong instance,
+        Func<bool> unchanged)
     {
         const int BatchBytes = 32 * 1024 * 1024;
         const int ReadsBetweenYields = 16;
+        bool knowsTuning = records is { HasTuning: true };
+        bool knowsClips = records is { HasClips: true };
         List<AsmTuningEntry> tuning = [];
         List<string> clipNames = [];
-        List<(ResourceItemViewModel Row, IResourceIndexEntry Entry, ResourceKey Key, byte[] Data)> batch = [];
+        List<ResourceKey> reads = [];
+        // What the pass read from the file, for the cache: null when the cache knows it, or when a resource of the
+        // kind has its data in memory.
+        List<(IResourceIndexEntry Entry, IReadOnlyList<AsmTuningNames> Names)>? tuningRecords = records is null || knowsTuning ? null : [];
+        List<(IResourceIndexEntry Entry, string Name)>? clipRecords = records is null || knowsClips ? null : [];
+        // The resources that can be tuning and that the pass could not read from the file, with the message of the
+        // read: the cache keeps them, so that the command line repeats its warning for them.
+        List<(IResourceIndexEntry Entry, string Message)> unreadableTuning = [];
+        List<AsmReadPart> batch = [];
         long batchBytes = 0;
 
         async Task ParseBatchAsync()
@@ -272,46 +391,92 @@ public partial class MainWindowViewModel
             var parts = batch.ToArray();
             batch.Clear();
             batchBytes = 0;
-            var parsed = await Task.Run(() => parts.Select(p => p.Key.ResourceType == AsmDocument.ClipTypeId
-                    ? (Clip: ClipNameOf(p.Key, p.Data), Tuning: (AsmTuningEntry?)null)
-                    : (Clip: null, Tuning: AsmTuningFile.TryRead(TuningSource(p.Key), p.Key, p.Data) is { } file
-                        ? new AsmTuningEntry(p.Row, p.Entry, p.Data, file)
-                        : null))
+            // A part with no data is a clip whose name came from the cache. The parts stay in their order, so that
+            // the order of the tuning and of the clip names is the order of the rows, with or without the cache.
+            var parsed = await Task.Run(() => parts.Select(p => p.Data is null
+                    ? (Clip: p.CachedClipName, Tuning: (AsmTuningEntry?)null, Names: (IReadOnlyList<AsmTuningNames>?)null)
+                    : p.Key.ResourceType == AsmDocument.ClipTypeId
+                        ? (Clip: ClipNameOf(p.Key, p.Data), Tuning: null, Names: null)
+                        : AsmTuningFile.TryRead(TuningSource(p.Key), p.Key, p.Data) is { } file
+                            ? (Clip: null, Tuning: new AsmTuningEntry(p.Row, p.Entry, p.Data, file), Names: p.FromFile ? file.Names : null)
+                            : (Clip: null, Tuning: null, Names: null))
                 .ToList());
-            foreach (var (clip, file) in parsed)
+            for (int k = 0; k < parts.Length; k++)
             {
-                if (clip is not null) clipNames.Add(clip);
+                var (clip, file, names) = parsed[k];
+                if (clip is not null)
+                {
+                    clipNames.Add(clip);
+                    if (parts[k].FromFile) clipRecords?.Add((parts[k].Entry, clip));
+                }
                 if (file is not null) tuning.Add(file);
+                if (names is not null) tuningRecords?.Add((parts[k].Entry, names));
             }
         }
 
-        for (int i = 0; i < entries.Count && unchanged(); i++)
+        int i = 0;
+        for (; i < entries.Count && unchanged(); i++)
         {
             var (row, entry) = entries[i];
             var key = entry.Key;
-            ReadOnlyMemory<byte> data;
-            try
+            bool isClip = IsClipEntry(entry);
+            // Data in memory, or a key that the file does not give the resource (IsChangedInMemory): the cache is not
+            // asked, the resource is read, and the file is not what the pass walks, so no record of this kind.
+            bool inMemory = package.IsChangedInMemory(entry);
+            if (inMemory)
             {
-                data = await package.GetResourceDataAsync(entry);
-            }
-            catch (InvalidDataException)
-            {
-                // A damaged resource is neither a clip nor tuning that can be read.
-                continue;
+                if (isClip) clipRecords = null;
+                else tuningRecords = null;
             }
 
-            // The cheap tests of AsmTuningFile.TryRead here, so that only possible tuning is kept for the parse.
-            if (key.ResourceType == AsmDocument.ClipTypeId
-                || (AsmDocument.DetectForm(data.Span) == AsmForm.Xml && data.Span.IndexOf("asm_key"u8) >= 0))
+            if (!inMemory && isClip && knowsClips)
             {
-                batch.Add((row, entry, key, data.ToArray()));
+                batch.Add(new AsmReadPart(row, entry, key, null, records!.ClipNameOf(entry), FromFile: false));
+            }
+            else if (!inMemory && !isClip && knowsTuning && !records!.TuningOf(entry).Any(n => n.IsFor(instance)))
+            {
+                // Not tuning of this state machine: nothing to read.
+            }
+            else if (await ReadAsmDataAsync(package, entry, reads, isClip || inMemory ? null : unreadableTuning) is { } data
+                // The cheap tests of AsmTuningFile.TryRead here, so that only possible tuning is kept for the parse.
+                && (isClip || AsmTuningFile.CanHoldTuning(data.Span)))
+            {
+                batch.Add(new AsmReadPart(row, entry, key, data.ToArray(), null, FromFile: !inMemory));
                 batchBytes += data.Length;
                 if (batchBytes >= BatchBytes) await ParseBatchAsync();
             }
             if (i % ReadsBetweenYields == ReadsBetweenYields - 1) await Task.Yield();
         }
         if (batch.Count > 0) await ParseBatchAsync();
-        return new AsmPackageRead(tuning, [.. clipNames.Distinct(StringComparer.Ordinal)]);
+        LastAsmReadKeys = reads;
+        return new AsmPackageRead(tuning, [.. clipNames.Distinct(StringComparer.Ordinal)])
+        {
+            Complete = i == entries.Count,
+            TuningRecords = tuningRecords,
+            UnreadableTuning = unreadableTuning,
+            ClipRecords = clipRecords,
+        };
+    }
+
+    /// <summary>
+    /// The data of one resource for <see cref="ReadAsmResourcesAsync"/>, or null for a resource whose stored data is
+    /// damaged or cannot be decompressed (seen in a real mod package). The library decides which failed reads those
+    /// are and what their message is (<see cref="AsmTuningFile.ReadDataAsync"/>), so that the command line records
+    /// the same. A read that failed because the package changed under it is caught by the test of the marks after
+    /// the pass.
+    /// </summary>
+    /// <param name="package">The open package.</param>
+    /// <param name="entry">The resource.</param>
+    /// <param name="reads">Gets the key of the resource (the reads of the pass, for tests).</param>
+    /// <param name="unreadable">Gets the resource and the message when the read fails in one of these ways; null to keep nothing.</param>
+    private static async Task<ReadOnlyMemory<byte>?> ReadAsmDataAsync(DbpfPackage package, IResourceIndexEntry entry, List<ResourceKey> reads,
+        List<(IResourceIndexEntry Entry, string Message)>? unreadable)
+    {
+        reads.Add(entry.Key);
+        var found = await AsmTuningFile.ReadDataAsync(package, entry, ErrorText.Redactor);
+        if (!found.IsUnreadable) return found.Data;
+        unreadable?.Add((entry, found.UnreadableMessage));
+        return null;
     }
 
     /// <summary>The name of a clip resource, or null for a clip that does not parse or has no name.</summary>
@@ -378,7 +543,36 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>What the read of the package found: the tuning files, and the names of the clips.</summary>
-    private sealed record AsmPackageRead(IReadOnlyList<AsmTuningEntry> Tuning, IReadOnlyList<string> ClipNames);
+    private sealed record AsmPackageRead(IReadOnlyList<AsmTuningEntry> Tuning, IReadOnlyList<string> ClipNames)
+    {
+        /// <summary>True when the pass walked every entry that it was given (it did not stop early).</summary>
+        public bool Complete { get; init; }
+
+        /// <summary>
+        /// The names of each tuning resource that the pass read from the file, for <see cref="AsmPackageTuningCache.SetTuning"/>;
+        /// null when the cache knew the tuning or a resource that can be tuning has its data in memory.
+        /// </summary>
+        public IReadOnlyList<(IResourceIndexEntry Entry, IReadOnlyList<AsmTuningNames> Names)>? TuningRecords { get; init; }
+
+        /// <summary>
+        /// The resources that can be tuning and that the pass could not read from the file, with the message of
+        /// each read, for <see cref="AsmPackageTuningCache.SetTuning"/>.
+        /// </summary>
+        public IReadOnlyList<(IResourceIndexEntry Entry, string Message)> UnreadableTuning { get; init; } = [];
+
+        /// <summary>
+        /// The name of each clip that the pass read from the file, for <see cref="AsmPackageTuningCache.SetClips"/>;
+        /// null when the cache knew the clips or a clip has its data in memory.
+        /// </summary>
+        public IReadOnlyList<(IResourceIndexEntry Entry, string Name)>? ClipRecords { get; init; }
+    }
+
+    /// <summary>
+    /// One resource that waits for the parse of <see cref="ReadAsmResourcesAsync"/>: its data, or for a clip whose
+    /// name the cache gave, no data and that name. <see cref="FromFile"/> is false for data that is in memory.
+    /// </summary>
+    private sealed record AsmReadPart(ResourceItemViewModel Row, IResourceIndexEntry Entry, ResourceKey Key, byte[]? Data,
+        string? CachedClipName, bool FromFile);
 
     /// <summary>
     /// A tuning file with its row and its entry, and the bytes that the entry held when it was read. Row and entry are

@@ -623,7 +623,13 @@ Actions that read. A `<path>` is a package, an unpack folder or one state machin
 - `ts4tools asm check <path>... [--clips <path>[,..]] [--json]`: reports each reference that does not resolve. It exits
   1 when there is an error, and 0 when there are only warnings and notes. In `--json`, a problem that belongs to
   states has a `states` array with their names (after `line` and `column`). A problem at a connection, an actor, a
-  parameter or the root has no `states`.
+  parameter or the root has no `states`. A problem in tuning (`ASM071`, `ASM072`) has `stateMachine`: the source of
+  the state machine that the tuning was checked against. `source` is then the tuning resource.
+  A resource of a package that cannot be read (stored data that is damaged or has an unknown compression) does not
+  stop the check: a state machine gets `ASM001`, and any other resource gets one `warning:` line and is not checked
+  as tuning. A run that takes the tuning from the cache writes the same warning.
+- `ts4tools asm cache [--clear]`: prints the folder of the tuning cache, the number and size of its files, and
+  whether the cache is in use. `--clear` removes the files. It takes no path. See "The tuning cache" below.
 
 `check` reports these things:
 
@@ -637,7 +643,10 @@ Actions that read. A `<path>` is a package, an unpack folder or one state machin
   the game folder. The game finds a clip (type `0x6B20C4F3`) by the FNV-64 hash of its lower-case name.
 - Tuning that names a state (`begin_states`, `end_states`) or an actor (`actor_name`, `target_name`, ...) that the
   state machine of its `asm_key` does not have (`ASM071`, `ASM072`). This needs the tuning and the state machine in the
-  checked paths.
+  checked paths. Tuning names a state machine by its instance. When two state machines of the checked paths have the
+  same instance (a copy beside the original in an unpack folder, or the same key in two packages), `check` checks the
+  tuning against each of them, as an edit of one of them does. The line of such a problem then ends with
+  ` (state machine <source>)`, so that you can tell the two apart.
 
 Each rule that is an error holds for all XML state machines of the game. A warning is a probable defect that some game
 files have. The line of output is `<source>(<line>,<column>): <severity> <rule>: <message>`.
@@ -752,10 +761,50 @@ below). `--no-tuning` stops the read: the tuning files are then not changed and 
 each action but `replace-clip` without `--state`. `--dry-run` reports the changes and writes nothing. An edit writes
 one line for each file that it changes: `<source>: changed: <what>` (`would change` with `--dry-run`, and
 ` (binary form, written as XML)` after it for a state machine that was binary). The output texts that this section
-quotes are that `<what>`, at the end of the line; the state machine editor shows the same text in its status line. An
+quotes are that `<what>`, at the end of the line. The state machine editor shows the same text in its status line. Both
+take the text from `AsmEditText`. The one exception is a rename: the editor shows the number of tuning values at the end
+of the same line, and the command line writes one more line for each tuning file. An
 edit that adds an error is not written, unless you give `--force`. The errors are those of the state machine and
 ASM071 and ASM072 of the tuning files that name it: for example, `remove-state` is refused for a state that tuning
 still names. With `--no-tuning`, only the errors of the state machine count.
+When every added error comes from tuning, the refusal ends with one more line:
+`error: <source>: these errors come from the tuning files of the folder. Change the tuning, or give --no-tuning to skip the check.`
+When the added errors are of both kinds, the line says that the ASM071 and ASM072 errors come from the tuning
+files. An edit that adds only state machine errors has no such line.
+
+The tuning cache. To find the tuning of a state machine, the tool must read each file of the folder (or each
+resource of a package) that can be tuning, and look for `asm_key` in it. The tool keeps the result in a cache, so
+that the next `asm check` or edit on a source that did not change reads no tuning file. An edit then reads only the
+files that it changes: the state machine, and for a rename the tuning files that name it.
+
+- The cache is in the cache folder of the user: `%LOCALAPPDATA%\TS4Tools\Cache` on Windows,
+  `~/Library/Caches/TS4Tools` on macOS, and `$XDG_CACHE_HOME/TS4Tools` or `~/.cache/TS4Tools` on Linux. The cache
+  files are in its sub-folder `asm-tuning`, one for each folder or package, named by a hash of the path.
+- The variable `TS4TOOLS_CACHE_DIR` names another folder (a full path). The value `off` turns the cache off: use it
+  to find out if a result comes from the cache. For any other value the tool writes a warning and uses the default
+  folder.
+- The tool writes no cache file beside a package or into an unpack folder. So `pack` and `compare` never see one,
+  and nothing is written into a game folder or a Mods folder.
+- The cache is a speed-up only. It never changes a result, also not the warnings of a run. A record of a loose
+  file is used only while the file has the same length and the same write time. The records of a package are used
+  only while the package file has the same length and the same write time. A file that changed is read again, and
+  only that file. A package that changed is read again in full.
+- A file that changed in the last 2 seconds gets no record, because a file system stores a write time in steps. The
+  next run reads such a file again.
+- A record holds what the tool read, not the bytes. So each cache file names the build of the tool and the rules
+  that made it (the tuning fields that give a state or an actor name, and the size limit). A cache file of another
+  build is ignored: the first run after an update of the tool reads each source again. Two builds of the tool that
+  use one cache folder (a release and a build from source) do not share records: each one writes the file again.
+- A cache file that is missing, damaged, or of another format version is ignored and written again. A cache folder
+  that cannot be written is no error: the tool then reads the tuning on each run.
+- A source with more records than fit into 64 MB (about 400,000 loose files) gets no cache file.
+- `ts4tools asm cache` prints three lines: `Cache folder:`, `Cache files:` with their number and size, and
+  `Cache state:`. The state is `in use`, `not in use, the folder cannot be written (<reason>)`, or `off`.
+  `ts4tools asm cache --clear` removes the files. A cache file that was not used for 90 days is removed when the
+  tool writes another one. The cache files hold 256 MB together at most: above that, the tool removes the files
+  that were not used for the longest time.
+- A run that reads no tuning does not use the cache: `list`, `to-xml`, `graph`, `selectors`, an edit with
+  `--no-tuning`, and an edit of one state machine file.
 
 An edit changes only the attribute values that it names. All other bytes of the file stay: the byte order mark, the
 XML declaration, line ends, quotes and `<X/>` or `<X />`. The data of the authoring tool (`SwingPrivate`, in some
@@ -770,15 +819,32 @@ The library has the same functions for your own tools, all in `TS4Tools.Wrappers
   `ReferenceTargets` gives the elements that a `Reference` points at, `ReferencesTo` the references that point at an
   element, `IsEditorData` tells the `SwingPrivate` element, and `ClipInstancesOf` gives the two instance IDs that a clip
   of a name can have. An edit that it refuses throws `AsmEditException` and leaves the document as it was.
+- `AsmEditText`: the status text of each edit, built from the arguments and the result of the library edit. The command
+  line and the editor both use it, so the two say the same about the same edit.
 - `AsmGraph` and `AsmGraphOptions`: the diagram. `AsmGraph.ControllersOf` gives the controllers of a state, and
   `AsmGraph.ClipsOf` the clips that they play.
 - `AsmValidator`: the rules. `Validate(document, options)` checks one state machine. `Validate(document, tuning,
-  instance)` adds ASM071 and ASM072 of the tuning files that name that instance. `Errors(document, tuning, instance)`
+  instance)` adds ASM071 and ASM072 of the tuning that names that instance. `Errors(document, tuning, instance)`
   gives the errors of both as `rule: message`: the command line (`--force`) and the editor ("Save anyway") compare
-  that list before and after an edit. Use these two and do not join the checks by hand.
-- `AsmTuningReference`: the references from tuning.
-- `AsmTuningFile`: a tuning file, with its references, the rename of a state or an actor in them, and the checks
-  ASM071 and ASM072, which `AsmValidator` uses.
+  that list before and after an edit. `TuningFindings(document, tuning, instance)` gives ASM071 and ASM072 alone,
+  each with its tuning resource: `asm check` uses it. Use these and do not join the checks by hand.
+- `AsmTuningReference`: the references from tuning. `AsmTuningNames` holds the state and actor names of one
+  reference without the XML. `AsmTuningNames.Validate` is the one place that decides ASM071 and ASM072, and
+  `AsmTuningNames.IsFor` the one test for "this `asm_key` names that state machine".
+- `AsmTuningFile`: a tuning file, with its references and the rename of a state or an actor in them.
+  `CanBeTuning(key, size)` is the rule for which resources the tool reads to find tuning.
+  `ReadDataAsync(package, entry, redactor)` reads one such resource of a package and gives its data, or the
+  message of a read that failed because the stored data is damaged. The command line and the editor both read
+  through it, so that their cache records agree.
+- `IAsmTuning`: tuning as the checks take it. `AsmTuningFile` is the form with the XML, and `AsmTuningSummary` the
+  form without it, which the cache gives.
+- `AsmTuningCache`: the tuning cache. `new AsmTuningCache(AsmTuningCache.DefaultFolder())` is the cache of the
+  user, and `AsmTuningCache.None` holds nothing. `OpenFolder(folder)` gives the records of a folder of loose files
+  (`Look` at a file before you read it, `Set`, `Save`), and `OpenPackage(package)` those of the file of an open
+  package (`HasTuning`, `TuningOf`, `UnreadableMessageOf`, `SetTuning`, and the same for the clip names, `Save`).
+  For a package, the cache asks the package for proof that its index is the index of the file
+  (`DbpfPackage.TrustedFileStamp()` in `TS4Tools.Core`), so it gives and stores nothing for a file that changed or
+  was replaced while the package was open.
 - `StyledXml`: an `XDocument` that is written back in the style it was read in.
 
 The app edits a state machine in a window. Select the resource and use Edit > Viewer Tools > "State Machine
@@ -789,7 +855,9 @@ that is not committed (text in the editor, or a change that is not saved to the 
 only, says why, and offers no edit.
 
 What the window edits. Each edit calls the library operation that the command line calls, so both give the same
-result, and each edit shows the same status text as the command line:
+result. Each edit shows the same status text as the command line, because both take it from `AsmEditText`. The one
+exception is a rename: the editor ends the line with `, N tuning value(s)`, where the command line writes one line for
+each tuning file. The edits:
 
 - Connections: add (a button, the menu "Connect to...", or a drag from the handle of a state box to another box) and
   remove (the right-click menu of a connection, or Delete).
@@ -842,7 +910,12 @@ Do not hard link a game package into a Mods folder.
 
 Tuning. When the window opens a mod package, it reads in the background each resource of the package that can be
 tuning (the resources that the command line reads: not a state machine or a clip, up to the size limit of the tuning
-check) and keeps those that name this state machine. The window is usable at once. The checker then
+check) and keeps those that name this state machine. It keeps the result in the tuning cache of the command line
+(see "The tuning cache"), with the clip names of the package. The next window on a package file that did not change
+then reads only the tuning resources that name its state machine, and no clip. A resource that has a change in
+memory that is not saved is always read from memory, and a package with such changes writes no cache. A package
+that was saved less than 2 seconds ago gets no cache at that open. The next open after that writes it.
+The window is usable at once. The checker then
 reports `ASM071` (a state that the state machine does not have) and `ASM072` (an actor) for that tuning after each edit,
 so a remove of a state that tuning names adds an error, and a save is refused unless you choose "Save anyway". A rename
 of a state or an actor also changes that tuning, as `rename-state` and `rename-actor` do for a folder, and the status
@@ -935,6 +1008,8 @@ executable (`--ts4tools <path>`, the `TS4TOOLS` variable, `PATH`, or a build of 
 but the two renames `--no-tuning`: its own check before and after the batch judges the tuning errors (ASM071, ASM072)
 one time for the whole batch, and its `--force` applies there. So a batch can remove a state that tuning names and
 add it again.
+The script gives the tool a tuning cache folder of its own, inside the temporary folder of the batch
+(`TS4TOOLS_CACHE_DIR`), so a batch leaves nothing in the cache of the user.
 `python3 -m unittest discover -s scripts/tests` tests the command lines that the script builds. `set-attr` and
 `remove` are made with lxml on the elements that the XPath expression `select` gives. `asm` is a pattern for the name
 of the state machine with `*` and `?`. `--edit-module <file.py>` calls your function `edit(asm, name, path)` for each

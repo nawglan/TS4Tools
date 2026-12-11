@@ -3,6 +3,7 @@
 
 using TS4Tools.Cli.Commands;
 using TS4Tools.Privacy;
+using TS4Tools.Wrappers;
 
 namespace TS4Tools.Cli;
 
@@ -24,6 +25,20 @@ internal sealed record CliContext(TextWriter Out, RedactingTextWriter Err, Cance
     /// for text that does not go to <see cref="Err"/> (the scan reports), and where an exception's text is read.
     /// </summary>
     public PathRedactor Redactor => Err.Redactor;
+
+    /// <summary>
+    /// The cache of the tuning that names state machines, which 'asm' uses (GitHub issue 270). The program gives the
+    /// cache in the cache folder of the user; the default is <see cref="AsmTuningCache.None"/>, which holds and
+    /// stores nothing, so that a test never reads or writes the cache folder of the user.
+    /// </summary>
+    public AsmTuningCache TuningCache { get; init; } = AsmTuningCache.None;
+
+    /// <summary>
+    /// A sentence for the user about a setting of the cache that the tool ignored
+    /// (<see cref="AsmTuningCache.FolderVariableProblem"/>), or null. 'asm' writes it as a warning when it uses the
+    /// cache, so that a user who set the variable does not think that the cache is in that folder.
+    /// </summary>
+    public string? TuningCacheProblem { get; init; }
 
     public void Warn(string message) => Err.WriteLine("warning: " + message);
 }
@@ -92,13 +107,20 @@ internal static class CliApp
     /// <summary>
     /// Runs a command; <paramref name="redactor"/> hides folders in every line on <paramref name="stderr"/> and in the
     /// scan output. The tool passes <see cref="PathRedactor.Default"/>, the redactor for the user that runs it.
-    /// <paramref name="stdout"/> gets the normal output as it is.
+    /// <paramref name="stdout"/> gets the normal output as it is. <paramref name="tuningCache"/> is the cache of
+    /// 'asm' (<see cref="CliContext.TuningCache"/>); without it the run has no cache.
+    /// <paramref name="tuningCacheProblem"/> is <see cref="CliContext.TuningCacheProblem"/>.
     /// </summary>
     public static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr,
-        PathRedactor redactor, CancellationToken cancellationToken = default)
+        PathRedactor redactor, AsmTuningCache? tuningCache = null, string? tuningCacheProblem = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(redactor);
-        var context = CreateContext(stdout, stderr, redactor, cancellationToken);
+        var context = CreateContext(stdout, stderr, redactor, cancellationToken) with
+        {
+            TuningCache = tuningCache ?? AsmTuningCache.None,
+            TuningCacheProblem = tuningCacheProblem,
+        };
         try
         {
             return await DispatchAsync(args, context).ConfigureAwait(false);

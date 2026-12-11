@@ -36,6 +36,8 @@
     <Using Include="System.Runtime.CompilerServices" />
     <Using Include="System.Globalization" />
     <Using Include="System.Text" />
+    <Using Include="System.Text.Json" />
+    <Using Include="System.Text.Json.Nodes" />
     <Using Include="System.Xml.Linq" />
   </ItemGroup>
 
@@ -45,11 +47,14 @@
     <Compile Include="..\Shared\PackedXmlFixture.cs" Link="Shared\PackedXmlFixture.cs" />
     <!-- The paths of the game data, for AsmViewerRealDataTests. -->
     <Compile Include="..\TS4Tools.Wrappers.Tests\RealData\RealDataCorpus.cs" Link="RealData\RealDataCorpus.cs" />
+    <Compile Include="..\Shared\SlowMachine.cs" Link="Shared\SlowMachine.cs" />
     <Using Include="TS4Tools.TestShared" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\TS4Tools.UI\TS4Tools.UI.csproj" />
+    <!-- AsmEditTextCrossTests runs the same edit through the command line and through the editor. -->
+    <ProjectReference Include="..\..\src\TS4Tools.Cli\TS4Tools.Cli.csproj" />
     <!-- Built but not referenced: LegacyPluginBridgeTests load it from a plugin folder, like the app's Wrappers folder. -->
     <ProjectReference Include="..\TS4Tools.TestLegacyPlugin\TS4Tools.TestLegacyPlugin.csproj"
                       ReferenceOutputAssembly="false" OutputItemType="LegacyTestPlugin" />
