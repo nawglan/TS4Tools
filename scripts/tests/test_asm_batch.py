@@ -7,11 +7,17 @@ The tests put a recorder in the place of the tool, so they need no build of ts4t
 
 from __future__ import annotations
 
+import contextlib
+import importlib.util
+import io
+import json
+import os
 import pathlib
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
@@ -166,6 +172,85 @@ class ToolEditTests(unittest.TestCase):
         self.returncode = 1
         with self.assertRaisesRegex(asm_batch.BatchError, "tool error"):
             self.apply({"op": "unshare-choice", "state": "Wave", "choice": "teen"})
+
+
+class CheckTests(unittest.TestCase):
+    def test_a_tuning_error_counts_once_for_each_state_machine_file(self) -> None:
+        # Two state machine files can have one instance. `asm check` then reports the tuning error of each file,
+        # with the file in "stateMachine". The batch must see the error that an edit adds to the second file when
+        # the first file had the same error before.
+        def issue(machine: str | None) -> dict:
+            found = {"source": "/work/EE17C6AD_00000000_0000000000000011.xml", "rule": "ASM071", "severity": "error",
+                     "message": "state 'Wave' is not a state of state machine 'My_ASM'", "line": 5, "column": 3}
+            if machine:
+                found["stateMachine"] = machine
+            return found
+
+        report = {"summary": {"xml": 2, "binary": 0},
+                  "issues": [issue("/work/02D5DF13_00000000_0123456789ABCDEF.jazz"),
+                             issue("/work/02D5DF13_00000000_0123456789ABCDEF.1.jazz"),
+                             {"source": "/work/02D5DF13_00000000_0123456789ABCDEF.jazz", "rule": "ASM010",
+                              "severity": "error", "message": "connection ends at 'X', which is not a state",
+                              "line": 4, "column": 3}]}
+        original = asm_batch.run_tool
+        asm_batch.run_tool = lambda tool, *args: subprocess.CompletedProcess(args, 1, stdout=json.dumps(report), stderr="")
+        self.addCleanup(setattr, asm_batch, "run_tool", original)
+
+        issues, summary = asm_batch.check(["ts4tools"], pathlib.Path("/work"), None)
+
+        tuning = "EE17C6AD_00000000_0000000000000011.xml"
+        message = "state 'Wave' is not a state of state machine 'My_ASM'"
+        self.assertEqual(issues, {
+            (tuning, "ASM071", message, "02D5DF13_00000000_0123456789ABCDEF.jazz"),
+            (tuning, "ASM071", message, "02D5DF13_00000000_0123456789ABCDEF.1.jazz"),
+            ("02D5DF13_00000000_0123456789ABCDEF.jazz", "ASM010", "connection ends at 'X', which is not a state", ""),
+        })
+        self.assertEqual(summary["xml"], 2)
+
+
+class ToolCacheTests(unittest.TestCase):
+    """The runs of one batch use a tuning cache folder inside the temporary folder of the batch."""
+
+    PRINT_CACHE_DIR = "import os, sys; sys.stdout.write(os.environ.get('TS4TOOLS_CACHE_DIR', '<unset>'))"
+
+    def test_each_run_in_the_block_gets_the_cache_folder_of_the_temporary_folder(self) -> None:
+        with unittest.mock.patch.dict(os.environ, clear=False):
+            os.environ.pop("TS4TOOLS_CACHE_DIR", None)
+            with tempfile.TemporaryDirectory() as temp:
+                with asm_batch.tool_cache(pathlib.Path(temp)):
+                    inside = asm_batch.run_tool([sys.executable, "-c", self.PRINT_CACHE_DIR])
+                self.assertEqual(inside.stdout, str((pathlib.Path(temp) / "cache").resolve()))
+            self.assertIsNone(asm_batch.TOOL_ENV)
+            after = asm_batch.run_tool([sys.executable, "-c", self.PRINT_CACHE_DIR])
+            self.assertEqual(after.stdout, "<unset>", "a run after the batch has the environment of the process")
+
+    @unittest.skipUnless(importlib.util.find_spec("lxml"), "main needs lxml")
+    def test_main_runs_each_check_with_the_cache_of_its_temporary_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            resources = pathlib.Path(folder) / "resources"
+            resources.mkdir()
+            (resources / "02D5DF13_00000000_0123456789ABCDEF.jazz").write_bytes(MACHINE)
+            edits = pathlib.Path(folder) / "edits.json"
+            edits.write_text("[]", encoding="utf-8")
+            seen: list[tuple[str, str]] = []
+
+            def record(tool: list[str], *args: str) -> subprocess.CompletedProcess:
+                seen.append((args[2], (asm_batch.TOOL_ENV or {}).get("TS4TOOLS_CACHE_DIR", "")))
+                report = {"summary": {"xml": 1, "binary": 0}, "issues": []}
+                return subprocess.CompletedProcess(args, 0, stdout=json.dumps(report), stderr="")
+
+            original = asm_batch.run_tool
+            asm_batch.run_tool = record
+            self.addCleanup(setattr, asm_batch, "run_tool", original)
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = asm_batch.main([folder, str(edits), "--dry-run", "--ts4tools", sys.executable])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(len(seen), 2)
+        for work, cache in seen:
+            self.assertEqual(pathlib.Path(cache), (pathlib.Path(work).parent / "cache").resolve())
+            self.assertFalse(pathlib.Path(cache).is_relative_to(pathlib.Path(work)), "the cache is not in the checked folder")
+        self.assertIsNone(asm_batch.TOOL_ENV)
 
 
 if __name__ == "__main__":

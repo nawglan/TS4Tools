@@ -1,6 +1,7 @@
 using TS4Tools.Cli.Scan;
 using TS4Tools.Package;
 using TS4Tools.Privacy;
+using TS4Tools.Wrappers;
 
 namespace TS4Tools.Cli.Tests;
 
@@ -36,12 +37,24 @@ internal static class CliRunner
     /// </summary>
     public static Task<CliRun> RunAsync(params string[] args) => RunAsync(PathRedactor.None, args);
 
-    /// <summary>Runs the CLI with <paramref name="redactor"/> in place of the one built from the user's profile.</summary>
-    public static async Task<CliRun> RunAsync(PathRedactor redactor, params string[] args)
+    /// <summary>
+    /// Runs the CLI with <paramref name="redactor"/> in place of the one built from the user's profile, and with no
+    /// tuning cache (<see cref="AsmTuningCache.None"/>): a test never reads or writes the cache folder of the user.
+    /// </summary>
+    public static Task<CliRun> RunAsync(PathRedactor redactor, params string[] args) =>
+        RunAsync(redactor, AsmTuningCache.None, args);
+
+    /// <summary>
+    /// Runs the CLI with <see cref="PathRedactor.None"/> and the tuning cache <paramref name="cache"/>, which a test
+    /// makes in its scratch folder (<c>new AsmTuningCache(scratch.PathOf("cache"))</c>).
+    /// </summary>
+    public static Task<CliRun> RunAsync(AsmTuningCache cache, params string[] args) => RunAsync(PathRedactor.None, cache, args);
+
+    private static async Task<CliRun> RunAsync(PathRedactor redactor, AsmTuningCache cache, string[] args)
     {
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
-        int code = await CliApp.RunAsync(args, stdout, stderr, redactor);
+        int code = await CliApp.RunAsync(args, stdout, stderr, redactor, tuningCache: cache);
         return new CliRun(code, stdout.ToString(), stderr.ToString());
     }
 }

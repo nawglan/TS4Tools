@@ -1,6 +1,7 @@
 // ts4tools console entry point. No legacy equivalent (s4pe is GUI-only, legacy_references/Sims4Tools/s4pe/Program.cs).
 
 using TS4Tools.Privacy;
+using TS4Tools.Wrappers;
 
 namespace TS4Tools.Cli;
 
@@ -59,7 +60,9 @@ internal static class Program
         int exitCode;
         try
         {
-            exitCode = await CliApp.RunAsync(args, stdout, stderr, redactor, cts.Token).ConfigureAwait(false);
+            // The tuning cache of 'asm' is in the cache folder of the user (TS4TOOLS_CACHE_DIR names another one).
+            exitCode = await CliApp.RunAsync(args, stdout, stderr, redactor,
+                new AsmTuningCache(AsmTuningCache.DefaultFolder()), cts.Token).ConfigureAwait(false);
         }
         finally
         {

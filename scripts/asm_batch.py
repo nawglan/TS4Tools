@@ -100,6 +100,7 @@ double quotes. Files that only `ts4tools asm` changes keep every byte that the e
 from __future__ import annotations
 
 import argparse
+import contextlib
 import difflib
 import fnmatch
 import importlib.util
@@ -249,12 +250,38 @@ def tuning_option(op: str) -> list[str]:
     return [] if op in ("rename-state", "rename-actor") else ["--no-tuning"]
 
 
+# The environment of each ts4tools run, or None for the environment of this process (see tool_cache).
+TOOL_ENV: dict[str, str] | None = None
+
+
+@contextlib.contextmanager
+def tool_cache(temp: pathlib.Path):
+    """Gives each ts4tools run of the block the tuning cache folder `<temp>/cache` (TS4TOOLS_CACHE_DIR).
+
+    The batch works on a copy of the folder in a temporary folder. In the cache folder of the user, the records of
+    that copy would stay after the copy is gone. In the temporary folder they go with it, and the runs of one batch
+    still gain from them: the check after the edits reads only the tuning files that the edits changed.
+    """
+    global TOOL_ENV
+    previous = TOOL_ENV
+    TOOL_ENV = {**os.environ, "TS4TOOLS_CACHE_DIR": str((temp / "cache").resolve())}
+    try:
+        yield
+    finally:
+        TOOL_ENV = previous
+
+
 def run_tool(tool: list[str], *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run([*tool, *args], capture_output=True, text=True, check=False)
+    return subprocess.run([*tool, *args], capture_output=True, text=True, check=False, env=TOOL_ENV)
 
 
-def check(tool: list[str], folder: pathlib.Path, clips: str | None) -> tuple[set[tuple[str, str, str]], dict]:
-    """The errors of `ts4tools asm check` as (file name, rule, message), and the summary."""
+def check(tool: list[str], folder: pathlib.Path, clips: str | None) -> tuple[set[tuple[str, str, str, str]], dict]:
+    """The errors of `ts4tools asm check` as (file name, rule, message, state machine file name), and the summary.
+
+    The state machine is that of a tuning error (ASM071, ASM072): the file that the tuning was checked against. Two
+    state machine files can have one instance, and the tuning is then checked against each. For every other rule it
+    is the empty text.
+    """
     args = ["asm", "check", str(folder), "--json"]
     if clips:
         args += ["--clips", clips]
@@ -263,8 +290,8 @@ def check(tool: list[str], folder: pathlib.Path, clips: str | None) -> tuple[set
         raise BatchError(f"ts4tools asm check failed (exit {result.returncode}): {result.stderr.strip()}")
     report = json.loads(result.stdout)
     # A clip that is not found (ASM041) is a warning of the tool. For a batch it counts as a problem too.
-    issues = {(pathlib.Path(i["source"]).name, i["rule"], i["message"]) for i in report["issues"]
-              if i["severity"] == "error" or i["rule"] == "ASM041"}
+    issues = {(pathlib.Path(i["source"]).name, i["rule"], i["message"], pathlib.Path(i.get("stateMachine", "")).name)
+              for i in report["issues"] if i["severity"] == "error" or i["rule"] == "ASM041"}
     return issues, report["summary"]
 
 
@@ -467,7 +494,7 @@ def main(argv: list[str]) -> int:
             if not isinstance(edits, list):
                 raise BatchError("the edits file holds a JSON array")
 
-        with tempfile.TemporaryDirectory(prefix="asm_batch_") as temp:
+        with tempfile.TemporaryDirectory(prefix="asm_batch_") as temp, tool_cache(pathlib.Path(temp)):
             work = pathlib.Path(temp) / "resources"
             work.mkdir()
             machines, names = stage(resources, work)
@@ -494,8 +521,9 @@ def main(argv: list[str]) -> int:
                     sys.stdout.writelines(difflib.unified_diff(old, new, f"a/{name}", f"b/{name}", n=1))
 
             added = sorted(after - before)
-            for name, rule, message in added:
-                print(f"error: the edits add: {name}: {rule}: {message}", file=sys.stderr)
+            for name, rule, message, machine in added:
+                of = f" (state machine {machine})" if machine else ""
+                print(f"error: the edits add: {name}: {rule}: {message}{of}", file=sys.stderr)
             print(f"State machines: {summary['xml']} XML, {summary['binary']} binary (not edited). "
                   f"Errors before: {len(before)}, after: {len(after)}.")
             if added and not args.force:

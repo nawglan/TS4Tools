@@ -96,7 +96,8 @@ internal static class AsmCommand
         An edit that adds an error is not written, unless --force is given. The errors are those of
         the state machine, and ASM071 and ASM072 of the tuning files of the folder that name it (a state
         or an actor that the tuning names and the state machine does not have). --no-tuning reads no
-        tuning file, so only the errors of the state machine count.
+        tuning file, so only the errors of the state machine count. When the errors come from tuning,
+        the refusal says so and names --no-tuning.
 
         Both forms are read: XML, and the binary DATA form (packed XML) of later packs and delta
         builds. An edit of a binary state machine writes it in the XML form, which the game reads too.
@@ -105,6 +106,15 @@ internal static class AsmCommand
 
           asm to-xml <path>... --output <folder>
                                 Write each state machine as XML into <folder>, named by its key.
+
+          asm cache [--clear]   Show the folder of the tuning cache and the number and size of its
+                                files. --clear removes the files. It takes no path.
+
+        The tuning cache keeps, for each package and unpack folder, which of its resources are tuning
+        that names a state machine, with the names in it. The next check or edit of a source that did
+        not change then reads no tuning file. The cache is in the cache folder of the user, never
+        beside a package or in an unpack folder. The variable TS4TOOLS_CACHE_DIR names another folder.
+        A cache that is missing or damaged changes no result: the tool then reads the files again.
 
         Rules of 'check' (E error, W warning, N note):
           ASM001 E  not readable as a state machine
@@ -139,6 +149,7 @@ internal static class AsmCommand
           --output <folder>    to-xml and graph: the folder for the files. It is created when missing.
           --no-clips           graph: do not write the clip names into the states.
           --json               'list', 'check' and 'selectors': write JSON.
+          --clear              cache: remove the cache files.
           --dry-run            Edit actions: report the changes and write nothing.
           --force              Edit actions: write also when the edit adds an error.
           --no-tuning          Edit actions: do not read the tuning files of the folder. The errors of the
@@ -165,11 +176,12 @@ internal static class AsmCommand
                                of an enum.
           --default <value>    add-parameter: the default (a label of the enum, or true or false).
         """,
-        2, int.MaxValue, ["--json", "--dry-run", "--force", "--no-tuning", "--no-connections", "--no-clips"],
+        // 'asm cache' takes no path, so the parser asks for no positional; RunAsync asks for the path of the others.
+        0, int.MaxValue, ["--json", "--dry-run", "--force", "--no-tuning", "--no-connections", "--no-clips", "--clear"],
         ["--clips", "--asm", "--state", "--swap-clip", "--set", "--actor", "--clip", "--from", "--to", "--output", "--selector", "--like", "--old-clip", "--values", "--default"]);
 
     private static readonly string[] EditOnlyOptions =
-        ["--dry-run", "--force", "--no-tuning", "--asm", "--state", "--no-connections", "--swap-clip", "--set", "--actor", "--clip", "--from", "--to", "--output", "--no-clips", "--selector", "--like", "--old-clip", "--values", "--default"];
+        ["--dry-run", "--force", "--no-tuning", "--asm", "--state", "--no-connections", "--swap-clip", "--set", "--actor", "--clip", "--from", "--to", "--output", "--no-clips", "--selector", "--like", "--old-clip", "--values", "--default", "--clear"];
 
     /// <summary>The options that each edit action takes besides --asm, --dry-run, --force and --no-tuning.</summary>
     private static readonly Dictionary<string, string[]> ActionOptions = new(StringComparer.Ordinal)
@@ -196,10 +208,18 @@ internal static class AsmCommand
 
     public static async Task<int> RunAsync(ParsedArgs args, CliContext context)
     {
+        // Every action but 'cache' needs a path: the usage error is the one that the parser gave before 'cache'.
+        if (args.Positionals.Count < 2 && !(args.Positionals.Count == 1 && args.Positionals[0] == "cache"))
+            throw new UsageException($"'{Spec.Name}' needs at least 2 argument(s); usage: {Spec.Usage}");
         string action = args.Positionals[0];
         var rest = args.Positionals.Skip(1).ToList();
         switch (action)
         {
+            case "cache":
+                if (rest.Count > 0)
+                    throw new UsageException("'asm cache' takes no path; usage: ts4tools asm cache [--clear]");
+                RejectOptions(args, action, [.. Spec.Flags.Concat(Spec.ValueOptions).Except(["--clear"])]);
+                return Cache(args.Has("--clear"), context);
             case "list":
             case "check":
                 RejectOptions(args, action, EditOnlyOptions);
@@ -280,8 +300,28 @@ internal static class AsmCommand
                 return await EditAsync(action, rest[0], rest[1], rest[2], args, context).ConfigureAwait(false);
             default:
                 throw new UsageException(
-                    $"unknown action '{action}' for 'asm' (list, check, graph, selectors, to-xml, rename-state, rename-actor, replace-clip, connect, disconnect, clone-state, add-state, add-selector, add-choice, remove-choice, set-choice-clip, unshare-choice, set-controller-clip, remove-state, add-actor, remove-actor, add-parameter, remove-parameter)");
+                    $"unknown action '{action}' for 'asm' (list, check, graph, selectors, to-xml, cache, rename-state, rename-actor, replace-clip, connect, disconnect, clone-state, add-state, add-selector, add-choice, remove-choice, set-choice-clip, unshare-choice, set-controller-clip, remove-state, add-actor, remove-actor, add-parameter, remove-parameter)");
         }
+    }
+
+    /// <summary>
+    /// <c>asm cache [--clear]</c>: the folder of the tuning cache with the number and size of its files, or the
+    /// removal of the files.
+    /// </summary>
+    private static int Cache(bool clear, CliContext context)
+    {
+        var cache = context.TuningCache;
+        string folder = cache.Folder ?? "none";
+        if (clear)
+        {
+            int removed = cache.Clear();
+            context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Removed {removed} cache file(s) from {folder}"));
+            return ExitCodes.Success;
+        }
+        var size = cache.Measure();
+        context.Out.WriteLine($"Cache folder: {folder}");
+        context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Cache files: {size.Files} ({size.Bytes} bytes)"));
+        return ExitCodes.Success;
     }
 
     private static void RejectOptions(ParsedArgs args, string action, params string[] options)
@@ -305,14 +345,25 @@ internal static class AsmCommand
         public string? Error { get; init; }
     }
 
-    /// <summary>A tuning file and, for a loose file, its path.</summary>
-    private sealed record Tuning(AsmTuningFile File, string? FilePath);
+    /// <summary>
+    /// A tuning resource and, for a loose file, its path. <see cref="Item"/> is an <see cref="AsmTuningSummary"/> when
+    /// the names came from the tuning cache, and an <see cref="AsmTuningFile"/> when the file was read (or a rename
+    /// needs its XML, see <see cref="Workspace.ParsedTuningForAsync"/>).
+    /// </summary>
+    private sealed class Tuning(IAsmTuning item, string? filePath)
+    {
+        public IAsmTuning Item { get; set; } = item;
+        public string? FilePath { get; } = filePath;
+    }
 
     private sealed class Workspace
     {
         public List<Machine> Machines { get; } = [];
         public List<Tuning> TuningFiles { get; } = [];
         public HashSet<ulong> Clips { get; } = [];
+
+        /// <summary>The tuning resources as the checks take them, in the order of the files.</summary>
+        public IEnumerable<IAsmTuning> TuningItems => TuningFiles.Select(t => t.Item);
 
         /// <summary>The number of state machine resources without data (the deletion records of a delta build).</summary>
         public int Empty { get; private set; }
@@ -329,15 +380,51 @@ internal static class AsmCommand
                 else if (await IsPackageAsync(path, context.CancellationToken).ConfigureAwait(false))
                     await workspace.AddPackageAsync(path, withTuning, context).ConfigureAwait(false);
                 else
-                    await workspace.AddFileAsync(path, path, alwaysMachine: true, withTuning, context).ConfigureAwait(false);
+                    await workspace.AddFileAsync(path, path, alwaysMachine: true, withTuning, null, context).ConfigureAwait(false);
             }
             return workspace;
+        }
+
+        /// <summary>
+        /// The loose tuning files that name the state machine with this instance, parsed: a rename changes their XML.
+        /// A file whose names came from the cache is read and parsed here, at the moment the rename needs it, and its
+        /// <see cref="AsmTuningFile"/> takes the place of the summary, so that the check after the rename sees the
+        /// new names. The other files are not read.
+        /// </summary>
+        public async Task<List<(Tuning Tuning, AsmTuningFile File)>> ParsedTuningForAsync(ulong instance, CancellationToken ct)
+        {
+            var parsed = new List<(Tuning, AsmTuningFile)>();
+            foreach (var tuning in TuningFiles)
+            {
+                if (tuning.FilePath is not { } file || !tuning.Item.Names.Any(n => n.IsFor(instance)))
+                    continue;
+                if (tuning.Item is not AsmTuningFile xml)
+                {
+                    var data = await File.ReadAllBytesAsync(file, ct).ConfigureAwait(false);
+                    // A file that changed since the cache recorded it and names no state machine now has nothing to
+                    // rename: its item then names nothing either.
+                    if (AsmTuningFile.TryRead(tuning.Item.Source, tuning.Item.Key, data) is not { } read)
+                    {
+                        tuning.Item = new AsmTuningSummary(tuning.Item.Source, tuning.Item.Key, []);
+                        continue;
+                    }
+                    tuning.Item = xml = read;
+                }
+                parsed.Add((tuning, xml));
+            }
+            return parsed;
         }
 
         private async Task AddPackageAsync(string path, bool withTuning, CliContext context)
         {
             var ct = context.CancellationToken;
             await using var package = await PackageFiles.OpenReadAsync(path, ct).ConfigureAwait(false);
+            // The cache knows the tuning of a package file that did not change: then no resource that can be tuning
+            // is read. Without it, every such resource is read, and the names of all of them go to the cache. A read
+            // that fails in another way ends the command before anything is recorded.
+            var cache = withTuning ? context.TuningCache.OpenPackage(package) : null;
+            bool cached = cache is { HasTuning: true };
+            var read = cache is not null && !cached ? new List<(IResourceIndexEntry, IReadOnlyList<AsmTuningNames>)>() : null;
             foreach (var entry in package.Resources)
             {
                 ct.ThrowIfCancellationRequested();
@@ -348,16 +435,58 @@ internal static class AsmCommand
                     continue;
                 }
                 bool isMachine = key.ResourceType == AsmDocument.TypeId;
-                if (!isMachine && (!withTuning || entry.MemorySize > AsmTuningFile.MaxSize))
+                if (!isMachine && (!withTuning || !AsmTuningFile.CanBeTuning(key, entry.MemorySize)))
                     continue;
-                var data = await package.GetResourceDataAsync(entry, ct).ConfigureAwait(false);
                 string source = path + ":" + KeyFormat.Compact(key);
+                if (!isMachine && cached)
+                {
+                    var names = cache!.TuningOf(entry);
+                    if (names.Count > 0)
+                        TuningFiles.Add(new Tuning(new AsmTuningSummary(source, key, names), null));
+                    continue;
+                }
+                ReadOnlyMemory<byte> data;
+                try
+                {
+                    data = await package.GetResourceDataAsync(entry, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is PackageFormatException or InvalidDataException)
+                {
+                    // Mods hold resources whose stored data cannot be decompressed. One of them must not stop the
+                    // check of the others. A state machine is reported as unreadable (ASM001); any other resource
+                    // is not tuning, and a new read finds the same, so the cache still records a complete pass.
+                    string message = context.Redactor.Redact(ex.Message);
+                    if (isMachine)
+                    {
+                        Machines.Add(new Machine { Source = source, Key = key, Form = AsmForm.Unknown, Error = message });
+                    }
+                    else
+                    {
+                        context.Warn($"{source}: cannot be read, not checked as tuning: {message}");
+                        read?.Add((entry, []));
+                    }
+                    continue;
+                }
                 if (isMachine && data.Length == 0)
+                {
                     Empty++;   // A delta build removes a resource with an entry that has no data.
+                }
                 else if (isMachine)
+                {
                     Machines.Add(ReadMachine(source, key, null, data, context.Redactor));
-                else if (AsmTuningFile.TryRead(source, key, data) is { } tuning)
-                    TuningFiles.Add(new Tuning(tuning, null));
+                }
+                else
+                {
+                    var tuning = AsmTuningFile.TryRead(source, key, data);
+                    if (tuning is not null)
+                        TuningFiles.Add(new Tuning(tuning, null));
+                    read?.Add((entry, tuning?.Names ?? []));
+                }
+            }
+            if (read is not null)
+            {
+                cache!.SetTuning(read);
+                cache.Save();
             }
         }
 
@@ -365,14 +494,17 @@ internal static class AsmCommand
         {
             string resources = Path.Combine(path, PackageManifest.ResourcesDirectory);
             string folder = Directory.Exists(resources) ? resources : path;
+            // A run without tuning reads no tuning file, so it does not open the cache.
+            var cache = withTuning ? context.TuningCache.OpenFolder(folder) : null;
             foreach (var file in Directory.EnumerateFiles(folder).Order(StringComparer.Ordinal))
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
-                await AddFileAsync(file, file, alwaysMachine: false, withTuning, context).ConfigureAwait(false);
+                await AddFileAsync(file, file, alwaysMachine: false, withTuning, cache, context).ConfigureAwait(false);
             }
+            cache?.Save();
         }
 
-        private async Task AddFileAsync(string file, string source, bool alwaysMachine, bool withTuning, CliContext context)
+        private async Task AddFileAsync(string file, string source, bool alwaysMachine, bool withTuning, AsmFolderTuningCache? cache, CliContext context)
         {
             var ct = context.CancellationToken;
             ResourceKey? key = KeyFormat.TryParseFileName(Path.GetFileName(file), out var parsed, out _) ? parsed : null;
@@ -382,28 +514,60 @@ internal static class AsmCommand
                 return;
             }
             bool isMachine = alwaysMachine || key?.ResourceType == AsmDocument.TypeId;
+            // The stamp is taken before the file is read, so that a record never describes older bytes than the file.
+            FileStamp? stamp = null;
             if (!isMachine)
             {
+                if (cache is not null && FileStamp.Of(file) is { } now)
+                {
+                    if (now.Length > AsmTuningFile.MaxSize)
+                        return;
+                    if (cache.Find(Path.GetFileName(file), now) is { } known)
+                    {
+                        // The cache knows the file as it is: nothing of it is read.
+                        if (known.Count > 0)
+                            TuningFiles.Add(new Tuning(new AsmTuningSummary(source, key, known), file));
+                        return;
+                    }
+                    stamp = now;
+                }
                 // Without a key in the name, the content decides: XML with an ASM root, or tuning that names one.
-                if (new FileInfo(file).Length > AsmTuningFile.MaxSize)
+                else if (new FileInfo(file).Length > AsmTuningFile.MaxSize)
+                {
                     return;
+                }
                 var head = new byte[512];
                 int read;
                 await using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, useAsync: true))
                     read = await fs.ReadAtLeastAsync(head, head.Length, throwOnEndOfStream: false, ct).ConfigureAwait(false);
                 if (AsmDocument.DetectForm(head.AsSpan(0, read)) != AsmForm.Xml)
+                {
+                    if (stamp is { } notXml)
+                        cache!.Set(Path.GetFileName(file), notXml, []);
                     return;
+                }
                 isMachine = key is null && head.AsSpan(0, read).IndexOf("<ASM"u8) >= 0;
                 if (!isMachine && !withTuning)
                     return;
             }
             var data = await File.ReadAllBytesAsync(file, ct).ConfigureAwait(false);
             if (isMachine && data.Length == 0)
+            {
                 Empty++;
+            }
             else if (isMachine)
+            {
+                // A state machine is never recorded: the cache holds tuning only.
                 Machines.Add(ReadMachine(source, key, file, data, context.Redactor));
-            else if (AsmTuningFile.TryRead(source, key, data) is { } tuning)
-                TuningFiles.Add(new Tuning(tuning, file));
+            }
+            else
+            {
+                var tuning = AsmTuningFile.TryRead(source, key, data);
+                if (tuning is not null)
+                    TuningFiles.Add(new Tuning(tuning, file));
+                if (stamp is { } taken)
+                    cache!.Set(Path.GetFileName(file), taken, tuning?.Names ?? []);
+            }
         }
 
         private static Machine ReadMachine(string source, ResourceKey? key, string? file, ReadOnlyMemory<byte> data, PathRedactor redactor)
@@ -551,7 +715,13 @@ internal static class AsmCommand
 
     // ---- check ----
 
-    private sealed record Finding(string Source, AsmIssue Issue);
+    /// <summary>
+    /// One line of 'asm check'. For a finding in tuning (ASM071, ASM072), <paramref name="Source"/> is the tuning
+    /// resource and <paramref name="StateMachine"/> the source of the state machine that the tuning was checked
+    /// against. <paramref name="Shared"/> is true when more than one state machine of the checked paths has the
+    /// instance that the tuning names: the text line then names the state machine too.
+    /// </summary>
+    private sealed record Finding(string Source, AsmIssue Issue, string? StateMachine = null, bool Shared = false);
 
     private static async Task<int> CheckAsync(Workspace workspace, ParsedArgs args, CliContext context)
     {
@@ -561,7 +731,10 @@ internal static class AsmCommand
 
         var findings = new List<Finding>();
         int xml = 0, binary = 0, clipNames = 0, clipsHere = 0;
-        var byInstance = new Dictionary<ulong, AsmDocument>();
+        // The number of readable state machines with a key for each instance. Tuning names a state machine by its
+        // instance, so two files with one instance (a copy beside the original, or the same key in two packages)
+        // are both the target of that tuning.
+        var withInstance = new Dictionary<ulong, int>();
         foreach (var machine in workspace.Machines)
         {
             if (machine.Document is not { } document)
@@ -572,7 +745,7 @@ internal static class AsmCommand
             if (machine.Form == AsmForm.BinaryData) binary++;
             else xml++;
             if (machine.Key is { } key)
-                byInstance.TryAdd(key.Instance, document);
+                withInstance[key.Instance] = withInstance.GetValueOrDefault(key.Instance) + 1;
             foreach (var clip in document.ClipNames)
             {
                 clipNames++;
@@ -587,22 +760,32 @@ internal static class AsmCommand
                 findings.Add(new Finding(machine.Source, issue));
         }
 
-        int references = 0, external = 0;
-        foreach (var (tuning, _) in workspace.TuningFiles)
+        // The tuning errors come from the library rule that an edit and the state machine editor use
+        // (AsmValidator.TuningFindings), one state machine at a time. So a state machine that shares its instance
+        // with another file is checked too, as an edit of that file checks it. The lines keep the order of the
+        // tuning resources, and for one resource the order of the state machines.
+        var tuning = workspace.TuningItems.ToList();
+        var order = new Dictionary<IAsmTuning, int>(ReferenceEqualityComparer.Instance);
+        foreach (var resource in tuning)
+            order.TryAdd(resource, order.Count);
+        var inTuning = new List<(int Order, Finding Finding)>();
+        foreach (var machine in workspace.Machines)
         {
-            foreach (var reference in tuning.References)
-            {
-                if (reference.Key.ResourceType != AsmDocument.TypeId)
-                    continue;
-                references++;
-                if (!byInstance.TryGetValue(reference.Key.Instance, out var target))
-                {
-                    external++;
-                    continue;
-                }
-                foreach (var issue in reference.Validate(target))
-                    findings.Add(new Finding(tuning.Source, issue));
-            }
+            if (machine.Document is not { } document || machine.Key is not { } key)
+                continue;
+            foreach (var (resource, issue) in AsmValidator.TuningFindings(document, tuning, key.Instance))
+                inTuning.Add((order[resource], new Finding(resource.Source, issue, machine.Source, withInstance[key.Instance] > 1)));
+        }
+        findings.AddRange(inTuning.OrderBy(f => f.Order).Select(f => f.Finding));
+
+        int references = 0, external = 0;
+        foreach (var names in tuning.SelectMany(t => t.Names))
+        {
+            if (names.Key.ResourceType != AsmDocument.TypeId)
+                continue;
+            references++;
+            if (!withInstance.ContainsKey(names.Key.Instance))
+                external++;
         }
 
         int errors = findings.Count(f => f.Issue.Severity == AsmSeverity.Error);
@@ -629,7 +812,7 @@ internal static class AsmCommand
             w.WriteNumber("notes", notes);
             w.WriteEndObject();
             w.WriteStartArray("issues");
-            foreach (var (source, issue) in findings)
+            foreach (var (source, issue, stateMachine, _) in findings)
             {
                 // The text of an issue is made by the validator from names in the resource; it is not exception text.
                 var (rule, severity, text, line, column) = issue;
@@ -640,6 +823,8 @@ internal static class AsmCommand
                 w.WriteString("message", text);
                 w.WriteNumber("line", line);
                 w.WriteNumber("column", column);
+                if (stateMachine is not null)
+                    w.WriteString("stateMachine", stateMachine);
                 if (issue.States.Count > 0)
                 {
                     w.WriteStartArray("states");
@@ -654,11 +839,12 @@ internal static class AsmCommand
         }
         else
         {
-            foreach (var (source, issue) in findings)
+            foreach (var (source, issue, stateMachine, shared) in findings)
             {
                 var (rule, severity, text, line, column) = issue;
                 string at = line > 0 ? string.Create(CultureInfo.InvariantCulture, $"({line},{column})") : "";
-                context.Out.WriteLine($"{source}{at}: {SeverityName(severity)} {rule}: {text}");
+                string of = shared ? $" (state machine {stateMachine})" : "";
+                context.Out.WriteLine($"{source}{at}: {SeverityName(severity)} {rule}: {text}{of}");
             }
             context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
                 $"Checked {xml + binary} state machine(s) ({xml} XML, {binary} binary): {errors} error(s), {warnings} warning(s), {notes} note(s)"));
@@ -875,10 +1061,6 @@ internal static class AsmCommand
     private static List<AsmStateController> FreeControllers(AsmDocument document, string state) =>
         [.. document.ControllersOf(state).Where(c => !c.InSelector)];
 
-    /// <summary>The part of an edit line that gives the copies of shared content, or nothing when there is none.</summary>
-    private static string CopiesText(int copies) =>
-        copies == 0 ? "" : string.Create(CultureInfo.InvariantCulture, $", {copies} Reference(s) replaced by a copy of the shared content");
-
     // ---- graph ----
 
     private static async Task<int> GraphAsync(Workspace workspace, ParsedArgs args, CliContext context)
@@ -1003,13 +1185,13 @@ internal static class AsmCommand
                 switch (action)
                 {
                     case "rename-state":
-                        what = string.Create(CultureInfo.InvariantCulture, $"state '{first}' -> '{second}' in {document.RenameState(first, second)} attribute(s)");
+                        what = AsmEditText.RenameState(first, second, document.RenameState(first, second));
                         break;
                     case "rename-actor":
-                        what = string.Create(CultureInfo.InvariantCulture, $"actor '{first}' -> '{second}' in {document.RenameActor(first, second)} attribute(s)");
+                        what = AsmEditText.RenameActor(first, second, document.RenameActor(first, second));
                         break;
                     case "replace-clip":
-                        what = string.Create(CultureInfo.InvariantCulture, $"clip '{first}' -> '{second}' in {document.ReplaceClip(first, second, args.Get("--state"))} controller(s)");
+                        what = AsmEditText.ReplaceClip(first, second, document.ReplaceClip(first, second, args.Get("--state")));
                         break;
                     case "clone-state":
                     {
@@ -1019,8 +1201,7 @@ internal static class AsmCommand
                             controllers += document.ReplaceClip(oldClip, newClip, second);
                         foreach (var (attribute, value) in sets)
                             attributes += document.SetStateAttribute(second, attribute, value);
-                        what = string.Create(CultureInfo.InvariantCulture,
-                            $"cloned state '{first}' as '{second}' with {connections} connection(s), {controllers} clip(s) swapped, {attributes} attribute(s) set");
+                        what = AsmEditText.CloneState(first, second, connections, controllers, attributes);
                         break;
                     }
                     case "add-state":
@@ -1037,77 +1218,66 @@ internal static class AsmCommand
                             document.AddConnection(first, to);
                             connections++;
                         }
-                        what = string.Create(CultureInfo.InvariantCulture,
-                            $"added state '{first}' (actor '{args.Get("--actor")}', clip '{args.Get("--clip")}') with {connections} connection(s)");
+                        what = AsmEditText.AddState(first, args.Get("--actor")!, args.Get("--clip")!, connections);
                         break;
                     }
                     case "add-selector":
-                        what = string.Create(CultureInfo.InvariantCulture,
-                            $"state '{first}': added a ParameterSelector on '{second}' with {document.AddSelector(first, second, SplitList(args.Get("--values")))} choice(s)");
+                        what = AsmEditText.AddSelector(first, second, document.AddSelector(first, second, SplitList(args.Get("--values"))));
                         break;
                     case "add-choice":
                     {
                         var edit = document.AddChoice(first, args.Get("--selector"), second, args.Get("--like"), args.Get("--clip"), args.Get("--old-clip"));
-                        what = string.Create(CultureInfo.InvariantCulture, $"state '{first}': added choice '{second}' (#{edit.Choice})");
-                        if (args.Get("--clip") is { } clip)
-                            what += string.Create(CultureInfo.InvariantCulture, $", clip '{clip}' in {edit.Controllers} controller(s)");
-                        what += CopiesText(edit.Copies);
+                        what = AsmEditText.AddChoice(first, second, edit, args.Get("--clip"));
                         break;
                     }
                     case "remove-choice":
                         document.RemoveChoice(first, args.Get("--selector"), second);
-                        what = $"state '{first}': removed choice '{second}'";
+                        what = AsmEditText.RemoveChoice(first, second);
                         break;
                     case "set-choice-clip":
                     {
                         var edit = document.SetChoiceClip(first, args.Get("--selector"), second, args.Get("--clip")!, args.Get("--old-clip"));
-                        what = string.Create(CultureInfo.InvariantCulture,
-                            $"state '{first}': choice '{second}' plays '{args.Get("--clip")}' in {edit.Controllers} controller(s)") + CopiesText(edit.Copies);
+                        what = AsmEditText.SetChoiceClip(first, second, args.Get("--clip")!, edit);
                         break;
                     }
                     case "set-controller-clip":
                     {
                         var edit = document.SetControllerClip(first, second, args.Get("--clip")!);
-                        what = string.Create(CultureInfo.InvariantCulture,
-                            $"state '{first}': controller '{second}' plays '{args.Get("--clip")}' in {edit.Controllers} controller(s)") + CopiesText(edit.Copies);
+                        what = AsmEditText.SetControllerClip(first, second, args.Get("--clip")!, edit);
                         break;
                     }
                     case "remove-state":
-                        what = string.Create(CultureInfo.InvariantCulture, $"removed state '{first}' with {document.RemoveState(first)} connection(s)");
+                        what = AsmEditText.RemoveState(first, document.RemoveState(first));
                         break;
                     case "add-actor":
                         document.AddActor(first, second);
-                        what = $"added actor '{first}' ({second})";
+                        what = AsmEditText.AddActor(first, second);
                         break;
                     case "remove-actor":
                         document.RemoveActor(first);
-                        what = $"removed actor '{first}'";
+                        what = AsmEditText.RemoveActor(first);
                         break;
                     case "add-parameter":
                     {
                         var labels = SplitList(args.Get("--values"));
                         document.AddParameter(first, second, labels.Length > 0 ? labels : null, args.Get("--default"));
                         var parameter = document.Parameters.Last(p => p.Name == first);
-                        what = $"added parameter '{first}' ({second}";
-                        if (second == "enum")
-                            what += $": {string.Join(", ", parameter.Labels!)}";
-                        what += parameter.Default is { } shown ? $"; default {shown})" : ")";
+                        what = AsmEditText.AddParameter(parameter);
                         break;
                     }
                     case "remove-parameter":
                         document.RemoveParameter(first);
-                        what = $"removed parameter '{first}'";
+                        what = AsmEditText.RemoveParameter(first);
                         break;
                     case "unshare-choice":
-                        what = string.Create(CultureInfo.InvariantCulture,
-                            $"state '{first}': choice '{second}' has its own content") + CopiesText(document.UnshareChoice(first, args.Get("--selector"), second));
+                        what = AsmEditText.UnshareChoice(first, second, document.UnshareChoice(first, args.Get("--selector"), second));
                         break;
                     case "connect":
                         document.AddConnection(first, second);
-                        what = $"added connection '{first}' -> '{second}'";
+                        what = AsmEditText.Connect(first, second);
                         break;
                     default:
-                        what = string.Create(CultureInfo.InvariantCulture, $"removed {document.RemoveConnection(first, second)} connection(s) '{first}' -> '{second}'");
+                        what = AsmEditText.Disconnect(first, second, document.RemoveConnection(first, second));
                         break;
                 }
             }
@@ -1117,16 +1287,17 @@ internal static class AsmCommand
             }
 
             // The tuning files that name this state machine follow a rename.
-            var tuningChanges = new List<(Tuning File, int Count)>();
+            // Only the loose tuning files that name it are read and parsed for that, here.
+            var tuningChanges = new List<(Tuning Tuning, AsmTuningFile File, int Count)>();
             if (tuningToo && machine.Key is { } key)
             {
-                foreach (var tuning in workspace.TuningFiles.Where(t => t.FilePath is not null))
+                foreach (var (tuning, file) in await workspace.ParsedTuningForAsync(key.Instance, ct).ConfigureAwait(false))
                 {
                     int count = action == "rename-state"
-                        ? tuning.File.RenameState(key.Instance, first, second)
-                        : tuning.File.RenameActor(key.Instance, first, second);
+                        ? file.RenameState(key.Instance, first, second)
+                        : file.RenameActor(key.Instance, first, second);
                     if (count > 0)
-                        tuningChanges.Add((tuning, count));
+                        tuningChanges.Add((tuning, file, count));
                 }
             }
 
@@ -1140,6 +1311,8 @@ internal static class AsmCommand
                 foreach (var error in added.Order(StringComparer.Ordinal))
                     context.Err.WriteLine($"error: {machine.Source}: the edit adds: {error}");
                 context.Err.WriteLine($"error: {machine.Source}: not written (give --force to write it)");
+                if (TuningRefusalLine(machine.Source, added) is { } tuningLine)
+                    context.Err.WriteLine(tuningLine);
                 continue;
             }
             foreach (var error in added.Order(StringComparer.Ordinal))
@@ -1156,16 +1329,30 @@ internal static class AsmCommand
             {
                 context.Out.WriteLine($"{machine.Source}: no change: {what}");
             }
-            foreach (var (tuning, count) in tuningChanges)
+            foreach (var (tuning, file, count) in tuningChanges)
             {
                 if (!dryRun)
-                    await WriteFileAsync(tuning.FilePath!, tuning.File.ToBytes(), ct).ConfigureAwait(false);
+                    await WriteFileAsync(tuning.FilePath!, file.ToBytes(), ct).ConfigureAwait(false);
                 written++;
-                context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{tuning.File.Source}: {verb}: {count} tuning value(s) '{first}' -> '{second}'"));
+                context.Out.WriteLine($"{file.Source}: {verb}: {AsmEditText.RenameTuningValues(count, first, second)}");
             }
         }
         context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{(dryRun ? "Would write" : "Wrote")} {written} file(s)"));
         return refused ? ExitCodes.Failure : ExitCodes.Success;
+    }
+
+    /// <summary>
+    /// The extra line of a refused edit when at least one added error comes from the tuning files (ASM071, ASM072):
+    /// it names the tuning and <c>--no-tuning</c>. Null when no added error is of that kind.
+    /// </summary>
+    internal static string? TuningRefusalLine(string source, IReadOnlyCollection<string> added)
+    {
+        int tuningErrors = added.Count(AsmValidator.IsTuningError);
+        if (tuningErrors == 0)
+            return null;
+        return tuningErrors == added.Count
+            ? $"error: {source}: these errors come from the tuning files of the folder. Change the tuning, or give --no-tuning to skip the check."
+            : $"error: {source}: the ASM071 and ASM072 errors come from the tuning files of the folder. Change the tuning, or give --no-tuning to skip the check of the tuning.";
     }
 
     private static string[] SplitList(string? list) =>
@@ -1205,7 +1392,7 @@ internal static class AsmCommand
     /// <see cref="AsmValidator.Errors"/>, which the state machine editor uses too.
     /// </summary>
     private static HashSet<string> ErrorSet(AsmDocument document, ResourceKey? key, Workspace workspace) =>
-        AsmValidator.Errors(document, workspace.TuningFiles.Select(t => t.File), key?.Instance)
+        AsmValidator.Errors(document, workspace.TuningItems, key?.Instance)
             .ToHashSet(StringComparer.Ordinal);
 
     private static async Task WriteFileAsync(string path, byte[] data, CancellationToken ct)
