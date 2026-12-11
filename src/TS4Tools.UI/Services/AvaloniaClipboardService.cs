@@ -56,23 +56,58 @@ public sealed class AvaloniaClipboardService : IClipboardService
     public async Task SetBitmapAsync(Bitmap bitmap) => await Clipboard.SetBitmapAsync(bitmap);
 
     /// <inheritdoc />
-    public async Task SetResourcesAsync(byte[] payload, string keysText)
-    {
-        var clipboard = Clipboard;
+    public async Task SetResourcesAsync(byte[] payload, string keysText) =>
+        await Clipboard.SetDataAsync(CreateResourcesTransfer(payload, keysText));
 
+    /// <summary>The data that Copy Resource puts on the clipboard: the resources (serialized), with their keys as text.</summary>
+    internal static DataTransfer CreateResourcesTransfer(byte[] payload, string keysText)
+    {
         var item = new DataTransferItem();
         item.Set(ResourcesFormat, payload);
         item.SetText(keysText);
         var data = new DataTransfer();
         data.Add(item);
-        await clipboard.SetDataAsync(data);
+        return data;
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Planned difference from legacy (issue #261): ResourcePaste
+    /// (legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 512-559) reads the system clipboard only. This read
+    /// has a second source for the copy that this application made itself, for a platform whose clipboard does not
+    /// give back the data format of the application.
+    /// <para>The reason is the clipboard of macOS. Avalonia 12.2 writes a data format of an application there only
+    /// when the system gives a type name for it, it does not report a write that the system refused, and a read can
+    /// get the format back under another type name (clipboard.mm and ClipboardImpl of Avalonia.Native). In each of
+    /// these cases Copy Resource reports no error and Paste Resource finds no resources. This comes from a reading of
+    /// the Avalonia source; nobody ran it on a Mac. On Windows and on X11 the format comes back.</para>
+    /// <para>The second source is <see cref="IClipboard.TryGetInProcessDataAsync"/>: the data that this application
+    /// put on the clipboard last, and only while the platform says that the clipboard still holds it (Windows:
+    /// OleIsCurrentClipboard; macOS: the change count of the pasteboard; X11: the owner of the selection). Avalonia has
+    /// one clipboard object for the application, so a later write of any window (Copy Resource Key, Copy RK in a
+    /// dialog, a helper) replaces that data, and a copy in another program ends it. So this read still gives only
+    /// what the clipboard holds. An earlier version kept the copied resources in the view model and pasted them when
+    /// the clipboard gave none, also after the clipboard got other data.</para>
+    /// </remarks>
     public async Task<byte[]?> GetResourcesAsync()
     {
         var clipboard = Clipboard;
-        return await ClipboardCall.ReadOrNoDataAsync(() => clipboard.TryGetValueAsync(ResourcesFormat), null);
+        return await ReadResourcesAsync(() => clipboard.TryGetValueAsync(ResourcesFormat), clipboard.TryGetInProcessDataAsync);
+    }
+
+    /// <summary>The two sources of <see cref="GetResourcesAsync"/>, in order.</summary>
+    /// <param name="readSystem">Reads the resources from the system clipboard; null when it gives none.</param>
+    /// <param name="readOwn">
+    /// Gives the data that this application put on the clipboard last, or null when the clipboard does not hold it
+    /// any more. It is read only when <paramref name="readSystem"/> gave no resources.
+    /// </param>
+    internal static async Task<byte[]?> ReadResourcesAsync(Func<Task<byte[]?>> readSystem, Func<Task<IAsyncDataTransfer?>> readOwn)
+    {
+        if (await ClipboardCall.ReadOrNoDataAsync(readSystem, null) is { } resources) return resources;
+
+        // Not disposed: the clipboard still owns this data.
+        var own = await readOwn();
+        return own == null ? null : await own.TryGetValueAsync(ResourcesFormat);
     }
 
     /// <inheritdoc />

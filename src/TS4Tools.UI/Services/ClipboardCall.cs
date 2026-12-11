@@ -24,7 +24,8 @@ public static class ClipboardCall
     /// Returns <paramref name="clipboard"/>, or throws <see cref="InvalidOperationException"/> with
     /// <see cref="NotAvailable"/> when it is null (no main window, or a window with no clipboard).
     /// </summary>
-    public static IClipboard Require(IClipboard? clipboard) =>
+    /// <remarks>Internal: only <see cref="AvaloniaClipboardService"/> takes a clipboard of the platform (issue #260).</remarks>
+    internal static IClipboard Require(IClipboard? clipboard) =>
         clipboard ?? throw new InvalidOperationException(NotAvailable);
 
     /// <summary>Runs a clipboard call. Returns null when it ran, else what it threw.</summary>
@@ -56,7 +57,7 @@ public static class ClipboardCall
     /// resources. Legacy has no counterpart: ResourcePaste
     /// (legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 512-559) calls the clipboard with no catch.
     /// </remarks>
-    public static async Task<T> ReadOrNoDataAsync<T>(Func<Task<T>> read, T noData)
+    internal static async Task<T> ReadOrNoDataAsync<T>(Func<Task<T>> read, T noData)
     {
         try
         {

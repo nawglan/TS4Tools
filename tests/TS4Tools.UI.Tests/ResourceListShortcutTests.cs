@@ -16,9 +16,11 @@ namespace TS4Tools.UI.Tests;
 /// The gestures of the Edit menu in the resource list of the real main window.
 /// </summary>
 /// <remarks>
-/// The gestures are those of <see cref="MainWindowShortcuts"/>. Legacy: with the focus in the list, Ctrl+C is a
-/// shortcut of the context menu of the list (legacy_references/Sims4Tools/s4pe/MenuBarWidget/MenuBarWidget.Designer.cs
-/// lines 886-890), and the list has no copy of its own.
+/// The gestures are those of <see cref="MainWindowShortcuts"/>. Planned difference from legacy: in s4pe, Ctrl+C with
+/// the focus in the list is "Copy ResourceKey" of the context menu of the list
+/// (legacy_references/Sims4Tools/s4pe/MenuBarWidget/MenuBarWidget.Designer.cs lines 886-890), and Resource > Copy is
+/// Ctrl+Shift+C (lines 414-419). Here Ctrl+C is Copy Resource: see the comment at the browser shortcuts of
+/// <see cref="MainWindowShortcuts"/>.
 /// </remarks>
 public sealed class ResourceListShortcutTests
 {

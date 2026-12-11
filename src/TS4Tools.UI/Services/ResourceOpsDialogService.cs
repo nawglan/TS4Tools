@@ -1,7 +1,4 @@
 using Avalonia.Controls;
-using Avalonia.Input;
-using Avalonia.Input.Platform;
-using Avalonia.Layout;
 using Avalonia.Platform.Storage;
 using TS4Tools.Extensions;
 using TS4Tools.UI.ViewModels;

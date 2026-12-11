@@ -1,6 +1,5 @@
 using Avalonia.Controls;
 using Avalonia.Input;
-using Avalonia.LogicalTree;
 using Avalonia.Media.Imaging;
 using AwesomeAssertions;
 using TS4Tools.Package;
@@ -76,7 +75,7 @@ public sealed class ClipboardFailureTests
 
     [Theory]
     [MemberData(nameof(Failures))]
-    public async Task CopyResource_ClipboardFails_ShowsAMessage_AndKeepsNoCopy(string kind)
+    public async Task CopyResource_ClipboardFails_ShowsAMessage_AndAPasteAddsNothing(string kind)
     {
         var vm = await CreateAsync();
         _clipboard.FailNext(nameof(IClipboardService.SetResourcesAsync), Failure(kind));
@@ -87,7 +86,13 @@ public sealed class ClipboardFailureTests
         _ops.Messages.Should().ContainSingle().Which.Should()
             .Contain("could not be copied to the clipboard").And.Contain(Cause(kind));
         vm.StatusMessage.Should().NotStartWith("Copied").And.Contain("could not be copied");
-        vm.HasClipboardResource.Should().BeFalse("a paste must not take a copy that the user was told failed");
+
+        // A paste must not take a copy that the user was told failed.
+        var before = vm.Resources.Count;
+        await vm.PasteResourceCommand.ExecuteAsync(null);
+        _ops.DetailsShown.Should().BeEmpty();
+        vm.Resources.Should().HaveCount(before);
+        vm.StatusMessage.Should().Be("Nothing to paste");
     }
 
     [Theory]
@@ -129,13 +134,13 @@ public sealed class ClipboardFailureTests
     {
         var vm = await CreateAsync();
         await vm.CopyResourceCommand.ExecuteAsync(null);
-        vm.HasClipboardResource.Should().BeTrue();
+        _clipboard.Resources.Should().NotBeNull();
         var before = vm.Resources.Count;
         _clipboard.FailNext(nameof(IClipboardService.GetResourcesAsync), Failure(kind));
 
         await vm.PasteResourceCommand.ExecuteAsync(null);
 
-        _ops.DetailsShown.Should().BeEmpty("the clipboard may hold something else than the copy of this session");
+        _ops.DetailsShown.Should().BeEmpty("a read that failed gives nothing to paste");
         _ops.BatchesShown.Should().BeEmpty();
         vm.Resources.Should().HaveCount(before);
         _ops.Messages.Should().ContainSingle().Which.Should()
@@ -145,11 +150,12 @@ public sealed class ClipboardFailureTests
 
     [Theory]
     [MemberData(nameof(Failures))]
-    public async Task PasteResource_NoResources_TheReadOfTheFilesFails_ShowsOneMessage_AndDoesNotPasteTheSessionCopy(string kind)
+    public async Task PasteResource_NoResources_TheReadOfTheFilesFails_ShowsOneMessage_AndPastesNoEarlierCopy(string kind)
     {
+        // Copy Resource ran in this session, and the clipboard holds no resources now. The first port then pasted a
+        // copy that it kept in the view model (issue #261).
         var vm = await CreateAsync();
         await vm.CopyResourceCommand.ExecuteAsync(null);
-        vm.HasClipboardResource.Should().BeTrue("a fallback to the copy of this session would paste it");
         _clipboard.Resources = null;
         _clipboard.FailNext(nameof(IClipboardService.GetFilesAsync), Failure(kind));
         var before = vm.Resources.Count;
@@ -377,6 +383,73 @@ public sealed class ClipboardFailureTests
             window.Close();
         }
     });
+
+    // The two sources of the read of copied resources (issue #261). The clipboard of a platform can keep the keys
+    // (text) and not the resources. The service then takes the resources from the data that this application put on
+    // the clipboard, which Avalonia gives only while the clipboard still holds it. The clipboard interface of Avalonia
+    // cannot be implemented in a test, so these tests give the two sources to the rule directly.
+
+    private static Task<IAsyncDataTransfer?> Own(IAsyncDataTransfer? data) => Task.FromResult(data);
+
+    [Fact]
+    public async Task Service_ReadResources_TheSystemGivesThem_TheCopyOfTheApplicationIsNotRead()
+    {
+        var ownWasRead = false;
+
+        var resources = await AvaloniaClipboardService.ReadResourcesAsync(
+            () => Task.FromResult<byte[]?>([7, 8]),
+            () =>
+            {
+                ownWasRead = true;
+                return Own(AvaloniaClipboardService.CreateResourcesTransfer([1, 2, 3], "the keys"));
+            });
+
+        resources.Should().Equal(7, 8);
+        ownWasRead.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Service_ReadResources_TheSystemGivesNone_GivesTheCopyOfTheApplication_WhileTheClipboardHoldsIt(bool notSupported)
+    {
+        var own = AvaloniaClipboardService.CreateResourcesTransfer([1, 2, 3], "the keys");
+
+        var resources = await AvaloniaClipboardService.ReadResourcesAsync(
+            () => notSupported ? throw new NotSupportedException("no such format") : Task.FromResult<byte[]?>(null),
+            () => Own(own));
+
+        resources.Should().Equal(1, 2, 3);
+    }
+
+    [Fact]
+    public async Task Service_ReadResources_TheClipboardDoesNotHoldTheCopyOfTheApplicationAnyMore_GivesNothing()
+    {
+        // Another program took the clipboard: Avalonia then gives no data of the application.
+        (await AvaloniaClipboardService.ReadResourcesAsync(() => Task.FromResult<byte[]?>(null), () => Own(null)))
+            .Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Service_ReadResources_TheLastWriteOfTheApplicationIsText_GivesNothing()
+    {
+        // Copy Resource, then Copy Resource Key of the same resource: the same text, and no resources.
+        var text = new DataTransfer();
+        text.Add(DataTransferItem.CreateText("the keys"));
+
+        (await AvaloniaClipboardService.ReadResourcesAsync(() => Task.FromResult<byte[]?>(null), () => Own(text)))
+            .Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Service_ReadResources_TheSystemReadFails_PassesTheFailureOn()
+    {
+        Func<Task> read = () => AvaloniaClipboardService.ReadResourcesAsync(
+            () => throw new TimeoutException("busy"),
+            () => Own(AvaloniaClipboardService.CreateResourcesTransfer([1, 2, 3], "the keys")));
+
+        (await read.Should().ThrowAsync<TimeoutException>()).WithMessage("busy");
+    }
 
     #endregion
 

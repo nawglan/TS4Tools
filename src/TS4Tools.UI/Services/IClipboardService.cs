@@ -68,7 +68,11 @@ public interface IClipboardService
     /// <summary>Gets copied resources (serialized) from the clipboard, or null when it holds none.</summary>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 512-559 (ResourcePaste). Null also when the
-    /// platform cannot hold that kind of data (<see cref="ClipboardCall.ReadOrNoDataAsync"/>).
+    /// platform cannot hold that kind of data (<see cref="ClipboardCall.ReadOrNoDataAsync"/>). The clipboard is the
+    /// only source: no caller keeps a copy of its own for a paste (issue #261). When the clipboard of a platform does
+    /// not give the resources back, the implementation can take them from the data that this application put on the
+    /// clipboard, but only while the clipboard still holds that data
+    /// (<see cref="AvaloniaClipboardService.GetResourcesAsync"/>).
     /// </remarks>
     Task<byte[]?> GetResourcesAsync();
 

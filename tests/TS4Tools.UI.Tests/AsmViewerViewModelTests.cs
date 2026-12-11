@@ -1,4 +1,3 @@
-using Avalonia.Media.Imaging;
 using AwesomeAssertions;
 using TS4Tools.UI.Services;
 using TS4Tools.UI.Tests.Mocks;

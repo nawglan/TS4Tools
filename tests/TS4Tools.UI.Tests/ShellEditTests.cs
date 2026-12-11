@@ -1,5 +1,4 @@
 using Avalonia.Controls;
-using Avalonia.Media.Imaging;
 using AwesomeAssertions;
 using TS4Tools.Package;
 using TS4Tools.Privacy;
