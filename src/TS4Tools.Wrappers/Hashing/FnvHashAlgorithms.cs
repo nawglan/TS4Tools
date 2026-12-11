@@ -1,4 +1,4 @@
-// Source: legacy_references/Sims4Tools/CS System Classes/FNVHash.cs lines 28-273
+// Source: legacy_references/Sims4Tools/CS System Classes/FNVHash.cs lines 26-272
 
 namespace TS4Tools.Wrappers.Hashing;
 
@@ -7,7 +7,7 @@ namespace TS4Tools.Wrappers.Hashing;
 /// <see cref="System.Security.Cryptography.HashAlgorithm"/>.
 /// </summary>
 /// <remarks>
-/// Source: FNVHash.cs lines 28-65. NOTE: the legacy algorithm is FNV-1 (<c>hash *= prime; hash ^= byte</c>) and
+/// Source: FNVHash.cs lines 26-73. NOTE: the legacy algorithm is FNV-1 (<c>hash *= prime; hash ^= byte</c>) and
 /// the string overload lower-cases the text and encodes it as ASCII. The string overloads of the static
 /// <see cref="FnvHash"/> helpers call these classes and give the same values. Resource instance IDs and names in
 /// Sims 4 packages use this FNV-1 form.
@@ -92,7 +92,7 @@ public abstract class FnvHashAlgorithm : System.Security.Cryptography.HashAlgori
 /// <summary>
 /// FNV32 hash routine (FNV-1, prime 0x01000193, offset 0x811C9DC5).
 /// </summary>
-/// <remarks>Source: FNVHash.cs lines 67-90.</remarks>
+/// <remarks>Source: FNVHash.cs lines 75-98.</remarks>
 public class FNV32 : FnvHashAlgorithm
 {
     /// <summary>Initialises the hash algorithm.</summary>
@@ -121,7 +121,7 @@ public class FNV32 : FnvHashAlgorithm
 /// <summary>
 /// FNV24 hash routine: the FNV32 value folded to 24 bits as <c>(hash >> 24) ^ (hash &amp; 0xFFFFFF)</c>.
 /// </summary>
-/// <remarks>Source: FNVHash.cs lines 92-110. <see cref="FnvHash.Fnv24(string)"/> calls this class.</remarks>
+/// <remarks>Source: FNVHash.cs lines 100-118. <see cref="FnvHash.Fnv24(string)"/> calls this class.</remarks>
 public class FNV24 : FNV32
 {
     private const uint Fnv24Mask = 0xFFFFFF;
@@ -146,7 +146,7 @@ public class FNV24 : FNV32
 /// <summary>
 /// FNV64 hash routine (FNV-1, prime 0x00000100000001B3, offset 0xCBF29CE484222325).
 /// </summary>
-/// <remarks>Source: FNVHash.cs lines 112-134.</remarks>
+/// <remarks>Source: FNVHash.cs lines 120-143.</remarks>
 public class FNV64 : FnvHashAlgorithm
 {
     /// <summary>Initialises the hash algorithm.</summary>
@@ -178,7 +178,7 @@ public class FNV64 : FnvHashAlgorithm
 /// has the actors <c>a</c> and <c>o</c> only (for example <c>a_</c>, <c>a2o_</c>) is not folded in.
 /// </summary>
 /// <remarks>
-/// Source: FNVHash.cs lines 137-273. This class is the faithful port, for code that must give the values of s4pe.
+/// Source: FNVHash.cs lines 146-272. This class is the faithful port, for code that must give the values of s4pe.
 /// <see cref="GetHash(string)"/> also clears the top bit of each hash. This is not the rule of the game: for the
 /// instance of a clip name in the game, use <see cref="AsmDocument.ClipInstancesOf"/> (FNV-64 of the lower-case
 /// name, with the top bit as the hash gives it). The two rules give the same value only for a name whose prefix
@@ -200,7 +200,7 @@ public class FNV64CLIP : FNV64
     /// </summary>
     /// <param name="text">The CLIP name to get the hash for.</param>
     /// <returns>The hash value.</returns>
-    /// <remarks>Source: FNVHash.cs lines 153-196 (GetHash).</remarks>
+    /// <remarks>Source: FNVHash.cs lines 156-198 (GetHash).</remarks>
     public static new ulong GetHash(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
@@ -247,7 +247,7 @@ public class FNV64CLIP : FNV64
     /// </summary>
     /// <param name="text">The CLIP name to get the generic hash for.</param>
     /// <returns>The generic hash value.</returns>
-    /// <remarks>Source: FNVHash.cs lines 198-211 (GetHashGeneric).</remarks>
+    /// <remarks>Source: FNVHash.cs lines 200-213 (GetHashGeneric).</remarks>
     public static ulong GetHashGeneric(string text)
     {
         string value = GetGenericValue(text);
@@ -263,7 +263,7 @@ public class FNV64CLIP : FNV64
     /// </summary>
     /// <param name="text">The CLIP name from which to get the generic value.</param>
     /// <returns>The generic CLIP name.</returns>
-    /// <remarks>Source: FNVHash.cs lines 213-239 (GetGenericValue).</remarks>
+    /// <remarks>Source: FNVHash.cs lines 215-247 (GetGenericValue).</remarks>
     public static string GetGenericValue(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
@@ -293,7 +293,7 @@ public class FNV64CLIP : FNV64
         return value;
     }
 
-    /// <summary>Source: FNVHash.cs lines 243-271 (Mask).</summary>
+    /// <summary>Source: FNVHash.cs lines 249-271 (Mask).</summary>
     private static byte Mask(string actor) => actor switch
     {
         "b" => 0x01,
