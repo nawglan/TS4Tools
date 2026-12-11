@@ -9,7 +9,7 @@ namespace TS4Tools.Wrappers;
 /// One tuning resource or file that can name state machines: its XML, written back in the style it was read in,
 /// and the <see cref="AsmTuningReference"/> values in it.
 /// </summary>
-public sealed class AsmTuningFile
+public sealed class AsmTuningFile : IAsmTuning
 {
     /// <summary>The largest tuning resource that <see cref="TryRead"/> reads, in bytes.</summary>
     public const int MaxSize = 4 * 1024 * 1024;
@@ -52,6 +52,23 @@ public sealed class AsmTuningFile
         }
     }
 
+    /// <summary>
+    /// True for a resource that <see cref="TryRead"/> can take as tuning: not a state machine, not a clip, and not
+    /// larger than <see cref="MaxSize"/>. This is the one rule for which resources of a package the tool reads to
+    /// find the tuning of a state machine.
+    /// </summary>
+    /// <param name="key">The resource key.</param>
+    /// <param name="size">The size of the resource data in bytes (the memory size of an index entry).</param>
+    public static bool CanBeTuning(ResourceKey key, long size) =>
+        key.ResourceType != AsmDocument.TypeId && key.ResourceType != AsmDocument.ClipTypeId && size <= MaxSize;
+
+    /// <summary>
+    /// The names that resource data gives for state machines: those of <see cref="TryRead"/>, and none for data
+    /// that is not such tuning. <see cref="AsmTuningCache"/> stores this result.
+    /// </summary>
+    public static IReadOnlyList<AsmTuningNames> NamesOf(ReadOnlyMemory<byte> data) =>
+        TryRead(string.Empty, null, data)?.Names ?? [];
+
     /// <summary>The name of the resource in messages.</summary>
     public string Source { get; }
 
@@ -63,6 +80,9 @@ public sealed class AsmTuningFile
 
     /// <summary>The references to state machines, read again after an edit.</summary>
     public IReadOnlyList<AsmTuningReference> References => _references ??= AsmTuningReference.Find(Xml.Root);
+
+    /// <summary>The names of each reference as they are now (<see cref="AsmTuningReference.ToNames"/>).</summary>
+    public IReadOnlyList<AsmTuningNames> Names => [.. References.Select(r => r.ToNames())];
 
     /// <summary>True when an edit changed the tuning.</summary>
     public bool IsModified => Xml.IsModified;
@@ -89,17 +109,11 @@ public sealed class AsmTuningFile
     /// <param name="target">The state machine.</param>
     /// <param name="asmInstance">The instance of the state machine.</param>
     /// <returns>
-    /// ASM071 and ASM072 (see <see cref="AsmTuningReference.Validate"/>). The message starts with
+    /// ASM071 and ASM072 (see <see cref="AsmTuningNames.Validate"/>). The message starts with
     /// <see cref="Source"/>, and the line and column are those in the tuning.
     /// </returns>
-    public IReadOnlyList<AsmIssue> Validate(AsmDocument target, ulong asmInstance)
-    {
-        ArgumentNullException.ThrowIfNull(target);
-        return ReferencesTo(asmInstance)
-            .SelectMany(r => r.Validate(target))
-            .Select(i => i with { Message = Source + ": " + i.Message })
-            .ToList();
-    }
+    public IReadOnlyList<AsmIssue> Validate(AsmDocument target, ulong asmInstance) =>
+        [.. AsmValidator.TuningFindings(target, [this], asmInstance).Select(f => f.WithSource())];
 
     /// <summary>The bytes of the tuning: the bytes that were read, when no edit changed them.</summary>
     public byte[] ToBytes() => Xml.ToBytes();

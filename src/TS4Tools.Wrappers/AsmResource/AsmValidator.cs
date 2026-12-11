@@ -67,6 +67,15 @@ public sealed class AsmValidationOptions
     public ulong? Instance { get; init; }
 }
 
+/// <summary>One finding of the tuning checks (ASM071, ASM072) with the tuning resource that it is in.</summary>
+/// <param name="Tuning">The tuning resource.</param>
+/// <param name="Issue">The finding. Its message does not hold the source of the tuning. Its line and column are those in the tuning.</param>
+public sealed record AsmTuningFinding(IAsmTuning Tuning, AsmIssue Issue)
+{
+    /// <summary>The finding with the source of the tuning at the start of its message, as the list of one state machine shows it.</summary>
+    public AsmIssue WithSource() => Issue with { Message = Tuning.Source + ": " + Issue.Message };
+}
+
 /// <summary>Checks an animation state machine for references that do not resolve and for text that cannot be read.</summary>
 /// <remarks>
 /// <list type="table">
@@ -96,43 +105,77 @@ public static class AsmValidator
 
     /// <summary>
     /// Checks one state machine with the tuning that names it: the findings of
-    /// <see cref="Validate(AsmDocument, AsmValidationOptions?)"/>, then ASM071 and ASM072 of each tuning file
-    /// (<see cref="AsmTuningFile.Validate"/>).
+    /// <see cref="Validate(AsmDocument, AsmValidationOptions?)"/>, then ASM071 and ASM072 of each tuning resource
+    /// (<see cref="TuningFindings"/>), with the source of the tuning at the start of the message.
     /// </summary>
     /// <param name="document">The state machine.</param>
-    /// <param name="tuning">The tuning files to check. A file that does not name the state machine adds nothing.</param>
+    /// <param name="tuning">The tuning to check. A resource that does not name the state machine adds nothing.</param>
     /// <param name="instance">
     /// The instance of the state machine. Tuning names a state machine by its instance, so the caller must give it:
     /// with null (a state machine with no key) no tuning is checked.
     /// </param>
     /// <param name="clipExists">See <see cref="AsmValidationOptions.ClipExists"/>.</param>
-    public static IReadOnlyList<AsmIssue> Validate(AsmDocument document, IEnumerable<AsmTuningFile> tuning, ulong? instance,
+    public static IReadOnlyList<AsmIssue> Validate(AsmDocument document, IEnumerable<IAsmTuning> tuning, ulong? instance,
         Func<string, bool>? clipExists = null)
     {
         ArgumentNullException.ThrowIfNull(tuning);
         var issues = Validate(document, new AsmValidationOptions { Instance = instance, ClipExists = clipExists }).ToList();
-        if (instance is { } named)
-        {
-            foreach (var file in tuning)
-                issues.AddRange(file.Validate(document, named));
-        }
+        issues.AddRange(TuningFindings(document, tuning, instance).Select(f => f.WithSource()));
         return issues;
     }
 
     /// <summary>
+    /// ASM071 and ASM072 of one state machine: each state or actor that tuning names for its instance and that the
+    /// state machine does not have. This is the one rule for the tuning errors: <c>asm check</c>, each edit of the
+    /// command line and the state machine editor all get them from here.
+    /// </summary>
+    /// <param name="document">The state machine.</param>
+    /// <param name="tuning">The tuning to check, as files or as summaries from <see cref="AsmTuningCache"/>.</param>
+    /// <param name="instance">The instance of the state machine. With null, no tuning is checked.</param>
+    /// <returns>
+    /// The findings in the order of <paramref name="tuning"/>, and for one resource in the order of its references.
+    /// The message of a finding does not hold the source of the tuning (see <see cref="AsmTuningFinding.WithSource"/>).
+    /// </returns>
+    public static IReadOnlyList<AsmTuningFinding> TuningFindings(AsmDocument document, IEnumerable<IAsmTuning> tuning, ulong? instance)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(tuning);
+        var findings = new List<AsmTuningFinding>();
+        if (instance is not { } named)
+            return findings;
+        foreach (var resource in tuning)
+        {
+            foreach (var names in resource.Names.Where(n => n.IsFor(named)))
+                findings.AddRange(names.Validate(document).Select(issue => new AsmTuningFinding(resource, issue)));
+        }
+        return findings;
+    }
+
+    /// <summary>
     /// The errors of one state machine with its tuning, each as <c>rule: message</c>, in the order of the findings
-    /// of <see cref="Validate(AsmDocument, IEnumerable{AsmTuningFile}, ulong?, Func{string, bool}?)"/>. This is the
+    /// of <see cref="Validate(AsmDocument, IEnumerable{IAsmTuning}, ulong?, Func{string, bool}?)"/>. This is the
     /// one rule for "an edit adds an error": the command line (<c>--force</c>) and the state machine editor
     /// ("Save anyway") both compare this list before and after an edit. The text has no line number, so an error
     /// that only moved is not new.
     /// </summary>
     /// <param name="document">The state machine.</param>
-    /// <param name="tuning">The tuning files to check.</param>
+    /// <param name="tuning">The tuning to check.</param>
     /// <param name="instance">The instance of the state machine. With null, no tuning is checked.</param>
     /// <param name="clipExists">See <see cref="AsmValidationOptions.ClipExists"/>.</param>
-    public static IReadOnlyList<string> Errors(AsmDocument document, IEnumerable<AsmTuningFile> tuning, ulong? instance,
+    public static IReadOnlyList<string> Errors(AsmDocument document, IEnumerable<IAsmTuning> tuning, ulong? instance,
         Func<string, bool>? clipExists = null) =>
         [.. Validate(document, tuning, instance, clipExists).Where(i => i.Severity == AsmSeverity.Error).Select(i => i.Rule + ": " + i.Message)];
+
+    /// <summary>
+    /// True when a text of <see cref="Errors"/> is of rule ASM071 or ASM072: an error that comes from the tuning
+    /// files that name the state machine, and that <c>--no-tuning</c> of the command line does not check.
+    /// </summary>
+    /// <param name="error">One text of <see cref="Errors"/>, <c>rule: message</c>.</param>
+    public static bool IsTuningError(string error)
+    {
+        ArgumentNullException.ThrowIfNull(error);
+        return error.StartsWith("ASM071: ", StringComparison.Ordinal) || error.StartsWith("ASM072: ", StringComparison.Ordinal);
+    }
 
     /// <summary>Checks one state machine.</summary>
     /// <returns>The findings, in document order.</returns>

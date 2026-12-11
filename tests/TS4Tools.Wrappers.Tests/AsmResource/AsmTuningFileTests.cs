@@ -126,4 +126,38 @@ public class AsmTuningFileTests
         issue.Message.Should().StartWith("tuning.xml: ");
         file.Validate(document, 0x1).Should().BeEmpty();
     }
+
+    [Fact]
+    public void Names_ShowTheNewNameAfterARename()
+    {
+        var file = Read();
+        file.Names.Should().ContainSingle().Which.States.Single().Name.Should().Be("Wave");
+        file.RenameState(AsmInstance, "Wave", "Greet").Should().Be(1);
+        file.Names.Single().States.Single().Name.Should().Be("Greet");
+        file.Names.Single().Actors.Single().Name.Should().Be("x");
+        file.RenameActor(AsmInstance, "x", "y").Should().Be(1);
+        file.Names.Single().Actors.Single().Should().BeEquivalentTo(new { Field = "actor_name", Name = "y" });
+    }
+
+    [Fact]
+    public void CanBeTuning_IsFalseForAStateMachineAndAClip_AndForTooLargeData()
+    {
+        var other = new ResourceKey(0x03B33DDF, 0, 1);
+        AsmTuningFile.CanBeTuning(other, 10).Should().BeTrue();
+        AsmTuningFile.CanBeTuning(new ResourceKey(AsmDocument.TypeId, 0, 1), 10).Should().BeFalse();
+        AsmTuningFile.CanBeTuning(new ResourceKey(AsmDocument.ClipTypeId, 0, 1), 10).Should().BeFalse();
+        AsmTuningFile.CanBeTuning(other, AsmTuningFile.MaxSize).Should().BeTrue();
+        AsmTuningFile.CanBeTuning(other, AsmTuningFile.MaxSize + 1L).Should().BeFalse();
+    }
+
+    [Fact]
+    public void NamesOf_GivesTheNamesOfTuning_AndNothingForOtherData()
+    {
+        var names = AsmTuningFile.NamesOf(Encoding.UTF8.GetBytes(Tuning));
+        names.Should().ContainSingle().Which.States.Single().Name.Should().Be("Wave");
+        AsmTuningFile.NamesOf(new byte[] { 1, 2, 3 }).Should().BeEmpty();
+        AsmTuningFile.NamesOf(Encoding.UTF8.GetBytes(Tuning.Replace("asm_key", "other_key", StringComparison.Ordinal))).Should().BeEmpty();
+        AsmTuningFile.NamesOf(Encoding.UTF8.GetBytes(Tuning.Replace("</I>", "", StringComparison.Ordinal))).Should().BeEmpty();
+        AsmTuningFile.NamesOf(ReadOnlyMemory<byte>.Empty).Should().BeEmpty();
+    }
 }

@@ -227,4 +227,145 @@ public class AsmValidatorTests
 
         AsmTuningReference.Find(xml.Root).Should().BeEmpty();
     }
+
+    [Theory]
+    [InlineData("ASM071: t.xml: state 'x' is not a state", true)]
+    [InlineData("ASM072: t.xml: actor", true)]
+    [InlineData("ASM030: parameter 'a' is defined more than once", false)]
+    [InlineData("ASM0710: x", false)]
+    [InlineData("asm071: x", false)]
+    [InlineData("", false)]
+    public void IsTuningError_IsTrueForRulesAsm071AndAsm072Only(string error, bool expected) =>
+        AsmValidator.IsTuningError(error).Should().Be(expected);
+
+    [Fact]
+    public void ToNames_GivesTheKeyTheFieldsAndThePlacesWithoutTheComment()
+    {
+        var xml = StyledXml.Parse(AsmTestData.Bytes(Tuning));
+        var reference = AsmTuningReference.Find(xml.Root).Single();
+
+        var names = reference.ToNames();
+
+        names.Key.Should().Be(new ResourceKey(AsmDocument.TypeId, 0, 0x0123456789ABCDEF));
+        names.States.Select(n => (n.Field, n.Name)).Should().Equal(("begin_states", "Wave"), ("end_states", "Sit"), ("end_states", "exit"));
+        names.Actors.Select(n => (n.Field, n.Name)).Should().Equal(("actor_name", "x"), ("target_name", "chair"));
+        var elements = reference.States.Concat(reference.Actors).ToList();
+        foreach (var (name, element) in names.States.Concat(names.Actors).Zip(elements))
+        {
+            var (line, column) = StyledXml.PositionOf(element);
+            (name.Line, name.Column).Should().Be((line, column));
+            name.Line.Should().BeGreaterThan(0);
+        }
+    }
+
+    private static AsmTuningNames NamesOfTuning(string tuning) =>
+        AsmTuningReference.Find(StyledXml.Parse(AsmTestData.Bytes(tuning)).Root).Single().ToNames();
+
+    [Fact]
+    public void NamesValidate_GivesTheFindingsOfTheReference_StatesBeforeActors_AndSkipsEntryAndExit()
+    {
+        string tuning = Tuning.Replace(">Sit<", ">Stand<", StringComparison.Ordinal).Replace(">chair<", ">table<", StringComparison.Ordinal);
+        var reference = AsmTuningReference.Find(StyledXml.Parse(AsmTestData.Bytes(tuning)).Root).Single();
+        var document = AsmTestData.Parse(AsmTestData.Valid);
+
+        var fromNames = reference.ToNames().Validate(document);
+
+        fromNames.Should().Equal(reference.Validate(document));
+        fromNames.Select(i => i.Rule).Should().Equal("ASM071", "ASM072");
+        fromNames[1].Message.Should().Contain("target_name 'table'");
+        fromNames.Should().OnlyContain(i => i.Line > 0 && i.Column > 0);
+        // "exit" is in end_states of the fixture and gives no finding.
+        fromNames.Should().NotContain(i => i.Message.Contains("'exit'", StringComparison.Ordinal));
+        var entry = new AsmTuningNames(new ResourceKey(AsmDocument.TypeId, 0, 1),
+            [new AsmTuningName("begin_states", "entry", 1, 1), new AsmTuningName("end_states", "exit", 1, 1)], []);
+        entry.Validate(document).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void NamesIsFor_ComparesTheTypeAndTheInstance_NotTheGroup()
+    {
+        var names = new AsmTuningNames(new ResourceKey(AsmDocument.TypeId, 0x55, 0x10), [], []);
+        names.IsFor(0x10).Should().BeTrue();
+        names.IsFor(0x11).Should().BeFalse();
+        new AsmTuningNames(new ResourceKey(AsmDocument.ClipTypeId, 0, 0x10), [], []).IsFor(0x10).Should().BeFalse();
+    }
+
+    private static AsmTuningSummary Summary(string tuning, string source = "res") =>
+        new(source, null, AsmTuningReference.Find(StyledXml.Parse(AsmTestData.Bytes(tuning)).Root).Select(r => r.ToNames()).ToList());
+
+    private const ulong TuningInstance = 0x0123456789ABCDEF;
+
+    [Fact]
+    public void TuningFindings_HaveNoSource_UntilWithSource_AndFollowTheOrderOfTheTuning()
+    {
+        var document = AsmTestData.Parse(AsmTestData.Valid);
+        string bad1 = Tuning.Replace(">Sit<", ">S1<", StringComparison.Ordinal);
+        string bad2 = Tuning.Replace(">Sit<", ">S2<", StringComparison.Ordinal);
+        var first = Summary(bad1, "first");
+        var second = Summary(bad2, "second");
+
+        var findings = AsmValidator.TuningFindings(document, [first, second], TuningInstance);
+
+        findings.Select(f => f.Tuning.Source).Should().Equal("first", "second");
+        findings[0].Issue.Message.Should().NotContain("first").And.Contain("'S1'");
+        findings[0].WithSource().Message.Should().StartWith("first: ").And.EndWith(findings[0].Issue.Message);
+        findings[1].WithSource().Message.Should().StartWith("second: ");
+        AsmValidator.TuningFindings(document, [second, first], TuningInstance).Select(f => f.Tuning.Source).Should().Equal("second", "first");
+    }
+
+    [Fact]
+    public void TuningFindings_KeepTheOrderOfTheReferencesOfOneResource()
+    {
+        var document = AsmTestData.Parse(AsmTestData.Valid);
+        var a = new AsmTuningNames(new ResourceKey(AsmDocument.TypeId, 0, TuningInstance), [new AsmTuningName("begin_states", "A", 1, 1)], []);
+        var b = new AsmTuningNames(new ResourceKey(AsmDocument.TypeId, 0, TuningInstance), [new AsmTuningName("begin_states", "B", 2, 1)], []);
+
+        var findings = AsmValidator.TuningFindings(document, [new AsmTuningSummary("r", null, [a, b])], TuningInstance);
+
+        findings.Select(f => f.Issue.Line).Should().Equal(1, 2);
+    }
+
+    [Fact]
+    public void TuningFindings_GiveNothingForANullInstanceOrForTuningOfAnotherInstance()
+    {
+        var document = AsmTestData.Parse(AsmTestData.Valid);
+        var bad = Summary(Tuning.Replace(">Sit<", ">S1<", StringComparison.Ordinal));
+        AsmValidator.TuningFindings(document, [bad], TuningInstance).Should().NotBeEmpty();
+        AsmValidator.TuningFindings(document, [bad], null).Should().BeEmpty();
+        AsmValidator.TuningFindings(document, [bad], 0x1).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TuningFindings_OfASummary_EqualThoseOfTheFile()
+    {
+        var document = AsmTestData.Parse(AsmTestData.Valid);
+        string bad = Tuning.Replace(">Sit<", ">S1<", StringComparison.Ordinal).Replace(">chair<", ">table<", StringComparison.Ordinal);
+        var file = AsmTuningFile.TryRead("tuning.xml", null, AsmTestData.Bytes(bad))!;
+        var summary = new AsmTuningSummary("tuning.xml", null, file.Names);
+
+        var fromFile = AsmValidator.TuningFindings(document, [file], TuningInstance);
+        var fromSummary = AsmValidator.TuningFindings(document, [summary], TuningInstance);
+
+        fromFile.Should().HaveCount(2);
+        fromSummary.Select(f => f.Issue).Should().Equal(fromFile.Select(f => f.Issue));
+        fromSummary.Select(f => f.WithSource()).Should().Equal(fromFile.Select(f => f.WithSource()));
+    }
+
+    [Fact]
+    public void ValidateAndErrors_GiveTheSameForTheFilesAndForTheirSummaries()
+    {
+        var document = AsmTestData.Parse(AsmTestData.Valid);
+        document.RenameState("Wave", "Greet");
+        document.RenameActor("x", "sim");
+        var file = AsmTuningFile.TryRead("tuning.xml", null, AsmTestData.Bytes(Tuning))!;
+        var summary = new AsmTuningSummary("tuning.xml", null, file.Names);
+
+        var viaFile = AsmValidator.Validate(document, [file], TuningInstance);
+        var viaSummary = AsmValidator.Validate(document, [summary], TuningInstance);
+
+        viaFile.Should().Contain(i => i.Rule == "ASM071").And.Contain(i => i.Rule == "ASM072");
+        viaSummary.Should().Equal(viaFile);
+        AsmValidator.Errors(document, [summary], TuningInstance).Should().Equal(AsmValidator.Errors(document, [file], TuningInstance));
+        AsmValidator.Errors(document, [summary], TuningInstance).Should().NotBeEmpty();
+    }
 }
