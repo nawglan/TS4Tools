@@ -320,6 +320,7 @@ public sealed class AsmEditorCacheTests : IAsyncDisposable
         _package.IsDirty.Should().BeFalse();
 
         var result = await ResultOf(await OpenEditorAsync(vm));
+        SlowMachine.SkipUnlessStillFresh(PackagePath);
         vm.LastAsmReadKeys.Should().Equal(AllReadKeys, "the file changed, so the records are not valid");
         result.Problems.Should().BeEmpty("Bow is a state of the state machine");
         result.Clips.Should().Equal("c_wave_x", "a_wave_x");
@@ -352,7 +353,9 @@ public sealed class AsmEditorCacheTests : IAsyncDisposable
         (await vm.SaveCurrentPackageAsync()).Should().BeTrue();
 
         // The file is less than 2 seconds old: the read reads everything and writes no cache file.
-        (await ResultOf(await OpenEditorAsync(vm))).Problems.Should().BeEmpty("Bow is a state of the state machine");
+        var atOnce = await ResultOf(await OpenEditorAsync(vm));
+        SlowMachine.SkipUnlessStillFresh(PackagePath);
+        atOnce.Problems.Should().BeEmpty("Bow is a state of the state machine");
         vm.LastAsmReadKeys.Should().Equal(AllReadKeys);
         CacheFileList().Should().BeEmpty();
 

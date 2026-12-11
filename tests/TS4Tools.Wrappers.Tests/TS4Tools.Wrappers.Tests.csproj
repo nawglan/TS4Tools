@@ -50,6 +50,7 @@
     <!-- Fixtures shared by several test projects (one copy of the bytes). -->
     <Compile Include="..\Shared\LegacyNormalizationFixtures.cs" Link="Shared\LegacyNormalizationFixtures.cs" />
     <Compile Include="..\Shared\PackedXmlFixture.cs" Link="Shared\PackedXmlFixture.cs" />
+    <Compile Include="..\Shared\SlowMachine.cs" Link="Shared\SlowMachine.cs" />
     <Using Include="TS4Tools.TestShared" />
   </ItemGroup>
 

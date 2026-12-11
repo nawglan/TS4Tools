@@ -143,6 +143,19 @@ public sealed class AsmTuningNames
     /// <summary>The actor names, in document order.</summary>
     public IReadOnlyList<AsmTuningName> Actors { get; }
 
+    /// <summary>The rule of a state name that the state machine does not have.</summary>
+    public const string StateRule = "ASM071";
+
+    /// <summary>The rule of an actor name that the state machine does not have.</summary>
+    public const string ActorRule = "ASM072";
+
+    /// <summary>
+    /// The rules that <see cref="Validate"/> can report: the errors that come from tuning and not from the state
+    /// machine. A new rule of <see cref="Validate"/> goes into this list, so that each reader of the errors knows
+    /// it (<see cref="AsmValidator.IsTuningError"/>, the refusal text of the command line).
+    /// </summary>
+    public static IReadOnlyList<string> Rules { get; } = [StateRule, ActorRule];
+
     /// <summary>True when the key has the state machine type and this instance. The group is not compared.</summary>
     public bool IsFor(ulong asmInstance) => Key.ResourceType == AsmDocument.TypeId && Key.Instance == asmInstance;
 
@@ -167,7 +180,7 @@ public sealed class AsmTuningNames
         {
             if (!states.Contains(state.Name) && state.Name is not (AsmDocument.EntryState or AsmDocument.ExitState))
             {
-                issues.Add(new AsmIssue("ASM071", AsmSeverity.Error,
+                issues.Add(new AsmIssue(StateRule, AsmSeverity.Error,
                     $"state '{state.Name}' is not a state of state machine '{target.Name}'", state.Line, state.Column));
             }
         }
@@ -175,7 +188,7 @@ public sealed class AsmTuningNames
         {
             if (!actors.Contains(actor.Name))
             {
-                issues.Add(new AsmIssue("ASM072", AsmSeverity.Error,
+                issues.Add(new AsmIssue(ActorRule, AsmSeverity.Error,
                     $"{actor.Field} '{actor.Name}' is not an actor of state machine '{target.Name}'", actor.Line, actor.Column));
             }
         }

@@ -228,7 +228,9 @@ def stage(resources: pathlib.Path, work: pathlib.Path) -> tuple[list[pathlib.Pat
         if not is_xml(data):
             continue
         if is_machine or b"<ASM" in data[:512] or b"asm_key" in data:
-            shutil.copyfile(path, work / path.name)
+            # With its write time (copy2): the tuning cache records only a file that did not change for two
+            # seconds, so a copy with the time of now would get no record in the first check of the batch.
+            shutil.copy2(path, work / path.name)
             names.append(path.name)
             if is_machine or b"<ASM" in data[:512]:
                 machines.append(work / path.name)

@@ -41,7 +41,7 @@ public sealed class AsmTuningFile : IAsmTuning
     public static AsmTuningFile? TryRead(string source, ResourceKey? key, ReadOnlyMemory<byte> data)
     {
         ArgumentNullException.ThrowIfNull(source);
-        if (data.Length > MaxSize || AsmDocument.DetectForm(data.Span) != AsmForm.Xml || data.Span.IndexOf("asm_key"u8) < 0)
+        if (!CanHoldTuning(data.Span))
             return null;
         try
         {
@@ -65,6 +65,44 @@ public sealed class AsmTuningFile : IAsmTuning
     /// <param name="size">The size of the resource data in bytes (the memory size of an index entry).</param>
     public static bool CanBeTuning(ResourceKey key, long size) =>
         key.ResourceType != AsmDocument.TypeId && key.ResourceType != AsmDocument.ClipTypeId && size <= MaxSize;
+
+    /// <summary>
+    /// The cheap tests of <see cref="TryRead"/>: false for data that is larger than <see cref="MaxSize"/>, is not
+    /// XML, or has no <c>asm_key</c>. A caller that reads many resources uses it to keep only the data that
+    /// <see cref="TryRead"/> can take.
+    /// </summary>
+    public static bool CanHoldTuning(ReadOnlySpan<byte> data) =>
+        data.Length <= MaxSize && AsmDocument.DetectForm(data) == AsmForm.Xml && data.IndexOf("asm_key"u8) >= 0;
+
+    /// <summary>
+    /// Reads the data of one resource of a package that can be tuning (<see cref="CanBeTuning"/>). This is the one
+    /// place that decides which failed reads make a resource "cannot be read" for the tuning cache
+    /// (<see cref="AsmPackageTuningCache.SetTuning"/>), and what the message of such a resource is. The command
+    /// line and the state machine editor both read through it, so their cache records agree.
+    /// </summary>
+    /// <param name="package">The open package.</param>
+    /// <param name="entry">The resource.</param>
+    /// <param name="redactor">Hides the folders of the user in the message (the cache file keeps the message).</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>
+    /// The data, or the message of a read that failed because the stored data is damaged or cannot be decompressed
+    /// (<see cref="InvalidDataException"/>, <see cref="PackageFormatException"/>). Any other failure is thrown.
+    /// </returns>
+    public static async ValueTask<AsmTuningData> ReadDataAsync(TS4Tools.Package.DbpfPackage package, IResourceIndexEntry entry,
+        TS4Tools.Privacy.PathRedactor redactor, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+        ArgumentNullException.ThrowIfNull(entry);
+        ArgumentNullException.ThrowIfNull(redactor);
+        try
+        {
+            return new AsmTuningData(await package.GetResourceDataAsync(entry, cancellationToken).ConfigureAwait(false), null);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or PackageFormatException)
+        {
+            return new AsmTuningData(null, redactor.RedactMessage(ex));
+        }
+    }
 
     /// <summary>The name of the resource in messages.</summary>
     public string Source { get; }
@@ -150,3 +188,10 @@ public sealed class AsmTuningFile : IAsmTuning
         return 1;
     }
 }
+
+/// <summary>What <see cref="AsmTuningFile.ReadDataAsync"/> read of one resource of a package.</summary>
+/// <param name="Data">The data of the resource, or null when the read failed.</param>
+/// <param name="UnreadableMessage">
+/// For a read that failed, its message with the folders of the user hidden; else null.
+/// </param>
+public readonly record struct AsmTuningData(ReadOnlyMemory<byte>? Data, string? UnreadableMessage);

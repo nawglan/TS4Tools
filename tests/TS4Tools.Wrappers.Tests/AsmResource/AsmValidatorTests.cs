@@ -282,6 +282,32 @@ public class AsmValidatorTests
     }
 
     [Fact]
+    public void TuningRules_AreTheStateRuleAndTheActorRule_AndIsTuningErrorKnowsEachOfThem()
+    {
+        AsmTuningNames.StateRule.Should().Be("ASM071");
+        AsmTuningNames.ActorRule.Should().Be("ASM072");
+        AsmTuningNames.Rules.Should().Equal("ASM071", "ASM072");
+        foreach (string rule in AsmTuningNames.Rules)
+            AsmValidator.IsTuningError(rule + ": x").Should().BeTrue(rule);
+        AsmValidator.IsTuningError("ASM070: x").Should().BeFalse();
+        AsmValidator.IsTuningError("ASM0710: x").Should().BeFalse();
+        AsmValidator.IsTuningError("x ASM071: y").Should().BeFalse();
+        AsmValidator.IsTuningError("ASM071").Should().BeFalse("there is no rule part before a colon and a space");
+    }
+
+    [Fact]
+    public void NamesValidate_GivesOnlyTheRulesOfTheTuningRuleList_ForAStateAndAnActorFinding()
+    {
+        string tuning = Tuning.Replace(">Sit<", ">Stand<", StringComparison.Ordinal).Replace(">chair<", ">table<", StringComparison.Ordinal);
+
+        var issues = NamesOfTuning(tuning).Validate(AsmTestData.Parse(AsmTestData.Valid));
+
+        issues.Should().HaveCount(2);
+        issues.Select(i => i.Rule).Should().Equal(AsmTuningNames.StateRule, AsmTuningNames.ActorRule);
+        issues.Should().OnlyContain(i => AsmTuningNames.Rules.Contains(i.Rule));
+    }
+
+    [Fact]
     public void NamesIsFor_ComparesTheTypeAndTheInstance_NotTheGroup()
     {
         var names = new AsmTuningNames(new ResourceKey(AsmDocument.TypeId, 0x55, 0x10), [], []);

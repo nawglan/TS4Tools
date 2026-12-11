@@ -291,5 +291,35 @@ class ToolEnvTests(unittest.TestCase):
         self.assertFalse(cache.is_relative_to(pathlib.Path(folder)), "the cache is not in the checked folder")
 
 
+class StageTests(unittest.TestCase):
+    # The script needs Python 3.9 or later (bytes.removeprefix), as docs/agent-guide.md says.
+    @unittest.skipIf(sys.version_info < (3, 9), "asm_batch.py needs Python 3.9 or later")
+    def test_stage_keeps_the_write_time_of_each_staged_file(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            resources, work = root / "resources", root / "work"
+            resources.mkdir()
+            work.mkdir()
+            machine = resources / "02D5DF13_00000000_0123456789ABCDEF.jazz"
+            machine.write_bytes(MACHINE)
+            tuning = resources / "03B33DDF_00000000_0000000000000001.xml"
+            tuning.write_bytes(b'<?xml version="1.0"?>\n<I><T n="asm_key">02D5DF13:00000000:0123456789ABCDEF</T></I>\n')
+            other = resources / "220557DA_00000000_0000000000000002.xml"
+            other.write_bytes(b'<?xml version="1.0"?>\n<I><T n="x">1</T></I>\n')
+            old = 1_600_000_000  # September 2020: far older than the time of the copy
+            for path, seconds in ((machine, old), (tuning, old + 5)):
+                os.utime(path, (seconds, seconds))
+            expected = {path.name: path.stat().st_mtime_ns for path in (machine, tuning)}
+
+            machines, names = asm_batch.stage(resources, work)
+
+            self.assertEqual([m.name for m in machines], [machine.name])
+            self.assertEqual(sorted(names), sorted(expected))
+            self.assertFalse((work / other.name).exists(), "a file that is not tuning is not staged")
+            for name, mtime_ns in expected.items():
+                self.assertEqual((work / name).stat().st_mtime_ns, mtime_ns, name)
+                self.assertEqual((work / name).read_bytes(), (resources / name).read_bytes())
+
+
 if __name__ == "__main__":
     unittest.main()

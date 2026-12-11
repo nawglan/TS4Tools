@@ -167,14 +167,16 @@ public static class AsmValidator
         [.. Validate(document, tuning, instance, clipExists).Where(i => i.Severity == AsmSeverity.Error).Select(i => i.Rule + ": " + i.Message)];
 
     /// <summary>
-    /// True when a text of <see cref="Errors"/> is of rule ASM071 or ASM072: an error that comes from the tuning
-    /// files that name the state machine, and that <c>--no-tuning</c> of the command line does not check.
+    /// True when a text of <see cref="Errors"/> is of a tuning rule (<see cref="AsmTuningNames.Rules"/>: ASM071,
+    /// ASM072): an error that comes from the tuning files that name the state machine, and that <c>--no-tuning</c>
+    /// of the command line does not check.
     /// </summary>
     /// <param name="error">One text of <see cref="Errors"/>, <c>rule: message</c>.</param>
     public static bool IsTuningError(string error)
     {
         ArgumentNullException.ThrowIfNull(error);
-        return error.StartsWith("ASM071: ", StringComparison.Ordinal) || error.StartsWith("ASM072: ", StringComparison.Ordinal);
+        int end = error.IndexOf(": ", StringComparison.Ordinal);
+        return end > 0 && AsmTuningNames.Rules.Contains(error[..end], StringComparer.Ordinal);
     }
 
     /// <summary>Checks one state machine.</summary>

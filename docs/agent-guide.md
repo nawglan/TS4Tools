@@ -793,14 +793,16 @@ files that it changes: the state machine, and for a rename the tuning files that
   next run reads such a file again.
 - A record holds what the tool read, not the bytes. So each cache file names the build of the tool and the rules
   that made it (the tuning fields that give a state or an actor name, and the size limit). A cache file of another
-  build is ignored: the first run after an update of the tool reads each source again.
+  build is ignored: the first run after an update of the tool reads each source again. Two builds of the tool that
+  use one cache folder (a release and a build from source) do not share records: each one writes the file again.
 - A cache file that is missing, damaged, or of another format version is ignored and written again. A cache folder
   that cannot be written is no error: the tool then reads the tuning on each run.
 - A source with more records than fit into 64 MB (about 400,000 loose files) gets no cache file.
 - `ts4tools asm cache` prints three lines: `Cache folder:`, `Cache files:` with their number and size, and
   `Cache state:`. The state is `in use`, `not in use, the folder cannot be written (<reason>)`, or `off`.
   `ts4tools asm cache --clear` removes the files. A cache file that was not used for 90 days is removed when the
-  tool writes another one.
+  tool writes another one. The cache files hold 256 MB together at most: above that, the tool removes the files
+  that were not used for the longest time.
 - A run that reads no tuning does not use the cache: `list`, `to-xml`, `graph`, `selectors`, an edit with
   `--no-tuning`, and an edit of one state machine file.
 
@@ -830,6 +832,9 @@ The library has the same functions for your own tools, all in `TS4Tools.Wrappers
   reference without the XML, and `AsmTuningNames.Validate` is the one place that decides ASM071 and ASM072.
 - `AsmTuningFile`: a tuning file, with its references and the rename of a state or an actor in them.
   `CanBeTuning(key, size)` is the rule for which resources the tool reads to find tuning.
+  `ReadDataAsync(package, entry, redactor)` reads one such resource of a package and gives its data, or the
+  message of a read that failed because the stored data is damaged. The command line and the editor both read
+  through it, so that their cache records agree.
 - `IAsmTuning`: tuning as the checks take it. `AsmTuningFile` is the form with the XML, and `AsmTuningSummary` the
   form without it, which the cache gives.
 - `AsmTuningCache`: the tuning cache. `new AsmTuningCache(AsmTuningCache.DefaultFolder())` is the cache of the

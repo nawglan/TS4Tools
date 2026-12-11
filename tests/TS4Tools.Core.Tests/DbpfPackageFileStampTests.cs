@@ -162,7 +162,9 @@ public sealed class DbpfPackageFileStampTests : IDisposable
         string path = await MakeAsync(setBack: false);
         await using var package = await DbpfPackage.OpenAsync(path);
 
-        package.TrustedFileStamp().Should().BeNull();
+        var stamp = package.TrustedFileStamp();
+        SlowMachine.SkipUnlessStillFresh(path);
+        stamp.Should().BeNull();
     }
 
     [Fact]
@@ -227,7 +229,9 @@ public sealed class DbpfPackageFileStampTests : IDisposable
 
         package.AddResource(new ResourceKey(0x220557DA, 0, 3), new byte[500]);
         await package.SaveAsync();
-        package.TrustedFileStamp().Should().BeNull();
+        var atOnce = package.TrustedFileStamp();
+        SlowMachine.SkipUnlessStillFresh(path);
+        atOnce.Should().BeNull();
 
         await Task.Delay(SlowWait);
 
@@ -242,6 +246,7 @@ public sealed class DbpfPackageFileStampTests : IDisposable
     {
         string path = await MakeAsync(setBack: false);
         await using var package = await DbpfPackage.OpenAsync(path);
+        SlowMachine.SkipUnlessStillFresh(path); // the index must have been read before the file settled
         var stamp = FileStamp.Of(path)!.Value;
         int indexPosition = package.HeaderIndexPosition;
         int indexSize = package.HeaderIndexSize;
@@ -264,6 +269,7 @@ public sealed class DbpfPackageFileStampTests : IDisposable
     {
         string path = await MakeAsync(setBack: false);
         await using var package = await DbpfPackage.OpenAsync(path);
+        SlowMachine.SkipUnlessStillFresh(path); // the index must have been read before the file settled
         var stamp = FileStamp.Of(path)!.Value;
         package.HeaderIndexPosition.Should().BeGreaterThan(96);
 

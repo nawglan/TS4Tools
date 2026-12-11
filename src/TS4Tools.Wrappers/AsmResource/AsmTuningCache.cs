@@ -43,8 +43,12 @@ public sealed record AsmTuningCacheSize(string? Folder, int Files, long Bytes, A
 /// a hash of the path of the source. Nothing is written beside a package or into an unpack folder, so
 /// <c>ts4tools pack</c> and <c>compare</c> never see a cache file, and nothing is written into a game folder or a
 /// Mods folder.</para>
-/// <para>An object is not thread-safe. Two processes can use one cache folder: a cache file is written under a
-/// temporary name and renamed, and the last writer wins.</para>
+/// <para>An object of this class is safe for use from several threads at once: the application opens and saves the
+/// records of several packages on thread pool threads through one object. The objects that it gives for one source
+/// (<see cref="AsmFolderTuningCache"/>, <see cref="AsmPackageTuningCache"/>) are for one thread at a time. Two
+/// processes can use one cache folder: a cache file is written under a temporary name and renamed, and the last
+/// writer wins. Two builds of the tool that share a cache folder do not share records: each one ignores the file
+/// of the other and writes it again (<see cref="Rules"/>).</para>
 /// </remarks>
 public sealed class AsmTuningCache
 {
@@ -64,16 +68,29 @@ public sealed class AsmTuningCache
     private static readonly TimeSpan TouchAge = TimeSpan.FromDays(1);
 
     /// <summary>
-    /// The largest cache file that is read, and the largest that is kept after a write. A source with more records
-    /// than fit gets no cache (about 400,000 loose files).
+    /// The largest cache file that is read, and the largest that is written. A source with more records than fit
+    /// gets no cache (about 400,000 loose files).
     /// </summary>
     internal const long MaxFileBytes = 64L * 1024 * 1024;
+
+    /// <summary>
+    /// The most bytes that the cache files hold together. When a write takes the folder over it, the files that
+    /// were not used for the longest time are removed.
+    /// </summary>
+    internal const long MaxTotalBytes = 256L * 1024 * 1024;
+
+    /// <summary><see cref="MaxFileBytes"/> for this object; a test gives a small value.</summary>
+    internal long FileBytesLimit { get; init; } = MaxFileBytes;
+
+    /// <summary><see cref="MaxTotalBytes"/> for this object; a test gives a small value.</summary>
+    internal long TotalBytesLimit { get; init; } = MaxTotalBytes;
 
     private const string SubFolder = "asm-tuning";
     private const string Extension = ".json";
     private const string TemporaryMark = ".tmp-";
 
-    private bool _removedOldFiles;
+    // 1 after the first write of this object removed the old files. An int, for Interlocked.
+    private int _removedOldFiles;
 
     /// <summary>A cache that holds nothing and stores nothing.</summary>
     public static AsmTuningCache None { get; } = new(null);
@@ -154,7 +171,8 @@ public sealed class AsmTuningCache
     public AsmFolderTuningCache OpenFolder(string folder)
     {
         ArgumentException.ThrowIfNullOrEmpty(folder);
-        string? path = Canonical(folder);
+        // With no cache folder, nothing of the source is looked at: the object holds nothing and stores nothing.
+        string? path = Folder is null ? null : Canonical(folder);
         string? file = FileFor("folder", path);
         var records = new AsmFolderTuningCache(this, file, path);
         if (file is not null)
@@ -172,7 +190,8 @@ public sealed class AsmTuningCache
     public AsmPackageTuningCache OpenPackage(DbpfPackage package)
     {
         ArgumentNullException.ThrowIfNull(package);
-        var stamp = package.TrustedFileStamp();
+        // With no cache folder, the package is not asked for its proof: the object holds nothing and stores nothing.
+        var stamp = Folder is null ? null : package.TrustedFileStamp();
         string? path = stamp is null ? null : Canonical(package.FilePath!);
         string? file = FileFor("package", path);
         var records = new AsmPackageTuningCache(this, file, path, package, stamp);
@@ -344,10 +363,13 @@ public sealed class AsmTuningCache
     }
 
     /// <summary>
-    /// Writes a cache file under a temporary name and renames it. A file that is larger than
-    /// <see cref="MaxFileBytes"/> is not kept, because it would not be read. The first write of this object also
-    /// removes the cache files that are older than <see cref="MaxAge"/>.
+    /// Writes a cache file under a temporary name and renames it. A file that grows over <see cref="MaxFileBytes"/>
+    /// is not written to its end and not kept, because it would not be read. The first write of this object also
+    /// removes the cache files that are older than <see cref="MaxAge"/>, and then the least recently used ones
+    /// while the folder holds more than <see cref="MaxTotalBytes"/>.
     /// </summary>
+    /// <param name="file">The cache file.</param>
+    /// <param name="write">Writes the JSON. It calls <see cref="StopIfTooLarge"/> after each record.</param>
     /// <returns>False when the file was not written.</returns>
     internal bool Store(string file, Action<Utf8JsonWriter> write)
     {
@@ -365,7 +387,7 @@ public sealed class AsmTuningCache
                     write(writer);
                 length = stream.Length;
             }
-            if (length <= MaxFileBytes)
+            if (length <= FileBytesLimit)
             {
                 File.Move(temp, file, overwrite: true);
                 stored = true;
@@ -373,7 +395,8 @@ public sealed class AsmTuningCache
         }
         catch (Exception ex) when (IsFileProblem(ex))
         {
-            // The cache file is not written. The tool reads the source again at the next run.
+            // The cache file is not written (also a file that is too large: StopIfTooLarge). The tool reads the
+            // source again at the next run.
         }
         if (!stored)
         {
@@ -387,14 +410,66 @@ public sealed class AsmTuningCache
             }
             return false;
         }
-        if (!_removedOldFiles)
-        {
-            // One time for this object: a run that writes many cache files must not list the folder for each one.
-            _removedOldFiles = true;
-            var limit = DateTime.UtcNow - MaxAge;
-            Remove(info => info.LastWriteTimeUtc < limit);
-        }
+        // One time for this object: a run that writes many cache files must not list the folder for each one.
+        if (Interlocked.Exchange(ref _removedOldFiles, 1) == 0)
+            RemoveOldFiles(keep: file);
         return true;
+    }
+
+    /// <summary>
+    /// Stops the write of a cache file that is over <see cref="MaxFileBytes"/> already, so that a source with too
+    /// many records does not cost a full write at each run.
+    /// </summary>
+    /// <exception cref="IOException">The file is too large. <see cref="Store"/> takes it as a file that is not written.</exception>
+    internal void StopIfTooLarge(Utf8JsonWriter writer)
+    {
+        if (writer.BytesCommitted + writer.BytesPending > FileBytesLimit)
+            throw new IOException("The cache file is larger than the limit.");
+    }
+
+    /// <summary>
+    /// Removes the files that were not written or used for <see cref="MaxAge"/>. Then, while the files hold more
+    /// than <see cref="MaxTotalBytes"/> together, removes the one that was not used for the longest time (a file
+    /// in use gets a new write time, see <see cref="KeepAlive"/>). The file that was just written stays.
+    /// </summary>
+    private void RemoveOldFiles(string keep)
+    {
+        var limit = DateTime.UtcNow - MaxAge;
+        var left = new List<(FileInfo Info, DateTime Used, long Length)>();
+        long total = 0;
+        foreach (var info in CacheFiles())
+        {
+            try
+            {
+                if (info.LastWriteTimeUtc < limit)
+                {
+                    info.Delete();
+                    continue;
+                }
+                left.Add((info, info.LastWriteTimeUtc, info.Length));
+                total += info.Length;
+            }
+            catch (Exception ex) when (IsFileProblem(ex))
+            {
+                // The file stays, or another process removed it. The cache is a speed-up only.
+            }
+        }
+        foreach (var (info, _, length) in left.OrderBy(f => f.Used))
+        {
+            if (total <= TotalBytesLimit)
+                break;
+            if (string.Equals(info.FullName, keep, StringComparison.Ordinal))
+                continue;
+            try
+            {
+                info.Delete();
+                total -= length;
+            }
+            catch (Exception ex) when (IsFileProblem(ex))
+            {
+                // The file stays.
+            }
+        }
     }
 
     internal static bool IsFileProblem(Exception ex) =>
@@ -553,6 +628,12 @@ public sealed class AsmFolderTuningCache
         }
     }
 
+    /// <summary>
+    /// False for an object that holds nothing and stores nothing (no cache folder, or a folder path that cannot be
+    /// resolved): <see cref="Look"/> then does not look at the file, and the caller reads as it does with no cache.
+    /// </summary>
+    public bool IsActive => _file is not null;
+
     /// <summary>The number of looks that the cache answered: the files that were not read.</summary>
     public int Hits { get; private set; }
 
@@ -567,7 +648,7 @@ public sealed class AsmFolderTuningCache
         string name = Path.GetFileName(filePath);
         // The time first, then the stamp: the settle test must not count time that passed after the stamp.
         var lookedUtc = DateTime.UtcNow;
-        if (FileStamp.Of(filePath) is not { } stamp)
+        if (!IsActive || FileStamp.Of(filePath) is not { } stamp)
             return new AsmFileLook(name, null, false, null);
         if (!_loaded.TryGetValue(name, out var record) || record.Stamp != stamp)
             return new AsmFileLook(name, stamp, stamp.IsSettledAt(lookedUtc), null);
@@ -607,6 +688,11 @@ public sealed class AsmFolderTuningCache
         // With no new record, the kept records are some of the loaded ones: the same number means the same records.
         if (_file is null || _path is null || (!_changed && _kept.Count == _loaded.Count))
             return false;
+        // A folder with more files than a cache file can hold gets none. The test is a lower bound of the size of
+        // the file (the name and the fixed text of each record), so that such a folder costs no write at all.
+        const int FixedBytesOfRecord = 60;
+        if (_kept.Keys.Sum(name => (long)name.Length + FixedBytesOfRecord) > _cache.FileBytesLimit)
+            return false;
         bool written = _cache.Store(_file, writer =>
         {
             writer.WriteStartObject();
@@ -620,6 +706,7 @@ public sealed class AsmFolderTuningCache
                 writer.WriteNumber("writeTime", stamp.WriteTimeUtcTicks);
                 AsmTuningCache.WriteNames(writer, names);
                 writer.WriteEndObject();
+                _cache.StopIfTooLarge(writer);
             }
             writer.WriteEndArray();
             writer.WriteEndObject();
@@ -652,14 +739,38 @@ public sealed class AsmFolderTuningCache
 /// </remarks>
 public sealed class AsmPackageTuningCache
 {
+    /// <summary>The place of a resource in the package file: the key of a record.</summary>
+    private readonly record struct Place(uint Offset, uint FileSize, uint MemorySize)
+    {
+        public static Place Of(IResourceIndexEntry entry) => new(entry.ChunkOffset, entry.FileSize, entry.MemorySize);
+
+        public static Place Of(JsonElement record) => new(
+            (uint)AsmTuningCache.Number(record, "offset", uint.MaxValue),
+            (uint)AsmTuningCache.Number(record, "fileSize", uint.MaxValue),
+            (uint)AsmTuningCache.Number(record, "memorySize", uint.MaxValue));
+
+        public void Write(Utf8JsonWriter writer)
+        {
+            writer.WriteNumber("offset", Offset);
+            writer.WriteNumber("fileSize", FileSize);
+            writer.WriteNumber("memorySize", MemorySize);
+        }
+    }
+
+    /// <summary>
+    /// What the cache knows about the resources of the file that can be tuning: the names of those that are tuning
+    /// of a state machine, and the message of those that could not be read. One object, so that the two are known
+    /// together or not at all.
+    /// </summary>
+    private sealed record TuningRecords(Dictionary<Place, IReadOnlyList<AsmTuningNames>> Names, Dictionary<Place, string> Unreadable);
+
     private readonly AsmTuningCache _cache;
     private readonly string? _file;
     private readonly string? _path;
     private readonly DbpfPackage _package;
     private readonly FileStamp? _stamp;
-    private Dictionary<(uint Offset, uint FileSize, uint MemorySize), IReadOnlyList<AsmTuningNames>>? _tuning;
-    private Dictionary<(uint Offset, uint FileSize, uint MemorySize), string>? _unreadable;
-    private Dictionary<(uint Offset, uint FileSize, uint MemorySize), string>? _clips;
+    private TuningRecords? _tuning;
+    private Dictionary<Place, string>? _clips;
     private bool _changed;
 
     internal AsmPackageTuningCache(AsmTuningCache cache, string? file, string? path, DbpfPackage package, FileStamp? stamp)
@@ -687,31 +798,36 @@ public sealed class AsmPackageTuningCache
                 return;
             if (root.TryGetProperty("tuning", out _))
             {
-                var tuning = new Dictionary<(uint, uint, uint), IReadOnlyList<AsmTuningNames>>();
-                var unreadable = new Dictionary<(uint, uint, uint), string>();
+                var tuning = new TuningRecords([], []);
                 foreach (var record in AsmTuningCache.Array(root, "tuning"))
-                    tuning[PlaceOf(record)] = AsmTuningCache.ReadNames(record);
+                    tuning.Names[Place.Of(record)] = AsmTuningCache.ReadNames(record);
                 foreach (var record in AsmTuningCache.Array(root, "unreadable"))
-                    unreadable[PlaceOf(record)] = AsmTuningCache.Text(record, "message");
+                    tuning.Unreadable[Place.Of(record)] = AsmTuningCache.Text(record, "message");
                 _tuning = tuning;
-                _unreadable = unreadable;
             }
             if (root.TryGetProperty("clips", out _))
             {
-                var clips = new Dictionary<(uint, uint, uint), string>();
+                var clips = new Dictionary<Place, string>();
                 foreach (var record in AsmTuningCache.Array(root, "clips"))
-                    clips[PlaceOf(record)] = AsmTuningCache.Text(record, "name");
+                    clips[Place.Of(record)] = AsmTuningCache.Text(record, "name");
                 _clips = clips;
             }
         }
         catch (FormatException)
         {
             _tuning = null;
-            _unreadable = null;
             _clips = null;
             throw;
         }
     }
+
+    /// <summary>
+    /// False for an object that holds nothing and stores nothing: there is no cache folder, or the package cannot
+    /// prove that its index is the index of its file (see <see cref="AsmTuningCache.OpenPackage"/>). A caller then
+    /// reads as it does with no cache, and does not have to collect records for <see cref="SetTuning"/> or
+    /// <see cref="SetClips"/>.
+    /// </summary>
+    public bool IsActive => _file is not null;
 
     /// <summary>True when the cache knows the tuning of the package file as it is now.</summary>
     public bool HasTuning => _tuning is not null;
@@ -729,9 +845,7 @@ public sealed class AsmPackageTuningCache
     public IReadOnlyList<AsmTuningNames> TuningOf(IResourceIndexEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        if (_tuning is null)
-            throw new InvalidOperationException("The cache does not know the tuning of this package.");
-        return _tuning.TryGetValue(PlaceOf(entry), out var names) ? names : [];
+        return KnownTuning().Names.TryGetValue(Place.Of(entry), out var names) ? names : [];
     }
 
     /// <summary>
@@ -745,10 +859,11 @@ public sealed class AsmPackageTuningCache
     public string? UnreadableMessageOf(IResourceIndexEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        if (_unreadable is null)
-            throw new InvalidOperationException("The cache does not know the tuning of this package.");
-        return _unreadable.GetValueOrDefault(PlaceOf(entry));
+        return KnownTuning().Unreadable.GetValueOrDefault(Place.Of(entry));
     }
+
+    private TuningRecords KnownTuning() =>
+        _tuning ?? throw new InvalidOperationException("The cache does not know the tuning of this package.");
 
     /// <summary>
     /// The name of a clip resource of the package file, or null for a clip without a name. Only with
@@ -761,35 +876,33 @@ public sealed class AsmPackageTuningCache
         ArgumentNullException.ThrowIfNull(entry);
         if (_clips is null)
             throw new InvalidOperationException("The cache does not know the clips of this package.");
-        return _clips.GetValueOrDefault(PlaceOf(entry));
+        return _clips.GetValueOrDefault(Place.Of(entry));
     }
 
     /// <summary>
     /// Gives the cache the tuning of the package file. The caller read every resource of the file that can be
-    /// tuning (<see cref="AsmTuningFile.CanBeTuning"/>).
+    /// tuning (<see cref="AsmTuningFile.CanBeTuning"/>) with <see cref="AsmTuningFile.ReadDataAsync"/>.
     /// </summary>
     /// <param name="tuning">Each resource of the file that names a state machine, with its names.</param>
     /// <param name="unreadable">
-    /// Each resource of the file that can be tuning and could not be read, with the message of the read
-    /// (see <see cref="UnreadableMessageOf"/>). Give the message as the tool shows it to the user, with the folders
-    /// of the user hidden (<c>PathRedactor</c>): the cache file keeps it, and another tool shows it as it is.
+    /// Each resource of the file that can be tuning and could not be read, with the message that
+    /// <see cref="AsmTuningFile.ReadDataAsync"/> gave (see <see cref="UnreadableMessageOf"/>). The cache file keeps
+    /// the message, and another tool shows it as it is.
     /// </param>
     public void SetTuning(IEnumerable<(IResourceIndexEntry Entry, IReadOnlyList<AsmTuningNames> Names)> tuning,
         IEnumerable<(IResourceIndexEntry Entry, string Message)> unreadable)
     {
         ArgumentNullException.ThrowIfNull(tuning);
         ArgumentNullException.ThrowIfNull(unreadable);
-        var records = new Dictionary<(uint, uint, uint), IReadOnlyList<AsmTuningNames>>();
+        var records = new TuningRecords([], []);
         foreach (var (entry, names) in tuning)
         {
             if (names.Count > 0)
-                records[PlaceOf(entry)] = names;
+                records.Names[Place.Of(entry)] = names;
         }
-        var failed = new Dictionary<(uint, uint, uint), string>();
         foreach (var (entry, message) in unreadable)
-            failed[PlaceOf(entry)] = message;
+            records.Unreadable[Place.Of(entry)] = message;
         _tuning = records;
-        _unreadable = failed;
         _changed = true;
     }
 
@@ -800,9 +913,9 @@ public sealed class AsmPackageTuningCache
     public void SetClips(IEnumerable<(IResourceIndexEntry Entry, string Name)> clips)
     {
         ArgumentNullException.ThrowIfNull(clips);
-        var records = new Dictionary<(uint, uint, uint), string>();
+        var records = new Dictionary<Place, string>();
         foreach (var (entry, name) in clips)
-            records[PlaceOf(entry)] = name;
+            records[Place.Of(entry)] = name;
         _clips = records;
         _changed = true;
     }
@@ -825,24 +938,26 @@ public sealed class AsmPackageTuningCache
             AsmTuningCache.WriteHeader(writer, "package", _path);
             writer.WriteNumber("length", stamp.Length);
             writer.WriteNumber("writeTime", stamp.WriteTimeUtcTicks);
-            if (_tuning is not null)
+            if (_tuning is { } tuning)
             {
                 writer.WriteStartArray("tuning");
-                foreach (var (place, names) in _tuning.OrderBy(t => t.Key.Offset))
+                foreach (var (place, names) in tuning.Names.OrderBy(t => t.Key.Offset))
                 {
                     writer.WriteStartObject();
-                    WritePlace(writer, place);
+                    place.Write(writer);
                     AsmTuningCache.WriteNames(writer, names);
                     writer.WriteEndObject();
+                    _cache.StopIfTooLarge(writer);
                 }
                 writer.WriteEndArray();
                 writer.WriteStartArray("unreadable");
-                foreach (var (place, message) in (_unreadable ?? []).OrderBy(u => u.Key.Offset))
+                foreach (var (place, message) in tuning.Unreadable.OrderBy(u => u.Key.Offset))
                 {
                     writer.WriteStartObject();
-                    WritePlace(writer, place);
+                    place.Write(writer);
                     writer.WriteString("message", message);
                     writer.WriteEndObject();
+                    _cache.StopIfTooLarge(writer);
                 }
                 writer.WriteEndArray();
             }
@@ -852,9 +967,10 @@ public sealed class AsmPackageTuningCache
                 foreach (var (place, name) in _clips.OrderBy(c => c.Key.Offset))
                 {
                     writer.WriteStartObject();
-                    WritePlace(writer, place);
+                    place.Write(writer);
                     writer.WriteString("name", name);
                     writer.WriteEndObject();
+                    _cache.StopIfTooLarge(writer);
                 }
                 writer.WriteEndArray();
             }
@@ -863,19 +979,5 @@ public sealed class AsmPackageTuningCache
         if (written)
             _changed = false;
         return written;
-    }
-
-    private static (uint Offset, uint FileSize, uint MemorySize) PlaceOf(IResourceIndexEntry entry) =>
-        (entry.ChunkOffset, entry.FileSize, entry.MemorySize);
-
-    private static (uint Offset, uint FileSize, uint MemorySize) PlaceOf(JsonElement record) =>
-        ((uint)AsmTuningCache.Number(record, "offset", uint.MaxValue), (uint)AsmTuningCache.Number(record, "fileSize", uint.MaxValue),
-            (uint)AsmTuningCache.Number(record, "memorySize", uint.MaxValue));
-
-    private static void WritePlace(Utf8JsonWriter writer, (uint Offset, uint FileSize, uint MemorySize) place)
-    {
-        writer.WriteNumber("offset", place.Offset);
-        writer.WriteNumber("fileSize", place.FileSize);
-        writer.WriteNumber("memorySize", place.MemorySize);
     }
 }

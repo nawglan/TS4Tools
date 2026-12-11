@@ -1,4 +1,6 @@
 using AwesomeAssertions;
+using TS4Tools.Package;
+using TS4Tools.Privacy;
 using TS4Tools.Wrappers;
 using Xunit;
 
@@ -202,5 +204,153 @@ public class AsmTuningFileTests
         file.RenameActor(AsmInstance, "Nope", "X").Should().Be(0);
 
         file.Names.Should().BeSameAs(before);
+    }
+
+    // ---- CanHoldTuning ----
+
+    [Fact]
+    public void CanHoldTuning_IsTrueForTuningXml()
+    {
+        AsmTuningFile.CanHoldTuning(Encoding.UTF8.GetBytes(Tuning)).Should().BeTrue();
+        AsmTuningFile.TryRead("x", null, Encoding.UTF8.GetBytes(Tuning)).Should().NotBeNull();
+    }
+
+    [Fact]
+    public void CanHoldTuning_IsFalseWhereTryReadGivesNull_ForTheCheapTests()
+    {
+        // XML with asm_key that is one byte over MaxSize (the padding is an XML comment inside the root).
+        byte[] oneOver = Encoding.UTF8.GetBytes(Tuning.Replace("</I>",
+            "<!--" + new string('a', AsmTuningFile.MaxSize - Tuning.Length - 7 + 1) + "--></I>", StringComparison.Ordinal));
+        oneOver.Length.Should().Be(AsmTuningFile.MaxSize + 1);
+        byte[] atLimit = Encoding.UTF8.GetBytes(Tuning.Replace("</I>",
+            "<!--" + new string('a', AsmTuningFile.MaxSize - Tuning.Length - 7) + "--></I>", StringComparison.Ordinal));
+        atLimit.Length.Should().Be(AsmTuningFile.MaxSize);
+
+        var cases = new (string Name, byte[] Data)[]
+        {
+            ("no asm_key", Encoding.UTF8.GetBytes(Tuning.Replace("asm_key", "other_key", StringComparison.Ordinal))),
+            ("not XML", [1, 2, 3, 4]),
+            ("not XML but holds asm_key", Encoding.UTF8.GetBytes("plain text with asm_key in it")),
+            ("empty", []),
+            ("one byte over the limit", oneOver),
+        };
+        foreach (var (name, data) in cases)
+        {
+            AsmTuningFile.CanHoldTuning(data).Should().BeFalse(name);
+            AsmTuningFile.TryRead("x", null, data).Should().BeNull(name);
+        }
+
+        // At the limit, the cheap tests pass.
+        AsmTuningFile.CanHoldTuning(atLimit).Should().BeTrue("exactly MaxSize bytes is allowed");
+        AsmTuningFile.TryRead("x", null, atLimit).Should().NotBeNull();
+    }
+
+    // ---- ReadDataAsync ----
+
+    private static readonly ResourceKey TuningKey = new(0x03B33DDF, 0, 1);
+    private static readonly ResourceKey DamagedKey = new(0x03B33DDF, 0, 2);
+
+    private static async Task<T> WithFolderAsync<T>(Func<string, Task<T>> body)
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "ts4tools-readdata-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            return await body(folder);
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A temp folder that stays is not a failure of the test.
+            }
+        }
+    }
+
+    /// <summary>A package file with a tuning resource and a compressed resource whose stored zlib header is overwritten.</summary>
+    private static async Task<string> WriteDamagedPackageAsync(string folder)
+    {
+        string path = Path.Combine(folder, "damaged.package");
+        await using (var package = DbpfPackage.CreateNew())
+        {
+            package.AddResource(TuningKey, Encoding.UTF8.GetBytes(Tuning));
+            package.SetCompression(package.AddResource(DamagedKey, Encoding.UTF8.GetBytes(new string('A', 4000)))!, 0x5A42);
+            await package.SaveAsAsync(path);
+        }
+        uint offset;
+        await using (var package = await DbpfPackage.OpenAsync(path))
+        {
+            var entry = package.Find(DamagedKey)!;
+            entry.FileSize.Should().BeLessThan(entry.MemorySize, "the fixture must be stored compressed");
+            offset = entry.ChunkOffset;
+        }
+        byte[] bytes = await File.ReadAllBytesAsync(path);
+        bytes[offset] = 0x00;
+        bytes[offset + 1] = 0x00;
+        await File.WriteAllBytesAsync(path, bytes);
+        return path;
+    }
+
+    [Fact]
+    public async Task ReadDataAsync_GivesTheDataAndNoMessage_ForAReadableResource()
+    {
+        await WithFolderAsync(async folder =>
+        {
+            string path = await WriteDamagedPackageAsync(folder);
+            await using var package = await DbpfPackage.OpenAsync(path);
+
+            var read = await AsmTuningFile.ReadDataAsync(package, package.Find(TuningKey)!, PathRedactor.None,
+                TestContext.Current.CancellationToken);
+
+            read.UnreadableMessage.Should().BeNull();
+            read.Data.Should().NotBeNull();
+            read.Data!.Value.ToArray().Should().Equal(Encoding.UTF8.GetBytes(Tuning));
+            return 0;
+        });
+    }
+
+    [Fact]
+    public async Task ReadDataAsync_GivesNoDataAndTheMessage_ForAResourceThatCannotBeDecompressed()
+    {
+        await WithFolderAsync(async folder =>
+        {
+            string path = await WriteDamagedPackageAsync(folder);
+            await using var package = await DbpfPackage.OpenAsync(path);
+
+            var read = await AsmTuningFile.ReadDataAsync(package, package.Find(DamagedKey)!, PathRedactor.None,
+                TestContext.Current.CancellationToken);
+
+            read.Data.Should().BeNull();
+            read.UnreadableMessage.Should().Contain("Unknown compression format");
+            return 0;
+        });
+    }
+
+    [Fact]
+    public async Task ReadDataAsync_GivesTheMessageThroughTheRedactor()
+    {
+        await WithFolderAsync(async folder =>
+        {
+            string path = await WriteDamagedPackageAsync(folder);
+            await using var package = await DbpfPackage.OpenAsync(path);
+            var entry = package.Find(DamagedKey)!;
+
+            // The message of this failure holds no path (the decompressor names the header bytes only), so a
+            // redactor cannot change it here. The test shows that the text is the one that the redactor gives for
+            // the exception of the read: the redactor is the only way to the message.
+            var thrown = await Assert.ThrowsAnyAsync<Exception>(async () =>
+                await package.GetResourceDataAsync(entry, TestContext.Current.CancellationToken));
+            var redactor = new PathRedactor(folder, null, PathRules.Current);
+
+            var read = await AsmTuningFile.ReadDataAsync(package, entry, redactor, TestContext.Current.CancellationToken);
+
+            read.UnreadableMessage.Should().Be(redactor.RedactMessage(thrown));
+            read.UnreadableMessage.Should().Contain("Unknown compression format");
+            return 0;
+        });
     }
 }

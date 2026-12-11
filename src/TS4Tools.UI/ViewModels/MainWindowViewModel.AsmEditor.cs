@@ -251,12 +251,14 @@ public partial class MainWindowViewModel
 
             var marks = PackageMarks();
             AsmPackageTuningCache? records = null;
-            if (package.FilePath is { Length: > 0 } && AsmCache is { Folder: not null } cache)
+            if (package.FilePath is { Length: > 0 })
             {
+                var cache = AsmCache;
                 // The open reads and parses a file: off the UI thread (it does not touch the stream of the package).
                 // The records describe the file only while it is the one that the index of the package describes, so
                 // a save, a batch or a change of the package meanwhile reads again.
-                records = await Task.Run(() => OpenAsmCacheRecords(cache, package));
+                // An object that is not active (no cache folder, or a package that cannot prove its file) is no cache.
+                records = await Task.Run(() => OpenAsmCacheRecords(cache, package)) is { IsActive: true } opened ? opened : null;
                 if (IsPackageGone(packageSession)) return null;
                 if (_busy != null || PackageMarks() != marks) continue;
             }
@@ -437,7 +439,7 @@ public partial class MainWindowViewModel
             }
             else if (await ReadAsmDataAsync(package, entry, reads, isClip || inMemory ? null : unreadableTuning) is { } data
                 // The cheap tests of AsmTuningFile.TryRead here, so that only possible tuning is kept for the parse.
-                && (isClip || (AsmDocument.DetectForm(data.Span) == AsmForm.Xml && data.Span.IndexOf("asm_key"u8) >= 0)))
+                && (isClip || AsmTuningFile.CanHoldTuning(data.Span)))
             {
                 batch.Add(new AsmReadPart(row, entry, key, data.ToArray(), null, FromFile: !inMemory));
                 batchBytes += data.Length;
@@ -457,10 +459,11 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// The data of one resource for <see cref="ReadAsmResourcesAsync"/>, or null for a resource that is damaged
-    /// (<see cref="InvalidDataException"/>) or whose stored data is neither ZLIB nor RefPack and cannot be
-    /// decompressed (<see cref="PackageFormatException"/>, seen in a real mod package). A read that failed because the
-    /// package changed under it is caught by the test of the marks after the pass.
+    /// The data of one resource for <see cref="ReadAsmResourcesAsync"/>, or null for a resource whose stored data is
+    /// damaged or cannot be decompressed (seen in a real mod package). The library decides which failed reads those
+    /// are and what their message is (<see cref="AsmTuningFile.ReadDataAsync"/>), so that the command line records
+    /// the same. A read that failed because the package changed under it is caught by the test of the marks after
+    /// the pass.
     /// </summary>
     /// <param name="package">The open package.</param>
     /// <param name="entry">The resource.</param>
@@ -470,16 +473,9 @@ public partial class MainWindowViewModel
         List<(IResourceIndexEntry Entry, string Message)>? unreadable)
     {
         reads.Add(entry.Key);
-        try
-        {
-            return await package.GetResourceDataAsync(entry);
-        }
-        catch (Exception ex) when (ex is InvalidDataException or PackageFormatException)
-        {
-            // The cache keeps the text with the folders of the user hidden, as the command line stores and shows it.
-            unreadable?.Add((entry, ErrorText.Of(ex)));
-            return null;
-        }
+        var (data, failed) = await AsmTuningFile.ReadDataAsync(package, entry, ErrorText.Redactor);
+        if (failed is not null) unreadable?.Add((entry, failed));
+        return data;
     }
 
     /// <summary>The name of a clip resource, or null for a clip that does not parse or has no name.</summary>

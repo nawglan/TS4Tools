@@ -445,7 +445,7 @@ internal static class AsmCommand
             // that fails in another way ends the command before anything is recorded.
             var cache = withTuning ? context.TuningCache.OpenPackage(package) : null;
             bool cached = cache is { HasTuning: true };
-            var read = cache is not null && !cached ? new List<(IResourceIndexEntry, IReadOnlyList<AsmTuningNames>)>() : null;
+            var read = cache is { IsActive: true } && !cached ? new List<(IResourceIndexEntry, IReadOnlyList<AsmTuningNames>)>() : null;
             var unreadable = new List<(IResourceIndexEntry, string)>();
             foreach (var entry in package.Resources)
             {
@@ -464,31 +464,28 @@ internal static class AsmCommand
                 {
                     // The warning of the read that failed comes from the cache too: a run with the cache says what
                     // a run without it says.
-                    if (cache!.UnreadableMessageOf(entry) is { } failed)
-                        WarnNotTuning(context, source, failed);
+                    if (cache!.UnreadableMessageOf(entry) is { } recorded)
+                        WarnNotTuning(context, source, recorded);
                     var names = cache.TuningOf(entry);
                     if (names.Count > 0)
                         TuningFiles.Add(new Tuning(new AsmTuningSummary(source, key, names), null));
                     continue;
                 }
-                ReadOnlyMemory<byte> data;
-                try
+                // Mods hold resources whose stored data cannot be decompressed. One of them must not stop the check
+                // of the others. The library decides which failed reads count and what their message is
+                // (AsmTuningFile.ReadDataAsync), so that the editor records the same. A state machine is reported
+                // as unreadable (ASM001); any other resource is not tuning, and a new read finds the same, so the
+                // cache still records a complete pass.
+                var (found, failed) = await AsmTuningFile.ReadDataAsync(package, entry, context.Redactor, ct).ConfigureAwait(false);
+                if (found is not { } data)
                 {
-                    data = await package.GetResourceDataAsync(entry, ct).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is PackageFormatException or InvalidDataException)
-                {
-                    // Mods hold resources whose stored data cannot be decompressed. One of them must not stop the
-                    // check of the others. A state machine is reported as unreadable (ASM001); any other resource
-                    // is not tuning, and a new read finds the same, so the cache still records a complete pass.
+                    string message = failed ?? "not readable";
                     if (isMachine)
                     {
-                        Machines.Add(new Machine { Source = source, Key = key, Form = AsmForm.Unknown, Error = context.Redactor.Redact(ex.Message) });
+                        Machines.Add(new Machine { Source = source, Key = key, Form = AsmForm.Unknown, Error = message });
                     }
                     else
                     {
-                        // The cache keeps the text with the folders of the user hidden, as each tool shows it.
-                        string message = context.Redactor.Redact(ex.Message);
                         WarnNotTuning(context, source, message);
                         unreadable.Add((entry, message));
                     }
@@ -1403,7 +1400,7 @@ internal static class AsmCommand
             return null;
         return tuningErrors == added.Count
             ? $"error: {source}: these errors come from the tuning files of the folder. Change the tuning, or give --no-tuning to skip the check."
-            : $"error: {source}: the ASM071 and ASM072 errors come from the tuning files of the folder. Change the tuning, or give --no-tuning to skip the check of the tuning.";
+            : $"error: {source}: the {string.Join(" and ", AsmTuningNames.Rules)} errors come from the tuning files of the folder. Change the tuning, or give --no-tuning to skip the check of the tuning.";
     }
 
     private static string[] SplitList(string? list) =>
