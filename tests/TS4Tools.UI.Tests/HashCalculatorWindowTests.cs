@@ -18,11 +18,6 @@ namespace TS4Tools.UI.Tests;
 /// </remarks>
 public sealed class HashCalculatorWindowTests
 {
-    private static readonly string[] ResultNames =
-    [
-        "Fnv32Result", "Fnv32HexResult", "Fnv64Result", "Fnv64HexResult", "ClipIidResult", "Fnv24Result", "Fnv24HexResult"
-    ];
-
     private static Task WithWindowAsync(Action<HashCalculatorWindow> test) =>
         HeadlessSession.RunAsync<HeadlessSession.ThemedApp>(() =>
         {
@@ -30,6 +25,7 @@ public sealed class HashCalculatorWindowTests
             try
             {
                 window.Show();
+                window.UpdateLayout(); // the tests read the visual tree
                 test(window);
             }
             finally
@@ -38,16 +34,17 @@ public sealed class HashCalculatorWindowTests
             }
         });
 
-    private static string? Result(HashCalculatorWindow window, string name) =>
-        window.FindControl<SelectableTextBlock>(name)!.Text;
-
-    /// <summary>The text of each result row, from the top.</summary>
-    private static List<string?> Rows(HashCalculatorWindow window) =>
-        [.. ResultNames.Select(name => Result(window, name))];
+    /// <summary>
+    /// Each result row of the window as "name=text", from the top. The rows come from the window (each
+    /// <see cref="SelectableTextBlock"/> is a result row), so a new row is in the list with no change here, and a
+    /// failed assertion names the row.
+    /// </summary>
+    private static List<string> Rows(HashCalculatorWindow window) =>
+        [.. window.GetVisualDescendants().OfType<SelectableTextBlock>().Select(block => $"{block.Name}={block.Text}")];
 
     private static void Type(HashCalculatorWindow window, string text)
     {
-        window.FindControl<TextBox>("InputTextBox")!.Text = text;
+        window.InputTextBox.Text = text;
         // The text box raises TextChanged from the dispatcher, not from the setter.
         Dispatcher.UIThread.RunJobs();
     }
@@ -64,24 +61,24 @@ public sealed class HashCalculatorWindowTests
     public Task ClipIid_IsTheInstanceOfTheClipInTheGame(string name, string instance) => WithWindowAsync(window =>
     {
         Type(window, name);
-        Result(window, "ClipIidResult").Should().Be(instance);
-        Result(window, "Fnv64HexResult").Should().Be(instance, "the game stores a clip under FNV-64 of its name");
+        window.ClipIidResult.Text.Should().Be(instance);
+        window.Fnv64HexResult.Text.Should().Be(instance, "the game stores a clip under FNV-64 of its name");
+        var rows = Rows(window);
+        rows.Should().NotBeEmpty().And.NotContain(row => row.EndsWith('='), "each row has a value for a name");
 
         // Each row is the hash of the lower-case text, so the upper-case name gives the same rows.
-        var rows = Rows(window);
         Type(window, name.ToUpperInvariant());
-        Result(window, "ClipIidResult").Should().Be(instance);
         Rows(window).Should().Equal(rows);
     });
 
     [Fact]
-    public Task ClipIid_IsEmpty_WhenTheInputIsEmpty() => WithWindowAsync(window =>
+    public Task Rows_AreEmpty_WhenTheInputIsEmpty() => WithWindowAsync(window =>
     {
         Type(window, "a_idle_x");
-        Result(window, "ClipIidResult").Should().NotBeNullOrEmpty();
+        Rows(window).Should().NotBeEmpty().And.NotContain(row => row.EndsWith('='), "each row has a value for a name");
 
         Type(window, string.Empty);
-        Rows(window).Should().OnlyContain(text => text == string.Empty);
+        Rows(window).Should().NotBeEmpty().And.OnlyContain(row => row.EndsWith('='), "no row keeps the value of the name before");
     });
 
     /// <summary>
@@ -91,7 +88,6 @@ public sealed class HashCalculatorWindowTests
     [Fact]
     public Task Labels_NameTheClipRowOnly_AsAClipValue() => WithWindowAsync(window =>
     {
-        window.UpdateLayout();
         window.GetVisualDescendants().OfType<CheckBox>().Should().BeEmpty();
         var labels = window.GetVisualDescendants().OfType<TextBlock>()
             .Where(block => block is not SelectableTextBlock)
