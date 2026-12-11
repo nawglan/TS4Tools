@@ -309,7 +309,7 @@ public class FileSystemServiceTests
     [Fact]
     public async Task MainWindowViewModel_DefaultConstructor_ReadsRecentFilesFromTheTempFolder()
     {
-        var folder = Path.Combine(TestAssemblySetup.ApplicationDataFolder, "TS4Tools");
+        var folder = UserDataFolder.AppFolder;
         var file = Path.Combine(folder, "recent.json");
         Directory.CreateDirectory(folder);
         var recent = Path.Combine(Path.GetTempPath(), "ts4tools-recent-marker.package");

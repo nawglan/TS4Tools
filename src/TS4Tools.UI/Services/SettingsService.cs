@@ -45,7 +45,8 @@ public sealed class SettingsService
     /// Makes <paramref name="service"/> the process-wide <see cref="Instance"/>. The UI tests install one over a
     /// file in a temp folder before any test runs, so that no test can write the user's settings file.
     /// </summary>
-    internal static void UseInstanceForTesting(SettingsService service) => _instance = service;
+    /// <param name="service">The instance, or null for a process that has none yet.</param>
+    internal static void UseInstanceForTesting(SettingsService? service) => _instance = service;
 
     /// <summary>The settings file this instance reads and writes.</summary>
     internal string SettingsPath => _settingsPath;
@@ -66,19 +67,35 @@ public sealed class SettingsService
     public static async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         // The file of the instance, if there is one: a test instance (UseInstanceForTesting) keeps its own file.
-        var instance = _instance;
-        var settingsPath = instance?._settingsPath ?? DefaultSettingsPath;
+        var settingsPath = _instance?._settingsPath ?? DefaultSettingsPath;
         RemoveStaleTempFiles(settingsPath);
         var settings = await LoadSettingsAsync(settingsPath, cancellationToken).ConfigureAwait(false);
-        if (instance != null)
+        InstallLoadedSettings(settingsPath, settings);
+    }
+
+    /// <summary>
+    /// Makes <paramref name="settings"/>, which were loaded from <paramref name="settingsPath"/>, the settings of
+    /// the process.
+    /// </summary>
+    /// <remarks>
+    /// The instance can change while <see cref="InitializeAsync"/> loads the file. So this method looks at the
+    /// instance as it is now:
+    /// <list type="bullet">
+    /// <item>No instance: it installs one for that file.</item>
+    /// <item>An instance for that file, for example the one that the <see cref="Instance"/> getter made with
+    /// defaults during the load: it gets the settings. If it kept its defaults, the next save would write them over
+    /// the settings file of the user.</item>
+    /// <item>An instance for another file (a test installed it during the load): it keeps its settings. The settings
+    /// of one file do not go into the instance of another file.</item>
+    /// </list>
+    /// </remarks>
+    internal static void InstallLoadedSettings(string settingsPath, AppSettings settings)
+    {
+        // CompareExchange returns the instance that was there: null means that the new one is installed.
+        var existing = Interlocked.CompareExchange(ref _instance, new SettingsService(settingsPath, settings), null);
+        if (existing != null && existing._settingsPath == settingsPath)
         {
-            instance._settings = settings;
-        }
-        else
-        {
-            // No instance when the load started. If one was installed meanwhile, it stays: the settings of this file
-            // do not go into an instance of another file.
-            Interlocked.CompareExchange(ref _instance, new SettingsService(settingsPath, settings), null);
+            existing._settings = settings;
         }
     }
 

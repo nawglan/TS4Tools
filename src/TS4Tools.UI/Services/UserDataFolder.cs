@@ -4,20 +4,27 @@
 namespace TS4Tools.UI.Services;
 
 /// <summary>
-/// The one place that says where the files of the user are: settings.json, recent.json and crash.log. The settings
-/// service, the crash log, the recent-files list and the settings window all take the folder from here. The UI tests
-/// replace it once, so that no test reaches the real application-data folder of the user.
+/// The one place that says where the files of the user are: settings.json, recent.json and crash.log. The UI tests
+/// replace the folder one time, so that no test reaches the real application-data folder of the user.
 /// </summary>
+/// <remarks>
+/// The settings service and the crash log take <see cref="AppFolder"/>. The recent-files list of the main window
+/// takes <see cref="ApplicationData"/> through <see cref="IFileSystemService.GetApplicationDataPath"/>, which a test
+/// can replace with a mock, and adds <see cref="AppFolderName"/>.
+/// </remarks>
 internal static class UserDataFolder
 {
+    /// <summary>The name of the folder of the application in the application-data folder of the user.</summary>
+    internal const string AppFolderName = "TS4Tools";
+
     private static string? _applicationDataForTesting;
 
     /// <summary>The application-data folder of the user. The files of the application are in its TS4Tools folder.</summary>
     internal static string ApplicationData =>
         _applicationDataForTesting ?? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
 
-    /// <summary>The folder of the files of the application: the TS4Tools folder in <see cref="ApplicationData"/>.</summary>
-    internal static string AppFolder => Path.Combine(ApplicationData, "TS4Tools");
+    /// <summary>The folder of the files of the application: <see cref="AppFolderName"/> in <see cref="ApplicationData"/>.</summary>
+    internal static string AppFolder => Path.Combine(ApplicationData, AppFolderName);
 
     /// <summary>
     /// Makes <paramref name="folder"/> the application-data folder for this process. The UI tests call it before any

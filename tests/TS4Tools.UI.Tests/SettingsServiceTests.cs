@@ -153,4 +153,74 @@ public sealed class SettingsServiceTests : IDisposable
             await SettingsService.InitializeAsync();
         }
     }
+
+    /// <summary>
+    /// Runs <paramref name="test"/> with no instance in the process, as the application is before
+    /// <see cref="SettingsService.InitializeAsync"/>, and then puts the instance of the test process back. The
+    /// default settings path of this process is in a temp folder (TestAssemblySetup), so an instance that the test
+    /// makes is no file of the user.
+    /// </summary>
+    private static void WithNoInstance(Action test)
+    {
+        var installed = SettingsService.Instance;
+        SettingsService.UseInstanceForTesting(null);
+        try
+        {
+            test();
+        }
+        finally
+        {
+            SettingsService.UseInstanceForTesting(installed);
+        }
+    }
+
+    [Fact]
+    public void InstallLoadedSettings_NoInstance_InstallsOneForTheFile()
+    {
+        var loaded = new AppSettings { Bookmarks = ["loaded"] };
+
+        WithNoInstance(() =>
+        {
+            SettingsService.InstallLoadedSettings(SettingsPath, loaded);
+
+            SettingsService.Instance.SettingsPath.Should().Be(SettingsPath);
+            SettingsService.Instance.Settings.Should().BeSameAs(loaded);
+        });
+    }
+
+    [Fact]
+    public void InstallLoadedSettings_TheGetterMadeAnInstanceDuringTheLoad_ThatInstanceGetsTheSettings()
+    {
+        // The Instance getter makes an instance with defaults for the default file when there is none. If code reads
+        // Instance while InitializeAsync loads that file, the loaded settings must go into that instance. Otherwise
+        // the application runs on defaults, and its next save writes them over the settings file of the user.
+        var loaded = new AppSettings { Bookmarks = ["loaded"] };
+
+        WithNoInstance(() =>
+        {
+            var madeByTheGetter = SettingsService.Instance;
+
+            SettingsService.InstallLoadedSettings(madeByTheGetter.SettingsPath, loaded);
+
+            SettingsService.Instance.Should().BeSameAs(madeByTheGetter);
+            madeByTheGetter.Settings.Should().BeSameAs(loaded);
+        });
+    }
+
+    [Fact]
+    public void InstallLoadedSettings_AnInstanceOfAnotherFileWasInstalledDuringTheLoad_ItKeepsItsSettings()
+    {
+        var loaded = new AppSettings { Bookmarks = ["loaded from the first file"] };
+        var other = SettingsService.CreateForTesting(Path.Combine(_dir, "other.json"), new AppSettings { Bookmarks = ["other"] });
+
+        WithNoInstance(() =>
+        {
+            SettingsService.UseInstanceForTesting(other);
+
+            SettingsService.InstallLoadedSettings(SettingsPath, loaded);
+
+            SettingsService.Instance.Should().BeSameAs(other);
+            other.Settings.Bookmarks.Should().Equal("other");
+        });
+    }
 }

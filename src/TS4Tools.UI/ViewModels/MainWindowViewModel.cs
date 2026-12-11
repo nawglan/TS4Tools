@@ -29,7 +29,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
     private string RecentFilesPath => _fileSystem.CombinePath(
         _fileSystem.GetApplicationDataPath(),
-        "TS4Tools", "recent.json");
+        UserDataFolder.AppFolderName, "recent.json");
 
     private static int MaxRecentFiles => SettingsService.Instance.Settings.MaxRecentFiles;
 

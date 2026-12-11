@@ -19,24 +19,56 @@ namespace TS4Tools.UI.Tests.Mocks;
 /// code behaves as before. <see cref="FailsOnFakeFailureAttribute"/> then fails the test that the record belongs to.
 /// </para>
 /// <para>
-/// The record is one list for the process. That is correct because the tests of this assembly run one at a time
-/// (see TestAssembly.cs).
+/// Each record holds the test that ran when the hook failed (<see cref="TestContext.Current"/>). A test takes only
+/// its own records, so tests that run at the same time do not take the failures of each other.
 /// </para>
 /// </remarks>
 internal static class FakeFailures
 {
     private static readonly Lock Gate = new();
-    private static readonly List<(string Source, Exception Error)> Recorded = [];
+    private static readonly List<FakeFailure> Recorded = [];
+
+    /// <summary>The unique ID of each test that ended.</summary>
+    private static readonly HashSet<string> EndedTests = [];
+
+    /// <summary>The exceptions that <see cref="OnPurpose{T}"/> marked. The table does not keep them alive.</summary>
+    private static readonly ConditionalWeakTable<Exception, object> MarkedOnPurpose = [];
 
     /// <summary>
-    /// Records <paramref name="error"/> and returns it, so that a fake can write <c>throw FakeFailures.Record(...)</c>.
+    /// Marks <paramref name="error"/> as an exception that a hook throws on purpose, and returns it: the test is
+    /// about a dialog that fails. A marked exception is never recorded. A hook writes
+    /// <c>throw FakeFailures.OnPurpose(new IOException(...))</c>.
+    /// </summary>
+    /// <remarks>
+    /// Only a hook with <see cref="FakeFailureScope.EveryException"/> needs it. Any exception type can have the mark,
+    /// so that a test can make a dialog fail with the type that the product code handles.
+    /// </remarks>
+    public static T OnPurpose<T>(T error) where T : Exception
+    {
+        MarkedOnPurpose.AddOrUpdate(error, MarkedOnPurpose);
+        return error;
+    }
+
+    /// <summary>
+    /// Records <paramref name="error"/> for the test that runs now, and returns it, so that a fake can write
+    /// <c>throw FakeFailures.Record(...)</c>.
     /// </summary>
     /// <param name="source">The hook or the method of the fake, for the failure text.</param>
     /// <param name="error">The exception that the fake throws into the product code.</param>
     public static Exception Record(string source, Exception error)
     {
-        lock (Gate) Recorded.Add((source, error));
+        var test = TestContext.Current.Test;
+        RecordFor(test?.UniqueID, test?.TestDisplayName, source, error);
         return error;
+    }
+
+    /// <summary>
+    /// Records <paramref name="error"/> for the test with <paramref name="testId"/>. A null
+    /// <paramref name="testId"/> is a failure outside a test.
+    /// </summary>
+    internal static void RecordFor(string? testId, string? testName, string source, Exception error)
+    {
+        lock (Gate) Recorded.Add(new FakeFailure(testId, testName, source, error));
     }
 
     /// <summary>
@@ -100,7 +132,7 @@ internal static class FakeFailures
     /// <summary>Records <paramref name="error"/> if <paramref name="scope"/> covers it. Always returns false.</summary>
     private static bool RecordIfCovered(string source, Exception error, FakeFailureScope scope)
     {
-        if (error is DeliberateFailureException) return false;
+        if (MarkedOnPurpose.TryGetValue(error, out _)) return false;
         if (scope == FakeFailureScope.EveryException || IsAssertionFailure(error)) Record(source, error);
         return false;
     }
@@ -116,44 +148,87 @@ internal static class FakeFailures
         _ => false,
     };
 
-    /// <summary>Removes the recorded failures and returns them, oldest first.</summary>
-    public static IReadOnlyList<(string Source, Exception Error)> Take()
+    /// <summary>
+    /// Fails if a failure is recorded that the test with <paramref name="testId"/> must report, and removes those
+    /// records. They are the records of that test, the records of a test that ended, and the records from outside
+    /// a test. The records of another test that still runs stay.
+    /// </summary>
+    /// <param name="testId">The unique ID of the test.</param>
+    /// <exception cref="FakeFailureException">Such a failure was recorded.</exception>
+    public static void ThrowIfAnyFor(string testId) => Throw(Take(failure =>
+        failure.TestId == null || failure.TestId == testId || EndedTests.Contains(failure.TestId)));
+
+    /// <summary>
+    /// Says that the test with <paramref name="testId"/> ended. A failure that is recorded for it from now on is
+    /// reported by the next test (see <see cref="ThrowIfAnyFor"/>).
+    /// </summary>
+    public static void EndTest(string testId)
+    {
+        lock (Gate) EndedTests.Add(testId);
+    }
+
+    /// <summary>Fails if any failure is still recorded, and removes the records. For the end of the test run.</summary>
+    /// <exception cref="FakeFailureException">A failure was recorded.</exception>
+    public static void ThrowIfAnyLeft() => Throw(Take(_ => true));
+
+    /// <summary>
+    /// Removes the records that <paramref name="wanted"/> selects and returns them, oldest first, each with the
+    /// answer to: did its test end before now?
+    /// </summary>
+    private static List<(FakeFailure Failure, bool TestEnded)> Take(Predicate<FakeFailure> wanted)
     {
         lock (Gate)
         {
-            (string Source, Exception Error)[] taken = [.. Recorded];
-            Recorded.Clear();
+            var taken = Recorded.FindAll(wanted)
+                .ConvertAll(failure => (failure, failure.TestId != null && EndedTests.Contains(failure.TestId)));
+            Recorded.RemoveAll(wanted);
             return taken;
         }
     }
 
     /// <summary>
-    /// Fails if a failure was recorded, and removes the record. The text gives each failure with the stack of the
-    /// place where it was thrown.
+    /// Throws for <paramref name="failures"/>, if there is one. The text gives each failure with the stack of the
+    /// place where it was thrown. For a failure that came in after its test ended, or outside a test, the text says
+    /// so: the test that reports such a failure did not cause it.
     /// </summary>
-    /// <exception cref="FakeFailureException">A failure was recorded.</exception>
-    public static void ThrowIfAny()
+    private static void Throw(List<(FakeFailure Failure, bool TestEnded)> failures)
     {
-        var failures = Take();
         if (failures.Count == 0) return;
 
         var text = new StringBuilder()
             .Append(failures.Count == 1 ? "A hook of a fake failed" : $"{failures.Count} hooks of a fake failed")
             .AppendLine(" inside the product code, which caught the exception:");
-        foreach (var (source, error) in failures)
+        foreach (var (failure, testEnded) in failures)
         {
-            text.AppendLine().Append(source).Append(": ").AppendLine(error.ToString());
+            text.AppendLine().Append(failure.Source);
+            if (failure.TestId == null)
+            {
+                text.Append(" (recorded outside a test)");
+            }
+            else if (testEnded)
+            {
+                text.Append(" (recorded for the test ").Append(failure.TestName)
+                    .Append(" after it ended: in the cleanup of its class, or in work that it left running)");
+            }
+            text.Append(": ").AppendLine(failure.Error.ToString());
         }
         throw new FakeFailureException(text.ToString());
     }
+
+    /// <summary>One recorded failure.</summary>
+    /// <param name="TestId">The unique ID of the test that ran, or null outside a test.</param>
+    /// <param name="TestName">The display name of that test, for the failure text.</param>
+    /// <param name="Source">The hook or the method of the fake.</param>
+    /// <param name="Error">The exception.</param>
+    private sealed record FakeFailure(string? TestId, string? TestName, string Source, Exception Error);
 }
 
 /// <summary>Which exceptions of a hook count as a failure of the test.</summary>
 internal enum FakeFailureScope
 {
     /// <summary>
-    /// Every exception but a <see cref="DeliberateFailureException"/>. For the hooks of the dialogs: a test that
-    /// makes a dialog fail on purpose says so with that exception.
+    /// Every exception but one that <see cref="FakeFailures.OnPurpose{T}"/> marked. For the hooks of the dialogs: a
+    /// test that makes a dialog fail on purpose says so with that mark.
     /// </summary>
     EveryException,
 
@@ -165,15 +240,6 @@ internal enum FakeFailureScope
 }
 
 /// <summary>
-/// What a hook throws to make the call of its fake fail on purpose: the test is about a dialog that fails. It is
-/// never recorded as a failure of the test (see <see cref="FakeFailures"/>).
-/// </summary>
-/// <remarks>
-/// It is an <see cref="InvalidOperationException"/>, so the product code handles it as it handles that type.
-/// </remarks>
-internal sealed class DeliberateFailureException(string message) : InvalidOperationException(message);
-
-/// <summary>
 /// A hook of a fake failed inside the product code (see <see cref="FakeFailures"/>).
 /// </summary>
 internal sealed class FakeFailureException(string message) : XunitException(message);
@@ -183,11 +249,39 @@ internal sealed class FakeFailureException(string message) : XunitException(mess
 /// assembly, so it holds for every test with no code in the test.
 /// </summary>
 /// <remarks>
-/// It does not clear the record before a test. A failure that comes in after its own test ended (from work that the
-/// test left running) then fails the next test, and is not lost.
+/// xUnit calls <see cref="After"/> before it disposes the test class. A hook can fail later than that: in the
+/// cleanup of the class, where the product code also catches the exception, or in work that the test left running.
+/// The next test then reports the failure, before it runs or after it ran, and the text names the test that the
+/// failure belongs to. After the last test of a run, <see cref="FakeFailuresAtTheEndOfTheRun"/> reports it.
 /// </remarks>
 [AttributeUsage(AttributeTargets.Assembly)]
 internal sealed class FailsOnFakeFailureAttribute : BeforeAfterTestAttribute
 {
-    public override void After(MethodInfo methodUnderTest, IXunitTest test) => FakeFailures.ThrowIfAny();
+    public override void Before(MethodInfo methodUnderTest, IXunitTest test) => FakeFailures.ThrowIfAnyFor(test.UniqueID);
+
+    public override void After(MethodInfo methodUnderTest, IXunitTest test)
+    {
+        try
+        {
+            FakeFailures.ThrowIfAnyFor(test.UniqueID);
+        }
+        finally
+        {
+            FakeFailures.EndTest(test.UniqueID);
+        }
+    }
+}
+
+/// <summary>
+/// An assembly fixture: xUnit disposes it after the last test of the run. It reports a failure that a hook of a fake
+/// recorded after the last test ended (see <see cref="FailsOnFakeFailureAttribute"/>).
+/// </summary>
+/// <remarks>
+/// The test runner prints an exception of this method as "Test Assembly Cleanup Failure". It does not count it as a
+/// failed test, and the run still passes. No later test exists that can report the failure, so the printed text is
+/// what there is.
+/// </remarks>
+public sealed class FakeFailuresAtTheEndOfTheRun : IDisposable
+{
+    public void Dispose() => FakeFailures.ThrowIfAnyLeft();
 }

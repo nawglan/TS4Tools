@@ -110,8 +110,8 @@ public sealed class MockFileSystemService : IFileSystemService
     /// </summary>
     /// <remarks>
     /// An exception of it makes the read fail, which a test can use on purpose. An assertion that fails inside this
-    /// hook, or inside <see cref="BeforeWriteBytes"/>, <see cref="OnFileExists"/> or <see cref="OnDeleteFile"/>, also
-    /// fails the test when the caller catches the exception: see <see cref="FakeFailures"/>.
+    /// hook, or inside another delegate that a test gives this mock, also fails the test when the caller catches the
+    /// exception: see <see cref="FakeFailures"/>.
     /// </remarks>
     public Func<string, Task>? BeforeReadBytes { get; set; }
 
@@ -179,11 +179,11 @@ public sealed class MockFileSystemService : IFileSystemService
     {
         Log($"WriteAllBytesAsync: {path}");
         if (BeforeWriteBytes is { } before) await FakeFailures.RunAsync(nameof(BeforeWriteBytes), () => before(path), FakeFailureScope.AssertionsOnly);
-        if (FailWriteBytes?.Invoke(path) == true)
+        if (FailWriteBytes is { } failWrite && FakeFailures.Run(nameof(FailWriteBytes), () => failWrite(path), FakeFailureScope.AssertionsOnly))
         {
             throw new IOException($"Mock write failure: {path}");
         }
-        if (WriteBytesError?.Invoke(path) is { } error)
+        if (WriteBytesError is { } writeError && FakeFailures.Run(nameof(WriteBytesError), () => writeError(path), FakeFailureScope.AssertionsOnly) is { } error)
         {
             if (FailedWriteLeavesPartialFile)
             {
@@ -242,7 +242,7 @@ public sealed class MockFileSystemService : IFileSystemService
     {
         if (OnDeleteFile is { } onDeleteFile) FakeFailures.Run(nameof(OnDeleteFile), () => onDeleteFile(path), FakeFailureScope.AssertionsOnly);
         Log($"DeleteFile: {path}");
-        if (FailDelete?.Invoke(path) == true) return;
+        if (FailDelete is { } failDelete && FakeFailures.Run(nameof(FailDelete), () => failDelete(path), FakeFailureScope.AssertionsOnly)) return;
         lock (_lock)
         {
             _files.Remove(path);

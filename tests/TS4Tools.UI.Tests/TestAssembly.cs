@@ -9,9 +9,10 @@ using Xunit;
 // suite takes about a second either way.
 [assembly: Xunit.v3.Parallelization(Mode = Xunit.Sdk.ParallelMode.None)]
 
-// A hook of a fake that fails inside the product code fails its test (see Mocks/FakeFailures.cs). The record of
-// those failures is one list for the process, which the line above makes correct.
+// A hook of a fake that fails inside the product code fails its test (see Mocks/FakeFailures.cs). The fixture
+// reports a failure that comes in after the last test.
 [assembly: TS4Tools.UI.Tests.Mocks.FailsOnFakeFailure]
+[assembly: Xunit.AssemblyFixture(typeof(TS4Tools.UI.Tests.Mocks.FakeFailuresAtTheEndOfTheRun))]
 
 namespace TS4Tools.UI.Tests
 {
