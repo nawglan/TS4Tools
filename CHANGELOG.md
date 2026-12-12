@@ -407,7 +407,9 @@ Application (`TS4Tools.UI`), the property grid, the Helpers folder and the hex v
   lost (#231).
 - The rows of an object of a legacy plugin are in the order of its `ElementPriority` attributes at every level (also
   the rows of a nested object and of a list element), as in s4pe. 0.5.0 ordered the top-level rows by name, and the
-  rows of a nested object or of a list element in the order of the declaration.
+  rows of a nested object or of a list element in the order of the declaration. The grid no longer shows the
+  properties of the legacy API itself (`ContentFields`, `RecommendedApiVersion`, `RequestedApiVersion`) as rows of
+  such an object. A field that cannot be written stays as a read-only row, which s4pe does not show.
 - An Import or an edit in the external hex editor of a binary row now writes the data of a `byte[]` property. 0.5.0
   gave such a property a value of another type, the property refused it, and nothing was written, with no message.
 - An Import or an edit in the external hex editor of a binary row is not applied when the row is gone at its end
