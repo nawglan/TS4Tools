@@ -63,6 +63,7 @@ public partial class BinaryPropertyEditorControl : UserControl
     {
         if (DataContext is not PropertyItem item)
         {
+            ImportButton.IsEnabled = false;
             ExportButton.IsEnabled = false;
             EditButton.IsEnabled = false;
             HexButton.IsEnabled = false;
@@ -72,8 +73,11 @@ public partial class BinaryPropertyEditorControl : UserControl
         var hasData = item.BinaryData != null && item.BinaryData.Length > 0;
         var hasHexEditor = !string.IsNullOrWhiteSpace(SettingsService.Instance.Settings.HexEditorCommand);
 
+        // Import and Edit write the data back; a read-only row (no setter, or a grid that cannot change the resource)
+        // refuses that write, so the buttons are not offered there. Export and Hex only read.
+        ImportButton.IsEnabled = !item.IsReadOnly;
         ExportButton.IsEnabled = hasData;
-        EditButton.IsEnabled = hasData && hasHexEditor;
+        EditButton.IsEnabled = hasData && hasHexEditor && !item.IsReadOnly;
         HexButton.IsEnabled = hasData;
 
         // Update Edit button tooltip if no editor configured

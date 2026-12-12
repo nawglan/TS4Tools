@@ -28,6 +28,17 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// subscription the grid shows old values, and an edit in a row with an old value writes over the edit of the other
 /// editor.
 /// </para>
+/// <para>
+/// Planned difference from legacy: a resource type can make the whole grid read-only (<see cref="IsReadOnly"/>). Legacy
+/// decides that a field is read-only only by "the property has no setter"
+/// (legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/S4PIPropertyGrid.cs lines 194-199, canWrite, and lines 286-295,
+/// TypedValuePropertyDescriptor.IsReadOnly), and the setters of legacy SimData mark the resource changed
+/// (legacy_references/Sims4Tools/s4pi Wrappers/DataResource/DataResource.cs lines 301-313, 481-491 and 669-685), so a
+/// legacy grid edit is written. Some wrappers of this port write the bytes that they read, not their model objects
+/// (SimData while no cell was edited, and the wrappers whose writer returns the stored bytes). For them a grid edit
+/// would be shown and never saved, and a viewer beside the grid would show the old value (issue #262 point 2). Such a
+/// wrapper class carries <see cref="ReadOnlyAttribute"/> with <c>true</c>, and the grid then offers no edit at all.
+/// </para>
 /// </remarks>
 public partial class PropertyGridViewModel : ViewModelBase, IDisposable
 {
@@ -48,6 +59,14 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
 
     [ObservableProperty]
     private string _statusMessage = string.Empty;
+
+    /// <summary>
+    /// Gets whether the grid cannot change the loaded object: its type (or a base type) carries
+    /// <see cref="ReadOnlyAttribute"/> with <c>true</c>. Then every row of every tree is read-only and no row offers a
+    /// list command (see the remarks of the class).
+    /// </summary>
+    [ObservableProperty]
+    private bool _isReadOnly;
 
     public ObservableCollection<PropertyItem> Properties { get; } = [];
 
@@ -112,6 +131,13 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
         }
     }
 
+    /// <summary>
+    /// Gets whether a property grid cannot change an object of <paramref name="type"/>: the type or a base type carries
+    /// <see cref="ReadOnlyAttribute"/> with <c>true</c> (see the remarks of the class).
+    /// </summary>
+    internal static bool IsReadOnlyType(Type type) =>
+        type.GetCustomAttribute<ReadOnlyAttribute>(inherit: true)?.IsReadOnly == true;
+
     private void UnsubscribeChangeSource()
     {
         if (_changeSource == null) return;
@@ -131,11 +157,13 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
         if (_target == null)
         {
             TypeName = string.Empty;
+            IsReadOnly = false;
             return;
         }
 
         // Get all public instance properties
         var type = _target.GetType();
+        IsReadOnly = IsReadOnlyType(type);
         var properties = type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
             // An indexer has no value without arguments, as in PropertyItem.GetDisplayProperties.
             .Where(p => p.CanRead && p.GetIndexParameters().Length == 0 && !IsFilteredProperty(p))
@@ -146,7 +174,7 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
         {
             try
             {
-                var item = new PropertyItem(_target, prop);
+                var item = new PropertyItem(_target, prop, IsReadOnly);
                 PropertyChangedEventHandler handler = (_, e) =>
                 {
                     // PropertyItem raises Value only after a successful set on the target. A refresh of the other
@@ -168,7 +196,9 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
             }
         }
 
-        StatusMessage = $"{Properties.Count} properties";
+        StatusMessage = IsReadOnly
+            ? $"{Properties.Count} properties (read-only: the grid cannot save changes to this resource type)"
+            : $"{Properties.Count} properties";
     }
 
     /// <summary>

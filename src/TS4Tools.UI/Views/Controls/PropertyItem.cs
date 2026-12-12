@@ -61,7 +61,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     private readonly TgiBlockIndexAttribute? _tgiBlockIndexAttr;
     private readonly IList? _tgiBlockList;
     private readonly List<(PropertyItem Child, PropertyChangedEventHandler Handler)> _childSubscriptions = [];
-    private readonly EditScope _editScope;
+    private readonly TreeState _tree;
     private ObservableCollection<PropertyItem>? _children;
     private object? _childOwner;
     private object? _reportedValue;
@@ -73,17 +73,27 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// Creates a row for property <paramref name="property"/> of <paramref name="target"/>.
     /// </summary>
     public PropertyItem(object target, PropertyInfo property)
-        : this(new PropertyAccessor(() => target, property, null), parent: null, elementIndex: -1, target)
+        : this(target, property, isReadOnly: false)
     {
     }
 
-    private PropertyItem(Accessor accessor, PropertyItem? parent, int elementIndex, object? owner)
+    /// <summary>
+    /// Creates a row for property <paramref name="property"/> of <paramref name="target"/>. If
+    /// <paramref name="isReadOnly"/> is true, this row and every descendant row are read-only: no row writes a value and
+    /// no row offers a list command (see <see cref="IsTreeReadOnly"/>).
+    /// </summary>
+    public PropertyItem(object target, PropertyInfo property, bool isReadOnly)
+        : this(new PropertyAccessor(() => target, property, null), parent: null, elementIndex: -1, target, new TreeState(isReadOnly))
+    {
+    }
+
+    private PropertyItem(Accessor accessor, PropertyItem? parent, int elementIndex, object? owner, TreeState? tree = null)
     {
         _accessor = accessor;
         _parent = parent;
         _elementIndex = elementIndex;
-        // A top-level row starts the scope; each descendant row shares the scope of its parent.
-        _editScope = parent?._editScope ?? new EditScope();
+        // A top-level row starts the tree state; each descendant row shares the state of its parent.
+        _tree = parent?._tree ?? tree ?? new TreeState(isReadOnly: false);
 
         _isCatalogTagContext = IsCatalogTagName(accessor.Name)
             || (parent != null && elementIndex >= 0 && (IsCatalogTagName(parent.Name) || parent.RawValue is CatalogTagList));
@@ -113,7 +123,26 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// rows) runs now: a set of a value, a flag or a list edit. A wrapper that raises its change signal inside such a
     /// write reports an edit of the grid, not a change from outside the grid.
     /// </summary>
-    public bool IsEditing => _editScope.Depth > 0;
+    public bool IsEditing => _tree.Depth > 0;
+
+    /// <summary>
+    /// Gets whether the whole tree of this row is read-only: the grid was loaded with a resource that it cannot change
+    /// (<see cref="ViewModels.Editors.PropertyGridViewModel.IsReadOnly"/>). Then no row of the tree writes, at any depth.
+    /// </summary>
+    public bool IsTreeReadOnly => _tree.IsReadOnly;
+
+    /// <summary>
+    /// Gets whether the tree of this row allows writes at all. Every decision of this class about a write starts here:
+    /// <see cref="CanWrite"/> (the editors of a value), the list commands, and the write entry points
+    /// <see cref="SetRawValue"/> and <see cref="TryListEdit"/>, which refuse as a second line of defense.
+    /// </summary>
+    private bool TreeCanWrite => !_tree.IsReadOnly;
+
+    /// <summary>
+    /// Gets whether this row can write its value: the tree allows writes and the property, element or flag has a
+    /// public setter. A list command does not need it: a list without a setter can still grow in place.
+    /// </summary>
+    private bool CanWrite => TreeCanWrite && _accessor.CanWrite;
 
     /// <summary>Gets the property name (or <c>[i]</c> for list elements).</summary>
     public string Name => _accessor.Name;
@@ -129,7 +158,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     }
 
     /// <summary>Gets whether the value itself cannot be changed.</summary>
-    public bool IsReadOnly => !_accessor.CanWrite || (!IsTextEditable && !IsBool && !IsEnum && !IsBinaryData && !HasTgiBlockSelector);
+    public bool IsReadOnly => !CanWrite || (!IsTextEditable && !IsBool && !IsEnum && !IsBinaryData && !HasTgiBlockSelector);
 
     /// <summary>The editor template to use.</summary>
     public PropertyEditorKind EditorKind
@@ -138,7 +167,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         {
             if (HasTgiBlockSelector) return PropertyEditorKind.TgiBlockIndex;
             if (IsBinaryData) return PropertyEditorKind.Binary;
-            if (!_accessor.CanWrite) return PropertyEditorKind.ReadOnly;
+            if (!CanWrite) return PropertyEditorKind.ReadOnly;
             if (IsBool) return PropertyEditorKind.Boolean;
             if (IsEnum && !IsFlags) return PropertyEditorKind.Enum;
             return IsTextEditable ? PropertyEditorKind.Text : PropertyEditorKind.ReadOnly;
@@ -162,7 +191,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         }
         set
         {
-            if (!_accessor.CanWrite) return;
+            if (!CanWrite) return;
             try
             {
                 SetRawValue(Convert.ChangeType(value, ValueType, CultureInfo.InvariantCulture));
@@ -195,7 +224,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         }
         set
         {
-            if (!_accessor.CanWrite || value == null) return;
+            if (!CanWrite || value == null) return;
             try
             {
                 object convertedValue = ValueType == typeof(byte[])
@@ -265,7 +294,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         get => RawValue is true;
         set
         {
-            if (!IsBool || !_accessor.CanWrite || BoolValue == value) return;
+            if (!IsBool || !CanWrite || BoolValue == value) return;
             TrySetRawValue(value);
         }
     }
@@ -280,7 +309,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         get => IsEnum && RawValue is { } v ? Enum.GetName(ValueType, v) ?? v.ToString() : null;
         set
         {
-            if (!IsEnum || value == null || !_accessor.CanWrite) return;
+            if (!IsEnum || value == null || !CanWrite) return;
             if (Enum.TryParse(ValueType, value, out var parsed) && !Equals(parsed, RawValue))
                 TrySetRawValue(parsed);
         }
@@ -461,7 +490,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
             return;
         }
 
-        var list = PropertyListAdapter.TryCreate(value, _accessor.ValueType, _accessor.CanWrite ? SetRawValue : null);
+        var list = PropertyListAdapter.TryCreate(value, _accessor.ValueType, CanWrite ? SetRawValue : null);
         if (list != null)
         {
             _childOwner = list;
@@ -555,16 +584,16 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     public IRelayCommand RemoveItemCommand { get; }
 
     /// <summary>Whether a default element can be appended.</summary>
-    public bool CanAddItem => IsCollection && GetListAdapter() is { CanAdd: true };
+    public bool CanAddItem => TreeCanWrite && IsCollection && GetListAdapter() is { CanAdd: true };
 
     /// <summary>Whether this element can be removed.</summary>
-    public bool CanRemove => IsListElement && _parent!.GetListAdapter() is { CanRemove: true };
+    public bool CanRemove => TreeCanWrite && IsListElement && _parent!.GetListAdapter() is { CanRemove: true };
 
     /// <summary>Whether a default element can be inserted before this one.</summary>
-    public bool CanInsertBefore => IsListElement && _parent!.GetListAdapter() is { CanRemove: true, CanAdd: true };
+    public bool CanInsertBefore => TreeCanWrite && IsListElement && _parent!.GetListAdapter() is { CanRemove: true, CanAdd: true };
 
     /// <summary>Whether this element can be copied (value types and strings only; reference elements have no clone).</summary>
-    public bool CanDuplicate => IsListElement && _parent!.GetListAdapter() is { CanAdd: true }
+    public bool CanDuplicate => TreeCanWrite && IsListElement && _parent!.GetListAdapter() is { CanAdd: true }
         && (ValueType.IsValueType || ValueType == typeof(string) || RawValue is ICloneable);
 
     /// <summary>Whether the row shows any list buttons.</summary>
@@ -575,7 +604,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         if (_childOwner is PropertyListAdapter cached) return cached;
         try
         {
-            return PropertyListAdapter.TryCreate(_accessor.GetValue(), _accessor.ValueType, _accessor.CanWrite ? SetRawValue : null);
+            return PropertyListAdapter.TryCreate(_accessor.GetValue(), _accessor.ValueType, CanWrite ? SetRawValue : null);
         }
         catch (Exception ex) when (IsReadFailure(ex))
         {
@@ -625,7 +654,9 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
 
     private bool TryListEdit(Action edit)
     {
-        _editScope.Depth++;
+        // Second line of defense: the list commands are not offered in a read-only tree.
+        if (!TreeCanWrite) return false;
+        _tree.Depth++;
         try
         {
             edit();
@@ -637,7 +668,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         }
         finally
         {
-            _editScope.Depth--;
+            _tree.Depth--;
         }
     }
 
@@ -691,7 +722,10 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// </summary>
     private void SetRawValue(object? value)
     {
-        _editScope.Depth++;
+        // Second line of defense: no editor of a read-only tree calls this, and a write of an element of a list (which
+        // can be writable even when the list is declared read-only) also comes here or through TryListEdit.
+        if (!TreeCanWrite) return;
+        _tree.Depth++;
         try
         {
             _accessor.SetValue(value);
@@ -703,7 +737,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         }
         finally
         {
-            _editScope.Depth--;
+            _tree.Depth--;
         }
     }
 
@@ -766,7 +800,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
 
     private void SetValueFromString(string value)
     {
-        if (!_accessor.CanWrite || value == null) return;
+        if (!CanWrite || value == null) return;
         if (TryParse(value, ValueType, out var converted))
             TrySetRawValue(converted);
     }
@@ -938,12 +972,14 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     #region Accessors
 
     /// <summary>
-    /// The depth of the writes that run through one tree of rows. The top-level row creates it, and each descendant
-    /// row shares it (<see cref="IsEditing"/>).
+    /// The state that all rows of one tree share. The top-level row creates it, and each descendant row shares it.
+    /// <see cref="Depth"/> counts the writes that run through the tree (<see cref="IsEditing"/>), and
+    /// <see cref="IsReadOnly"/> says that no row of the tree writes (<see cref="IsTreeReadOnly"/>).
     /// </summary>
-    private sealed class EditScope
+    private sealed class TreeState(bool isReadOnly)
     {
         public int Depth;
+        public bool IsReadOnly { get; } = isReadOnly;
     }
 
     private abstract class Accessor
@@ -989,7 +1025,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     {
         public override string Name => name;
         public override Type ValueType => typeof(bool);
-        public override bool CanWrite => parent._accessor.CanWrite;
+        public override bool CanWrite => parent.CanWrite;
 
         public override object? GetValue() =>
             parent.RawValue is { } v && (ValueBuilder.EnumBits(v) & flag) != 0;

@@ -396,6 +396,18 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
   the old text and BOM in the editor, and the next Apply or Commit wrote them over the change of the grid with no
   message (#258).
 
+Application (`TS4Tools.UI`) and wrappers (`TS4Tools.Wrappers`), the property grid of a resource that it cannot save:
+
+- The property grid is read-only for SimData and for each resource type whose wrapper writes back the bytes that it
+  read: no row can be edited, no list offers Add, Insert, Copy or Delete, and the binary Import and Edit buttons and
+  the TGI block choice are disabled. The status line of the grid says "(read-only: the grid cannot save changes to
+  this resource type)". 0.5.0 let the grid change these values, showed the change, and never saved it. For SimData,
+  the SimData editor also kept showing the old value, and the next cell edit wrote the grid change with it (#262).
+- The wrapper classes of these types carry `[System.ComponentModel.ReadOnly(true)]`: `SimDataResource`,
+  `SwarmContainerResource` (so `EffectsResource` and `EffectsLibraryResource`), `ImageResource`, `RleResource`,
+  `ThumbnailResource`, and the 33 other wrappers whose `Serialize` returns the stored bytes. The data and the API of
+  these wrappers do not change. A property grid outside TS4Tools that reads the attribute also shows them read-only.
+
 ## 0.5.0
 
 Code that uses the members in "Breaking API changes" does not compile against 0.5.0 until you change it. All of

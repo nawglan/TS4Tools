@@ -58,11 +58,13 @@ public partial class PropertyGridPanel : UserControl
             .OrderBy(p => GetPropertyPriority(p))
             .ThenBy(p => p.Name);
 
+        // A resource type that a property grid cannot change gives read-only rows, as in PropertyGridViewModel.
+        var isReadOnly = ViewModels.Editors.PropertyGridViewModel.IsReadOnlyType(type);
         foreach (var prop in properties)
         {
             try
             {
-                var item = new PropertyItem(_target, prop);
+                var item = new PropertyItem(_target, prop, isReadOnly);
                 Properties.Add(item);
             }
             catch

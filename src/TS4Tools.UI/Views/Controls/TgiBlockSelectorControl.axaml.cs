@@ -68,7 +68,9 @@ public partial class TgiBlockSelectorControl : UserControl
             return;
         }
 
-        TgiComboBox.IsEnabled = true;
+        // A read-only row (no setter, or a grid that cannot change the resource) refuses the write, so the choice is
+        // not offered there.
+        TgiComboBox.IsEnabled = !item.IsReadOnly;
         var items = new List<string>();
         int index = 0;
 
