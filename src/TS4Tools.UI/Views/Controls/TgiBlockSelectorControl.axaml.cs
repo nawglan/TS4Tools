@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using TS4Tools.Extensions;
 
 namespace TS4Tools.UI.Views.Controls;
 
@@ -83,20 +84,30 @@ public partial class TgiBlockSelectorControl : UserControl
         }
     }
 
+    /// <summary>
+    /// Shows <paramref name="reason"/> in the disabled combo box, for a row with no block to choose. The item must
+    /// be selected: a new list of items has no selection, and the closed box shows only the selected item, so the
+    /// reason would not be on screen. The caller holds <c>_updating</c>, so the selection writes nothing to the row.
+    /// </summary>
+    private void ShowReason(string reason)
+    {
+        TgiComboBox.ItemsSource = new[] { reason };
+        TgiComboBox.SelectedIndex = 0;
+        TgiComboBox.IsEnabled = false;
+    }
+
     private void FillComboBox(PropertyItem? item)
     {
         var blocks = item?.TgiBlockList;
         if (item == null || blocks == null)
         {
-            TgiComboBox.ItemsSource = new[] { "(no TGI list)" };
-            TgiComboBox.IsEnabled = false;
+            ShowReason("(no TGI list)");
             return;
         }
 
         if (blocks.Count == 0)
         {
-            TgiComboBox.ItemsSource = new[] { "(empty TGI list)" };
-            TgiComboBox.IsEnabled = false;
+            ShowReason("(empty TGI list)");
             return;
         }
 
@@ -143,64 +154,14 @@ public partial class TgiBlockSelectorControl : UserControl
     }
 
     /// <summary>
-    /// Gets a human-readable name for a resource type.
+    /// Gets the tag of a resource type, or its number for a type that the extension list does not know.
     /// </summary>
     /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pi/Interfaces/AResource.cs TypeToTag dictionary
+    /// Source: legacy_references/Sims4Tools/s4pi Extras/s4piControls/TGIBlockCombo/TGIBlockCombo.cs lines 69-75
+    /// (MakeItem takes the tag from ExtList.Ext, and adds none for a type that is not in the list). The tag comes from
+    /// the extension list of the application (<see cref="ExtList"/>), the one source of tags for every view. A table
+    /// in this control gave other tags for many types.
     /// </remarks>
-    private static string GetResourceTypeName(uint type)
-    {
-        // Common Sims 4 resource types
-        // Source: Various s4pi wrapper files and Extensions.cs
-        return type switch
-        {
-            0x00000000 => "NULL",
-            0x00AE6C67 => "BONE",
-            0x015A1849 => "GEOM",
-            0x0166038C => "_XML",
-            0x01661233 => "MODL",
-            0x01D0E75D => "MTST",
-            0x01D10F34 => "THUM",
-            0x01EEF63A => "ICON",
-            0x02019972 => "AUDT",
-            0x025C90A6 => "BGEO",
-            0x025ED6F4 => "SIMO",
-            0x0333406C => "_IMG",
-            0x033A1435 => "LOOT",
-            0x034AEECB => "CASP",
-            0x03B33DDF => "TXTC",
-            0x0418FE2A => "CFEN",
-            0x049CA4CD => "OBJK",
-            0x04ED4BB2 => "CTPT",
-            0x067CAA11 => "_KEY",
-            0x0A36F07A => "SMAP",
-            0x0B3683CB => "COBJ",
-            0x0C772E27 => "BUFF",
-            0x0E56A030 => "CLIP",
-            0x220557DA => "STBL",
-            0x25796DCA => "JAZZ",
-            0x29A4EB7A => "LOCO",
-            0x2F7D0004 => "CWAL",
-            0x316C78F2 => "CFND",
-            0x319E4F1D => "CSTR",
-            0x3453CF95 => "RLES",
-            0x36F47D56 => "DTXT",
-            0x545AC67A => "TXTF",
-            0x6B20C4F3 => "RSLT",
-            0x736884F1 => "LITE",
-            0x7FB6AD8A => "DMAP",
-            0x8070223D => "BCON",
-            0x91EDBD3E => "CRST",
-            0xA8F7B517 => "A8F7",
-            0xAC16FBEC => "GMLS",
-            0xB52F5055 => "FTPT",
-            0xB61DE6B4 => "SKIN",
-            0xC0DB5AE7 => "OBJD",
-            0xD3044521 => "MRST",
-            0xD382BF57 => "SLOT",
-            0xDEA2951C => "SPNX",
-            0x71BDB8A2 => "STYL",
-            _ => $"0x{type:X8}"
-        };
-    }
+    private static string GetResourceTypeName(uint type) =>
+        ExtList.IsKnown(type) ? ExtList.GetTag(type) : $"0x{type:X8}";
 }

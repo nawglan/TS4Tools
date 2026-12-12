@@ -419,6 +419,9 @@ Application (`TS4Tools.UI`), the property grid, the Helpers folder and the hex v
   folder. No message says so yet (#280).
 - The binary cell (its size and its buttons) and the TGI block cell of a row follow a change of the value. 0.5.0
   showed the value from the time when the row was built.
+- The TGI block list of a row shows the tag of each resource type from the extension list, as the rest of the
+  application does. 0.5.0 showed a wrong tag for many types, for example `RSLT` for a clip and `TXTF` for SimData.
+  A row with no block list, or with an empty one, shows "(no TGI list)" or "(empty TGI list)" in its disabled box.
 - A Helpers folder that exists and cannot be listed gives no helpers, as a folder that does not exist. 0.5.0 showed
   "Error loading resource: ..." at each selection, although the editor showed the resource, and did not run the
   daily update check (#231).

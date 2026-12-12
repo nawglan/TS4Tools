@@ -368,18 +368,32 @@ public sealed class PropertyGridReadOnlyTests
             // 69-75 (MakeItem starts each item with the text of the block). A block that is a TGI value (a uint type,
             // a uint group and a ulong instance) shows its index and its three parts. A block of another type has
             // no such parts, so it shows as its own text. No block list of the wrappers has such a type.
-            var tgi = new UnmarkedBlockHolder();
+            // The tag of a type is the one of the extension list (ExtList), as in legacy MakeItem. A type that the
+            // list does not know shows as its number. Before the fix the control had a table of its own with wrong
+            // tags for many types: a clip showed as RSLT and SimData as TXTF.
+            var tgi = new UnmarkedBlockHolder
+            {
+                Blocks = [new(0x6B20C4F3, 0x2, 0x3), new(0x545AC67A, 0x5, 0x6), new(0x00000001, 0x8, 0x9)],
+            };
             var tgiRow = new PropertyItem(tgi, typeof(UnmarkedBlockHolder).GetProperty(nameof(UnmarkedBlockHolder.BlockIndex))!);
-            var tgiItems = new TgiBlockSelectorControl { DataContext = tgiRow }
-                .FindControl<ComboBox>("TgiComboBox")!.Items.Cast<string>().ToList();
-            tgiItems.Should().HaveCount(2);
-            tgiItems[0].Should().StartWith("[0] ").And.EndWith("(0x00000001:0x00000002:0x0000000000000003)");
-            tgiItems[1].Should().StartWith("[1] ").And.EndWith("(0x00000004:0x00000005:0x0000000000000006)");
+            new TgiBlockSelectorControl { DataContext = tgiRow }
+                .FindControl<ComboBox>("TgiComboBox")!.Items.Cast<string>().Should().Equal(
+                    "[0] CLIP (0x6B20C4F3:0x00000002:0x0000000000000003)",
+                    "[1] DATA (0x545AC67A:0x00000005:0x0000000000000006)",
+                    "[2] 0x00000001 (0x00000001:0x00000008:0x0000000000000009)");
 
             var text = new TextBlockHolder();
             var textRow = new PropertyItem(text, typeof(TextBlockHolder).GetProperty(nameof(TextBlockHolder.BlockIndex))!);
             new TgiBlockSelectorControl { DataContext = textRow }
                 .FindControl<ComboBox>("TgiComboBox")!.Items.Cast<string>().Should().Equal("[0] first", "[1] second");
+
+            // A list with no block: the disabled box shows the reason as its selected item.
+            var empty = new UnmarkedBlockHolder { Blocks = [] };
+            var emptyRow = new PropertyItem(empty, typeof(UnmarkedBlockHolder).GetProperty(nameof(UnmarkedBlockHolder.BlockIndex))!);
+            var emptyCombo = new TgiBlockSelectorControl { DataContext = emptyRow }.FindControl<ComboBox>("TgiComboBox")!;
+            emptyCombo.SelectedItem.Should().Be("(empty TGI list)");
+            emptyCombo.IsEnabled.Should().BeFalse();
+            empty.BlockIndex.Should().Be(0, "the selection of the reason writes nothing to the row");
             return Task.CompletedTask;
         });
 
@@ -509,6 +523,7 @@ public sealed class PropertyGridReadOnlyTests
                 row.PropertyChanged -= OnRow;
                 raised.Should().Be(1, "the row still has a selector, and the selector must learn that the list is gone");
                 combo.Items.Cast<object>().Should().Equal("(no TGI list)");
+                combo.SelectedItem.Should().Be("(no TGI list)", "the closed and disabled box must show the reason");
                 combo.IsEnabled.Should().BeFalse();
             }
             finally

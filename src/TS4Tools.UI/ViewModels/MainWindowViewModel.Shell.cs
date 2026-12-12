@@ -298,7 +298,8 @@ public partial class MainWindowViewModel
     /// <summary>
     /// The values of <see cref="AutoChoice"/>. The control panel gives them and the settings file stores them
     /// (AppSettings.AutoDisplayMode), so their numbers must not change. Source:
-    /// legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2802-2850 (AutoOff, AutoHex, AutoPreview).
+    /// legacy_references/Sims4Tools/s4pe/ControlPanel/ControlPanel.cs lines 39-44 (the setting 0, 1 or 2 selects
+    /// AutoOff, AutoHex or AutoPreview) and line 58 (the same numbers are saved).
     /// </summary>
     private const int AutoChoiceOff = 0;
 
