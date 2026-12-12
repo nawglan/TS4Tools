@@ -240,8 +240,9 @@ public sealed class LegacyPluginBridgeTests : IDisposable
 
     private static readonly string[] PrioritizedOrder = ["Beta", "Alpha", "AB", "Ab", "Aardvark"];
 
-    private static IEnumerable<string> PrioritizedNames(IEnumerable<PropertyItem> rows) =>
-        rows.Select(r => r.Name).Where(PrioritizedOrder.Contains);
+    // Every row, with no filter: the rows of a legacy object leave out the properties of the legacy API itself
+    // (RequestedApiVersion, RecommendedApiVersion, ContentFields), as s4pe lists only the content fields.
+    private static IEnumerable<string> PrioritizedNames(IEnumerable<PropertyItem> rows) => rows.Select(r => r.Name);
 
     // Source: legacy_references/Sims4Tools/s4pi/Interfaces/AApiVersionedFields.cs line 206 (GetContentFields sorts the
     // fields with PriorityComparer) and lines 243-262 (PriorityComparer: by ElementPriorityAttribute.GetPriority, then
@@ -265,7 +266,7 @@ public sealed class LegacyPluginBridgeTests : IDisposable
         using var grid = new PropertyGridViewModel();
         grid.LoadResource(new PrioritizedHolder());
 
-        grid.Properties.Select(p => p.Name).Take(2).Should().Equal("Inner", "Items");
+        grid.Properties.Select(p => p.Name).Should().Equal("Inner", "Items");
         var inner = grid.Properties.Single(p => p.Name == nameof(PrioritizedHolder.Inner));
         PrioritizedNames(inner.Children).Should().Equal(PrioritizedOrder);
         var element = grid.Properties.Single(p => p.Name == nameof(PrioritizedHolder.Items)).Children.Single();
@@ -273,73 +274,37 @@ public sealed class LegacyPluginBridgeTests : IDisposable
     }
 
     [Fact]
-    public void PropertyGrid_KeepsTheOrderOfATS4ToolsWrapper_AtTheTopAndANestedLevel()
+    public void PropertyGrid_KeepsTheOrderOfAnObjectThatIsNotLegacy_AtTheTopAndANestedLevel()
     {
         // The wrappers of TS4Tools carry no priority: the top-level rows keep "key properties first, then name", and
-        // the rows of a nested object keep the order of the declaration. This test passed before the legacy order
-        // was used for nested objects too.
-        var cobj = new TS4Tools.Wrappers.CatalogResource.CobjResource(new ResourceKey(0x319E4F1D, 0, 1), ReadOnlyMemory<byte>.Empty);
+        // the rows of a nested object keep the order of the declaration. The legacy order (priority, then ordinal
+        // name) would give Alpha, Inner, Version, Zulu at the top and Alpha, Mike, Zulu below it.
         using var grid = new PropertyGridViewModel();
-        grid.LoadResource(cobj);
+        grid.LoadResource(new PlainOrderHolder());
 
-        grid.Properties.Select(p => p.Name).Should().Equal(TopLevelCobjRows);
-        grid.Properties.Single(p => p.Name == "CommonBlock").Children.Select(p => p.Name).Should().Equal(CommonBlockRows);
+        grid.Properties.Select(p => p.Name).Should().Equal("Version", "Alpha", "Inner", "Zulu");
+        grid.Properties.Single(p => p.Name == nameof(PlainOrderHolder.Inner)).Children.Select(p => p.Name)
+            .Should().Equal("Zulu", "Alpha", "Mike");
     }
 
-    private static readonly string[] TopLevelCobjRows =
-    [
-        "Version",
-        "AmbienceFileInstanceId",
-        "AuralAmbientObject",
-        "AuralMaterials1",
-        "AuralMaterials2",
-        "AuralMaterials3",
-        "AuralMaterialsVersion",
-        "AuralPropertiesU1",
-        "AuralPropertiesU2",
-        "AuralPropertiesVersion",
-        "AuralQuality",
-        "BuyCategory",
-        "CanItemDepreciate",
-        "CatalogGroup",
-        "Colors",
-        "CommonBlock",
-        "FallbackObjectKey",
-        "FenceHeight",
-        "IsDirty",
-        "IsOverrideAmbience",
-        "IsStackable",
-        "Placement",
-        "PlacementFlagsHigh",
-        "PlacementFlagsLow",
-        "ProxyObjectKey",
-        "SlotDecoSize",
-        "SlotTypeSet",
-        "StateUsage",
-        "Unused0",
-        "Unused1",
-        "Unused2",
-    ];
+    /// <summary>An object that is not legacy, with a key property and names whose order differs from the declaration.</summary>
+    private sealed class PlainOrderHolder
+    {
+        public int Zulu { get; set; }
 
-    private static readonly string[] CommonBlockRows =
-    [
-        "CommonBlockVersion",
-        "NameHash",
-        "DescriptionHash",
-        "Price",
-        "ThumbnailHash",
-        "DevCategoryFlags",
-        "ProductStyles",
-        "PackId",
-        "PackOptions",
-        "ReservedBytes",
-        "Unused2",
-        "Unused3",
-        "Tags",
-        "SellingPoints",
-        "UnlockByHash",
-        "UnlockedByHash",
-        "SwatchColorsSortPriority",
-        "VarientThumbImageHash",
-    ];
+        public PlainOrderInner Inner { get; set; } = new();
+
+        public int Alpha { get; set; }
+
+        public int Version { get; set; }
+    }
+
+    private sealed class PlainOrderInner
+    {
+        public int Zulu { get; set; }
+
+        public int Alpha { get; set; }
+
+        public int Mike { get; set; }
+    }
 }

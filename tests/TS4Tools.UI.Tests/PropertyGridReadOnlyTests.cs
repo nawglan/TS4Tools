@@ -431,7 +431,7 @@ public sealed class PropertyGridReadOnlyTests
 
                 combo.SelectedIndex.Should().Be(1, "the combo box shows the block that the row holds now");
 
-                holder.Blocks.Add(new ResourceKey(7, 8, 9));
+                holder.Blocks!.Add(new ResourceKey(7, 8, 9));
                 row.RefreshAfterOutsideChange();
 
                 combo.ItemCount.Should().Be(3, "the combo box lists the blocks of the list now");
@@ -451,12 +451,92 @@ public sealed class PropertyGridReadOnlyTests
             return Task.CompletedTask;
         });
 
+    [Fact]
+    public Task TgiBlockSelector_ShowsNoList_WhenTheListBecomesNull() =>
+        HeadlessSession.RunAsync<HeadlessSession.PlainApp>(() =>
+        {
+            var holder = new UnmarkedBlockHolder();
+            var row = new PropertyItem(holder, typeof(UnmarkedBlockHolder).GetProperty(nameof(UnmarkedBlockHolder.BlockIndex))!);
+            var control = new TgiBlockSelectorControl { DataContext = row };
+            var window = new Window { Content = control };
+            window.Show();
+            try
+            {
+                var combo = control.FindControl<ComboBox>("TgiComboBox")!;
+                combo.IsEnabled.Should().BeTrue();
+                var raised = 0;
+                void OnRow(object? sender, PropertyChangedEventArgs e)
+                {
+                    if (e.PropertyName == nameof(PropertyItem.TgiBlockIndex)) raised++;
+                }
+                row.PropertyChanged += OnRow;
+
+                holder.Blocks = null;
+                row.RefreshAfterOutsideChange();
+
+                row.PropertyChanged -= OnRow;
+                raised.Should().Be(1, "the row still has a selector, and the selector must learn that the list is gone");
+                combo.Items.Cast<object>().Should().Equal("(no TGI list)");
+                combo.IsEnabled.Should().BeFalse();
+            }
+            finally
+            {
+                window.Close();
+            }
+            return Task.CompletedTask;
+        });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task TgiBlockSelector_AfterARefusedChoice_ShowsTheIndexOfTheRowAgain(bool disposedRow) =>
+        HeadlessSession.RunAsync<HeadlessSession.PlainApp>(() =>
+        {
+            // A setter that throws refuses the choice; so does a disposed row. The combo box then sets its index from
+            // inside its own SelectionChanged handler: this test guards that path against a later Avalonia version.
+            object holder = disposedRow ? new UnmarkedBlockHolder() : new RefusingBlockHolder();
+            var row = new PropertyItem(holder, holder.GetType().GetProperty(nameof(UnmarkedBlockHolder.BlockIndex))!);
+            var control = new TgiBlockSelectorControl { DataContext = row };
+            var window = new Window { Content = control };
+            window.Show();
+            try
+            {
+                var combo = control.FindControl<ComboBox>("TgiComboBox")!;
+                combo.SelectedIndex.Should().Be(0);
+                if (disposedRow) row.Dispose();
+
+                combo.SelectedIndex = 1;
+
+                combo.SelectedIndex.Should().Be(0, "the combo box shows the index of the row again");
+                row.TgiBlockIndex.Should().Be(0, "the holder did not change");
+            }
+            finally
+            {
+                window.Close();
+            }
+            return Task.CompletedTask;
+        });
+
+    private sealed class RefusingBlockHolder
+    {
+        private int _blockIndex;
+
+        [TgiBlockIndex(nameof(Blocks))]
+        public int BlockIndex
+        {
+            get => _blockIndex;
+            set => _blockIndex = value == _blockIndex ? value : throw new InvalidOperationException("The index cannot change.");
+        }
+
+        public List<ResourceKey> Blocks { get; set; } = [new(1, 2, 3), new(4, 5, 6)];
+    }
+
     private sealed class UnmarkedBlockHolder
     {
         [TgiBlockIndex(nameof(Blocks))]
         public int BlockIndex { get; set; }
 
-        public List<ResourceKey> Blocks { get; set; } = [new(1, 2, 3), new(4, 5, 6)];
+        public List<ResourceKey>? Blocks { get; set; } = [new(1, 2, 3), new(4, 5, 6)];
     }
 
     [Fact]

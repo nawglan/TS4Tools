@@ -19,14 +19,12 @@ namespace TS4Tools.UI.Views.Controls;
 /// </remarks>
 public partial class BinaryPropertyEditorControl : UserControl
 {
-    private readonly PropertyChangedEventHandler _rowChangedHandler;
-    private PropertyItem? _subscribedRow;
-    private bool _isAttached;
+    private readonly RowChangeSubscription _rowSubscription;
 
     public BinaryPropertyEditorControl()
     {
         InitializeComponent();
-        _rowChangedHandler = OnRowChanged;
+        _rowSubscription = new RowChangeSubscription(OnRowChanged);
 
         ImportButton.Click += ImportButton_Click;
         ExportButton.Click += ExportButton_Click;
@@ -37,7 +35,7 @@ public partial class BinaryPropertyEditorControl : UserControl
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
-        UpdateRowSubscription();
+        _rowSubscription.SetRow(DataContext as PropertyItem);
         UpdateSizeLabel();
         UpdateButtonStates();
     }
@@ -45,9 +43,8 @@ public partial class BinaryPropertyEditorControl : UserControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        _isAttached = true;
-        UpdateRowSubscription();
-        // The row can have changed while the control was not attached.
+        _rowSubscription.SetAttached(true);
+        // The row can have changed while the control was not attached. Both updates read only the length of the data.
         UpdateSizeLabel();
         UpdateButtonStates();
     }
@@ -55,22 +52,7 @@ public partial class BinaryPropertyEditorControl : UserControl
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
-        _isAttached = false;
-        UpdateRowSubscription();
-    }
-
-    /// <summary>
-    /// Listens to the row that the control shows while the control is in the visual tree, and to no other row. The
-    /// row object of a cell stays when its value changes (a change from outside the grid, or a refresh after an edit
-    /// of another row), so the cell must learn of a change from the row (<see cref="PropertyItem.BinaryData"/>).
-    /// </summary>
-    private void UpdateRowSubscription()
-    {
-        var row = _isAttached ? DataContext as PropertyItem : null;
-        if (ReferenceEquals(row, _subscribedRow)) return;
-        if (_subscribedRow != null) _subscribedRow.PropertyChanged -= _rowChangedHandler;
-        _subscribedRow = row;
-        if (row != null) row.PropertyChanged += _rowChangedHandler;
+        _rowSubscription.SetAttached(false);
     }
 
     private void OnRowChanged(object? sender, PropertyChangedEventArgs e)
@@ -88,19 +70,20 @@ public partial class BinaryPropertyEditorControl : UserControl
             return;
         }
 
-        var data = item.BinaryData;
-        if (data == null || data.Length == 0)
+        // The length only: BinaryData copies the payload of a ReadOnlyMemory<byte> or Memory<byte> property.
+        int length = item.BinaryLength ?? 0;
+        if (length == 0)
         {
             SizeLabel.Text = "(empty)";
             return;
         }
 
         // Format size nicely
-        SizeLabel.Text = data.Length switch
+        SizeLabel.Text = length switch
         {
-            < 1024 => $"({data.Length} bytes)",
-            < 1024 * 1024 => $"({data.Length / 1024.0:F1} KB)",
-            _ => $"({data.Length / (1024.0 * 1024.0):F1} MB)"
+            < 1024 => $"({length} bytes)",
+            < 1024 * 1024 => $"({length / 1024.0:F1} KB)",
+            _ => $"({length / (1024.0 * 1024.0):F1} MB)"
         };
     }
 
@@ -115,7 +98,7 @@ public partial class BinaryPropertyEditorControl : UserControl
             return;
         }
 
-        var hasData = item.BinaryData != null && item.BinaryData.Length > 0;
+        var hasData = item.BinaryLength > 0;
         var hasHexEditor = !string.IsNullOrWhiteSpace(SettingsService.Instance.Settings.HexEditorCommand);
 
         // Import and Edit write the data back; a read-only row (no setter, or a grid that cannot change the resource)

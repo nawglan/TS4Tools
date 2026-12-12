@@ -161,11 +161,11 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
 
         // Get all public instance properties
         var type = _target.GetType();
-        var properties = PropertyItem.OrderForDisplay(type,
+        var properties = PropertyItem.ForDisplay(type,
             type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
                 // An indexer has no value without arguments, as in PropertyItem.GetDisplayProperties.
                 .Where(p => p.CanRead && p.GetIndexParameters().Length == 0 && !IsFilteredProperty(p)),
-            // The order of the rows is decided in one place for every level (see OrderForDisplay).
+            // The rows and their order are decided in one place for every level (see ForDisplay).
             topLevel: true);
 
         foreach (var prop in properties)

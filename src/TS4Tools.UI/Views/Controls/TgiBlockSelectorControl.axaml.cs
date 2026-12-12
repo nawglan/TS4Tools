@@ -14,24 +14,7 @@ namespace TS4Tools.UI.Views.Controls;
 /// </remarks>
 public partial class TgiBlockSelectorControl : UserControl
 {
-    /// <summary>
-    /// Dependency property for the PropertyItem.
-    /// </summary>
-    public static readonly StyledProperty<PropertyItem?> PropertyItemProperty =
-        AvaloniaProperty.Register<TgiBlockSelectorControl, PropertyItem?>(nameof(PropertyItem));
-
-    /// <summary>
-    /// Gets or sets the PropertyItem being edited.
-    /// </summary>
-    public PropertyItem? PropertyItem
-    {
-        get => GetValue(PropertyItemProperty);
-        set => SetValue(PropertyItemProperty, value);
-    }
-
-    private readonly PropertyChangedEventHandler _rowChangedHandler;
-    private PropertyItem? _subscribedRow;
-    private bool _isAttached;
+    private readonly RowChangeSubscription _rowSubscription;
 
     /// <summary>True while the code fills the combo box: a selection change then is not a choice of the user.</summary>
     private bool _updating;
@@ -39,35 +22,24 @@ public partial class TgiBlockSelectorControl : UserControl
     public TgiBlockSelectorControl()
     {
         InitializeComponent();
-        _rowChangedHandler = OnRowChanged;
+        _rowSubscription = new RowChangeSubscription(OnRowChanged);
         // The combo box is a part of this control and lives as long as it, so this handler is never removed.
         TgiComboBox.SelectionChanged += OnSelectionChanged;
     }
 
-    private PropertyItem? Row => DataContext as PropertyItem ?? PropertyItem;
+    private PropertyItem? Row => DataContext as PropertyItem;
 
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
-        UpdateRowSubscription();
+        _rowSubscription.SetRow(Row);
         UpdateComboBoxItems();
-    }
-
-    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
-    {
-        base.OnPropertyChanged(change);
-        if (change.Property == PropertyItemProperty)
-        {
-            UpdateRowSubscription();
-            UpdateComboBoxItems();
-        }
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        _isAttached = true;
-        UpdateRowSubscription();
+        _rowSubscription.SetAttached(true);
         // The row can have changed while the control was not attached.
         UpdateComboBoxItems();
     }
@@ -75,25 +47,13 @@ public partial class TgiBlockSelectorControl : UserControl
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
-        _isAttached = false;
-        UpdateRowSubscription();
+        _rowSubscription.SetAttached(false);
     }
 
     /// <summary>
-    /// Listens to the row that the control shows while the control is in the visual tree, and to no other row. The
-    /// row object of a cell stays when its value changes (a change from outside the grid, or a refresh after an edit
-    /// of another row), so the cell must learn of a change from the row (<see cref="PropertyItem.TgiBlockIndex"/>).
-    /// The row raises it also when only its block list may have changed, so the items are built again each time.
+    /// The row raises <see cref="PropertyItem.TgiBlockIndex"/> on each change and each refresh, also when only its
+    /// block list may have changed, so the items are built again each time.
     /// </summary>
-    private void UpdateRowSubscription()
-    {
-        var row = _isAttached ? Row : null;
-        if (ReferenceEquals(row, _subscribedRow)) return;
-        if (_subscribedRow != null) _subscribedRow.PropertyChanged -= _rowChangedHandler;
-        _subscribedRow = row;
-        if (row != null) row.PropertyChanged += _rowChangedHandler;
-    }
-
     private void OnRowChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(PropertyItem.TgiBlockIndex)) UpdateComboBoxItems();
@@ -141,7 +101,7 @@ public partial class TgiBlockSelectorControl : UserControl
         }
 
         // A read-only row (no setter, or a grid that cannot change the resource) refuses the write, so the choice is
-        // not offered there.
+        // not offered there. The list is read once (above) and passed on: each read is a call by reflection.
         TgiComboBox.IsEnabled = !item.IsReadOnly;
         var items = new List<string>();
         int index = 0;
@@ -173,8 +133,15 @@ public partial class TgiBlockSelectorControl : UserControl
         uint group = 0;
         ulong instance = 0;
 
-        // Use reflection to get properties - works with CaspTgiBlock, TgiReference, etc.
+        // TgiParts finds the type, group and instance of a block type once and keeps them, and the grid formats a
+        // TGI value with it too. Reflection on each block is only the fallback for a block type that TgiParts does
+        // not take (other names or other number types).
         var blockType = tgiBlock.GetType();
+        if (TgiParts.TryGet(blockType, out var parts))
+        {
+            (type, group, instance) = parts.Read(tgiBlock);
+            return $"[{index}] {GetResourceTypeName(type)} (0x{type:X8}:0x{group:X8}:0x{instance:X16})";
+        }
 
         var typeProp = blockType.GetProperty("Type") ?? blockType.GetProperty("ResourceType");
         var groupProp = blockType.GetProperty("Group") ?? blockType.GetProperty("ResourceGroup");

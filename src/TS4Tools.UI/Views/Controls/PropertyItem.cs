@@ -61,6 +61,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     private readonly TgiBlockIndexAttribute? _tgiBlockIndexAttr;
     private readonly PropertyInfo? _tgiBlockListProperty;
     private readonly object? _tgiBlockListOwner;
+    private readonly bool _hasTgiBlockSelector;
     private readonly List<(PropertyItem Child, PropertyChangedEventHandler Handler)> _childSubscriptions = [];
     private readonly TreeState _tree;
     private ObservableCollection<PropertyItem>? _children;
@@ -106,7 +107,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
                 // partly built child rows and tries again on the next refresh).
                 _tgiBlockListProperty = owner.GetType().GetProperty(_tgiBlockIndexAttr.ListPropertyName);
                 _tgiBlockListOwner = owner;
-                _ = _tgiBlockListProperty?.GetValue(owner);
+                _hasTgiBlockSelector = _tgiBlockListProperty?.GetValue(owner) is IList;
             }
         }
 
@@ -201,8 +202,17 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         }
     }
 
-    /// <summary>Gets whether this property has a TGI block selector.</summary>
-    public bool HasTgiBlockSelector => _tgiBlockIndexAttr != null && TgiBlockList != null;
+    /// <summary>
+    /// Gets whether this property has a TGI block selector: it carries <see cref="TgiBlockIndexAttribute"/> and its
+    /// block list was a list when the row was built.
+    /// </summary>
+    /// <remarks>
+    /// It is decided once, so it does not change when another editor later sets the list to null or its getter starts
+    /// to throw. The row then still raises <see cref="TgiBlockIndex"/> on each change and refresh, and its selector
+    /// shows that there is no list and offers no choice. <see cref="EditorKind"/> and <see cref="IsReadOnly"/>, which
+    /// depend on it, do not change either, so they need no change signal.
+    /// </remarks>
+    public bool HasTgiBlockSelector => _hasTgiBlockSelector;
 
     /// <summary>
     /// Gets the TGI block list for selector UI: the current value of the list property of the owner, or null if it
@@ -299,6 +309,26 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         else
             converted = new Memory<byte>(data);
         return TrySetRawValue(converted);
+    }
+
+    /// <summary>
+    /// Gets the length of the binary data of this row with no copy, or null if this is not a binary row or the value
+    /// cannot be read. <see cref="BinaryData"/> copies the payload of a <see cref="ReadOnlyMemory{T}"/> or
+    /// <see cref="Memory{T}"/> property, so the size label, the buttons and the text of the row read this.
+    /// </summary>
+    internal int? BinaryLength
+    {
+        get
+        {
+            if (!IsBinaryData) return null;
+            return RawValue switch
+            {
+                byte[] arr => arr.Length,
+                ReadOnlyMemory<byte> rom => rom.Length,
+                Memory<byte> mem => mem.Length,
+                _ => null
+            };
+        }
     }
 
     /// <summary>Gets the object that owns this value (the list for elements).</summary>
@@ -695,12 +725,12 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
             .Where(p => p.CanRead && p.GetIndexParameters().Length == 0)
             .Where(p => !typeof(Stream).IsAssignableFrom(p.PropertyType))
             .Where(p => !(isList && CollectionMetaProperties.Contains(p.Name)));
-        return OrderForDisplay(type, properties, topLevel: false);
+        return ForDisplay(type, properties, topLevel: false);
     }
 
     /// <summary>
-    /// Orders the rows of the properties of an object of <paramref name="type"/>. The top-level rows of the grid and
-    /// the rows of a nested object both come here.
+    /// Selects and orders the rows of the properties of an object of <paramref name="type"/>. The top-level rows of the
+    /// grid and the rows of a nested object both come here.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -721,12 +751,23 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// legacy, also when another type carries the legacy attribute: s4pe shows no other kind of object, and the
     /// rule then depends on one test of the type and not on the attributes of single properties.
     /// </para>
+    /// <para>
+    /// A legacy object does not show the properties of the legacy API itself (<see cref="LegacyApiProperties"/>):
+    /// s4pe lists only the content fields of an object, and the content fields never include them. Source:
+    /// legacy_references/Sims4Tools/s4pi/Interfaces/AApiVersionedFields.cs lines 119-129 (banlist: the public
+    /// properties of AApiVersionedFields) and lines 186-209 (GetContentFields leaves them out);
+    /// legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/S4PIPropertyGrid.cs lines 158-178 (the grid lists
+    /// value.ContentFields). Planned difference from legacy: s4pe also leaves out a field that cannot be written
+    /// (canWrite), and this grid shows it as a read-only row, for a legacy object as for every other object, because
+    /// a user can read and copy a value that cannot be edited.
+    /// </para>
     /// </remarks>
-    internal static IEnumerable<PropertyInfo> OrderForDisplay(Type type, IEnumerable<PropertyInfo> properties, bool topLevel)
+    internal static IEnumerable<PropertyInfo> ForDisplay(Type type, IEnumerable<PropertyInfo> properties, bool topLevel)
     {
         if (typeof(s4pi.Interfaces.AApiVersionedFields).IsAssignableFrom(type))
         {
             return properties
+                .Where(p => !LegacyApiProperties.Contains(p.Name))
                 .OrderBy(p => s4pi.Interfaces.ElementPriorityAttribute.GetPriority(type, p.Name))
                 .ThenBy(p => p.Name, StringComparer.Ordinal);
         }
@@ -736,6 +777,13 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
                 .ThenBy(p => p.Name)
             : properties.OrderBy(p => p.MetadataToken);
     }
+
+    /// <summary>
+    /// The names of the public properties of the legacy base class (RequestedApiVersion, RecommendedApiVersion,
+    /// ContentFields and its indexer), computed as the Compatibility layer computes its ban list.
+    /// </summary>
+    private static readonly FrozenSet<string> LegacyApiProperties =
+        typeof(s4pi.Interfaces.AApiVersionedFields).GetProperties().Select(p => p.Name).ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>Whether a value of <paramref name="type"/> is shown as an expandable object.</summary>
     internal static bool IsComplex(Type type, object? value)
@@ -989,7 +1037,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
                 return parts.Format(value);
 
             if (IsBinaryData)
-                return $"({BinaryData?.Length ?? 0} bytes)";
+                return $"({BinaryLength ?? 0} bytes)";
 
             if (PropertyListAdapter.IsListType(value.GetType()))
             {
@@ -1333,8 +1381,15 @@ internal sealed class TgiParts
         return new TgiParts(t, g, i, null, []);
     }
 
-    public string Format(object value) =>
-        $"0x{(uint)_type.GetValue(value)!:X8}-0x{(uint)_group.GetValue(value)!:X8}-0x{(ulong)_instance.GetValue(value)!:X16}";
+    public string Format(object value)
+    {
+        var (type, group, instance) = Read(value);
+        return $"0x{type:X8}-0x{group:X8}-0x{instance:X16}";
+    }
+
+    /// <summary>Reads the type, group and instance of <paramref name="value"/>.</summary>
+    public (uint Type, uint Group, ulong Instance) Read(object value) =>
+        ((uint)_type.GetValue(value)!, (uint)_group.GetValue(value)!, (ulong)_instance.GetValue(value)!);
 
     public bool TryParse(string text, out object? result)
     {

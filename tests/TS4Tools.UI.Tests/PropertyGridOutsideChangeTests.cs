@@ -712,6 +712,56 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         holder.Payload.Should().Equal(1, 2);
     }
 
+    [Fact]
+    public void BinaryLength_ReadsTheLength_WithNoCopy_ForEachBinaryType()
+    {
+        var holder = new BinaryKindsHolder();
+        PropertyItem RowOf(string name) => new(holder, typeof(BinaryKindsHolder).GetProperty(name)!);
+
+        RowOf(nameof(BinaryKindsHolder.Array)).BinaryLength.Should().Be(3);
+        RowOf(nameof(BinaryKindsHolder.ReadOnly)).BinaryLength.Should().Be(4);
+        RowOf(nameof(BinaryKindsHolder.Writable)).BinaryLength.Should().Be(5);
+        RowOf(nameof(BinaryKindsHolder.Number)).BinaryLength.Should().BeNull("the row is not binary");
+        RowOf(nameof(BinaryKindsHolder.ReadOnly)).Value.Should().Be("(4 bytes)");
+    }
+
+    private sealed class BinaryKindsHolder
+    {
+        public byte[] Array { get; set; } = [1, 2, 3];
+
+        public ReadOnlyMemory<byte> ReadOnly { get; set; } = new byte[4];
+
+        public Memory<byte> Writable { get; set; } = new byte[5];
+
+        public int Number { get; set; }
+    }
+
+    [Fact]
+    public void RowChangeSubscription_IsOnTheRowOnlyWhileAttached()
+    {
+        var first = new PropertyItem(new PlainHolder(), typeof(PlainHolder).GetProperty(nameof(PlainHolder.Number))!);
+        var second = new PropertyItem(new PlainHolder(), typeof(PlainHolder).GetProperty(nameof(PlainHolder.Number))!);
+        var calls = 0;
+        void OnChanged(object? sender, PropertyChangedEventArgs e) => calls++;
+        var subscription = new RowChangeSubscription(OnChanged);
+
+        subscription.SetRow(first);
+        subscription.SubscribedRow.Should().BeNull("a control that is not attached listens to no row");
+
+        subscription.SetAttached(true);
+        subscription.SubscribedRow.Should().BeSameAs(first);
+
+        subscription.SetRow(second);
+        subscription.SubscribedRow.Should().BeSameAs(second);
+        first.Value = "0x00000001";
+        calls.Should().Be(0, "the handler left the row that the control no longer shows");
+
+        subscription.SetAttached(false);
+        subscription.SubscribedRow.Should().BeNull();
+        second.Value = "0x00000001";
+        calls.Should().Be(0, "a detach ends the subscription");
+    }
+
     private sealed class StrictBytesHolder
     {
         private byte[] _payload = [0, 0];
