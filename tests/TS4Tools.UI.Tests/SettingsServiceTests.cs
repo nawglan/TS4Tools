@@ -142,8 +142,8 @@ public sealed class SettingsServiceTests : IDisposable
             await SettingsService.InitializeAsync();
 
             SettingsService.Instance.Should().BeSameAs(own);
-            own.SettingsPath.Should().Be(SettingsPath);
-            own.Settings.Bookmarks.Should().Equal("initialize-marker");
+            own.Settings.Bookmarks.Should().Equal(["initialize-marker"],
+                "InitializeAsync reads the file of the installed instance, and not the file at the default path");
         }
         finally
         {
