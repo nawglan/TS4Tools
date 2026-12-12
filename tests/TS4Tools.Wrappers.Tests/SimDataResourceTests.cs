@@ -842,6 +842,186 @@ public class SimDataResourceTests
         return ms.ToArray();
     }
 
+    #region The writer keeps the stored layout (issue #264)
+
+    private const int OddRowsT1 = 0x60;
+    private const int OddRowsT0 = 0x70;
+
+    /// <summary>
+    /// Two tables of one structure (two 4-byte fields), in a layout that a writer cannot build from the model alone:
+    /// 16 bytes of padding before the row data, the row data of table 1 before the row data of table 0, 8 bytes
+    /// between them, the names in no order, one name that the structure and both tables share, and 2 bytes after
+    /// the names. The SimData of the game has each of these traits except the last.
+    /// header (0x00) | data entries (0x18, 0x34) | padding (0x50) | rows of table 1 (0x60) | 8 bytes (0x68) |
+    /// rows of table 0 (0x70) | structure entry (0x80) | field entries (0x98, 0xAC) | names (0xC0) | 2 bytes (0xC6).
+    /// </summary>
+    private static byte[] CreateOddLayoutSimData()
+    {
+        const uint Null = 0x80000000;
+        const uint Structure = 0x80, Fields = 0x98, NameB = 0xC0, NameA = 0xC2, NameS = 0xC4;
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        void Offset(uint target) => w.Write(target - (uint)ms.Position);
+
+        w.Write(SimDataResource.Magic);
+        w.Write(0x100u);
+        Offset(0x18);
+        w.Write(2u);
+        Offset(Structure);
+        w.Write(1u);
+        // 0x18: table 0, 2 rows at 0x70
+        Offset(NameS);
+        w.Write(0x11111111u);
+        Offset(Structure);
+        w.Write(0xAAu);
+        w.Write(0xBBu);
+        Offset(OddRowsT0);
+        w.Write(2u);
+        // 0x34: table 1, 1 row at 0x60
+        Offset(NameS);
+        w.Write(0x22222222u);
+        Offset(Structure);
+        w.Write(0xCCu);
+        w.Write(0xDDu);
+        Offset(OddRowsT1);
+        w.Write(1u);
+        // 0x50: padding
+        w.Write(new byte[16]);
+        // 0x60: the row of table 1, then 8 bytes that are no row
+        w.Write(0x01010101u);
+        w.Write(0x02020202u);
+        w.Write(0x7777777777777777ul);
+        // 0x70: the rows of table 0
+        w.Write(0x03030303u);
+        w.Write(0x04040404u);
+        w.Write(0x05050505u);
+        w.Write(0x06060606u);
+        // 0x80: structure entry
+        Offset(NameS);
+        w.Write(0x33333333u);
+        w.Write(0x12345678u);
+        w.Write(8u); // row size
+        Offset(Fields);
+        w.Write(2u);
+        // 0x98: field "a" at offset 0 of a row
+        Offset(NameA);
+        w.Write(0x44444444u);
+        w.Write((uint)SimDataFieldType.Boolean);
+        w.Write(0u);
+        w.Write(Null);
+        // 0xAC: field "b" at offset 4 of a row
+        Offset(NameB);
+        w.Write(0x55555555u);
+        w.Write((uint)SimDataFieldType.FloatValue);
+        w.Write(4u);
+        w.Write(Null);
+        // 0xC0: names, then 2 bytes that nothing points at
+        w.Write("b\0a\0S\0"u8);
+        w.Write((ushort)0xEEEE);
+        return ms.ToArray();
+    }
+
+    [Fact]
+    public void OddLayout_Parses()
+    {
+        var resource = new SimDataResource(TestKey, CreateOddLayoutSimData());
+
+        resource.IsValid.Should().BeTrue();
+        resource.Schemas.Should().ContainSingle().Which.Name.Should().Be("S");
+        resource.Schemas[0].Fields.Select(f => f.Name).Should().Equal("a", "b");
+        resource.Tables.Select(t => t.Name).Should().Equal("S", "S");
+        var a = resource.Schemas[0].Fields[0];
+        resource.Tables[0].GetUInt32(0, a).Should().Be(0x03030303u);
+        resource.Tables[0].GetUInt32(1, a).Should().Be(0x05050505u);
+        resource.Tables[1].GetUInt32(0, a).Should().Be(0x01010101u);
+    }
+
+    [Fact]
+    public void Data_WithNoEdit_IsTheStoredBytes()
+    {
+        var stored = CreateOddLayoutSimData();
+        var resource = new SimDataResource(TestKey, stored);
+
+        resource.Data.ToArray().Should().Equal(stored);
+    }
+
+    [Fact]
+    public void Data_AfterACellEdit_DiffersInThatCellOnly()
+    {
+        var stored = CreateOddLayoutSimData();
+        var resource = new SimDataResource(TestKey, stored);
+        var b = resource.Schemas[0].Fields[1];
+
+        resource.Tables[0].SetFloat(1, b, 1f); // row 1 of table 0, field "b": 0x70 + 8 + 4
+        resource.Tables[1].SetUInt32(0, resource.Schemas[0].Fields[0], 0xFFFFFFFF); // row 0 of table 1, field "a"
+
+        var expected = (byte[])stored.Clone();
+        BinaryPrimitives.WriteSingleLittleEndian(expected.AsSpan(OddRowsT0 + 8 + 4), 1f);
+        BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(OddRowsT1), 0xFFFFFFFF);
+        resource.Data.ToArray().Should().Equal(expected);
+    }
+
+    [Fact]
+    public void Data_AfterAnEditThatIsSetBack_IsTheStoredBytes()
+    {
+        var stored = CreateOddLayoutSimData();
+        var resource = new SimDataResource(TestKey, stored);
+        var a = resource.Schemas[0].Fields[0];
+
+        resource.Tables[0].SetUInt32(0, a, 0xDEADBEEF);
+        resource.Tables[0].SetUInt32(0, a, 0x03030303);
+
+        ((IResource)resource).IsDirty.Should().BeTrue("the resource was changed two times");
+        resource.Data.ToArray().Should().Equal(stored);
+    }
+
+    [Fact]
+    public void Data_ReadBeforeAnEdit_DoesNotChangeWithTheEdit()
+    {
+        var stored = CreateOddLayoutSimData();
+        var resource = new SimDataResource(TestKey, stored);
+        var before = resource.Data;
+
+        resource.Tables[0].SetUInt32(0, resource.Schemas[0].Fields[0], 0xDEADBEEF);
+
+        before.ToArray().Should().Equal(stored, "Data is a copy, as for each wrapper with a writer");
+        resource.RawData.ToArray().Should().Equal(stored, "RawData is the loaded data");
+    }
+
+    [Fact]
+    public void Data_OfBytesThatAreNoSimData_IsTheStoredBytes()
+    {
+        byte[] stored = [0x4E, 0x4F, 0x50, 0x45, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
+        var resource = new SimDataResource(TestKey, stored);
+
+        resource.IsValid.Should().BeFalse();
+        resource.Data.ToArray().Should().Equal(stored);
+    }
+
+    [Fact]
+    public void Data_OfANewResource_IsAHeaderWithNoTable()
+    {
+        var resource = new SimDataResource(TestKey, ReadOnlyMemory<byte>.Empty);
+
+        var data = resource.Data.ToArray();
+
+        data.Should().Equal(
+            0x44, 0x41, 0x54, 0x41, // "DATA"
+            0x00, 0x01, 0x00, 0x00, // version 0x100
+            0x10, 0x00, 0x00, 0x00, // data table at 0x18
+            0x00, 0x00, 0x00, 0x00,
+            0x08, 0x00, 0x00, 0x00, // structure table at 0x18
+            0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00);
+        var reparsed = new SimDataResource(TestKey, data);
+        reparsed.IsValid.Should().BeTrue("the writer before issue #264 put both tables at the end, which the reader refuses");
+        reparsed.Tables.Should().BeEmpty();
+        reparsed.Schemas.Should().BeEmpty();
+        reparsed.Data.ToArray().Should().Equal(data);
+    }
+
+    #endregion
+
     /// <summary>
     /// A cell edit on a table must be reported through IResource (Changed, IsDirty) so the package/UI notice it,
     /// not only through SimData's internal dirty flag.

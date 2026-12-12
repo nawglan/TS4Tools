@@ -166,11 +166,151 @@ public class TextResourceTests
     [Fact]
     public void Data_AfterTextChange_IsReencoded()
     {
-        byte[] data = [0xEF, 0xBB, 0xBF, (byte)'a', 0xFF];
+        byte[] data = [0xEF, 0xBB, 0xBF, (byte)'a', (byte)'c'];
         var resource = new TextResource(TestKey, data);
 
         resource.Text = "b";
 
         resource.Data.ToArray().Should().Equal(0xEF, 0xBB, 0xBF, (byte)'b');
     }
+
+    #region Bytes that are not text (issue #264)
+
+    // The first bytes of a state machine in the binary form, as the game stores it under 0x02D5DF13.
+    private static readonly byte[] BinaryStateMachine =
+        [0x44, 0x41, 0x54, 0x41, 0x01, 0x01, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xD9, 0x54, 0xBE, 0xCE, 0xC5, 0x9D, 0x1C, 0x81];
+
+    public static TheoryData<string, byte[], bool> CanSetTextCases => new()
+    {
+        { "UTF-8", "<a>é日本語🎮</a>"u8.ToArray(), true },
+        { "UTF-8 with a byte-order mark", [0xEF, 0xBB, 0xBF, (byte)'a'], true },
+        { "a byte-order mark of UTF-8 only", [0xEF, 0xBB, 0xBF], true },
+        { "UTF-8 with control characters", [0x00, 0x01, (byte)'a', 0x7F], true },
+        { "UTF-16 LE", [0xFF, 0xFE, (byte)'a', 0x00, 0x3D, 0xD8, 0xAE, 0xDF], true },
+        { "UTF-16 BE", [0xFE, 0xFF, 0x00, (byte)'a'], true },
+        { "UTF-32 LE", [0xFF, 0xFE, 0x00, 0x00, (byte)'a', 0x00, 0x00, 0x00], true },
+        { "UTF-32 BE", [0x00, 0x00, 0xFE, 0xFF, 0x00, 0x00, 0x00, (byte)'a'], true },
+        { "a binary state machine", BinaryStateMachine, false },
+        { "UTF-8 with one byte that is not valid", [(byte)'a', 0xFF, (byte)'b'], false },
+        { "UTF-8 that stops inside a character", [(byte)'a', 0xE6, 0x97], false },
+        { "UTF-16 LE with half of a surrogate pair", [0xFF, 0xFE, 0x3D, 0xD8, (byte)'a', 0x00], false },
+        { "UTF-16 LE with an odd count of bytes", [0xFF, 0xFE, (byte)'a', 0x00, 0x62], false },
+        { "UTF-32 LE with a value above U+10FFFF", [0xFF, 0xFE, 0x00, 0x00, 0x00, 0x00, 0x11, 0x00], false },
+    };
+
+    [Theory]
+    [MemberData(nameof(CanSetTextCases))]
+    public void CanSetText_IsTrueOnlyForBytesThatDecodeWithNoLoss(string what, byte[] data, bool expected)
+    {
+        var resource = new TextResource(TestKey, data);
+
+        resource.CanSetText.Should().Be(expected, what);
+        resource.Data.ToArray().Should().Equal(data, "the question changes nothing");
+        ((IResource)resource).IsDirty.Should().BeFalse();
+    }
+
+    [Fact]
+    public void CanSetText_IsTrueForANewResource()
+    {
+        var resource = new TextResource(TestKey, ReadOnlyMemory<byte>.Empty);
+
+        resource.CanSetText.Should().BeTrue();
+        resource.Text = "a";
+        resource.CanSetText.Should().BeTrue();
+    }
+
+    [Fact]
+    public void SetText_OnBytesThatAreNotText_ThrowsAndChangesNothing()
+    {
+        var resource = new TextResource(new ResourceKey(0x02D5DF13, 0, 0), BinaryStateMachine);
+        int changed = 0;
+        resource.Changed += (_, _) => changed++;
+
+        var act = () => resource.Text = resource.Text + "x";
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*not text*");
+        resource.Data.ToArray().Should().Equal(BinaryStateMachine);
+        changed.Should().Be(0);
+        ((IResource)resource).IsDirty.Should().BeFalse();
+    }
+
+    [Fact]
+    public void SetText_ToTheSameText_OnBytesThatAreNotText_DoesNotThrow()
+    {
+        var resource = new TextResource(new ResourceKey(0x02D5DF13, 0, 0), BinaryStateMachine);
+
+        var act = () => resource.Text = resource.Text;
+
+        act.Should().NotThrow("a set of the same value is no change for each property of the wrapper");
+        resource.Data.ToArray().Should().Equal(BinaryStateMachine);
+    }
+
+    [Fact]
+    public void SetHasBom_OnBytesThatAreNotText_ThrowsAndChangesNothing()
+    {
+        var resource = new TextResource(new ResourceKey(0x02D5DF13, 0, 0), BinaryStateMachine);
+
+        var act = () => resource.HasBom = true;
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*not text*");
+        resource.HasBom.Should().BeFalse();
+        resource.Data.ToArray().Should().Equal(BinaryStateMachine);
+    }
+
+    [Fact]
+    public void TryWriteFromState_OnText_GivesTheStoredBytes_AndChangesNothing()
+    {
+        byte[] plain = "<a>é日本語🎮</a>\r\n"u8.ToArray();
+        byte[] withBom = [0xEF, 0xBB, 0xBF, .. plain];
+        foreach (var data in new[] { plain, withBom })
+        {
+            var resource = new TextResource(TestKey, data);
+
+            resource.TryWriteFromState(out var written).Should().BeTrue();
+
+            written.ToArray().Should().Equal(data);
+            ((IResource)resource).IsDirty.Should().BeFalse();
+            resource.Data.ToArray().Should().Equal(data);
+        }
+    }
+
+    [Fact]
+    public void TryWriteFromState_OnBytesThatAreNotText_GivesNothing()
+    {
+        var resource = new TextResource(new ResourceKey(0x02D5DF13, 0, 0), BinaryStateMachine);
+
+        resource.TryWriteFromState(out var written).Should().BeFalse();
+
+        written.IsEmpty.Should().BeTrue();
+        resource.Data.ToArray().Should().Equal(BinaryStateMachine);
+    }
+
+    /// <summary>
+    /// The writer writes UTF-8. For text in UTF-16 the check therefore shows other bytes than the stored ones: an
+    /// edit of such a text changes the encoding of the whole resource. No resource of the game is of this kind.
+    /// </summary>
+    [Fact]
+    public void TryWriteFromState_OnUtf16Text_GivesUtf8()
+    {
+        byte[] data = [0xFF, 0xFE, (byte)'a', 0x00, (byte)'b', 0x00];
+        var resource = new TextResource(TestKey, data);
+
+        resource.TryWriteFromState(out var written).Should().BeTrue();
+
+        written.ToArray().Should().Equal((byte)'a', (byte)'b');
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    [Fact]
+    public void TryWriteFromState_AfterAnEdit_GivesTheBytesOfData()
+    {
+        var resource = new TextResource(TestKey, "abc"u8.ToArray());
+        resource.Text = "abd";
+
+        resource.TryWriteFromState(out var written).Should().BeTrue();
+
+        written.ToArray().Should().Equal(resource.Data.ToArray());
+    }
+
+    #endregion
 }

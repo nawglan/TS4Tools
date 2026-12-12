@@ -7,8 +7,8 @@ namespace TS4Tools.Wrappers;
 /// Resource Type: 0x545AC67A
 /// Source: DataResource.cs from legacy s4pi Wrappers/DataResource/
 /// </summary>
-// Cell edits go through SimDataTable in the viewer. Nothing that a property grid can reach marks the resource changed,
-// and the writer returns the stored bytes until it is changed, so a grid edit would not be saved (issue #262 point 2).
+// Cell edits go through SimDataTable in the viewer. Nothing that a property grid can reach marks the resource changed
+// (Changed, IsDirty), so the application would not commit a grid edit (issue #262 point 2).
 [ReadOnly(true)]
 public sealed class SimDataResource : TypedResource
 {
@@ -302,7 +302,7 @@ public sealed class SimDataResource : TypedResource
                 continue;
 
             uint length = nextPos - fieldPos;
-            table.SetRawData(data.Slice((int)fieldPos, (int)length).ToArray());
+            table.SetRawData(data.Slice((int)fieldPos, (int)length).ToArray(), fieldPos);
         }
     }
 
@@ -359,469 +359,62 @@ public sealed class SimDataResource : TypedResource
 
     /// <inheritdoc/>
     /// <remarks>
-    /// SimData serialization uses a two-phase approach:
-    /// Phase 1: Write all data with placeholder offsets
-    /// Phase 2: Patch all relative offsets
-    /// Source: DataResource.cs UnParse, lines 80-168
+    /// <para>The writer keeps the layout of the loaded file. It copies the stored bytes and then writes the row data of
+    /// each table at the position that the table has in the file. The only change that the model allows is the value
+    /// of a cell (<see cref="SimDataTable.SetUInt32"/> and the other setters of <see cref="SimDataTable"/>). A cell
+    /// has a fixed size and a fixed position, so the result differs from the stored bytes in the cells that changed
+    /// and in no other byte.</para>
+    /// <para>Planned difference from legacy: legacy <c>UnParse</c> returns the stored bytes in its first statement
+    /// (DataResource.cs lines 80-82), so legacy saves no edit. This writer saves the cells, because an editor that
+    /// drops each edit is of no use. The legacy code after that statement (lines 83-167) never runs. It builds a new
+    /// layout, and its own comments say that the padding is not known. Until issue #264 a port of that code was the
+    /// writer here. It gave other bytes than the game stores for 5,325 of the 5,925 SimData resources of
+    /// ClientFullBuild0.package with no change of a value: it wrote the names in another order and wrote a shared
+    /// name two times, it did not keep the padding before the row data of the first table, and it wrote the row data
+    /// in the order of the table entries, which is not always the order in the file. The row data holds offsets
+    /// from one table to another, so that last point can break them.</para>
     /// </remarks>
     protected override ReadOnlyMemory<byte> Serialize()
     {
-        // If we have raw data and haven't been modified, return as-is
-        // This is an optimization for the common read-only case
-        if (_rawData.Length > 0 && !_isDirty)
-            return _rawData;
+        if (_rawData.Length == 0)
+            return SerializeNew();
 
-        // Calculate total buffer size
-        int totalSize = CalculateTotalSize();
-        var buffer = new byte[totalSize];
-        int pos = 0;
-
-        // Phase 1: Write with placeholder offsets
-        // Source: DataResource.cs UnParse, lines 91-113
-
-        // Write header
-        pos = WriteHeader(buffer.AsSpan(), pos);
-
-        // Padding between header and data table (8 bytes)
-        // Source: DataResource.cs lines 103-104
-        pos = SimDataWriter.WritePadding(buffer.AsSpan(), pos, 8);
-
-        // Record data table position
-        uint dataTablePos = (uint)pos;
-
-        // Write data table entries
-        pos = WriteDataTableEntries(buffer.AsSpan(), pos);
-
-        // Padding for 16-byte alignment before field data
-        // Source: DataResource.cs DataList.UnParse line 774
-        int fieldDataPadding = SimDataWriter.CalculatePadding(pos - (int)dataTablePos, 16);
-        if (fieldDataPadding > 0 && fieldDataPadding < 16)
-            pos = SimDataWriter.WritePadding(buffer.AsSpan(), pos, fieldDataPadding);
-
-        // Write field data for each table
-        pos = WriteFieldData(buffer.AsSpan(), pos);
-
-        // Record structure table position
-        uint structTablePos = (uint)pos;
-
-        // Write structure table entries
-        pos = WriteStructureTableEntries(buffer.AsSpan(), pos);
-
-        // Write field tables for each structure
-        pos = WriteFieldTables(buffer.AsSpan(), pos);
-
-        // Write all name strings
-        // Source: DataResource.cs UnParse lines 118-154
-        pos = WriteAllNames(buffer.AsSpan(), pos);
-
-        // Phase 2: Patch all offsets
-        // Source: DataResource.cs UnParse lines 156-165
-        PatchHeaderOffsets(buffer.AsSpan(), dataTablePos, structTablePos);
-        PatchStructureOffsets(buffer.AsSpan());
-        PatchFieldOffsets(buffer.AsSpan());
-        PatchDataTableOffsets(buffer.AsSpan());
-
-        return buffer.AsMemory(0, pos);
-    }
-
-    /// <summary>
-    /// Calculates the total size needed for serialization.
-    /// </summary>
-    private int CalculateTotalSize()
-    {
-        int size = HeaderSize; // 24 bytes
-        size += 8; // Header padding
-
-        // Data table entries
-        size += _tables.Count * DataEntrySize;
-
-        // Padding before field data (max 16 bytes)
-        size += 16;
-
-        // Field data for each table
+        // Data that did not parse has no table, so this is a copy of the stored bytes.
+        byte[] output = _rawData.AsSpan().ToArray();
         foreach (var table in _tables)
-        {
-            size += table.RawData.Length;
-        }
-
-        // Structure table entries
-        size += _schemas.Count * StructureEntrySize;
-
-        // Field table entries for each structure
-        foreach (var schema in _schemas)
-        {
-            size += schema.Fields.Count * FieldEntrySize;
-        }
-
-        // Name strings (with null terminators)
-        foreach (var schema in _schemas)
-        {
-            if (!string.IsNullOrEmpty(schema.Name))
-                size += schema.Name.Length + 1;
-            foreach (var field in schema.Fields)
-            {
-                if (!string.IsNullOrEmpty(field.Name))
-                    size += field.Name.Length + 1;
-            }
-        }
-        foreach (var table in _tables)
-        {
-            if (!string.IsNullOrEmpty(table.Name))
-                size += table.Name.Length + 1;
-        }
-
-        return size;
+            table.CopyRowDataTo(output);
+        return output;
     }
 
     /// <summary>
-    /// Writes the header with placeholder offsets.
-    /// Source: DataResource.cs UnParse lines 92-97
+    /// Writes a resource that was made with no data: the header, with no table and no structure.
     /// </summary>
-    private int WriteHeader(Span<byte> buffer, int pos)
+    /// <remarks>
+    /// Legacy has no counterpart: its constructor calls <c>UnParse</c> for a null stream (DataResource.cs lines 30-34),
+    /// which wraps the null <c>rawData</c> in a <c>MemoryStream</c> and throws. The 6 header fields and the 8 bytes of
+    /// zeros after them follow the header of the legacy code that never runs (lines 92-104). That code puts both
+    /// tables after the zeros, at the end of the data, where <see cref="Parse"/> accepts no position. Both tables are
+    /// at the zeros here, so that the result is valid for <see cref="Parse"/>.
+    /// </remarks>
+    private byte[] SerializeNew()
     {
-        SimDataWriter.WriteUInt32(buffer, pos, Magic);
-        pos += 4;
-
-        SimDataWriter.WriteUInt32(buffer, pos, Version);
-        pos += 4;
-
-        // Placeholder for data table offset (will be patched)
-        SimDataWriter.WriteUInt32(buffer, pos, SimDataWriter.Zero32);
-        pos += 4;
-
-        SimDataWriter.WriteInt32(buffer, pos, _tables.Count);
-        pos += 4;
-
-        // Placeholder for structure table offset (will be patched)
-        SimDataWriter.WriteUInt32(buffer, pos, SimDataWriter.Zero32);
-        pos += 4;
-
-        SimDataWriter.WriteInt32(buffer, pos, _schemas.Count);
-        pos += 4;
-
-        return pos;
+        byte[] output = new byte[HeaderSize + 8];
+        Span<byte> span = output;
+        BinaryPrimitives.WriteUInt32LittleEndian(span, Magic);
+        BinaryPrimitives.WriteUInt32LittleEndian(span[4..], Version);
+        // An offset is relative to its own position. Both tables are empty and start after the header.
+        BinaryPrimitives.WriteUInt32LittleEndian(span[8..], HeaderSize - 8);
+        BinaryPrimitives.WriteUInt32LittleEndian(span[16..], HeaderSize - 16);
+        return output;
     }
-
-    /// <summary>
-    /// Writes data table entries with placeholder offsets.
-    /// Source: DataResource.cs Data.UnParse lines 601-615
-    /// </summary>
-    private int WriteDataTableEntries(Span<byte> buffer, int pos)
-    {
-        foreach (var table in _tables)
-        {
-            table.SerializationPosition = (uint)pos;
-
-            // Name offset (placeholder)
-            SimDataWriter.WriteUInt32(buffer, pos, SimDataWriter.Zero32);
-            pos += 4;
-
-            // Name hash
-            SimDataWriter.WriteUInt32(buffer, pos, table.NameHash);
-            pos += 4;
-
-            // Structure offset (placeholder)
-            SimDataWriter.WriteUInt32(buffer, pos, SimDataWriter.Zero32);
-            pos += 4;
-
-            // Unknown 0C
-            SimDataWriter.WriteUInt32(buffer, pos, table.Unknown0C);
-            pos += 4;
-
-            // Unknown 10
-            SimDataWriter.WriteUInt32(buffer, pos, table.Unknown10);
-            pos += 4;
-
-            // Field data offset (placeholder)
-            SimDataWriter.WriteUInt32(buffer, pos, SimDataWriter.Zero32);
-            pos += 4;
-
-            // Row count
-            SimDataWriter.WriteInt32(buffer, pos, table.RowCount);
-            pos += 4;
-        }
-
-        return pos;
-    }
-
-    /// <summary>
-    /// Writes field data for each table.
-    /// Source: DataResource.cs DataList.UnParse lines 779-787
-    /// </summary>
-    private int WriteFieldData(Span<byte> buffer, int pos)
-    {
-        foreach (var table in _tables)
-        {
-            if (table.RawData.Length == 0)
-            {
-                table.FieldDataSerializationPosition = SimDataWriter.NullOffset;
-                continue;
-            }
-
-            table.FieldDataSerializationPosition = (uint)pos;
-            table.RawData.Span.CopyTo(buffer[pos..]);
-            pos += table.RawData.Length;
-        }
-
-        return pos;
-    }
-
-    /// <summary>
-    /// Writes structure table entries with placeholder offsets.
-    /// Source: DataResource.cs Structure.UnParse lines 238-256
-    /// </summary>
-    private int WriteStructureTableEntries(Span<byte> buffer, int pos)
-    {
-        foreach (var schema in _schemas)
-        {
-            schema.SerializationPosition = (uint)pos;
-
-            // Name offset (placeholder)
-            SimDataWriter.WriteUInt32(buffer, pos, SimDataWriter.Zero32);
-            pos += 4;
-
-            // Name hash
-            SimDataWriter.WriteUInt32(buffer, pos, schema.NameHash);
-            pos += 4;
-
-            // Unknown 08
-            SimDataWriter.WriteUInt32(buffer, pos, schema.Unknown08);
-            pos += 4;
-
-            // Size
-            SimDataWriter.WriteUInt32(buffer, pos, schema.Size);
-            pos += 4;
-
-            // Field table offset (placeholder)
-            SimDataWriter.WriteUInt32(buffer, pos, SimDataWriter.Zero32);
-            pos += 4;
-
-            // Field count
-            SimDataWriter.WriteInt32(buffer, pos, schema.Fields.Count);
-            pos += 4;
-        }
-
-        return pos;
-    }
-
-    /// <summary>
-    /// Writes field tables for each structure.
-    /// Source: DataResource.cs StructureList.UnParse lines 359-365
-    /// </summary>
-    private int WriteFieldTables(Span<byte> buffer, int pos)
-    {
-        foreach (var schema in _schemas)
-        {
-            if (schema.Fields.Count == 0)
-            {
-                schema.FieldTableSerializationPosition = SimDataWriter.NullOffset;
-                continue;
-            }
-
-            schema.FieldTableSerializationPosition = (uint)pos;
-
-            foreach (var field in schema.Fields)
-            {
-                field.SerializationPosition = (uint)pos;
-
-                // Name offset (placeholder)
-                SimDataWriter.WriteUInt32(buffer, pos, SimDataWriter.Zero32);
-                pos += 4;
-
-                // Name hash
-                SimDataWriter.WriteUInt32(buffer, pos, field.NameHash);
-                pos += 4;
-
-                // Type
-                SimDataWriter.WriteUInt32(buffer, pos, field.TypeValue);
-                pos += 4;
-
-                // Data offset
-                SimDataWriter.WriteUInt32(buffer, pos, field.DataOffset);
-                pos += 4;
-
-                // Unknown 10 offset (placeholder)
-                SimDataWriter.WriteUInt32(buffer, pos, SimDataWriter.Zero32);
-                pos += 4;
-            }
-        }
-
-        return pos;
-    }
-
-    /// <summary>
-    /// Writes all name strings and records their positions.
-    /// Source: DataResource.cs UnParse lines 118-154
-    /// </summary>
-    private int WriteAllNames(Span<byte> buffer, int pos)
-    {
-        // Write field names first (per legacy order)
-        foreach (var schema in _schemas)
-        {
-            foreach (var field in schema.Fields)
-            {
-                if (string.IsNullOrEmpty(field.Name))
-                {
-                    field.NameSerializationPosition = SimDataWriter.NullOffset;
-                }
-                else
-                {
-                    field.NameSerializationPosition = (uint)pos;
-                    int written = SimDataWriter.WriteNullTerminatedString(buffer, pos, field.Name);
-                    pos += written;
-                }
-            }
-        }
-
-        // Write structure names
-        foreach (var schema in _schemas)
-        {
-            if (string.IsNullOrEmpty(schema.Name))
-            {
-                schema.NameSerializationPosition = SimDataWriter.NullOffset;
-            }
-            else
-            {
-                schema.NameSerializationPosition = (uint)pos;
-                int written = SimDataWriter.WriteNullTerminatedString(buffer, pos, schema.Name);
-                pos += written;
-            }
-        }
-
-        // Write data table names
-        foreach (var table in _tables)
-        {
-            if (string.IsNullOrEmpty(table.Name))
-            {
-                table.NameSerializationPosition = SimDataWriter.NullOffset;
-            }
-            else
-            {
-                table.NameSerializationPosition = (uint)pos;
-                int written = SimDataWriter.WriteNullTerminatedString(buffer, pos, table.Name);
-                pos += written;
-            }
-        }
-
-        return pos;
-    }
-
-    /// <summary>
-    /// Patches the header offsets.
-    /// Source: DataResource.cs UnParse lines 161-165
-    /// </summary>
-    private static void PatchHeaderOffsets(Span<byte> buffer, uint dataTablePos, uint structTablePos)
-    {
-        // Data table offset at position 8
-        // Formula: dataTablePos - 8 (relative to position after reading)
-        uint dataOffset = dataTablePos - 8;
-        SimDataWriter.WriteUInt32(buffer, 8, dataOffset);
-
-        // Structure table offset at position 16
-        // Formula: structTablePos - 16
-        uint structOffset = structTablePos - 16;
-        SimDataWriter.WriteUInt32(buffer, 16, structOffset);
-    }
-
-    /// <summary>
-    /// Patches structure table offsets.
-    /// Source: DataResource.cs Structure.WriteOffsets lines 258-275
-    /// </summary>
-    private void PatchStructureOffsets(Span<byte> buffer)
-    {
-        foreach (var schema in _schemas)
-        {
-            int pos = (int)schema.SerializationPosition;
-
-            // Name offset at position 0
-            uint nameOffset = SimDataWriter.CalculateRelativeOffset(
-                schema.NameSerializationPosition, schema.SerializationPosition, 0);
-            SimDataWriter.WriteUInt32(buffer, pos, nameOffset);
-
-            // Field table offset at position 16
-            uint fieldTableOffset = SimDataWriter.CalculateRelativeOffset(
-                schema.FieldTableSerializationPosition, schema.SerializationPosition, 0x10);
-            SimDataWriter.WriteUInt32(buffer, pos + 16, fieldTableOffset);
-        }
-    }
-
-    /// <summary>
-    /// Patches field table offsets.
-    /// Source: DataResource.cs Field.WriteOffsets lines 443-457
-    /// </summary>
-    private void PatchFieldOffsets(Span<byte> buffer)
-    {
-        foreach (var schema in _schemas)
-        {
-            foreach (var field in schema.Fields)
-            {
-                int pos = (int)field.SerializationPosition;
-
-                // Name offset at position 0
-                uint nameOffset = SimDataWriter.CalculateRelativeOffset(
-                    field.NameSerializationPosition, field.SerializationPosition, 0);
-                SimDataWriter.WriteUInt32(buffer, pos, nameOffset);
-
-                // Unknown 10 offset at position 16
-                // Note: We preserve the original Unknown10Position as we don't modify it
-                uint unknown10Offset = SimDataWriter.CalculateRelativeOffset(
-                    field.Unknown10Position, field.SerializationPosition, 0x10);
-                SimDataWriter.WriteUInt32(buffer, pos + 16, unknown10Offset);
-            }
-        }
-    }
-
-    /// <summary>
-    /// Patches data table entry offsets.
-    /// Source: DataResource.cs Data.WriteOffsets lines 617-643
-    /// </summary>
-    private void PatchDataTableOffsets(Span<byte> buffer)
-    {
-        foreach (var table in _tables)
-        {
-            int pos = (int)table.SerializationPosition;
-
-            // Name offset at position 0
-            uint nameOffset = SimDataWriter.CalculateRelativeOffset(
-                table.NameSerializationPosition, table.SerializationPosition, 0);
-            SimDataWriter.WriteUInt32(buffer, pos, nameOffset);
-
-            // Structure offset at position 8
-            uint structOffset;
-            if (table.Schema == null)
-            {
-                structOffset = SimDataWriter.NullOffset;
-            }
-            else
-            {
-                structOffset = SimDataWriter.CalculateRelativeOffset(
-                    table.Schema.SerializationPosition, table.SerializationPosition, 0x08);
-            }
-            SimDataWriter.WriteUInt32(buffer, pos + 8, structOffset);
-
-            // Field data offset at position 20
-            uint fieldOffset = SimDataWriter.CalculateRelativeOffset(
-                table.FieldDataSerializationPosition, table.SerializationPosition, 0x14);
-            SimDataWriter.WriteUInt32(buffer, pos + 20, fieldOffset);
-        }
-    }
-
-    // Dirty flag for serialization optimization
-    private bool _isDirty;
-
-    /// <summary>
-    /// Marks the resource as dirty, requiring full serialization.
-    /// </summary>
-    internal void MarkDirty() => _isDirty = true;
 
     /// <summary>
     /// Event handler for table data changes.
     /// </summary>
     private void OnTableDataChanged(object? sender, EventArgs e)
     {
-        MarkDirty();
-        // Report the edit through IResource (IsDirty, Changed) too, so consumers that watch the resource rather than
-        // its tables see cell edits.
+        // Report the edit through IResource (IsDirty, Changed), so consumers that watch the resource rather than its
+        // tables see cell edits.
         OnChanged();
     }
 
@@ -835,7 +428,6 @@ public sealed class SimDataResource : TypedResource
         IsValid = false;
         _schemas.Clear();
         _tables.Clear();
-        _isDirty = true;
     }
 
     /// <summary>
@@ -876,15 +468,6 @@ public sealed class SimDataSchema
     /// <summary>Position of this entry in the file.</summary>
     internal uint Position { get; init; }
 
-    /// <summary>Position where this schema was written during serialization.</summary>
-    internal uint SerializationPosition { get; set; }
-
-    /// <summary>Position where the name string was written during serialization.</summary>
-    internal uint NameSerializationPosition { get; set; }
-
-    /// <summary>Position where the field table was written during serialization.</summary>
-    internal uint FieldTableSerializationPosition { get; set; }
-
     /// <summary>Fields (columns) defined by this schema.</summary>
     public IReadOnlyList<SimDataField> Fields => _fields;
 
@@ -924,12 +507,6 @@ public sealed class SimDataField
     /// <summary>Position of this entry in the file.</summary>
     internal uint Position { get; init; }
 
-    /// <summary>Position where this field was written during serialization.</summary>
-    internal uint SerializationPosition { get; set; }
-
-    /// <summary>Position where the name string was written during serialization.</summary>
-    internal uint NameSerializationPosition { get; set; }
-
     /// <summary>Gets the byte size for this field's type.</summary>
     public int DataSize => Type.GetSize();
 }
@@ -966,19 +543,30 @@ public sealed class SimDataTable
     /// <summary>Position of this entry in the file.</summary>
     internal uint Position { get; init; }
 
-    /// <summary>Position where this table was written during serialization.</summary>
-    internal uint SerializationPosition { get; set; }
-
-    /// <summary>Position where the name string was written during serialization.</summary>
-    internal uint NameSerializationPosition { get; set; }
-
-    /// <summary>Position where the field data was written during serialization.</summary>
-    internal uint FieldDataSerializationPosition { get; set; }
-
     /// <summary>Raw field data for this table.</summary>
     public ReadOnlyMemory<byte> RawData => _rawData;
 
-    internal void SetRawData(byte[] data) => _rawData = data;
+    /// <summary>
+    /// Position of the row data in the file, or <see cref="SimDataReader.NullOffset"/> for a table whose row data
+    /// did not come from a file.
+    /// </summary>
+    internal uint DataPosition { get; private set; } = SimDataReader.NullOffset;
+
+    internal void SetRawData(byte[] data, uint position = SimDataReader.NullOffset)
+    {
+        _rawData = data;
+        DataPosition = position;
+    }
+
+    /// <summary>
+    /// Writes the row data at the position that it has in the file. <paramref name="file"/> is a copy of the file
+    /// that the row data was cut from, so the row data fits.
+    /// </summary>
+    internal void CopyRowDataTo(Span<byte> file)
+    {
+        if (DataPosition != SimDataReader.NullOffset)
+            _rawData.CopyTo(file[(int)DataPosition..]);
+    }
 
     /// <summary>
     /// Reads a field value from the raw data at the specified row and field.
