@@ -292,7 +292,6 @@ public partial class MainWindowViewModel
         AutoChoice = Math.Clamp(autoChoice, AutoChoiceOff, AutoChoicePreview);
         ShellSettings.AutoDisplayMode = AutoChoice;
         StatusMessage = $"Auto mode: {AutoChoiceName(AutoChoice)}";
-        _viewRequestVersion++;
         _autoDisplayTask = RunGuardedAsync(RefreshAutoDisplayAsync, "Error updating preview");
     }
 
@@ -320,7 +319,7 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// Counts the commands that choose what the editor area shows for the loaded resource: a change of the Auto mode
-    /// (<see cref="OnAutoModeChanged"/>), the Hex button (<see cref="ShowHexView"/>) and the Value button
+    /// that sets the editor area (<see cref="RefreshAutoDisplayAsync"/>), the Hex button (<see cref="ShowHexView"/>) and the Value button
     /// (<see cref="ShowValueView"/>). The newest of these commands owns the editor area: a read for an older one is
     /// out of date (<see cref="ReadViewDataAsync"/>), so its view is not shown and its failure is not reported. No
     /// legacy counterpart: the legacy commands read on the UI thread, so one ends before the next starts.
@@ -372,6 +371,12 @@ public partial class MainWindowViewModel
     {
         if (_package == null || SelectedResource is not { } item || _currentEditorView == null) return;
         if (!ReferenceEquals(_loadedResourceItem, item)) return;
+
+        // The change counts as a newer choice of view only from here on, where it sets the editor area. A change
+        // that returned above set nothing (no editor is loaded, or a load of another row is pending and will apply
+        // the mode itself), so it must not make a running read of the Hex button out of date: that read is then the
+        // only command that still shows something.
+        _viewRequestVersion++;
 
         if (AutoChoice != AutoChoiceHex)
         {

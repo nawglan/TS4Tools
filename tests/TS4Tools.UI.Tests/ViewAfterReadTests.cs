@@ -187,6 +187,29 @@ public sealed class ViewAfterReadTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task ShowHexView_TheAutoModeChangesWhileNoEditorIsLoaded_TheHexViewIsStillShown()
+    {
+        // The load of the row failed, so no editor is loaded, and the Hex button is the way to see the resource. A
+        // change of the Auto mode sets nothing then, so it is no newer choice of view. Before the fix it still
+        // counted as one, and the read of the Hex button that ended after it showed nothing.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        vm.ResourceReadStartingForTesting = () => Task.FromException(new IOException("the load fails"));
+        await SelectAsync(vm, First);
+        vm.ResourceReadStartingForTesting = null;
+        vm.CurrentEditorViewModel.Should().BeNull("the load failed");
+        var gate = HoldTheNextViewRead(vm);
+        vm.ShowHexView();
+        vm.HexViewTask.IsCompleted.Should().BeFalse("the read is held");
+
+        vm.OnAutoModeChanged(1);
+        gate.SetResult();
+        await vm.HexViewTask.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Shown(vm).Should().BeOfType<HexViewerViewModel>();
+        vm.StatusMessage.Should().Be("Hex view");
+    }
+
+    [Fact]
     public async Task ShowHexView_TheValueButtonIsPressedDuringTheRead_TheEditorStaysShown()
     {
         // The Value button is the newer command. Before the fix the read of the Hex button ended later and put its
