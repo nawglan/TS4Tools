@@ -17,12 +17,25 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// edits raise ResourceChanged and are written back by Commit
 /// (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3008-3029 controlPanel1_GridClick,
 /// lines 3060-3073 controlPanel1_CommitClick).
+/// <para>
+/// The grid also follows a change of the wrapper that another editor makes (issue #262 point 1): it subscribes to
+/// <see cref="IResource.Changed"/> and shows the new values (<see cref="OnChangeSourceChanged"/>). Planned difference
+/// from legacy: the s4pe grid has no such subscription. It is a modal form (MainForm.cs lines 3008-3029: the main form
+/// is disabled while NewGridForm.ShowDialog runs, and the resource is selected again after it, so that the preview is
+/// built again), and the legacy text control is read-only (legacy_references/Sims4Tools/s4pe/BuiltInValueControl.cs
+/// lines 474-534, TextControl). So no other editor can write into the wrapper while the legacy grid shows it. The
+/// port shows the grid beside an editor that can write (the text, STBL and name map editors). Without the
+/// subscription the grid shows old values, and an edit in a row with an old value writes over the edit of the other
+/// editor.
+/// </para>
 /// </remarks>
 public partial class PropertyGridViewModel : ViewModelBase, IDisposable
 {
     private bool _disposed;
     private bool _refreshingRows;
     private object? _target;
+    private IResource? _changeSource;
+    private readonly EventHandler _changeSourceHandler;
     private readonly List<(PropertyItem Item, PropertyChangedEventHandler Handler)> _subscriptions = [];
 
     /// <summary>
@@ -38,14 +51,72 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
 
     public ObservableCollection<PropertyItem> Properties { get; } = [];
 
+    public PropertyGridViewModel()
+    {
+        _changeSourceHandler = OnChangeSourceChanged;
+    }
+
     /// <summary>
     /// Loads a resource wrapper for editing.
     /// </summary>
-    public void LoadResource(object resource)
+    /// <param name="resource">The object whose properties the grid shows and edits.</param>
+    /// <param name="changeSource">The wrapper whose <see cref="IResource.Changed"/> reports a change of
+    /// <paramref name="resource"/>, or null when <paramref name="resource"/> is that wrapper itself. A bridged legacy
+    /// wrapper shows its legacy object, and its adapter raises the change signal.</param>
+    public void LoadResource(object resource, IResource? changeSource = null)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        UnsubscribeChangeSource();
         _target = resource;
         TypeName = resource.GetType().Name;
         RefreshProperties();
+        _changeSource = changeSource ?? resource as IResource;
+        if (_changeSource != null)
+            _changeSource.Changed += _changeSourceHandler;
+    }
+
+    /// <summary>
+    /// Shows the new values after a change of the wrapper (see the remarks of the class).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A write of the grid itself also makes the wrapper raise its change signal, inside the setter. That write is
+    /// reported through the value change of its row (<see cref="PropertyValueChanged"/>, then
+    /// <see cref="RefreshOtherRows"/>), so this handler does nothing while a row writes
+    /// (<see cref="PropertyItem.IsEditing"/>). A refresh here would also be wrong: it would build the child rows of a
+    /// struct again while one of its child rows writes, and the row that the user edits would be replaced.
+    /// </para>
+    /// <para>
+    /// A change from outside is not an edit of the grid, so the refresh runs under <c>_refreshingRows</c> and raises
+    /// no <see cref="PropertyValueChanged"/>. The main window learns of it from the wrapper itself.
+    /// </para>
+    /// </remarks>
+    private void OnChangeSourceChanged(object? sender, EventArgs e)
+    {
+        if (_disposed || _refreshingRows) return;
+        foreach (var row in Properties)
+        {
+            if (row.IsEditing) return;
+        }
+
+        _refreshingRows = true;
+        try
+        {
+            // The refresh handles a row that cannot be read: the row shows its error and the others go on.
+            foreach (var row in Properties)
+                row.RefreshAfterOutsideChange();
+        }
+        finally
+        {
+            _refreshingRows = false;
+        }
+    }
+
+    private void UnsubscribeChangeSource()
+    {
+        if (_changeSource == null) return;
+        _changeSource.Changed -= _changeSourceHandler;
+        _changeSource = null;
     }
 
     /// <summary>
@@ -140,6 +211,7 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
         if (_disposed) return;
         _disposed = true;
 
+        UnsubscribeChangeSource();
         ClearSubscriptions();
         GC.SuppressFinalize(this);
     }

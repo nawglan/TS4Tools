@@ -4155,41 +4155,75 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </summary>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/S4PIPropertyGrid.cs
+    /// <para>
+    /// Each show builds the grid again from the current wrapper, also when there is none: then the grid is empty. A
+    /// grid that stayed from an earlier resource would show (and edit) a wrapper that the window no longer shows
+    /// (issue #231 point 2).
+    /// </para>
     /// </remarks>
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private void TogglePropertyGrid()
     {
         ShowPropertyGrid = !ShowPropertyGrid;
 
-        if (ShowPropertyGrid && _currentResourceWrapper != null)
+        if (ShowPropertyGrid)
         {
             UpdatePropertyGrid(_currentResourceWrapper);
         }
     }
 
+    /// <summary>
+    /// Shows the property grid of <paramref name="resource"/>, or no grid for null.
+    /// </summary>
+    /// <remarks>
+    /// The grid on screen is removed before the new one is built (<see cref="ClearPropertyGridViewModel"/>). If the
+    /// build throws, no grid is on screen and the exception goes to the caller. The view of a disposed grid must
+    /// never stay on screen: text typed into it would change a wrapper that nothing reads, and it would be lost
+    /// (issue #231 point 2).
+    /// </remarks>
     private void UpdatePropertyGrid(object? resource)
     {
         ClearPropertyGridViewModel();
 
         if (resource == null)
         {
-            PropertyGridContent = null;
             return;
         }
 
         var vm = new PropertyGridViewModel();
-        // A bridged legacy wrapper is edited through its own s4pi object, like the s4pe grid; its ResourceChanged
-        // reaches the adapter's Changed, which the edit state is subscribed to, and Commit reads the adapter's Data.
-        vm.LoadResource(resource is LegacyResourceAdapter legacy ? legacy.LegacyResource : resource);
-        // Grid edits change the wrapper in place; they must be committed like editor edits.
-        // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3008-3029 (controlPanel1_GridClick)
-        vm.PropertyValueChanged += _resourceEditedHandler;
-        _propertyGridViewModel = vm;
-        PropertyGridContent = _viewFactory(vm);
+        try
+        {
+            // A bridged legacy wrapper is edited through its own s4pi object, like the s4pe grid; its ResourceChanged
+            // reaches the adapter's Changed, which the edit state is subscribed to, and Commit reads the adapter's
+            // Data. The adapter is the change source of the grid, so that the grid also follows an edit of the legacy
+            // object that another editor makes (issue #262 point 1).
+            vm.LoadResource(
+                resource is LegacyResourceAdapter legacy ? legacy.LegacyResource : resource,
+                resource as IResource);
+            // Grid edits change the wrapper in place; they must be committed like editor edits.
+            // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3008-3029 (controlPanel1_GridClick)
+            vm.PropertyValueChanged += _resourceEditedHandler;
+            _propertyGridViewModel = vm;
+            PropertyGridContent = _viewFactory(vm);
+        }
+        catch
+        {
+            // ClearPropertyGridViewModel unsubscribes and disposes the grid if it was stored; a grid that was not
+            // stored is only disposed, which removes its subscription to the wrapper.
+            if (ReferenceEquals(_propertyGridViewModel, vm))
+                ClearPropertyGridViewModel();
+            else
+                vm.Dispose();
+            throw;
+        }
     }
 
+    /// <summary>
+    /// Removes the property grid from the screen, and unsubscribes and disposes its view model.
+    /// </summary>
     private void ClearPropertyGridViewModel()
     {
+        PropertyGridContent = null;
         if (_propertyGridViewModel == null) return;
         _propertyGridViewModel.PropertyValueChanged -= _resourceEditedHandler;
         _propertyGridViewModel.Dispose();

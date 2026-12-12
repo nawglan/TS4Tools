@@ -61,6 +61,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     private readonly TgiBlockIndexAttribute? _tgiBlockIndexAttr;
     private readonly IList? _tgiBlockList;
     private readonly List<(PropertyItem Child, PropertyChangedEventHandler Handler)> _childSubscriptions = [];
+    private readonly EditScope _editScope;
     private ObservableCollection<PropertyItem>? _children;
     private object? _childOwner;
     private object? _reportedValue;
@@ -81,6 +82,8 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         _accessor = accessor;
         _parent = parent;
         _elementIndex = elementIndex;
+        // A top-level row starts the scope; each descendant row shares the scope of its parent.
+        _editScope = parent?._editScope ?? new EditScope();
 
         _isCatalogTagContext = IsCatalogTagName(accessor.Name)
             || (parent != null && elementIndex >= 0 && (IsCatalogTagName(parent.Name) || parent.RawValue is CatalogTagList));
@@ -104,6 +107,13 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
 
     /// <inheritdoc/>
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    /// <summary>
+    /// Gets whether a write through this row or another row of its tree (the top-level row and all its descendant
+    /// rows) runs now: a set of a value, a flag or a list edit. A wrapper that raises its change signal inside such a
+    /// write reports an edit of the grid, not a change from outside the grid.
+    /// </summary>
+    public bool IsEditing => _editScope.Depth > 0;
 
     /// <summary>Gets the property name (or <c>[i]</c> for list elements).</summary>
     public string Name => _accessor.Name;
@@ -330,7 +340,8 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// last raised a change (its own edit, a child's edit or a refresh). Value types and strings compare by value,
     /// other objects by identity. So an unchanged row keeps its child rows and their expanded state, and a large value
     /// is not formatted again. A list or object changed in place by another row keeps its identity, so its row is not
-    /// refreshed; no wrapper has such a pair.
+    /// refreshed; no wrapper has such a pair. A change from outside the grid can change a list or object in place:
+    /// <see cref="RefreshAfterOutsideChange"/> is for that case.
     /// </para>
     /// <para>
     /// When the value changed, the child rows are rebuilt, because struct rows edit a copy of the old value, list and
@@ -340,13 +351,33 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// refreshed, not the rows of other properties of a nested object.
     /// </para>
     /// </remarks>
-    public void RefreshValue()
+    public void RefreshValue() => Refresh(sameObjectMayHaveChanged: false);
+
+    /// <summary>
+    /// Shows the target's current value again after a change from outside the grid: another editor wrote into the
+    /// wrapper (issue #262 point 1).
+    /// </summary>
+    /// <remarks>
+    /// Another editor can change a list or an object in place, for example the STBL editor adds an entry to the list
+    /// of entries. The object keeps its identity, so the test of <see cref="RefreshValue"/> sees no change. So a row
+    /// whose value is a reference object (not null and not a string) always builds its child rows again (if they were
+    /// built) and raises its change, so that its summary (for example "N items") and its child rows show the new
+    /// content. The new child rows read the current values, also of the objects below them. Value types, strings and
+    /// null keep the test of <see cref="RefreshValue"/>: a row whose value did not change keeps its child rows.
+    /// </remarks>
+    public void RefreshAfterOutsideChange() => Refresh(sameObjectMayHaveChanged: true);
+
+    private void Refresh(bool sameObjectMayHaveChanged)
     {
         bool failed = false;
         try
         {
             var current = _accessor.GetValue();
-            if (_hasReportedValue && IsSameValue(current, _reportedValue)) return;
+            if (_hasReportedValue && IsSameValue(current, _reportedValue)
+                && !(sameObjectMayHaveChanged && IsReferenceObject(current)))
+            {
+                return;
+            }
             if (_children != null)
                 BuildChildren();
         }
@@ -388,7 +419,11 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
             or InvalidCastException or OverflowException;
 
     private static bool IsSameValue(object? a, object? b) =>
-        a is null or System.ValueType or string ? Equals(a, b) : ReferenceEquals(a, b);
+        IsReferenceObject(a) ? ReferenceEquals(a, b) : Equals(a, b);
+
+    /// <summary>Whether <paramref name="value"/> is an object that compares by identity: not null, not a value type
+    /// and not a string.</summary>
+    private static bool IsReferenceObject(object? value) => value is not (null or System.ValueType or string);
 
     /// <summary>Rebuilds the child rows from the current value.</summary>
     public void RefreshChildren()
@@ -588,8 +623,9 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
             parent.AfterListEdit();
     }
 
-    private static bool TryListEdit(Action edit)
+    private bool TryListEdit(Action edit)
     {
+        _editScope.Depth++;
         try
         {
             edit();
@@ -598,6 +634,10 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         catch (Exception ex) when (ex is NotSupportedException or ArgumentException or InvalidCastException or TargetInvocationException or InvalidOperationException)
         {
             return false;
+        }
+        finally
+        {
+            _editScope.Depth--;
         }
     }
 
@@ -642,14 +682,29 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         }
     }
 
+    /// <summary>
+    /// Writes <paramref name="value"/> into the target and reports the edit. Every write of the grid goes through
+    /// this method or <see cref="TryListEdit"/> (the text, check box, enum, flag, binary and TGI block editors, the
+    /// write back of a struct and the resize of an array), and both hold the edit scope while they run
+    /// (<see cref="IsEditing"/>). Writes nest: a child row of a struct writes its box back through this method of
+    /// its parent, so the scope counts the depth.
+    /// </summary>
     private void SetRawValue(object? value)
     {
-        _accessor.SetValue(value);
-        if (_children != null && value is not null && !ReferenceEquals(value, _childOwner))
+        _editScope.Depth++;
+        try
         {
-            BuildChildren();
+            _accessor.SetValue(value);
+            if (_children != null && value is not null && !ReferenceEquals(value, _childOwner))
+            {
+                BuildChildren();
+            }
+            RaiseValueChanged();
         }
-        RaiseValueChanged();
+        finally
+        {
+            _editScope.Depth--;
+        }
     }
 
     private void RaiseValueChanged()
@@ -881,6 +936,15 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     #endregion
 
     #region Accessors
+
+    /// <summary>
+    /// The depth of the writes that run through one tree of rows. The top-level row creates it, and each descendant
+    /// row shares it (<see cref="IsEditing"/>).
+    /// </summary>
+    private sealed class EditScope
+    {
+        public int Depth;
+    }
 
     private abstract class Accessor
     {

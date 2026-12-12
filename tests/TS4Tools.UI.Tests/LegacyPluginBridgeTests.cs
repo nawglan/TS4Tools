@@ -139,4 +139,60 @@ public sealed class LegacyPluginBridgeTests : IDisposable
         vm.IsPackageDirty.Should().BeTrue();
         await vm.DisposeAsync();
     }
+
+    [Fact]
+    public async Task MainWindow_PropertyGrid_OnLegacyWrapper_FollowsAChangeOfTheLegacyObject()
+    {
+        // Issue #262 point 1: the grid shows the legacy object, and the adapter raises Changed when the legacy object
+        // raises ResourceChanged. The grid must follow the adapter, as the legacy object is no TS4Tools IResource.
+        var registry = CreateRegistry(out _, out _);
+        var package = DbpfPackage.CreateNew();
+        package.ResourceHandlers = registry;
+        package.AddResource(CounterKey, Counter(1));
+
+        var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(), _ => null)
+        {
+            ShellSettings = new AppSettings(),
+            Storage = new FakeStorageService(),
+            SaveSettingsAsync = () => Task.CompletedTask
+        };
+        try
+        {
+            await vm.AttachPackageAsync(package, "");
+            vm.SelectedResource = vm.Resources.Single();
+            await vm.PendingSelectionTask;
+            vm.TogglePropertyGridCommand.Execute(null);
+            var grid = vm.CurrentPropertyGrid!;
+            var row = grid.Properties.Single(p => p.Name == "Counter");
+            var raised = 0;
+            var edits = 0;
+            void OnRow(object? sender, PropertyChangedEventArgs e)
+            {
+                if (e.PropertyName == nameof(row.Value)) raised++;
+            }
+            void OnEdit(object? sender, EventArgs e) => edits++;
+            row.PropertyChanged += OnRow;
+            grid.PropertyValueChanged += OnEdit;
+            try
+            {
+                // Another editor of the legacy object: a write that does not go through the grid.
+                var legacy = ((LegacyResourceAdapter)vm.CurrentResourceWrapper!).LegacyResource;
+                legacy.GetType().GetProperty("Counter")!.SetValue(legacy, 5u);
+
+                raised.Should().Be(1, "the row shows the new value of the legacy object");
+                row.Value.Should().Be("0x00000005");
+                edits.Should().Be(0, "it is no edit of the grid");
+                vm.IsResourceDirty.Should().BeTrue("the adapter reports the change to the main window");
+            }
+            finally
+            {
+                grid.PropertyValueChanged -= OnEdit;
+                row.PropertyChanged -= OnRow;
+            }
+        }
+        finally
+        {
+            await vm.DisposeAsync();
+        }
+    }
 }
