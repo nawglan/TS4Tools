@@ -19,8 +19,11 @@ namespace TS4Tools.UI.Tests.Mocks;
 /// code behaves as before. <see cref="FailsOnFakeFailureAttribute"/> then fails the test that the record belongs to.
 /// </para>
 /// <para>
-/// Each record holds the test that ran when the hook failed (<see cref="TestContext.Current"/>). A test takes only
-/// its own records, so tests that run at the same time do not take the failures of each other.
+/// Each record holds the test that ran when the hook failed (<see cref="TestContext.Current"/>). A test reports its
+/// own records, the records of each test that ended, and the records from outside a test
+/// (<see cref="ThrowIfAnyToReportBy"/>). It leaves the records of another test that still runs, so tests that run
+/// at the same time do not take the failures of each other. Do not narrow this to the own records of the test: a
+/// hook can fail after its test ended, and then only a later test can report the failure.
 /// </para>
 /// </remarks>
 internal static class FakeFailures
@@ -155,20 +158,20 @@ internal static class FakeFailures
     /// </summary>
     /// <param name="testId">The unique ID of the test.</param>
     /// <exception cref="FakeFailureException">Such a failure was recorded.</exception>
-    public static void ThrowIfAnyFor(string testId) => Throw(testId, Take(failure =>
+    public static void ThrowIfAnyToReportBy(string testId) => Throw(testId, Take(failure =>
         failure.TestId == null || failure.TestId == testId || EndedTests.Contains(failure.TestId)));
 
     /// <summary>
     /// Fails if a failure is recorded for the test with <paramref name="testId"/>, and removes those records only.
     /// For a test that looks at the failures that it made itself: it must not take a failure of an earlier test
-    /// away from the report of <see cref="ThrowIfAnyFor"/>.
+    /// away from the report of <see cref="ThrowIfAnyToReportBy"/>.
     /// </summary>
     /// <exception cref="FakeFailureException">Such a failure was recorded.</exception>
-    internal static void ThrowIfAnyOf(string testId) => Throw(testId, Take(failure => failure.TestId == testId));
+    internal static void ThrowIfAnyRecordedBy(string testId) => Throw(testId, Take(failure => failure.TestId == testId));
 
     /// <summary>
     /// Says that the test with <paramref name="testId"/> ended. A failure that is recorded for it from now on is
-    /// reported by the next test (see <see cref="ThrowIfAnyFor"/>).
+    /// reported by the next test (see <see cref="ThrowIfAnyToReportBy"/>).
     /// </summary>
     public static void EndTest(string testId)
     {
@@ -287,7 +290,7 @@ internal sealed class FailsOnFakeFailureAttribute : BeforeAfterTestAttribute
     {
         try
         {
-            FakeFailures.ThrowIfAnyFor(test.UniqueID);
+            FakeFailures.ThrowIfAnyToReportBy(test.UniqueID);
         }
         finally
         {

@@ -58,7 +58,7 @@ public sealed class FakeFailuresTests
     /// takes only the records of this test: a failure that an earlier test left behind stays for the attribute,
     /// which then fails this test.
     /// </summary>
-    private static string? TakeFailureText() => TextOf(() => FakeFailures.ThrowIfAnyOf(CurrentTest.UniqueID));
+    private static string? TakeFailureText() => TextOf(() => FakeFailures.ThrowIfAnyRecordedBy(CurrentTest.UniqueID));
 
     /// <summary>The start of the text for one failure. A text for more failures starts with their number.</summary>
     private const string OneFailure = "A hook of a fake failed inside the product code";
@@ -151,7 +151,7 @@ public sealed class FakeFailuresTests
         new FailsOnFakeFailureAttribute().After(null!, test);
         FakeFailures.Record("hook", new InvalidOperationException("in the cleanup of this test"));
 
-        var text = TextOf(() => FakeFailures.ThrowIfAnyFor(NextTest));
+        var text = TextOf(() => FakeFailures.ThrowIfAnyToReportBy(NextTest));
 
         text.Should().StartWith(OneFailure)
             .And.Contain($"hook (recorded for the test {test.TestDisplayName} after it ended")
@@ -159,34 +159,34 @@ public sealed class FakeFailuresTests
     }
 
     [Fact]
-    public void ThrowIfAnyFor_AFailureOfAnotherTestThatStillRuns_StaysForThatTest()
+    public void ThrowIfAnyToReportBy_AFailureOfAnotherTestThatStillRuns_StaysForThatTest()
     {
         // With tests that run at the same time, a test does not report the failure of another test, and does not
         // take it away from that test.
         const string OtherTest = "FakeFailuresTests: a test that still runs";
         FakeFailures.RecordFor(OtherTest, "Other.Test", "hook", new InvalidOperationException("of the other test"));
 
-        TextOf(() => FakeFailures.ThrowIfAnyFor(CurrentTest.UniqueID)).Should().BeNull("the other test still runs");
-        TextOf(() => FakeFailures.ThrowIfAnyFor(OtherTest)).Should().StartWith(OneFailure)
+        TextOf(() => FakeFailures.ThrowIfAnyToReportBy(CurrentTest.UniqueID)).Should().BeNull("the other test still runs");
+        TextOf(() => FakeFailures.ThrowIfAnyToReportBy(OtherTest)).Should().StartWith(OneFailure)
             .And.Contain("hook: ", "the failure is of the test that reports it")
             .And.Contain("of the other test");
     }
 
     [Fact]
-    public void ThrowIfAnyFor_AFailureFromOutsideATest_IsReportedByTheTestThatSeesIt()
+    public void ThrowIfAnyToReportBy_AFailureFromOutsideATest_IsReportedByTheTestThatSeesIt()
     {
         // A hook that runs on a thread with no test context: no test owns the failure, so the first one reports it.
         FakeFailures.RecordFor(null, null, "hook", new InvalidOperationException("no test context"));
 
-        TextOf(() => FakeFailures.ThrowIfAnyFor(CurrentTest.UniqueID)).Should().StartWith(OneFailure)
+        TextOf(() => FakeFailures.ThrowIfAnyToReportBy(CurrentTest.UniqueID)).Should().StartWith(OneFailure)
             .And.Contain("hook (recorded outside a test)")
             .And.Contain("no test context");
     }
 
     [Fact]
-    public void ThrowIfAnyOf_AFailureOfATestThatEndedIsRecordedToo_ItTakesOnlyTheFailureOfItsTest()
+    public void ThrowIfAnyRecordedBy_AFailureOfATestThatEndedIsRecordedToo_ItTakesOnlyTheFailureOfItsTest()
     {
-        // The tests of this class look at their own failures with ThrowIfAnyOf. A real failure that an earlier test
+        // The tests of this class look at their own failures with ThrowIfAnyRecordedBy. A real failure that an earlier test
         // left behind stays in the record, so that the attribute still reports it.
         const string EarlierTest = "FakeFailuresTests: an earlier test that ended";
         FakeFailures.EndTest(EarlierTest);
@@ -196,7 +196,7 @@ public sealed class FakeFailuresTests
         var own = TakeFailureText();
 
         own.Should().StartWith(OneFailure).And.Contain("of this test").And.NotContain("left behind");
-        TextOf(() => FakeFailures.ThrowIfAnyFor(CurrentTest.UniqueID)).Should().StartWith(OneFailure)
+        TextOf(() => FakeFailures.ThrowIfAnyToReportBy(CurrentTest.UniqueID)).Should().StartWith(OneFailure)
             .And.Contain("left behind");
     }
 
