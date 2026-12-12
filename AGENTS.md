@@ -410,6 +410,7 @@ Notes:
 - Never add `using System.*` to `.cs` files. Add a `<Using Include="..."/>` to the `.csproj`.
 - Run `scripts/check-format.sh` before you commit (`--fix` corrects the files). CI fails on a formatting problem.
 - Validate every count, offset and size read from a package before using it.
+- A wrapper that returns the bytes it kept from the load until an edit implements `IWriterCheck`, so that the round-trip checks run its writer.
 - Unsubscribe event handlers you subscribe (track them; no lambdas in loops).
 - Never write to the game install or to a user's Mods folder from tests or tools. Use temp directories.
 - Dependencies must be under a GPLv3-compatible licence; see `docs/licensing.md`. CI checks this

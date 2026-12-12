@@ -18,8 +18,8 @@ namespace TS4Tools.Wrappers;
 /// <para>Planned difference from legacy (issue #264): the setters of <see cref="Text"/> and <see cref="HasBom"/> throw
 /// when the stored bytes are not text (<see cref="CanSetText"/>). Legacy <c>TextFileReader</c> (lines 59-71) takes
 /// each text and writes it. The text that such bytes decode to does not hold every byte, so a write of an edited copy
-/// of it damages the resource. The game stores each animation state machine (0x02D5DF13) of its packages in a
-/// binary form, and this wrapper has that type.</para>
+/// of it damages the resource. This wrapper has the type of the animation state machines (0x02D5DF13), and the delta
+/// builds and the later packs of the game store them in a binary form.</para>
 /// </remarks>
 public sealed class TextResource : TypedResource, IWriterCheck
 {
