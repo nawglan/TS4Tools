@@ -36,17 +36,15 @@ public partial class BinaryPropertyEditorControl : UserControl
     {
         base.OnDataContextChanged(e);
         _rowSubscription.SetRow(DataContext as PropertyItem);
-        UpdateSizeLabel();
-        UpdateButtonStates();
+        UpdateFromRow();
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
         _rowSubscription.SetAttached(true);
-        // The row can have changed while the control was not attached. Both updates read only the length of the data.
-        UpdateSizeLabel();
-        UpdateButtonStates();
+        // The row can have changed while the control was not attached.
+        UpdateFromRow();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -58,39 +56,19 @@ public partial class BinaryPropertyEditorControl : UserControl
     private void OnRowChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(PropertyItem.BinaryData)) return;
-        UpdateSizeLabel();
-        UpdateButtonStates();
+        UpdateFromRow();
     }
 
-    private void UpdateSizeLabel()
+    /// <summary>
+    /// Sets the size label and the button states from the row. It reads the length of the data once: each read calls
+    /// the getter of the property, and <c>BinaryData</c> would also copy the payload of a ReadOnlyMemory&lt;byte&gt; or
+    /// Memory&lt;byte&gt; property.
+    /// </summary>
+    private void UpdateFromRow()
     {
         if (DataContext is not PropertyItem item)
         {
             SizeLabel.Text = "";
-            return;
-        }
-
-        // The length only: BinaryData copies the payload of a ReadOnlyMemory<byte> or Memory<byte> property.
-        int length = item.BinaryLength ?? 0;
-        if (length == 0)
-        {
-            SizeLabel.Text = "(empty)";
-            return;
-        }
-
-        // Format size nicely
-        SizeLabel.Text = length switch
-        {
-            < 1024 => $"({length} bytes)",
-            < 1024 * 1024 => $"({length / 1024.0:F1} KB)",
-            _ => $"({length / (1024.0 * 1024.0):F1} MB)"
-        };
-    }
-
-    private void UpdateButtonStates()
-    {
-        if (DataContext is not PropertyItem item)
-        {
             ImportButton.IsEnabled = false;
             ExportButton.IsEnabled = false;
             EditButton.IsEnabled = false;
@@ -98,7 +76,16 @@ public partial class BinaryPropertyEditorControl : UserControl
             return;
         }
 
-        var hasData = item.BinaryLength > 0;
+        int length = item.BinaryLength ?? 0;
+        SizeLabel.Text = length switch
+        {
+            0 => "(empty)",
+            < 1024 => $"({length} bytes)",
+            < 1024 * 1024 => $"({length / 1024.0:F1} KB)",
+            _ => $"({length / (1024.0 * 1024.0):F1} MB)"
+        };
+
+        var hasData = length > 0;
         var hasHexEditor = !string.IsNullOrWhiteSpace(SettingsService.Instance.Settings.HexEditorCommand);
 
         // Import and Edit write the data back; a read-only row (no setter, or a grid that cannot change the resource)
@@ -108,15 +95,9 @@ public partial class BinaryPropertyEditorControl : UserControl
         EditButton.IsEnabled = hasData && hasHexEditor && !item.IsReadOnly;
         HexButton.IsEnabled = hasData;
 
-        // Update Edit button tooltip if no editor configured
-        if (!hasHexEditor)
-        {
-            ToolTip.SetTip(EditButton, "No hex editor configured. Set HexEditorCommand in Settings.");
-        }
-        else
-        {
-            ToolTip.SetTip(EditButton, "Edit in external hex editor");
-        }
+        ToolTip.SetTip(EditButton, hasHexEditor
+            ? "Edit in external hex editor"
+            : "No hex editor configured. Set HexEditorCommand in Settings.");
     }
 
     /// <summary>

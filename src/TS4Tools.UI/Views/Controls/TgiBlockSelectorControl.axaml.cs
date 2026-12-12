@@ -123,8 +123,12 @@ public partial class TgiBlockSelectorControl : UserControl
     /// Formats a TGI block for display in the ComboBox.
     /// </summary>
     /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/TGIBlockSelection.cs lines 87-98
-    /// Format: [Index] TypeName (0xType:0xGroup:0xInstance)
+    /// Source: legacy_references/Sims4Tools/s4pi Extras/s4piControls/TGIBlockCombo/TGIBlockCombo.cs lines 69-75
+    /// (MakeItem: the text of the block, then the tag of its resource type in parentheses).
+    /// Planned difference from legacy: the item is "[index] tag (0xType:0xGroup:0xInstance)". The index is the value
+    /// that the row stores, so the user sees which number a choice writes, and the tag comes first because the type
+    /// is what a user looks for in a long list. A block of a type that is not a TGI value shows as its own text, as
+    /// the legacy item starts with it.
     /// </remarks>
     private static string FormatTgiBlock(int index, object tgiBlock)
     {

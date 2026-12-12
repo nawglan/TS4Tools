@@ -255,7 +255,7 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
     /// Determines whether a property should be filtered from display.
     /// </summary>
     /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/S4PIPropertyGrid.cs line 163 (the legacy filter
+    /// Source: legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/S4PIPropertyGrid.cs line 164 (the legacy filter
     /// "Stream", "Value"). This is the filter of the top-level rows for every kind of object: the raw data and the
     /// key of the resource, which the window shows elsewhere. The "Value" field of a legacy object is left out by
     /// <see cref="PropertyItem.ForDisplay"/>, at every level; a wrapper of TS4Tools can have a real property of that
@@ -267,7 +267,7 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
         typeof(ReadOnlyMemory<byte>).IsAssignableFrom(prop.PropertyType);
 
     /// <summary>The names that <see cref="IsFilteredProperty"/> leaves out, in any letter case.</summary>
-    private static readonly HashSet<string> FilteredNames = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly FrozenSet<string> FilteredNames = new[]
     {
         "Stream",
         "AsBytes",
@@ -276,5 +276,5 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
         "Key",  // Already shown in header
         "Data", // Raw byte data
         "ResourceKey"
-    };
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 }

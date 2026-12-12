@@ -360,6 +360,38 @@ public sealed class PropertyGridReadOnlyTests
             return Task.CompletedTask;
         });
 
+    [Fact]
+    public Task TgiBlockSelector_ShowsATgiBlockWithItsParts_AndABlockOfAnotherTypeAsItsOwnText() =>
+        HeadlessSession.RunAsync<HeadlessSession.PlainApp>(() =>
+        {
+            // Source: legacy_references/Sims4Tools/s4pi Extras/s4piControls/TGIBlockCombo/TGIBlockCombo.cs lines
+            // 69-75 (MakeItem starts each item with the text of the block). A block that is a TGI value (a uint type,
+            // a uint group and a ulong instance) shows its index and its three parts. A block of another type has
+            // no such parts, so it shows as its own text. No block list of the wrappers has such a type.
+            var tgi = new UnmarkedBlockHolder();
+            var tgiRow = new PropertyItem(tgi, typeof(UnmarkedBlockHolder).GetProperty(nameof(UnmarkedBlockHolder.BlockIndex))!);
+            var tgiItems = new TgiBlockSelectorControl { DataContext = tgiRow }
+                .FindControl<ComboBox>("TgiComboBox")!.Items.Cast<string>().ToList();
+            tgiItems.Should().HaveCount(2);
+            tgiItems[0].Should().StartWith("[0] ").And.EndWith("(0x00000001:0x00000002:0x0000000000000003)");
+            tgiItems[1].Should().StartWith("[1] ").And.EndWith("(0x00000004:0x00000005:0x0000000000000006)");
+
+            var text = new TextBlockHolder();
+            var textRow = new PropertyItem(text, typeof(TextBlockHolder).GetProperty(nameof(TextBlockHolder.BlockIndex))!);
+            new TgiBlockSelectorControl { DataContext = textRow }
+                .FindControl<ComboBox>("TgiComboBox")!.Items.Cast<string>().Should().Equal("[0] first", "[1] second");
+            return Task.CompletedTask;
+        });
+
+    /// <summary>A block index whose list holds blocks that are no TGI values.</summary>
+    private sealed class TextBlockHolder
+    {
+        [TgiBlockIndex(nameof(Blocks))]
+        public int BlockIndex { get; set; }
+
+        public List<string> Blocks { get; set; } = ["first", "second"];
+    }
+
     private sealed class BytesHolder
     {
         public byte[] Bytes { get; set; } = [1, 2];

@@ -225,7 +225,7 @@ public sealed class LegacyPluginBridgeTests : IDisposable
 
         /// <summary>
         /// The text of the whole object, as each object of the legacy API has it. s4pe leaves this field out of its
-        /// grid by name (S4PIPropertyGrid.cs line 163), so the grid must show no row for it at any level.
+        /// grid by name (S4PIPropertyGrid.cs line 164), so the grid must show no row for it at any level.
         /// </summary>
         public string Value => $"Alpha: {Alpha}, Beta: {Beta}";
     }

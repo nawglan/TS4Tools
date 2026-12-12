@@ -314,7 +314,8 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// <summary>
     /// Gets the length of the binary data of this row with no copy, or null if this is not a binary row or the value
     /// cannot be read. <see cref="BinaryData"/> copies the payload of a <see cref="ReadOnlyMemory{T}"/> or
-    /// <see cref="Memory{T}"/> property, so the size label, the buttons and the text of the row read this.
+    /// <see cref="Memory{T}"/> property, so the size label and the buttons of the binary cell read this. The text of
+    /// the row takes the length of the value that it already read (<see cref="BinaryLengthOf"/>).
     /// </summary>
     internal int? BinaryLength
     {
@@ -792,7 +793,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// The content field of a legacy object that s4pe leaves out of its grid by name. It is the text of the whole
     /// object (the ValueBuilder of the legacy API, which the Value view shows), so as a row it would repeat every
     /// other row in one string, and each refresh of the rows would build that string again. Source:
-    /// legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/S4PIPropertyGrid.cs line 163 (the filter "Stream", "Value";
+    /// legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/S4PIPropertyGrid.cs line 164 (the filter "Stream", "Value";
     /// a Stream property is left out by its type, see <see cref="GetDisplayProperties"/>).
     /// </summary>
     private const string LegacyValueField = "Value";
