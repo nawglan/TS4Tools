@@ -60,9 +60,21 @@ public partial class TgiBlockSelectorControl : UserControl
         if (e.PropertyName == nameof(PropertyItem.TgiBlockIndex)) UpdateComboBoxItems();
     }
 
+    /// <summary>
+    /// Writes a choice of the user into the row.
+    /// </summary>
+    /// <remarks>
+    /// Only an enabled box takes a choice of the user. A disabled box shows a reason text or a read-only row, and a
+    /// selection change in it must never be written. The test of <c>_updating</c> alone does not see every selection
+    /// that this control sets itself: when the DataContext of the control changes, the combo box holds a selection
+    /// that was set meanwhile and raises its change only after <see cref="OnDataContextChanged"/> returned
+    /// (SelectingItemsControl.OnDataContextEndUpdate), when <c>_updating</c> is false again. For a list of blocks that
+    /// late change selects the index of the row, so nothing is written. For a reason text it selects item 0, and
+    /// without this test a row with a stored index other than 0 would get 0 written when its cell is shown.
+    /// </remarks>
     private void OnSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (_updating || Row is not { } item || TgiComboBox.SelectedIndex < 0) return;
+        if (_updating || !TgiComboBox.IsEnabled || Row is not { } item || TgiComboBox.SelectedIndex < 0) return;
         if (TgiComboBox.SelectedIndex == item.TgiBlockIndex) return;
         item.TgiBlockIndex = TgiComboBox.SelectedIndex;
 
@@ -87,13 +99,14 @@ public partial class TgiBlockSelectorControl : UserControl
     /// <summary>
     /// Shows <paramref name="reason"/> in the disabled combo box, for a row with no block to choose. The item must
     /// be selected: a new list of items has no selection, and the closed box shows only the selected item, so the
-    /// reason would not be on screen. The caller holds <c>_updating</c>, so the selection writes nothing to the row.
+    /// reason would not be on screen. The box is disabled first, so that the selection of the reason is never taken
+    /// as a choice of the user, also when the combo box raises it late (see <see cref="OnSelectionChanged"/>).
     /// </summary>
     private void ShowReason(string reason)
     {
+        TgiComboBox.IsEnabled = false;
         TgiComboBox.ItemsSource = new[] { reason };
         TgiComboBox.SelectedIndex = 0;
-        TgiComboBox.IsEnabled = false;
     }
 
     private void FillComboBox(PropertyItem? item)
@@ -135,7 +148,9 @@ public partial class TgiBlockSelectorControl : UserControl
     /// </summary>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pi Extras/s4piControls/TGIBlockCombo/TGIBlockCombo.cs lines 69-75
-    /// (MakeItem: the text of the block, then the tag of its resource type in parentheses).
+    /// (MakeItem: the text of the block, then the tag of its resource type in parentheses, and no tag for a type
+    /// that ExtList does not know). The tag comes from the extension list of the application (<see cref="ExtList"/>),
+    /// as in legacy; a type that the list does not know gets no tag here either.
     /// Planned difference from legacy: the item is "[index] tag (0xType:0xGroup:0xInstance)". The index is the value
     /// that the row stores, so the user sees which number a choice writes, and the tag comes first because the type
     /// is what a user looks for in a long list. A block of a type that is not a TGI value shows as its own text, as
@@ -150,18 +165,7 @@ public partial class TgiBlockSelectorControl : UserControl
             return $"[{index}] {tgiBlock}";
 
         var (type, group, instance) = parts.Read(tgiBlock);
-        return $"[{index}] {GetResourceTypeName(type)} (0x{type:X8}:0x{group:X8}:0x{instance:X16})";
+        string tag = ExtList.IsKnown(type) ? ExtList.GetTag(type) + " " : string.Empty;
+        return $"[{index}] {tag}(0x{type:X8}:0x{group:X8}:0x{instance:X16})";
     }
-
-    /// <summary>
-    /// Gets the tag of a resource type, or its number for a type that the extension list does not know.
-    /// </summary>
-    /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pi Extras/s4piControls/TGIBlockCombo/TGIBlockCombo.cs lines 69-75
-    /// (MakeItem takes the tag from ExtList.Ext, and adds none for a type that is not in the list). The tag comes from
-    /// the extension list of the application (<see cref="ExtList"/>), the one source of tags for every view. A table
-    /// in this control gave other tags for many types.
-    /// </remarks>
-    private static string GetResourceTypeName(uint type) =>
-        ExtList.IsKnown(type) ? ExtList.GetTag(type) : $"0x{type:X8}";
 }

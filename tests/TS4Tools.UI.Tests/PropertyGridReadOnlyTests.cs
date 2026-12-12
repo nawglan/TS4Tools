@@ -369,8 +369,8 @@ public sealed class PropertyGridReadOnlyTests
             // a uint group and a ulong instance) shows its index and its three parts. A block of another type has
             // no such parts, so it shows as its own text. No block list of the wrappers has such a type.
             // The tag of a type is the one of the extension list (ExtList), as in legacy MakeItem. A type that the
-            // list does not know shows as its number. Before the fix the control had a table of its own with wrong
-            // tags for many types: a clip showed as RSLT and SimData as TXTF.
+            // list does not know gets no tag, as in legacy. Before the fix the control had a table of its own with
+            // wrong tags for many types: a clip showed as RSLT and SimData as TXTF.
             var tgi = new UnmarkedBlockHolder
             {
                 Blocks = [new(0x6B20C4F3, 0x2, 0x3), new(0x545AC67A, 0x5, 0x6), new(0x00000001, 0x8, 0x9)],
@@ -380,20 +380,23 @@ public sealed class PropertyGridReadOnlyTests
                 .FindControl<ComboBox>("TgiComboBox")!.Items.Cast<string>().Should().Equal(
                     "[0] CLIP (0x6B20C4F3:0x00000002:0x0000000000000003)",
                     "[1] DATA (0x545AC67A:0x00000005:0x0000000000000006)",
-                    "[2] 0x00000001 (0x00000001:0x00000008:0x0000000000000009)");
+                    "[2] (0x00000001:0x00000008:0x0000000000000009)");
 
             var text = new TextBlockHolder();
             var textRow = new PropertyItem(text, typeof(TextBlockHolder).GetProperty(nameof(TextBlockHolder.BlockIndex))!);
             new TgiBlockSelectorControl { DataContext = textRow }
                 .FindControl<ComboBox>("TgiComboBox")!.Items.Cast<string>().Should().Equal("[0] first", "[1] second");
 
-            // A list with no block: the disabled box shows the reason as its selected item.
-            var empty = new UnmarkedBlockHolder { Blocks = [] };
+            // A list with no block: the disabled box shows the reason as its selected item. The stored index is not
+            // 0, the index of the reason, so a selection that wrote to the row would change it. It did: the combo
+            // box raises a selection that was set during a change of the DataContext only after that change, when
+            // the control no longer knows that the selection is its own.
+            var empty = new UnmarkedBlockHolder { Blocks = [], BlockIndex = 3 };
             var emptyRow = new PropertyItem(empty, typeof(UnmarkedBlockHolder).GetProperty(nameof(UnmarkedBlockHolder.BlockIndex))!);
             var emptyCombo = new TgiBlockSelectorControl { DataContext = emptyRow }.FindControl<ComboBox>("TgiComboBox")!;
             emptyCombo.SelectedItem.Should().Be("(empty TGI list)");
             emptyCombo.IsEnabled.Should().BeFalse();
-            empty.BlockIndex.Should().Be(0, "the selection of the reason writes nothing to the row");
+            empty.BlockIndex.Should().Be(3, "the selection of the reason writes nothing to the row");
             return Task.CompletedTask;
         });
 
@@ -501,7 +504,9 @@ public sealed class PropertyGridReadOnlyTests
     public Task TgiBlockSelector_ShowsNoList_WhenTheListBecomesNull() =>
         HeadlessSession.RunAsync<HeadlessSession.PlainApp>(() =>
         {
-            var holder = new UnmarkedBlockHolder();
+            // The stored index is not 0, the index of the reason text, so a selection that wrote to the row would
+            // change it.
+            var holder = new UnmarkedBlockHolder { BlockIndex = 1 };
             var row = new PropertyItem(holder, typeof(UnmarkedBlockHolder).GetProperty(nameof(UnmarkedBlockHolder.BlockIndex))!);
             var control = new TgiBlockSelectorControl { DataContext = row };
             var window = new Window { Content = control };
@@ -525,6 +530,7 @@ public sealed class PropertyGridReadOnlyTests
                 combo.Items.Cast<object>().Should().Equal("(no TGI list)");
                 combo.SelectedItem.Should().Be("(no TGI list)", "the closed and disabled box must show the reason");
                 combo.IsEnabled.Should().BeFalse();
+                holder.BlockIndex.Should().Be(1, "the selection of the reason writes nothing to the row");
             }
             finally
             {
