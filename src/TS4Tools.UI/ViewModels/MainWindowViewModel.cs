@@ -913,8 +913,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <para>
     /// The last two steps, the property grid and the helpers, run after that: when they start, the editor of this
     /// load is on screen, subscribed and correct, so they are outside the try. An exception from them goes to the
-    /// caller and the editor stays. Clearing it would be wrong: for example, a Helpers folder that cannot be listed
-    /// makes the helper lookup throw on every selection, and no resource could be viewed.
+    /// caller and the editor stays. Clearing it would be wrong: a resource whose property grid cannot be built could
+    /// not be viewed at all. (A Helpers folder that cannot be listed no longer makes the helper lookup throw: it gives
+    /// no helpers, see HelperManager.LoadHelpers and issue #231 point 1.)
     /// </para>
     /// </remarks>
     private async Task UpdateSelectedResourceDetailsAsync()
