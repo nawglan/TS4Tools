@@ -686,6 +686,8 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
             // its raise is passed up as before, so the edit is still reported.
             if (e.PropertyName == nameof(Value) && (_tree.Refreshing == 0 || _tree.Depth > 0))
                 OnChildEdited();
+            else if (e.PropertyName == nameof(WriteError) && child.WriteError is { } error)
+                SetWriteError(error);
         };
         child.PropertyChanged += handler;
         _childSubscriptions.Add((child, handler));
@@ -908,10 +910,12 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
             {
                 edit();
             }
-            catch (Exception ex) when (ex is NotSupportedException or ArgumentException or InvalidCastException or TargetInvocationException or InvalidOperationException)
+            catch (Exception ex) when (IsWriteRefusal(ex))
             {
+                ReportWriteError(ex);
                 return;
             }
+            ClearWriteError();
             listRow.AfterListEdit();
         }
         finally
@@ -961,10 +965,59 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         {
             return WriteRawValue(value);
         }
-        catch (Exception ex) when (ex is TargetInvocationException or ArgumentException or InvalidCastException or NotSupportedException or InvalidOperationException or FormatException or OverflowException)
+        catch (Exception ex) when (IsWriteRefusal(ex))
         {
+            ReportWriteError(ex);
             return false;
         }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="ex"/> is a setter or a list that refuses a value: the write did not happen, and the
+    /// row reports it (<see cref="WriteError"/>). One filter for a value write and a list command, so that they
+    /// cannot drift apart.
+    /// </summary>
+    private static bool IsWriteRefusal(Exception ex) =>
+        ex is TargetInvocationException or ArgumentException or InvalidCastException or NotSupportedException
+            or InvalidOperationException or FormatException or OverflowException;
+
+    /// <summary>
+    /// Why the last write of this row, or of a row below it, was refused, with the name of that row: for example
+    /// <c>Text: The data of this resource is not text, ...</c> (issue #264). Null when that write was written, and
+    /// before the first write.
+    /// </summary>
+    /// <remarks>
+    /// A refused write raises no change of the value (see <see cref="TrySetRawValue"/>), so the grid would show
+    /// nothing. The row raises a change of this property in its place, and each ancestor row takes the value and
+    /// raises it too, so that the grid, which listens to the top-level rows, can show it in its status line. A value
+    /// write and a list command (<see cref="TryListEdit"/>) both set it. A write that was written ends it on the row
+    /// and on each row above it. The cell of the row still shows the value that was refused: issue #282.
+    /// </remarks>
+    public string? WriteError { get; private set; }
+
+    private void ReportWriteError(Exception exception)
+    {
+        // A setter that reflection called throws inside a TargetInvocationException.
+        var cause = exception is TargetInvocationException { InnerException: { } inner } ? inner : exception;
+        SetWriteError($"{Name}: {ErrorText.Of(cause)}");
+    }
+
+    /// <summary>
+    /// Ends the error of this row and of each row above it, after a write that was written. The rows above hold the
+    /// error of another row below them, which this row does not know, so each one is cleared here.
+    /// </summary>
+    private void ClearWriteError()
+    {
+        for (var row = this; row != null; row = row._parent)
+            row.SetWriteError(null);
+    }
+
+    private void SetWriteError(string? error)
+    {
+        // The same refusal two times in a row is raised two times: the grid shows it again after another status.
+        if (error is null && WriteError is null) return;
+        WriteError = error;
+        Raise(nameof(WriteError));
     }
 
     /// <summary>
@@ -987,6 +1040,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         try
         {
             _accessor.SetValue(value);
+            ClearWriteError();
             if (_children != null && value is not null && !ReferenceEquals(value, _childOwner))
             {
                 BuildChildren();

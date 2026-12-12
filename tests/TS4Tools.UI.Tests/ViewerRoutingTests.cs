@@ -83,6 +83,71 @@ public sealed class ViewerRoutingTests
         }
     }
 
+    /// <summary>
+    /// The start of a state machine in the binary form ("DATA"), which the game uses for each of its state machines.
+    /// It is not valid UTF-8 and does not parse as a real state machine.
+    /// </summary>
+    internal static readonly byte[] BinaryStateMachine =
+        [0x44, 0x41, 0x54, 0x41, 0x01, 0x01, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xD9, 0x54, 0xBE, 0xCE, 0xC5, 0x9D, 0x1C, 0x81];
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void BinaryStateMachine_RoutesToHex_NotToTheTextEditor(bool fallbackHex, bool fallbackText)
+    {
+        // Issue #264: the text editor would show the lossy text of the bytes, and the wrapper refuses each edit of it.
+        var key = new ResourceKey(TextResourceFactory.JazzTuningType, 0, 1);
+        var selection = ResourceViewerFactory.Create(key, BinaryStateMachine, CreateRegistry(),
+            Defaults with { EnableFallbackHexPreview = fallbackHex, EnableFallbackTextPreview = fallbackText });
+
+        selection.Kind.Should().Be(ResourceViewKind.Hex);
+        var hex = selection.EditorViewModel.Should().BeOfType<HexViewerViewModel>().Subject;
+        hex.DataLength.Should().Be(BinaryStateMachine.Length);
+        hex.Note.Should().Be(ResourceViewerFactory.NotTextNote, "the user expects text for this type");
+        var wrapper = selection.Wrapper.Should().BeOfType<TextResource>("the property grid still gets the wrapper").Subject;
+        wrapper.CanSetText.Should().BeFalse();
+        wrapper.Data.ToArray().Should().Equal(BinaryStateMachine);
+    }
+
+    /// <summary>
+    /// Tuning text with one byte that is not valid UTF-8 (a letter in a one-byte encoding): the text editor would
+    /// write a replacement character in its place, so the resource shows as hex with the reason.
+    /// </summary>
+    [Fact]
+    public void TextWithAByteThatIsNotValid_RoutesToHex_WithTheReason()
+    {
+        byte[] data = [.. "<I n=\"caf"u8, 0xE9, .. "\"/>"u8];
+        var selection = ResourceViewerFactory.Create(new ResourceKey(0x03B33DDF, 0, 1), data, CreateRegistry(),
+            Defaults with { EnableFallbackTextPreview = true });
+
+        selection.Kind.Should().Be(ResourceViewKind.Hex);
+        selection.EditorViewModel.Should().BeOfType<HexViewerViewModel>()
+            .Which.Note.Should().Be(ResourceViewerFactory.NotTextNote);
+    }
+
+    [Fact]
+    public void HexViewOfATypeWithNoWrapper_HasNoNote()
+    {
+        var selection = ResourceViewerFactory.Create(new ResourceKey(0xDEADBEEF, 0, 1), new byte[] { 0, 1, 2, 3 },
+            CreateRegistry(), Defaults with { EnableFallbackHexPreview = true });
+
+        selection.EditorViewModel.Should().BeOfType<HexViewerViewModel>().Which.Note.Should().BeNull();
+    }
+
+    [Fact]
+    public void StateMachineXml_RoutesToTheTextEditor()
+    {
+        var data = "<ASM name=\"Test\"><Actor name=\"x\" type=\"Sim\" /></ASM>"u8.ToArray();
+        var selection = ResourceViewerFactory.Create(new ResourceKey(TextResourceFactory.JazzTuningType, 0, 1), data,
+            CreateRegistry(), Defaults with { EnableFallbackHexPreview = true });
+
+        selection.Kind.Should().Be(ResourceViewKind.Text);
+        selection.EditorViewModel.Should().BeOfType<TextEditorViewModel>();
+        selection.Wrapper.Should().BeOfType<TextResource>().Which.CanSetText.Should().BeTrue();
+    }
+
     [Fact]
     public void ImageTypes_RouteToImageViewer()
     {

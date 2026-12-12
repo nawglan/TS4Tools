@@ -21,6 +21,13 @@ public partial class HexViewerViewModel : ViewModelBase
     private bool _isTruncated;
 
     /// <summary>
+    /// A sentence for the user that says why the resource is shown as hex, when another view was expected: for
+    /// example a resource of a text type whose data is not text. Null when there is nothing to say.
+    /// </summary>
+    [ObservableProperty]
+    private string? _note;
+
+    /// <summary>
     /// Number of bytes shown on each row of the dump. Starts as the HexRowSize setting.
     /// </summary>
     /// <remarks>

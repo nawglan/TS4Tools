@@ -7,7 +7,7 @@ namespace TS4Tools.Wrappers;
 /// RCOL resources contain one or more chunks, each identified by a TGI block.
 /// Source: GenericRCOLResource.cs from legacy s4pi Wrappers/GenericRCOLResource/
 /// </summary>
-public sealed class RcolResource : TypedResource
+public sealed class RcolResource : TypedResource, IWriterCheck
 {
     /// <summary>
     /// Minimum header size in bytes (5 x uint32 = 20 bytes).
@@ -30,7 +30,18 @@ public sealed class RcolResource : TypedResource
     private uint _version;
     private int _publicChunksCount;
     private uint _unused;
-    private bool _structureEdited;
+    // Set by each edit of the header and of the lists (MarkEdited), and by AddChunkSilently, with which a wrapper
+    // builds a default resource.
+    private bool _edited;
+
+    /// <summary>
+    /// The one state in which <see cref="Serialize"/> returns the stored bytes although a writer exists: the
+    /// resource has no chunk and nothing was edited. Its data parsed, or it was made with no data
+    /// (<see cref="InitializeDefaults"/>); the stored bytes of such a new resource are empty, so it writes nothing
+    /// until an edit. The first edit (<see cref="MarkEdited"/>) ends the state, and <see cref="Serialize"/> runs the
+    /// writer from then on. Only the writer check runs the writer in this state.
+    /// </summary>
+    private bool KeepsStoredBytesUntilAnEdit => IsValid && _chunks.Count == 0 && !_edited;
 
     /// <summary>
     /// The RCOL version.
@@ -42,8 +53,9 @@ public sealed class RcolResource : TypedResource
         set
         {
             if (_version == value) return;
+            EnsureEditable();
             _version = value;
-            OnChanged();
+            MarkEdited();
         }
     }
 
@@ -58,8 +70,9 @@ public sealed class RcolResource : TypedResource
         set
         {
             if (_publicChunksCount == value) return;
+            EnsureEditable();
             _publicChunksCount = value;
-            OnChanged();
+            MarkEdited();
         }
     }
 
@@ -73,8 +86,9 @@ public sealed class RcolResource : TypedResource
         set
         {
             if (_unused == value) return;
+            EnsureEditable();
             _unused = value;
-            OnChanged();
+            MarkEdited();
         }
     }
 
@@ -264,9 +278,32 @@ public sealed class RcolResource : TypedResource
     {
         // Raw data is returned when nothing was parsed, or when a parsed resource with no chunks has not been
         // edited (keeps the original bytes of an empty RCOL intact).
-        if (!IsValid || (_chunks.Count == 0 && !_structureEdited))
+        if (!IsValid || KeepsStoredBytesUntilAnEdit)
             return _rawData;
 
+        return WriteParsedState();
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Runs the writer in the state <see cref="KeepsStoredBytesUntilAnEdit"/>. Data that did not parse has no
+    /// writer, and <see cref="EnsureEditable"/> refuses each edit of it: the setters of the header and the list
+    /// commands. In each other state <see cref="Serialize"/> runs the writer itself.
+    /// </remarks>
+    bool IWriterCheck.TryWriteFromState(out ReadOnlyMemory<byte> data)
+    {
+        if (!KeepsStoredBytesUntilAnEdit)
+        {
+            data = default;
+            return false;
+        }
+
+        data = WriteParsedState();
+        return true;
+    }
+
+    private ReadOnlyMemory<byte> WriteParsedState()
+    {
         using var ms = new MemoryStream();
         using var writer = new BinaryWriter(ms);
 
@@ -489,7 +526,7 @@ public sealed class RcolResource : TypedResource
 
     private void MarkEdited()
     {
-        _structureEdited = true;
+        _edited = true;
         OnChanged();
     }
 
@@ -512,7 +549,7 @@ public sealed class RcolResource : TypedResource
     internal void AddChunkSilently(RcolTgiBlock tgi, RcolBlock block)
     {
         _chunks.Add(new RcolChunkEntry(tgi, block));
-        _structureEdited = true;
+        _edited = true;
     }
 
     /// <summary>

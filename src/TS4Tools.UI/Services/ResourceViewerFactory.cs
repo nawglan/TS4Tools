@@ -132,6 +132,21 @@ public static class ResourceViewerFactory
                 }
                 case TextResource text:
                 {
+                    // Bytes that are not text (the binary form of a state machine, type 0x02D5DF13, which the delta
+                    // builds and the later packs of the game use): show them as hex, like the image case does for
+                    // bytes that it does not recognise, with a sentence that says why. Source: MainForm.cs lines
+                    // 2956-2975 (no usable control -> hex). Planned difference from legacy (issue #264): legacy shows
+                    // the Value text of the wrapper in TextControl (MainForm.cs lines 2950-2953), which is read-only
+                    // (BuiltInValueControl.cs lines 474-534), so it can show the lossy text of such bytes with no
+                    // risk. The text editor of this application can edit, and the wrapper refuses each edit of such
+                    // bytes (TextResource.CanSetText), so the editor would show text that cannot be committed.
+                    if (!text.CanSetText)
+                    {
+                        var hex = Hex(data);
+                        hex.Note = NotTextNote;
+                        return new(hex, wrapper, ResourceViewKind.Hex);
+                    }
+
                     var vm = new TextEditorViewModel();
                     vm.LoadResource(text, options.PrettyPrintXml);
                     return new(vm, wrapper, ResourceViewKind.Text);
@@ -453,6 +468,11 @@ public static class ResourceViewerFactory
         vm.LoadError($"0x{key.ResourceType:X8}-0x{key.ResourceGroup:X8}-0x{key.Instance:X16}", ex);
         return new(vm, wrapper, ResourceViewKind.Error);
     }
+
+    /// <summary>The note of the hex view of a resource of a text type whose data is not text.</summary>
+    internal const string NotTextNote =
+        "The data of this resource is not text, so the text editor is not used: an edit of the text would damage "
+        + "the resource.";
 
     private static HexViewerViewModel Hex(ReadOnlyMemory<byte> data)
     {

@@ -27,6 +27,24 @@ public class TextEditorViewModelTests
         vm.IsModified.Should().BeFalse();
     }
 
+    /// <summary>
+    /// Issue #264: the wrapper refuses each edit of bytes that are not text, so the editor could not write what it
+    /// shows. The viewer factory shows such a resource as hex (ViewerRoutingTests).
+    /// </summary>
+    [Fact]
+    public void LoadResource_OfBytesThatAreNotText_Throws_AndKeepsTheLoadedResource()
+    {
+        using var vm = new TextEditorViewModel();
+        vm.LoadResource(new TextResource(TestKey, "<a/>"u8.ToArray()));
+        byte[] binary = [0x44, 0x41, 0x54, 0x41, 0x01, 0x01, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF];
+
+        var act = () => vm.LoadResource(new TextResource(new ResourceKey(0x02D5DF13, 0, 0), binary));
+
+        act.Should().Throw<ArgumentException>().WithMessage("*not text*");
+        vm.Text.Should().Be("<a/>");
+        vm.GetData().ToArray().Should().Equal("<a/>"u8.ToArray());
+    }
+
     [Fact]
     public void LoadResource_PopulatesText()
     {

@@ -14,10 +14,15 @@
     <DockPanel>
         <!-- Header -->
         <Border DockPanel.Dock="Top" Padding="8" Background="{DynamicResource SystemControlBackgroundChromeMediumBrush}">
-            <StackPanel Orientation="Horizontal" Spacing="16">
-                <TextBlock Text="Hex Viewer" FontWeight="SemiBold" VerticalAlignment="Center" />
-                <TextBlock Text="{Binding DataLength, StringFormat='Size: {0:N0} bytes'}"
-                           VerticalAlignment="Center" Opacity="0.7" />
+            <StackPanel Spacing="4">
+                <StackPanel Orientation="Horizontal" Spacing="16">
+                    <TextBlock Text="Hex Viewer" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding DataLength, StringFormat='Size: {0:N0} bytes'}"
+                               VerticalAlignment="Center" Opacity="0.7" />
+                </StackPanel>
+                <!-- Why the resource is shown as hex, when the user expects another view (HexViewerViewModel.Note). -->
+                <TextBlock Text="{Binding Note}" TextWrapping="Wrap" Opacity="0.85"
+                           IsVisible="{Binding Note, Converter={x:Static ObjectConverters.IsNotNull}}" />
             </StackPanel>
         </Border>
 

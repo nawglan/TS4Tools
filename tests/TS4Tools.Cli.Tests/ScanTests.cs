@@ -147,6 +147,53 @@ public class ScanTests
         markdown.Should().NotContain(scratch.Root, "paths are shown relative to the scanned folder");
     }
 
+    // The writer step of the round-trip check (issue #264): Data of a text wrapper returns the stored bytes, so the
+    // check also runs TryWriteFromState.
+    private const uint TextType = 0x03B33DDF;
+    private const uint JazzType = 0x02D5DF13;
+
+    private static async Task<(int Exit, string Out, JsonElement Totals, string? Detail)> ScanOneAsync(uint type, byte[] bytes)
+    {
+        using var scratch = new Scratch();
+        string path = await TestPackages.CreateAsync(scratch.PathOf("w.package"), [new(new ResourceKey(type, 0, 1), bytes)]);
+        string json = scratch.PathOf("out", "w.json");
+        var run = await CliRunner.RunAsync("scan", path, "--quiet", "--roundtrip", "--json", json);
+        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(json));
+        var totals = doc.RootElement.GetProperty("totals").Clone();
+        string? detail = null;
+        var samples = doc.RootElement.GetProperty("types").EnumerateArray().Single().GetProperty("samples");
+        if (samples.TryGetProperty("roundtrip-mismatch", out var m))
+            detail = m.EnumerateArray().Single().GetProperty("detail").GetString();
+        return (run.ExitCode, run.Out, totals, detail);
+    }
+
+    [Fact]
+    public async Task ScanCommand_Roundtrip_Utf8Text_IsOk()
+    {
+        var r = await ScanOneAsync(TextType, "<I n=\"a\"/>"u8.ToArray());
+        r.Exit.Should().Be(0, r.Out);
+        r.Totals.GetProperty("ok").GetInt64().Should().Be(1);
+        r.Totals.GetProperty("roundtrip-mismatch").GetInt64().Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ScanCommand_Roundtrip_Utf16Text_ReportsTheWriter()
+    {
+        var r = await ScanOneAsync(TextType, [0xFF, 0xFE, 0x61, 0x00, 0x62, 0x00]);
+        r.Exit.Should().Be(1, r.Out);
+        r.Totals.GetProperty("roundtrip-mismatch").GetInt64().Should().Be(1);
+        r.Detail.Should().Contain("out of the writer").And.Contain("Data returns the stored bytes");
+    }
+
+    [Fact]
+    public async Task ScanCommand_Roundtrip_BinaryStateMachine_IsOk()
+    {
+        var r = await ScanOneAsync(JazzType,
+            [0x44, 0x41, 0x54, 0x41, 0x01, 0x01, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xD9, 0x54, 0xBE, 0xCE, 0xC5, 0x9D, 0x1C, 0x81]);
+        r.Exit.Should().Be(0, r.Out);
+        r.Totals.GetProperty("roundtrip-mismatch").GetInt64().Should().Be(0);
+    }
+
     [Fact]
     public async Task ScanCommand_AllOk_ExitsZero()
     {

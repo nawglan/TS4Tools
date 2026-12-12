@@ -541,6 +541,8 @@ public sealed class AsmEditorCommandTests : IAsyncDisposable
         var vm = await OpenAsync(machine: PackedXmlFixture.Encode(AsmViewerViewModelTests.Machine));
         AsmDocument.DetectForm(await EntryBytesAsync(_package, AsmKey)).Should().Be(AsmForm.BinaryData);
         var (viewer, dialogs) = await OpenEditorAsync(vm);
+        // Issue #264: the bytes are not text, so the main window shows them as hex, and the window reads the entry.
+        vm.CurrentEditorViewModel.Should().BeOfType<HexViewerViewModel>();
         viewer.IsEditable.Should().BeTrue();
         await AddConnectionAsync(viewer, dialogs);
 

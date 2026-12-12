@@ -178,9 +178,16 @@ public partial class TextEditorViewModel : ViewModelBase, IBufferedEditorViewMod
     /// Shows <paramref name="resource"/>, pretty-printed when <paramref name="prettyPrintXml"/> is set (the
     /// PrettyPrintXml setting) and the text has a pretty-printed form.
     /// </summary>
+    /// <exception cref="ArgumentException">
+    /// The data of <paramref name="resource"/> is not text (<see cref="TextResource.CanSetText"/> is false). The
+    /// wrapper refuses each edit of it, so the editor could not write what it shows.
+    /// <see cref="Services.ResourceViewerFactory"/> shows such a resource as hex.
+    /// </exception>
     public void LoadResource(TextResource resource, bool prettyPrintXml)
     {
         ArgumentNullException.ThrowIfNull(resource);
+        if (!resource.CanSetText)
+            throw new ArgumentException("The data of the resource is not text, so the text editor cannot edit it.", nameof(resource));
         if (_resource != null) _resource.Changed -= _resourceChangedHandler;
         _resource = resource;
         resource.Changed += _resourceChangedHandler;
