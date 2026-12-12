@@ -537,7 +537,7 @@ internal static partial class ScanEngine
             {
                 return (ScanClass.RoundtripMismatch, "serialise threw " + Describe(ex, redactor));
             }
-            if (written.Span.SequenceEqual(data.Span)) return (ScanClass.Ok, null);
+            if (written.Span.SequenceEqual(data.Span)) return CheckWriter(resource, data, redactor);
             int at = written.Span.CommonPrefixLength(data.Span);
             string difference = $"{data.Length} bytes in, {written.Length} out, first difference at 0x{at:X}";
 
@@ -548,6 +548,24 @@ internal static partial class ScanEngine
                 return (ScanClass.LegacyNormalized, $"{difference}; only a field the legacy writer recomputes differs ({field})");
 
             return (ScanClass.RoundtripMismatch, difference);
+        }
+    }
+
+    // Data of a wrapper with IWriterCheck returns the stored bytes until an edit, so the comparison above never ran
+    // its writer. Legacy has no counterpart (issue #264). The LegacyNormalization branch does not apply here.
+    private static (ScanClass, string?) CheckWriter(IResource resource, ReadOnlyMemory<byte> data, PathRedactor redactor)
+    {
+        if (resource is not IWriterCheck check) return (ScanClass.Ok, null);
+        try
+        {
+            if (!check.TryWriteFromState(out var written) || written.Span.SequenceEqual(data.Span)) return (ScanClass.Ok, null);
+            int at = written.Span.CommonPrefixLength(data.Span);
+            return (ScanClass.RoundtripMismatch,
+                $"{data.Length} bytes in, {written.Length} out of the writer, first difference at 0x{at:X}; Data returns the stored bytes until an edit");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return (ScanClass.RoundtripMismatch, "serialise threw " + Describe(ex, redactor));
         }
     }
 

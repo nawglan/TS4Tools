@@ -284,7 +284,7 @@ internal static class RealDataHarness
             }
 
             if (written.AsSpan().SequenceEqual(original))
-                return (Outcome.Identical, null);
+                return CheckWriter(resource, original, where);
 
             // Where legacy is known to normalize specific fields, compare against its predicted output.
             var legacyExpected = KnownLegacyLimitations.LegacyRewrite(factory.GetType(), original);
@@ -311,6 +311,26 @@ internal static class RealDataHarness
             }
 
             return (Outcome.Mismatch, detail + " (re-parse unstable)");
+        }
+    }
+
+    /// <summary>
+    /// <c>Data</c> of an <see cref="IWriterCheck"/> wrapper returns the stored bytes until an edit, so this runs
+    /// its writer (issue #264). A false result means the wrapper has no writer for the state.
+    /// </summary>
+    private static (Outcome Outcome, string? Failure) CheckWriter(IResource resource, byte[] original, string where)
+    {
+        if (resource is not IWriterCheck check) return (Outcome.Identical, null);
+        try
+        {
+            if (!check.TryWriteFromState(out var written) || written.Span.SequenceEqual(original))
+                return (Outcome.Identical, null);
+            return (Outcome.Mismatch,
+                $"{where}: round-trip mismatch of the writer (TryWriteFromState): original {original.Length} bytes, written {written.Length} bytes, first difference at 0x{FirstDifference(original, written.ToArray()):X}");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return (Outcome.SerializeFailure, $"{where}: serialize (writer, TryWriteFromState): {Describe(ex)}");
         }
     }
 
