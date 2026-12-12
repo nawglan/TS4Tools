@@ -750,15 +750,21 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
 
         subscription.SetAttached(true);
         subscription.SubscribedRow.Should().BeSameAs(first);
+        first.Value = "0x00000001";
+        calls.Should().BePositive("the handler is on the row that the attached control shows");
 
         subscription.SetRow(second);
         subscription.SubscribedRow.Should().BeSameAs(second);
-        first.Value = "0x00000001";
+        calls = 0;
+        first.Value = "0x00000002";
         calls.Should().Be(0, "the handler left the row that the control no longer shows");
+        second.Value = "0x00000001";
+        calls.Should().BePositive("the handler moved to the new row");
 
         subscription.SetAttached(false);
         subscription.SubscribedRow.Should().BeNull();
-        second.Value = "0x00000001";
+        calls = 0;
+        second.Value = "0x00000002";
         calls.Should().Be(0, "a detach ends the subscription");
     }
 

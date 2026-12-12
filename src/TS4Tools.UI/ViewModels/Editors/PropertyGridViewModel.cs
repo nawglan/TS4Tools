@@ -165,7 +165,9 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
             type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
                 // An indexer has no value without arguments, as in PropertyItem.GetDisplayProperties.
                 .Where(p => p.CanRead && p.GetIndexParameters().Length == 0 && !IsFilteredProperty(p)),
-            // The rows and their order are decided in one place for every level (see ForDisplay).
+            // ForDisplay decides the order of the rows, and the rows that a legacy object leaves out, for every
+            // level. The filter before it is the one of the top level (IsFilteredProperty); a nested object has its
+            // own (PropertyItem.GetDisplayProperties).
             topLevel: true);
 
         foreach (var prop in properties)
@@ -253,25 +255,26 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
     /// Determines whether a property should be filtered from display.
     /// </summary>
     /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/S4PIPropertyGrid.cs lines 164
-    /// Filters out Stream, Value, and other internal properties.
+    /// Source: legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/S4PIPropertyGrid.cs line 163 (the legacy filter
+    /// "Stream", "Value"). This is the filter of the top-level rows for every kind of object: the raw data and the
+    /// key of the resource, which the window shows elsewhere. The "Value" field of a legacy object is left out by
+    /// <see cref="PropertyItem.ForDisplay"/>, at every level; a wrapper of TS4Tools can have a real property of that
+    /// name.
     /// </remarks>
-    private static bool IsFilteredProperty(PropertyInfo prop)
-    {
-        // Filter out properties that don't make sense to display
-        var filteredNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "Stream",
-            "AsBytes",
-            "ContentFields",
-            "RecommendedApiVersion",
-            "Key",  // Already shown in header
-            "Data", // Raw byte data
-            "ResourceKey"
-        };
+    private static bool IsFilteredProperty(PropertyInfo prop) =>
+        FilteredNames.Contains(prop.Name) ||
+        typeof(Stream).IsAssignableFrom(prop.PropertyType) ||
+        typeof(ReadOnlyMemory<byte>).IsAssignableFrom(prop.PropertyType);
 
-        return filteredNames.Contains(prop.Name) ||
-               typeof(Stream).IsAssignableFrom(prop.PropertyType) ||
-               typeof(ReadOnlyMemory<byte>).IsAssignableFrom(prop.PropertyType);
-    }
+    /// <summary>The names that <see cref="IsFilteredProperty"/> leaves out, in any letter case.</summary>
+    private static readonly HashSet<string> FilteredNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Stream",
+        "AsBytes",
+        "ContentFields",
+        "RecommendedApiVersion",
+        "Key",  // Already shown in header
+        "Data", // Raw byte data
+        "ResourceKey"
+    };
 }

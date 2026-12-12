@@ -320,16 +320,18 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     {
         get
         {
-            if (!IsBinaryData) return null;
-            return RawValue switch
-            {
-                byte[] arr => arr.Length,
-                ReadOnlyMemory<byte> rom => rom.Length,
-                Memory<byte> mem => mem.Length,
-                _ => null
-            };
+            return IsBinaryData ? BinaryLengthOf(RawValue) : null;
         }
     }
+
+    /// <summary>The length of a binary value with no copy, or null if <paramref name="value"/> is none.</summary>
+    private static int? BinaryLengthOf(object? value) => value switch
+    {
+        byte[] arr => arr.Length,
+        ReadOnlyMemory<byte> rom => rom.Length,
+        Memory<byte> mem => mem.Length,
+        _ => null
+    };
 
     /// <summary>Gets the object that owns this value (the list for elements).</summary>
     public object Target => _accessor.Owner ?? this;
@@ -757,7 +759,8 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// legacy_references/Sims4Tools/s4pi/Interfaces/AApiVersionedFields.cs lines 119-129 (banlist: the public
     /// properties of AApiVersionedFields) and lines 186-209 (GetContentFields leaves them out);
     /// legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/S4PIPropertyGrid.cs lines 158-178 (the grid lists
-    /// value.ContentFields). Planned difference from legacy: s4pe also leaves out a field that cannot be written
+    /// value.ContentFields). It does not show the content field "Value" either (<see cref="LegacyValueField"/>).
+    /// Planned difference from legacy: s4pe also leaves out a field that cannot be written
     /// (canWrite), and this grid shows it as a read-only row, for a legacy object as for every other object, because
     /// a user can read and copy a value that cannot be edited.
     /// </para>
@@ -767,7 +770,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         if (typeof(s4pi.Interfaces.AApiVersionedFields).IsAssignableFrom(type))
         {
             return properties
-                .Where(p => !LegacyApiProperties.Contains(p.Name))
+                .Where(p => !LegacyApiProperties.Contains(p.Name) && p.Name != LegacyValueField)
                 .OrderBy(p => s4pi.Interfaces.ElementPriorityAttribute.GetPriority(type, p.Name))
                 .ThenBy(p => p.Name, StringComparer.Ordinal);
         }
@@ -784,6 +787,15 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// </summary>
     private static readonly FrozenSet<string> LegacyApiProperties =
         typeof(s4pi.Interfaces.AApiVersionedFields).GetProperties().Select(p => p.Name).ToFrozenSet(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The content field of a legacy object that s4pe leaves out of its grid by name. It is the text of the whole
+    /// object (the ValueBuilder of the legacy API, which the Value view shows), so as a row it would repeat every
+    /// other row in one string, and each refresh of the rows would build that string again. Source:
+    /// legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/S4PIPropertyGrid.cs line 163 (the filter "Stream", "Value";
+    /// a Stream property is left out by its type, see <see cref="GetDisplayProperties"/>).
+    /// </summary>
+    private const string LegacyValueField = "Value";
 
     /// <summary>Whether a value of <paramref name="type"/> is shown as an expandable object.</summary>
     internal static bool IsComplex(Type type, object? value)
@@ -1036,8 +1048,9 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
             if (TgiParts.TryGet(value.GetType(), out var parts))
                 return parts.Format(value);
 
+            // The value that was read above: BinaryLength would call the getter of the property a second time.
             if (IsBinaryData)
-                return $"({BinaryLength ?? 0} bytes)";
+                return $"({BinaryLengthOf(value) ?? 0} bytes)";
 
             if (PropertyListAdapter.IsListType(value.GetType()))
             {

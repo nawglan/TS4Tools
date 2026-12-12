@@ -222,6 +222,12 @@ public sealed class LegacyPluginBridgeTests : IDisposable
 
         [s4pi.Interfaces.ElementPriority(3)]
         public int AB { get; set; }
+
+        /// <summary>
+        /// The text of the whole object, as each object of the legacy API has it. s4pe leaves this field out of its
+        /// grid by name (S4PIPropertyGrid.cs line 163), so the grid must show no row for it at any level.
+        /// </summary>
+        public string Value => $"Alpha: {Alpha}, Beta: {Beta}";
     }
 
     /// <summary>A legacy-style object that holds legacy objects: one nested and in a list.</summary>
@@ -240,9 +246,9 @@ public sealed class LegacyPluginBridgeTests : IDisposable
 
     private static readonly string[] PrioritizedOrder = ["Beta", "Alpha", "AB", "Ab", "Aardvark"];
 
-    // Every row, with no filter: the rows of a legacy object leave out the properties of the legacy API itself
-    // (RequestedApiVersion, RecommendedApiVersion, ContentFields), as s4pe lists only the content fields.
-    private static IEnumerable<string> PrioritizedNames(IEnumerable<PropertyItem> rows) => rows.Select(r => r.Name);
+    // The name of every row, with no filter: the rows of a legacy object leave out the properties of the legacy API
+    // itself (RequestedApiVersion, RecommendedApiVersion, ContentFields) and the field "Value", as s4pe does.
+    private static IEnumerable<string> RowNames(IEnumerable<PropertyItem> rows) => rows.Select(r => r.Name);
 
     // Source: legacy_references/Sims4Tools/s4pi/Interfaces/AApiVersionedFields.cs line 206 (GetContentFields sorts the
     // fields with PriorityComparer) and lines 243-262 (PriorityComparer: by ElementPriorityAttribute.GetPriority, then
@@ -257,7 +263,7 @@ public sealed class LegacyPluginBridgeTests : IDisposable
 
         grid.LoadResource(new Prioritized());
 
-        PrioritizedNames(grid.Properties).Should().Equal(PrioritizedOrder);
+        RowNames(grid.Properties).Should().Equal(PrioritizedOrder);
     }
 
     [Fact]
@@ -268,9 +274,9 @@ public sealed class LegacyPluginBridgeTests : IDisposable
 
         grid.Properties.Select(p => p.Name).Should().Equal("Inner", "Items");
         var inner = grid.Properties.Single(p => p.Name == nameof(PrioritizedHolder.Inner));
-        PrioritizedNames(inner.Children).Should().Equal(PrioritizedOrder);
+        RowNames(inner.Children).Should().Equal(PrioritizedOrder);
         var element = grid.Properties.Single(p => p.Name == nameof(PrioritizedHolder.Items)).Children.Single();
-        PrioritizedNames(element.Children).Should().Equal(PrioritizedOrder);
+        RowNames(element.Children).Should().Equal(PrioritizedOrder);
     }
 
     [Fact]

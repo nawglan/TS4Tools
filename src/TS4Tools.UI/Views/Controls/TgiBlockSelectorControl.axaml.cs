@@ -128,31 +128,14 @@ public partial class TgiBlockSelectorControl : UserControl
     /// </remarks>
     private static string FormatTgiBlock(int index, object tgiBlock)
     {
-        // Handle different TGI block types
-        uint type = 0;
-        uint group = 0;
-        ulong instance = 0;
-
         // TgiParts finds the type, group and instance of a block type once and keeps them, and the grid formats a
-        // TGI value with it too. Reflection on each block is only the fallback for a block type that TgiParts does
-        // not take (other names or other number types).
-        var blockType = tgiBlock.GetType();
-        if (TgiParts.TryGet(blockType, out var parts))
-        {
-            (type, group, instance) = parts.Read(tgiBlock);
-            return $"[{index}] {GetResourceTypeName(type)} (0x{type:X8}:0x{group:X8}:0x{instance:X16})";
-        }
+        // TGI value with it too, so the two texts cannot differ. It takes every block type of the wrappers and of the
+        // legacy API (uint type, uint group, ulong instance). A block of another type shows as its own text.
+        if (!TgiParts.TryGet(tgiBlock.GetType(), out var parts))
+            return $"[{index}] {tgiBlock}";
 
-        var typeProp = blockType.GetProperty("Type") ?? blockType.GetProperty("ResourceType");
-        var groupProp = blockType.GetProperty("Group") ?? blockType.GetProperty("ResourceGroup");
-        var instanceProp = blockType.GetProperty("Instance");
-
-        if (typeProp != null) type = Convert.ToUInt32(typeProp.GetValue(tgiBlock), CultureInfo.InvariantCulture);
-        if (groupProp != null) group = Convert.ToUInt32(groupProp.GetValue(tgiBlock), CultureInfo.InvariantCulture);
-        if (instanceProp != null) instance = Convert.ToUInt64(instanceProp.GetValue(tgiBlock), CultureInfo.InvariantCulture);
-
-        var typeName = GetResourceTypeName(type);
-        return $"[{index}] {typeName} (0x{type:X8}:0x{group:X8}:0x{instance:X16})";
+        var (type, group, instance) = parts.Read(tgiBlock);
+        return $"[{index}] {GetResourceTypeName(type)} (0x{type:X8}:0x{group:X8}:0x{instance:X16})";
     }
 
     /// <summary>
