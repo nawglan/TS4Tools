@@ -62,11 +62,11 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
 
     /// <summary>
     /// Gets whether the grid cannot change the loaded object: its type (or a base type) carries
-    /// <see cref="ReadOnlyAttribute"/> with <c>true</c>. Then every row of every tree is read-only and no row offers a
-    /// list command (see the remarks of the class).
+    /// <see cref="ReadOnlyAttribute"/> with <c>true</c> (<see cref="PropertyItem.IsReadOnlyType"/>). Then every row of
+    /// every tree is read-only and no row offers a list command (see the remarks of the class). It is computed from
+    /// the loaded object, as the rows compute it, so that it cannot differ from what the rows do.
     /// </summary>
-    [ObservableProperty]
-    private bool _isReadOnly;
+    public bool IsReadOnly => _target is { } target && PropertyItem.IsReadOnlyType(target.GetType());
 
     public ObservableCollection<PropertyItem> Properties { get; } = [];
 
@@ -87,6 +87,7 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         UnsubscribeChangeSource();
         _target = resource;
+        OnPropertyChanged(nameof(IsReadOnly));
         TypeName = resource.GetType().Name;
         RefreshProperties();
         _changeSource = changeSource ?? resource as IResource;
@@ -108,6 +109,11 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
     /// <para>
     /// A change from outside is not an edit of the grid, so the refresh runs under <c>_refreshingRows</c> and raises
     /// no <see cref="PropertyValueChanged"/>. The main window learns of it from the wrapper itself.
+    /// </para>
+    /// <para>
+    /// Each row refreshes in place (<see cref="PropertyItem.RefreshAfterOutsideChange"/>): it keeps its child rows and
+    /// refreshes them, and adds or removes rows only where the shape of a list changed. So an edit in the other
+    /// editor does not collapse the expanded rows, move the selection or the focus, or build a long list again.
     /// </para>
     /// </remarks>
     private void OnChangeSourceChanged(object? sender, EventArgs e)
@@ -131,13 +137,6 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
         }
     }
 
-    /// <summary>
-    /// Gets whether a property grid cannot change an object of <paramref name="type"/>: the type or a base type carries
-    /// <see cref="ReadOnlyAttribute"/> with <c>true</c> (see the remarks of the class).
-    /// </summary>
-    internal static bool IsReadOnlyType(Type type) =>
-        type.GetCustomAttribute<ReadOnlyAttribute>(inherit: true)?.IsReadOnly == true;
-
     private void UnsubscribeChangeSource()
     {
         if (_changeSource == null) return;
@@ -157,13 +156,11 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
         if (_target == null)
         {
             TypeName = string.Empty;
-            IsReadOnly = false;
             return;
         }
 
         // Get all public instance properties
         var type = _target.GetType();
-        IsReadOnly = IsReadOnlyType(type);
         var properties = type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
             // An indexer has no value without arguments, as in PropertyItem.GetDisplayProperties.
             .Where(p => p.CanRead && p.GetIndexParameters().Length == 0 && !IsFilteredProperty(p))
@@ -174,13 +171,15 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
         {
             try
             {
-                var item = new PropertyItem(_target, prop, IsReadOnly);
+                var item = new PropertyItem(_target, prop);
                 PropertyChangedEventHandler handler = (_, e) =>
                 {
                     // PropertyItem raises Value only after a successful set on the target. A refresh of the other
                     // rows also raises Value, but it is not an edit. The edit is reported first, so that nothing the
                     // refresh does can hide it.
-                    if (e.PropertyName == nameof(PropertyItem.Value) && !_refreshingRows)
+                    // A write that a handler starts during a refresh holds the edit scope of its tree, so it is
+                    // reported also then.
+                    if (e.PropertyName == nameof(PropertyItem.Value) && (!_refreshingRows || item.IsEditing))
                     {
                         PropertyValueChanged?.Invoke(this, EventArgs.Empty);
                         RefreshOtherRows(item);
@@ -209,6 +208,9 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
     /// </summary>
     private void RefreshOtherRows(PropertyItem edited)
     {
+        // An edit can be reported during an outside refresh (see the handler of the rows): the flag of that refresh
+        // must stay set when this refresh ends.
+        bool wasRefreshing = _refreshingRows;
         _refreshingRows = true;
         try
         {
@@ -221,7 +223,7 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
         }
         finally
         {
-            _refreshingRows = false;
+            _refreshingRows = wasRefreshing;
         }
     }
 

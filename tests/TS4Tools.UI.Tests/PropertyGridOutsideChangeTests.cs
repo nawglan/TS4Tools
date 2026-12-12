@@ -162,7 +162,7 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         var editor = vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>().Subject;
         var entries = Row(vm, nameof(StblResource.Entries));
         entries.IsExpanded = true;
-        entries.Children.Should().ContainSingle();
+        var firstRow = entries.Children.Should().ContainSingle().Subject;
         var count = Show(Row(vm, nameof(StblResource.Count)));
         var summary = Show(entries);
 
@@ -172,16 +172,19 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
 
         count.Text.Should().Be("0x00000002");
         summary.Text.Should().Contain("2 items");
-        entries.Children.Should().HaveCount(2, "the child rows are built again from the list");
+        entries.Children.Should().HaveCount(2, "a row is added at the tail of the list");
+        entries.Children[0].Should().BeSameAs(firstRow, "the rows before the tail stay");
         entries.Children[1].Value.Should().Contain("second");
         entries.IsExpanded.Should().BeTrue();
 
+        // The cell of the editor replaces the entry at its index. The row of that index stays (so the expanded rows,
+        // the selection and the focus of the tree stay), and it shows the new entry: the grid refreshes in place.
         var firstEntry = Show(entries.Children[0]);
         editor.Entries[0].Value = "changed";
 
-        firstEntry.Row.Should().NotBeSameAs(entries.Children[0], "the child rows are built again");
-        entries.Children[0].Value.Should().Contain("changed");
-        entries.Children[0].Value.Should().NotContain("first");
+        firstEntry.Row.Should().BeSameAs(entries.Children[0], "a change that keeps the shape of the list creates no row");
+        firstEntry.Text.Should().Contain("changed");
+        firstEntry.Text.Should().NotContain("first");
         vm.CurrentPropertyGrid!.Properties.Should().Contain(entries, "the top-level rows stay");
     }
 
@@ -203,7 +206,9 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
 
         count.Text.Should().Be("0x00000002");
         valuesRaised.Raised.Should().BeGreaterThan(0, "the collection is the same object, but its content changed");
-        values.Children.Should().NotEqual(valueRows, "the child rows are built again from the collection");
+        values.Children.Should().HaveCount(2, "a row is added at the tail of the collection");
+        values.Children[0].Should().BeSameAs(valueRows[0], "the rows before the tail stay");
+        values.Children[1].Value.Should().Be("second", "the copy of the elements is read again");
     }
 
     [Fact]
@@ -236,6 +241,164 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
     #endregion
 
     #region The grid and its change source
+
+    /// <summary>Every row of <paramref name="grid"/> down to <paramref name="depth"/> levels; builds the child rows.</summary>
+    private static HashSet<PropertyItem> AllRows(PropertyGridViewModel grid, int depth = 4)
+    {
+        var rows = new HashSet<PropertyItem>(ReferenceEqualityComparer.Instance);
+        void Walk(PropertyItem row, int level)
+        {
+            rows.Add(row);
+            if (level >= depth || !row.HasChildren) return;
+            foreach (var child in row.Children) Walk(child, level + 1);
+        }
+        foreach (var row in grid.Properties) Walk(row, 1);
+        return rows;
+    }
+
+    [Fact]
+    public void OutsideChange_KeepsTheExpandedRows_AtTwoLevels_AndShowsADeepValue()
+    {
+        var resource = new CountingResource();
+        using var grid = new PropertyGridViewModel();
+        grid.LoadResource(resource);
+        var nested = Row(grid, nameof(CountingResource.Nested));
+        nested.IsExpanded = true;
+        var leaf = Child(nested, nameof(Inner.Leaf));
+        leaf.IsExpanded = true;
+        var leafValue = Show(Child(leaf, nameof(Leaf.Value)));
+        var leaves = Child(nested, nameof(Inner.Leaves));
+        leaves.IsExpanded = true;
+        var leavesFirst = leaves.Children[0];
+        leavesFirst.IsExpanded = true;
+        var elements = Row(grid, nameof(CountingResource.Elements));
+        elements.IsExpanded = true;
+        var element = elements.Children[0];
+        element.IsExpanded = true;
+        var elementValue = Show(Child(element, nameof(Leaf.Value)));
+        var nestedShown = Show(nested);
+
+        resource.Nested.Leaf.Value = 7;
+        resource.Elements[0].Value = 8;
+        resource.RaiseChanged();
+
+        Child(nested, nameof(Inner.Leaf)).Should().BeSameAs(leaf);
+        Child(nested, nameof(Inner.Leaves)).Should().BeSameAs(leaves);
+        leaves.Children[0].Should().BeSameAs(leavesFirst);
+        elements.Children[0].Should().BeSameAs(element);
+        new[] { nested, leaf, leaves, leavesFirst, elements, element }.Should().OnlyContain(r => r.IsExpanded);
+        leafValue.Row.Should().BeSameAs(Child(leaf, nameof(Leaf.Value)));
+        leafValue.Text.Should().Be("0x00000007", "a row deep in the tree shows the value that the other editor wrote");
+        elementValue.Text.Should().Be("0x00000008");
+        nestedShown.Raised.Should().Be(1, "a child does not make its parent raise again during the refresh");
+    }
+
+    [Fact]
+    public void OutsideChange_WithNoShapeChange_CreatesNoRow()
+    {
+        var resource = new CountingResource();
+        using var grid = new PropertyGridViewModel();
+        grid.LoadResource(resource);
+        var before = AllRows(grid);
+
+        resource.Nested.Leaf.Value = 3;
+        resource.Nested.Leaves[1].Value = 4;
+        resource.Elements[1].Value = 5;
+        resource.Number = 6;
+
+        AllRows(grid).SetEquals(before).Should().BeTrue("no row was created or replaced");
+    }
+
+    [Fact]
+    public void OutsideChange_ListGrowsAndShrinksInPlace_OnlyAtTheTail()
+    {
+        var resource = new CountingResource();
+        using var grid = new PropertyGridViewModel();
+        grid.LoadResource(resource);
+        var elements = Row(grid, nameof(CountingResource.Elements));
+        var first = elements.Children[0];
+        var second = elements.Children[1];
+        var summary = Show(elements);
+
+        resource.Elements.Add(new Leaf { Value = 3 });
+        resource.RaiseChanged();
+
+        summary.Text.Should().Contain("3 items");
+        elements.Children.Should().HaveCount(3);
+        elements.Children[0].Should().BeSameAs(first);
+        elements.Children[1].Should().BeSameAs(second);
+        Child(elements.Children[2], nameof(Leaf.Value)).Value.Should().Be("0x00000003");
+
+        resource.Elements.RemoveAt(2);
+        resource.RaiseChanged();
+
+        summary.Text.Should().Contain("2 items");
+        elements.Children.Should().Equal(first, second);
+
+        // A removal at the front moves the elements: the row of index 0 stays and shows the element now at index 0.
+        var firstChild = Child(first, nameof(Leaf.Value));
+        resource.Elements.RemoveAt(0);
+        resource.RaiseChanged();
+
+        elements.Children.Should().Equal(first);
+        Child(first, nameof(Leaf.Value)).Value.Should().Be("0x00000002");
+        Child(first, nameof(Leaf.Value)).Should().NotBeSameAs(firstChild, "another element object gets its own rows");
+    }
+
+    [Fact]
+    public void OutsideChange_ElementReplacedAtAnIndex_TheRowShowsTheNewElement()
+    {
+        var resource = new CountingResource();
+        using var grid = new PropertyGridViewModel();
+        grid.LoadResource(resource);
+        var elements = Row(grid, nameof(CountingResource.Elements));
+        var first = Show(elements.Children[0]);
+        var firstValue = Child(first.Row, nameof(Leaf.Value));
+
+        resource.Elements[0] = new Leaf { Value = 9 };
+        resource.RaiseChanged();
+
+        elements.Children[0].Should().BeSameAs(first.Row);
+        first.Raised.Should().Be(1);
+        Child(first.Row, nameof(Leaf.Value)).Value.Should().Be("0x00000009");
+        firstValue.IsDisposed.Should().BeTrue("the rows of the old element object are gone");
+    }
+
+    [Fact]
+    public void OutsideChange_AnEditThatAHandlerStartsDuringTheRefresh_IsReported()
+    {
+        var resource = new CountingResource();
+        using var grid = new PropertyGridViewModel();
+        grid.LoadResource(resource);
+        var edits = 0;
+        void OnEdit(object? sender, EventArgs e) => edits++;
+        grid.PropertyValueChanged += OnEdit;
+        var nested = Row(grid, nameof(CountingResource.Nested));
+        var number = Child(nested, nameof(Inner.Number));
+        var leafValue = Child(Child(nested, nameof(Inner.Leaf)), nameof(Leaf.Value));
+        var written = false;
+        void OnLeafValue(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName != nameof(PropertyItem.Value) || written) return;
+            written = true;
+            number.Value = "0x00000005";
+        }
+        leafValue.PropertyChanged += OnLeafValue;
+        try
+        {
+            resource.Nested.Leaf.Value = 1;
+            resource.RaiseChanged();
+        }
+        finally
+        {
+            leafValue.PropertyChanged -= OnLeafValue;
+            grid.PropertyValueChanged -= OnEdit;
+        }
+
+        written.Should().BeTrue();
+        resource.Nested.Number.Should().Be(5);
+        edits.Should().Be(1, "the write of the handler is an edit of the grid");
+    }
 
     [Fact]
     public void OutsideChange_RefreshesTheRows_WithNoEditOfTheGrid()
@@ -441,6 +604,46 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
 
     #endregion
 
+    #region Writes through a disposed row
+
+    [Fact]
+    public void DisposedRow_WritesNothing()
+    {
+        // A control that awaited (a file picker, an external hex editor) can write after the grid was closed. The
+        // write would go into a wrapper that nothing reads, so a disposed row refuses it.
+        var holder = new WritableHolder();
+        var grid = new PropertyGridViewModel();
+        grid.LoadResource(holder);
+        var edits = 0;
+        void OnEdit(object? sender, EventArgs e) => edits++;
+        grid.PropertyValueChanged += OnEdit;
+        var number = Row(grid, nameof(WritableHolder.Number));
+        var flag = Row(grid, nameof(WritableHolder.Flag));
+        var bytes = Row(grid, nameof(WritableHolder.Bytes));
+        var items = Row(grid, nameof(WritableHolder.Items));
+        var element = items.Children[0];
+
+        grid.Dispose();
+
+        number.IsDisposed.Should().BeTrue();
+        element.IsDisposed.Should().BeTrue();
+        number.Value = "0x00000009";
+        flag.BoolValue = true;
+        bytes.BinaryData = [7, 7];
+        items.AddItem();
+        element.RemoveItem();
+        element.Value = "0x00000009";
+
+        holder.Number.Should().Be(1);
+        holder.Flag.Should().BeFalse();
+        holder.Bytes.Should().Equal(1);
+        holder.Items.Should().Equal(1, 2);
+        edits.Should().Be(0);
+        grid.PropertyValueChanged -= OnEdit;
+    }
+
+    #endregion
+
     #region Issue #231 point 2: no view of a disposed grid
 
     [Fact]
@@ -596,6 +799,31 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         public int Y { get; set; }
     }
 
+    public sealed class Inner
+    {
+        public int Number { get; set; }
+
+        public Leaf Leaf { get; set; } = new();
+
+        public List<Leaf> Leaves { get; } = [new(), new()];
+    }
+
+    public sealed class Leaf
+    {
+        public int Value { get; set; }
+    }
+
+    private sealed class WritableHolder
+    {
+        public int Number { get; set; } = 1;
+
+        public bool Flag { get; set; }
+
+        public byte[] Bytes { get; set; } = [1];
+
+        public List<int> Items { get; } = [1, 2];
+    }
+
     private sealed class PlainHolder
     {
         public int Number { get; set; }
@@ -645,6 +873,10 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         }
 
         public List<int> Items { get; } = [1];
+
+        public Inner Nested { get; } = new();
+
+        public List<Leaf> Elements { get; } = [new() { Value = 1 }, new() { Value = 2 }];
 
         public void AddItemOutside(int value)
         {

@@ -333,8 +333,9 @@ public sealed class PropertyGridReadOnlyTests
     public Task BinaryEditor_OffersImportAndEditOnlyOnAWritableRow(bool gridIsReadOnly) =>
         HeadlessSession.RunAsync<HeadlessSession.PlainApp>(() =>
         {
-            var row = new PropertyItem(new BytesHolder(), typeof(BytesHolder).GetProperty(nameof(BytesHolder.Bytes))!,
-                gridIsReadOnly);
+            // The row reads the read-only mark of the type of its target itself.
+            object holder = gridIsReadOnly ? new MarkedHolder() : new BytesHolder();
+            var row = new PropertyItem(holder, holder.GetType().GetProperty(nameof(BytesHolder.Bytes))!);
             var control = new BinaryPropertyEditorControl { DataContext = row };
 
             control.FindControl<Button>("ImportButton")!.IsEnabled.Should().Be(!gridIsReadOnly);
@@ -351,8 +352,8 @@ public sealed class PropertyGridReadOnlyTests
     public Task TgiBlockSelector_OffersTheChoiceOnlyOnAWritableRow(bool gridIsReadOnly) =>
         HeadlessSession.RunAsync<HeadlessSession.PlainApp>(() =>
         {
-            var holder = new MarkedHolder();
-            var row = new PropertyItem(holder, typeof(MarkedHolder).GetProperty(nameof(MarkedHolder.BlockIndex))!, gridIsReadOnly);
+            object holder = gridIsReadOnly ? new MarkedHolder() : new UnmarkedBlockHolder();
+            var row = new PropertyItem(holder, holder.GetType().GetProperty(nameof(MarkedHolder.BlockIndex))!);
             var control = new TgiBlockSelectorControl { DataContext = row };
 
             control.FindControl<ComboBox>("TgiComboBox")!.IsEnabled.Should().Be(!gridIsReadOnly);
@@ -362,6 +363,53 @@ public sealed class PropertyGridReadOnlyTests
     private sealed class BytesHolder
     {
         public byte[] Bytes { get; set; } = [1, 2];
+    }
+
+    private sealed class UnmarkedBlockHolder
+    {
+        [TgiBlockIndex(nameof(Blocks))]
+        public int BlockIndex { get; set; }
+
+        public List<ResourceKey> Blocks { get; set; } = [new(1, 2, 3), new(4, 5, 6)];
+    }
+
+    [Fact]
+    public void PropertyItem_ReadsTheReadOnlyMarkOfItsTarget()
+    {
+        // No caller can make a writable tree for a marked type: the only public constructor reads the mark.
+        var marked = new MarkedHolder();
+        var row = new PropertyItem(marked, typeof(MarkedHolder).GetProperty(nameof(MarkedHolder.Number))!);
+        row.IsTreeReadOnly.Should().BeTrue();
+        row.Value = "0x00000005";
+        marked.Number.Should().Be(1);
+
+        var subclass = new MarkedSubclass();
+        new PropertyItem(subclass, typeof(MarkedSubclass).GetProperty(nameof(MarkedSubclass.Extra))!)
+            .IsTreeReadOnly.Should().BeTrue("the mark of a base type counts");
+        new PropertyItem(new UnmarkedHolder(), typeof(UnmarkedHolder).GetProperty(nameof(UnmarkedHolder.Number))!)
+            .IsTreeReadOnly.Should().BeFalse();
+        PropertyItem.IsReadOnlyType(typeof(MarkedSubclass)).Should().BeTrue();
+    }
+
+    [Fact]
+    public void Grid_IsReadOnly_FollowsTheLoadedObject()
+    {
+        using var grid = new PropertyGridViewModel();
+        var raised = new List<string?>();
+        PropertyChangedEventHandler onChanged = (_, e) => raised.Add(e.PropertyName);
+        grid.PropertyChanged += onChanged;
+
+        grid.LoadResource(new MarkedHolder());
+        grid.IsReadOnly.Should().BeTrue();
+        raised.Should().Contain(nameof(PropertyGridViewModel.IsReadOnly));
+
+        raised.Clear();
+        grid.LoadResource(new UnmarkedHolder());
+        grid.IsReadOnly.Should().BeFalse();
+        raised.Should().Contain(nameof(PropertyGridViewModel.IsReadOnly));
+        typeof(PropertyGridViewModel).GetProperty(nameof(PropertyGridViewModel.IsReadOnly))!.SetMethod
+            .Should().BeNull("no caller can set it apart from the rows");
+        grid.PropertyChanged -= onChanged;
     }
 
     #endregion
