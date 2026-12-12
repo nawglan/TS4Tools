@@ -116,13 +116,13 @@ public sealed class ShellHelperTests : IDisposable
     public void FolderThatCannotBeListed_HasNoHelpers_IsNotReadAgain_AndReloadFindsThem()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "the listing is blocked with a Unix folder mode");
-        Assert.SkipWhen(Environment.IsPrivilegedProcess, "a privileged user can list any folder");
         File.WriteAllText(Path.Combine(_folder, "a.helper"), "ResourceType: *\nCommand: c\n");
         var manager = new HelperManager(_folder);
         var original = File.GetUnixFileMode(_folder);
         try
         {
             File.SetUnixFileMode(_folder, UnixFileMode.None);
+            FileSystemTestSetups.SkipUnlessUnlistable(_folder);
 
             manager.GetHelpersForResource(1, 0, 1, null).Should().BeEmpty();
 
@@ -143,13 +143,13 @@ public sealed class ShellHelperTests : IDisposable
     public void Reload_OfFolderThatCannotBeListed_DoesNotThrow_AndStaysLoaded()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "the listing is blocked with a Unix folder mode");
-        Assert.SkipWhen(Environment.IsPrivilegedProcess, "a privileged user can list any folder");
         File.WriteAllText(Path.Combine(_folder, "a.helper"), "ResourceType: *\nCommand: c\n");
         var manager = new HelperManager(_folder);
         var original = File.GetUnixFileMode(_folder);
         try
         {
             File.SetUnixFileMode(_folder, UnixFileMode.None);
+            FileSystemTestSetups.SkipUnlessUnlistable(_folder);
 
             manager.Reload();
             File.SetUnixFileMode(_folder, original);

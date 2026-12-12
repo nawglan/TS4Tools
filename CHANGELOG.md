@@ -405,8 +405,12 @@ Application (`TS4Tools.UI`) and wrappers (`TS4Tools.Wrappers`), the property gri
   the SimData editor also kept showing the old value, and the next cell edit wrote the grid change with it (#262).
 - The wrapper classes of these types carry `[System.ComponentModel.ReadOnly(true)]`: `SimDataResource`,
   `SwarmContainerResource` (so `EffectsResource` and `EffectsLibraryResource`), `ImageResource`, `RleResource`,
-  `ThumbnailResource`, and the 33 other wrappers whose `Serialize` returns the stored bytes. The data and the API of
-  these wrappers do not change. A property grid outside TS4Tools that reads the attribute also shows them read-only.
+  `ThumbnailResource`, and the 33 other wrappers whose `Serialize` returns the stored bytes. On a wrapper class the
+  attribute means: no public property setter of the type, at any depth, and no list edit in place changes the data
+  that the wrapper writes. It does not say that the data cannot change: methods such as `ImageResource.SetImageData`
+  still replace it. The data and the API of these wrappers do not change. A property grid outside TS4Tools that reads
+  the attribute also shows them read-only. The attribute is for a type: a wrapper that writes the stored bytes for
+  some objects only (`RigResource` for the Granny formats, which the game does not use) does not carry it.
 
 ## 0.5.0
 

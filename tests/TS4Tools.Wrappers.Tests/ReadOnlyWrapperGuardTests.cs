@@ -6,11 +6,24 @@ using ReadOnlyAttribute = System.ComponentModel.ReadOnlyAttribute;
 namespace TS4Tools.Wrappers.Tests;
 
 /// <summary>
-/// A wrapper whose writer only returns the bytes that it read carries <see cref="ReadOnlyAttribute"/> with
-/// <c>true</c>, so that the property grid of the application offers no edit that would never be saved (issue #262
-/// point 2). And a wrapper with the attribute has such a writer, except the listed exceptions.
+/// Guards the <see cref="ReadOnlyAttribute"/> mark of the wrappers. The mark means: no change that a property grid can
+/// make to an object of the type reaches the data that the wrapper writes. A property grid changes an object through
+/// the public setters of its properties, at any depth, and through list edits in place. So the property grid of the
+/// application offers no edit for a marked type, because the edit would be shown and never saved (issue #262 point 2).
 /// </summary>
 /// <remarks>
+/// <para>
+/// The mark is not a statement about the writer, and it does not say that the data of the wrapper cannot change. A
+/// method that replaces the stored bytes (for example <c>ImageResource.SetImageData</c> or
+/// <c>RleResource.ImportToRle</c>) does not count, because a property grid calls no method.
+/// </para>
+/// <para>
+/// The guard cannot test that meaning directly, so it finds candidates by the form of the writer: a writer that only
+/// returns a stored field writes nothing of the model, so no property edit reaches its data, unless a setter replaces
+/// that field. Each candidate must carry the mark or be listed in <see cref="UnmarkedStoredBytesWriters"/> with the
+/// setter that makes a grid edit reach the data. Each marked type must be a candidate or be listed in
+/// <see cref="MarkedWithAModelWriter"/> with the reason that a grid edit does not reach the data.
+/// </para>
 /// <para>
 /// The guard reads the IL of the <c>Serialize</c> method that each wrapper type uses, not its source text. A text
 /// guard sees only the forms that its pattern names (<c>=&gt; _raw;</c>), and misses a block body
@@ -18,7 +31,21 @@ namespace TS4Tools.Wrappers.Tests;
 /// of those. The guard accepts only this sequence, with <c>nop</c> skipped: load <c>this</c>, load one field, an
 /// optional call of <c>op_Implicit</c> (a <c>byte[]</c> field converted to <c>ReadOnlyMemory&lt;byte&gt;</c>), the
 /// optional store, branch and load of a local that a Debug build adds for a block body, and return. Any other
-/// instruction means that the writer does more, so the wrapper is not one of this kind.
+/// instruction means that the writer does more, so the wrapper is not a candidate.
+/// </para>
+/// <para>
+/// What the guard does not find, and the mark cannot state, because the mark is for a type and not for one object:
+/// <list type="bullet">
+/// <item>A writer that returns the stored bytes for some objects only. <c>RigResource</c> returns them for the two
+/// Granny formats and writes its model for the Clear format. Its property grid stays writable, and a grid edit of a
+/// Granny rig would not be saved. All 19,244 rigs of the game install that was measured on 2026-12-11 are in the
+/// Clear format.</item>
+/// <item>A writer that returns the stored bytes when the data did not parse (<c>BoneResource</c>,
+/// <c>GeomListResource</c>, <c>ClipResource</c>, <c>StyleLookResource</c>). The model of such an object is empty.</item>
+/// <item>A writer that returns the stored bytes through a call that is not <c>op_Implicit</c>, for example
+/// <c>=&gt; RawData</c>. No wrapper has that form.</item>
+/// </list>
+/// If one of these becomes a real case, the property grid needs a signal for one object, not a mark of the type.
 /// </para>
 /// <para>
 /// Legacy has no counterpart: the legacy grid decides only by "the property has no setter"
@@ -37,6 +64,14 @@ public sealed class ReadOnlyWrapperGuardTests
         // nothing, so a grid edit would not be saved.
         [typeof(SimDataResource)] = "a grid edit does not mark the resource changed",
     };
+
+    /// <summary>
+    /// Wrappers whose writer only returns a stored field and that must not carry the attribute, with the reason: a
+    /// public property setter replaces that field, so a property grid edit of it is saved. No wrapper is of this kind
+    /// today (<c>ImageResource</c>, <c>RleResource</c> and <c>ThumbnailResource</c> replace the field through methods
+    /// only). Add a wrapper here when it gets such a setter, and remove its attribute.
+    /// </summary>
+    private static readonly Dictionary<Type, string> UnmarkedStoredBytesWriters = [];
 
     private static IEnumerable<Type> WrapperTypes() =>
         typeof(SimDataResource).Assembly.GetTypes()
@@ -114,35 +149,58 @@ public sealed class ReadOnlyWrapperGuardTests
     }
 
     /// <summary>
-    /// Every wrapper whose writer only returns the stored bytes carries the attribute. If this fails for a new wrapper,
-    /// add <c>[ReadOnly(true)]</c> to it with a comment line, or make its writer write from its model.
+    /// Every wrapper whose writer only returns a stored field carries the attribute, or is listed in
+    /// <see cref="UnmarkedStoredBytesWriters"/>.
     /// </summary>
     [Fact]
-    public void EveryStoredBytesWriter_IsMarkedReadOnly()
+    public void EveryStoredBytesWriter_IsMarkedReadOnlyOrIsAListedException()
     {
         var unmarked = WrapperTypes()
-            .Where(t => OnlyReturnsAField(SerializeOf(t)) && !IsMarkedReadOnly(t))
+            .Where(t => OnlyReturnsAField(SerializeOf(t)) && !IsMarkedReadOnly(t)
+                && !UnmarkedStoredBytesWriters.ContainsKey(t))
             .Select(t => t.FullName)
             .ToList();
 
-        unmarked.Should().BeEmpty("a property grid edit of such a wrapper would be shown and never saved");
+        unmarked.Should().BeEmpty(
+            "the writer of such a wrapper writes nothing of its model. If no public property setter of the type "
+            + "changes the stored bytes, a property grid edit would be shown and never saved: add [ReadOnly(true)] to "
+            + "the type with a comment line. If a public property setter does replace the stored bytes, a grid edit "
+            + "of that property is saved: list the type in UnmarkedStoredBytesWriters with that setter as the reason");
     }
 
     /// <summary>
-    /// A wrapper with the attribute writes only its stored bytes, or it is a listed exception. If this fails, the
-    /// wrapper now writes from its model: remove the attribute, so that the property grid can edit it again.
+    /// A wrapper with the attribute has a writer that only returns a stored field, or it is listed in
+    /// <see cref="MarkedWithAModelWriter"/>.
     /// </summary>
     [Fact]
     public void EveryMarkedWrapper_WritesOnlyTheStoredBytesOrIsAListedException()
     {
-        var marked = WrapperTypes().Where(IsMarkedReadOnly).ToList();
-        marked.Should().Contain(MarkedWithAModelWriter.Keys);
-
-        var wrong = marked
-            .Where(t => !OnlyReturnsAField(SerializeOf(t)) && !MarkedWithAModelWriter.ContainsKey(t))
+        var wrong = WrapperTypes()
+            .Where(t => IsMarkedReadOnly(t) && !OnlyReturnsAField(SerializeOf(t))
+                && !MarkedWithAModelWriter.ContainsKey(t))
             .Select(t => t.FullName)
             .ToList();
 
-        wrong.Should().BeEmpty("the attribute takes the property grid away from a wrapper that could save its edits");
+        wrong.Should().BeEmpty(
+            "the writer of such a wrapper writes from its model, so the attribute can take the property grid away "
+            + "from edits that would be saved. If a property grid edit now reaches the written data, remove the "
+            + "attribute. If it does not (as for SimData), list the type in MarkedWithAModelWriter with the reason");
+    }
+
+    /// <summary>
+    /// An entry of an exception list that no longer is an exception must go, so that the lists stay true.
+    /// </summary>
+    [Fact]
+    public void TheExceptionLists_HoldOnlyRealExceptions()
+    {
+        MarkedWithAModelWriter.Keys
+            .Where(t => !IsMarkedReadOnly(t) || OnlyReturnsAField(SerializeOf(t)))
+            .Select(t => t.FullName)
+            .Should().BeEmpty("each entry is a marked wrapper whose writer can write from the model");
+
+        UnmarkedStoredBytesWriters.Keys
+            .Where(t => IsMarkedReadOnly(t) || !OnlyReturnsAField(SerializeOf(t)))
+            .Select(t => t.FullName)
+            .Should().BeEmpty("each entry is an unmarked wrapper whose writer only returns a stored field");
     }
 }

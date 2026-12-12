@@ -240,7 +240,6 @@ public sealed class ShellStartupTests : IDisposable
     {
         // Issue 231: the preload of the helpers threw for such a folder, so the startup stopped before the check.
         Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
-        Assert.SkipWhen(Environment.IsPrivilegedProcess, "a privileged user can list any folder");
         var folder = Path.Combine(Path.GetTempPath(), "ts4tools-startup-helpers-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         var calls = 0;
@@ -254,6 +253,10 @@ public sealed class ShellStartupTests : IDisposable
         try
         {
             File.SetUnixFileMode(folder, UnixFileMode.None);
+
+            // Without this, the test passes with no test of the fix when the folder can still be listed (a
+            // privileged process, or a file system that ignores the mode): the preload then has nothing to catch.
+            FileSystemTestSetups.SkipUnlessUnlistable(folder);
 
             await vm.Invoking(v => v.RunStartupAsync([])).Should().NotThrowAsync();
         }
