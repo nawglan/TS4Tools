@@ -177,6 +177,16 @@ public sealed class HelperManager
     /// </summary>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pi Extras/Helpers/Helpers.cs lines 21-84
+    /// Legacy calls <c>Directory.GetFiles(folder, "*.helper")</c> (line 31) with no catch, so a folder that
+    /// cannot be listed (or a missing one) throws out of its one-time setup.
+    /// Planned difference from legacy: this port loads the helpers lazily, on each selection and at startup. A
+    /// throw here would repeat on each selection (<c>_loaded</c> stays false) and would stop the startup steps
+    /// after it. So a folder that cannot be listed is treated like a folder that does not exist: no helpers,
+    /// one line in Debug, and the folder is not read again until <see cref="Reload"/>. The listing is made
+    /// complete first, because <c>EnumerateFiles</c> is lazy and can fail in the middle. Then no helper is
+    /// kept from a failed listing, the same as for a missing folder. Only errors of the file system and of
+    /// access rights are caught (a folder that is removed after the check is a <c>DirectoryNotFoundException</c>,
+    /// which is an <c>IOException</c>).
     /// </remarks>
     private void LoadHelpers()
     {
@@ -188,7 +198,18 @@ public sealed class HelperManager
             return;
         }
 
-        foreach (var file in Directory.EnumerateFiles(_helpersFolder, "*.helper"))
+        List<string> files;
+        try
+        {
+            files = Directory.EnumerateFiles(_helpersFolder, "*.helper").ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Helpers folder cannot be listed: {_helpersFolder}: {ErrorText.Of(ex)}");
+            return;
+        }
+
+        foreach (var file in files)
         {
             try
             {

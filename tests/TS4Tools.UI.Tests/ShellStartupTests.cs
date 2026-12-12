@@ -235,6 +235,38 @@ public sealed class ShellStartupTests : IDisposable
     }
 
     [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task Startup_HelpersFolderCannotBeListed_StillChecksForUpdates()
+    {
+        // Issue 231: the preload of the helpers threw for such a folder, so the startup stopped before the check.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
+        Assert.SkipWhen(Environment.IsPrivilegedProcess, "a privileged user can list any folder");
+        var folder = Path.Combine(Path.GetTempPath(), "ts4tools-startup-helpers-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var calls = 0;
+        var vm = CreateViewModel(new AppSettings { AutoCheckForUpdates = true });
+        vm.HelperPrograms = new HelperManager(folder);
+        vm.StartupUpdateCheck = _ =>
+        {
+            calls++;
+            return Task.FromResult<UpdateCheckResult?>(null);
+        };
+        try
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.None);
+
+            await vm.Invoking(v => v.RunStartupAsync([])).Should().NotThrowAsync();
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Directory.Delete(folder);
+        }
+
+        calls.Should().Be(1);
+    }
+
+    [Fact]
     public async Task Startup_FailingUpdateCheck_DoesNotThrow()
     {
         var vm = CreateViewModel();

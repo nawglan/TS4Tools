@@ -354,11 +354,11 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
 
     [Fact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
-    public async Task Select_TheHelperLookupFails_TheEditorIsShown_AndTheStatusSaysWhy()
+    public async Task Select_TheHelpersFolderCannotBeListed_TheEditorIsShown_AndTheStatusHasNoError()
     {
-        // The helpers are looked up after the editor of the resource is on screen, and a failure of the lookup must
-        // leave that editor. If it cleared the editor, a Helpers folder that cannot be listed would make every
-        // resource impossible to view.
+        // A Helpers folder that cannot be listed is treated like a missing folder (issue 231): no helpers, and no
+        // "Error loading resource" status while the editor shows the resource. Before the fix the lookup threw,
+        // on each selection.
         Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
         ResourceKey good = new(0x12345678, 0, 0x1000);
         var path = await CreateDamagedPackageFileAsync([good]);
@@ -380,18 +380,18 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
             File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
 
-        vm.StatusMessage.Should().StartWith("Error loading resource: ");
+        vm.StatusMessage.Should().NotStartWith("Error loading resource");
         vm.EditorContent.Should().NotBeNull("the editor of the resource loaded correctly");
         vm.CurrentEditorViewModel.Should().NotBeNull();
+        vm.HasHelpers.Should().BeFalse("the folder gave no helpers");
     }
 
     [Fact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
-    public async Task ReplaceResource_TheHelperLookupFails_TheEditorShowsTheNewData_AndTheStatusSaysSo()
+    public async Task ReplaceResource_TheHelpersFolderCannotBeListed_TheEditorShowsTheNewData_AndTheStatusHasNoNote()
     {
-        // The helpers are looked up after the editor of the new data is on screen, and a failure of the lookup leaves
-        // that editor. The status must say so: "The editor could not load the new data" would be false, and with a
-        // Helpers folder that cannot be listed it would follow every change of the selected resource.
+        // A Helpers folder that cannot be listed gives no helpers and no failure (issue 231), so the status has no
+        // note about a property grid or helpers that could not be loaded.
         Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
         ResourceKey good = new(0x12345678, 0, 0x1000);
         var path = await CreateDamagedPackageFileAsync([good]);
@@ -418,8 +418,7 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
             File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
 
-        vm.StatusMessage.Should().StartWith(
-            "Replaced with 3 bytes. The editor shows the new data, but its property grid or helpers could not be loaded: ");
+        vm.StatusMessage.Should().StartWith("Replaced with 3 bytes").And.NotContain("could not be loaded");
         vm.IsPackageDirty.Should().BeTrue();
         vm.EditorContent.Should().NotBeNull("the editor of the new data loaded correctly");
         vm.CurrentEditorViewModel.Should().NotBeNull();
