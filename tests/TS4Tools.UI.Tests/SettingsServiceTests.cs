@@ -128,29 +128,26 @@ public sealed class SettingsServiceTests : IDisposable
     [Fact]
     public async Task InitializeAsync_WithAnInstance_LoadsTheFileOfThatInstance()
     {
-        // The instance of the test process has its own file. InitializeAsync must read that file, and keep the
-        // instance, and must not fall back to the default path.
-        var before = SettingsService.Instance;
-        var path = before.SettingsPath;
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        // InitializeAsync must read the file of the installed instance and keep that instance. It must not fall
+        // back to the default path. The test installs an instance of its own over a file in its own temp folder: it
+        // writes no file whose path comes from the guard of the test process, so a broken guard cannot make it
+        // write or delete the settings file of the user.
+        var installed = SettingsService.Instance;
+        var own = SettingsService.CreateForTesting(SettingsPath);
+        await File.WriteAllTextAsync(SettingsPath,
+            JsonSerializer.Serialize(new AppSettings { Bookmarks = ["initialize-marker"] }));
+        SettingsService.UseInstanceForTesting(own);
         try
         {
-            await File.WriteAllTextAsync(path,
-                JsonSerializer.Serialize(new AppSettings { Bookmarks = ["initialize-marker"] }));
-
             await SettingsService.InitializeAsync();
 
-            SettingsService.Instance.Should().BeSameAs(before);
-            SettingsService.Instance.SettingsPath.Should().Be(path);
-            Path.GetFullPath(path).Should().StartWith(
-                Path.TrimEndingDirectorySeparator(Path.GetFullPath(TestAssemblySetup.SettingsFolder))
-                + Path.DirectorySeparatorChar);
-            SettingsService.Instance.Settings.Bookmarks.Should().Contain("initialize-marker");
+            SettingsService.Instance.Should().BeSameAs(own);
+            own.SettingsPath.Should().Be(SettingsPath);
+            own.Settings.Bookmarks.Should().Equal("initialize-marker");
         }
         finally
         {
-            File.Delete(path);
-            await SettingsService.InitializeAsync();
+            SettingsService.UseInstanceForTesting(installed);
         }
     }
 
