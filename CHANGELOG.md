@@ -478,6 +478,9 @@ Wrappers (`TS4Tools.Wrappers`), the SimData writer and text resources whose byte
   which destroyed the resource. A state machine (`0x02D5DF13`) in the binary form is such a resource, and so is
   text in a one-byte encoding such as Windows-1252 with a letter outside ASCII. To give such a resource new content,
   replace the resource: `package.ReplaceResource(entry, new TextResource(entry.Key, bytes))`.
+- A `StyleLookResource` whose data did not parse refuses an edit: after a change of one of its properties, a read of
+  `Data` throws `InvalidOperationException`, as for a BONE, GEOM list or CLIP resource of that kind. 0.5.0 took the
+  change and wrote the stored bytes.
 - The setter of `TextResource.Text` throws `ArgumentNullException` for null. 0.5.0 took null, and the next read of
   `Text` or `Data` failed.
 - `ts4tools scan --roundtrip` also runs the writer of a wrapper that returns its stored bytes until an edit

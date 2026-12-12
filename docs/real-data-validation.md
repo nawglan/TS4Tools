@@ -16,8 +16,8 @@ Which writer the check runs (issue #264):
   the output. `SimDataWriterRealDataTests` edits one cell of each SimData resource and makes sure that no other byte
   changes.
 - A wrapper whose `Data` only returns the stored bytes has no writer to check (the wrappers that carry
-  `[ReadOnly(true)]`, except SimData). The same holds for data that a wrapper could not parse: the wrapper returns
-  the stored bytes and refuses each edit.
+  `[ReadOnly(true)]`, except SimData). The same holds for data that a wrapper could not parse and keeps (BONE, GEOM
+  list, CLIP, StyleLook and RCOL resources): the wrapper returns the stored bytes and refuses each edit.
 
 Regenerate with
 

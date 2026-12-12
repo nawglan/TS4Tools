@@ -32,6 +32,41 @@ public class StyleLookResourceTests
         resource.IsValid.Should().BeFalse();
     }
 
+    /// <summary>
+    /// Data that did not parse is written back as stored. An edit of a field would be lost by that, so it is
+    /// refused when the data is read for a write (issue #264). Before, the edit was lost with no message.
+    /// </summary>
+    [Fact]
+    public void DataThatDidNotParse_IsWrittenAsStored_AndAnEditIsRefused()
+    {
+        byte[] stored = [0x0A, 0x00, 0x00, 0x00, 1, 2, 3, 4, 5, 6];
+        var resource = new StyleLookResource(new ResourceKey(StyleLookResource.TypeId, 0, 1), stored);
+        resource.IsValid.Should().BeFalse();
+        resource.Data.ToArray().Should().Equal(stored);
+
+        uint old = resource.NameHash;
+        resource.NameHash = old + 5;
+
+        var read = () => resource.Data;
+        read.Should().Throw<InvalidOperationException>().WithMessage("*could not be parsed*cannot be edited*");
+
+        resource.NameHash = old;
+        resource.Data.ToArray().Should().Equal(stored, "the edit was set back, so nothing is lost");
+    }
+
+    /// <summary>An edit of a list of such a resource is refused too: the guard compares the whole state.</summary>
+    [Fact]
+    public void DataThatDidNotParse_AnEditOfANameIsRefused()
+    {
+        byte[] stored = [0x0A, 0x00, 0x00, 0x00, 1, 2, 3, 4, 5, 6];
+        var resource = new StyleLookResource(new ResourceKey(StyleLookResource.TypeId, 0, 1), stored);
+
+        resource.AnimationStateName1 = "x";
+
+        var read = () => resource.Data;
+        read.Should().Throw<InvalidOperationException>();
+    }
+
     [Fact]
     public void MinimalValidResource_ShouldParse()
     {

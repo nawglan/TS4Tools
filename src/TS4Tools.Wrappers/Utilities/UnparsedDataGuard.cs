@@ -1,7 +1,7 @@
 // Source: legacy wrappers throw on data they cannot parse (e.g.
 // legacy_references/Sims4Tools/s4pi Wrappers/CASPartResource/BoneResource.cs lines 43-61), so they never hold
-// unparsed data. Wrappers here that keep such data verbatim instead (BONE, GEOM list, CLIP) use this guard so that
-// an edit to it is refused rather than silently discarded when the raw bytes are written back.
+// unparsed data. Wrappers here that keep such data verbatim instead (BONE, GEOM list, CLIP, StyleLook) use this
+// guard so that an edit to it is refused rather than silently discarded when the raw bytes are written back.
 
 namespace TS4Tools.Wrappers;
 

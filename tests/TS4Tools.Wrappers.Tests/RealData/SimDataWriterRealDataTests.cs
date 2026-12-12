@@ -53,14 +53,19 @@ public class SimDataWriterRealDataTests(ITestOutputHelper output)
             edited++;
             // The position of the cell comes from the stored bytes, not from the wrapper: the entry of the table
             // holds the offset of its row data at 0x14, relative to the place of that offset, and row 0 starts there.
-            int offsetPlace = checked((int)table.Position + 0x14);
-            int position = checked((int)(offsetPlace + BinaryPrimitives.ReadUInt32LittleEndian(stored.AsSpan(offsetPlace)) + field.DataOffset));
+            // The sum is in 32 bits without a check, as in the reader (an offset can point backwards), and a cell
+            // that does not fit in the data is a failure line, not an exception that would end the run.
+            const int RowDataOffsetInEntry = 0x14;
+            uint offsetPlace = table.Position + RowDataOffsetInEntry;
+            long cell = unchecked(offsetPlace + BinaryPrimitives.ReadUInt32LittleEndian(stored.AsSpan((int)offsetPlace))) + (long)field.DataOffset;
             uint old = table.GetUInt32(0, field);
-            if (BinaryPrimitives.ReadUInt32LittleEndian(stored.AsSpan(position)) != old)
+            if (cell + 4 > stored.Length || BinaryPrimitives.ReadUInt32LittleEndian(stored.AsSpan((int)cell)) != old)
             {
-                failures.Add($"{entry.Key}: the cell at 0x{position:X} reads another value than the file holds there");
+                failures.Add($"{entry.Key}: the cell at 0x{cell:X} reads another value than the file holds there, or is not inside the data");
                 continue;
             }
+
+            int position = (int)cell;
 
             // The new value is the complement, so each byte of the cell changes, and an edit that is not written fails.
             table.SetUInt32(0, field, ~old);

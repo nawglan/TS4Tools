@@ -22,6 +22,7 @@ public sealed class StyleLookResource : TypedResource
     private const int MinimumSize = 87; // Minimum header without variable-length strings
     private const int UnknownBlobSize = 14;
 
+    private readonly UnparsedDataGuard _unparsed = new();
     private byte[] _rawData = [];
     private byte[] _unknownBlob = new byte[UnknownBlobSize];
     private byte[] _trailingData = [];
@@ -116,6 +117,17 @@ public sealed class StyleLookResource : TypedResource
 
     /// <inheritdoc/>
     protected override void Parse(ReadOnlySpan<byte> data)
+    {
+        ParseFields(data);
+
+        // Data that did not parse is written back as stored (Serialize). The setters of the fields are plain, so
+        // the state of the fields is remembered here, and an edit of it is refused when the data is written
+        // (issue #264: until then the edit was lost with no message).
+        if (!IsValid && _rawData.Length > 0)
+            _unparsed.Capture(SerializeParsedState);
+    }
+
+    private void ParseFields(ReadOnlySpan<byte> data)
     {
         _rawData = data.ToArray();
         IsValid = false;
@@ -246,10 +258,19 @@ public sealed class StyleLookResource : TypedResource
     /// <inheritdoc/>
     protected override ReadOnlyMemory<byte> Serialize()
     {
-        // Data that did not parse is kept verbatim rather than replaced by a default layout.
+        // Data that did not parse is kept verbatim rather than replaced by a default layout; an edit that would be
+        // lost by that is refused.
         if (!IsValid && _rawData.Length > 0)
+        {
+            _unparsed.ThrowIfChanged(SerializeParsedState, GetType().Name);
             return _rawData;
+        }
 
+        return SerializeParsedState();
+    }
+
+    private ReadOnlyMemory<byte> SerializeParsedState()
+    {
         // Same gate as Parse: a version above the verified maximum would be written with the newest known layout
         // and then refused on the next load.
         if (Version > MaxSupportedVersion)
