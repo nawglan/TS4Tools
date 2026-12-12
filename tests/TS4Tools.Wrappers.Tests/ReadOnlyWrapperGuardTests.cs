@@ -1,7 +1,6 @@
 using AwesomeAssertions;
 using TS4Tools.Resources;
 using Xunit;
-using ReadOnlyAttribute = System.ComponentModel.ReadOnlyAttribute;
 
 namespace TS4Tools.Wrappers.Tests;
 

@@ -134,7 +134,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
 
     /// <summary>
     /// Gets whether this row was disposed: its grid was closed or loaded again, or its parent built its child rows
-    /// again. A disposed row writes nothing (see <see cref="SetRawValue"/>), so a control that awaited (a file picker,
+    /// again. A disposed row writes nothing (see <see cref="WriteRawValue"/>), so a control that awaited (a file picker,
     /// an external editor) must test this before it writes, and tell that the edit was not applied.
     /// </summary>
     public bool IsDisposed => _disposed;
@@ -149,13 +149,14 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// <summary>
     /// Gets whether the whole tree of this row is read-only: the grid was loaded with a resource that it cannot change
     /// (<see cref="ViewModels.Editors.PropertyGridViewModel.IsReadOnly"/>). Then no row of the tree writes, at any depth.
+    /// Internal: the views read <see cref="IsReadOnly"/> of a row, and only the tests ask about the tree.
     /// </summary>
-    public bool IsTreeReadOnly => _tree.IsReadOnly;
+    internal bool IsTreeReadOnly => _tree.IsReadOnly;
 
     /// <summary>
     /// Gets whether the tree of this row allows writes at all. Every decision of this class about a write starts here:
     /// <see cref="CanWrite"/> (the editors of a value), the list commands, and the write entry points
-    /// <see cref="SetRawValue"/> and <see cref="TryListEdit"/>, which refuse as a second line of defense.
+    /// <see cref="WriteRawValue"/> and <see cref="TryListEdit"/>, which refuse as a second line of defense.
     /// </summary>
     private bool TreeCanWrite => !_tree.IsReadOnly;
 
@@ -215,8 +216,8 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
             if (!CanWrite) return;
             try
             {
-                SetRawValue(Convert.ChangeType(value, ValueType, CultureInfo.InvariantCulture));
-                Raise(nameof(TgiBlockIndex));
+                if (WriteRawValue(Convert.ChangeType(value, ValueType, CultureInfo.InvariantCulture)))
+                    Raise(nameof(TgiBlockIndex));
             }
             catch (Exception ex) when (ex is InvalidCastException or FormatException or OverflowException or ArgumentException or TargetInvocationException or NotSupportedException)
             {
@@ -253,8 +254,8 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
                     : ValueType == typeof(ReadOnlyMemory<byte>)
                         ? new ReadOnlyMemory<byte>(value)
                         : new Memory<byte>(value);
-                SetRawValue(convertedValue);
-                Raise(nameof(BinaryData));
+                if (WriteRawValue(convertedValue))
+                    Raise(nameof(BinaryData));
             }
             catch (Exception ex) when (ex is ArgumentException or TargetInvocationException or NotSupportedException or InvalidCastException)
             {
@@ -543,13 +544,6 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// and not a string.</summary>
     private static bool IsReferenceObject(object? value) => value is not (null or System.ValueType or string);
 
-    /// <summary>Rebuilds the child rows from the current value.</summary>
-    public void RefreshChildren()
-    {
-        if (_children == null) return;
-        BuildChildren();
-    }
-
     private void BuildChildren()
     {
         ClearChildren();
@@ -812,12 +806,16 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         }
     }
 
+    /// <summary>
+    /// Writes <paramref name="value"/> (<see cref="WriteRawValue"/>) and treats a setter that refuses the value as a
+    /// write that did not happen.
+    /// </summary>
+    /// <returns>True only if the value was written.</returns>
     private bool TrySetRawValue(object? value)
     {
         try
         {
-            SetRawValue(value);
-            return true;
+            return WriteRawValue(value);
         }
         catch (Exception ex) when (ex is TargetInvocationException or ArgumentException or InvalidCastException or NotSupportedException or InvalidOperationException or FormatException or OverflowException)
         {
@@ -832,13 +830,15 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// (<see cref="IsEditing"/>). Writes nest: a child row of a struct writes its box back through this method of
     /// its parent, so the scope counts the depth.
     /// </summary>
-    private void SetRawValue(object? value)
+    /// <returns>True if the value was written; false if the row refused the write (a read-only tree or a disposed
+    /// row). A caller that reports the write (a change signal, a message) must not report a refused one.</returns>
+    private bool WriteRawValue(object? value)
     {
         // Second line of defense: no editor of a read-only tree calls this, and a write of an element of a list (which
         // can be writable even when the list is declared read-only) also comes here or through TryListEdit. A disposed
         // row refuses too: a control that awaited (a file picker, an external hex editor) can call this after the grid
         // was closed, and the write would go into a wrapper that nothing reads.
-        if (!TreeCanWrite || _disposed) return;
+        if (!TreeCanWrite || _disposed) return false;
         _tree.Depth++;
         try
         {
@@ -848,12 +848,19 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
                 BuildChildren();
             }
             RaiseValueChanged();
+            return true;
         }
         finally
         {
             _tree.Depth--;
         }
     }
+
+    /// <summary>
+    /// <see cref="WriteRawValue"/> for a caller that takes no result: the write back of a struct and the callback
+    /// of a list adapter that replaces an array.
+    /// </summary>
+    private void SetRawValue(object? value) => WriteRawValue(value);
 
     private void RaiseValueChanged()
     {

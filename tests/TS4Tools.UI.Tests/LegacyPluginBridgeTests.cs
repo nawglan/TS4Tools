@@ -195,4 +195,30 @@ public sealed class LegacyPluginBridgeTests : IDisposable
             await vm.DisposeAsync();
         }
     }
+
+    /// <summary>A legacy-style object whose priorities give another order than its property names.</summary>
+    private sealed class Prioritized
+    {
+        public int Aardvark { get; set; }
+
+        [s4pi.Interfaces.ElementPriority(2)]
+        public int Alpha { get; set; }
+
+        [s4pi.Interfaces.ElementPriority(1)]
+        public int Beta { get; set; }
+    }
+
+    [Fact]
+    public void PropertyGrid_OrdersTheRowsByTheLegacyElementPriority()
+    {
+        // Source: legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/S4PIPropertyGrid.cs lines 236-254: a field takes
+        // its priority from the legacy ElementPriorityAttribute, and a field with none comes last. Before the fix the
+        // grid looked for an attribute of the application that no type carries, so the objects of a legacy plugin
+        // were ordered by name only.
+        using var grid = new PropertyGridViewModel();
+
+        grid.LoadResource(new Prioritized());
+
+        grid.Properties.Select(p => p.Name).Should().Equal("Beta", "Alpha", "Aardvark");
+    }
 }

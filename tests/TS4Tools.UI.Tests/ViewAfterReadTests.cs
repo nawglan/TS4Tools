@@ -161,6 +161,39 @@ public sealed class ViewAfterReadTests : IAsyncDisposable
     }
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public async Task AutoOffOrPreview_ReadsNoData_AndChangesTheEditorAreaAtOnce(int mode)
+    {
+        // Only the Hex mode uses the data of the resource (legacy MainForm.cs lines 2802-2850 reads the stream only
+        // for AutoHex). Before the fix Off and Preview read it too, so a read that failed or was out of date stopped
+        // the change of the mode: the hex view stayed, with "Error updating preview" for a failed read.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, First);
+        vm.OnAutoModeChanged(1);
+        await vm.AutoDisplayTask.WaitAsync(TimeSpan.FromSeconds(30));
+        Shown(vm).Should().BeOfType<HexViewerViewModel>();
+        var reads = 0;
+        vm.ViewDataReadStartingForTesting = () =>
+        {
+            reads++;
+            return Task.FromException(new IOException("the read fails"));
+        };
+
+        vm.OnAutoModeChanged(mode);
+
+        // No await before these checks: the change needs no read, so it is done when the call returns.
+        if (mode == 0)
+            vm.EditorContent.Should().BeNull("Off shows nothing");
+        else
+            Shown(vm).Should().BeOfType<StblEditorViewModel>("Preview shows the editor of the resource");
+        await vm.AutoDisplayTask.WaitAsync(TimeSpan.FromSeconds(30));
+        reads.Should().Be(0);
+        vm.StatusMessage.Should().Be(mode == 0 ? "Auto mode: Off" : "Auto mode: Preview");
+        vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>("the editor stays loaded");
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task AutoHex_DiscardAtACloseEmptiesTheEditorDuringTheRead_TheEditorAreaStaysEmpty_ThenTheStoppedCloseLoadsTheRow(

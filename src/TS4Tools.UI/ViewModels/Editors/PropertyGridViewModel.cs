@@ -164,7 +164,7 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
         var properties = type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
             // An indexer has no value without arguments, as in PropertyItem.GetDisplayProperties.
             .Where(p => p.CanRead && p.GetIndexParameters().Length == 0 && !IsFilteredProperty(p))
-            .OrderBy(p => GetPropertyPriority(p))
+            .OrderBy(p => GetPropertyPriority(type, p))
             .ThenBy(p => p.Name);
 
         foreach (var prop in properties)
@@ -275,19 +275,21 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
-    /// Gets the display priority for a property.
+    /// Gets the display priority for a property of <paramref name="owner"/>.
     /// </summary>
     /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/S4PIPropertyGrid.cs lines 247
-    /// Uses ElementPriorityAttribute if present, otherwise returns MaxValue.
+    /// Source: legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/S4PIPropertyGrid.cs lines 236-254
+    /// (TypedValuePropertyDescriptor takes its priority from ElementPriorityAttribute.GetPriority(owner type, name);
+    /// a field with no attribute gets int.MaxValue). The attribute is the one of the legacy API
+    /// (<see cref="s4pi.Interfaces.ElementPriorityAttribute"/> in TS4Tools.Compatibility), which the objects of a
+    /// legacy plugin carry. The wrappers of TS4Tools carry no priority.
     /// </remarks>
-    private static int GetPropertyPriority(PropertyInfo prop)
+    private static int GetPropertyPriority(Type owner, PropertyInfo prop)
     {
-        // Check for ElementPriority attribute (common in s4pi resources)
-        var priorityAttr = prop.GetCustomAttribute<ElementPriorityAttribute>();
-        if (priorityAttr != null)
+        int priority = s4pi.Interfaces.ElementPriorityAttribute.GetPriority(owner, prop.Name);
+        if (priority != int.MaxValue)
         {
-            return priorityAttr.Priority;
+            return priority;
         }
 
         // Put key properties first

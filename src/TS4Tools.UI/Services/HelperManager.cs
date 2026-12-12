@@ -186,7 +186,9 @@ public sealed class HelperManager
     /// complete first, because <c>EnumerateFiles</c> is lazy and can fail in the middle. Then no helper is
     /// kept from a failed listing, the same as for a missing folder. Only errors of the file system and of
     /// access rights are caught (a folder that is removed after the check is a <c>DirectoryNotFoundException</c>,
-    /// which is an <c>IOException</c>).
+    /// which is an <c>IOException</c>). The Debug lines hide the user profile folder in the paths that they name
+    /// (<see cref="ErrorText.Redact"/>), as the error text of the application does: the Helpers folder is beside the
+    /// executable, which can be below the profile.
     /// </remarks>
     private void LoadHelpers()
     {
@@ -194,7 +196,7 @@ public sealed class HelperManager
 
         if (!Directory.Exists(_helpersFolder))
         {
-            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Helpers folder not found: {_helpersFolder}");
+            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Helpers folder not found: {ErrorText.Redact(_helpersFolder)}");
             return;
         }
 
@@ -205,7 +207,7 @@ public sealed class HelperManager
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
-            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Helpers folder cannot be listed: {_helpersFolder}: {ErrorText.Of(ex)}");
+            System.Diagnostics.Debug.WriteLine($"[TS4Tools] Helpers folder cannot be listed: {ErrorText.Redact(_helpersFolder)}: {ErrorText.Of(ex)}");
             return;
         }
 
@@ -221,7 +223,7 @@ public sealed class HelperManager
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[TS4Tools] Failed to parse helper file {file}: {ErrorText.Of(ex)}");
+                System.Diagnostics.Debug.WriteLine($"[TS4Tools] Failed to parse helper file {ErrorText.Redact(file)}: {ErrorText.Of(ex)}");
             }
         }
 

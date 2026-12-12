@@ -120,16 +120,16 @@ public partial class BinaryPropertyEditorControl : UserControl
             await using var stream = await files[0].OpenReadAsync();
             using var ms = new MemoryStream();
             await stream.CopyToAsync(ms);
-            if (IsGone(item))
+            if (item.IsDisposed)
             {
-                // The row refuses the write anyway (PropertyItem.SetRawValue). This control has no status line, so
-                // the note goes to Debug only.
+                // The row refuses the write anyway (PropertyItem.WriteRawValue). This control has no status line, so
+                // the note goes to Debug only (issue #280).
                 System.Diagnostics.Debug.WriteLine(
                     $"[TS4Tools] Import of {item.Name} was not applied: the property grid row is gone (the grid was closed or loaded again)");
                 return;
             }
             item.BinaryData = ms.ToArray();
-            UpdateSizeLabel();
+            UpdateLabelIfStillShown(item);
         }
         catch (Exception ex)
         {
@@ -138,11 +138,15 @@ public partial class BinaryPropertyEditorControl : UserControl
     }
 
     /// <summary>
-    /// Gets whether <paramref name="item"/> can no longer take a write after an await: the row was disposed (its grid
-    /// was closed or loaded again), or this control shows another row now. A write then would change a wrapper that
-    /// nothing reads, and the edit would be lost without a word.
+    /// Updates the size label after a write that followed an await, but only if this control still shows
+    /// <paramref name="item"/>. The write itself goes to the row that the command started on: a row that is not
+    /// disposed still belongs to the grid of the shown wrapper, also when this control shows another row now, so its
+    /// edit must not be dropped. Only a disposed row is gone (<see cref="PropertyItem.IsDisposed"/>).
     /// </summary>
-    private bool IsGone(PropertyItem item) => item.IsDisposed || !ReferenceEquals(DataContext, item);
+    private void UpdateLabelIfStillShown(PropertyItem item)
+    {
+        if (ReferenceEquals(DataContext, item)) UpdateSizeLabel();
+    }
 
     /// <summary>
     /// Export binary data to file.
@@ -232,17 +236,17 @@ public partial class BinaryPropertyEditorControl : UserControl
             {
                 // Reimport modified data
                 var newData = await File.ReadAllBytesAsync(tempPath);
-                if (IsGone(item))
+                if (item.IsDisposed)
                 {
                     // The grid was closed or loaded again while the hex editor ran, and the row refuses the write
-                    // (PropertyItem.SetRawValue). The temp file keeps the edit, so it is not deleted. This control has
-                    // no status line, so the note goes to Debug only.
+                    // (PropertyItem.WriteRawValue). The temp file keeps the edit, so it is not deleted. This control
+                    // has no status line, so the note goes to Debug only (issue #280).
                     System.Diagnostics.Debug.WriteLine(
                         $"[TS4Tools] Hex edit of {item.Name} was not applied: the property grid row is gone. The edited data is kept in {ErrorText.Redact(tempPath)}");
                     return;
                 }
                 item.BinaryData = newData;
-                UpdateSizeLabel();
+                UpdateLabelIfStillShown(item);
             }
 
             // Cleanup temp file

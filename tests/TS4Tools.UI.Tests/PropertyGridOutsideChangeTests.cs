@@ -622,6 +622,9 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         var bytes = Row(grid, nameof(WritableHolder.Bytes));
         var items = Row(grid, nameof(WritableHolder.Items));
         var element = items.Children[0];
+        var raised = new List<string?>();
+        void OnBytes(object? sender, PropertyChangedEventArgs e) => raised.Add(e.PropertyName);
+        bytes.PropertyChanged += OnBytes;
 
         grid.Dispose();
 
@@ -639,6 +642,8 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         holder.Bytes.Should().Equal(1);
         holder.Items.Should().Equal(1, 2);
         edits.Should().Be(0);
+        raised.Should().BeEmpty("a write that the row refused is not reported as a change of the row");
+        bytes.PropertyChanged -= OnBytes;
         grid.PropertyValueChanged -= OnEdit;
     }
 

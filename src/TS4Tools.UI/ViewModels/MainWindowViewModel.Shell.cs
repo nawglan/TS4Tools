@@ -311,18 +311,23 @@ public partial class MainWindowViewModel
     private Control? ApplyAutoChoice(Control? preview, ReadOnlyMemory<byte> data) => AutoChoice switch
     {
         0 => null,
-        1 => _viewFactory(CreateHexViewer(data)),
+        AutoChoiceHex => _viewFactory(CreateHexViewer(data)),
         _ => preview
     };
 
+    /// <summary>The value of <see cref="AutoChoice"/> for the Hex mode, the only mode that uses the data.</summary>
+    private const int AutoChoiceHex = 1;
+
     /// <summary>
     /// Shows the loaded and selected resource in the editor area as the Auto mode says (<see cref="ApplyAutoChoice"/>).
-    /// It reads the data of the resource for the hex view, and another command can run during that read.
+    /// Only the Hex mode reads the data of the resource, and another command can run during that read.
     /// </summary>
     /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2802-2850 (controlPanel1_AutoChanged). Legacy reads
-    /// on the UI thread, so no command can run during its read. The read and the checks after it are those of the Hex
-    /// button, one rule for both (<see cref="ReadViewDataAsync"/>, issue #231 points 4 and 4b).
+    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2802-2850 (controlPanel1_AutoChanged, which reads
+    /// resource.Stream only for AutoHex). Legacy reads on the UI thread, so no command can run during its read. The
+    /// read and the checks after it are those of the Hex button, one rule for both (<see cref="ReadViewDataAsync"/>,
+    /// issue #231 points 4 and 4b). Off and Preview need no data, so they change the editor area at once, with no
+    /// read: a read that fails or is out of date must not stop a change to a mode that does not use its result.
     /// <para>
     /// ResyncResourceListAfterSave cannot empty the editor area under this read while the row stays selected with the
     /// same load version: it empties the area only when the loaded or the selected row is removed, and then its
@@ -335,6 +340,12 @@ public partial class MainWindowViewModel
     {
         if (_package == null || SelectedResource is not { } item || _currentEditorView == null) return;
         if (!ReferenceEquals(_loadedResourceItem, item)) return;
+
+        if (AutoChoice != AutoChoiceHex)
+        {
+            EditorContent = ApplyAutoChoice(_currentEditorView, default);
+            return;
+        }
 
         if (await ReadViewDataAsync(item, "the Auto mode") is not { } data) return;
 
