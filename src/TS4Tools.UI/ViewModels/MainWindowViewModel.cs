@@ -1050,6 +1050,15 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     internal Func<Task>? ResourceReadStartingForTesting { get; set; }
 
     /// <summary>
+    /// Test hook: awaited by <see cref="RefreshAutoDisplayAsync"/> (a change of the Auto mode) and by
+    /// <see cref="ShowHexView"/> right before they read the data of the resource that they show, so a test can hold
+    /// that read (and run another command during it) or make it fail (a task that faults acts as a read that throws).
+    /// A load of the selection does not await it (see <see cref="ResourceReadStartingForTesting"/>). Null in the app,
+    /// where these commands go straight to the read.
+    /// </summary>
+    internal Func<Task>? ViewDataReadStartingForTesting { get; set; }
+
+    /// <summary>
     /// Empties the editor area: disposes and unsubscribes the loaded editor (<see cref="ClearResourceEditState"/>),
     /// removes its view and the property grid from the screen, and removes the helpers of its resource from the
     /// Helpers menu (<see cref="ClearHelpers"/>). The info pane and the type and key of the selection are left to the
@@ -3765,37 +3774,84 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     // Source: legacy_references/Sims4Tools/s4pe/ControlPanel/ControlPanel.cs
 
     /// <summary>
-    /// Shows the hex view for the selected resource.
+    /// Shows the hex view for the selected resource. The read runs after this method returns
+    /// (<see cref="HexViewTask"/>), and a failed read sets the status "Error showing hex view: ...".
     /// </summary>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2874-2886 (controlPanel1_HexClick). Legacy shows the
+    /// hex view of the loaded resource in a floating window and reads on the UI thread, so no command can run during
+    /// the read. The port shows the hex view of the selected resource in the editor area, and its read awaits, so
+    /// another command can run meanwhile (issue #231 point 4): see <see cref="ShowHexViewAsync"/>.
+    /// </remarks>
     public void ShowHexView()
     {
         if (SelectedResource == null || _package == null || RefuseWhileBusy()) return;
+        _hexViewTask = RunGuardedAsync(ShowHexViewAsync, "Error showing hex view");
+    }
 
-        var key = SelectedResource.Key;
-        var entry = ResolveEntry(SelectedResource);
+    /// <summary>The newest read of <see cref="ShowHexView"/>.</summary>
+    private Task _hexViewTask = Task.CompletedTask;
+
+    /// <summary>
+    /// Completes when the newest read of <see cref="ShowHexView"/> has ended and its view is shown or dropped. No
+    /// caller awaits it, and it never faults (<see cref="RunGuardedAsync"/>). A test awaits it.
+    /// </summary>
+    internal Task HexViewTask => _hexViewTask;
+
+    /// <summary>
+    /// The read of <see cref="ShowHexView"/>. It shows the hex view only if nothing changed during the read.
+    /// </summary>
+    /// <remarks>
+    /// The checks after the read have no legacy counterpart (see <see cref="ShowHexView"/>). Before them, a selection
+    /// change, a close of the package, an open of another package or a command that emptied the editor area during
+    /// the read was followed by a hex view of a resource that was neither selected nor loaded. The view is shown only
+    /// if, after the read, the same package is open (<see cref="_packageSession"/>), the same row is selected, no new
+    /// load started (<see cref="_detailsLoadVersion"/>) and the loaded editor is the same
+    /// (<see cref="_currentEditorView"/>; see <see cref="RefreshAutoDisplayAsync"/> for the commands that only this
+    /// check sees). That editor can be null: the hex view is also for a selected resource whose load failed.
+    /// <para>
+    /// If a load of the row is pending when the read starts, the load version is the same after the read, so the hex
+    /// view is shown, and the load replaces it when it ends. That is acceptable: the load shows the resource that the
+    /// user selected, as a selection with no Hex click does. A new load version for this command would instead make
+    /// that pending load out of date, and the row would stay with no editor.
+    /// </para>
+    /// <para>
+    /// A failed read goes to <see cref="RunGuardedAsync"/>, which sets the status, as for a change of the Auto mode.
+    /// Before, the failure stayed in a task that nobody awaited. A read that fails after one of the changes above is
+    /// dropped as its result is: the package can be closed during the read, and an error about it would stand next
+    /// to a window that is correct.
+    /// </para>
+    /// </remarks>
+    private async Task ShowHexViewAsync()
+    {
+        if (SelectedResource is not { } item || _package is not { } package) return;
+        var entry = ResolveEntry(item);
         if (entry == null) return;
 
+        var version = _detailsLoadVersion;
+        var view = _currentEditorView;
+        var packageSession = _packageSession;
+        bool OutOfDate() => IsPackageGone(packageSession) || IsOutOfDate(version, item)
+            || !ReferenceEquals(_currentEditorView, view);
+
+        ReadOnlyMemory<byte> data;
         try
         {
-            var dataTask = _package.GetResourceDataAsync(entry);
-            dataTask.AsTask().ContinueWith(t =>
-            {
-                if (t.IsCompletedSuccessfully)
-                {
-                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                    {
-                        // Only swap the displayed control; the loaded editor/wrapper (and any
-                        // uncommitted edits) stay current so Commit and Value view still work.
-                        EditorContent = _viewFactory(CreateHexViewer(t.Result));
-                        StatusMessage = "Hex view";
-                    });
-                }
-            });
+            if (ViewDataReadStartingForTesting is { } hold) await hold();
+            data = await package.GetResourceDataAsync(entry);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (OutOfDate())
         {
-            StatusMessage = $"Error: {ErrorText.Of(ex)}";
+            Debug.WriteLine($"[TS4Tools] A read of the hex view that is out of date failed: {ErrorText.Full(ex)}");
+            return;
         }
+
+        if (OutOfDate()) return;
+
+        // Only the shown control changes: the loaded editor and wrapper (and any uncommitted edits) stay current, so
+        // Commit and the value view still work.
+        EditorContent = _viewFactory(CreateHexViewer(data));
+        StatusMessage = "Hex view";
     }
 
     /// <summary>
