@@ -4161,6 +4161,12 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// grid that stayed from an earlier resource would show (and edit) a wrapper that the window no longer shows
     /// (issue #231 point 2).
     /// </para>
+    /// <para>
+    /// A hidden grid is released (<see cref="ClearPropertyGridViewModel"/>). A show builds the grid again, so the state
+    /// of a hidden grid is never used. A hidden grid that stayed would still follow each change of the wrapper and
+    /// refresh all its rows on each edit of another editor, although nobody sees it. An edit that was made in the grid
+    /// stays in the wrapper, and <see cref="IsResourceDirty"/> stays set, so the edit is still committed.
+    /// </para>
     /// </remarks>
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private void TogglePropertyGrid()
@@ -4170,6 +4176,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         if (ShowPropertyGrid)
         {
             UpdatePropertyGrid(_currentResourceWrapper);
+        }
+        else
+        {
+            ClearPropertyGridViewModel();
         }
     }
 

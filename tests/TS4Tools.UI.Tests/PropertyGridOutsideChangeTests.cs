@@ -464,6 +464,55 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task GridHidden_IsReleased_KeepsTheEditMarked_AndShownAgainHasTheCurrentValues()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, TextKey);
+        vm.TogglePropertyGridCommand.Execute(null);
+        var oldGrid = vm.CurrentPropertyGrid!;
+        var wrapper = (TextResource)vm.CurrentResourceWrapper!;
+        var oldText = Show(Row(oldGrid, nameof(TextResource.Text)));
+        Row(vm, nameof(TextResource.Text)).Value = "edited in grid";
+        vm.IsResourceDirty.Should().BeTrue();
+        var raisedBeforeHide = oldText.Raised;
+
+        vm.TogglePropertyGridCommand.Execute(null); // hide
+
+        vm.ShowPropertyGrid.Should().BeFalse();
+        vm.CurrentPropertyGrid.Should().BeNull("a hidden grid is released");
+        vm.PropertyGridContent.Should().BeNull();
+        var editor = vm.CurrentEditorViewModel.Should().BeOfType<TextEditorViewModel>().Subject;
+        editor.Text = "from editor";
+        editor.ApplyChangesCommand.Execute(null);
+        wrapper.Text.Should().Be("from editor");
+        oldText.Raised.Should().Be(raisedBeforeHide, "the released grid no longer follows the wrapper");
+        vm.IsResourceDirty.Should().BeTrue();
+        vm.CommitCommand.Execute(null);
+        (await _package!.GetResourceDataAsync(_package.Find(TextKey)!)).ToArray()
+            .Should().Equal(Encoding.UTF8.GetBytes("from editor"));
+
+        vm.TogglePropertyGridCommand.Execute(null); // show
+        Row(vm, nameof(TextResource.Text)).Value.Should().Be("from editor");
+    }
+
+    [Fact]
+    public async Task GridHidden_AfterAnEditInTheGrid_TheEditStaysUncommittedAndCommitWritesIt()
+    {
+        var vm = await OpenAsync();
+        await SelectAsync(vm, TextKey);
+        vm.TogglePropertyGridCommand.Execute(null);
+        Row(vm, nameof(TextResource.Text)).Value = "edited in grid";
+
+        vm.TogglePropertyGridCommand.Execute(null); // hide
+
+        vm.CurrentPropertyGrid.Should().BeNull();
+        vm.IsResourceDirty.Should().BeTrue();
+        vm.CommitCommand.Execute(null);
+        (await _package!.GetResourceDataAsync(_package.Find(TextKey)!)).ToArray()
+            .Should().Equal(Encoding.UTF8.GetBytes("edited in grid"));
+    }
+
+    [Fact]
     public async Task GridShownAgain_WhenTheBuildOfTheGridFails_TheOldGridIsNotOnScreen()
     {
         // Way (b) of the report: the old view model is disposed, and the build of the new grid throws.
