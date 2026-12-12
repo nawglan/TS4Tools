@@ -25,11 +25,11 @@ public sealed class TextResource : TypedResource, IWriterCheck
 {
     private static readonly byte[] Utf8Bom = [0xEF, 0xBB, 0xBF];
 
-    // The resource is in one of two states. Loaded: _stored holds the bytes of the load, and _text is their decoded
-    // text once it was read (null before). Set: _stored is null and _text is the text, for a resource that was made
-    // with no data and after a set of Text or HasBom.
+    // The resource is in one of two states. Loaded: _stored holds the bytes of the load and their decoded text, and
+    // _text is not used. Set: _stored is null and _text is the text, for a resource that was made with no data and
+    // after a set of Text or HasBom.
     private StoredBytes? _stored;
-    private string? _text = string.Empty;
+    private string _text = string.Empty;
     private bool _hasBom;
 
     /// <summary>
@@ -39,8 +39,12 @@ public sealed class TextResource : TypedResource, IWriterCheck
     private sealed class StoredBytes(byte[] bytes)
     {
         private bool? _isText;
+        private string? _decoded;
 
         public byte[] Bytes => bytes;
+
+        /// <summary>The decoded text, like legacy <c>Value</c>. Decoded when first asked.</summary>
+        public string Text => _decoded ??= Decode(bytes);
 
         /// <summary>Whether the bytes are text (<see cref="TextResource.IsText"/>). Found when first asked.</summary>
         public bool IsText => _isText ??= TextResource.IsText(bytes);
@@ -52,11 +56,13 @@ public sealed class TextResource : TypedResource, IWriterCheck
     /// <exception cref="InvalidOperationException">
     /// The setter got another text while <see cref="CanSetText"/> is false.
     /// </exception>
+    /// <exception cref="ArgumentNullException">The setter got null.</exception>
     public string Text
     {
-        get => _text ??= Decode(_stored!.Bytes);
+        get => _stored?.Text ?? _text;
         set
         {
+            ArgumentNullException.ThrowIfNull(value);
             if (Text != value)
             {
                 ThrowIfNotText();
@@ -127,8 +133,7 @@ public sealed class TextResource : TypedResource, IWriterCheck
     /// <inheritdoc/>
     protected override void Parse(ReadOnlySpan<byte> data)
     {
-        _stored = new StoredBytes(data.ToArray());
-        _text = null; // decoded lazily, like legacy Value
+        _stored = new StoredBytes(data.ToArray()); // decoded lazily, like legacy Value
         _hasBom = data.StartsWith(Utf8Bom);
     }
 

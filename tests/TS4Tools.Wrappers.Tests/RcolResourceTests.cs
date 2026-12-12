@@ -408,6 +408,58 @@ public class RcolResourceTests
         resource.Data.ToArray().Should().Equal(data, "with no edit, Data is the stored bytes");
     }
 
+    /// <summary>
+    /// An edit of the header is an edit: in the state with no chunk it must start the writer, like an edit of the
+    /// lists. Before issue #264 the resource was marked changed and <c>Data</c> still returned the stored bytes.
+    /// </summary>
+    [Fact]
+    public void HeaderEdit_NoChunk_IsWritten()
+    {
+        var key = new ResourceKey(RcolConstants.Modl, 0, 1);
+        foreach (var edit in new Action<RcolResource>[] { r => r.Version = 4, r => r.PublicChunksCount = 7, r => r.Unused = 9 })
+        {
+            var resource = new RcolResource(key, CreateRcolWithNoChunk());
+
+            edit(resource);
+
+            ((IResource)resource).IsDirty.Should().BeTrue();
+            WriterCheck.RunWriter(resource).Should().BeNull("Data runs the writer after an edit");
+            var expected = new RcolResource(key, CreateRcolWithNoChunk());
+            var reparsed = new RcolResource(key, resource.Data);
+            edit(expected);
+            (reparsed.Version, reparsed.PublicChunksCount, reparsed.Unused)
+                .Should().Be((expected.Version, expected.PublicChunksCount, expected.Unused));
+            reparsed.ExternalResources.Should().Equal(expected.ExternalResources);
+        }
+    }
+
+    [Fact]
+    public void HeaderEdit_OfANewResource_IsWritten()
+    {
+        var key = new ResourceKey(RcolConstants.Modl, 0, 1);
+        var resource = new RcolResource(key, ReadOnlyMemory<byte>.Empty);
+
+        resource.Version = 4;
+
+        new RcolResource(key, resource.Data).Version.Should().Be(4u);
+    }
+
+    [Fact]
+    public void HeaderEdit_OfDataThatDidNotParse_IsRefused_AndChangesNothing()
+    {
+        byte[] data = [1, 2, 3];
+        var resource = new RcolResource(new ResourceKey(RcolConstants.Modl, 0, 1), data);
+        int changed = 0;
+        resource.Changed += (_, _) => changed++;
+
+        foreach (var edit in new Action[] { () => resource.Version = 4, () => resource.PublicChunksCount = 7, () => resource.Unused = 9 })
+            edit.Should().Throw<InvalidOperationException>();
+
+        changed.Should().Be(0);
+        ((IResource)resource).IsDirty.Should().BeFalse();
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
     [Fact]
     public void RunWriter_WithAChunk_GivesNothing_BecauseDataRunsTheWriter()
     {

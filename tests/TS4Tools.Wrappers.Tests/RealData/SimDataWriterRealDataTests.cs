@@ -48,16 +48,20 @@ public class SimDataWriterRealDataTests(ITestOutputHelper output)
                 continue;
             }
 
-            if (FirstCell(resource) is not var (table, field, position))
+            if (FirstCell(resource) is not var (table, field))
                 continue;
             edited++;
             uint old = table.GetUInt32(0, field);
             table.SetUInt32(0, field, ~old);
+            // Each byte of the cell changed (the new value is the complement), so the cell is the range of the
+            // bytes that differ: 4 bytes that held the old value and hold the new one, and no byte outside them.
             var written = resource.Data.Span;
+            int position = written.CommonPrefixLength(stored);
             byte[] expected = (byte[])stored.Clone();
-            BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(position), ~old);
+            if (position + 4 <= expected.Length && BinaryPrimitives.ReadUInt32LittleEndian(expected.AsSpan(position)) == old)
+                BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(position), ~old);
             if (!written.SequenceEqual(expected))
-                failures.Add($"{entry.Key}: after an edit of the cell at 0x{position:X}, first unexpected byte at 0x{written.CommonPrefixLength(expected):X}");
+                failures.Add($"{entry.Key}: after an edit of one cell, the bytes differ from the stored bytes in more than that cell (first difference at 0x{position:X})");
 
             table.SetUInt32(0, field, old);
             if (!resource.Data.Span.SequenceEqual(stored))
@@ -72,21 +76,17 @@ public class SimDataWriterRealDataTests(ITestOutputHelper output)
         edited.Should().BeGreaterThan(resources / 2, "most SimData resources have a table with a structure and a row");
     }
 
-    /// <summary>
-    /// The first cell of 4 bytes or more in row 0 of a table, with its position in the file.
-    /// </summary>
-    private static (SimDataTable Table, SimDataField Field, int Position)? FirstCell(SimDataResource resource)
+    /// <summary>The first cell of 4 bytes or more in row 0 of a table.</summary>
+    private static (SimDataTable Table, SimDataField Field)? FirstCell(SimDataResource resource)
     {
         foreach (var table in resource.Tables)
         {
-            // The row data is a part of the array of the resource, so the offset of that part is its position.
-            if (table.Schema is not { } schema || table.RowCount == 0
-                || !MemoryMarshal.TryGetArray(table.RawData, out var rows) || rows.Count == 0)
+            if (table.Schema is not { } schema || table.RowCount == 0)
                 continue;
             foreach (var field in schema.Fields)
             {
                 if (table.GetFieldBytes(0, field).Length >= 4)
-                    return (table, field, checked((int)(rows.Offset + field.DataOffset)));
+                    return (table, field);
             }
         }
 

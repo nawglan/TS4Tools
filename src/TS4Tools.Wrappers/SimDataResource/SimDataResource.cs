@@ -290,14 +290,19 @@ public sealed class SimDataResource : TypedResource
 
         // Sort by field position to calculate data lengths
         // Source: DataResource.cs lines 742-750
-        var sorted = entries.OrderBy(e => e.FieldPos).ToList();
+        // Planned difference from legacy: legacy refuses a table with no row data position (Data.Parse line 590
+        // throws for the null offset). This reader takes such a table as a table with no row data. It is left out of
+        // the sort, like a table whose position is not inside the data: with the null offset (0x80000000) it would
+        // sort last, and the table before it would then end at that offset and get no row data either.
+        int dataLength = data.Length;
+        var sorted = entries
+            .Where(e => e.FieldPos != SimDataReader.NullOffset && e.FieldPos < dataLength)
+            .OrderBy(e => e.FieldPos)
+            .ToList();
 
         for (int i = 0; i < sorted.Count; i++)
         {
             var (table, fieldPos) = sorted[i];
-
-            if (fieldPos == SimDataReader.NullOffset || fieldPos >= data.Length)
-                continue;
 
             // Calculate length based on next entry or structure table
             uint nextPos = i < sorted.Count - 1
@@ -437,8 +442,8 @@ public sealed class SimDataResource : TypedResource
     }
 
     /// <summary>
-    /// The bytes of the resource: the loaded data with the cell edits. This is a view of the live data, so a later
-    /// cell edit changes what it shows. <see cref="TypedResource.Data"/> gives a copy.
+    /// The bytes of the resource: the loaded data with the cell edits. It is not a copy, so it can show a cell edit
+    /// that is made after it was read. <see cref="TypedResource.Data"/> gives a copy.
     /// </summary>
     public ReadOnlyMemory<byte> RawData => _rawData;
 }
@@ -551,9 +556,8 @@ public sealed class SimDataTable
     internal uint Position { get; init; }
 
     /// <summary>
-    /// The row data of this table. For a table of a <see cref="SimDataResource"/> it is a view of a part of
-    /// <see cref="SimDataResource.RawData"/>: the rows, and the bytes after them up to the next table. A cell edit
-    /// changes what it shows.
+    /// The row data of this table: the rows, and the bytes after them up to the next table. It is not a copy, so it
+    /// can show a cell edit that is made after it was read.
     /// </summary>
     public ReadOnlyMemory<byte> RawData => _rawData;
 

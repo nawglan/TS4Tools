@@ -456,9 +456,15 @@ Wrappers (`TS4Tools.Wrappers`), the SimData writer and text resources whose byte
   padding before the row data of the first table, and it wrote the row data in the order of the table entries. The
   result differed from the file in many more bytes than the cell, and the offsets between tables could break. For a
   resource with no edit the bytes do not change.
-- `SimDataResource.RawData` and `SimDataTable.RawData` are views of the live bytes of the resource: they show a
-  cell edit that is made after they were read. The row data of a table is a part of the bytes of its resource. In
-  0.5.0 `SimDataResource.RawData` was the loaded data, and each table had its own copy of its row data.
+- `SimDataResource.RawData` and `SimDataTable.RawData` are not copies: they can show a cell edit that is made
+  after they were read. Use `Data`, or `ToArray()`, for bytes that must not change. In 0.5.0
+  `SimDataResource.RawData` was the loaded data, and each table had its own copy of its row data.
+- A SimData table with no row data position (the null offset) no longer takes the row data of the table before it
+  away. In 0.5.0 that table read as empty too, and its cells could not be set.
+- The setters of `RcolResource.Version`, `PublicChunksCount` and `Unused` throw `InvalidOperationException` for data
+  that did not parse, like the list commands of the resource. 0.5.0 took the value, marked the resource changed and
+  wrote the stored bytes. For a parsed resource with no chunk, a new value of these properties is now written. 0.5.0
+  marked the resource changed and wrote the stored bytes. No resource of the game has no chunk.
 - A cell of a row whose position does not fit in 32 bits (a row size from a damaged file) reads as empty and cannot
   be set. 0.5.0 computed the position in 32 bits, so such a cell could read and write the bytes of another row.
 - A `SimDataResource` that is made with no data writes both empty tables directly after the header (offsets `0x10`

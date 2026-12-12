@@ -1000,9 +1000,8 @@ public class SimDataResourceTests
 
         BinaryPrimitives.ReadUInt32LittleEndian(view.Span[OddRowsT0..]).Should().Be(0xDEADBEEF);
         BinaryPrimitives.ReadUInt32LittleEndian(rows.Span).Should().Be(0xDEADBEEF);
-        MemoryMarshal.TryGetArray(rows, out var segment).Should().BeTrue();
-        segment.Offset.Should().Be(OddRowsT0);
-        segment.Count.Should().Be(0x80 - OddRowsT0, "the row data of the last table in the file ends at the structure table");
+        rows.Length.Should().Be(0x80 - OddRowsT0, "the row data of the last table in the file ends at the structure table");
+        rows.ToArray().Should().Equal(view.Slice(OddRowsT0, rows.Length).ToArray());
         view.ToArray().Should().Equal(resource.Data.ToArray());
     }
 
@@ -1014,11 +1013,29 @@ public class SimDataResourceTests
         var first = resource.Data;
         var second = resource.Data;
 
-        MemoryMarshal.TryGetArray(first, out var a).Should().BeTrue();
-        MemoryMarshal.TryGetArray(second, out var b).Should().BeTrue();
-        a.Array.Should().BeSameAs(b.Array, "the copy is kept until the next cell edit");
-        MemoryMarshal.TryGetArray(resource.RawData, out var live).Should().BeTrue();
-        a.Array.Should().NotBeSameAs(live.Array, "Data is not the live bytes");
+        first.Equals(second).Should().BeTrue("the copy is kept until the next cell edit: both reads are the same memory");
+        first.Span.Overlaps(resource.RawData.Span).Should().BeFalse("Data is not the live bytes");
+    }
+
+    /// <summary>
+    /// A table with no row data position (the null offset) has no row data, and it must not take the row data of the
+    /// table before it away. Legacy refuses such a file (see the planned difference in ParseDataTables).
+    /// </summary>
+    [Fact]
+    public void Parse_ATableWithNoRowDataPosition_LeavesTheRowDataOfTheOtherTables()
+    {
+        var stored = CreateOddLayoutSimData();
+        // Table 1: the offset of its row data is at 0x34 + 0x14.
+        BinaryPrimitives.WriteUInt32LittleEndian(stored.AsSpan(0x34 + 0x14), 0x80000000);
+
+        var resource = new SimDataResource(TestKey, stored);
+
+        var a = resource.Schemas[0].Fields[0];
+        resource.Tables[1].RawData.IsEmpty.Should().BeTrue();
+        resource.Tables[0].RawData.Length.Should().Be(0x80 - OddRowsT0);
+        resource.Tables[0].GetUInt32(1, a).Should().Be(0x05050505u);
+        resource.Tables[0].SetUInt32(1, a, 0xDEADBEEF);
+        BinaryPrimitives.ReadUInt32LittleEndian(resource.Data.Span[(OddRowsT0 + 8)..]).Should().Be(0xDEADBEEF);
     }
 
     /// <summary>The row size and the offset of a field come from the file. A huge value must not wrap around.</summary>
