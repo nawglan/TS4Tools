@@ -571,5 +571,79 @@ public sealed class ValueAndPropertyGridTests
         reread.CommonBlock.Tags[1].Should().Be(0x55u);
     }
 
+    [Fact]
+    public async Task Grid_EditOfTheTextOfABinaryStateMachine_ChangesNothing_AndShowsTheError()
+    {
+        // Issue #264: the wrapper refuses an edit of bytes that are not text. The grid writes by reflection, so the
+        // refusal reaches it as an exception of the setter.
+        var key = new ResourceKey(TextResourceFactory.JazzTuningType, 0, 0x264);
+        var stored = ViewerRoutingTests.BinaryStateMachine;
+        var package = DbpfPackage.CreateNew();
+        package.AddResource(key, stored);
+        var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(), _ => null) { ShellSettings = new AppSettings() };
+        await vm.AttachPackageAsync(package, "");
+        vm.SelectedResource = vm.Resources.Single(r => r.Key == key);
+        await vm.PendingSelectionTask;
+
+        vm.CurrentEditorViewModel.Should().BeOfType<HexViewerViewModel>("the bytes are not text");
+        var wrapper = vm.CurrentResourceWrapper.Should().BeOfType<TextResource>().Subject;
+        vm.TogglePropertyGridCommand.Execute(null);
+        var grid = vm.CurrentPropertyGrid!;
+        var edits = 0;
+        void OnEdit(object? sender, EventArgs e) => edits++;
+        grid.PropertyValueChanged += OnEdit;
+        try
+        {
+            grid.Properties.Single(p => p.Name == nameof(TextResource.Text)).Value = "<ASM />";
+
+            grid.StatusMessage.Should().StartWith("Not changed: Text: The data of this resource is not text");
+            wrapper.Data.ToArray().Should().Equal(stored);
+            vm.IsResourceDirty.Should().BeFalse();
+
+            grid.Properties.Single(p => p.Name == nameof(TextResource.HasBom)).BoolValue = true;
+
+            grid.StatusMessage.Should().StartWith("Not changed: HasBom: The data of this resource is not text");
+            wrapper.HasBom.Should().BeFalse();
+            wrapper.Data.ToArray().Should().Equal(stored);
+            vm.IsResourceDirty.Should().BeFalse();
+            edits.Should().Be(0);
+
+            vm.CommitCommand.Execute(null);
+            (await package.GetResourceDataAsync(package.Find(key)!)).ToArray().Should().Equal(stored);
+        }
+        finally
+        {
+            grid.PropertyValueChanged -= OnEdit;
+        }
+    }
+
+    [Fact]
+    public void Grid_AnEditThatIsWrittenAfterARefusedOne_ShowsTheRowCountAgain()
+    {
+        var grid = new PropertyGridViewModel();
+        grid.LoadResource(new RefusingHolder());
+        var normal = grid.StatusMessage;
+
+        grid.Properties.Single(p => p.Name == nameof(RefusingHolder.Fixed)).Value = "0x00000002";
+        grid.StatusMessage.Should().Be("Not changed: Fixed: The value cannot change.");
+
+        grid.Properties.Single(p => p.Name == nameof(RefusingHolder.Free)).Value = "0x00000002";
+        grid.StatusMessage.Should().Be(normal);
+        grid.Dispose();
+    }
+
+    private sealed class RefusingHolder
+    {
+        private int _fixed = 1;
+
+        public int Fixed
+        {
+            get => _fixed;
+            set => _fixed = value == _fixed ? value : throw new InvalidOperationException("The value cannot change.");
+        }
+
+        public int Free { get; set; } = 1;
+    }
+
     #endregion
 }

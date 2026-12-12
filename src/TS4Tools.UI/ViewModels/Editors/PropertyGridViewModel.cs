@@ -186,6 +186,14 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
                     {
                         PropertyValueChanged?.Invoke(this, EventArgs.Empty);
                         RefreshOtherRows(item);
+                        // An edit that was written ends the message of a refused one.
+                        StatusMessage = RowsStatus();
+                    }
+                    else if (e.PropertyName == nameof(PropertyItem.WriteError) && item.WriteError is { } error)
+                    {
+                        // A setter refused the value (issue #264: the Text of a resource whose data is not text).
+                        // Nothing was written and no edit is reported, so the status line says why.
+                        StatusMessage = $"Not changed: {error}";
                     }
                 };
                 item.PropertyChanged += handler;
@@ -198,10 +206,13 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
             }
         }
 
-        StatusMessage = IsReadOnly
-            ? $"{Properties.Count} properties (read-only: the grid cannot save changes to this resource type)"
-            : $"{Properties.Count} properties";
+        StatusMessage = RowsStatus();
     }
+
+    /// <summary>The status line of the grid when no write was refused: the number of rows.</summary>
+    private string RowsStatus() => IsReadOnly
+        ? $"{Properties.Count} properties (read-only: the grid cannot save changes to this resource type)"
+        : $"{Properties.Count} properties";
 
     /// <summary>
     /// Shows the current values in every top-level row except the edited one. Two properties can read and write the

@@ -83,6 +83,45 @@ public sealed class ViewerRoutingTests
         }
     }
 
+    /// <summary>
+    /// The start of a state machine in the binary form ("DATA"), which the game uses for each of its state machines.
+    /// It is not valid UTF-8 and does not parse as a real state machine.
+    /// </summary>
+    internal static readonly byte[] BinaryStateMachine =
+        [0x44, 0x41, 0x54, 0x41, 0x01, 0x01, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xD9, 0x54, 0xBE, 0xCE, 0xC5, 0x9D, 0x1C, 0x81];
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void BinaryStateMachine_RoutesToHex_NotToTheTextEditor(bool fallbackHex, bool fallbackText)
+    {
+        // Issue #264: the text editor would show the lossy text of the bytes, and the wrapper refuses each edit of it.
+        var key = new ResourceKey(TextResourceFactory.JazzTuningType, 0, 1);
+        var selection = ResourceViewerFactory.Create(key, BinaryStateMachine, CreateRegistry(),
+            Defaults with { EnableFallbackHexPreview = fallbackHex, EnableFallbackTextPreview = fallbackText });
+
+        selection.Kind.Should().Be(ResourceViewKind.Hex);
+        selection.EditorViewModel.Should().BeOfType<HexViewerViewModel>()
+            .Which.DataLength.Should().Be(BinaryStateMachine.Length);
+        var wrapper = selection.Wrapper.Should().BeOfType<TextResource>("the property grid still gets the wrapper").Subject;
+        wrapper.CanSetText.Should().BeFalse();
+        wrapper.Data.ToArray().Should().Equal(BinaryStateMachine);
+    }
+
+    [Fact]
+    public void StateMachineXml_RoutesToTheTextEditor()
+    {
+        var data = "<ASM name=\"Test\"><Actor name=\"x\" type=\"Sim\" /></ASM>"u8.ToArray();
+        var selection = ResourceViewerFactory.Create(new ResourceKey(TextResourceFactory.JazzTuningType, 0, 1), data,
+            CreateRegistry(), Defaults with { EnableFallbackHexPreview = true });
+
+        selection.Kind.Should().Be(ResourceViewKind.Text);
+        selection.EditorViewModel.Should().BeOfType<TextEditorViewModel>();
+        selection.Wrapper.Should().BeOfType<TextResource>().Which.CanSetText.Should().BeTrue();
+    }
+
     [Fact]
     public void ImageTypes_RouteToImageViewer()
     {

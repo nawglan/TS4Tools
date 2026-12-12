@@ -132,6 +132,16 @@ public static class ResourceViewerFactory
                 }
                 case TextResource text:
                 {
+                    // Bytes that are not text (the binary form of a state machine, type 0x02D5DF13, which the delta
+                    // builds and the later packs of the game use): show them as hex or fallback text, like the image
+                    // case does for bytes that it does not recognise. Source: MainForm.cs lines 2956-2975 (no usable
+                    // control -> hex). Planned difference from legacy (issue #264): legacy shows the Value text of
+                    // the wrapper in TextControl (MainForm.cs lines 2950-2953), which is read-only
+                    // (BuiltInValueControl.cs lines 474-534), so it can show the lossy text of such bytes with no
+                    // risk. The text editor of this application can edit, and the wrapper refuses each edit of such
+                    // bytes (TextResource.CanSetText), so the editor would show text that cannot be committed.
+                    if (!text.CanSetText)
+                        return Fallback(key, data, wrapper, options);
                     var vm = new TextEditorViewModel();
                     vm.LoadResource(text, options.PrettyPrintXml);
                     return new(vm, wrapper, ResourceViewKind.Text);

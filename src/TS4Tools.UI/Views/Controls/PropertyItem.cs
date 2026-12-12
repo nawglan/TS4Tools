@@ -686,6 +686,8 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
             // its raise is passed up as before, so the edit is still reported.
             if (e.PropertyName == nameof(Value) && (_tree.Refreshing == 0 || _tree.Depth > 0))
                 OnChildEdited();
+            else if (e.PropertyName == nameof(WriteError) && child.WriteError is { } error)
+                SetWriteError(error);
         };
         child.PropertyChanged += handler;
         _childSubscriptions.Add((child, handler));
@@ -963,8 +965,28 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         }
         catch (Exception ex) when (ex is TargetInvocationException or ArgumentException or InvalidCastException or NotSupportedException or InvalidOperationException or FormatException or OverflowException)
         {
+            ReportWriteError(ex is TargetInvocationException { InnerException: { } inner } ? inner : ex);
             return false;
         }
+    }
+
+    /// <summary>
+    /// The text of the last write that the setter of the property refused, with the name of the row: for example
+    /// <c>Text: The data of this resource is not text, ...</c> (issue #264). Null until a setter refuses a write.
+    /// </summary>
+    /// <remarks>
+    /// A refused write raises no change of the value (see <see cref="TrySetRawValue"/>), so the grid would show
+    /// nothing. The row raises a change of this property in its place, and each ancestor row takes the text and
+    /// raises it too, so that the grid, which listens to the top-level rows, can show it in its status line.
+    /// </remarks>
+    public string? WriteError { get; private set; }
+
+    private void ReportWriteError(Exception exception) => SetWriteError($"{Name}: {ErrorText.Of(exception)}");
+
+    private void SetWriteError(string error)
+    {
+        WriteError = error;
+        Raise(nameof(WriteError));
     }
 
     /// <summary>
