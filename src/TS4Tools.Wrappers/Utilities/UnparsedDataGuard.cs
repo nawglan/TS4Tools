@@ -38,7 +38,8 @@ internal sealed class UnparsedDataGuard
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // The partly parsed state cannot be written: only the top-level checks apply.
+            // The partly parsed state cannot be written: only the top-level checks apply. A wrapper with no such
+            // check (StyleLook) then refuses no edit, and writes the stored bytes, as it did before it had the guard.
             _snapshot = null;
         }
     }

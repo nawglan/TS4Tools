@@ -54,17 +54,54 @@ public class StyleLookResourceTests
         resource.Data.ToArray().Should().Equal(stored, "the edit was set back, so nothing is lost");
     }
 
-    /// <summary>An edit of a list of such a resource is refused too: the guard compares the whole state.</summary>
+    /// <summary>
+    /// The guard compares the whole state that the writer writes, so it refuses an edit of a name, of a list and of
+    /// the unknown blob too. The resource has no check in a setter: this comparison is its only protection.
+    /// </summary>
     [Fact]
-    public void DataThatDidNotParse_AnEditOfANameIsRefused()
+    public void DataThatDidNotParse_AnEditOfAName_OfAList_OrOfTheBlobIsRefused()
     {
         byte[] stored = [0x0A, 0x00, 0x00, 0x00, 1, 2, 3, 4, 5, 6];
-        var resource = new StyleLookResource(new ResourceKey(StyleLookResource.TypeId, 0, 1), stored);
+        var edits = new Action<StyleLookResource>[]
+        {
+            r => r.AnimationStateName1 = "x",
+            r => r.FlagList.Add(new CaspFlag(0x6D, 0xCE9)),
+            r => r.ColorList.Add(new SwatchColor(0x11223344)),
+            r => r.SetUnknownBlob(Enumerable.Repeat((byte)7, 14).ToArray()),
+        };
+        foreach (var edit in edits)
+        {
+            var resource = new StyleLookResource(new ResourceKey(StyleLookResource.TypeId, 0, 1), stored);
 
-        resource.AnimationStateName1 = "x";
+            edit(resource);
+
+            var read = () => resource.Data;
+            read.Should().Throw<InvalidOperationException>();
+        }
+    }
+
+    /// <summary>
+    /// A parse that fails after the first fields were read leaves those fields set. The guard takes that state as
+    /// the state with no edit: the stored bytes are written, and an edit of a field is refused.
+    /// </summary>
+    [Fact]
+    public void DataThatFailedPartWay_IsWrittenAsStored_AndAnEditIsRefused()
+    {
+        byte[] stored = CreateStyleLookDataWithFields(
+            version: 0x0A, ageGender: AgeGenderFlags.Adult, groupingId: 7, unknown1: 1,
+            simOutfitRef: 2, textureRef: 3, simDataRef: 4, nameHash: 0x1234, descHash: 0x5678, unknown3: 5);
+        // The length of the first animation state name: more bytes than the data holds.
+        const int FirstNameLength = 4 + 4 + 8 + 1 + 8 + 8 + 8 + 4 + 4 + 14 + 4 + 8;
+        BinaryPrimitives.WriteInt32LittleEndian(stored.AsSpan(FirstNameLength), 0x7FFFFFF0);
+        var resource = new StyleLookResource(new ResourceKey(StyleLookResource.TypeId, 0, 1), stored);
+        resource.IsValid.Should().BeFalse();
+        resource.NameHash.Should().Be(0x1234u, "the fields before the name were read");
+        resource.Data.ToArray().Should().Equal(stored);
+
+        resource.DescHash = 0x9999;
 
         var read = () => resource.Data;
-        read.Should().Throw<InvalidOperationException>();
+        read.Should().Throw<InvalidOperationException>().WithMessage("*could not be parsed*cannot be edited*");
     }
 
     [Fact]

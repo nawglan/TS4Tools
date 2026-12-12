@@ -394,7 +394,8 @@ internal static class RealDataHarness
         sb.AppendLine("  changes.");
         sb.AppendLine("- A wrapper whose `Data` only returns the stored bytes has no writer to check (the wrappers that carry");
         sb.AppendLine("  `[ReadOnly(true)]`, except SimData). The same holds for data that a wrapper could not parse and keeps (BONE, GEOM");
-        sb.AppendLine("  list, CLIP, StyleLook and RCOL resources): the wrapper returns the stored bytes and refuses each edit.");
+        sb.AppendLine("  list, CLIP, StyleLook and RCOL resources): the wrapper returns the stored bytes and refuses an edit that its");
+        sb.AppendLine("  writer would write.");
         sb.AppendLine();
         sb.AppendLine("Regenerate with");
         sb.AppendLine();
