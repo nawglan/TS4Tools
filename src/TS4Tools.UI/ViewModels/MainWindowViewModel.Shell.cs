@@ -321,58 +321,25 @@ public partial class MainWindowViewModel
     /// </summary>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2802-2850 (controlPanel1_AutoChanged). Legacy reads
-    /// on the UI thread, so no command can run during its read, and the checks after the read have no legacy
-    /// counterpart (issue #231 points 4 and 4b). The view is shown only if, after the read:
-    /// <list type="bullet">
-    /// <item>no new load started (<see cref="_detailsLoadVersion"/>): a load of the same row, for example after a
-    /// change from outside the editor, shows its own data;</item>
-    /// <item>the row is still selected: a selection change owns the editor area;</item>
-    /// <item>the loaded editor is the same (<see cref="_currentEditorView"/>, which only
-    /// <see cref="SetResourceEditState"/> and <see cref="ClearResourceEditState"/> change). This sees every command
-    /// that emptied the editor area and kept the selection, with no new load: Discard at the commit prompt of a close
-    /// (<see cref="EmptyEditorAfterDiscard"/>) and the drop of the edits of a resource that a batch replaced
-    /// (DropEditsOfSupersededEntry). Without it the hex view of a resource that is not loaded went into the emptied
-    /// area, or the view of a disposed editor did. <see cref="ClearEditorArea"/> does not raise the load version: a
-    /// pending load would then become out of date when another command empties the area, and its row would stay
-    /// selected with an empty editor area.</item>
-    /// </list>
-    /// ResyncResourceListAfterSave cannot empty the area under a refresh with the first two checks still true: it
-    /// empties it only when the loaded or the selected row is removed, and then its statement
-    /// <c>if (selectedRemoved) SetSelectedResourceSilently(loadedRemoved ? null : _loadedResourceItem)</c> (or, for a
-    /// list built again, <c>SetSelectedResourceSilently(null)</c>) moves the selection away from the row, which was
-    /// both loaded and selected when the refresh started. A read that fails after one of these changes is dropped as
-    /// the result is: the package can be closed during the read, and an error about it would stand next to a window
-    /// that is correct.
+    /// on the UI thread, so no command can run during its read. The read and the checks after it are those of the Hex
+    /// button, one rule for both (<see cref="ReadViewDataAsync"/>, issue #231 points 4 and 4b).
+    /// <para>
+    /// ResyncResourceListAfterSave cannot empty the editor area under this read while the row stays selected with the
+    /// same load version: it empties the area only when the loaded or the selected row is removed, and then its
+    /// statement <c>if (selectedRemoved) SetSelectedResourceSilently(loadedRemoved ? null : _loadedResourceItem)</c>
+    /// (or, for a list built again, <c>SetSelectedResourceSilently(null)</c>) moves the selection away from the row,
+    /// which was both loaded and selected when the read started. The test of the editor view would see it too.
+    /// </para>
     /// </remarks>
     private async Task RefreshAutoDisplayAsync()
     {
-        if (_package == null || SelectedResource == null || _currentEditorView == null) return;
-        if (!ReferenceEquals(_loadedResourceItem, SelectedResource)) return;
+        if (_package == null || SelectedResource is not { } item || _currentEditorView == null) return;
+        if (!ReferenceEquals(_loadedResourceItem, item)) return;
 
-        var item = SelectedResource;
-        var entry = ResolveEntry(item);
-        if (entry == null) return;
+        if (await ReadViewDataAsync(item, "the Auto mode") is not { } data) return;
 
-        var version = _detailsLoadVersion;
-        var view = _currentEditorView;
-        var package = _package;
-        bool OutOfDate() => version != _detailsLoadVersion || !ReferenceEquals(SelectedResource, item)
-            || !ReferenceEquals(_currentEditorView, view);
-
-        ReadOnlyMemory<byte> data;
-        try
-        {
-            if (ViewDataReadStartingForTesting is { } hold) await hold();
-            data = await package.GetResourceDataAsync(entry);
-        }
-        catch (Exception ex) when (OutOfDate())
-        {
-            Debug.WriteLine($"[TS4Tools] A read of the Auto mode that is out of date failed: {ErrorText.Full(ex)}");
-            return;
-        }
-
-        if (OutOfDate()) return;
-        EditorContent = ApplyAutoChoice(view, data);
+        // ReadViewDataAsync returned data, so the loaded editor is the one from before the read.
+        EditorContent = ApplyAutoChoice(_currentEditorView, data);
     }
 
     private async Task ReselectSelectedResourceAsync()

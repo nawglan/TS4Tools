@@ -3800,16 +3800,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     internal Task HexViewTask => _hexViewTask;
 
     /// <summary>
-    /// The read of <see cref="ShowHexView"/>. It shows the hex view only if nothing changed during the read.
+    /// The read of <see cref="ShowHexView"/>: it shows the hex view of the selected resource if nothing changed during
+    /// the read (<see cref="ReadViewDataAsync"/>).
     /// </summary>
     /// <remarks>
-    /// The checks after the read have no legacy counterpart (see <see cref="ShowHexView"/>). Before them, a selection
-    /// change, a close of the package, an open of another package or a command that emptied the editor area during
-    /// the read was followed by a hex view of a resource that was neither selected nor loaded. The view is shown only
-    /// if, after the read, the same package is open (<see cref="_packageSession"/>), the same row is selected, no new
-    /// load started (<see cref="_detailsLoadVersion"/>) and the loaded editor is the same
-    /// (<see cref="_currentEditorView"/>; see <see cref="RefreshAutoDisplayAsync"/> for the commands that only this
-    /// check sees). That editor can be null: the hex view is also for a selected resource whose load failed.
+    /// The loaded editor can be null: the hex view is also for a selected resource whose load failed.
     /// <para>
     /// If a load of the row is pending when the read starts, the load version is the same after the read, so the hex
     /// view is shown, and the load replaces it when it ends. That is acceptable: the load shows the resource that the
@@ -3818,16 +3813,56 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </para>
     /// <para>
     /// A failed read goes to <see cref="RunGuardedAsync"/>, which sets the status, as for a change of the Auto mode.
-    /// Before, the failure stayed in a task that nobody awaited. A read that fails after one of the changes above is
-    /// dropped as its result is: the package can be closed during the read, and an error about it would stand next
-    /// to a window that is correct.
+    /// Before, the failure stayed in a task that nobody awaited.
     /// </para>
     /// </remarks>
     private async Task ShowHexViewAsync()
     {
-        if (SelectedResource is not { } item || _package is not { } package) return;
+        if (SelectedResource is not { } item) return;
+        if (await ReadViewDataAsync(item, "the hex view") is not { } data) return;
+
+        // Only the shown control changes: the loaded editor and wrapper (and any uncommitted edits) stay current, so
+        // Commit and the value view still work.
+        EditorContent = _viewFactory(CreateHexViewer(data));
+        StatusMessage = "Hex view";
+    }
+
+    /// <summary>
+    /// Reads the data of <paramref name="item"/> for a view that a command then puts into the editor area: the hex
+    /// view of the Auto mode (<see cref="RefreshAutoDisplayAsync"/>) and of the Hex button
+    /// (<see cref="ShowHexViewAsync"/>). Another command can run during the read.
+    /// </summary>
+    /// <param name="item">The selected row, as the caller found it.</param>
+    /// <param name="what">What the data is for, for the Debug line of a failure that is dropped.</param>
+    /// <returns>The data, or null if the row has no entry, no package is open, or the result is out of date.</returns>
+    /// <remarks>
+    /// Legacy reads on the UI thread in both commands (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2802-2850,
+    /// controlPanel1_AutoChanged, and lines 2874-2886, controlPanel1_HexClick), so no command can run during the read,
+    /// and these checks have no legacy counterpart (issue #231 points 4 and 4b). One rule for both commands: the result
+    /// is out of date, and the caller shows nothing, if after the read:
+    /// <list type="bullet">
+    /// <item>another package is open, or none (<see cref="_packageSession"/>): the close or the open owns the editor
+    /// area;</item>
+    /// <item>a new load started (<see cref="_detailsLoadVersion"/>): a load of the same row, for example after a change
+    /// from outside the editor, shows its own data;</item>
+    /// <item>the row is no longer selected: a selection change owns the editor area;</item>
+    /// <item>the loaded editor is another one, or none (<see cref="_currentEditorView"/>, which only
+    /// <see cref="SetResourceEditState"/> and <see cref="ClearResourceEditState"/> change). This sees every command that
+    /// emptied the editor area and kept the selection, with no new load: Discard at the commit prompt of a close
+    /// (<see cref="EmptyEditorAfterDiscard"/>) and the drop of the edits of a resource that a batch replaced
+    /// (DropEditsOfSupersededEntry). Without it the hex view of a resource that is not loaded went into the emptied
+    /// area. <see cref="ClearEditorArea"/> does not raise the load version: a pending load would then become out of
+    /// date when another command empties the area, and its row would stay selected with an empty editor area.</item>
+    /// </list>
+    /// A read that fails while the result is out of date is dropped as the result is, with a Debug line: the package
+    /// can be closed during the read, and an error about it would stand next to a window that is correct. Any other
+    /// failure goes to the caller.
+    /// </remarks>
+    private async Task<ReadOnlyMemory<byte>?> ReadViewDataAsync(ResourceItemViewModel item, string what)
+    {
+        if (_package is not { } package) return null;
         var entry = ResolveEntry(item);
-        if (entry == null) return;
+        if (entry == null) return null;
 
         var version = _detailsLoadVersion;
         var view = _currentEditorView;
@@ -3843,16 +3878,14 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
         catch (Exception ex) when (OutOfDate())
         {
-            Debug.WriteLine($"[TS4Tools] A read of the hex view that is out of date failed: {ErrorText.Full(ex)}");
-            return;
+            Debug.WriteLine($"[TS4Tools] A read for {what} that is out of date failed: {ErrorText.Full(ex)}");
+            return null;
         }
 
-        if (OutOfDate()) return;
-
-        // Only the shown control changes: the loaded editor and wrapper (and any uncommitted edits) stay current, so
-        // Commit and the value view still work.
-        EditorContent = _viewFactory(CreateHexViewer(data));
-        StatusMessage = "Hex view";
+        // Not "OutOfDate() ? null : data": the null literal there converts to an empty ReadOnlyMemory (through the
+        // conversion from an array), not to a null result.
+        if (OutOfDate()) return null;
+        return data;
     }
 
     /// <summary>
