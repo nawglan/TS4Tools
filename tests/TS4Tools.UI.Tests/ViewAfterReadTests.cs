@@ -163,6 +163,71 @@ public sealed class ViewAfterReadTests : IAsyncDisposable
     [Theory]
     [InlineData(0)]
     [InlineData(2)]
+    public async Task ShowHexView_TheAutoModeChangesToOffOrPreviewDuringTheRead_TheHexViewIsNotShown(int mode)
+    {
+        // The change of the mode is the newer command, so it owns the editor area. It changes none of the things
+        // that the other tests of the read see (the package, the load, the selection, the loaded editor). Before the
+        // fix the read of the Hex button ended later and put its hex view over the view of the mode.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, First);
+        var gate = HoldTheNextViewRead(vm);
+        vm.ShowHexView();
+        vm.HexViewTask.IsCompleted.Should().BeFalse("the read is held");
+
+        vm.OnAutoModeChanged(mode);
+        gate.SetResult();
+        await vm.HexViewTask.WaitAsync(TimeSpan.FromSeconds(30));
+
+        if (mode == 0)
+            vm.EditorContent.Should().BeNull("Off shows nothing");
+        else
+            Shown(vm).Should().BeOfType<StblEditorViewModel>("Preview shows the editor of the resource");
+        vm.StatusMessage.Should().Be(mode == 0 ? "Auto mode: Off" : "Auto mode: Preview");
+        vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>("the editor stays loaded");
+    }
+
+    [Fact]
+    public async Task ShowHexView_TheValueButtonIsPressedDuringTheRead_TheEditorStaysShown()
+    {
+        // The Value button is the newer command. Before the fix the read of the Hex button ended later and put its
+        // hex view over the editor that the Value button showed.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, First);
+        var gate = HoldTheNextViewRead(vm);
+        vm.ShowHexView();
+
+        vm.ShowValueView();
+        gate.SetResult();
+        await vm.HexViewTask.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Shown(vm).Should().BeOfType<StblEditorViewModel>();
+        vm.StatusMessage.Should().Be("Preview view");
+    }
+
+    [Fact]
+    public async Task AutoHex_TheModeChangesToPreviewDuringTheRead_AFailedReadIsNotReported()
+    {
+        // Preview uses no data. Before the fix a Hex read that still ran when the mode changed, and then failed, put
+        // "Error updating preview" over the status of a mode that it has no part in.
+        var vm = await OpenAsync(await CreatePackageFileAsync());
+        await SelectAsync(vm, First);
+        var gate = HoldTheNextViewRead(vm);
+        vm.OnAutoModeChanged(1);
+        var hexRead = vm.AutoDisplayTask;
+        hexRead.IsCompleted.Should().BeFalse("the read is held");
+
+        vm.OnAutoModeChanged(2);
+        gate.SetException(new IOException("the read fails"));
+        await hexRead.WaitAsync(TimeSpan.FromSeconds(30));
+        await vm.AutoDisplayTask.WaitAsync(TimeSpan.FromSeconds(30));
+
+        vm.StatusMessage.Should().Be("Auto mode: Preview");
+        Shown(vm).Should().BeOfType<StblEditorViewModel>();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
     public async Task AutoOffOrPreview_ReadsNoData_AndChangesTheEditorAreaAtOnce(int mode)
     {
         // Only the Hex mode uses the data of the resource (legacy MainForm.cs lines 2802-2850 reads the stream only

@@ -3787,6 +3787,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     public void ShowHexView()
     {
         if (SelectedResource == null || _package == null || RefuseWhileBusy()) return;
+        _viewRequestVersion++;
         _hexViewTask = RunGuardedAsync(ShowHexViewAsync, "Error showing hex view");
     }
 
@@ -3853,6 +3854,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// (DropEditsOfSupersededEntry). Without it the hex view of a resource that is not loaded went into the emptied
     /// area. <see cref="ClearEditorArea"/> does not raise the load version: a pending load would then become out of
     /// date when another command empties the area, and its row would stay selected with an empty editor area.</item>
+    /// <item>a newer command chose what the editor area shows (<see cref="_viewRequestVersion"/>): a change of the
+    /// Auto mode, a click on Hex or a click on Value. That command changed nothing that the tests above see, and its
+    /// view must not be replaced by the view of an older command whose read ended later.</item>
     /// </list>
     /// A read that fails while the result is out of date is dropped as the result is, with a Debug line: the package
     /// can be closed during the read, and an error about it would stand next to a window that is correct. Any other
@@ -3867,8 +3871,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         var version = _detailsLoadVersion;
         var view = _currentEditorView;
         var packageSession = _packageSession;
+        var request = _viewRequestVersion;
         bool OutOfDate() => IsPackageGone(packageSession) || IsOutOfDate(version, item)
-            || !ReferenceEquals(_currentEditorView, view);
+            || !ReferenceEquals(_currentEditorView, view) || request != _viewRequestVersion;
 
         ReadOnlyMemory<byte> data;
         try
@@ -3891,9 +3896,14 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <summary>
     /// Shows the value/preview view for the selected resource.
     /// </summary>
+    /// <remarks>
+    /// The command counts as a newer choice of what the editor area shows (<see cref="_viewRequestVersion"/>), so a
+    /// read of the Hex button or of the Auto mode that still runs does not put a hex view over this view when it ends.
+    /// </remarks>
     public async void ShowValueView()
     {
         if (SelectedResource == null || RefuseWhileBusy()) return;
+        _viewRequestVersion++;
 
         try
         {

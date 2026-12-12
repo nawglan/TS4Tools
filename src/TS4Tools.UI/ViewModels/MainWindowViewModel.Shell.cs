@@ -69,7 +69,7 @@ public partial class MainWindowViewModel
 
     /// <summary>What the preview panel shows on selection: 0 off, 1 hex, 2 preview.</summary>
     [ObservableProperty]
-    private int _autoChoice = 2;
+    private int _autoChoice = AutoChoicePreview;
 
     /// <summary>Zoom factor of text previews (the PreviewZoomFactor setting).</summary>
     /// <remarks>
@@ -187,7 +187,7 @@ public partial class MainWindowViewModel
         HexOnly = settings.HexOnly;
         UseNames = settings.UseNames;
         UseTags = settings.UseTags;
-        AutoChoice = Math.Clamp(settings.AutoDisplayMode, 0, 2);
+        AutoChoice = Math.Clamp(settings.AutoDisplayMode, AutoChoiceOff, AutoChoicePreview);
         PreviewZoom = settings.PreviewZoomFactor > 0
             ? Math.Clamp(settings.PreviewZoomFactor, MinPreviewZoom, MaxPreviewZoom)
             : 1.0;
@@ -289,11 +289,43 @@ public partial class MainWindowViewModel
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2802-2850 (controlPanel1_AutoChanged)</remarks>
     public void OnAutoModeChanged(int autoChoice)
     {
-        AutoChoice = Math.Clamp(autoChoice, 0, 2);
+        AutoChoice = Math.Clamp(autoChoice, AutoChoiceOff, AutoChoicePreview);
         ShellSettings.AutoDisplayMode = AutoChoice;
-        StatusMessage = $"Auto mode: {AutoChoice switch { 1 => "Hex", 2 => "Preview", _ => "Off" }}";
+        StatusMessage = $"Auto mode: {AutoChoiceName(AutoChoice)}";
+        _viewRequestVersion++;
         _autoDisplayTask = RunGuardedAsync(RefreshAutoDisplayAsync, "Error updating preview");
     }
+
+    /// <summary>
+    /// The values of <see cref="AutoChoice"/>. The control panel gives them and the settings file stores them
+    /// (AppSettings.AutoDisplayMode), so their numbers must not change. Source:
+    /// legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2802-2850 (AutoOff, AutoHex, AutoPreview).
+    /// </summary>
+    private const int AutoChoiceOff = 0;
+
+    /// <summary>The Hex mode, the only mode that uses the data of the resource.</summary>
+    private const int AutoChoiceHex = 1;
+
+    /// <summary>The Preview mode: the editor or viewer of the resource.</summary>
+    private const int AutoChoicePreview = 2;
+
+    /// <summary>The name of an Auto mode for the status bar.</summary>
+    private static string AutoChoiceName(int choice) => choice switch
+    {
+        AutoChoiceOff => "Off",
+        AutoChoiceHex => "Hex",
+        AutoChoicePreview => "Preview",
+        _ => throw new ArgumentOutOfRangeException(nameof(choice), choice, "No Auto mode has this value."),
+    };
+
+    /// <summary>
+    /// Counts the commands that choose what the editor area shows for the loaded resource: a change of the Auto mode
+    /// (<see cref="OnAutoModeChanged"/>), the Hex button (<see cref="ShowHexView"/>) and the Value button
+    /// (<see cref="ShowValueView"/>). The newest of these commands owns the editor area: a read for an older one is
+    /// out of date (<see cref="ReadViewDataAsync"/>), so its view is not shown and its failure is not reported. No
+    /// legacy counterpart: the legacy commands read on the UI thread, so one ends before the next starts.
+    /// </summary>
+    private int _viewRequestVersion;
 
     /// <summary>The newest refresh of <see cref="OnAutoModeChanged"/> (<see cref="RefreshAutoDisplayAsync"/>).</summary>
     private Task _autoDisplayTask = Task.CompletedTask;
@@ -310,13 +342,11 @@ public partial class MainWindowViewModel
     /// </summary>
     private Control? ApplyAutoChoice(Control? preview, ReadOnlyMemory<byte> data) => AutoChoice switch
     {
-        0 => null,
+        AutoChoiceOff => null,
         AutoChoiceHex => _viewFactory(CreateHexViewer(data)),
-        _ => preview
+        AutoChoicePreview => preview,
+        _ => throw new InvalidOperationException($"No Auto mode has the value {AutoChoice}."),
     };
-
-    /// <summary>The value of <see cref="AutoChoice"/> for the Hex mode, the only mode that uses the data.</summary>
-    private const int AutoChoiceHex = 1;
 
     /// <summary>
     /// Shows the loaded and selected resource in the editor area as the Auto mode says (<see cref="ApplyAutoChoice"/>).
@@ -327,7 +357,9 @@ public partial class MainWindowViewModel
     /// resource.Stream only for AutoHex). Legacy reads on the UI thread, so no command can run during its read. The
     /// read and the checks after it are those of the Hex button, one rule for both (<see cref="ReadViewDataAsync"/>,
     /// issue #231 points 4 and 4b). Off and Preview need no data, so they change the editor area at once, with no
-    /// read: a read that fails or is out of date must not stop a change to a mode that does not use its result.
+    /// read: a read that fails or is out of date must not stop a change to a mode that does not use its result. A
+    /// Hex read that still runs when the mode changes is out of date by the change (<see cref="_viewRequestVersion"/>),
+    /// so it shows nothing and reports no failure.
     /// <para>
     /// ResyncResourceListAfterSave cannot empty the editor area under this read while the row stays selected with the
     /// same load version: it empties the area only when the loaded or the selected row is removed, and then its
