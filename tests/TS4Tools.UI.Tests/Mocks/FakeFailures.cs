@@ -155,8 +155,16 @@ internal static class FakeFailures
     /// </summary>
     /// <param name="testId">The unique ID of the test.</param>
     /// <exception cref="FakeFailureException">Such a failure was recorded.</exception>
-    public static void ThrowIfAnyFor(string testId) => Throw(Take(failure =>
+    public static void ThrowIfAnyFor(string testId) => Throw(testId, Take(failure =>
         failure.TestId == null || failure.TestId == testId || EndedTests.Contains(failure.TestId)));
+
+    /// <summary>
+    /// Fails if a failure is recorded for the test with <paramref name="testId"/>, and removes those records only.
+    /// For a test that looks at the failures that it made itself: it must not take a failure of an earlier test
+    /// away from the report of <see cref="ThrowIfAnyFor"/>.
+    /// </summary>
+    /// <exception cref="FakeFailureException">Such a failure was recorded.</exception>
+    internal static void ThrowIfAnyOf(string testId) => Throw(testId, Take(failure => failure.TestId == testId));
 
     /// <summary>
     /// Says that the test with <paramref name="testId"/> ended. A failure that is recorded for it from now on is
@@ -169,7 +177,7 @@ internal static class FakeFailures
 
     /// <summary>Fails if any failure is still recorded, and removes the records. For the end of the test run.</summary>
     /// <exception cref="FakeFailureException">A failure was recorded.</exception>
-    public static void ThrowIfAnyLeft() => Throw(Take(_ => true));
+    public static void ThrowIfAnyLeft() => Throw(reportingTestId: null, Take(_ => true));
 
     /// <summary>
     /// Removes the records that <paramref name="wanted"/> selects and returns them, oldest first, each with the
@@ -188,10 +196,12 @@ internal static class FakeFailures
 
     /// <summary>
     /// Throws for <paramref name="failures"/>, if there is one. The text gives each failure with the stack of the
-    /// place where it was thrown. For a failure that came in after its test ended, or outside a test, the text says
-    /// so: the test that reports such a failure did not cause it.
+    /// place where it was thrown. For a failure that is not of the test that reports it, the text names the test
+    /// that it belongs to, or says that it came from outside a test: the reporter did not cause it.
     /// </summary>
-    private static void Throw(List<(FakeFailure Failure, bool TestEnded)> failures)
+    /// <param name="reportingTestId">The unique ID of the test that reports, or null at the end of the run.</param>
+    /// <param name="failures">The failures, each with the answer to: did its test end?</param>
+    private static void Throw(string? reportingTestId, List<(FakeFailure Failure, bool TestEnded)> failures)
     {
         if (failures.Count == 0) return;
 
@@ -209,6 +219,10 @@ internal static class FakeFailures
             {
                 text.Append(" (recorded for the test ").Append(failure.TestName)
                     .Append(" after it ended: in the cleanup of its class, or in work that it left running)");
+            }
+            else if (failure.TestId != reportingTestId)
+            {
+                text.Append(" (recorded for the test ").Append(failure.TestName).Append(')');
             }
             text.Append(": ").AppendLine(failure.Error.ToString());
         }
@@ -249,16 +263,26 @@ internal sealed class FakeFailureException(string message) : XunitException(mess
 /// assembly, so it holds for every test with no code in the test.
 /// </summary>
 /// <remarks>
+/// <para>
 /// xUnit calls <see cref="After"/> before it disposes the test class. A hook can fail later than that: in the
 /// cleanup of the class, where the product code also catches the exception, or in work that the test left running.
-/// The next test then reports the failure, before it runs or after it ran, and the text names the test that the
-/// failure belongs to. After the last test of a run, <see cref="FakeFailuresAtTheEndOfTheRun"/> reports it.
+/// The next test then reports the failure after it ran, and the text names the test that the failure belongs to.
+/// After the last test of a run, <see cref="FakeFailuresAtTheEndOfTheRun"/> reports it.
+/// </para>
+/// <para>
+/// The check is in <see cref="After"/> only, on purpose. When <c>Before</c> of an attribute throws, xUnit does not
+/// call its <see cref="After"/>, but it still disposes the test class. A check in <c>Before</c> then left a test
+/// that never ended, and no later test reported a failure of its cleanup.
+/// </para>
+/// <para>
+/// xUnit also calls no <see cref="After"/> for a test whose constructor threw. Such a test never ends for
+/// <see cref="FakeFailures"/>: its records stay until the end of the run, and the fixture reports them with the
+/// name of the test.
+/// </para>
 /// </remarks>
 [AttributeUsage(AttributeTargets.Assembly)]
 internal sealed class FailsOnFakeFailureAttribute : BeforeAfterTestAttribute
 {
-    public override void Before(MethodInfo methodUnderTest, IXunitTest test) => FakeFailures.ThrowIfAnyFor(test.UniqueID);
-
     public override void After(MethodInfo methodUnderTest, IXunitTest test)
     {
         try

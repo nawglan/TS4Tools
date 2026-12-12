@@ -54,9 +54,14 @@ public sealed class FakeFailuresTests
     private static IXunitTest CurrentTest => (IXunitTest)TestContext.Current.Test!;
 
     /// <summary>
-    /// The recorded failures that this test must report, as the text that fails it, or null when there is none.
+    /// The failures that are recorded for this test, as the text that fails it, or null when there is none. It
+    /// takes only the records of this test: a failure that an earlier test left behind stays for the attribute,
+    /// which then fails this test.
     /// </summary>
-    private static string? TakeFailureText() => TextOf(() => FakeFailures.ThrowIfAnyFor(CurrentTest.UniqueID));
+    private static string? TakeFailureText() => TextOf(() => FakeFailures.ThrowIfAnyOf(CurrentTest.UniqueID));
+
+    /// <summary>The start of the text for one failure. A text for more failures starts with their number.</summary>
+    private const string OneFailure = "A hook of a fake failed inside the product code";
 
     /// <summary>The text of the <see cref="FakeFailureException"/> that <paramref name="check"/> throws, or null.</summary>
     private static string? TextOf(Action check)
@@ -98,45 +103,59 @@ public sealed class FakeFailuresTests
         var after = () => attribute.After(null!, test);
 
         after.Should().Throw<FakeFailureException>()
-            .Which.Message.Should().Contain(nameof(FakeDialogService.WhileCommitPromptIsShown))
+            .Which.Message.Should().StartWith(OneFailure)
+            .And.Contain(nameof(FakeDialogService.WhileCommitPromptIsShown))
             .And.Contain("the hook asserts something that is false")
             .And.NotContain("after it ended", "the failure is of the test that reports it");
         after.Should().NotThrow("the failure is reported one time");
     }
 
     [Fact]
-    public void TheAttribute_BeforeAndAfterATestWithNoFailure_DoesNotThrow()
+    public void TheAttribute_AfterATestWithNoFailure_DoesNotThrow()
     {
         var attribute = new FailsOnFakeFailureAttribute();
         var test = CurrentTest;
 
-        var before = () => attribute.Before(null!, test);
         var after = () => attribute.After(null!, test);
 
-        before.Should().NotThrow();
         after.Should().NotThrow();
     }
 
     [Fact]
-    public async Task TheAttribute_AHookFailsAfterItsTestEnded_TheNextTestReportsIt_AndTheTextNamesTheFirstTest()
+    public void TheAttribute_AHookFailedAfterItsTestEnded_TheNextTestReportsIt_AndTheTextNamesTheFirstTest()
     {
         // xUnit calls After before it disposes the test class. A view model that the class disposes can run a hook
-        // then, and the product code catches that exception too. The record is then of a test that ended.
+        // then, and the product code catches that exception too. The record is then of a test that ended: here the
+        // first test has an ID of its own, and this test is the next one.
+        const string FirstTest = "FakeFailuresTests: a test that ended";
+        FakeFailures.EndTest(FirstTest);
+        FakeFailures.RecordFor(FirstTest, "First.Test", "hook", new InvalidOperationException("in the cleanup"));
         var attribute = new FailsOnFakeFailureAttribute();
         var test = CurrentTest;
-        attribute.After(null!, test);
-        var dialogs = new FakeDialogService();
-        dialogs.SaveAnswers.Enqueue(SavePromptResult.Save);
-        dialogs.WhileSavePromptIsShown = FailedAssertion;
-        await CaughtAsync(() => dialogs.AskSaveChangesAsync());
 
-        var beforeTheNextTest = () => attribute.Before(null!, test);
+        var afterTheNextTest = () => attribute.After(null!, test);
 
-        beforeTheNextTest.Should().Throw<FakeFailureException>()
-            .Which.Message.Should().Contain(nameof(FakeDialogService.WhileSavePromptIsShown))
-            .And.Contain($"recorded for the test {test.TestDisplayName} after it ended")
-            .And.Contain("the hook asserts something that is false");
-        beforeTheNextTest.Should().NotThrow("the failure is reported one time");
+        afterTheNextTest.Should().Throw<FakeFailureException>()
+            .Which.Message.Should().StartWith(OneFailure)
+            .And.Contain("hook (recorded for the test First.Test after it ended")
+            .And.Contain("in the cleanup");
+        afterTheNextTest.Should().NotThrow("the failure is reported one time");
+    }
+
+    [Fact]
+    public void TheAttribute_TheTestEnds_SoAFailureThatItRecordsLaterIsReportedByTheNextTest()
+    {
+        // After says that its test ended, also when it throws. The next test here has an ID of its own.
+        const string NextTest = "FakeFailuresTests: the next test";
+        var test = CurrentTest;
+        new FailsOnFakeFailureAttribute().After(null!, test);
+        FakeFailures.Record("hook", new InvalidOperationException("in the cleanup of this test"));
+
+        var text = TextOf(() => FakeFailures.ThrowIfAnyFor(NextTest));
+
+        text.Should().StartWith(OneFailure)
+            .And.Contain($"hook (recorded for the test {test.TestDisplayName} after it ended")
+            .And.Contain("in the cleanup of this test");
     }
 
     [Fact]
@@ -147,9 +166,10 @@ public sealed class FakeFailuresTests
         const string OtherTest = "FakeFailuresTests: a test that still runs";
         FakeFailures.RecordFor(OtherTest, "Other.Test", "hook", new InvalidOperationException("of the other test"));
 
-        TakeFailureText().Should().BeNull("the other test still runs");
-        TextOf(() => FakeFailures.ThrowIfAnyFor(OtherTest)).Should().Contain("of the other test")
-            .And.NotContain("after it ended");
+        TextOf(() => FakeFailures.ThrowIfAnyFor(CurrentTest.UniqueID)).Should().BeNull("the other test still runs");
+        TextOf(() => FakeFailures.ThrowIfAnyFor(OtherTest)).Should().StartWith(OneFailure)
+            .And.Contain("hook: ", "the failure is of the test that reports it")
+            .And.Contain("of the other test");
     }
 
     [Fact]
@@ -158,7 +178,26 @@ public sealed class FakeFailuresTests
         // A hook that runs on a thread with no test context: no test owns the failure, so the first one reports it.
         FakeFailures.RecordFor(null, null, "hook", new InvalidOperationException("no test context"));
 
-        TakeFailureText().Should().Contain("hook (recorded outside a test)").And.Contain("no test context");
+        TextOf(() => FakeFailures.ThrowIfAnyFor(CurrentTest.UniqueID)).Should().StartWith(OneFailure)
+            .And.Contain("hook (recorded outside a test)")
+            .And.Contain("no test context");
+    }
+
+    [Fact]
+    public void ThrowIfAnyOf_AFailureOfATestThatEndedIsRecordedToo_ItTakesOnlyTheFailureOfItsTest()
+    {
+        // The tests of this class look at their own failures with ThrowIfAnyOf. A real failure that an earlier test
+        // left behind stays in the record, so that the attribute still reports it.
+        const string EarlierTest = "FakeFailuresTests: an earlier test that ended";
+        FakeFailures.EndTest(EarlierTest);
+        FakeFailures.RecordFor(EarlierTest, "Earlier.Test", "hook", new InvalidOperationException("left behind"));
+        FakeFailures.Record("hook", new InvalidOperationException("of this test"));
+
+        var own = TakeFailureText();
+
+        own.Should().StartWith(OneFailure).And.Contain("of this test").And.NotContain("left behind");
+        TextOf(() => FakeFailures.ThrowIfAnyFor(CurrentTest.UniqueID)).Should().StartWith(OneFailure)
+            .And.Contain("left behind");
     }
 
     [Fact]
@@ -172,9 +211,26 @@ public sealed class FakeFailuresTests
         var dispose = fixture.Dispose;
 
         dispose.Should().Throw<FakeFailureException>()
-            .Which.Message.Should().Contain("recorded for the test Last.Test after it ended")
+            .Which.Message.Should().StartWith(OneFailure)
+            .And.Contain("recorded for the test Last.Test after it ended")
             .And.Contain("after the last test");
         dispose.Should().NotThrow();
+    }
+
+    [Fact]
+    public void TheFixture_AFailureOfATestThatNeverEndedIsLeft_TheTextNamesTheTest()
+    {
+        // xUnit calls no After for a test whose constructor threw. A record of such a test stays until the end of
+        // the run.
+        const string NeverEnded = "FakeFailuresTests: a test that never ended";
+        FakeFailures.RecordFor(NeverEnded, "NeverEnded.Test", "hook", new InvalidOperationException("in the constructor"));
+
+        var dispose = new FakeFailuresAtTheEndOfTheRun().Dispose;
+
+        dispose.Should().Throw<FakeFailureException>()
+            .Which.Message.Should().StartWith(OneFailure)
+            .And.Contain("hook (recorded for the test NeverEnded.Test): ")
+            .And.Contain("in the constructor");
     }
 
     [Fact]

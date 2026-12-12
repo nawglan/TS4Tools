@@ -309,7 +309,9 @@ public class FileSystemServiceTests
     [Fact]
     public async Task MainWindowViewModel_DefaultConstructor_ReadsRecentFilesFromTheTempFolder()
     {
-        var folder = UserDataFolder.AppFolder;
+        // The folder comes from the temp folder of the test assembly, and not from UserDataFolder.AppFolder: if the
+        // guard is broken, this test must not write and delete the real recent.json of the developer.
+        var folder = Path.Combine(TestAssemblySetup.ApplicationDataFolder, UserDataFolder.AppFolderName);
         var file = Path.Combine(folder, "recent.json");
         Directory.CreateDirectory(folder);
         var recent = Path.Combine(Path.GetTempPath(), "ts4tools-recent-marker.package");
