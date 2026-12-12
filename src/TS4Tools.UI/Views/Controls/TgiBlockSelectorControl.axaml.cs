@@ -102,8 +102,12 @@ public partial class TgiBlockSelectorControl : UserControl
     private void OnSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (_updating || Row is not { } item || TgiComboBox.SelectedIndex < 0) return;
-        if (TgiComboBox.SelectedIndex != item.TgiBlockIndex)
-            item.TgiBlockIndex = TgiComboBox.SelectedIndex;
+        if (TgiComboBox.SelectedIndex == item.TgiBlockIndex) return;
+        item.TgiBlockIndex = TgiComboBox.SelectedIndex;
+
+        // A row that refused the write (a setter that throws, a disposed row) raises nothing, so the combo box
+        // would keep the choice that was not written. Show the index of the row again.
+        if (TgiComboBox.SelectedIndex != item.TgiBlockIndex) UpdateComboBoxItems();
     }
 
     private void UpdateComboBoxItems()

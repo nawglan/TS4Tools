@@ -407,16 +407,22 @@ Application (`TS4Tools.UI`), the property grid, the Helpers folder and the hex v
   lost (#231).
 - The rows of an object of a legacy plugin are in the order of its `ElementPriority` attributes at every level (also
   the rows of a nested object and of a list element), as in s4pe. 0.5.0 ordered them by name.
+- An Import or an edit in the external hex editor of a binary row now writes the data of a `byte[]` property. 0.5.0
+  gave such a property a value of another type, the property refused it, and nothing was written, with no message.
 - An Import or an edit in the external hex editor of a binary row is not applied when the row is gone at its end
-  (another resource was selected, or the grid was hidden). 0.5.0 wrote the data into an object that nothing reads.
-  The file of the hex editor stays in the temp folder. No message says so yet (#280).
+  (another resource was selected, or the grid was hidden), or when the property refuses the data. 0.5.0 wrote the
+  data of a row that was gone into an object that nothing reads. The file of the hex editor then stays in the temp
+  folder. No message says so yet (#280).
+- The binary cell (its size and its buttons) and the TGI block cell of a row follow a change of the value. 0.5.0
+  showed the value from the time when the row was built.
 - A Helpers folder that exists and cannot be listed gives no helpers, as a folder that does not exist. 0.5.0 showed
   "Error loading resource: ..." at each selection, although the editor showed the resource, and did not run the
   daily update check (#231).
 - The Hex button shows "Error showing hex view: ..." in the status bar when its read fails. 0.5.0 showed nothing.
 - The hex view of the Hex button and of the Auto mode is not shown when the selection, the package or the loaded
-  editor changed during its read. 0.5.0 could show the hex view of a resource that was no longer selected or loaded
-  (#231). A change of the Auto mode to Off or Preview reads no data, so a read that fails cannot stop it.
+  editor changed during its read, or when the user chose another view meanwhile (a change of the Auto mode, Hex or
+  Value). 0.5.0 could show the hex view of a resource that was no longer selected or loaded (#231). A change of the
+  Auto mode to Off or Preview reads no data, so a read that fails cannot stop it.
 
 Application (`TS4Tools.UI`) and wrappers (`TS4Tools.Wrappers`), the property grid of a resource that it cannot save:
 
