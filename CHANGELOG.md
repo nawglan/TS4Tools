@@ -405,8 +405,8 @@ Application (`TS4Tools.UI`), the property grid, the Helpers folder and the hex v
 - Hiding the property grid releases it, and each show builds it from the loaded resource. If the grid cannot be
   built, no grid is on screen. 0.5.0 then left the grid of the resource before on screen, and an edit in it was
   lost (#231).
-- The rows of an object of a legacy plugin are in the order of its `ElementPriority` attributes, as in s4pe. 0.5.0
-  ordered them by name.
+- The rows of an object of a legacy plugin are in the order of its `ElementPriority` attributes at every level (also
+  the rows of a nested object and of a list element), as in s4pe. 0.5.0 ordered them by name.
 - An Import or an edit in the external hex editor of a binary row is not applied when the row is gone at its end
   (another resource was selected, or the grid was hidden). 0.5.0 wrote the data into an object that nothing reads.
   The file of the hex editor stays in the temp folder. No message says so yet (#280).

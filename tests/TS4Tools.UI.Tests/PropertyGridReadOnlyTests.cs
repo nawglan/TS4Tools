@@ -365,6 +365,92 @@ public sealed class PropertyGridReadOnlyTests
         public byte[] Bytes { get; set; } = [1, 2];
     }
 
+    /// <summary>The delegates of the <see cref="PropertyItem.PropertyChanged"/> event of <paramref name="row"/>.</summary>
+    private static IEnumerable<object?> HandlerTargetsOf(PropertyItem row)
+    {
+        var field = typeof(PropertyItem).GetField(nameof(PropertyItem.PropertyChanged), BindingFlags.NonPublic | BindingFlags.Instance)!;
+        return (field.GetValue(row) as Delegate)?.GetInvocationList().Select(d => d.Target) ?? [];
+    }
+
+    [Fact]
+    public Task BinaryEditor_FollowsAChangeOfTheRow_AndLeavesNoHandlerWhenDetached() =>
+        HeadlessSession.RunAsync<HeadlessSession.PlainApp>(() =>
+        {
+            var holder = new BytesHolder { Bytes = [] };
+            var row = new PropertyItem(holder, typeof(BytesHolder).GetProperty(nameof(BytesHolder.Bytes))!);
+            var control = new BinaryPropertyEditorControl { DataContext = row };
+            var window = new Window { Content = control };
+            window.Show();
+            try
+            {
+                var label = control.FindControl<TextBlock>("SizeLabel")!;
+                var export = control.FindControl<Button>("ExportButton")!;
+                label.Text.Should().Be("(empty)");
+                export.IsEnabled.Should().BeFalse();
+
+                holder.Bytes = [1, 2, 3];
+                row.RefreshAfterOutsideChange();
+
+                label.Text.Should().Be("(3 bytes)");
+                export.IsEnabled.Should().BeTrue();
+                control.FindControl<Button>("HexButton")!.IsEnabled.Should().BeTrue();
+
+                window.Content = null;
+                HandlerTargetsOf(row).Should().NotContain(control, "a detached control does not listen to its row");
+
+                window.Content = control;
+                holder.Bytes = [1];
+                row.RefreshAfterOutsideChange();
+                label.Text.Should().Be("(1 bytes)", "the control listens again when it is attached again");
+            }
+            finally
+            {
+                window.Close();
+            }
+            HandlerTargetsOf(row).Should().NotContain(control);
+            return Task.CompletedTask;
+        });
+
+    [Fact]
+    public Task TgiBlockSelector_FollowsAChangeOfTheRow_AndLeavesNoHandlerWhenDetached() =>
+        HeadlessSession.RunAsync<HeadlessSession.PlainApp>(() =>
+        {
+            var holder = new UnmarkedBlockHolder();
+            var row = new PropertyItem(holder, typeof(UnmarkedBlockHolder).GetProperty(nameof(UnmarkedBlockHolder.BlockIndex))!);
+            var control = new TgiBlockSelectorControl { DataContext = row };
+            var window = new Window { Content = control };
+            window.Show();
+            try
+            {
+                var combo = control.FindControl<ComboBox>("TgiComboBox")!;
+                combo.SelectedIndex.Should().Be(0);
+                combo.ItemCount.Should().Be(2);
+
+                holder.BlockIndex = 1;
+                row.RefreshAfterOutsideChange();
+
+                combo.SelectedIndex.Should().Be(1, "the combo box shows the block that the row holds now");
+
+                holder.Blocks.Add(new ResourceKey(7, 8, 9));
+                row.RefreshAfterOutsideChange();
+
+                combo.ItemCount.Should().Be(3, "the combo box lists the blocks of the list now");
+                combo.SelectedIndex.Should().Be(1);
+                holder.BlockIndex.Should().Be(1, "filling the list again writes nothing into the row");
+
+                combo.SelectedIndex = 2;
+                holder.BlockIndex.Should().Be(2, "a choice of the user is written");
+
+                window.Content = null;
+                HandlerTargetsOf(row).Should().NotContain(control, "a detached control does not listen to its row");
+            }
+            finally
+            {
+                window.Close();
+            }
+            return Task.CompletedTask;
+        });
+
     private sealed class UnmarkedBlockHolder
     {
         [TgiBlockIndex(nameof(Blocks))]

@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
@@ -18,9 +19,14 @@ namespace TS4Tools.UI.Views.Controls;
 /// </remarks>
 public partial class BinaryPropertyEditorControl : UserControl
 {
+    private readonly PropertyChangedEventHandler _rowChangedHandler;
+    private PropertyItem? _subscribedRow;
+    private bool _isAttached;
+
     public BinaryPropertyEditorControl()
     {
         InitializeComponent();
+        _rowChangedHandler = OnRowChanged;
 
         ImportButton.Click += ImportButton_Click;
         ExportButton.Click += ExportButton_Click;
@@ -31,6 +37,45 @@ public partial class BinaryPropertyEditorControl : UserControl
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
+        UpdateRowSubscription();
+        UpdateSizeLabel();
+        UpdateButtonStates();
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        _isAttached = true;
+        UpdateRowSubscription();
+        // The row can have changed while the control was not attached.
+        UpdateSizeLabel();
+        UpdateButtonStates();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        _isAttached = false;
+        UpdateRowSubscription();
+    }
+
+    /// <summary>
+    /// Listens to the row that the control shows while the control is in the visual tree, and to no other row. The
+    /// row object of a cell stays when its value changes (a change from outside the grid, or a refresh after an edit
+    /// of another row), so the cell must learn of a change from the row (<see cref="PropertyItem.BinaryData"/>).
+    /// </summary>
+    private void UpdateRowSubscription()
+    {
+        var row = _isAttached ? DataContext as PropertyItem : null;
+        if (ReferenceEquals(row, _subscribedRow)) return;
+        if (_subscribedRow != null) _subscribedRow.PropertyChanged -= _rowChangedHandler;
+        _subscribedRow = row;
+        if (row != null) row.PropertyChanged += _rowChangedHandler;
+    }
+
+    private void OnRowChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(PropertyItem.BinaryData)) return;
         UpdateSizeLabel();
         UpdateButtonStates();
     }
@@ -120,16 +165,11 @@ public partial class BinaryPropertyEditorControl : UserControl
             await using var stream = await files[0].OpenReadAsync();
             using var ms = new MemoryStream();
             await stream.CopyToAsync(ms);
-            if (item.IsDisposed)
-            {
-                // The row refuses the write anyway (PropertyItem.WriteRawValue). This control has no status line, so
-                // the note goes to Debug only (issue #280).
-                System.Diagnostics.Debug.WriteLine(
-                    $"[TS4Tools] Import of {item.Name} was not applied: the property grid row is gone (the grid was closed or loaded again)");
-                return;
-            }
-            item.BinaryData = ms.ToArray();
-            UpdateLabelIfStillShown(item);
+            // The write goes to the row that the command started on, also when this control shows another row now: a
+            // row that is not disposed still belongs to the grid of the shown wrapper. The row raises BinaryData, and
+            // the label follows it. This control has no status line, so a refused write goes to Debug only (#280).
+            if (!item.TrySetBinaryData(ms.ToArray()))
+                System.Diagnostics.Debug.WriteLine($"[TS4Tools] Import of {item.Name} was not applied: {NotAppliedReason(item)}");
         }
         catch (Exception ex)
         {
@@ -138,15 +178,12 @@ public partial class BinaryPropertyEditorControl : UserControl
     }
 
     /// <summary>
-    /// Updates the size label after a write that followed an await, but only if this control still shows
-    /// <paramref name="item"/>. The write itself goes to the row that the command started on: a row that is not
-    /// disposed still belongs to the grid of the shown wrapper, also when this control shows another row now, so its
-    /// edit must not be dropped. Only a disposed row is gone (<see cref="PropertyItem.IsDisposed"/>).
+    /// The reason why <see cref="PropertyItem.TrySetBinaryData"/> wrote nothing: the row is gone
+    /// (<see cref="PropertyItem.IsDisposed"/>), or the property refused the data.
     /// </summary>
-    private void UpdateLabelIfStillShown(PropertyItem item)
-    {
-        if (ReferenceEquals(DataContext, item)) UpdateSizeLabel();
-    }
+    private static string NotAppliedReason(PropertyItem item) => item.IsDisposed
+        ? "the property grid row is gone (the grid was closed or loaded again)"
+        : "the property refused the data";
 
     /// <summary>
     /// Export binary data to file.
@@ -236,17 +273,15 @@ public partial class BinaryPropertyEditorControl : UserControl
             {
                 // Reimport modified data
                 var newData = await File.ReadAllBytesAsync(tempPath);
-                if (item.IsDisposed)
+                if (!item.TrySetBinaryData(newData))
                 {
-                    // The grid was closed or loaded again while the hex editor ran, and the row refuses the write
-                    // (PropertyItem.WriteRawValue). The temp file keeps the edit, so it is not deleted. This control
-                    // has no status line, so the note goes to Debug only (issue #280).
+                    // The grid was closed or loaded again while the hex editor ran, or the property refused the data.
+                    // The temp file keeps the edit, so it is not deleted. This control has no status line, so the note
+                    // goes to Debug only (issue #280).
                     System.Diagnostics.Debug.WriteLine(
-                        $"[TS4Tools] Hex edit of {item.Name} was not applied: the property grid row is gone. The edited data is kept in {ErrorText.Redact(tempPath)}");
+                        $"[TS4Tools] Hex edit of {item.Name} was not applied: {NotAppliedReason(item)}. The edited data is kept in {ErrorText.Redact(tempPath)}");
                     return;
                 }
-                item.BinaryData = newData;
-                UpdateLabelIfStillShown(item);
             }
 
             // Cleanup temp file

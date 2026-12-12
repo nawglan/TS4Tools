@@ -29,14 +29,27 @@ public partial class TgiBlockSelectorControl : UserControl
         set => SetValue(PropertyItemProperty, value);
     }
 
+    private readonly PropertyChangedEventHandler _rowChangedHandler;
+    private PropertyItem? _subscribedRow;
+    private bool _isAttached;
+
+    /// <summary>True while the code fills the combo box: a selection change then is not a choice of the user.</summary>
+    private bool _updating;
+
     public TgiBlockSelectorControl()
     {
         InitializeComponent();
+        _rowChangedHandler = OnRowChanged;
+        // The combo box is a part of this control and lives as long as it, so this handler is never removed.
+        TgiComboBox.SelectionChanged += OnSelectionChanged;
     }
+
+    private PropertyItem? Row => DataContext as PropertyItem ?? PropertyItem;
 
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
+        UpdateRowSubscription();
         UpdateComboBoxItems();
     }
 
@@ -45,23 +58,78 @@ public partial class TgiBlockSelectorControl : UserControl
         base.OnPropertyChanged(change);
         if (change.Property == PropertyItemProperty)
         {
+            UpdateRowSubscription();
             UpdateComboBoxItems();
         }
     }
 
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        _isAttached = true;
+        UpdateRowSubscription();
+        // The row can have changed while the control was not attached.
+        UpdateComboBoxItems();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        _isAttached = false;
+        UpdateRowSubscription();
+    }
+
+    /// <summary>
+    /// Listens to the row that the control shows while the control is in the visual tree, and to no other row. The
+    /// row object of a cell stays when its value changes (a change from outside the grid, or a refresh after an edit
+    /// of another row), so the cell must learn of a change from the row (<see cref="PropertyItem.TgiBlockIndex"/>).
+    /// The row raises it also when only its block list may have changed, so the items are built again each time.
+    /// </summary>
+    private void UpdateRowSubscription()
+    {
+        var row = _isAttached ? Row : null;
+        if (ReferenceEquals(row, _subscribedRow)) return;
+        if (_subscribedRow != null) _subscribedRow.PropertyChanged -= _rowChangedHandler;
+        _subscribedRow = row;
+        if (row != null) row.PropertyChanged += _rowChangedHandler;
+    }
+
+    private void OnRowChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(PropertyItem.TgiBlockIndex)) UpdateComboBoxItems();
+    }
+
+    private void OnSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_updating || Row is not { } item || TgiComboBox.SelectedIndex < 0) return;
+        if (TgiComboBox.SelectedIndex != item.TgiBlockIndex)
+            item.TgiBlockIndex = TgiComboBox.SelectedIndex;
+    }
+
     private void UpdateComboBoxItems()
     {
-        TgiComboBox.ItemsSource = null;
+        _updating = true;
+        try
+        {
+            FillComboBox(Row);
+        }
+        finally
+        {
+            _updating = false;
+        }
+    }
 
-        var item = DataContext as PropertyItem ?? PropertyItem;
-        if (item?.TgiBlockList == null)
+    private void FillComboBox(PropertyItem? item)
+    {
+        var blocks = item?.TgiBlockList;
+        if (item == null || blocks == null)
         {
             TgiComboBox.ItemsSource = new[] { "(no TGI list)" };
             TgiComboBox.IsEnabled = false;
             return;
         }
 
-        if (item.TgiBlockList.Count == 0)
+        if (blocks.Count == 0)
         {
             TgiComboBox.ItemsSource = new[] { "(empty TGI list)" };
             TgiComboBox.IsEnabled = false;
@@ -74,14 +142,16 @@ public partial class TgiBlockSelectorControl : UserControl
         var items = new List<string>();
         int index = 0;
 
-        foreach (var tgiBlock in item.TgiBlockList)
+        foreach (var tgiBlock in blocks)
         {
             var formatted = FormatTgiBlock(index, tgiBlock);
             items.Add(formatted);
             index++;
         }
 
-        TgiComboBox.ItemsSource = items;
+        // A list with the same entries is not set again, so the open drop-down of the user stays as it is.
+        if (TgiComboBox.ItemsSource is not List<string> shown || !shown.SequenceEqual(items))
+            TgiComboBox.ItemsSource = items;
         TgiComboBox.SelectedIndex = item.TgiBlockIndex;
     }
 

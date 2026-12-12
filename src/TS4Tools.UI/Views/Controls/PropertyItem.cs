@@ -59,7 +59,8 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     private readonly int _elementIndex = -1;
     private readonly bool _isCatalogTagContext;
     private readonly TgiBlockIndexAttribute? _tgiBlockIndexAttr;
-    private readonly IList? _tgiBlockList;
+    private readonly PropertyInfo? _tgiBlockListProperty;
+    private readonly object? _tgiBlockListOwner;
     private readonly List<(PropertyItem Child, PropertyChangedEventHandler Handler)> _childSubscriptions = [];
     private readonly TreeState _tree;
     private ObservableCollection<PropertyItem>? _children;
@@ -100,8 +101,12 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
             _tgiBlockIndexAttr = pa.Property.GetCustomAttribute<TgiBlockIndexAttribute>();
             if (_tgiBlockIndexAttr != null)
             {
-                var listProp = owner.GetType().GetProperty(_tgiBlockIndexAttr.ListPropertyName);
-                _tgiBlockList = listProp?.GetValue(owner) as IList;
+                // The list is read each time (TgiBlockList): another editor can replace it. It is also read here, so
+                // that a list that cannot be read fails the build of the row, as before (the parent then drops its
+                // partly built child rows and tries again on the next refresh).
+                _tgiBlockListProperty = owner.GetType().GetProperty(_tgiBlockIndexAttr.ListPropertyName);
+                _tgiBlockListOwner = owner;
+                _ = _tgiBlockListProperty?.GetValue(owner);
             }
         }
 
@@ -197,10 +202,27 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     }
 
     /// <summary>Gets whether this property has a TGI block selector.</summary>
-    public bool HasTgiBlockSelector => _tgiBlockIndexAttr != null && _tgiBlockList != null;
+    public bool HasTgiBlockSelector => _tgiBlockIndexAttr != null && TgiBlockList != null;
 
-    /// <summary>Gets the TGI block list for selector UI.</summary>
-    public IList? TgiBlockList => _tgiBlockList;
+    /// <summary>
+    /// Gets the TGI block list for selector UI: the current value of the list property of the owner, or null if it
+    /// cannot be read. It is read each time, so that the selector shows a list that another editor replaced.
+    /// </summary>
+    public IList? TgiBlockList
+    {
+        get
+        {
+            if (_tgiBlockListProperty == null || _tgiBlockListOwner == null) return null;
+            try
+            {
+                return _tgiBlockListProperty.GetValue(_tgiBlockListOwner) as IList;
+            }
+            catch (Exception ex) when (IsReadFailure(ex))
+            {
+                return null;
+            }
+        }
+    }
 
     /// <summary>Gets or sets the selected TGI block index.</summary>
     public int TgiBlockIndex
@@ -214,15 +236,18 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         set
         {
             if (!CanWrite) return;
+            object converted;
             try
             {
-                if (WriteRawValue(Convert.ChangeType(value, ValueType, CultureInfo.InvariantCulture)))
-                    Raise(nameof(TgiBlockIndex));
+                converted = Convert.ChangeType(value, ValueType, CultureInfo.InvariantCulture);
             }
-            catch (Exception ex) when (ex is InvalidCastException or FormatException or OverflowException or ArgumentException or TargetInvocationException or NotSupportedException)
+            catch (Exception ex) when (ex is InvalidCastException or FormatException or OverflowException or ArgumentException)
             {
                 // Ignore conversion errors - the grid keeps the original value
+                return;
             }
+            // The write raises TgiBlockIndex (RaiseValueChanged); a refused write raises nothing.
+            TrySetRawValue(converted);
         }
     }
 
@@ -246,22 +271,34 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         }
         set
         {
-            if (!CanWrite || value == null) return;
-            try
-            {
-                object convertedValue = ValueType == typeof(byte[])
-                    ? value
-                    : ValueType == typeof(ReadOnlyMemory<byte>)
-                        ? new ReadOnlyMemory<byte>(value)
-                        : new Memory<byte>(value);
-                if (WriteRawValue(convertedValue))
-                    Raise(nameof(BinaryData));
-            }
-            catch (Exception ex) when (ex is ArgumentException or TargetInvocationException or NotSupportedException or InvalidCastException)
-            {
-                // Ignore errors
-            }
+            // A caller that must know whether the data was written (the binary editor, which keeps the file of the
+            // hex editor when it was not) calls TrySetBinaryData.
+            if (value != null) TrySetBinaryData(value);
         }
+    }
+
+    /// <summary>
+    /// Writes <paramref name="data"/> as the value of this binary row. The write raises <see cref="BinaryData"/>
+    /// (see <see cref="RaiseValueChanged"/>).
+    /// </summary>
+    /// <returns>True if the data was written; false if the row refused it (not a binary row, no setter, a read-only
+    /// tree, a disposed row) or the setter of the property refused it (for example a setter that tests the
+    /// length). Then nothing is raised and the value is as before.</returns>
+    internal bool TrySetBinaryData(byte[] data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        if (!CanWrite || !IsBinaryData) return false;
+        // Each branch is boxed as its own type. A conditional expression (a ? data : b ? rom : mem) has the type
+        // ReadOnlyMemory<byte>, because byte[] and Memory<byte> both convert to it, so a byte[] property got a
+        // ReadOnlyMemory<byte> and its setter refused it: no binary write of a byte[] property was ever written.
+        object converted;
+        if (ValueType == typeof(byte[]))
+            converted = data;
+        else if (ValueType == typeof(ReadOnlyMemory<byte>))
+            converted = new ReadOnlyMemory<byte>(data);
+        else
+            converted = new Memory<byte>(data);
+        return TrySetRawValue(converted);
     }
 
     /// <summary>Gets the object that owns this value (the list for elements).</summary>
@@ -447,7 +484,9 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         {
             var current = _accessor.GetValue();
             bool same = _hasReportedValue && IsSameValue(current, _reportedValue);
-            if (same && !(sameObjectMayHaveChanged && IsReferenceObject(current)))
+            // A TGI block index row shows an entry of another property (the block list), which can change while the
+            // index stays. So it raises on each refresh, and its selector reads the list again.
+            if (same && !HasTgiBlockSelector && !(sameObjectMayHaveChanged && IsReferenceObject(current)))
             {
                 return;
             }
@@ -481,7 +520,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// </summary>
     private void RefreshChildrenInPlace(object current)
     {
-        var list = PropertyListAdapter.TryCreate(current, _accessor.ValueType, CanWrite ? SetRawValue : null);
+        var list = PropertyListAdapter.TryCreate(current, _accessor.ValueType, ReplaceCallback);
         if (list != null)
         {
             if (_childOwner is not PropertyListAdapter old || !ReferenceEquals(old.List, current))
@@ -573,7 +612,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
             return;
         }
 
-        var list = PropertyListAdapter.TryCreate(value, _accessor.ValueType, CanWrite ? SetRawValue : null);
+        var list = PropertyListAdapter.TryCreate(value, _accessor.ValueType, ReplaceCallback);
         if (list != null)
         {
             _childOwner = list;
@@ -590,7 +629,10 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         // Nested object: one row per readable public property. Value types are edited on this box and written back.
         _childOwner = value;
         var owner = value;
-        Action<object>? writeBack = value.GetType().IsValueType ? box => SetRawValue(box) : null;
+        // The child row that writes a field reports the write: this write back of the box runs inside it. The
+        // write back is refused only when this row is disposed or the tree is read-only, and then the child row
+        // refused its own write before (the rows of a tree share its state, and a parent disposes its children).
+        Action<object>? writeBack = value.GetType().IsValueType ? box => WriteRawValue(box) : null;
         foreach (var prop in GetDisplayProperties(value.GetType()))
         {
             AddChild(new PropertyItem(new PropertyAccessor(() => owner, prop, writeBack), this, -1, owner, _tree));
@@ -645,15 +687,54 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         RaiseValueChanged();
     }
 
-    /// <summary>Gets the readable public instance properties shown for a nested object.</summary>
+    /// <summary>Gets the readable public instance properties shown for a nested object, in display order.</summary>
     internal static IEnumerable<PropertyInfo> GetDisplayProperties(Type type)
     {
         bool isList = PropertyListAdapter.IsListType(type);
-        return type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+        var properties = type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
             .Where(p => p.CanRead && p.GetIndexParameters().Length == 0)
             .Where(p => !typeof(Stream).IsAssignableFrom(p.PropertyType))
-            .Where(p => !(isList && CollectionMetaProperties.Contains(p.Name)))
-            .OrderBy(p => p.MetadataToken);
+            .Where(p => !(isList && CollectionMetaProperties.Contains(p.Name)));
+        return OrderForDisplay(type, properties, topLevel: false);
+    }
+
+    /// <summary>
+    /// Orders the rows of the properties of an object of <paramref name="type"/>. The top-level rows of the grid and
+    /// the rows of a nested object both come here.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// An object of the legacy API (<see cref="s4pi.Interfaces.AApiVersionedFields"/>, the base class of every object
+    /// of an s4pi plugin) is ordered as s4pe orders it, at every level: by
+    /// <see cref="s4pi.Interfaces.ElementPriorityAttribute"/> (a property with none comes last), then by ordinal name.
+    /// Source: legacy_references/Sims4Tools/s4pi/Interfaces/AApiVersionedFields.cs line 206 (GetContentFields sorts
+    /// with PriorityComparer) and lines 243-262 (PriorityComparer); legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/
+    /// S4PIPropertyGrid.cs lines 158-178 (AApiVersionedFieldsCTD.GetProperties takes that list for each nested
+    /// object); legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/NewGridForm.Designer.cs line 126
+    /// (PropertySort.NoSort: the grid keeps the order).
+    /// </para>
+    /// <para>
+    /// Every other type keeps the order that it had: the top-level rows put the key properties first and then sort
+    /// by name, and the rows of a nested object keep the order of the declaration. The wrappers of TS4Tools carry no
+    /// priority, so the legacy order would sort them by name only, and their nested rows would lose the order of the
+    /// file format that the declaration follows. Only a type that derives from the legacy base class counts as
+    /// legacy, also when another type carries the legacy attribute: s4pe shows no other kind of object, and the
+    /// rule then depends on one test of the type and not on the attributes of single properties.
+    /// </para>
+    /// </remarks>
+    internal static IEnumerable<PropertyInfo> OrderForDisplay(Type type, IEnumerable<PropertyInfo> properties, bool topLevel)
+    {
+        if (typeof(s4pi.Interfaces.AApiVersionedFields).IsAssignableFrom(type))
+        {
+            return properties
+                .OrderBy(p => s4pi.Interfaces.ElementPriorityAttribute.GetPriority(type, p.Name))
+                .ThenBy(p => p.Name, StringComparer.Ordinal);
+        }
+
+        return topLevel
+            ? properties.OrderBy(p => p.Name is "Version" or "ResourceType" or "ResourceGroup" or "Instance" ? -1 : 0)
+                .ThenBy(p => p.Name)
+            : properties.OrderBy(p => p.MetadataToken);
     }
 
     /// <summary>Whether a value of <paramref name="type"/> is shown as an expandable object.</summary>
@@ -705,7 +786,7 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         if (_childOwner is PropertyListAdapter cached) return cached;
         try
         {
-            return PropertyListAdapter.TryCreate(_accessor.GetValue(), _accessor.ValueType, CanWrite ? SetRawValue : null);
+            return PropertyListAdapter.TryCreate(_accessor.GetValue(), _accessor.ValueType, ReplaceCallback);
         }
         catch (Exception ex) when (IsReadFailure(ex))
         {
@@ -808,9 +889,11 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
 
     /// <summary>
     /// Writes <paramref name="value"/> (<see cref="WriteRawValue"/>) and treats a setter that refuses the value as a
-    /// write that did not happen.
+    /// write that did not happen. Every editor of a value writes through this method.
     /// </summary>
-    /// <returns>True only if the value was written.</returns>
+    /// <returns>True only if the value was written. A write raises the change of the row itself, so a caller that
+    /// only writes (a text, check box, enum or TGI block editor) needs no result. A caller that does more after a
+    /// write (<see cref="TrySetBinaryData"/>, whose caller keeps a file when the write failed) must test it.</returns>
     private bool TrySetRawValue(object? value)
     {
         try
@@ -857,16 +940,21 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     }
 
     /// <summary>
-    /// <see cref="WriteRawValue"/> for a caller that takes no result: the write back of a struct and the callback
-    /// of a list adapter that replaces an array.
+    /// The callback that a list adapter calls to replace the collection (to resize an array), or null when this row
+    /// cannot write. The list command that resizes reports the edit (<see cref="TryListEdit"/>), and the write raises
+    /// the change of this row itself, so the callback has no result.
     /// </summary>
-    private void SetRawValue(object? value) => WriteRawValue(value);
+    private Action<object>? ReplaceCallback => CanWrite ? value => WriteRawValue(value) : null;
 
     private void RaiseValueChanged()
     {
         RememberReportedValue();
         Raise(nameof(BoolValue));
         Raise(nameof(EnumName));
+        // The cells of a TGI block row and of a binary row read these, not Value. The row object of a cell does not
+        // change, so the cell is not built again: it must learn of the change from the row.
+        if (HasTgiBlockSelector) Raise(nameof(TgiBlockIndex));
+        if (IsBinaryData) Raise(nameof(BinaryData));
         Raise(nameof(Value));
     }
 

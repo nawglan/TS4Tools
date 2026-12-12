@@ -6,6 +6,7 @@ using TS4Tools.UI.Services;
 using TS4Tools.UI.Tests.Mocks;
 using TS4Tools.UI.ViewModels;
 using TS4Tools.UI.ViewModels.Editors;
+using TS4Tools.UI.Views.Controls;
 using Xunit;
 
 namespace TS4Tools.UI.Tests;
@@ -196,9 +197,18 @@ public sealed class LegacyPluginBridgeTests : IDisposable
         }
     }
 
-    /// <summary>A legacy-style object whose priorities give another order than its property names.</summary>
-    private sealed class Prioritized
+    /// <summary>
+    /// A legacy-style object whose priorities give another order than its property names. It derives from the legacy
+    /// base class, as every object of an s4pi plugin does: the grid orders the rows of such an object as s4pe does.
+    /// <c>AB</c> and <c>Ab</c> have the same priority, so their order shows the comparison of names: ordinal puts
+    /// <c>AB</c> first, a culture comparison puts <c>Ab</c> first.
+    /// </summary>
+    private sealed class Prioritized : s4pi.Interfaces.AApiVersionedFields
     {
+        public override int RecommendedApiVersion => 1;
+
+        public override List<string> ContentFields => GetContentFields(requestedApiVersion, GetType());
+
         public int Aardvark { get; set; }
 
         [s4pi.Interfaces.ElementPriority(2)]
@@ -206,19 +216,130 @@ public sealed class LegacyPluginBridgeTests : IDisposable
 
         [s4pi.Interfaces.ElementPriority(1)]
         public int Beta { get; set; }
+
+        [s4pi.Interfaces.ElementPriority(3)]
+        public int Ab { get; set; }
+
+        [s4pi.Interfaces.ElementPriority(3)]
+        public int AB { get; set; }
     }
+
+    /// <summary>A legacy-style object that holds legacy objects: one nested and in a list.</summary>
+    private sealed class PrioritizedHolder : s4pi.Interfaces.AApiVersionedFields
+    {
+        public override int RecommendedApiVersion => 1;
+
+        public override List<string> ContentFields => GetContentFields(requestedApiVersion, GetType());
+
+        [s4pi.Interfaces.ElementPriority(1)]
+        public Prioritized Inner { get; set; } = new();
+
+        [s4pi.Interfaces.ElementPriority(2)]
+        public List<Prioritized> Items { get; } = [new()];
+    }
+
+    private static readonly string[] PrioritizedOrder = ["Beta", "Alpha", "AB", "Ab", "Aardvark"];
+
+    private static IEnumerable<string> PrioritizedNames(IEnumerable<PropertyItem> rows) =>
+        rows.Select(r => r.Name).Where(PrioritizedOrder.Contains);
+
+    // Source: legacy_references/Sims4Tools/s4pi/Interfaces/AApiVersionedFields.cs line 206 (GetContentFields sorts the
+    // fields with PriorityComparer) and lines 243-262 (PriorityComparer: by ElementPriorityAttribute.GetPriority, then
+    // by ordinal name); legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/S4PIPropertyGrid.cs lines 158-178
+    // (AApiVersionedFieldsCTD.GetProperties uses that list for each nested object), and NewGridForm.Designer.cs line 126
+    // (PropertySort.NoSort: the grid keeps that order). A field with no attribute comes last.
 
     [Fact]
     public void PropertyGrid_OrdersTheRowsByTheLegacyElementPriority()
     {
-        // Source: legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/S4PIPropertyGrid.cs lines 236-254: a field takes
-        // its priority from the legacy ElementPriorityAttribute, and a field with none comes last. Before the fix the
-        // grid looked for an attribute of the application that no type carries, so the objects of a legacy plugin
-        // were ordered by name only.
         using var grid = new PropertyGridViewModel();
 
         grid.LoadResource(new Prioritized());
 
-        grid.Properties.Select(p => p.Name).Should().Equal("Beta", "Alpha", "Aardvark");
+        PrioritizedNames(grid.Properties).Should().Equal(PrioritizedOrder);
     }
+
+    [Fact]
+    public void PropertyGrid_OrdersANestedLegacyObjectAndAListElement_ByTheLegacyElementPriority()
+    {
+        using var grid = new PropertyGridViewModel();
+        grid.LoadResource(new PrioritizedHolder());
+
+        grid.Properties.Select(p => p.Name).Take(2).Should().Equal("Inner", "Items");
+        var inner = grid.Properties.Single(p => p.Name == nameof(PrioritizedHolder.Inner));
+        PrioritizedNames(inner.Children).Should().Equal(PrioritizedOrder);
+        var element = grid.Properties.Single(p => p.Name == nameof(PrioritizedHolder.Items)).Children.Single();
+        PrioritizedNames(element.Children).Should().Equal(PrioritizedOrder);
+    }
+
+    [Fact]
+    public void PropertyGrid_KeepsTheOrderOfATS4ToolsWrapper_AtTheTopAndANestedLevel()
+    {
+        // The wrappers of TS4Tools carry no priority: the top-level rows keep "key properties first, then name", and
+        // the rows of a nested object keep the order of the declaration. This test passed before the legacy order
+        // was used for nested objects too.
+        var cobj = new TS4Tools.Wrappers.CatalogResource.CobjResource(new ResourceKey(0x319E4F1D, 0, 1), ReadOnlyMemory<byte>.Empty);
+        using var grid = new PropertyGridViewModel();
+        grid.LoadResource(cobj);
+
+        grid.Properties.Select(p => p.Name).Should().Equal(TopLevelCobjRows);
+        grid.Properties.Single(p => p.Name == "CommonBlock").Children.Select(p => p.Name).Should().Equal(CommonBlockRows);
+    }
+
+    private static readonly string[] TopLevelCobjRows =
+    [
+        "Version",
+        "AmbienceFileInstanceId",
+        "AuralAmbientObject",
+        "AuralMaterials1",
+        "AuralMaterials2",
+        "AuralMaterials3",
+        "AuralMaterialsVersion",
+        "AuralPropertiesU1",
+        "AuralPropertiesU2",
+        "AuralPropertiesVersion",
+        "AuralQuality",
+        "BuyCategory",
+        "CanItemDepreciate",
+        "CatalogGroup",
+        "Colors",
+        "CommonBlock",
+        "FallbackObjectKey",
+        "FenceHeight",
+        "IsDirty",
+        "IsOverrideAmbience",
+        "IsStackable",
+        "Placement",
+        "PlacementFlagsHigh",
+        "PlacementFlagsLow",
+        "ProxyObjectKey",
+        "SlotDecoSize",
+        "SlotTypeSet",
+        "StateUsage",
+        "Unused0",
+        "Unused1",
+        "Unused2",
+    ];
+
+    private static readonly string[] CommonBlockRows =
+    [
+        "CommonBlockVersion",
+        "NameHash",
+        "DescriptionHash",
+        "Price",
+        "ThumbnailHash",
+        "DevCategoryFlags",
+        "ProductStyles",
+        "PackId",
+        "PackOptions",
+        "ReservedBytes",
+        "Unused2",
+        "Unused3",
+        "Tags",
+        "SellingPoints",
+        "UnlockByHash",
+        "UnlockedByHash",
+        "SwatchColorsSortPriority",
+        "VarientThumbImageHash",
+    ];
 }

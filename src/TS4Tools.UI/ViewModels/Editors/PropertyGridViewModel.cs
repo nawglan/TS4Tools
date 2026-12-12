@@ -161,11 +161,12 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
 
         // Get all public instance properties
         var type = _target.GetType();
-        var properties = type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            // An indexer has no value without arguments, as in PropertyItem.GetDisplayProperties.
-            .Where(p => p.CanRead && p.GetIndexParameters().Length == 0 && !IsFilteredProperty(p))
-            .OrderBy(p => GetPropertyPriority(type, p))
-            .ThenBy(p => p.Name);
+        var properties = PropertyItem.OrderForDisplay(type,
+            type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                // An indexer has no value without arguments, as in PropertyItem.GetDisplayProperties.
+                .Where(p => p.CanRead && p.GetIndexParameters().Length == 0 && !IsFilteredProperty(p)),
+            // The order of the rows is decided in one place for every level (see OrderForDisplay).
+            topLevel: true);
 
         foreach (var prop in properties)
         {
@@ -272,32 +273,5 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
         return filteredNames.Contains(prop.Name) ||
                typeof(Stream).IsAssignableFrom(prop.PropertyType) ||
                typeof(ReadOnlyMemory<byte>).IsAssignableFrom(prop.PropertyType);
-    }
-
-    /// <summary>
-    /// Gets the display priority for a property of <paramref name="owner"/>.
-    /// </summary>
-    /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/S4PIPropertyGrid.cs lines 236-254
-    /// (TypedValuePropertyDescriptor takes its priority from ElementPriorityAttribute.GetPriority(owner type, name);
-    /// a field with no attribute gets int.MaxValue). The attribute is the one of the legacy API
-    /// (<see cref="s4pi.Interfaces.ElementPriorityAttribute"/> in TS4Tools.Compatibility), which the objects of a
-    /// legacy plugin carry. The wrappers of TS4Tools carry no priority.
-    /// </remarks>
-    private static int GetPropertyPriority(Type owner, PropertyInfo prop)
-    {
-        int priority = s4pi.Interfaces.ElementPriorityAttribute.GetPriority(owner, prop.Name);
-        if (priority != int.MaxValue)
-        {
-            return priority;
-        }
-
-        // Put key properties first
-        if (prop.Name is "Version" or "ResourceType" or "ResourceGroup" or "Instance")
-        {
-            return -1;
-        }
-
-        return int.MaxValue;
     }
 }

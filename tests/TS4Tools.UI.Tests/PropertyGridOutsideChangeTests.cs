@@ -7,6 +7,7 @@ using TS4Tools.UI.ViewModels;
 using TS4Tools.UI.ViewModels.Editors;
 using TS4Tools.UI.Views.Controls;
 using TS4Tools.Wrappers;
+using TS4Tools.Wrappers.Attributes;
 using Xunit;
 
 namespace TS4Tools.UI.Tests;
@@ -604,6 +605,126 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
 
     #endregion
 
+    #region The cells of a binary row and of a TGI block row
+
+    /// <summary>Counts the changes that <paramref name="row"/> raises for <paramref name="property"/>.</summary>
+    private sealed class RaiseCounter : IDisposable
+    {
+        private readonly PropertyItem _row;
+        private readonly string _property;
+
+        public RaiseCounter(PropertyItem row, string property)
+        {
+            _row = row;
+            _property = property;
+            row.PropertyChanged += OnChanged;
+        }
+
+        public int Count { get; private set; }
+
+        private void OnChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == _property) Count++;
+        }
+
+        public void Dispose() => _row.PropertyChanged -= OnChanged;
+    }
+
+    [Fact]
+    public void OutsideChange_OfABinaryRow_RaisesBinaryDataOnce_WithTheNewBytes()
+    {
+        // The cell of a binary row (BinaryPropertyEditorControl) reads BinaryData: it must learn of the change.
+        var resource = new CountingResource();
+        using var grid = new PropertyGridViewModel();
+        grid.LoadResource(resource);
+        var row = Row(grid, nameof(CountingResource.Bytes));
+        using var raised = new RaiseCounter(row, nameof(PropertyItem.BinaryData));
+
+        resource.Bytes = [1, 2, 3];
+
+        raised.Count.Should().Be(1);
+        row.BinaryData.Should().Equal(1, 2, 3);
+    }
+
+    [Fact]
+    public void OwnEdit_OfABinaryRow_RaisesBinaryDataOnce()
+    {
+        var resource = new CountingResource();
+        using var grid = new PropertyGridViewModel();
+        grid.LoadResource(resource);
+        var row = Row(grid, nameof(CountingResource.Bytes));
+        using var raised = new RaiseCounter(row, nameof(PropertyItem.BinaryData));
+
+        row.BinaryData = [9];
+
+        resource.Bytes.Should().Equal(9);
+        raised.Count.Should().Be(1, "the write raises it once, not again in the setter");
+    }
+
+    [Fact]
+    public void OutsideChange_OfATgiBlockIndexRow_RaisesTgiBlockIndexOnce_AlsoForAChangedBlockList()
+    {
+        // The cell of a TGI block row (TgiBlockSelectorControl) reads TgiBlockIndex and TgiBlockList.
+        var resource = new CountingResource();
+        using var grid = new PropertyGridViewModel();
+        grid.LoadResource(resource);
+        var row = Row(grid, nameof(CountingResource.BlockIndex));
+        using var raised = new RaiseCounter(row, nameof(PropertyItem.TgiBlockIndex));
+
+        resource.BlockIndex = 1;
+
+        raised.Count.Should().Be(1);
+        row.TgiBlockIndex.Should().Be(1);
+
+        // The index stays, but the list that it points into changed in place.
+        resource.Blocks.Add(new ResourceKey(7, 8, 9));
+        resource.RaiseChanged();
+
+        raised.Count.Should().Be(2);
+        row.TgiBlockList!.Count.Should().Be(3);
+
+        // Another list object.
+        resource.Blocks = [new ResourceKey(1, 1, 1)];
+
+        raised.Count.Should().Be(3);
+        row.TgiBlockList.Should().BeSameAs(resource.Blocks);
+    }
+
+    [Fact]
+    public void TrySetBinaryData_ReturnsWhetherTheDataWasWritten()
+    {
+        var holder = new StrictBytesHolder();
+        var row = new PropertyItem(holder, typeof(StrictBytesHolder).GetProperty(nameof(StrictBytesHolder.Payload))!);
+        using var raised = new RaiseCounter(row, nameof(PropertyItem.BinaryData));
+        using var value = new RaiseCounter(row, nameof(PropertyItem.Value));
+
+        row.TrySetBinaryData([1, 2, 3]).Should().BeFalse("the setter refuses the length");
+        raised.Count.Should().Be(0);
+        value.Count.Should().Be(0);
+        holder.Payload.Should().Equal(0, 0);
+
+        row.TrySetBinaryData([1, 2]).Should().BeTrue();
+        raised.Count.Should().Be(1);
+        holder.Payload.Should().Equal(1, 2);
+
+        row.Dispose();
+        row.TrySetBinaryData([3, 4]).Should().BeFalse("a disposed row writes nothing");
+        holder.Payload.Should().Equal(1, 2);
+    }
+
+    private sealed class StrictBytesHolder
+    {
+        private byte[] _payload = [0, 0];
+
+        public byte[] Payload
+        {
+            get => _payload;
+            set => _payload = value.Length == 2 ? value : throw new ArgumentException("The payload has two bytes.", nameof(value));
+        }
+    }
+
+    #endregion
+
     #region Writes through a disposed row
 
     [Fact]
@@ -842,6 +963,9 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         private Pair _pair;
         private FileAttributes _attributes = FileAttributes.Normal;
         private int[] _values = [1, 2];
+        private byte[] _bytes = [];
+        private int _blockIndex;
+        private List<ResourceKey> _blocks = [new(1, 2, 3), new(4, 5, 6)];
 
         public event EventHandler? Changed
         {
@@ -852,6 +976,25 @@ public sealed class PropertyGridOutsideChangeTests : IAsyncDisposable
         public int ChangedSubscribers => _changed?.GetInvocationList().Length ?? 0;
 
         public int ChangedRaised { get; private set; }
+
+        public byte[] Bytes
+        {
+            get => _bytes;
+            set { _bytes = value; RaiseChanged(); }
+        }
+
+        [TgiBlockIndex(nameof(Blocks))]
+        public int BlockIndex
+        {
+            get => _blockIndex;
+            set { _blockIndex = value; RaiseChanged(); }
+        }
+
+        public List<ResourceKey> Blocks
+        {
+            get => _blocks;
+            set { _blocks = value; RaiseChanged(); }
+        }
 
         public int Number
         {
