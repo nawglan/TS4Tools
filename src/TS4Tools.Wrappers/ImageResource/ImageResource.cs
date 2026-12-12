@@ -15,6 +15,8 @@ namespace TS4Tools.Wrappers;
 /// This modern implementation combines both into a single unified resource that
 /// can parse and serve PNG, DDS, and DST formats.
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public sealed class ImageResource : TypedResource
 {
     /// <summary>

@@ -30,6 +30,8 @@ public readonly record struct SyncPoint(uint Target, float Value, float Timecode
 /// value of both exports matches the bytes.</para>
 /// <para>The original bytes are kept and written back unchanged. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public sealed class SyncPointSchemaResource : TypedResource
 {
     /// <summary>Type ID for sync point schemas.</summary>

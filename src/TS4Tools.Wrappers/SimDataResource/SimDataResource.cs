@@ -7,6 +7,9 @@ namespace TS4Tools.Wrappers;
 /// Resource Type: 0x545AC67A
 /// Source: DataResource.cs from legacy s4pi Wrappers/DataResource/
 /// </summary>
+// Cell edits go through SimDataTable in the viewer. Nothing that a property grid can reach marks the resource changed,
+// and the writer returns the stored bytes until it is changed, so a grid edit would not be saved (issue #262 point 2).
+[ReadOnly(true)]
 public sealed class SimDataResource : TypedResource
 {
     /// <summary>

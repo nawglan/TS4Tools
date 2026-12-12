@@ -227,6 +227,8 @@ public sealed record MagalogLotObject(
 /// lists other than 1, bytes after the end, and more than 65,535 entries in any list (the game has at most 1,984). The
 /// original bytes are kept and written back unchanged. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public sealed class MagalogResource : TypedResource
 {
     /// <summary>Type ID for magalog resources.</summary>

@@ -49,6 +49,8 @@ namespace TS4Tools.Wrappers;
 /// 0x02000000 equals the high half of the thumbnail instance, as the GeoState does; type 9 has the uint64 resource id
 /// again; type 39 has 2 bytes that map into bits 8-15 of the thumbnail group.</para>
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public sealed class ThumbnailIndexResource : TypedResource
 {
     /// <summary>Type ID for thumbnail indexes.</summary>

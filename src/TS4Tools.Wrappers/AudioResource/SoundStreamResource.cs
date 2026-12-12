@@ -25,6 +25,8 @@ namespace TS4Tools.Wrappers;
 /// the header in every resource of the game but is not enforced. The block payloads are slices of the original bytes
 /// (no copies), which are kept and written back unchanged. A resource of length 0 is valid and has no blocks.</para>
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public sealed class SoundStreamResource : TypedResource
 {
     /// <summary>Type ID for sound streams.</summary>

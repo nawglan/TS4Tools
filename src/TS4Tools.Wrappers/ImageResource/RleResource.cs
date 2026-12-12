@@ -16,6 +16,8 @@ namespace TS4Tools.Wrappers;
 /// - RLE2 (0x32454C52): Standard format with 5 data streams per mip level
 /// - RLES (0x53454C52): Extended format with 6 data streams (includes specular)
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public sealed class RleResource : TypedResource
 {
     /// <summary>Type ID for RLE texture resources (primary).</summary>

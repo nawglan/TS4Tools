@@ -33,6 +33,8 @@ namespace TS4Tools.Wrappers;
 /// FROZENSET, NEWOBJ_EX, STACK_GLOBAL, MEMOIZE, FRAME) come from the Python pickle specification only. Protocol 5
 /// opcodes and PROTO values other than 2 to 4 are refused.</para>
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public sealed class PythonPickleResource : TypedResource
 {
     /// <summary>Type ID 0x1C99B344 (tag ANCH).</summary>

@@ -84,6 +84,8 @@ namespace TS4Tools.Wrappers;
 /// <c>childProductIds</c> or <c>children</c>; and a string that is not UTF-8. Other fields are kept and not checked. The original bytes
 /// are kept and written back unchanged. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public sealed class MtxCatalogResource : TypedResource
 {
     /// <summary>Type ID for MTX catalogs.</summary>

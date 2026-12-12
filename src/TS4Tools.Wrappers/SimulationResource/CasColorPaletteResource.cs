@@ -36,6 +36,8 @@ public readonly record struct CasColorPair(uint Color1, uint Color2)
 /// <para>Other versions have no verified layout and are refused. The original bytes are kept and written back
 /// unchanged. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public sealed class CasColorPaletteResource : TypedResource
 {
     /// <summary>Type ID for CAS color palettes.</summary>

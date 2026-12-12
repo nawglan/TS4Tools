@@ -26,6 +26,8 @@ namespace TS4Tools.Wrappers.MediaResource;
 /// <para>The wrapper validates the block chain and reads the movie header; it keeps the original bytes, which are
 /// written back unchanged. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public sealed class VideoResource : TypedResource
 {
     /// <summary>Type ID for video resources.</summary>

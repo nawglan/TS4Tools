@@ -38,6 +38,8 @@ namespace TS4Tools.Wrappers;
 /// <para>Versions 9 and 10 and versions above 11 are not in game data and are refused. The original bytes are kept and
 /// written back unchanged. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public sealed class WorldDescriptionResource : TypedResource
 {
     /// <summary>Type ID for world descriptions.</summary>

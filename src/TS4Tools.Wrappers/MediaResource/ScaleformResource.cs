@@ -28,6 +28,8 @@ namespace TS4Tools.Wrappers.MediaResource;
 /// <see cref="IsCompressed"/> is true and <see cref="FrameXMin"/> to <see cref="FrameCount"/> are 0. Check
 /// <see cref="IsCompressed"/> before using them.</para>
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public sealed class ScaleformResource : TypedResource
 {
     /// <summary>Type ID for Scaleform movies.</summary>

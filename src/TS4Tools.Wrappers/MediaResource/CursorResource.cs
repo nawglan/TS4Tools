@@ -48,6 +48,8 @@ public readonly record struct CursorImage(
 /// <para>The wrapper validates the structure and keeps the original bytes, which are written back unchanged. A
 /// resource of length 0 is valid and stays empty.</para>
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public sealed class CursorResource : TypedResource
 {
     /// <summary>Type ID for cursor resources.</summary>

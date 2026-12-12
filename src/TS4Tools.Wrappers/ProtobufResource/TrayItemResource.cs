@@ -64,6 +64,8 @@ public enum ExchangeItemType
 /// <para>A non-zero <c>U1</c> is refused because no game resource has one. The original bytes are kept and written
 /// back unchanged. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public sealed class TrayItemResource : TypedResource
 {
     /// <summary>Type ID for tray item metadata.</summary>

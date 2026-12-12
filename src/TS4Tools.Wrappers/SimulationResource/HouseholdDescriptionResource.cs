@@ -52,6 +52,8 @@ namespace TS4Tools.Wrappers;
 /// does not refuse a resource for values in bytes it cannot name. Versions other than the five above are not in game
 /// data and are refused. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public sealed class HouseholdDescriptionResource : TypedResource
 {
     /// <summary>Type ID for household descriptions.</summary>

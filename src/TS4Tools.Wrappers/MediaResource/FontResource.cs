@@ -39,6 +39,8 @@ public readonly record struct FontTable(string Tag, uint Checksum, uint Offset, 
 /// directory. Other sfnt versions are refused. A table with length 0 may carry any offset (the specification does not
 /// constrain it), so only tables with data are checked against the directory end and the data length.</para>
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public sealed class FontResource : TypedResource
 {
     /// <summary>Type ID for <c>_TTF</c> resources.</summary>
