@@ -30,13 +30,16 @@ public sealed class RcolResource : TypedResource, IWriterCheck
     private uint _version;
     private int _publicChunksCount;
     private uint _unused;
-    // Set by each edit of the header and of the lists (MarkEdited).
+    // Set by each edit of the header and of the lists (MarkEdited), and by AddChunkSilently, with which a wrapper
+    // builds a default resource.
     private bool _edited;
 
     /// <summary>
-    /// The one state in which <see cref="Serialize"/> returns the stored bytes although a writer exists: the data
-    /// parsed, it has no chunk, and nothing was edited. The first edit (<see cref="MarkEdited"/>) ends the state, and
-    /// <see cref="Serialize"/> runs the writer from then on. Only the writer check runs the writer in this state.
+    /// The one state in which <see cref="Serialize"/> returns the stored bytes although a writer exists: the
+    /// resource has no chunk and nothing was edited. Its data parsed, or it was made with no data
+    /// (<see cref="InitializeDefaults"/>); the stored bytes of such a new resource are empty, so it writes nothing
+    /// until an edit. The first edit (<see cref="MarkEdited"/>) ends the state, and <see cref="Serialize"/> runs the
+    /// writer from then on. Only the writer check runs the writer in this state.
     /// </summary>
     private bool KeepsStoredBytesUntilAnEdit => IsValid && _chunks.Count == 0 && !_edited;
 

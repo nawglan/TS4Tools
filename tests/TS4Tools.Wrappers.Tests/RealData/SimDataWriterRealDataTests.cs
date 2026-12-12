@@ -51,17 +51,24 @@ public class SimDataWriterRealDataTests(ITestOutputHelper output)
             if (FirstCell(resource) is not var (table, field))
                 continue;
             edited++;
+            // The position of the cell comes from the stored bytes, not from the wrapper: the entry of the table
+            // holds the offset of its row data at 0x14, relative to the place of that offset, and row 0 starts there.
+            int offsetPlace = checked((int)table.Position + 0x14);
+            int position = checked((int)(offsetPlace + BinaryPrimitives.ReadUInt32LittleEndian(stored.AsSpan(offsetPlace)) + field.DataOffset));
             uint old = table.GetUInt32(0, field);
+            if (BinaryPrimitives.ReadUInt32LittleEndian(stored.AsSpan(position)) != old)
+            {
+                failures.Add($"{entry.Key}: the cell at 0x{position:X} reads another value than the file holds there");
+                continue;
+            }
+
+            // The new value is the complement, so each byte of the cell changes, and an edit that is not written fails.
             table.SetUInt32(0, field, ~old);
-            // Each byte of the cell changed (the new value is the complement), so the cell is the range of the
-            // bytes that differ: 4 bytes that held the old value and hold the new one, and no byte outside them.
             var written = resource.Data.Span;
-            int position = written.CommonPrefixLength(stored);
             byte[] expected = (byte[])stored.Clone();
-            if (position + 4 <= expected.Length && BinaryPrimitives.ReadUInt32LittleEndian(expected.AsSpan(position)) == old)
-                BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(position), ~old);
+            BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(position), ~old);
             if (!written.SequenceEqual(expected))
-                failures.Add($"{entry.Key}: after an edit of one cell, the bytes differ from the stored bytes in more than that cell (first difference at 0x{position:X})");
+                failures.Add($"{entry.Key}: after an edit of the cell at 0x{position:X}, first unexpected byte at 0x{written.CommonPrefixLength(expected):X}");
 
             table.SetUInt32(0, field, old);
             if (!resource.Data.Span.SequenceEqual(stored))

@@ -1018,15 +1018,18 @@ public class SimDataResourceTests
     }
 
     /// <summary>
-    /// A table with no row data position (the null offset) has no row data, and it must not take the row data of the
-    /// table before it away. Legacy refuses such a file (see the planned difference in ParseDataTables).
+    /// A table with no row data position (the null offset), or with a position after the end of the data, has no row
+    /// data, and it must not take the row data of the table before it away. Legacy refuses a file with the null
+    /// offset (see the planned difference in ParseDataTables).
     /// </summary>
-    [Fact]
-    public void Parse_ATableWithNoRowDataPosition_LeavesTheRowDataOfTheOtherTables()
+    [Theory]
+    [InlineData(0x80000000u)]
+    [InlineData(0x00001000u)] // from 0x48: position 0x1048, after the 0xC8 bytes of the data
+    public void Parse_ATableWithNoRowDataInsideTheData_LeavesTheRowDataOfTheOtherTables(uint offsetOfTable1)
     {
         var stored = CreateOddLayoutSimData();
         // Table 1: the offset of its row data is at 0x34 + 0x14.
-        BinaryPrimitives.WriteUInt32LittleEndian(stored.AsSpan(0x34 + 0x14), 0x80000000);
+        BinaryPrimitives.WriteUInt32LittleEndian(stored.AsSpan(0x34 + 0x14), offsetOfTable1);
 
         var resource = new SimDataResource(TestKey, stored);
 

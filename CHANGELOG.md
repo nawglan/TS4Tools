@@ -459,8 +459,9 @@ Wrappers (`TS4Tools.Wrappers`), the SimData writer and text resources whose byte
 - `SimDataResource.RawData` and `SimDataTable.RawData` are not copies: they can show a cell edit that is made
   after they were read. Use `Data`, or `ToArray()`, for bytes that must not change. In 0.5.0
   `SimDataResource.RawData` was the loaded data, and each table had its own copy of its row data.
-- A SimData table with no row data position (the null offset) no longer takes the row data of the table before it
-  away. In 0.5.0 that table read as empty too, and its cells could not be set.
+- A SimData table with no row data position (the null offset), or with a position after the end of the data, no
+  longer takes the row data of the table before it away. In 0.5.0 that table read as empty too, and its cells could
+  not be set.
 - The setters of `RcolResource.Version`, `PublicChunksCount` and `Unused` throw `InvalidOperationException` for data
   that did not parse, like the list commands of the resource. 0.5.0 took the value, marked the resource changed and
   wrote the stored bytes. For a parsed resource with no chunk, a new value of these properties is now written. 0.5.0
@@ -477,6 +478,8 @@ Wrappers (`TS4Tools.Wrappers`), the SimData writer and text resources whose byte
   which destroyed the resource. A state machine (`0x02D5DF13`) in the binary form is such a resource, and so is
   text in a one-byte encoding such as Windows-1252 with a letter outside ASCII. To give such a resource new content,
   replace the resource: `package.ReplaceResource(entry, new TextResource(entry.Key, bytes))`.
+- The setter of `TextResource.Text` throws `ArgumentNullException` for null. 0.5.0 took null, and the next read of
+  `Text` or `Data` failed.
 - `ts4tools scan --roundtrip` also runs the writer of a wrapper that returns its stored bytes until an edit
   (`TextResource`, and `RcolResource` for a resource with no chunk), and reports `roundtrip-mismatch` when the
   writer gives other bytes than the file. The detail of such a result says "out of the writer" or "writer threw". A

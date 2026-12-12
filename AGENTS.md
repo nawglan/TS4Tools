@@ -606,6 +606,23 @@ for (int i = 0; i < count; i++) { /* process */ }
 
 Validate: array bounds, string lengths, file offsets, resource counts, loop counters.
 
+### Writers that a round-trip check does not run
+
+`ts4tools scan --roundtrip` and the real-data tests compare `Data` of a loaded wrapper with the loaded bytes. That
+runs the writer of most wrappers. It does not run the writer of a wrapper that returns the bytes it kept from the
+load until an edit (`TextResource` until the text is set, `RcolResource` for a resource with no chunk). An edit of
+such a resource then runs code that no check ran on real data (issue #264).
+
+- Such a wrapper implements the internal interface `IWriterCheck` (`src/TS4Tools.Wrappers/IWriterCheck.cs`). Both
+  checks call it through `WriterCheck.RunWriter` and compare the result with the loaded bytes.
+- `TryWriteFromState` returns false in two cases only: a read of `Data` runs the writer in the current state, or the
+  wrapper has no writer for the current state. In the second case each setter and each list command must refuse the
+  edit with an exception. A setter that takes the value and writes the stored bytes loses the edit of the user.
+- A wrapper whose `Data` always returns the stored bytes has no writer and needs no interface. When no property
+  setter changes what it writes, it carries `[ReadOnly(true)]`, so that the property grid offers no edit
+  (`ReadOnlyWrapperGuardTests` makes sure of that).
+- A wrapper that builds its output at each read of `Data` needs no interface: the plain comparison runs its writer.
+
 ## Commit messages
 
 Use conventional commits with a "why" explanation:

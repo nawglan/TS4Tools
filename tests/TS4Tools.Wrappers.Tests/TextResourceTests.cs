@@ -174,6 +174,26 @@ public class TextResourceTests
         resource.Data.ToArray().Should().Equal(0xEF, 0xBB, 0xBF, (byte)'b');
     }
 
+    /// <summary>
+    /// A null text made a resource that failed at the next read of <c>Text</c> or <c>Data</c>. The setter refuses it.
+    /// </summary>
+    [Fact]
+    public void SetText_Null_Throws_AndChangesNothing()
+    {
+        byte[] data = "abc"u8.ToArray();
+        var resource = new TextResource(TestKey, data);
+        int changed = 0;
+        resource.Changed += (_, _) => changed++;
+
+        var act = () => resource.Text = null!;
+
+        act.Should().Throw<ArgumentNullException>();
+        changed.Should().Be(0);
+        ((IResource)resource).IsDirty.Should().BeFalse();
+        resource.Text.Should().Be("abc");
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
     #region Bytes that are not text (issue #264)
 
     // The first bytes of a state machine in the binary form, as the game stores it under 0x02D5DF13.

@@ -291,9 +291,10 @@ public sealed class SimDataResource : TypedResource
         // Sort by field position to calculate data lengths
         // Source: DataResource.cs lines 742-750
         // Planned difference from legacy: legacy refuses a table with no row data position (Data.Parse line 590
-        // throws for the null offset). This reader takes such a table as a table with no row data. It is left out of
-        // the sort, like a table whose position is not inside the data: with the null offset (0x80000000) it would
-        // sort last, and the table before it would then end at that offset and get no row data either.
+        // throws for the null offset), and it does not test a position against the length of the data. This reader
+        // takes a table with the null offset, or with a position after the data, as a table with no row data, and
+        // leaves both out of the sort. In the sort (as until issue #264) such a table sorted after the real ones.
+        // The last real table then ended at its position, which is not inside the data, and got no row data either.
         int dataLength = data.Length;
         var sorted = entries
             .Where(e => e.FieldPos != SimDataReader.NullOffset && e.FieldPos < dataLength)
