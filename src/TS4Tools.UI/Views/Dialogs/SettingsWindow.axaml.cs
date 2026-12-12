@@ -43,10 +43,7 @@ public partial class SettingsWindow : Window
         LicenseButton.Click += LicenseButton_Click;
 
         // Show settings path
-        var settingsPath = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "TS4Tools", "settings.json");
-        SettingsPathTextBox.Text = settingsPath;
+        SettingsPathTextBox.Text = SettingsService.Instance.SettingsPath;
 
         // Show helpers folder location
         var helpersPath = Path.Combine(AppContext.BaseDirectory, "Helpers");

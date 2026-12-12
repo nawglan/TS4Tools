@@ -62,36 +62,7 @@ public sealed class ExportFolderFailureTests : IDisposable
     private async Task<string> CreatePackageFileAsync(int resources, params int[] damaged)
     {
         var path = Path.Combine(_tempDir, "test.package");
-        var offsets = new List<uint>();
-        await using (var package = DbpfPackage.CreateNew())
-        {
-            for (var i = 0; i < resources; i++)
-            {
-                var data = Enumerable.Repeat((byte)i, 400).ToArray();
-                var entry = package.AddResource(KeyOf(i), data)!;
-                if (damaged.Contains(i)) package.SetCompression(entry, 0x5A42);
-            }
-            await package.SaveAsAsync(path);
-        }
-        if (damaged.Length > 0)
-        {
-            await using (var check = await DbpfPackage.OpenAsync(path))
-            {
-                foreach (var i in damaged)
-                {
-                    var entry = check.Find(KeyOf(i))!;
-                    entry.FileSize.Should().BeLessThan(entry.MemorySize, "the fixture must be stored compressed");
-                    offsets.Add(entry.ChunkOffset);
-                }
-            }
-            var bytes = await File.ReadAllBytesAsync(path);
-            foreach (var offset in offsets)
-            {
-                bytes[offset] = 0;     // neither the ZLIB nor the RefPack header
-                bytes[offset + 1] = 0;
-            }
-            await File.WriteAllBytesAsync(path, bytes);
-        }
+        await DamagedPackage.CreateAsync(path, Enumerable.Range(0, resources).Select(KeyOf).ToList(), damaged);
         _fileSystem.SetupFile(path, []); // the recent-file existence check
         return path;
     }

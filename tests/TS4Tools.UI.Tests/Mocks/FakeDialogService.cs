@@ -6,6 +6,11 @@ namespace TS4Tools.UI.Tests.Mocks;
 /// Scripted <see cref="IDialogService"/> for view model tests: answers are dequeued in order
 /// and every prompt is recorded.
 /// </summary>
+/// <remarks>
+/// The hooks (<c>While...IsShown</c>) run inside a command of the view model, which catches their exceptions. An
+/// exception of a hook, and a prompt that has no answer in its queue, still fail the test: see
+/// <see cref="FakeFailures"/>.
+/// </remarks>
 public sealed class FakeDialogService : IDialogService
 {
     public Queue<CommitPromptResult> CommitAnswers { get; } = new();
@@ -47,11 +52,14 @@ public sealed class FakeDialogService : IDialogService
         CommitPrompts.Add(resourceName);
         CommitQuestions.Add(question);
         if (CommitAnswers.Count == 0)
-            throw new InvalidOperationException($"Unexpected commit prompt for {resourceName}");
+        {
+            throw FakeFailures.Record(nameof(CommitAnswers),
+                new InvalidOperationException($"Unexpected commit prompt for {resourceName}"));
+        }
         var answer = CommitAnswers.Dequeue();
         var action = WhileCommitPromptIsShown;
         WhileCommitPromptIsShown = null;
-        if (action != null) await action();
+        if (action != null) await FakeFailures.RunAsync(nameof(WhileCommitPromptIsShown), action);
         return answer;
     }
 
@@ -62,11 +70,13 @@ public sealed class FakeDialogService : IDialogService
     {
         SavePromptCount++;
         if (SaveAnswers.Count == 0)
-            throw new InvalidOperationException("Unexpected save prompt");
+        {
+            throw FakeFailures.Record(nameof(SaveAnswers), new InvalidOperationException("Unexpected save prompt"));
+        }
         var answer = SaveAnswers.Dequeue();
         var action = WhileSavePromptIsShown;
         WhileSavePromptIsShown = null;
-        if (action != null) await action();
+        if (action != null) await FakeFailures.RunAsync(nameof(WhileSavePromptIsShown), action);
         return answer;
     }
 
@@ -87,7 +97,7 @@ public sealed class FakeDialogService : IDialogService
         var path = SavePaths.Count > 0 ? SavePaths.Dequeue() : null;
         var action = WhileSavePathPickerIsShown;
         WhileSavePathPickerIsShown = null;
-        if (action != null) await action();
+        if (action != null) await FakeFailures.RunAsync(nameof(WhileSavePathPickerIsShown), action);
         return path;
     }
 }

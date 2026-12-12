@@ -641,7 +641,7 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
 
         await vm.ImportBatchFilesAsync([ImportFile(), ImportOtherFile()], "test");
         vm.StatusMessage.Should().Be("Imported 2 of 2 file(s)");
-        fail.SetException(new InvalidOperationException("the dialog failed"));
+        fail.SetException(FakeFailures.OnPurpose(new InvalidOperationException("the dialog failed")));
         await vm.ReplacedEditsNoticeTask;
 
         vm.StatusMessage.Should().Be("Imported 2 of 2 file(s). " + ReplacedEditsDroppedMessage);
@@ -669,7 +669,7 @@ public sealed class ReplacedResourceEditsTests : IAsyncDisposable
         var import = vm.ImportBatchFilesAsync([ImportFile(), ImportOtherFile()], "test");
         await shown.Task;
         vm.StatusMessage.Should().Be("Stopped. 1 of 2 files imported.");
-        fail.SetException(new InvalidOperationException("the dialog failed"));
+        fail.SetException(FakeFailures.OnPurpose(new InvalidOperationException("the dialog failed")));
         await import;
         await vm.ReplacedEditsNoticeTask;
 

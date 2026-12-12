@@ -108,6 +108,11 @@ public sealed class MockFileSystemService : IFileSystemService
     /// Runs before a read of file bytes returns, with the path: a test can act while the caller waits for the read.
     /// The bytes are taken before it runs, so it can also delete the file and the read still returns them.
     /// </summary>
+    /// <remarks>
+    /// An exception of it makes the read fail, which a test can use on purpose. An assertion that fails inside this
+    /// hook, or inside another delegate that a test gives this mock, also fails the test when the caller catches the
+    /// exception: see <see cref="FakeFailures"/>.
+    /// </remarks>
     public Func<string, Task>? BeforeReadBytes { get; set; }
 
     /// <summary>
@@ -166,19 +171,19 @@ public sealed class MockFileSystemService : IFileSystemService
         {
             throw new FileNotFoundException($"Mock file not found: {path}", path);
         }
-        if (BeforeReadBytes is { } before) await before(path);
+        if (BeforeReadBytes is { } before) await FakeFailures.RunAsync(nameof(BeforeReadBytes), () => before(path), FakeFailureScope.AssertionsOnly);
         return content;
     }
 
     public async Task WriteAllBytesAsync(string path, byte[] bytes, CancellationToken cancellationToken = default)
     {
         Log($"WriteAllBytesAsync: {path}");
-        if (BeforeWriteBytes is { } before) await before(path);
-        if (FailWriteBytes?.Invoke(path) == true)
+        if (BeforeWriteBytes is { } before) await FakeFailures.RunAsync(nameof(BeforeWriteBytes), () => before(path), FakeFailureScope.AssertionsOnly);
+        if (FailWriteBytes is { } failWrite && FakeFailures.Run(nameof(FailWriteBytes), () => failWrite(path), FakeFailureScope.AssertionsOnly))
         {
             throw new IOException($"Mock write failure: {path}");
         }
-        if (WriteBytesError?.Invoke(path) is { } error)
+        if (WriteBytesError is { } writeError && FakeFailures.Run(nameof(WriteBytesError), () => writeError(path), FakeFailureScope.AssertionsOnly) is { } error)
         {
             if (FailedWriteLeavesPartialFile)
             {
@@ -222,7 +227,7 @@ public sealed class MockFileSystemService : IFileSystemService
 
     public bool FileExists(string path)
     {
-        OnFileExists?.Invoke(path);
+        if (OnFileExists is { } onFileExists) FakeFailures.Run(nameof(OnFileExists), () => onFileExists(path), FakeFailureScope.AssertionsOnly);
         Log($"FileExists: {path}");
         lock (_lock) return _files.ContainsKey(path) || _textFiles.ContainsKey(path);
     }
@@ -235,9 +240,9 @@ public sealed class MockFileSystemService : IFileSystemService
 
     public void DeleteFile(string path)
     {
-        OnDeleteFile?.Invoke(path);
+        if (OnDeleteFile is { } onDeleteFile) FakeFailures.Run(nameof(OnDeleteFile), () => onDeleteFile(path), FakeFailureScope.AssertionsOnly);
         Log($"DeleteFile: {path}");
-        if (FailDelete?.Invoke(path) == true) return;
+        if (FailDelete is { } failDelete && FakeFailures.Run(nameof(FailDelete), () => failDelete(path), FakeFailureScope.AssertionsOnly)) return;
         lock (_lock)
         {
             _files.Remove(path);

@@ -47,16 +47,6 @@ public sealed class OutsideEditCommitTests : IAsyncDisposable
         catch (UnauthorizedAccessException) { }
     }
 
-    private sealed class FakeLauncher(Func<string, Task> onRun) : IProcessLauncher
-    {
-        // An exception of the callback is not hidden: the test then fails where the callback failed.
-        public async Task<int> RunAsync(string command, string arguments, CancellationToken cancellationToken = default)
-        {
-            await onRun(arguments);
-            return 0;
-        }
-    }
-
     /// <summary>A helper for the resource with <paramref name="key"/> (<see cref="Key"/> if null).</summary>
     private static HelperInstance Helper(ResourceKey? key = null) => new(
         new HelperDefinition { Id = "test", Label = "Test helper", Command = "sh", Arguments = "-c \"exit 0\"" },

@@ -16,7 +16,7 @@ public class MainWindowViewModelTests
     public void Constructor_InitializesDefaultState()
     {
         // Act
-        var vm = new MainWindowViewModel();
+        var vm = new MainWindowViewModel(new MockFileSystemService());
 
         // Assert
         vm.HasOpenPackage.Should().BeFalse();
@@ -34,7 +34,7 @@ public class MainWindowViewModelTests
     public void Constructor_InitializesEmptyCollections()
     {
         // Act
-        var vm = new MainWindowViewModel();
+        var vm = new MainWindowViewModel(new MockFileSystemService());
 
         // Assert
         vm.Resources.Should().BeEmpty();
@@ -46,7 +46,7 @@ public class MainWindowViewModelTests
     public void SelectedResource_WhenNull_HasSelectedResourceIsFalse()
     {
         // Arrange
-        var vm = new MainWindowViewModel();
+        var vm = new MainWindowViewModel(new MockFileSystemService());
 
         // Act
         vm.SelectedResource = null;
@@ -59,7 +59,7 @@ public class MainWindowViewModelTests
     public void SelectedResource_WhenSet_HasSelectedResourceIsTrue()
     {
         // Arrange
-        var vm = new MainWindowViewModel();
+        var vm = new MainWindowViewModel(new MockFileSystemService());
         var resourceItem = new ResourceItemViewModel(new ResourceKey(0x220557DA, 0, 0), 100);
 
         // Act
@@ -175,7 +175,7 @@ public class MainWindowViewModelTests
         // We test this indirectly through the import behavior.
 
         // The format is: S4_<Type>_<Group>_<Instance>
-        var vm = new MainWindowViewModel();
+        var vm = new MainWindowViewModel(new MockFileSystemService());
 
         // We can't test private method directly, but we verify the VM initializes
         vm.Should().NotBeNull();
@@ -185,7 +185,7 @@ public class MainWindowViewModelTests
     public void ToggleDeletedCommand_WithNoSelection_DoesNothing()
     {
         // Arrange
-        var vm = new MainWindowViewModel();
+        var vm = new MainWindowViewModel(new MockFileSystemService());
         vm.SelectedResource = null;
 
         // Act - should not throw
