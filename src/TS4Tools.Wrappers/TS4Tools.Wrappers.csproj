@@ -38,6 +38,8 @@
     <InternalsVisibleTo Include="TS4Tools.Wrappers.Tests" />
     <!-- ExtListTests keeps the tags of TS4ToolsExtensions.txt in step with TextResourceFactory.GameTuningTypes -->
     <InternalsVisibleTo Include="TS4Tools.Core.Tests" />
+    <!-- scan &#45;&#45;roundtrip runs the writer of a wrapper that has IWriterCheck (WriterCheck.RunWriter) -->
+    <InternalsVisibleTo Include="ts4tools" />
   </ItemGroup>
 
   <ItemGroup>

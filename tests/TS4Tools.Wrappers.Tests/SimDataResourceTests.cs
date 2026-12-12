@@ -984,8 +984,62 @@ public class SimDataResourceTests
 
         resource.Tables[0].SetUInt32(0, resource.Schemas[0].Fields[0], 0xDEADBEEF);
 
-        before.ToArray().Should().Equal(stored, "Data is a copy, as for each wrapper with a writer");
-        resource.RawData.ToArray().Should().Equal(stored, "RawData is the loaded data");
+        before.ToArray().Should().Equal(stored, "Data is a copy of the bytes at the time of the read");
+        resource.Data.ToArray().Should().NotEqual(stored, "the next read gives the bytes with the edit");
+    }
+
+    [Fact]
+    public void RawData_IsAViewOfTheLiveBytes_AndTheRowDataOfATableIsAPartOfIt()
+    {
+        var stored = CreateOddLayoutSimData();
+        var resource = new SimDataResource(TestKey, stored);
+        var view = resource.RawData;
+        var rows = resource.Tables[0].RawData;
+
+        resource.Tables[0].SetUInt32(0, resource.Schemas[0].Fields[0], 0xDEADBEEF);
+
+        BinaryPrimitives.ReadUInt32LittleEndian(view.Span[OddRowsT0..]).Should().Be(0xDEADBEEF);
+        BinaryPrimitives.ReadUInt32LittleEndian(rows.Span).Should().Be(0xDEADBEEF);
+        MemoryMarshal.TryGetArray(rows, out var segment).Should().BeTrue();
+        segment.Offset.Should().Be(OddRowsT0);
+        segment.Count.Should().Be(0x80 - OddRowsT0, "the row data of the last table in the file ends at the structure table");
+        view.ToArray().Should().Equal(resource.Data.ToArray());
+    }
+
+    [Fact]
+    public void Data_ReadTwoTimesWithNoEditBetween_IsNotCopiedAgain()
+    {
+        var resource = new SimDataResource(TestKey, CreateOddLayoutSimData());
+
+        var first = resource.Data;
+        var second = resource.Data;
+
+        MemoryMarshal.TryGetArray(first, out var a).Should().BeTrue();
+        MemoryMarshal.TryGetArray(second, out var b).Should().BeTrue();
+        a.Array.Should().BeSameAs(b.Array, "the copy is kept until the next cell edit");
+        MemoryMarshal.TryGetArray(resource.RawData, out var live).Should().BeTrue();
+        a.Array.Should().NotBeSameAs(live.Array, "Data is not the live bytes");
+    }
+
+    /// <summary>The row size and the offset of a field come from the file. A huge value must not wrap around.</summary>
+    [Fact]
+    public void CellAccess_WithARowSizeThatWouldOverflow_ReadsNothingAndWritesNothing()
+    {
+        // In 32 bits, row 2 of rows of 0x80000000 bytes starts at 0 again, which is the cell of row 0.
+        var field = new SimDataField { Index = 0, Type = SimDataFieldType.Boolean, TypeValue = 0, DataOffset = 0 };
+        var schema = new SimDataSchema { Index = 0, Size = 0x80000000, FieldCount = 1 };
+        schema.AddField(field);
+        var table = new SimDataTable { Index = 0, Schema = schema, RowCount = 3 };
+        byte[] rows = [1, 2, 3, 4, 5, 6, 7, 8];
+        table.SetRawData(rows);
+        int changes = 0;
+        table.DataChanged += (_, _) => changes++;
+
+        table.GetFieldBytes(2, field).IsEmpty.Should().BeTrue();
+        table.SetUInt32(2, field, 0xFFFFFFFF);
+
+        rows.Should().Equal(1, 2, 3, 4, 5, 6, 7, 8);
+        changes.Should().Be(0);
     }
 
     [Fact]

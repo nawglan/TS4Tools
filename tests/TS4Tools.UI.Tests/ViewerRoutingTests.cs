@@ -103,11 +103,37 @@ public sealed class ViewerRoutingTests
             Defaults with { EnableFallbackHexPreview = fallbackHex, EnableFallbackTextPreview = fallbackText });
 
         selection.Kind.Should().Be(ResourceViewKind.Hex);
-        selection.EditorViewModel.Should().BeOfType<HexViewerViewModel>()
-            .Which.DataLength.Should().Be(BinaryStateMachine.Length);
+        var hex = selection.EditorViewModel.Should().BeOfType<HexViewerViewModel>().Subject;
+        hex.DataLength.Should().Be(BinaryStateMachine.Length);
+        hex.Note.Should().Be(ResourceViewerFactory.NotTextNote, "the user expects text for this type");
         var wrapper = selection.Wrapper.Should().BeOfType<TextResource>("the property grid still gets the wrapper").Subject;
         wrapper.CanSetText.Should().BeFalse();
         wrapper.Data.ToArray().Should().Equal(BinaryStateMachine);
+    }
+
+    /// <summary>
+    /// Tuning text with one byte that is not valid UTF-8 (a letter in a one-byte encoding): the text editor would
+    /// write a replacement character in its place, so the resource shows as hex with the reason.
+    /// </summary>
+    [Fact]
+    public void TextWithAByteThatIsNotValid_RoutesToHex_WithTheReason()
+    {
+        byte[] data = [.. "<I n=\"caf"u8, 0xE9, .. "\"/>"u8];
+        var selection = ResourceViewerFactory.Create(new ResourceKey(0x03B33DDF, 0, 1), data, CreateRegistry(),
+            Defaults with { EnableFallbackTextPreview = true });
+
+        selection.Kind.Should().Be(ResourceViewKind.Hex);
+        selection.EditorViewModel.Should().BeOfType<HexViewerViewModel>()
+            .Which.Note.Should().Be(ResourceViewerFactory.NotTextNote);
+    }
+
+    [Fact]
+    public void HexViewOfATypeWithNoWrapper_HasNoNote()
+    {
+        var selection = ResourceViewerFactory.Create(new ResourceKey(0xDEADBEEF, 0, 1), new byte[] { 0, 1, 2, 3 },
+            CreateRegistry(), Defaults with { EnableFallbackHexPreview = true });
+
+        selection.EditorViewModel.Should().BeOfType<HexViewerViewModel>().Which.Note.Should().BeNull();
     }
 
     [Fact]

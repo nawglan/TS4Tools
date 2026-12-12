@@ -456,7 +456,11 @@ Wrappers (`TS4Tools.Wrappers`), the SimData writer and text resources whose byte
   padding before the row data of the first table, and it wrote the row data in the order of the table entries. The
   result differed from the file in many more bytes than the cell, and the offsets between tables could break. For a
   resource with no edit the bytes do not change.
-- `SimDataResource.Data` is a new array at each read. 0.5.0 returned the loaded array for a resource with no edit.
+- `SimDataResource.RawData` and `SimDataTable.RawData` are views of the live bytes of the resource: they show a
+  cell edit that is made after they were read. The row data of a table is a part of the bytes of its resource. In
+  0.5.0 `SimDataResource.RawData` was the loaded data, and each table had its own copy of its row data.
+- A cell of a row whose position does not fit in 32 bits (a row size from a damaged file) reads as empty and cannot
+  be set. 0.5.0 computed the position in 32 bits, so such a cell could read and write the bytes of another row.
 - A `SimDataResource` that is made with no data writes both empty tables directly after the header (offsets `0x10`
   and `0x08`). 0.5.0 wrote them at the end of the data (offsets `0x18` and `0x10`), and `SimDataResource` did not
   read its own result as valid.
@@ -464,19 +468,22 @@ Wrappers (`TS4Tools.Wrappers`), the SimData writer and text resources whose byte
   when the stored bytes are not text. They are not text when they hold a sequence that is not valid in their
   encoding (UTF-8, or UTF-16 or UTF-32 when the data starts with that byte-order mark). The new property
   `TextResource.CanSetText` is false then. 0.5.0 wrote the text with a replacement character for each such sequence,
-  which destroyed the resource. A state machine (`0x02D5DF13`) in the binary form is such a resource. To give it new
-  content, replace the resource: `package.ReplaceResource(entry, new TextResource(entry.Key, bytes))`.
-- New interface `IWriterCheck` (`TS4Tools.Interfaces`) with `TryWriteFromState`, for a wrapper that returns the
-  bytes it kept from the load until an edit. `TextResource` has it. It runs the writer on the loaded state.
-- `ts4tools scan --roundtrip` also runs the writer of each wrapper that has `IWriterCheck`, and reports
-  `roundtrip-mismatch` when the writer gives other bytes than the file. A text resource in UTF-16 or UTF-32 gives
-  that result, because the writer writes UTF-8. 0.5.0 reported `ok` for it. No resource of the game is of this kind.
-- The application shows a resource of a text type whose bytes are not text in the hex view, not in the text editor.
-  0.5.0 showed the decoded text with a replacement character for each sequence that is not valid, and an Apply or a
-  Commit of an edit wrote that text. The state machine editor still opens for a state machine in the binary form.
+  which destroyed the resource. A state machine (`0x02D5DF13`) in the binary form is such a resource, and so is
+  text in a one-byte encoding such as Windows-1252 with a letter outside ASCII. To give such a resource new content,
+  replace the resource: `package.ReplaceResource(entry, new TextResource(entry.Key, bytes))`.
+- `ts4tools scan --roundtrip` also runs the writer of a wrapper that returns its stored bytes until an edit
+  (`TextResource`, and `RcolResource` for a resource with no chunk), and reports `roundtrip-mismatch` when the
+  writer gives other bytes than the file. The detail of such a result says "out of the writer" or "writer threw". A
+  text resource in UTF-16 or UTF-32 gives that result, because the writer writes UTF-8. 0.5.0 reported `ok` for it.
+  No resource of the game is of this kind. A resource whose edit the wrapper refuses stays `ok`.
+- The application shows a resource of a text type whose bytes are not text in the hex view, not in the text editor,
+  with a line that says why. 0.5.0 showed the decoded text with a replacement character for each sequence that is
+  not valid, and an Apply or a Commit of an edit wrote that text. The state machine editor still opens for a state
+  machine in the binary form.
 - The property grid shows "Not changed: " with the name of the row and the reason in its status line when the setter
-  of a property refuses a value, for example the `Text` row of such a resource. 0.5.0 showed nothing. The next edit
-  that the grid writes shows the row count again.
+  of a property refuses a value or a list refuses a command, for example the `Text` row of such a resource. 0.5.0
+  showed nothing. The next edit that the grid writes, and a change of the resource from outside the grid, show the
+  row count again.
 
 ## 0.5.0
 

@@ -7,7 +7,7 @@ namespace TS4Tools.Wrappers;
 /// RCOL resources contain one or more chunks, each identified by a TGI block.
 /// Source: GenericRCOLResource.cs from legacy s4pi Wrappers/GenericRCOLResource/
 /// </summary>
-public sealed class RcolResource : TypedResource
+public sealed class RcolResource : TypedResource, IWriterCheck
 {
     /// <summary>
     /// Minimum header size in bytes (5 x uint32 = 20 bytes).
@@ -267,6 +267,29 @@ public sealed class RcolResource : TypedResource
         if (!IsValid || (_chunks.Count == 0 && !_structureEdited))
             return _rawData;
 
+        return WriteParsedState();
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Runs the writer for a parsed resource with no chunk and no edit, the one state in which
+    /// <see cref="Serialize"/> returns the stored bytes and an edit (<see cref="MarkEdited"/>) starts the writer.
+    /// Data that did not parse has no writer, and <see cref="EnsureEditable"/> refuses each edit of it.
+    /// </remarks>
+    bool IWriterCheck.TryWriteFromState(out ReadOnlyMemory<byte> data)
+    {
+        if (!IsValid || _chunks.Count != 0 || _structureEdited)
+        {
+            data = default;
+            return false;
+        }
+
+        data = WriteParsedState();
+        return true;
+    }
+
+    private ReadOnlyMemory<byte> WriteParsedState()
+    {
         using var ms = new MemoryStream();
         using var writer = new BinaryWriter(ms);
 

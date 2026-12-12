@@ -7,15 +7,17 @@ serialized back; the output must be byte-identical to the decompressed original.
 Which writer the check runs (issue #264):
 
 - Most wrappers build the output from their fields at each read of `Data`, so the check runs their writer.
-- A wrapper that returns its stored bytes until an edit has the interface `IWriterCheck` (`TextResource`). The
-  check also calls `TryWriteFromState`, which runs the writer with no edit, and that output must be the original
-  too. `TextResource` gives no output for bytes that are not text (a state machine in the binary form), and it
-  refuses each edit of them.
-- SimData copies the stored bytes and writes the row data of each table over them at each read of `Data`.
-  `SimDataWriterRealDataTests` also edits one cell of each SimData resource and makes sure that no other byte changes.
+- A wrapper that returns its stored bytes until an edit, and then runs a writer, has the internal interface
+  `IWriterCheck`. The check also runs that writer with no edit (`WriterCheck.RunWriter`), and its output must be the
+  original too. `TextResource` is such a wrapper. It gives no output for bytes that are not text (a state machine in
+  the binary form), and it refuses each edit of them. `RcolResource` is such a wrapper for a resource with no chunk.
+  No resource of the game or of the mod set is of that kind, so only unit tests run that path.
+- The model of SimData is its bytes: a cell edit writes into them, and `Data` is a copy of them. So no writer builds
+  the output. `SimDataWriterRealDataTests` edits one cell of each SimData resource and makes sure that no other byte
+  changes.
 - A wrapper whose `Data` only returns the stored bytes has no writer to check (the wrappers that carry
-  `[ReadOnly(true)]`, except SimData). The same holds for data that a wrapper could not parse and for an RCOL
-  resource with no chunk: the wrapper returns the stored bytes.
+  `[ReadOnly(true)]`, except SimData). The same holds for data that a wrapper could not parse: the wrapper returns
+  the stored bytes and refuses each edit.
 
 Regenerate with
 

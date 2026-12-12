@@ -58,7 +58,7 @@ public sealed class ReadOnlyWrapperGuardTests
     /// </summary>
     private static readonly Dictionary<Type, string> MarkedWithAModelWriter = new()
     {
-        // The writer writes the cells of the tables, and only a cell edit of the viewer marks the resource changed
+        // A cell edit of the viewer writes into the bytes of the resource and marks it changed
         // (SimDataTable.DataChanged). The model objects that a property grid reaches have init-only setters that
         // mark nothing, so the application would not commit a grid edit.
         [typeof(SimDataResource)] = "a grid edit does not mark the resource changed",

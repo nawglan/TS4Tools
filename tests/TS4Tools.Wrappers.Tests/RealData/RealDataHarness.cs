@@ -316,22 +316,24 @@ internal static class RealDataHarness
 
     /// <summary>
     /// <c>Data</c> of an <see cref="IWriterCheck"/> wrapper returns the stored bytes until an edit, so this runs
-    /// its writer (issue #264). A false result means the wrapper has no writer for the state.
+    /// its writer (issue #264).
     /// </summary>
     private static (Outcome Outcome, string? Failure) CheckWriter(IResource resource, byte[] original, string where)
     {
-        if (resource is not IWriterCheck check) return (Outcome.Identical, null);
+        ReadOnlyMemory<byte>? result;
         try
         {
-            if (!check.TryWriteFromState(out var written) || written.Span.SequenceEqual(original))
-                return (Outcome.Identical, null);
-            return (Outcome.Mismatch,
-                $"{where}: round-trip mismatch of the writer (TryWriteFromState): original {original.Length} bytes, written {written.Length} bytes, first difference at 0x{FirstDifference(original, written.ToArray()):X}");
+            result = WriterCheck.RunWriter(resource);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return (Outcome.SerializeFailure, $"{where}: serialize (writer, TryWriteFromState): {Describe(ex)}");
+            return (Outcome.SerializeFailure, $"{where}: serialize (the writer, TryWriteFromState): {Describe(ex)}");
         }
+
+        if (result is not { } written || written.Span.SequenceEqual(original))
+            return (Outcome.Identical, null);
+        return (Outcome.Mismatch,
+            $"{where}: round-trip mismatch of the writer (TryWriteFromState): original {original.Length} bytes, written {written.Length} bytes, first difference at 0x{FirstDifference(original, written.ToArray()):X}");
     }
 
     private static int FirstDifference(byte[] a, byte[] b)
@@ -382,15 +384,17 @@ internal static class RealDataHarness
         sb.AppendLine("Which writer the check runs (issue #264):");
         sb.AppendLine();
         sb.AppendLine("- Most wrappers build the output from their fields at each read of `Data`, so the check runs their writer.");
-        sb.AppendLine("- A wrapper that returns its stored bytes until an edit has the interface `IWriterCheck` (`TextResource`). The");
-        sb.AppendLine("  check also calls `TryWriteFromState`, which runs the writer with no edit, and that output must be the original");
-        sb.AppendLine("  too. `TextResource` gives no output for bytes that are not text (a state machine in the binary form), and it");
-        sb.AppendLine("  refuses each edit of them.");
-        sb.AppendLine("- SimData copies the stored bytes and writes the row data of each table over them at each read of `Data`.");
-        sb.AppendLine("  `SimDataWriterRealDataTests` also edits one cell of each SimData resource and makes sure that no other byte changes.");
+        sb.AppendLine("- A wrapper that returns its stored bytes until an edit, and then runs a writer, has the internal interface");
+        sb.AppendLine("  `IWriterCheck`. The check also runs that writer with no edit (`WriterCheck.RunWriter`), and its output must be the");
+        sb.AppendLine("  original too. `TextResource` is such a wrapper. It gives no output for bytes that are not text (a state machine in");
+        sb.AppendLine("  the binary form), and it refuses each edit of them. `RcolResource` is such a wrapper for a resource with no chunk.");
+        sb.AppendLine("  No resource of the game or of the mod set is of that kind, so only unit tests run that path.");
+        sb.AppendLine("- The model of SimData is its bytes: a cell edit writes into them, and `Data` is a copy of them. So no writer builds");
+        sb.AppendLine("  the output. `SimDataWriterRealDataTests` edits one cell of each SimData resource and makes sure that no other byte");
+        sb.AppendLine("  changes.");
         sb.AppendLine("- A wrapper whose `Data` only returns the stored bytes has no writer to check (the wrappers that carry");
-        sb.AppendLine("  `[ReadOnly(true)]`, except SimData). The same holds for data that a wrapper could not parse and for an RCOL");
-        sb.AppendLine("  resource with no chunk: the wrapper returns the stored bytes.");
+        sb.AppendLine("  `[ReadOnly(true)]`, except SimData). The same holds for data that a wrapper could not parse: the wrapper returns");
+        sb.AppendLine("  the stored bytes and refuses each edit.");
         sb.AppendLine();
         sb.AppendLine("Regenerate with");
         sb.AppendLine();

@@ -25,14 +25,26 @@ public sealed class TextResource : TypedResource, IWriterCheck
 {
     private static readonly byte[] Utf8Bom = [0xEF, 0xBB, 0xBF];
 
+    // The resource is in one of two states. Loaded: _stored holds the bytes of the load, and _text is their decoded
+    // text once it was read (null before). Set: _stored is null and _text is the text, for a resource that was made
+    // with no data and after a set of Text or HasBom.
+    private StoredBytes? _stored;
     private string? _text = string.Empty;
     private bool _hasBom;
 
-    // Original bytes, returned verbatim until the text is changed (legacy Stream getter, line 55).
-    private byte[]? _raw;
+    /// <summary>
+    /// The bytes of the load, returned verbatim until the text is changed (legacy Stream getter, line 55), with what
+    /// was found out about them. One object, so that a change of state drops all of it at once.
+    /// </summary>
+    private sealed class StoredBytes(byte[] bytes)
+    {
+        private bool? _isText;
 
-    // Whether _raw is text (IsText). Found when first asked, and of no use after _raw is dropped.
-    private bool? _rawIsText;
+        public byte[] Bytes => bytes;
+
+        /// <summary>Whether the bytes are text (<see cref="TextResource.IsText"/>). Found when first asked.</summary>
+        public bool IsText => _isText ??= TextResource.IsText(bytes);
+    }
 
     /// <summary>
     /// The text content of this resource.
@@ -42,14 +54,14 @@ public sealed class TextResource : TypedResource, IWriterCheck
     /// </exception>
     public string Text
     {
-        get => _text ??= Decode(_raw!);
+        get => _text ??= Decode(_stored!.Bytes);
         set
         {
             if (Text != value)
             {
                 ThrowIfNotText();
                 _text = value;
-                _raw = null;
+                _stored = null;
                 OnChanged();
             }
         }
@@ -70,7 +82,7 @@ public sealed class TextResource : TypedResource, IWriterCheck
             {
                 ThrowIfNotText();
                 _text = Text;
-                _raw = null;
+                _stored = null;
                 _hasBom = value;
                 OnChanged();
             }
@@ -88,7 +100,7 @@ public sealed class TextResource : TypedResource, IWriterCheck
     /// replace the resource in its package with a new one. A resource that was made with no data, or whose text was
     /// set, holds text only, so the value is true for it.
     /// </remarks>
-    public bool CanSetText => _raw is null || (_rawIsText ??= IsText(_raw));
+    public bool CanSetText => _stored?.IsText ?? true;
 
     private void ThrowIfNotText()
     {
@@ -115,8 +127,7 @@ public sealed class TextResource : TypedResource, IWriterCheck
     /// <inheritdoc/>
     protected override void Parse(ReadOnlySpan<byte> data)
     {
-        _raw = data.ToArray();
-        _rawIsText = null;
+        _stored = new StoredBytes(data.ToArray());
         _text = null; // decoded lazily, like legacy Value
         _hasBom = data.StartsWith(Utf8Bom);
     }
@@ -165,17 +176,18 @@ public sealed class TextResource : TypedResource, IWriterCheck
     }
 
     /// <inheritdoc/>
-    protected override ReadOnlyMemory<byte> Serialize() => _raw ?? Encode();
+    protected override ReadOnlyMemory<byte> Serialize() => _stored?.Bytes ?? Encode();
 
     /// <inheritdoc/>
     /// <remarks>
     /// The writer of a text is the encoder: an edit sets the whole text, and the encoder writes it. This runs the
     /// encoder on the text that the stored bytes decode to. It gives no bytes while <see cref="CanSetText"/> is false,
-    /// because the setters refuse each edit then.
+    /// because the setters refuse each edit then, and none after the text was set, because <see cref="Serialize"/>
+    /// runs the encoder then.
     /// </remarks>
-    public bool TryWriteFromState(out ReadOnlyMemory<byte> data)
+    bool IWriterCheck.TryWriteFromState(out ReadOnlyMemory<byte> data)
     {
-        if (!CanSetText)
+        if (_stored is not { IsText: true })
         {
             data = default;
             return false;
@@ -205,8 +217,7 @@ public sealed class TextResource : TypedResource, IWriterCheck
     protected override void InitializeDefaults()
     {
         _text = string.Empty;
-        _raw = null;
-        _rawIsText = null;
+        _stored = null;
         _hasBom = false;
     }
 

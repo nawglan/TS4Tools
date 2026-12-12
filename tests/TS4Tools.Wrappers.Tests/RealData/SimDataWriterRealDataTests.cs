@@ -8,8 +8,8 @@ using Xunit;
 namespace TS4Tools.Wrappers.Tests.RealData;
 
 /// <summary>
-/// The SimData writer on the SimData of the game: with no edit it gives the stored bytes, and an edit of one cell
-/// changes the bytes of that cell and no other byte.
+/// <c>Data</c> of the SimData of the game: with no edit it is the stored bytes, and an edit of one cell changes the
+/// bytes of that cell and no other byte.
 /// </summary>
 [Trait("Category", "RealData")]
 public class SimDataWriterRealDataTests(ITestOutputHelper output)
@@ -79,12 +79,14 @@ public class SimDataWriterRealDataTests(ITestOutputHelper output)
     {
         foreach (var table in resource.Tables)
         {
-            if (table.Schema is not { } schema || table.RowCount == 0 || table.DataPosition == SimDataReader.NullOffset)
+            // The row data is a part of the array of the resource, so the offset of that part is its position.
+            if (table.Schema is not { } schema || table.RowCount == 0
+                || !MemoryMarshal.TryGetArray(table.RawData, out var rows) || rows.Count == 0)
                 continue;
             foreach (var field in schema.Fields)
             {
                 if (table.GetFieldBytes(0, field).Length >= 4)
-                    return (table, field, checked((int)(table.DataPosition + field.DataOffset)));
+                    return (table, field, checked((int)(rows.Offset + field.DataOffset)));
             }
         }
 

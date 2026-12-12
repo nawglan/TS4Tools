@@ -551,22 +551,24 @@ internal static partial class ScanEngine
         }
     }
 
-    // Data of a wrapper with IWriterCheck returns the stored bytes until an edit, so the comparison above never ran
+    // Data of a wrapper with IWriterCheck returns the stored bytes until an edit, so the comparison above did not run
     // its writer. Legacy has no counterpart (issue #264). The LegacyNormalization branch does not apply here.
     private static (ScanClass, string?) CheckWriter(IResource resource, ReadOnlyMemory<byte> data, PathRedactor redactor)
     {
-        if (resource is not IWriterCheck check) return (ScanClass.Ok, null);
+        ReadOnlyMemory<byte>? result;
         try
         {
-            if (!check.TryWriteFromState(out var written) || written.Span.SequenceEqual(data.Span)) return (ScanClass.Ok, null);
-            int at = written.Span.CommonPrefixLength(data.Span);
-            return (ScanClass.RoundtripMismatch,
-                $"{data.Length} bytes in, {written.Length} out of the writer, first difference at 0x{at:X}; Data returns the stored bytes until an edit");
+            result = WriterCheck.RunWriter(resource);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return (ScanClass.RoundtripMismatch, "serialise threw " + Describe(ex, redactor));
+            return (ScanClass.RoundtripMismatch, "writer threw " + Describe(ex, redactor));
         }
+
+        if (result is not { } written || written.Span.SequenceEqual(data.Span)) return (ScanClass.Ok, null);
+        int at = written.Span.CommonPrefixLength(data.Span);
+        return (ScanClass.RoundtripMismatch,
+            $"{data.Length} bytes in, {written.Length} out of the writer, first difference at 0x{at:X}; Data returns the stored bytes until an edit");
     }
 
     private static (ScanClass, string?) ParseError(TypeStats stats, string message)

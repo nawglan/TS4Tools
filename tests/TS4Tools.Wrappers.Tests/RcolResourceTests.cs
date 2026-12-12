@@ -349,4 +349,84 @@ public class RcolResourceTests
 
         BinaryPrimitives.ReadUInt32LittleEndian(resource.Data.Span[0x1C..]).Should().Be(RcolConstants.Modl);
     }
+
+    #region The writer of a resource with no chunk (issue #264)
+
+    /// <summary>The header of a resource with no chunk and one external resource, then <paramref name="tail"/>.</summary>
+    private static byte[] CreateRcolWithNoChunk(params byte[] tail)
+    {
+        var data = new byte[20 + 16 + tail.Length];
+        var span = data.AsSpan();
+        BinaryPrimitives.WriteUInt32LittleEndian(span, 3); // version
+        BinaryPrimitives.WriteInt32LittleEndian(span[4..], 0); // public chunks
+        BinaryPrimitives.WriteUInt32LittleEndian(span[8..], 0x12345678); // unused
+        BinaryPrimitives.WriteInt32LittleEndian(span[12..], 1); // external resources
+        BinaryPrimitives.WriteInt32LittleEndian(span[16..], 0); // chunks
+        BinaryPrimitives.WriteUInt64LittleEndian(span[20..], 0x1122334455667788); // instance
+        BinaryPrimitives.WriteUInt32LittleEndian(span[28..], 0x00B2D882); // type
+        BinaryPrimitives.WriteUInt32LittleEndian(span[32..], 0x00000001); // group
+        tail.CopyTo(span[36..]);
+        return data;
+    }
+
+    /// <summary>
+    /// <c>Data</c> of a parsed resource with no chunk returns the stored bytes until an edit, so only the writer
+    /// check runs the writer on it. No resource of the game or of the mod set is of this kind (319,912 RCOL
+    /// resources, each with a chunk), so this layout is not from real data.
+    /// </summary>
+    [Fact]
+    public void RunWriter_NoChunk_RunsTheWriter_AndGivesTheStoredBytes()
+    {
+        var data = CreateRcolWithNoChunk();
+        var resource = new RcolResource(new ResourceKey(RcolConstants.Modl, 0, 1), data);
+        resource.IsValid.Should().BeTrue();
+        resource.Chunks.Should().BeEmpty();
+        resource.ExternalResources.Should().ContainSingle();
+
+        var written = WriterCheck.RunWriter(resource);
+
+        written.Should().NotBeNull("an edit of the external resources starts the writer, so the check must run it");
+        written!.Value.ToArray().Should().Equal(data);
+        resource.Data.ToArray().Should().Equal(data);
+    }
+
+    /// <summary>
+    /// The writer writes the header and the external resources only. Bytes after them are not in the model, so the
+    /// check shows that an edit drops them.
+    /// </summary>
+    [Fact]
+    public void RunWriter_NoChunk_WithBytesAfterTheHeader_ShowsThatAnEditDropsThem()
+    {
+        var data = CreateRcolWithNoChunk(0xAA, 0xBB, 0xCC, 0xDD);
+        var resource = new RcolResource(new ResourceKey(RcolConstants.Modl, 0, 1), data);
+        resource.IsValid.Should().BeTrue();
+
+        var written = WriterCheck.RunWriter(resource);
+
+        written.Should().NotBeNull();
+        written!.Value.ToArray().Should().Equal(data[..36]);
+        resource.Data.ToArray().Should().Equal(data, "with no edit, Data is the stored bytes");
+    }
+
+    [Fact]
+    public void RunWriter_WithAChunk_GivesNothing_BecauseDataRunsTheWriter()
+    {
+        var resource = new RcolResource(new ResourceKey(RcolConstants.Modl, 0, 1), CreateMinimalRcol());
+        resource.Chunks.Should().ContainSingle();
+
+        WriterCheck.RunWriter(resource).Should().BeNull();
+    }
+
+    [Fact]
+    public void RunWriter_DataThatDidNotParse_GivesNothing_BecauseEachEditIsRefused()
+    {
+        var resource = new RcolResource(new ResourceKey(RcolConstants.Modl, 0, 1), new byte[] { 1, 2, 3 });
+        resource.IsValid.Should().BeFalse();
+
+        WriterCheck.RunWriter(resource).Should().BeNull();
+        var edit = () => resource.AddExternalResource(new RcolTgiBlock(1, 2, 3));
+        edit.Should().Throw<InvalidOperationException>();
+    }
+
+    #endregion
 }

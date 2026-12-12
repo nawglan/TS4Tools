@@ -135,6 +135,9 @@ public partial class PropertyGridViewModel : ViewModelBase, IDisposable
         {
             _refreshingRows = false;
         }
+
+        // The rows show the new values now, so the text of a write that was refused before is out of date.
+        StatusMessage = RowsStatus();
     }
 
     private void UnsubscribeChangeSource()

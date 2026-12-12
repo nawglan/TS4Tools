@@ -258,7 +258,7 @@ public class TextResourceTests
     }
 
     [Fact]
-    public void TryWriteFromState_OnText_GivesTheStoredBytes_AndChangesNothing()
+    public void RunWriter_OnText_GivesTheStoredBytes_AndChangesNothing()
     {
         byte[] plain = "<a>é日本語🎮</a>\r\n"u8.ToArray();
         byte[] withBom = [0xEF, 0xBB, 0xBF, .. plain];
@@ -266,22 +266,22 @@ public class TextResourceTests
         {
             var resource = new TextResource(TestKey, data);
 
-            resource.TryWriteFromState(out var written).Should().BeTrue();
+            var written = WriterCheck.RunWriter(resource);
 
-            written.ToArray().Should().Equal(data);
+            written.Should().NotBeNull();
+            written!.Value.ToArray().Should().Equal(data);
             ((IResource)resource).IsDirty.Should().BeFalse();
             resource.Data.ToArray().Should().Equal(data);
         }
     }
 
     [Fact]
-    public void TryWriteFromState_OnBytesThatAreNotText_GivesNothing()
+    public void RunWriter_OnBytesThatAreNotText_GivesNothing()
     {
         var resource = new TextResource(new ResourceKey(0x02D5DF13, 0, 0), BinaryStateMachine);
 
-        resource.TryWriteFromState(out var written).Should().BeFalse();
+        WriterCheck.RunWriter(resource).Should().BeNull("the setters refuse each edit, so no writer runs for these bytes");
 
-        written.IsEmpty.Should().BeTrue();
         resource.Data.ToArray().Should().Equal(BinaryStateMachine);
     }
 
@@ -290,26 +290,34 @@ public class TextResourceTests
     /// edit of such a text changes the encoding of the whole resource. No resource of the game is of this kind.
     /// </summary>
     [Fact]
-    public void TryWriteFromState_OnUtf16Text_GivesUtf8()
+    public void RunWriter_OnUtf16Text_GivesUtf8()
     {
         byte[] data = [0xFF, 0xFE, (byte)'a', 0x00, (byte)'b', 0x00];
         var resource = new TextResource(TestKey, data);
 
-        resource.TryWriteFromState(out var written).Should().BeTrue();
+        var written = WriterCheck.RunWriter(resource);
 
-        written.ToArray().Should().Equal((byte)'a', (byte)'b');
+        written.Should().NotBeNull();
+        written!.Value.ToArray().Should().Equal((byte)'a', (byte)'b');
         resource.Data.ToArray().Should().Equal(data);
     }
 
     [Fact]
-    public void TryWriteFromState_AfterAnEdit_GivesTheBytesOfData()
+    public void RunWriter_AfterAnEdit_GivesNothing_BecauseDataRunsTheWriter()
     {
         var resource = new TextResource(TestKey, "abc"u8.ToArray());
         resource.Text = "abd";
 
-        resource.TryWriteFromState(out var written).Should().BeTrue();
+        WriterCheck.RunWriter(resource).Should().BeNull();
+        resource.Data.ToArray().Should().Equal("abd"u8.ToArray());
+    }
 
-        written.ToArray().Should().Equal(resource.Data.ToArray());
+    [Fact]
+    public void RunWriter_OnAWrapperWithoutTheInterface_GivesNothing()
+    {
+        var resource = new SimDataResource(new ResourceKey(0x545AC67A, 0, 0), ReadOnlyMemory<byte>.Empty);
+
+        WriterCheck.RunWriter(resource).Should().BeNull();
     }
 
     #endregion

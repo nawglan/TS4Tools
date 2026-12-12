@@ -37,7 +37,12 @@ public sealed class SimDataResource : TypedResource
     /// </summary>
     private const int DataEntrySize = 28;
 
+    // The model of the data: the bytes of the resource. Each table holds a slice of this array as its row data, so a
+    // cell edit writes into it.
     private byte[] _rawData = [];
+
+    // The copy of _rawData that Data gave last, until the next cell edit.
+    private byte[]? _written;
 
     /// <summary>
     /// Format version (typically 0x100).
@@ -55,7 +60,7 @@ public sealed class SimDataResource : TypedResource
     public uint StructureTablePosition { get; private set; }
 
     /// <summary>
-    /// Raw data size in bytes.
+    /// Size of <see cref="RawData"/> in bytes.
     /// </summary>
     public int DataSize => _rawData.Length;
 
@@ -97,6 +102,7 @@ public sealed class SimDataResource : TypedResource
     protected override void Parse(ReadOnlySpan<byte> data)
     {
         _rawData = data.ToArray();
+        _written = null;
         _schemas.Clear();
         _tables.Clear();
         IsValid = false;
@@ -302,7 +308,7 @@ public sealed class SimDataResource : TypedResource
                 continue;
 
             uint length = nextPos - fieldPos;
-            table.SetRawData(data.Slice((int)fieldPos, (int)length).ToArray(), fieldPos);
+            table.SetRawData(_rawData.AsMemory((int)fieldPos, (int)length));
         }
     }
 
@@ -359,13 +365,14 @@ public sealed class SimDataResource : TypedResource
 
     /// <inheritdoc/>
     /// <remarks>
-    /// <para>The writer keeps the layout of the loaded file. It copies the stored bytes and then writes the row data of
-    /// each table at the position that the table has in the file. The only change that the model allows is the value
-    /// of a cell (<see cref="SimDataTable.SetUInt32"/> and the other setters of <see cref="SimDataTable"/>). A cell
-    /// has a fixed size and a fixed position, so the result differs from the stored bytes in the cells that changed
-    /// and in no other byte.</para>
+    /// <para>The model of a SimData resource is its bytes. The row data of each table is a slice of them, and the only
+    /// change that the model allows is the value of a cell (<see cref="SimDataTable.SetUInt32"/> and the other setters
+    /// of <see cref="SimDataTable"/>), which writes into that slice. A cell has a fixed size and a fixed position, so
+    /// the bytes differ from the loaded bytes in the cells that changed and in no other byte. The result is a copy of
+    /// the bytes, so that a later cell edit does not change data that a caller already holds. The copy is kept until
+    /// the next cell edit.</para>
     /// <para>Planned difference from legacy: legacy <c>UnParse</c> returns the stored bytes in its first statement
-    /// (DataResource.cs lines 80-82), so legacy saves no edit. This writer saves the cells, because an editor that
+    /// (DataResource.cs lines 80-82), so legacy saves no edit. This wrapper saves the cells, because an editor that
     /// drops each edit is of no use. The legacy code after that statement (lines 83-167) never runs. It builds a new
     /// layout, and its own comments say that the padding is not known. Until issue #264 a port of that code was the
     /// writer here. It gave other bytes than the game stores for 5,325 of the 5,925 SimData resources of
@@ -379,11 +386,7 @@ public sealed class SimDataResource : TypedResource
         if (_rawData.Length == 0)
             return SerializeNew();
 
-        // Data that did not parse has no table, so this is a copy of the stored bytes.
-        byte[] output = _rawData.AsSpan().ToArray();
-        foreach (var table in _tables)
-            table.CopyRowDataTo(output);
-        return output;
+        return _written ??= _rawData.AsSpan().ToArray();
     }
 
     /// <summary>
@@ -413,6 +416,8 @@ public sealed class SimDataResource : TypedResource
     /// </summary>
     private void OnTableDataChanged(object? sender, EventArgs e)
     {
+        // The cell is written into _rawData already. The copy that Data gave before is out of date.
+        _written = null;
         // Report the edit through IResource (IsDirty, Changed), so consumers that watch the resource rather than its
         // tables see cell edits.
         OnChanged();
@@ -422,6 +427,7 @@ public sealed class SimDataResource : TypedResource
     protected override void InitializeDefaults()
     {
         _rawData = [];
+        _written = null;
         Version = 0x100;
         DataTablePosition = 0;
         StructureTablePosition = 0;
@@ -431,7 +437,8 @@ public sealed class SimDataResource : TypedResource
     }
 
     /// <summary>
-    /// Gets the raw data for inspection.
+    /// The bytes of the resource: the loaded data with the cell edits. This is a view of the live data, so a later
+    /// cell edit changes what it shows. <see cref="TypedResource.Data"/> gives a copy.
     /// </summary>
     public ReadOnlyMemory<byte> RawData => _rawData;
 }
@@ -517,7 +524,7 @@ public sealed class SimDataField
 /// </summary>
 public sealed class SimDataTable
 {
-    private byte[] _rawData = [];
+    private Memory<byte> _rawData = Memory<byte>.Empty;
 
     /// <summary>Index within the SimData.</summary>
     public int Index { get; init; }
@@ -543,29 +550,35 @@ public sealed class SimDataTable
     /// <summary>Position of this entry in the file.</summary>
     internal uint Position { get; init; }
 
-    /// <summary>Raw field data for this table.</summary>
+    /// <summary>
+    /// The row data of this table. For a table of a <see cref="SimDataResource"/> it is a view of a part of
+    /// <see cref="SimDataResource.RawData"/>: the rows, and the bytes after them up to the next table. A cell edit
+    /// changes what it shows.
+    /// </summary>
     public ReadOnlyMemory<byte> RawData => _rawData;
 
     /// <summary>
-    /// Position of the row data in the file, or <see cref="SimDataReader.NullOffset"/> for a table whose row data
-    /// did not come from a file.
+    /// Sets the row data. The setters write into <paramref name="data"/>, they do not copy it.
     /// </summary>
-    internal uint DataPosition { get; private set; } = SimDataReader.NullOffset;
-
-    internal void SetRawData(byte[] data, uint position = SimDataReader.NullOffset)
-    {
-        _rawData = data;
-        DataPosition = position;
-    }
+    internal void SetRawData(Memory<byte> data) => _rawData = data;
 
     /// <summary>
-    /// Writes the row data at the position that it has in the file. <paramref name="file"/> is a copy of the file
-    /// that the row data was cut from, so the row data fits.
+    /// Finds the bytes of a cell in the row data. The row size and the offset come from the file, so the position is
+    /// computed in 64 bits and tested against the row data.
     /// </summary>
-    internal void CopyRowDataTo(Span<byte> file)
+    private bool TryFindCell(int rowIndex, SimDataField field, out int offset, out int size)
     {
-        if (DataPosition != SimDataReader.NullOffset)
-            _rawData.CopyTo(file[(int)DataPosition..]);
+        offset = 0;
+        size = field.DataSize;
+        if (Schema == null || rowIndex < 0 || rowIndex >= RowCount)
+            return false;
+
+        long start = ((long)rowIndex * Schema.Size) + field.DataOffset;
+        if (start + size > _rawData.Length)
+            return false;
+
+        offset = (int)start;
+        return true;
     }
 
     /// <summary>
@@ -574,20 +587,10 @@ public sealed class SimDataTable
     /// <param name="rowIndex">The row index (0-based).</param>
     /// <param name="field">The field to read.</param>
     /// <returns>The raw bytes for the field value, or empty if out of bounds.</returns>
-    public ReadOnlySpan<byte> GetFieldBytes(int rowIndex, SimDataField field)
-    {
-        if (Schema == null || rowIndex < 0 || rowIndex >= RowCount)
-            return ReadOnlySpan<byte>.Empty;
-
-        int rowSize = (int)Schema.Size;
-        int offset = (rowIndex * rowSize) + (int)field.DataOffset;
-        int size = field.DataSize;
-
-        if (offset < 0 || offset + size > _rawData.Length)
-            return ReadOnlySpan<byte>.Empty;
-
-        return _rawData.AsSpan(offset, size);
-    }
+    public ReadOnlySpan<byte> GetFieldBytes(int rowIndex, SimDataField field) =>
+        TryFindCell(rowIndex, field, out int offset, out int size)
+            ? _rawData.Span.Slice(offset, size)
+            : ReadOnlySpan<byte>.Empty;
 
     /// <summary>
     /// Reads a uint32 field value.
@@ -649,20 +652,10 @@ public sealed class SimDataTable
     /// <summary>
     /// Gets a writable span for a field at the specified row.
     /// </summary>
-    private Span<byte> GetFieldBytesWritable(int rowIndex, SimDataField field)
-    {
-        if (Schema == null || rowIndex < 0 || rowIndex >= RowCount)
-            return Span<byte>.Empty;
-
-        int rowSize = (int)Schema.Size;
-        int offset = (rowIndex * rowSize) + (int)field.DataOffset;
-        int size = field.DataSize;
-
-        if (offset < 0 || offset + size > _rawData.Length)
-            return Span<byte>.Empty;
-
-        return _rawData.AsSpan(offset, size);
-    }
+    private Span<byte> GetFieldBytesWritable(int rowIndex, SimDataField field) =>
+        TryFindCell(rowIndex, field, out int offset, out int size)
+            ? _rawData.Span.Slice(offset, size)
+            : Span<byte>.Empty;
 
     /// <summary>
     /// Sets a uint32 field value.

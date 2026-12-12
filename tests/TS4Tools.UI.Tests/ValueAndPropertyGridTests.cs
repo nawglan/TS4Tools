@@ -618,18 +618,127 @@ public sealed class ValueAndPropertyGridTests
     }
 
     [Fact]
-    public void Grid_AnEditThatIsWrittenAfterARefusedOne_ShowsTheRowCountAgain()
+    public void Grid_AnEditThatIsWrittenAfterARefusedOne_ShowsTheRowCountAgain_AndClearsTheErrorOfTheRow()
     {
-        var grid = new PropertyGridViewModel();
+        using var grid = new PropertyGridViewModel();
         grid.LoadResource(new RefusingHolder());
         var normal = grid.StatusMessage;
+        var refusing = grid.Properties.Single(p => p.Name == nameof(RefusingHolder.Fixed));
+        var free = grid.Properties.Single(p => p.Name == nameof(RefusingHolder.Free));
+        refusing.WriteError.Should().BeNull("nothing was written yet");
 
-        grid.Properties.Single(p => p.Name == nameof(RefusingHolder.Fixed)).Value = "0x00000002";
+        refusing.Value = "0x00000002";
         grid.StatusMessage.Should().Be("Not changed: Fixed: The value cannot change.");
+        refusing.WriteError.Should().Be("Fixed: The value cannot change.");
 
-        grid.Properties.Single(p => p.Name == nameof(RefusingHolder.Free)).Value = "0x00000002";
+        free.Value = "0x00000002";
         grid.StatusMessage.Should().Be(normal);
-        grid.Dispose();
+        refusing.WriteError.Should().Be("Fixed: The value cannot change.", "the error is of the last write of that row");
+
+        refusing.Value = "0x00000001";
+        refusing.WriteError.Should().BeNull("a set of the same value is no write, but it is not refused either");
+    }
+
+    /// <summary>
+    /// The grid listens to its top-level rows only, so a row below one must pass its error up.
+    /// </summary>
+    [Fact]
+    public void Grid_ARefusedWriteOfANestedRow_ShowsTheError_AndAWrittenOneClearsItOnEachLevel()
+    {
+        using var grid = new PropertyGridViewModel();
+        var target = new NestedHolder();
+        grid.LoadResource(target);
+        var normal = grid.StatusMessage;
+        var top = grid.Properties.Single(p => p.Name == nameof(NestedHolder.Child));
+        var refusing = top.Children.Single(c => c.Name == nameof(RefusingHolder.Fixed));
+        var free = top.Children.Single(c => c.Name == nameof(RefusingHolder.Free));
+        var edits = 0;
+        void OnEdit(object? sender, EventArgs e) => edits++;
+        grid.PropertyValueChanged += OnEdit;
+        try
+        {
+            refusing.Value = "0x00000002";
+
+            grid.StatusMessage.Should().Be("Not changed: Fixed: The value cannot change.");
+            top.WriteError.Should().Be("Fixed: The value cannot change.");
+            edits.Should().Be(0, "a refused write is no edit");
+            target.Child.Fixed.Should().Be(1);
+
+            free.Value = "0x00000002";
+
+            grid.StatusMessage.Should().Be(normal);
+            top.WriteError.Should().BeNull("the last write below this row was written");
+            free.WriteError.Should().BeNull();
+            edits.Should().Be(1);
+        }
+        finally
+        {
+            grid.PropertyValueChanged -= OnEdit;
+        }
+    }
+
+    /// <summary>A list command that the list refuses is reported like a refused value.</summary>
+    [Fact]
+    public void Grid_AListCommandThatTheListRefuses_ShowsTheError()
+    {
+        using var grid = new PropertyGridViewModel();
+        grid.LoadResource(new FixedListHolder());
+        var list = grid.Properties.Single(p => p.Name == nameof(FixedListHolder.Items));
+        var edits = 0;
+        void OnEdit(object? sender, EventArgs e) => edits++;
+        grid.PropertyValueChanged += OnEdit;
+        try
+        {
+            list.CanAddItem.Should().BeTrue("the grid offers the command, and the list refuses it");
+            list.AddItem();
+
+            grid.StatusMessage.Should().Be("Not changed: Items: The list is full.");
+            list.Children.Should().HaveCount(1);
+            edits.Should().Be(0);
+        }
+        finally
+        {
+            grid.PropertyValueChanged -= OnEdit;
+        }
+    }
+
+    /// <summary>
+    /// A change of the wrapper from outside the grid makes the rows show the new values, so the text of a write that
+    /// was refused before is out of date.
+    /// </summary>
+    [Fact]
+    public void Grid_AChangeFromOutsideAfterARefusedWrite_ShowsTheRowCountAgain()
+    {
+        var source = new TextResource(new ResourceKey(0x03B33DDF, 0, 1), "<a/>"u8.ToArray());
+        using var grid = new PropertyGridViewModel();
+        grid.LoadResource(new RefusingHolder(), changeSource: source);
+        var normal = grid.StatusMessage;
+        grid.Properties.Single(p => p.Name == nameof(RefusingHolder.Fixed)).Value = "0x00000002";
+        grid.StatusMessage.Should().StartWith("Not changed: ");
+
+        source.Text = "<b/>";
+
+        grid.StatusMessage.Should().Be(normal);
+    }
+
+    private sealed class NestedHolder
+    {
+        public RefusingHolder Child { get; } = new();
+    }
+
+    private sealed class FixedListHolder
+    {
+        public FullList Items { get; } = [1];
+    }
+
+    /// <summary>A list that takes no more elements.</summary>
+    private sealed class FullList : System.Collections.ObjectModel.Collection<int>
+    {
+        protected override void InsertItem(int index, int item)
+        {
+            if (Count >= 1) throw new InvalidOperationException("The list is full.");
+            base.InsertItem(index, item);
+        }
     }
 
     private sealed class RefusingHolder
