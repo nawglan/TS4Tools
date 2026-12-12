@@ -913,8 +913,9 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// <para>
     /// The last two steps, the property grid and the helpers, run after that: when they start, the editor of this
     /// load is on screen, subscribed and correct, so they are outside the try. An exception from them goes to the
-    /// caller and the editor stays. Clearing it would be wrong: for example, a Helpers folder that cannot be listed
-    /// makes the helper lookup throw on every selection, and no resource could be viewed.
+    /// caller and the editor stays. Clearing it would be wrong: a resource whose property grid cannot be built could
+    /// not be viewed at all. (A Helpers folder that cannot be listed no longer makes the helper lookup throw: it gives
+    /// no helpers, see HelperManager.LoadHelpers and issue #231 point 1.)
     /// </para>
     /// </remarks>
     private async Task UpdateSelectedResourceDetailsAsync()
@@ -1048,6 +1049,15 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// as a read that throws). Null in the app, where the load goes straight to the read.
     /// </summary>
     internal Func<Task>? ResourceReadStartingForTesting { get; set; }
+
+    /// <summary>
+    /// Test hook: awaited by <see cref="RefreshAutoDisplayAsync"/> (a change of the Auto mode) and by
+    /// <see cref="ShowHexView"/> right before they read the data of the resource that they show, so a test can hold
+    /// that read (and run another command during it) or make it fail (a task that faults acts as a read that throws).
+    /// A load of the selection does not await it (see <see cref="ResourceReadStartingForTesting"/>). Null in the app,
+    /// where these commands go straight to the read.
+    /// </summary>
+    internal Func<Task>? ViewDataReadStartingForTesting { get; set; }
 
     /// <summary>
     /// Empties the editor area: disposes and unsubscribes the loaded editor (<see cref="ClearResourceEditState"/>),
@@ -3765,45 +3775,135 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     // Source: legacy_references/Sims4Tools/s4pe/ControlPanel/ControlPanel.cs
 
     /// <summary>
-    /// Shows the hex view for the selected resource.
+    /// Shows the hex view for the selected resource. The read runs after this method returns
+    /// (<see cref="HexViewTask"/>), and a failed read sets the status "Error showing hex view: ...".
     /// </summary>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2874-2886 (controlPanel1_HexClick). Legacy shows the
+    /// hex view of the loaded resource in a floating window and reads on the UI thread, so no command can run during
+    /// the read. The port shows the hex view of the selected resource in the editor area, and its read awaits, so
+    /// another command can run meanwhile (issue #231 point 4): see <see cref="ShowHexViewAsync"/>.
+    /// </remarks>
     public void ShowHexView()
     {
         if (SelectedResource == null || _package == null || RefuseWhileBusy()) return;
+        _viewRequestVersion++;
+        _hexViewTask = RunGuardedAsync(ShowHexViewAsync, "Error showing hex view");
+    }
 
-        var key = SelectedResource.Key;
-        var entry = ResolveEntry(SelectedResource);
-        if (entry == null) return;
+    /// <summary>The newest read of <see cref="ShowHexView"/>.</summary>
+    private Task _hexViewTask = Task.CompletedTask;
 
+    /// <summary>
+    /// Completes when the newest read of <see cref="ShowHexView"/> has ended and its view is shown or dropped. No
+    /// caller awaits it, and it never faults (<see cref="RunGuardedAsync"/>). A test awaits it.
+    /// </summary>
+    internal Task HexViewTask => _hexViewTask;
+
+    /// <summary>
+    /// The read of <see cref="ShowHexView"/>: it shows the hex view of the selected resource if nothing changed during
+    /// the read (<see cref="ReadViewDataAsync"/>).
+    /// </summary>
+    /// <remarks>
+    /// The loaded editor can be null: the hex view is also for a selected resource whose load failed.
+    /// <para>
+    /// If a load of the row is pending when the read starts, the load version is the same after the read, so the hex
+    /// view is shown, and the load replaces it when it ends. That is acceptable: the load shows the resource that the
+    /// user selected, as a selection with no Hex click does. A new load version for this command would instead make
+    /// that pending load out of date, and the row would stay with no editor.
+    /// </para>
+    /// <para>
+    /// A failed read goes to <see cref="RunGuardedAsync"/>, which sets the status, as for a change of the Auto mode.
+    /// Before, the failure stayed in a task that nobody awaited.
+    /// </para>
+    /// </remarks>
+    private async Task ShowHexViewAsync()
+    {
+        if (SelectedResource is not { } item) return;
+        if (await ReadViewDataAsync(item, "the hex view") is not { } data) return;
+
+        // Only the shown control changes: the loaded editor and wrapper (and any uncommitted edits) stay current, so
+        // Commit and the value view still work.
+        EditorContent = _viewFactory(CreateHexViewer(data));
+        StatusMessage = "Hex view";
+    }
+
+    /// <summary>
+    /// Reads the data of <paramref name="item"/> for a view that a command then puts into the editor area: the hex
+    /// view of the Auto mode (<see cref="RefreshAutoDisplayAsync"/>) and of the Hex button
+    /// (<see cref="ShowHexViewAsync"/>). Another command can run during the read.
+    /// </summary>
+    /// <param name="item">The selected row, as the caller found it.</param>
+    /// <param name="what">What the data is for, for the Debug line of a failure that is dropped.</param>
+    /// <returns>The data, or null if the row has no entry, no package is open, or the result is out of date.</returns>
+    /// <remarks>
+    /// Legacy reads on the UI thread in both commands (legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2802-2850,
+    /// controlPanel1_AutoChanged, and lines 2874-2886, controlPanel1_HexClick), so no command can run during the read,
+    /// and these checks have no legacy counterpart (issue #231 points 4 and 4b). One rule for both commands: the result
+    /// is out of date, and the caller shows nothing, if after the read:
+    /// <list type="bullet">
+    /// <item>another package is open, or none (<see cref="_packageSession"/>): the close or the open owns the editor
+    /// area;</item>
+    /// <item>a new load started (<see cref="_detailsLoadVersion"/>): a load of the same row, for example after a change
+    /// from outside the editor, shows its own data;</item>
+    /// <item>the row is no longer selected: a selection change owns the editor area;</item>
+    /// <item>the loaded editor is another one, or none (<see cref="_currentEditorView"/>, which only
+    /// <see cref="SetResourceEditState"/> and <see cref="ClearResourceEditState"/> change). This sees every command that
+    /// emptied the editor area and kept the selection, with no new load: Discard at the commit prompt of a close
+    /// (<see cref="EmptyEditorAfterDiscard"/>) and the drop of the edits of a resource that a batch replaced
+    /// (DropEditsOfSupersededEntry). Without it the hex view of a resource that is not loaded went into the emptied
+    /// area. <see cref="ClearEditorArea"/> does not raise the load version: a pending load would then become out of
+    /// date when another command empties the area, and its row would stay selected with an empty editor area.</item>
+    /// <item>a newer command chose what the editor area shows (<see cref="_viewRequestVersion"/>): a change of the
+    /// Auto mode, a click on Hex or a click on Value. That command changed nothing that the tests above see, and its
+    /// view must not be replaced by the view of an older command whose read ended later.</item>
+    /// </list>
+    /// A read that fails while the result is out of date is dropped as the result is, with a Debug line: the package
+    /// can be closed during the read, and an error about it would stand next to a window that is correct. Any other
+    /// failure goes to the caller.
+    /// </remarks>
+    private async Task<ReadOnlyMemory<byte>?> ReadViewDataAsync(ResourceItemViewModel item, string what)
+    {
+        if (_package is not { } package) return null;
+        var entry = ResolveEntry(item);
+        if (entry == null) return null;
+
+        var version = _detailsLoadVersion;
+        var view = _currentEditorView;
+        var packageSession = _packageSession;
+        var request = _viewRequestVersion;
+        bool OutOfDate() => IsPackageGone(packageSession) || IsOutOfDate(version, item)
+            || !ReferenceEquals(_currentEditorView, view) || request != _viewRequestVersion;
+
+        ReadOnlyMemory<byte> data;
         try
         {
-            var dataTask = _package.GetResourceDataAsync(entry);
-            dataTask.AsTask().ContinueWith(t =>
-            {
-                if (t.IsCompletedSuccessfully)
-                {
-                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                    {
-                        // Only swap the displayed control; the loaded editor/wrapper (and any
-                        // uncommitted edits) stay current so Commit and Value view still work.
-                        EditorContent = _viewFactory(CreateHexViewer(t.Result));
-                        StatusMessage = "Hex view";
-                    });
-                }
-            });
+            if (ViewDataReadStartingForTesting is { } hold) await hold();
+            data = await package.GetResourceDataAsync(entry);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (OutOfDate())
         {
-            StatusMessage = $"Error: {ErrorText.Of(ex)}";
+            Debug.WriteLine($"[TS4Tools] A read for {what} that is out of date failed: {ErrorText.Full(ex)}");
+            return null;
         }
+
+        // Not "OutOfDate() ? null : data": the null literal there converts to an empty ReadOnlyMemory (through the
+        // conversion from an array), not to a null result.
+        if (OutOfDate()) return null;
+        return data;
     }
 
     /// <summary>
     /// Shows the value/preview view for the selected resource.
     /// </summary>
+    /// <remarks>
+    /// The command counts as a newer choice of what the editor area shows (<see cref="_viewRequestVersion"/>), so a
+    /// read of the Hex button or of the Auto mode that still runs does not put a hex view over this view when it ends.
+    /// </remarks>
     public async void ShowValueView()
     {
         if (SelectedResource == null || RefuseWhileBusy()) return;
+        _viewRequestVersion++;
 
         try
         {
@@ -4099,41 +4199,85 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
     /// </summary>
     /// <remarks>
     /// Source: legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/S4PIPropertyGrid.cs
+    /// <para>
+    /// Each show builds the grid again from the current wrapper, also when there is none: then the grid is empty. A
+    /// grid that stayed from an earlier resource would show (and edit) a wrapper that the window no longer shows
+    /// (issue #231 point 2).
+    /// </para>
+    /// <para>
+    /// A hidden grid is released (<see cref="ClearPropertyGridViewModel"/>). A show builds the grid again, so the state
+    /// of a hidden grid is never used. A hidden grid that stayed would still follow each change of the wrapper and
+    /// refresh all its rows on each edit of another editor, although nobody sees it. An edit that was made in the grid
+    /// stays in the wrapper, and <see cref="IsResourceDirty"/> stays set, so the edit is still committed.
+    /// </para>
     /// </remarks>
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private void TogglePropertyGrid()
     {
         ShowPropertyGrid = !ShowPropertyGrid;
 
-        if (ShowPropertyGrid && _currentResourceWrapper != null)
+        if (ShowPropertyGrid)
         {
             UpdatePropertyGrid(_currentResourceWrapper);
         }
+        else
+        {
+            ClearPropertyGridViewModel();
+        }
     }
 
+    /// <summary>
+    /// Shows the property grid of <paramref name="resource"/>, or no grid for null.
+    /// </summary>
+    /// <remarks>
+    /// The grid on screen is removed before the new one is built (<see cref="ClearPropertyGridViewModel"/>). If the
+    /// build throws, no grid is on screen and the exception goes to the caller. The view of a disposed grid must
+    /// never stay on screen: text typed into it would change a wrapper that nothing reads, and it would be lost
+    /// (issue #231 point 2).
+    /// </remarks>
     private void UpdatePropertyGrid(object? resource)
     {
         ClearPropertyGridViewModel();
 
         if (resource == null)
         {
-            PropertyGridContent = null;
             return;
         }
 
         var vm = new PropertyGridViewModel();
-        // A bridged legacy wrapper is edited through its own s4pi object, like the s4pe grid; its ResourceChanged
-        // reaches the adapter's Changed, which the edit state is subscribed to, and Commit reads the adapter's Data.
-        vm.LoadResource(resource is LegacyResourceAdapter legacy ? legacy.LegacyResource : resource);
-        // Grid edits change the wrapper in place; they must be committed like editor edits.
-        // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3008-3029 (controlPanel1_GridClick)
-        vm.PropertyValueChanged += _resourceEditedHandler;
-        _propertyGridViewModel = vm;
-        PropertyGridContent = _viewFactory(vm);
+        try
+        {
+            // A bridged legacy wrapper is edited through its own s4pi object, like the s4pe grid; its ResourceChanged
+            // reaches the adapter's Changed, which the edit state is subscribed to, and Commit reads the adapter's
+            // Data. The adapter is the change source of the grid, so that the grid also follows an edit of the legacy
+            // object that another editor makes (issue #262 point 1).
+            vm.LoadResource(
+                resource is LegacyResourceAdapter legacy ? legacy.LegacyResource : resource,
+                resource as IResource);
+            // Grid edits change the wrapper in place; they must be committed like editor edits.
+            // Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 3008-3029 (controlPanel1_GridClick)
+            vm.PropertyValueChanged += _resourceEditedHandler;
+            _propertyGridViewModel = vm;
+            PropertyGridContent = _viewFactory(vm);
+        }
+        catch
+        {
+            // ClearPropertyGridViewModel unsubscribes and disposes the grid if it was stored; a grid that was not
+            // stored is only disposed, which removes its subscription to the wrapper.
+            if (ReferenceEquals(_propertyGridViewModel, vm))
+                ClearPropertyGridViewModel();
+            else
+                vm.Dispose();
+            throw;
+        }
     }
 
+    /// <summary>
+    /// Removes the property grid from the screen, and unsubscribes and disposes its view model.
+    /// </summary>
     private void ClearPropertyGridViewModel()
     {
+        PropertyGridContent = null;
         if (_propertyGridViewModel == null) return;
         _propertyGridViewModel.PropertyValueChanged -= _resourceEditedHandler;
         _propertyGridViewModel.Dispose();

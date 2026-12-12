@@ -396,6 +396,59 @@ Application (`TS4Tools.UI`), uncommitted edits and a change from outside the edi
   the old text and BOM in the editor, and the next Apply or Commit wrote them over the change of the grid with no
   message (#258).
 
+Application (`TS4Tools.UI`), the property grid, the Helpers folder and the hex view:
+
+- The property grid now follows a change of its resource by another editor: an Apply of the text editor, an edit in
+  the STBL or the name map editor, or a change of the object of a legacy plugin. The rows show the new values, the
+  expanded rows stay expanded, and the change does not count as an edit of the grid. 0.5.0 kept the old values in
+  the grid, and an edit of a row with an old value wrote over the change of the other editor (#262).
+- Hiding the property grid releases it, and each show builds it from the loaded resource. If the grid cannot be
+  built, no grid is on screen. 0.5.0 then left the grid of the resource before on screen, and an edit in it was
+  lost (#231).
+- The rows of an object of a legacy plugin are in the order of its `ElementPriority` attributes at every level (also
+  the rows of a nested object and of a list element), as in s4pe. 0.5.0 ordered the top-level rows by name, and the
+  rows of a nested object or of a list element in the order of the declaration. The grid no longer shows the
+  properties of the legacy API itself (`ContentFields`, `RecommendedApiVersion`, `RequestedApiVersion`) or the
+  `Value` field (the text of the whole object, which the Value view shows) as rows of such an object, as s4pe does
+  not. A field that cannot be written stays as a read-only row, which s4pe does not show.
+- An Import or an edit in the external hex editor of a binary row now writes the data of a `byte[]` property. 0.5.0
+  gave such a property a value of another type, the property refused it, and nothing was written, with no message.
+- An Import or an edit in the external hex editor of a binary row is not applied when the row is gone at its end
+  (another resource was selected, or the grid was hidden), or when the property refuses the data. 0.5.0 wrote the
+  data of a row that was gone into an object that nothing reads. The file of the hex editor then stays in the temp
+  folder. No message says so yet (#280).
+- The binary cell (its size and its buttons) and the TGI block cell of a row follow a change of the value. 0.5.0
+  showed the value from the time when the row was built.
+- The TGI block list of a row shows the tag of each resource type from the extension list, as the rest of the
+  application does, and no tag for a type that the list does not know. 0.5.0 showed a wrong tag for many types,
+  for example `RSLT` for a clip and `TXTF` for SimData, and the number of the type in place of a tag that it did
+  not know. A row whose block list is empty, or becomes null after the grid was built, shows "(empty TGI list)" or
+  "(no TGI list)" in its disabled box.
+- A Helpers folder that exists and cannot be listed gives no helpers, as a folder that does not exist. 0.5.0 showed
+  "Error loading resource: ..." at each selection, although the editor showed the resource, and did not run the
+  daily update check (#231).
+- The Hex button shows "Error showing hex view: ..." in the status bar when its read fails. 0.5.0 showed nothing.
+- The hex view of the Hex button and of the Auto mode is not shown when the selection, the package or the loaded
+  editor changed during its read, or when the user chose another view meanwhile (a change of the Auto mode, Hex or
+  Value). 0.5.0 could show the hex view of a resource that was no longer selected or loaded (#231). A change of the
+  Auto mode to Off or Preview reads no data, so a read that fails cannot stop it.
+
+Application (`TS4Tools.UI`) and wrappers (`TS4Tools.Wrappers`), the property grid of a resource that it cannot save:
+
+- The property grid is read-only for SimData and for each resource type whose wrapper writes back the bytes that it
+  read: no row can be edited, no list offers Add, Insert, Copy or Delete, and the binary Import and Edit buttons and
+  the TGI block choice are disabled. The status line of the grid says "(read-only: the grid cannot save changes to
+  this resource type)". 0.5.0 let the grid change these values, showed the change, and never saved it. For SimData,
+  the SimData editor also kept showing the old value, and the next cell edit wrote the grid change with it (#262).
+- The wrapper classes of these types carry `[System.ComponentModel.ReadOnly(true)]`: `SimDataResource`,
+  `SwarmContainerResource` (so `EffectsResource` and `EffectsLibraryResource`), `ImageResource`, `RleResource`,
+  `ThumbnailResource`, and the 33 other wrappers whose `Serialize` returns the stored bytes. On a wrapper class the
+  attribute means: no public property setter of the type, at any depth, and no list edit in place changes the data
+  that the wrapper writes. It does not say that the data cannot change: methods such as `ImageResource.SetImageData`
+  still replace it. The data and the API of these wrappers do not change. A property grid outside TS4Tools that reads
+  the attribute also shows them read-only. The attribute is for a type: a wrapper that writes the stored bytes for
+  some objects only (`RigResource` for the Granny formats, which the game does not use) does not carry it.
+
 ## 0.5.0
 
 Code that uses the members in "Breaking API changes" does not compile against 0.5.0 until you change it. All of

@@ -47,6 +47,8 @@ public readonly record struct EffectsIndexItem(ulong EffectHash, ulong EffectRes
 /// bytes after the items. The original bytes are written back unchanged. A resource of length 0 is valid and stays
 /// empty.</para>
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public sealed class EffectsIndexResource : TypedResource
 {
     /// <summary>Type ID for the visual effects index.</summary>

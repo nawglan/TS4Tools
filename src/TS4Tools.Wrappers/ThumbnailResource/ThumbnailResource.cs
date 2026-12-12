@@ -21,6 +21,8 @@ namespace TS4Tools.Wrappers;
 ///
 /// The alpha PNG's R channel provides the alpha values for the JPEG color data.
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public sealed class ThumbnailResource : TypedResource
 {
     /// <summary>

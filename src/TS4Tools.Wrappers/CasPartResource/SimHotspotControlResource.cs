@@ -70,6 +70,8 @@ public readonly record struct SimHotspotControlItem(
 /// <para>Other versions have no verified layout and are refused. The original bytes are kept and written back
 /// unchanged. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public sealed class SimHotspotControlResource : TypedResource
 {
     /// <summary>Type ID for sim hotspot controls.</summary>

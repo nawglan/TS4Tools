@@ -112,6 +112,57 @@ public sealed class ShellHelperTests : IDisposable
     }
 
     [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void FolderThatCannotBeListed_HasNoHelpers_IsNotReadAgain_AndReloadFindsThem()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the listing is blocked with a Unix folder mode");
+        File.WriteAllText(Path.Combine(_folder, "a.helper"), "ResourceType: *\nCommand: c\n");
+        var manager = new HelperManager(_folder);
+        var original = File.GetUnixFileMode(_folder);
+        try
+        {
+            File.SetUnixFileMode(_folder, UnixFileMode.None);
+            FileSystemTestSetups.SkipUnlessUnlistable(_folder);
+
+            manager.GetHelpersForResource(1, 0, 1, null).Should().BeEmpty();
+
+            File.SetUnixFileMode(_folder, original);
+            manager.GetHelpersForResource(1, 0, 1, null).Should().BeEmpty("the folder is not read again until Reload");
+
+            manager.Reload();
+            manager.GetHelpersForResource(1, 0, 1, null).Select(h => h.Id).Should().Equal("a");
+        }
+        finally
+        {
+            File.SetUnixFileMode(_folder, original);
+        }
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void Reload_OfFolderThatCannotBeListed_DoesNotThrow_AndStaysLoaded()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the listing is blocked with a Unix folder mode");
+        File.WriteAllText(Path.Combine(_folder, "a.helper"), "ResourceType: *\nCommand: c\n");
+        var manager = new HelperManager(_folder);
+        var original = File.GetUnixFileMode(_folder);
+        try
+        {
+            File.SetUnixFileMode(_folder, UnixFileMode.None);
+            FileSystemTestSetups.SkipUnlessUnlistable(_folder);
+
+            manager.Reload();
+            File.SetUnixFileMode(_folder, original);
+
+            manager.AllHelpers.Should().BeEmpty("Reload ended with the folder marked as loaded");
+        }
+        finally
+        {
+            File.SetUnixFileMode(_folder, original);
+        }
+    }
+
+    [Fact]
     public void Matching_ByTypeWrapperAndAny()
     {
         File.WriteAllText(Path.Combine(_folder, "type.helper"), "ResourceType: 0x220557DA\nCommand: a\n");

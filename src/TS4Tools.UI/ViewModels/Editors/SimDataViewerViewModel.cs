@@ -8,6 +8,13 @@ namespace TS4Tools.UI.ViewModels.Editors;
 /// Change tracking source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 700-705
 /// (resource_ResourceChanged). Cell edits write into <see cref="SimDataTable"/> buffers,
 /// whose DataChanged events are forwarded as <see cref="ContentChanged"/>.
+/// <para>
+/// The viewer does not subscribe to <see cref="IResource.Changed"/> of the wrapper. Its own cell edits raise that
+/// signal (table DataChanged, then SimDataResource.OnTableDataChanged, then OnChanged), and a reload on that signal
+/// would replace the rows that the user edits. No other editor can change a SimData wrapper: the wrapper carries
+/// <c>[ReadOnly(true)]</c>, so the property grid of a SimData resource is read-only (issue #262 point 2). If an editor
+/// that can change it is added, the viewer must follow that editor without a reload on its own edits.
+/// </para>
 /// </remarks>
 public partial class SimDataViewerViewModel : ViewModelBase, IResourceEditorViewModel, IDisposable
 {

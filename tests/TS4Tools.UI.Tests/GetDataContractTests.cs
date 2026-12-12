@@ -174,7 +174,7 @@ public sealed class GetDataContractTests
     /// Offsets are relative to the position they are read from (legacy_references/Sims4Tools/s4pi Wrappers/
     /// DataResource/DataResource.cs). The same layout as in SimDataResourceTests.
     /// </summary>
-    private static byte[] OneRowSimData()
+    internal static byte[] OneRowSimData()
     {
         const uint Null = 0x80000000;
         using var ms = new MemoryStream();

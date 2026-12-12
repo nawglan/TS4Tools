@@ -45,6 +45,8 @@ namespace TS4Tools.Wrappers;
 /// original bytes: <see cref="SwarmItemList{T}"/> parses an item when it is read. The original bytes are written back
 /// unchanged. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public abstract class SwarmContainerResource : TypedResource
 {
     /// <summary>The Swarm version the wrapper reads (the only one in game data).</summary>

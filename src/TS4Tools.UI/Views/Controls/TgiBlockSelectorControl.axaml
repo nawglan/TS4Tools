@@ -11,8 +11,9 @@
               VerticalAlignment="Center"
               BorderThickness="0"
               Background="Transparent"
-              Padding="4,2"
-              SelectedIndex="{ReflectionBinding TgiBlockIndex, Mode=TwoWay}">
+              Padding="4,2">
+        <!-- No binding of SelectedIndex: the code behind sets it from the row and writes a choice of the user, so
+             that a new list of items never writes -1 into the row. -->
         <ComboBox.ItemTemplate>
             <DataTemplate>
                 <TextBlock Text="{Binding}" />

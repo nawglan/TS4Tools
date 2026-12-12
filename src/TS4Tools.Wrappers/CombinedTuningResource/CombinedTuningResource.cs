@@ -44,6 +44,8 @@ namespace TS4Tools.Wrappers;
 /// original bytes are kept and written back unchanged in both forms. A resource of length 0 is valid and stays
 /// empty.</para>
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public sealed class CombinedTuningResource : TypedResource
 {
     /// <summary>Type ID for combined tuning.</summary>

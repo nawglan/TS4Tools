@@ -1292,55 +1292,10 @@ public sealed class CommitPromptOutcomeTests : IAsyncDisposable
     }
 
     [Fact]
-    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
-    public async Task Save_DiscardAndOnlyTheHelperLookupOfTheReloadFails_TheSaveStops_AndTheStatusSaysTheResourceWasLoaded()
-    {
-        // Before the fix the status said that the resource could not be loaded again, while the editor showed it:
-        // only the helper lookup, which runs after the editor is on screen, had failed.
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
-        var vm = await OpenAsync(await CreatePackageFileAsync());
-        await SelectAsync(vm, StblKey);
-        EditStringTable(vm, "edited");
-        var folder = Path.Combine(_tempDir, "unlistable-helpers");
-        Directory.CreateDirectory(folder);
-        vm.HelperPrograms = new HelperManager(folder);
-        var saveStarted = false;
-        vm.SaveStartingForTesting = _ =>
-        {
-            saveStarted = true;
-            return Task.CompletedTask;
-        };
-        _dialogs.CommitAnswers.Enqueue(CommitPromptResult.Discard);
-
-        // Search (execute) but no read permission: the folder exists and cannot be listed.
-        File.SetUnixFileMode(folder, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        try
-        {
-            FileSystemTestSetups.SkipUnlessUnlistable(folder);
-
-            await vm.SaveCommand.ExecuteAsync(null);
-        }
-        finally
-        {
-            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
-
-        saveStarted.Should().BeFalse("a step of the commit prompt failed, so the save stops");
-        vm.StatusMessage.Should().StartWith(
-            "Not saved. The changes to the resource were discarded and it was loaded again, but its property grid or "
-            + "helpers could not be loaded: ");
-        vm.StatusMessage.Should().EndWith(". Save again to save the package.");
-        vm.IsResourceDirty.Should().BeFalse("the edits were discarded");
-        vm.EditorContent.Should().NotBeNull("the editor of the resource is on screen");
-        vm.CurrentEditorViewModel.Should().BeOfType<StblEditorViewModel>()
-            .Which.Entries.Single().Value.Should().Be("Hello");
-    }
-
-    [Fact]
     public async Task Save_DiscardAndOnlyThePropertyGridOfTheReloadFails_TheSaveStops_AndTheStatusSaysTheResourceWasLoaded()
     {
-        // The same branch as the test above with a Helpers folder that cannot be listed, reached through the property
-        // grid, so that it runs on every OS and also as root.
+        // The helper lookup of the reload can no longer fail for a Helpers folder that cannot be listed (issue 231), so the
+        // branch is reached through the property grid, which runs on every OS and also as root.
         var vm = await OpenAsync(await CreatePackageFileAsync());
         await SelectAsync(vm, StblKey);
         vm.TogglePropertyGridCommand.Execute(null);

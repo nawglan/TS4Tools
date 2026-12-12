@@ -64,6 +64,8 @@ public readonly record struct BlueprintRecord(ResourceKey Key, int Offset, int L
 /// <para>The wrapper validates the whole layout and keeps the original bytes, which are written back unchanged.
 /// The record contents and the lot objects are not decoded. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public sealed class BlueprintResource : TypedResource
 {
     /// <summary>Type ID for blueprints.</summary>

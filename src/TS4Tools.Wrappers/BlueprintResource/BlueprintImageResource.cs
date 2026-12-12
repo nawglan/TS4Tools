@@ -49,6 +49,8 @@ namespace TS4Tools.Wrappers;
 /// shorter than the header, a payload length that does not match, and a payload that does not decode to a JPEG
 /// running from its start marker to an end marker. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public sealed class BlueprintImageResource : TypedResource
 {
     /// <summary>Type ID for blueprint images.</summary>

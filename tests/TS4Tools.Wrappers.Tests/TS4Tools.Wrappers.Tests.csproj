@@ -28,6 +28,8 @@
   <ItemGroup>
     <Using Include="System.Buffers.Binary" />
     <Using Include="System.Collections.Concurrent" />
+    <!-- An alias for the one type that the tests need: the whole namespace is not imported. -->
+    <Using Include="System.ComponentModel.ReadOnlyAttribute" Alias="ReadOnlyAttribute" />
     <Using Include="System.Diagnostics" />
     <Using Include="System.Globalization" />
     <Using Include="System.Reflection" />

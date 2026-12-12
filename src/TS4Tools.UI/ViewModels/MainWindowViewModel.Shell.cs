@@ -69,7 +69,7 @@ public partial class MainWindowViewModel
 
     /// <summary>What the preview panel shows on selection: 0 off, 1 hex, 2 preview.</summary>
     [ObservableProperty]
-    private int _autoChoice = 2;
+    private int _autoChoice = AutoChoicePreview;
 
     /// <summary>Zoom factor of text previews (the PreviewZoomFactor setting).</summary>
     /// <remarks>
@@ -187,7 +187,7 @@ public partial class MainWindowViewModel
         HexOnly = settings.HexOnly;
         UseNames = settings.UseNames;
         UseTags = settings.UseTags;
-        AutoChoice = Math.Clamp(settings.AutoDisplayMode, 0, 2);
+        AutoChoice = Math.Clamp(settings.AutoDisplayMode, AutoChoiceOff, AutoChoicePreview);
         PreviewZoom = settings.PreviewZoomFactor > 0
             ? Math.Clamp(settings.PreviewZoomFactor, MinPreviewZoom, MaxPreviewZoom)
             : 1.0;
@@ -289,11 +289,52 @@ public partial class MainWindowViewModel
     /// <remarks>Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2802-2850 (controlPanel1_AutoChanged)</remarks>
     public void OnAutoModeChanged(int autoChoice)
     {
-        AutoChoice = Math.Clamp(autoChoice, 0, 2);
+        AutoChoice = Math.Clamp(autoChoice, AutoChoiceOff, AutoChoicePreview);
         ShellSettings.AutoDisplayMode = AutoChoice;
-        StatusMessage = $"Auto mode: {AutoChoice switch { 1 => "Hex", 2 => "Preview", _ => "Off" }}";
-        _ = RunGuardedAsync(RefreshAutoDisplayAsync, "Error updating preview");
+        StatusMessage = $"Auto mode: {AutoChoiceName(AutoChoice)}";
+        _autoDisplayTask = RunGuardedAsync(RefreshAutoDisplayAsync, "Error updating preview");
     }
+
+    /// <summary>
+    /// The values of <see cref="AutoChoice"/>. The control panel gives them and the settings file stores them
+    /// (AppSettings.AutoDisplayMode), so their numbers must not change. Source:
+    /// legacy_references/Sims4Tools/s4pe/ControlPanel/ControlPanel.cs lines 39-44 (the setting 0, 1 or 2 selects
+    /// AutoOff, AutoHex or AutoPreview) and line 58 (the same numbers are saved).
+    /// </summary>
+    private const int AutoChoiceOff = 0;
+
+    /// <summary>The Hex mode, the only mode that uses the data of the resource.</summary>
+    private const int AutoChoiceHex = 1;
+
+    /// <summary>The Preview mode: the editor or viewer of the resource.</summary>
+    private const int AutoChoicePreview = 2;
+
+    /// <summary>The name of an Auto mode for the status bar.</summary>
+    private static string AutoChoiceName(int choice) => choice switch
+    {
+        AutoChoiceOff => "Off",
+        AutoChoiceHex => "Hex",
+        AutoChoicePreview => "Preview",
+        _ => throw new ArgumentOutOfRangeException(nameof(choice), choice, "No Auto mode has this value."),
+    };
+
+    /// <summary>
+    /// Counts the commands that choose what the editor area shows for the loaded resource: a change of the Auto mode
+    /// that sets the editor area (<see cref="RefreshAutoDisplayAsync"/>), the Hex button (<see cref="ShowHexView"/>) and the Value button
+    /// (<see cref="ShowValueView"/>). The newest of these commands owns the editor area: a read for an older one is
+    /// out of date (<see cref="ReadViewDataAsync"/>), so its view is not shown and its failure is not reported. No
+    /// legacy counterpart: the legacy commands read on the UI thread, so one ends before the next starts.
+    /// </summary>
+    private int _viewRequestVersion;
+
+    /// <summary>The newest refresh of <see cref="OnAutoModeChanged"/> (<see cref="RefreshAutoDisplayAsync"/>).</summary>
+    private Task _autoDisplayTask = Task.CompletedTask;
+
+    /// <summary>
+    /// Completes when the newest refresh of the Auto mode (<see cref="OnAutoModeChanged"/>) has ended. No caller
+    /// awaits it, and it never faults (<see cref="RunGuardedAsync"/>). A test awaits it.
+    /// </summary>
+    internal Task AutoDisplayTask => _autoDisplayTask;
 
     /// <summary>
     /// Chooses what the preview panel shows for a loaded resource: nothing, its hex dump or the
@@ -301,25 +342,52 @@ public partial class MainWindowViewModel
     /// </summary>
     private Control? ApplyAutoChoice(Control? preview, ReadOnlyMemory<byte> data) => AutoChoice switch
     {
-        0 => null,
-        1 => _viewFactory(CreateHexViewer(data)),
-        _ => preview
+        AutoChoiceOff => null,
+        AutoChoiceHex => _viewFactory(CreateHexViewer(data)),
+        AutoChoicePreview => preview,
+        _ => throw new InvalidOperationException($"No Auto mode has the value {AutoChoice}."),
     };
 
+    /// <summary>
+    /// Shows the loaded and selected resource in the editor area as the Auto mode says (<see cref="ApplyAutoChoice"/>).
+    /// Only the Hex mode reads the data of the resource, and another command can run during that read.
+    /// </summary>
+    /// <remarks>
+    /// Source: legacy_references/Sims4Tools/s4pe/MainForm.cs lines 2802-2850 (controlPanel1_AutoChanged, which reads
+    /// resource.Stream only for AutoHex). Legacy reads on the UI thread, so no command can run during its read. The
+    /// read and the checks after it are those of the Hex button, one rule for both (<see cref="ReadViewDataAsync"/>,
+    /// issue #231 points 4 and 4b). Off and Preview need no data, so they change the editor area at once, with no
+    /// read: a read that fails or is out of date must not stop a change to a mode that does not use its result. A
+    /// Hex read that still runs when the mode changes is out of date by the change (<see cref="_viewRequestVersion"/>),
+    /// so it shows nothing and reports no failure.
+    /// <para>
+    /// ResyncResourceListAfterSave cannot empty the editor area under this read while the row stays selected with the
+    /// same load version: it empties the area only when the loaded or the selected row is removed, and then its
+    /// statement <c>if (selectedRemoved) SetSelectedResourceSilently(loadedRemoved ? null : _loadedResourceItem)</c>
+    /// (or, for a list built again, <c>SetSelectedResourceSilently(null)</c>) moves the selection away from the row,
+    /// which was both loaded and selected when the read started. The test of the editor view would see it too.
+    /// </para>
+    /// </remarks>
     private async Task RefreshAutoDisplayAsync()
     {
-        if (_package == null || SelectedResource == null || _currentEditorView == null) return;
-        if (!ReferenceEquals(_loadedResourceItem, SelectedResource)) return;
+        if (_package == null || SelectedResource is not { } item || _currentEditorView == null) return;
+        if (!ReferenceEquals(_loadedResourceItem, item)) return;
 
-        var item = SelectedResource;
-        var entry = ResolveEntry(item);
-        if (entry == null) return;
+        // The change counts as a newer choice of view only from here on, where it sets the editor area. A change
+        // that returned above set nothing (no editor is loaded, or a load of another row is pending and will apply
+        // the mode itself), so it must not make a running read of the Hex button out of date: that read is then the
+        // only command that still shows something.
+        _viewRequestVersion++;
 
-        // A selection change or a reload can end during the read: the data is then that of a resource, or of a
-        // load, that the editor no longer shows (as in UpdateSelectedResourceDetailsAsync).
-        var version = _detailsLoadVersion;
-        var data = await _package.GetResourceDataAsync(entry);
-        if (version != _detailsLoadVersion || !ReferenceEquals(SelectedResource, item)) return;
+        if (AutoChoice != AutoChoiceHex)
+        {
+            EditorContent = ApplyAutoChoice(_currentEditorView, default);
+            return;
+        }
+
+        if (await ReadViewDataAsync(item, "the Auto mode") is not { } data) return;
+
+        // ReadViewDataAsync returned data, so the loaded editor is the one from before the read.
         EditorContent = ApplyAutoChoice(_currentEditorView, data);
     }
 

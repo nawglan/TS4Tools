@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using TS4Tools.Extensions;
 
 namespace TS4Tools.UI.Views.Controls;
 
@@ -14,72 +15,131 @@ namespace TS4Tools.UI.Views.Controls;
 /// </remarks>
 public partial class TgiBlockSelectorControl : UserControl
 {
-    /// <summary>
-    /// Dependency property for the PropertyItem.
-    /// </summary>
-    public static readonly StyledProperty<PropertyItem?> PropertyItemProperty =
-        AvaloniaProperty.Register<TgiBlockSelectorControl, PropertyItem?>(nameof(PropertyItem));
+    private readonly RowChangeSubscription _rowSubscription;
 
-    /// <summary>
-    /// Gets or sets the PropertyItem being edited.
-    /// </summary>
-    public PropertyItem? PropertyItem
-    {
-        get => GetValue(PropertyItemProperty);
-        set => SetValue(PropertyItemProperty, value);
-    }
+    /// <summary>True while the code fills the combo box: a selection change then is not a choice of the user.</summary>
+    private bool _updating;
 
     public TgiBlockSelectorControl()
     {
         InitializeComponent();
+        _rowSubscription = new RowChangeSubscription(OnRowChanged);
+        // The combo box is a part of this control and lives as long as it, so this handler is never removed.
+        TgiComboBox.SelectionChanged += OnSelectionChanged;
     }
+
+    private PropertyItem? Row => DataContext as PropertyItem;
 
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
+        _rowSubscription.SetRow(Row);
         UpdateComboBoxItems();
     }
 
-    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        base.OnPropertyChanged(change);
-        if (change.Property == PropertyItemProperty)
-        {
-            UpdateComboBoxItems();
-        }
+        base.OnAttachedToVisualTree(e);
+        _rowSubscription.SetAttached(true);
+        // The row can have changed while the control was not attached.
+        UpdateComboBoxItems();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        _rowSubscription.SetAttached(false);
+    }
+
+    /// <summary>
+    /// The row raises <see cref="PropertyItem.TgiBlockIndex"/> on each change and each refresh, also when only its
+    /// block list may have changed, so the items are built again each time.
+    /// </summary>
+    private void OnRowChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(PropertyItem.TgiBlockIndex)) UpdateComboBoxItems();
+    }
+
+    /// <summary>
+    /// Writes a choice of the user into the row.
+    /// </summary>
+    /// <remarks>
+    /// Only an enabled box takes a choice of the user. A disabled box shows a reason text or a read-only row, and a
+    /// selection change in it must never be written. The test of <c>_updating</c> alone does not see every selection
+    /// that this control sets itself: when the DataContext of the control changes, the combo box holds a selection
+    /// that was set meanwhile and raises its change only after <see cref="OnDataContextChanged"/> returned
+    /// (SelectingItemsControl.OnDataContextEndUpdate), when <c>_updating</c> is false again. For a list of blocks that
+    /// late change selects the index of the row, so nothing is written. For a reason text it selects item 0, and
+    /// without this test a row with a stored index other than 0 would get 0 written when its cell is shown.
+    /// </remarks>
+    private void OnSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_updating || !TgiComboBox.IsEnabled || Row is not { } item || TgiComboBox.SelectedIndex < 0) return;
+        if (TgiComboBox.SelectedIndex == item.TgiBlockIndex) return;
+        item.TgiBlockIndex = TgiComboBox.SelectedIndex;
+
+        // A row that refused the write (a setter that throws, a disposed row) raises nothing, so the combo box
+        // would keep the choice that was not written. Show the index of the row again.
+        if (TgiComboBox.SelectedIndex != item.TgiBlockIndex) UpdateComboBoxItems();
     }
 
     private void UpdateComboBoxItems()
     {
-        TgiComboBox.ItemsSource = null;
-
-        var item = DataContext as PropertyItem ?? PropertyItem;
-        if (item?.TgiBlockList == null)
+        _updating = true;
+        try
         {
-            TgiComboBox.ItemsSource = new[] { "(no TGI list)" };
-            TgiComboBox.IsEnabled = false;
+            FillComboBox(Row);
+        }
+        finally
+        {
+            _updating = false;
+        }
+    }
+
+    /// <summary>
+    /// Shows <paramref name="reason"/> in the disabled combo box, for a row with no block to choose. The item must
+    /// be selected: a new list of items has no selection, and the closed box shows only the selected item, so the
+    /// reason would not be on screen. The box is disabled first, so that the selection of the reason is never taken
+    /// as a choice of the user, also when the combo box raises it late (see <see cref="OnSelectionChanged"/>).
+    /// </summary>
+    private void ShowReason(string reason)
+    {
+        TgiComboBox.IsEnabled = false;
+        TgiComboBox.ItemsSource = new[] { reason };
+        TgiComboBox.SelectedIndex = 0;
+    }
+
+    private void FillComboBox(PropertyItem? item)
+    {
+        var blocks = item?.TgiBlockList;
+        if (item == null || blocks == null)
+        {
+            ShowReason("(no TGI list)");
             return;
         }
 
-        if (item.TgiBlockList.Count == 0)
+        if (blocks.Count == 0)
         {
-            TgiComboBox.ItemsSource = new[] { "(empty TGI list)" };
-            TgiComboBox.IsEnabled = false;
+            ShowReason("(empty TGI list)");
             return;
         }
 
-        TgiComboBox.IsEnabled = true;
+        // A read-only row (no setter, or a grid that cannot change the resource) refuses the write, so the choice is
+        // not offered there. The list is read once (above) and passed on: each read is a call by reflection.
+        TgiComboBox.IsEnabled = !item.IsReadOnly;
         var items = new List<string>();
         int index = 0;
 
-        foreach (var tgiBlock in item.TgiBlockList)
+        foreach (var tgiBlock in blocks)
         {
             var formatted = FormatTgiBlock(index, tgiBlock);
             items.Add(formatted);
             index++;
         }
 
-        TgiComboBox.ItemsSource = items;
+        // A list with the same entries is not set again, so the open drop-down of the user stays as it is.
+        if (TgiComboBox.ItemsSource is not List<string> shown || !shown.SequenceEqual(items))
+            TgiComboBox.ItemsSource = items;
         TgiComboBox.SelectedIndex = item.TgiBlockIndex;
     }
 
@@ -87,90 +147,25 @@ public partial class TgiBlockSelectorControl : UserControl
     /// Formats a TGI block for display in the ComboBox.
     /// </summary>
     /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/TGIBlockSelection.cs lines 87-98
-    /// Format: [Index] TypeName (0xType:0xGroup:0xInstance)
+    /// Source: legacy_references/Sims4Tools/s4pi Extras/s4piControls/TGIBlockCombo/TGIBlockCombo.cs lines 69-75
+    /// (MakeItem: the text of the block, then the tag of its resource type in parentheses, and no tag for a type
+    /// that ExtList does not know). The tag comes from the extension list of the application (<see cref="ExtList"/>),
+    /// as in legacy; a type that the list does not know gets no tag here either.
+    /// Planned difference from legacy: the item is "[index] tag (0xType:0xGroup:0xInstance)". The index is the value
+    /// that the row stores, so the user sees which number a choice writes, and the tag comes first because the type
+    /// is what a user looks for in a long list. A block of a type that is not a TGI value shows as its own text, as
+    /// the legacy item starts with it.
     /// </remarks>
     private static string FormatTgiBlock(int index, object tgiBlock)
     {
-        // Handle different TGI block types
-        uint type = 0;
-        uint group = 0;
-        ulong instance = 0;
+        // TgiParts finds the type, group and instance of a block type once and keeps them, and the grid formats a
+        // TGI value with it too, so the two texts cannot differ. It takes every block type of the wrappers and of the
+        // legacy API (uint type, uint group, ulong instance). A block of another type shows as its own text.
+        if (!TgiParts.TryGet(tgiBlock.GetType(), out var parts))
+            return $"[{index}] {tgiBlock}";
 
-        // Use reflection to get properties - works with CaspTgiBlock, TgiReference, etc.
-        var blockType = tgiBlock.GetType();
-
-        var typeProp = blockType.GetProperty("Type") ?? blockType.GetProperty("ResourceType");
-        var groupProp = blockType.GetProperty("Group") ?? blockType.GetProperty("ResourceGroup");
-        var instanceProp = blockType.GetProperty("Instance");
-
-        if (typeProp != null) type = Convert.ToUInt32(typeProp.GetValue(tgiBlock), CultureInfo.InvariantCulture);
-        if (groupProp != null) group = Convert.ToUInt32(groupProp.GetValue(tgiBlock), CultureInfo.InvariantCulture);
-        if (instanceProp != null) instance = Convert.ToUInt64(instanceProp.GetValue(tgiBlock), CultureInfo.InvariantCulture);
-
-        var typeName = GetResourceTypeName(type);
-        return $"[{index}] {typeName} (0x{type:X8}:0x{group:X8}:0x{instance:X16})";
-    }
-
-    /// <summary>
-    /// Gets a human-readable name for a resource type.
-    /// </summary>
-    /// <remarks>
-    /// Source: legacy_references/Sims4Tools/s4pi/Interfaces/AResource.cs TypeToTag dictionary
-    /// </remarks>
-    private static string GetResourceTypeName(uint type)
-    {
-        // Common Sims 4 resource types
-        // Source: Various s4pi wrapper files and Extensions.cs
-        return type switch
-        {
-            0x00000000 => "NULL",
-            0x00AE6C67 => "BONE",
-            0x015A1849 => "GEOM",
-            0x0166038C => "_XML",
-            0x01661233 => "MODL",
-            0x01D0E75D => "MTST",
-            0x01D10F34 => "THUM",
-            0x01EEF63A => "ICON",
-            0x02019972 => "AUDT",
-            0x025C90A6 => "BGEO",
-            0x025ED6F4 => "SIMO",
-            0x0333406C => "_IMG",
-            0x033A1435 => "LOOT",
-            0x034AEECB => "CASP",
-            0x03B33DDF => "TXTC",
-            0x0418FE2A => "CFEN",
-            0x049CA4CD => "OBJK",
-            0x04ED4BB2 => "CTPT",
-            0x067CAA11 => "_KEY",
-            0x0A36F07A => "SMAP",
-            0x0B3683CB => "COBJ",
-            0x0C772E27 => "BUFF",
-            0x0E56A030 => "CLIP",
-            0x220557DA => "STBL",
-            0x25796DCA => "JAZZ",
-            0x29A4EB7A => "LOCO",
-            0x2F7D0004 => "CWAL",
-            0x316C78F2 => "CFND",
-            0x319E4F1D => "CSTR",
-            0x3453CF95 => "RLES",
-            0x36F47D56 => "DTXT",
-            0x545AC67A => "TXTF",
-            0x6B20C4F3 => "RSLT",
-            0x736884F1 => "LITE",
-            0x7FB6AD8A => "DMAP",
-            0x8070223D => "BCON",
-            0x91EDBD3E => "CRST",
-            0xA8F7B517 => "A8F7",
-            0xAC16FBEC => "GMLS",
-            0xB52F5055 => "FTPT",
-            0xB61DE6B4 => "SKIN",
-            0xC0DB5AE7 => "OBJD",
-            0xD3044521 => "MRST",
-            0xD382BF57 => "SLOT",
-            0xDEA2951C => "SPNX",
-            0x71BDB8A2 => "STYL",
-            _ => $"0x{type:X8}"
-        };
+        var (type, group, instance) = parts.Read(tgiBlock);
+        string tag = ExtList.IsKnown(type) ? ExtList.GetTag(type) + " " : string.Empty;
+        return $"[{index}] {tag}(0x{type:X8}:0x{group:X8}:0x{instance:X16})";
     }
 }

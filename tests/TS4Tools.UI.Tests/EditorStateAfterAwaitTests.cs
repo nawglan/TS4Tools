@@ -43,6 +43,12 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
     /// </summary>
     private Exception? _viewFactoryFailure;
 
+    /// <summary>
+    /// When set, the view factory throws for the property grid only. The grid is built after the editor of a load is
+    /// on screen, so the load then fails in a step after the editor.
+    /// </summary>
+    private Exception? _propertyGridViewFailure;
+
     public EditorStateAfterAwaitTests() => Directory.CreateDirectory(_tempDir);
 
     public async ValueTask DisposeAsync()
@@ -87,7 +93,9 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
         IProcessLauncher? launcher = null)
     {
         var vm = new MainWindowViewModel(_fileSystem, _dialogs,
-            model => _viewFactoryFailure is { } failure ? throw failure : new Border { DataContext = model })
+            model => _viewFactoryFailure is { } failure ? throw failure
+                : model is PropertyGridViewModel && _propertyGridViewFailure is { } gridFailure ? throw gridFailure
+                : new Border { DataContext = model })
         {
             ResourceOpsDialogs = _ops,
             SaveSettingsAsync = MainWindowViewModel.NoSettingsSave,
@@ -354,11 +362,11 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
 
     [Fact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
-    public async Task Select_TheHelperLookupFails_TheEditorIsShown_AndTheStatusSaysWhy()
+    public async Task Select_TheHelpersFolderCannotBeListed_TheEditorIsShown_AndTheStatusHasNoError()
     {
-        // The helpers are looked up after the editor of the resource is on screen, and a failure of the lookup must
-        // leave that editor. If it cleared the editor, a Helpers folder that cannot be listed would make every
-        // resource impossible to view.
+        // A Helpers folder that cannot be listed is treated like a missing folder (issue 231): no helpers, and no
+        // "Error loading resource" status while the editor shows the resource. Before the fix the lookup threw,
+        // on each selection.
         Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
         ResourceKey good = new(0x12345678, 0, 0x1000);
         var path = await CreateDamagedPackageFileAsync([good]);
@@ -380,18 +388,18 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
             File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
 
-        vm.StatusMessage.Should().StartWith("Error loading resource: ");
+        vm.StatusMessage.Should().NotStartWith("Error loading resource");
         vm.EditorContent.Should().NotBeNull("the editor of the resource loaded correctly");
         vm.CurrentEditorViewModel.Should().NotBeNull();
+        vm.HasHelpers.Should().BeFalse("the folder gave no helpers");
     }
 
     [Fact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
-    public async Task ReplaceResource_TheHelperLookupFails_TheEditorShowsTheNewData_AndTheStatusSaysSo()
+    public async Task ReplaceResource_TheHelpersFolderCannotBeListed_TheEditorShowsTheNewData_AndTheStatusHasNoNote()
     {
-        // The helpers are looked up after the editor of the new data is on screen, and a failure of the lookup leaves
-        // that editor. The status must say so: "The editor could not load the new data" would be false, and with a
-        // Helpers folder that cannot be listed it would follow every change of the selected resource.
+        // A Helpers folder that cannot be listed gives no helpers and no failure (issue 231), so the status has no
+        // note about a property grid or helpers that could not be loaded.
         Assert.SkipWhen(OperatingSystem.IsWindows(), "folder permissions are set with Unix file modes");
         ResourceKey good = new(0x12345678, 0, 0x1000);
         var path = await CreateDamagedPackageFileAsync([good]);
@@ -418,11 +426,59 @@ public sealed class EditorStateAfterAwaitTests : IAsyncDisposable
             File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
 
-        vm.StatusMessage.Should().StartWith(
-            "Replaced with 3 bytes. The editor shows the new data, but its property grid or helpers could not be loaded: ");
+        vm.StatusMessage.Should().StartWith("Replaced with 3 bytes").And.NotContain("could not be loaded");
         vm.IsPackageDirty.Should().BeTrue();
         vm.EditorContent.Should().NotBeNull("the editor of the new data loaded correctly");
         vm.CurrentEditorViewModel.Should().NotBeNull();
+        vm.SelectedResourceInfo.Should().Contain("Data Size: 3 bytes");
+    }
+
+    [Fact]
+    public async Task Select_OnlyThePropertyGridFails_TheEditorIsShown_AndTheStatusSaysWhy()
+    {
+        // The property grid is built after the editor of the resource is on screen, and a failure of that step must
+        // leave the editor: the user can still view the resource. Before issue 231 point 1 a Helpers folder that
+        // cannot be listed reached this branch through the helper lookup, which is the step after the grid.
+        ResourceKey good = new(0x12345678, 0, 0x1000);
+        var vm = await OpenAsync(await CreateDamagedPackageFileAsync([good]));
+        vm.TogglePropertyGridCommand.Execute(null);
+        vm.ShowPropertyGrid.Should().BeTrue();
+        _propertyGridViewFailure = new InvalidOperationException("the grid cannot be made");
+
+        await SelectAsync(vm, good);
+        _propertyGridViewFailure = null;
+
+        vm.StatusMessage.Should().Be("Error loading resource: the grid cannot be made");
+        vm.EditorContent.Should().NotBeNull("the editor of the resource loaded correctly");
+        vm.CurrentEditorViewModel.Should().NotBeNull();
+        vm.PropertyGridContent.Should().BeNull("the grid was not built");
+    }
+
+    [Fact]
+    public async Task ReplaceResource_OnlyThePropertyGridFails_TheEditorShowsTheNewData_AndTheStatusSaysSo()
+    {
+        // The property grid is built after the editor of the new data is on screen, and a failure of that step leaves
+        // the editor. The status must say so: "The editor could not load the new data" would be false. Before issue
+        // 231 point 1 a Helpers folder that cannot be listed reached this branch through the helper lookup.
+        ResourceKey good = new(0x12345678, 0, 0x1000);
+        var vm = await OpenAsync(await CreateDamagedPackageFileAsync([good]));
+        vm.TogglePropertyGridCommand.Execute(null);
+        await SelectAsync(vm, good);
+        vm.EditorContent.Should().NotBeNull();
+        vm.PropertyGridContent.Should().NotBeNull();
+        _ops.ReplaceFiles.Enqueue("/replacement.bin");
+        _fileSystem.SetupFile("/replacement.bin", [5, 6, 7]);
+        _propertyGridViewFailure = new InvalidOperationException("the grid cannot be made");
+
+        await vm.ReplaceResourceCommand.ExecuteAsync(null);
+        _propertyGridViewFailure = null;
+
+        vm.StatusMessage.Should().Be("Replaced with 3 bytes. The editor shows the new data, but its property grid or "
+            + "helpers could not be loaded: the grid cannot be made");
+        vm.IsPackageDirty.Should().BeTrue();
+        vm.EditorContent.Should().NotBeNull("the editor of the new data loaded correctly");
+        vm.CurrentEditorViewModel.Should().NotBeNull();
+        vm.PropertyGridContent.Should().BeNull("the grid of the data before must not stay on screen");
         vm.SelectedResourceInfo.Should().Contain("Data Size: 3 bytes");
     }
 

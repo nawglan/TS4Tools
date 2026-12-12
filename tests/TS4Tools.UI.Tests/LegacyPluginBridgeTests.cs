@@ -6,6 +6,7 @@ using TS4Tools.UI.Services;
 using TS4Tools.UI.Tests.Mocks;
 using TS4Tools.UI.ViewModels;
 using TS4Tools.UI.ViewModels.Editors;
+using TS4Tools.UI.Views.Controls;
 using Xunit;
 
 namespace TS4Tools.UI.Tests;
@@ -138,5 +139,178 @@ public sealed class LegacyPluginBridgeTests : IDisposable
         data.ToArray().Should().Equal(Counter(99));
         vm.IsPackageDirty.Should().BeTrue();
         await vm.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task MainWindow_PropertyGrid_OnLegacyWrapper_FollowsAChangeOfTheLegacyObject()
+    {
+        // Issue #262 point 1: the grid shows the legacy object, and the adapter raises Changed when the legacy object
+        // raises ResourceChanged. The grid must follow the adapter, as the legacy object is no TS4Tools IResource.
+        var registry = CreateRegistry(out _, out _);
+        var package = DbpfPackage.CreateNew();
+        package.ResourceHandlers = registry;
+        package.AddResource(CounterKey, Counter(1));
+
+        var vm = new MainWindowViewModel(new MockFileSystemService(), new FakeDialogService(), _ => null)
+        {
+            ShellSettings = new AppSettings(),
+            Storage = new FakeStorageService(),
+            SaveSettingsAsync = () => Task.CompletedTask
+        };
+        try
+        {
+            await vm.AttachPackageAsync(package, "");
+            vm.SelectedResource = vm.Resources.Single();
+            await vm.PendingSelectionTask;
+            vm.TogglePropertyGridCommand.Execute(null);
+            var grid = vm.CurrentPropertyGrid!;
+            var row = grid.Properties.Single(p => p.Name == "Counter");
+            var raised = 0;
+            var edits = 0;
+            void OnRow(object? sender, PropertyChangedEventArgs e)
+            {
+                if (e.PropertyName == nameof(row.Value)) raised++;
+            }
+            void OnEdit(object? sender, EventArgs e) => edits++;
+            row.PropertyChanged += OnRow;
+            grid.PropertyValueChanged += OnEdit;
+            try
+            {
+                // Another editor of the legacy object: a write that does not go through the grid.
+                var legacy = ((LegacyResourceAdapter)vm.CurrentResourceWrapper!).LegacyResource;
+                legacy.GetType().GetProperty("Counter")!.SetValue(legacy, 5u);
+
+                raised.Should().Be(1, "the row shows the new value of the legacy object");
+                row.Value.Should().Be("0x00000005");
+                edits.Should().Be(0, "it is no edit of the grid");
+                vm.IsResourceDirty.Should().BeTrue("the adapter reports the change to the main window");
+            }
+            finally
+            {
+                grid.PropertyValueChanged -= OnEdit;
+                row.PropertyChanged -= OnRow;
+            }
+        }
+        finally
+        {
+            await vm.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// A legacy-style object whose priorities give another order than its property names. It derives from the legacy
+    /// base class, as every object of an s4pi plugin does: the grid orders the rows of such an object as s4pe does.
+    /// <c>AB</c> and <c>Ab</c> have the same priority, so their order shows the comparison of names: ordinal puts
+    /// <c>AB</c> first, a culture comparison puts <c>Ab</c> first.
+    /// </summary>
+    private sealed class Prioritized : s4pi.Interfaces.AApiVersionedFields
+    {
+        public override int RecommendedApiVersion => 1;
+
+        public override List<string> ContentFields => GetContentFields(requestedApiVersion, GetType());
+
+        public int Aardvark { get; set; }
+
+        [s4pi.Interfaces.ElementPriority(2)]
+        public int Alpha { get; set; }
+
+        [s4pi.Interfaces.ElementPriority(1)]
+        public int Beta { get; set; }
+
+        [s4pi.Interfaces.ElementPriority(3)]
+        public int Ab { get; set; }
+
+        [s4pi.Interfaces.ElementPriority(3)]
+        public int AB { get; set; }
+
+        /// <summary>
+        /// The text of the whole object, as each object of the legacy API has it. s4pe leaves this field out of its
+        /// grid by name (S4PIPropertyGrid.cs line 164), so the grid must show no row for it at any level.
+        /// </summary>
+        public string Value => $"Alpha: {Alpha}, Beta: {Beta}";
+    }
+
+    /// <summary>A legacy-style object that holds legacy objects: one nested and in a list.</summary>
+    private sealed class PrioritizedHolder : s4pi.Interfaces.AApiVersionedFields
+    {
+        public override int RecommendedApiVersion => 1;
+
+        public override List<string> ContentFields => GetContentFields(requestedApiVersion, GetType());
+
+        [s4pi.Interfaces.ElementPriority(1)]
+        public Prioritized Inner { get; set; } = new();
+
+        [s4pi.Interfaces.ElementPriority(2)]
+        public List<Prioritized> Items { get; } = [new()];
+    }
+
+    private static readonly string[] PrioritizedOrder = ["Beta", "Alpha", "AB", "Ab", "Aardvark"];
+
+    // The name of every row, with no filter: the rows of a legacy object leave out the properties of the legacy API
+    // itself (RequestedApiVersion, RecommendedApiVersion, ContentFields) and the field "Value", as s4pe does.
+    private static IEnumerable<string> RowNames(IEnumerable<PropertyItem> rows) => rows.Select(r => r.Name);
+
+    // Source: legacy_references/Sims4Tools/s4pi/Interfaces/AApiVersionedFields.cs line 206 (GetContentFields sorts the
+    // fields with PriorityComparer) and lines 243-262 (PriorityComparer: by ElementPriorityAttribute.GetPriority, then
+    // by ordinal name); legacy_references/Sims4Tools/s4pe/s4pePropertyGrid/S4PIPropertyGrid.cs lines 158-178
+    // (AApiVersionedFieldsCTD.GetProperties uses that list for each nested object), and NewGridForm.Designer.cs line 126
+    // (PropertySort.NoSort: the grid keeps that order). A field with no attribute comes last.
+
+    [Fact]
+    public void PropertyGrid_OrdersTheRowsByTheLegacyElementPriority()
+    {
+        using var grid = new PropertyGridViewModel();
+
+        grid.LoadResource(new Prioritized());
+
+        RowNames(grid.Properties).Should().Equal(PrioritizedOrder);
+    }
+
+    [Fact]
+    public void PropertyGrid_OrdersANestedLegacyObjectAndAListElement_ByTheLegacyElementPriority()
+    {
+        using var grid = new PropertyGridViewModel();
+        grid.LoadResource(new PrioritizedHolder());
+
+        grid.Properties.Select(p => p.Name).Should().Equal("Inner", "Items");
+        var inner = grid.Properties.Single(p => p.Name == nameof(PrioritizedHolder.Inner));
+        RowNames(inner.Children).Should().Equal(PrioritizedOrder);
+        var element = grid.Properties.Single(p => p.Name == nameof(PrioritizedHolder.Items)).Children.Single();
+        RowNames(element.Children).Should().Equal(PrioritizedOrder);
+    }
+
+    [Fact]
+    public void PropertyGrid_KeepsTheOrderOfAnObjectThatIsNotLegacy_AtTheTopAndANestedLevel()
+    {
+        // The wrappers of TS4Tools carry no priority: the top-level rows keep "key properties first, then name", and
+        // the rows of a nested object keep the order of the declaration. The legacy order (priority, then ordinal
+        // name) would give Alpha, Inner, Version, Zulu at the top and Alpha, Mike, Zulu below it.
+        using var grid = new PropertyGridViewModel();
+        grid.LoadResource(new PlainOrderHolder());
+
+        grid.Properties.Select(p => p.Name).Should().Equal("Version", "Alpha", "Inner", "Zulu");
+        grid.Properties.Single(p => p.Name == nameof(PlainOrderHolder.Inner)).Children.Select(p => p.Name)
+            .Should().Equal("Zulu", "Alpha", "Mike");
+    }
+
+    /// <summary>An object that is not legacy, with a key property and names whose order differs from the declaration.</summary>
+    private sealed class PlainOrderHolder
+    {
+        public int Zulu { get; set; }
+
+        public PlainOrderInner Inner { get; set; } = new();
+
+        public int Alpha { get; set; }
+
+        public int Version { get; set; }
+    }
+
+    private sealed class PlainOrderInner
+    {
+        public int Zulu { get; set; }
+
+        public int Alpha { get; set; }
+
+        public int Mike { get; set; }
     }
 }

@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
@@ -18,9 +19,12 @@ namespace TS4Tools.UI.Views.Controls;
 /// </remarks>
 public partial class BinaryPropertyEditorControl : UserControl
 {
+    private readonly RowChangeSubscription _rowSubscription;
+
     public BinaryPropertyEditorControl()
     {
         InitializeComponent();
+        _rowSubscription = new RowChangeSubscription(OnRowChanged);
 
         ImportButton.Click += ImportButton_Click;
         ExportButton.Click += ExportButton_Click;
@@ -31,60 +35,69 @@ public partial class BinaryPropertyEditorControl : UserControl
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
-        UpdateSizeLabel();
-        UpdateButtonStates();
+        _rowSubscription.SetRow(DataContext as PropertyItem);
+        UpdateFromRow();
     }
 
-    private void UpdateSizeLabel()
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        _rowSubscription.SetAttached(true);
+        // The row can have changed while the control was not attached.
+        UpdateFromRow();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        _rowSubscription.SetAttached(false);
+    }
+
+    private void OnRowChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(PropertyItem.BinaryData)) return;
+        UpdateFromRow();
+    }
+
+    /// <summary>
+    /// Sets the size label and the button states from the row. It reads the length of the data once: each read calls
+    /// the getter of the property, and <c>BinaryData</c> would also copy the payload of a ReadOnlyMemory&lt;byte&gt; or
+    /// Memory&lt;byte&gt; property.
+    /// </summary>
+    private void UpdateFromRow()
     {
         if (DataContext is not PropertyItem item)
         {
             SizeLabel.Text = "";
-            return;
-        }
-
-        var data = item.BinaryData;
-        if (data == null || data.Length == 0)
-        {
-            SizeLabel.Text = "(empty)";
-            return;
-        }
-
-        // Format size nicely
-        SizeLabel.Text = data.Length switch
-        {
-            < 1024 => $"({data.Length} bytes)",
-            < 1024 * 1024 => $"({data.Length / 1024.0:F1} KB)",
-            _ => $"({data.Length / (1024.0 * 1024.0):F1} MB)"
-        };
-    }
-
-    private void UpdateButtonStates()
-    {
-        if (DataContext is not PropertyItem item)
-        {
+            ImportButton.IsEnabled = false;
             ExportButton.IsEnabled = false;
             EditButton.IsEnabled = false;
             HexButton.IsEnabled = false;
             return;
         }
 
-        var hasData = item.BinaryData != null && item.BinaryData.Length > 0;
+        int length = item.BinaryLength ?? 0;
+        SizeLabel.Text = length switch
+        {
+            0 => "(empty)",
+            < 1024 => $"({length} bytes)",
+            < 1024 * 1024 => $"({length / 1024.0:F1} KB)",
+            _ => $"({length / (1024.0 * 1024.0):F1} MB)"
+        };
+
+        var hasData = length > 0;
         var hasHexEditor = !string.IsNullOrWhiteSpace(SettingsService.Instance.Settings.HexEditorCommand);
 
+        // Import and Edit write the data back; a read-only row (no setter, or a grid that cannot change the resource)
+        // refuses that write, so the buttons are not offered there. Export and Hex only read.
+        ImportButton.IsEnabled = !item.IsReadOnly;
         ExportButton.IsEnabled = hasData;
-        EditButton.IsEnabled = hasData && hasHexEditor;
+        EditButton.IsEnabled = hasData && hasHexEditor && !item.IsReadOnly;
         HexButton.IsEnabled = hasData;
 
-        // Update Edit button tooltip if no editor configured
-        if (!hasHexEditor)
-        {
-            ToolTip.SetTip(EditButton, "No hex editor configured. Set HexEditorCommand in Settings.");
-        }
-        else
-        {
-            ToolTip.SetTip(EditButton, "Edit in external hex editor");
-        }
+        ToolTip.SetTip(EditButton, hasHexEditor
+            ? "Edit in external hex editor"
+            : "No hex editor configured. Set HexEditorCommand in Settings.");
     }
 
     /// <summary>
@@ -116,14 +129,25 @@ public partial class BinaryPropertyEditorControl : UserControl
             await using var stream = await files[0].OpenReadAsync();
             using var ms = new MemoryStream();
             await stream.CopyToAsync(ms);
-            item.BinaryData = ms.ToArray();
-            UpdateSizeLabel();
+            // The write goes to the row that the command started on, also when this control shows another row now: a
+            // row that is not disposed still belongs to the grid of the shown wrapper. The row raises BinaryData, and
+            // the label follows it. This control has no status line, so a refused write goes to Debug only (#280).
+            if (!item.TrySetBinaryData(ms.ToArray()))
+                System.Diagnostics.Debug.WriteLine($"[TS4Tools] Import of {item.Name} was not applied: {NotAppliedReason(item)}");
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[TS4Tools] Import failed: {ErrorText.Of(ex)}");
         }
     }
+
+    /// <summary>
+    /// The reason why <see cref="PropertyItem.TrySetBinaryData"/> wrote nothing: the row is gone
+    /// (<see cref="PropertyItem.IsDisposed"/>), or the property refused the data.
+    /// </summary>
+    private static string NotAppliedReason(PropertyItem item) => item.IsDisposed
+        ? "the property grid row is gone (the grid was closed or loaded again)"
+        : "the property refused the data";
 
     /// <summary>
     /// Export binary data to file.
@@ -213,8 +237,15 @@ public partial class BinaryPropertyEditorControl : UserControl
             {
                 // Reimport modified data
                 var newData = await File.ReadAllBytesAsync(tempPath);
-                item.BinaryData = newData;
-                UpdateSizeLabel();
+                if (!item.TrySetBinaryData(newData))
+                {
+                    // The grid was closed or loaded again while the hex editor ran, or the property refused the data.
+                    // The temp file keeps the edit, so it is not deleted. This control has no status line, so the note
+                    // goes to Debug only (issue #280).
+                    System.Diagnostics.Debug.WriteLine(
+                        $"[TS4Tools] Hex edit of {item.Name} was not applied: {NotAppliedReason(item)}. The edited data is kept in {ErrorText.Redact(tempPath)}");
+                    return;
+                }
             }
 
             // Cleanup temp file

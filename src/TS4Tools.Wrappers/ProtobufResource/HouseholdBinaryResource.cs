@@ -42,6 +42,8 @@ namespace TS4Tools.Wrappers;
 /// <c>B3C438F0:00000000:0275FA44B0F3D320</c> and <c>B3C438F0:00000000:01D9A0186BAD30CD</c> agree with these names.</para>
 /// <para>The original bytes are kept and written back unchanged. A resource of length 0 is valid and stays empty.</para>
 /// </remarks>
+// The writer returns the stored bytes (Serialize), so a property grid edit would never be saved.
+[ReadOnly(true)]
 public sealed class HouseholdBinaryResource : TypedResource
 {
     /// <summary>Type ID for household templates.</summary>
