@@ -97,17 +97,15 @@ internal static class SimDataDecoder
     {
         private readonly ReadOnlyMemory<byte> _memory = memory;
         private readonly Dictionary<int, string> _names = [];
-        private readonly Output _output = new(exact ? SimDataXml.MaxExactXmlBytes : MaxXmlBytes);
+        private readonly Output _output = new(exact ? SimDataXml.MaxExactXmlBytes(memory.Length) : MaxXmlBytes);
 
         // In the exact mode: the bytes of the rows and texts that the XML holds already.
         private readonly BitArray? _reached = exact ? new BitArray(memory.Length) : null;
         private Table[] _tables = [];
 
-        // The tables that hold at least one byte, sorted by position, to find the table of an offset.
+        // The tables that hold at least one row, sorted by position, to find the table of an offset.
         private Table[] _byPosition = [];
 
-        // The first table with rows of no bytes (a schema with no columns) at each position.
-        private readonly Dictionary<int, Table> _empty = [];
 
         private int _values;
         private long _scanned;
@@ -289,20 +287,22 @@ internal static class SimDataDecoder
                     throw Error($"The table at 0x{Hex(entry)} of {type} values has a schema or a wrong row size.");
                 }
 
+                // A row of no bytes (a schema with no columns) gives a table that starts where the next one starts,
+                // and objects that all have one position, so an offset could point to more than one value. The
+                // encoder refuses such a schema, and no SimData of the game of December 2026, of the checked mods or
+                // of the export of Sims 4 Studio has one.
+                if (rowSize == 0)
+                {
+                    throw Error($"The table at 0x{Hex(entry)} has rows of no bytes. The data cannot say which of its "
+                        + "rows an offset points to.");
+                }
+
                 if (start + ((long)rowSize * rowCount) > Data.Length || rowCount > int.MaxValue)
                 {
                     throw Error($"The rows of the table at 0x{Hex(entry)} do not fit in the data.");
                 }
 
                 _tables[i] = new Table(namePosition, schema, type, (int)rowSize, start, (int)rowCount);
-            }
-
-            foreach (var table in _tables)
-            {
-                if (table.RowSize == 0)
-                {
-                    _empty.TryAdd(table.Start, table);
-                }
             }
 
             // The tables must not overlap, so that each position belongs to one table at most.
@@ -319,11 +319,6 @@ internal static class SimDataDecoder
         /// <summary>
         /// Finds the table of the row at <paramref name="position"/>, with a binary search.
         /// </summary>
-        /// <remarks>
-        /// A table of a schema with no columns has rows of no bytes, so the next table can start at its position. An
-        /// offset to that position can point to either table, and the data does not say which. Such an offset is an
-        /// error, so that the XML never shows a wrong value. No game file or mod of December 2026 has such a schema.
-        /// </remarks>
         private Table FindTable(int position, string what)
         {
             int low = 0, high = _byPosition.Length - 1;
@@ -346,19 +341,11 @@ internal static class SimDataDecoder
                         throw Error($"The {what} points to 0x{Hex(position)}, which is not the start of a row.");
                     }
 
-                    if (_empty.ContainsKey(position))
-                    {
-                        throw Error($"The {what} points to 0x{Hex(position)}, where two tables start. One of them has "
-                            + "rows of no bytes, so the data does not say which table it points to.");
-                    }
-
                     return table;
                 }
             }
 
-            return _empty.TryGetValue(position, out var empty)
-                ? empty
-                : throw Error($"The {what} points to 0x{Hex(position)}, which is in no table.");
+            throw Error($"The {what} points to 0x{Hex(position)}, which is in no table.");
         }
 
         /// <summary>
@@ -415,8 +402,7 @@ internal static class SimDataDecoder
 
         /// <summary>
         /// In the exact mode, records that the XML holds the <paramref name="length"/> bytes at
-        /// <paramref name="position"/>, and stops when it holds one of them already. A row of no bytes is not recorded:
-        /// the encoder gives each object of a schema with no columns the same position.
+        /// <paramref name="position"/>, and stops when it holds one of them already.
         /// </summary>
         private void Reach(int position, long length, string what)
         {

@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using TS4Tools.Cli.Commands;
 using TS4Tools.Wrappers;
 using Xunit;
 
@@ -166,6 +167,53 @@ public class SimDataXmlCliTests
         string repacked = scratch.PathOf("repacked.package");
         (await CliRunner.RunAsync("pack", dir, repacked)).ExitCode.Should().Be(0);
         (await ResourceOfAsync(scratch, repacked)).Should().Equal(data);
+    }
+
+    [Fact]
+    public async Task Unpack_LargeSimData_WaitsForTheGate()
+    {
+        // A SimData above the threshold is converted only while this unpack holds the gate. The test holds the gate,
+        // so the unpack cannot finish until the test releases it.
+        using var scratch = new Scratch();
+        string package = await SamplePackageAsync(scratch, new byte[UnpackCommand.LargeSimDataBytes + 1]);
+        string dir = scratch.PathOf("out");
+
+        Task<CliRun> run;
+        await UnpackCommand.LargeSimDataGate.WaitAsync(TestContext.Current.CancellationToken);
+        try
+        {
+            run = Task.Run(() => CliRunner.RunAsync("unpack", package, dir, "--use-s4s-filenames"),
+                TestContext.Current.CancellationToken);
+            await Task.Delay(500, TestContext.Current.CancellationToken);
+            run.IsCompleted.Should().BeFalse("the conversion waits for the gate");
+        }
+        finally
+        {
+            UnpackCommand.LargeSimDataGate.Release();
+        }
+
+        var result = await run;
+        result.ExitCode.Should().Be(0, result.Err);
+        Directory.GetFiles(Path.Combine(dir, "resources")).Should().ContainSingle()
+            .Which.Should().EndWith(".SimData.data");
+    }
+
+    [Fact]
+    public async Task Unpack_SmallSimData_DoesNotWaitForTheGate()
+    {
+        using var scratch = new Scratch();
+        string package = await SamplePackageAsync(scratch);
+        await UnpackCommand.LargeSimDataGate.WaitAsync(TestContext.Current.CancellationToken);
+        try
+        {
+            var run = await CliRunner.RunAsync("unpack", package, scratch.PathOf("out"), "--use-s4s-filenames")
+                .WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+            run.ExitCode.Should().Be(0, run.Err);
+        }
+        finally
+        {
+            UnpackCommand.LargeSimDataGate.Release();
+        }
     }
 
     [Fact]

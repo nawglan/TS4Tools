@@ -334,48 +334,55 @@ public class SimDataXmlTests
         act.Should().Throw<ResourceFormatException>();
     }
 
-    [Theory]
-    [InlineData("", true)]
-    [InlineData("<T name=\"t\">x</T>", false)]
-    public void TryToExactXml_SchemaWithNoColumns_IsFalseWhenAnotherTableStartsThere(string text, bool exact)
+    [Fact]
+    public void FromXml_SchemaWithNoColumns_IsRefused()
     {
-        // A row of the schema E has no bytes. The text is in the next table, which then starts at the same position,
-        // so the offset of the variant could point to either table.
-        var column = text.Length > 0 ? "<Column name=\"t\" type=\"String\" flags=\"0x00000000\"/>" : "";
-        var xml = $"""
-            <SimData version="0x00000101" u="0x00000000">
-              <Instances>
-                <I name="one" schema="S" type="Object">
-                  <V name="v" variant="0x00000001" schema="E"/>
-                  {text}
-                </I>
-              </Instances>
-              <Schemas>
-                <Schema name="S" schema_hash="0x00000001">
-                  <Columns>
-                    <Column name="v" type="Variant" flags="0x00000000"/>
-                    {column}
-                  </Columns>
-                </Schema>
-                <Schema name="E" schema_hash="0x00000002">
-                  <Columns/>
-                </Schema>
-              </Schemas>
-            </SimData>
-            """;
-        var data = ToBinary(xml);
+        // A row of a schema with no columns has no bytes, so nothing tells such rows or tables apart. 860,000 such
+        // objects took 188 bytes of binary and gave 32 MiB of XML.
+        var xml = Document(
+            [("one", new Obj("S", [("v", new Vec([new Obj("E", []), new Obj("E", [])]))]))],
+            [new SchemaDef("S", 1, [("v", "Vector")]), new SchemaDef("E", 2, [])]);
 
-        SimDataXml.TryToExactXml(data, out var result).Should().Be(exact);
+        var act = () => ToBinary(xml);
 
-        if (!exact)
+        act.Should().Throw<ResourceFormatException>()
+            .WithMessage("The schema 'E' on line 17 has no columns.*");
+    }
+
+    [Fact]
+    public void ToXml_TableWithRowsOfNoBytes_IsRefused()
+    {
+        // The sample, with the schema Flags and its table changed to rows of no bytes and no columns.
+        var data = SampleData;
+        var schemaList = 16 + BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(16));
+        var tableCount = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(12));
+        var flags = -1;
+        for (var i = 0; i < 2; i++)
         {
-            var act = () => SimDataXml.ToXml(data);
-            act.Should().Throw<ResourceFormatException>().WithMessage("*two tables start*");
+            var entry = schemaList + (24 * i);
+            if (BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(entry + 8)) == 0x22222222)
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(entry + 12), 0);
+                BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(entry + 20), 0);
+                flags = entry;
+            }
         }
-        else
+
+        for (var i = 0; i < tableCount; i++)
         {
-            Encoding.UTF8.GetString(result!).Should().Contain("<V name=\"v\" variant=\"0x00000001\" schema=\"E\"/>");
+            var entry = 32 + (28 * i);
+            var schema = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(entry + 8));
+            if (schema != 0x80000000 && entry + 8 + (int)schema == flags)
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(entry + 16), 0);
+            }
         }
+
+        var act = () => SimDataXml.ToXml(data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*rows of no bytes*");
+        SimDataXml.TryToExactXml(data, out var result).Should().BeFalse();
+        result.Should().BeNull();
     }
 
     [Fact]
@@ -904,7 +911,7 @@ public class SimDataXmlTests
     public void TryToExactXml_XmlLargerThanTheLimit_StaysBinary(int textAboveLimit, bool exact)
     {
         // One text that makes the XML a little smaller or larger than the limit of the exact XML.
-        var text = new string('a', SimDataXml.MaxExactXmlBytes + textAboveLimit);
+        var text = new string('a', SimDataXml.MaxExactXmlCap + textAboveLimit);
         var xml = Document(
             [("big", new Obj("S", [("t", new Number("String", text))]))],
             [new SchemaDef("S", 1, [("t", "String")])]);
@@ -919,7 +926,7 @@ public class SimDataXmlTests
         else
         {
             result.Should().BeNull();
-            SimDataXml.ToXml(data).Length.Should().BeGreaterThan(SimDataXml.MaxExactXmlBytes);
+            SimDataXml.ToXml(data).Length.Should().BeGreaterThan(SimDataXml.MaxExactXmlCap);
         }
     }
 
@@ -939,7 +946,147 @@ public class SimDataXmlTests
         var error = act.Should().Throw<ResourceFormatException>().Which.Message;
         allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
 
-        error.Should().Be("The value on line 3 is more than the limit of 4,000,000 values.");
+        error.Should().Contain("line 3").And.Contain("4,000,000");
         allocated.Should().BeLessThan(16L * 1024 * 1024);
+    }
+
+    private const string Schemas = """
+          <Schemas>
+            <Schema name="S" schema_hash="0x00000001">
+              <Columns>
+                <Column name="x" type="Int32" flags="0x00000000"/>
+              </Columns>
+            </Schema>
+          </Schemas>
+        """;
+
+    private const string Instances = """
+          <Instances>
+            <I name="one" schema="S" type="Object">
+              <T name="x">1</T>
+            </I>
+          </Instances>
+        """;
+
+    [Theory]
+    [InlineData("<Data version=\"0x00000101\" u=\"0x00000000\">\nINSTANCES\nSCHEMAS\n</Data>", 1, "<Data>")]
+    [InlineData("<SimData version=\"0x00000101\" u=\"0x00000000\">\nINSTANCES\n<Instancse/>\nSCHEMAS\n</SimData>", 7, "<Instancse>")]
+    [InlineData("<SimData version=\"0x00000101\" u=\"0x00000000\">\nINSTANCES\nINSTANCES\nSCHEMAS\n</SimData>", 7, "<Instances>")]
+    [InlineData("<SimData version=\"0x00000101\" u=\"0x00000000\">\nINSTANCES\nSCHEMAS\nSCHEMAS\n</SimData>", 14, "<Schemas>")]
+    [InlineData("<SimData version=\"0x00000101\" u=\"0x00000000\">\nINSTANCES\n<Schemas>\n<Columns/>\n</Schemas>\n</SimData>", 8, "<Columns>")]
+    [InlineData("<SimData version=\"0x00000101\" u=\"0x00000000\">\nINSTANCES\n<Schemas>\n<Schema name=\"S\" schema_hash=\"0x00000001\">\n<Column/>\n</Schema>\n</Schemas>\n</SimData>", 9, "<Column>")]
+    [InlineData("<SimData version=\"0x00000101\" u=\"0x00000000\">\nINSTANCES\n<Schemas>\n<Schema name=\"S\" schema_hash=\"0x00000001\">\n<Columns>\n<Col/>\n</Columns>\n</Schema>\n</Schemas>\n</SimData>", 10, "<Col>")]
+    [InlineData("<SimData version=\"0x00000101\" u=\"0x00000000\">\nINSTANCES\n<Schemas>\n<Schema name=\"S\" schema_hash=\"0x00000001\">\n<Columns>\n<Column name=\"x\" type=\"Int32\" flags=\"0x00000000\"><a/></Column>\n</Columns>\n</Schema>\n</Schemas>\n</SimData>", 10, "<a>")]
+    [InlineData("<SimData version=\"0x00000101\" u=\"0x00000000\">\n<Instances>\n<I name=\"one\" schema=\"S\" type=\"Object\">\nlost <T name=\"x\">1</T>\n</I>\n</Instances>\nSCHEMAS\n</SimData>", 3, "text")]
+    [InlineData("<SimData version=\"0x00000101\" u=\"0x00000000\">\n<Instances>\n<I name=\"one\" schema=\"S\" type=\"Object\" a=\"1\">\n<T name=\"x\">1</T>\n</I>\n</Instances>\nSCHEMAS\n</SimData>", 3, "4 attributes")]
+    public void FromXml_StructureThatSimDataDoesNotHave_IsRefusedWithItsLine(string xml, int line, string part)
+    {
+        xml = xml.Replace("INSTANCES", Instances.ReplaceLineEndings("\n"), StringComparison.Ordinal)
+            .Replace("SCHEMAS", Schemas.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+
+        var act = () => ToBinary(xml);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage($"*line {line}*").WithMessage($"*{part}*");
+    }
+
+    [Theory]
+    [InlineData("<SimData version=\"0x00000101\" u=\"0x00000000\">\nINSTANCES\nINSTANCES\nSCHEMAS\n</SimData>", 7)]
+    [InlineData("<SimData version=\"0x00000101\" u=\"0x00000000\">\nINSTANCES\n<Instancse/>\nSCHEMAS\n</SimData>", 7)]
+    [InlineData("<SimData version=\"0x00000101\" u=\"0x00000000\">\nINSTANCES\nSCHEMAS\nSCHEMAS\n</SimData>", 14)]
+    public void Encode_UnknownOrRepeatedChildOfTheRoot_IsRefused(string xml, int line)
+    {
+        // The encoder checks the root without the check before the tree.
+        xml = xml.Replace("INSTANCES", Instances.ReplaceLineEndings("\n"), StringComparison.Ordinal)
+            .Replace("SCHEMAS", Schemas.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        var document = XDocument.Parse(xml, LoadOptions.SetLineInfo);
+
+        var act = () => SimDataEncoder.Encode(document);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage($"*line {line} *");
+    }
+
+    [Fact]
+    public void FromXml_CommentsXmlDeclarationAndWhiteSpace_AreAccepted()
+    {
+        var xml = Sample.Replace("?>\n", "?>\n<!-- a comment -->\n", StringComparison.Ordinal)
+            .Replace("  <Instances>", "  <!-- instances -->\n  <Instances>", StringComparison.Ordinal);
+
+        ToBinary(xml).Should().Equal(SampleData);
+    }
+
+    [Fact]
+    public void FromXml_MoreNodesThanValuesOutsideTheInstances_StopsBeforeTheTree()
+    {
+        // 4,000,001 processing instructions in <Schemas>: the old limit of 24,000,000 nodes took them. Every node that
+        // is not white space or the text of a leaf now counts against the limit of 4,000,000 values.
+        var xml = new StringBuilder("<SimData version=\"0x00000101\" u=\"0x00000000\">\n<Instances/>\n<Schemas>\n");
+        xml.Insert(xml.Length, "<?a?>", SimDataEncoder.MaxValues + 1);
+        xml.Append("\n</Schemas>\n</SimData>\n");
+        var bytes = Encoding.UTF8.GetBytes(xml.ToString());
+        xml.Clear();
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        var act = () => SimDataXml.FromXml(bytes);
+
+        var error = act.Should().Throw<ResourceFormatException>().Which.Message;
+        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+
+        error.Should().Contain("line 4").And.Contain("4,000,000");
+        allocated.Should().BeLessThan(16L * 1024 * 1024);
+    }
+
+    [Fact]
+    public void FromXml_100000Levels_StopsFast()
+    {
+        // XDocument.Load takes time that grows with the square of the depth: 1,000,000 levels took minutes.
+        const int Levels = 100_000;
+        var xml = new StringBuilder("<SimData version=\"0x00000101\" u=\"0x00000000\">\n<Instances>\n");
+        xml.Insert(xml.Length, "<U>", Levels);
+        xml.Insert(xml.Length, "</U>", Levels);
+        xml.Append("\n</Instances>\n<Schemas/>\n</SimData>\n");
+        var bytes = Encoding.UTF8.GetBytes(xml.ToString());
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        var act = () => SimDataXml.FromXml(bytes);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*line 3*nested*");
+        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        allocated.Should().BeLessThan(4L * 1024 * 1024);
+    }
+
+    [Fact]
+    public void TryToExactXml_XmlAboveTheRatioLimit_StaysBinaryFast()
+    {
+        // Each Boolean is one byte of binary and about 50 bytes of XML, because the long column name is in the XML
+        // of each value. That is more than the 32 bytes of XML for each byte that the limit allows.
+        var names = Enumerable.Range(0, 8).Select(i => $"a_long_column_name_{i}_xxxxxxxxx").ToList();
+        var items = new Vec([]);
+        for (var i = 0; i < 15_000; i++)
+        {
+            items.Items.Add(new Obj("B", [.. names.Select(name => (name, (Value)new Number("Boolean", "1")))]));
+        }
+
+        var data = ToBinary(Document(
+            [("one", new Obj("S", [("v", items)]))],
+            [new SchemaDef("S", 1, [("v", "Vector")]), new SchemaDef("B", 2, [.. names.Select(name => (name, "Boolean"))])]));
+        var limit = SimDataXml.MaxExactXmlBytes(data.Length);
+        limit.Should().BeLessThan(8 * 1024 * 1024);
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        SimDataXml.TryToExactXml(data, out var xml).Should().BeFalse();
+        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+
+        xml.Should().BeNull();
+        allocated.Should().BeLessThan(3L * limit);
+        SimDataXml.ToXml(data).Length.Should().BeGreaterThan(limit);
+    }
+
+    [Theory]
+    [InlineData(0, 64 * 1024)]
+    [InlineData(1_000, (32 * 1_000) + (64 * 1024))]
+    [InlineData(1_000_000, 8 * 1024 * 1024)]
+    public void MaxExactXmlBytes_DependsOnTheDataLength(int length, int expected)
+    {
+        SimDataXml.MaxExactXmlBytes(length).Should().Be(expected);
     }
 }

@@ -586,7 +586,7 @@ public class DocSamplesTests
         }
         else
         {
-            // No exact XML form, XML larger than 32 MiB, or not SimData: keep the binary data.
+            // No exact XML form, XML too large (see "unpack"), or not SimData: keep the binary data.
         }
         // end sample
 

@@ -201,6 +201,24 @@ internal static class SimDataEncoder
                 throw Error($"The attribute 'u' on line {Line(root)} must be 0x00000000 for version 0x00000100.");
             }
 
+            // A second block or an unknown child would be lost with no message: its instances or schemas would not
+            // be in the binary form.
+            var seen = new HashSet<XName>();
+            foreach (var child in root.Elements())
+            {
+                if (child.Name != "Instances" && child.Name != "Schemas")
+                {
+                    throw Error($"The element <{child.Name}> on line {Line(child)} cannot be in <SimData>. <SimData> "
+                        + "holds one <Instances> and one <Schemas>.");
+                }
+
+                if (!seen.Add(child.Name))
+                {
+                    throw Error($"The element <{child.Name}> on line {Line(child)} is there two times. <SimData> holds "
+                        + "one <Instances> and one <Schemas>.");
+                }
+            }
+
             ReadSchemas(RequiredChild(root, "Schemas"));
 
             foreach (var instance in RequiredChild(root, "Instances").Elements())
@@ -260,6 +278,16 @@ internal static class SimDataEncoder
                     schema.Columns.Add(column);
                     offset += SimDataTypes.Size(type);
                     alignment = Math.Max(alignment, SimDataTypes.Alignment(type));
+                }
+
+                // A row of a schema with no columns has no bytes. Objects of such a schema would all have one
+                // position, and a table of them would start where the next table starts, so the binary form could
+                // not tell them apart. No SimData of the game of December 2026, of the checked mods or of the export
+                // of Sims 4 Studio has such a schema.
+                if (schema.Columns.Count == 0)
+                {
+                    throw Error($"The schema '{schema.Name}' on line {Line(element)} has no columns. A row of such a "
+                        + "schema has no bytes, and the binary form cannot tell its objects apart.");
                 }
 
                 schema.RowSize = (int)AlignUp(offset, alignment);
@@ -762,15 +790,12 @@ internal static class SimDataEncoder
 
             // A table starts at a multiple of 16, and then moves by -position & (rowSize - 1). For a row size that
             // is not a power of two this is not a normal alignment, but the game files need exactly this formula.
-            // A schema with no columns gives a row size of 0; such a table stays at the multiple of 16.
+            // Each row size is at least 1, because a schema has at least one column.
             long position = HeaderSize + ((long)TableEntrySize * tables.Count);
             foreach (var table in tables)
             {
                 position = AlignUp(position, 16);
-                if (table.RowSize > 0)
-                {
-                    position += -position & (table.RowSize - 1);
-                }
+                position += -position & (table.RowSize - 1);
 
                 table.Position = CheckSize(position);
                 position += table.Length;

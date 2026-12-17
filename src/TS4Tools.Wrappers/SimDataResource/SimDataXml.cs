@@ -10,24 +10,42 @@ namespace TS4Tools.Wrappers;
 /// </summary>
 public static class SimDataXml
 {
-    /// <summary>
-    /// The largest XML text, in bytes, that <see cref="TryToExactXml"/> gives. Larger SimData stays binary.
-    /// </summary>
-    /// <remarks>
-    /// The largest XML of a SimData of the game of December 2026 (324,785 SimData in all packages below the game
-    /// folder) has 3,219,556 bytes. The largest of 10,025 SimData of mods has 152,757 bytes. The limit is more than 10
-    /// times the largest. It keeps the memory of a conversion low: a check of a valid SimData of 3 MB gave 87 MB of XML
-    /// and took 1.7 GB of memory, because <see cref="FromXml"/> reads the whole XML to check it.
-    /// <see cref="ToXml"/> keeps the limit of <see cref="PackageLimits.MaxResourceSize"/>.
-    /// </remarks>
-    internal const int MaxExactXmlBytes = 32 * 1024 * 1024;
+    /// <summary>The largest XML text, in bytes, that <see cref="TryToExactXml"/> gives for any data.</summary>
+    internal const int MaxExactXmlCap = 8 * 1024 * 1024;
+
+    /// <summary>The bytes of XML that <see cref="MaxExactXmlBytes"/> allows for each byte of binary data.</summary>
+    internal const int MaxExactXmlRatio = 32;
+
+    /// <summary>The bytes of XML that <see cref="MaxExactXmlBytes"/> allows for any data, also the smallest.</summary>
+    internal const int MaxExactXmlBase = 64 * 1024;
 
     /// <summary>
-    /// The largest number of nodes (elements, attributes, texts, comments and the like) of a document that
-    /// <see cref="FromXml"/> reads. A value is one element with at most three attributes, one text and the white space
-    /// before it, so a document with <see cref="SimDataEncoder.MaxValues"/> values and its schemas fits.
+    /// The largest XML text, in bytes, that <see cref="TryToExactXml"/> gives for binary data of
+    /// <paramref name="dataLength"/> bytes: <c>min(8 MiB, 32 × length + 64 KiB)</c>. Larger SimData stays binary.
     /// </summary>
-    internal const int MaxNodes = 6 * SimDataEncoder.MaxValues;
+    /// <remarks>
+    /// Measured on the game of December 2026 (320,272 SimData that come back exactly, in all packages below the game
+    /// folder) and on 10,025 SimData of mods: the largest XML has 3,219,556 bytes (3.9 bytes for each byte of binary),
+    /// and the largest ratio is 15.5 bytes of XML for each byte of binary (1,263 bytes of binary). With these values
+    /// each of these files keeps at least a factor of 2 below the limit (2.06 for the ratio, 2.61 for the largest).
+    /// The limit keeps the cost of a check in proportion to the data: valid SimData of 1 MB (1,000,000 Booleans) gave
+    /// 32 MB of XML and took 540 MB to check, because <see cref="FromXml"/> reads the whole XML. A row that many values
+    /// share can make the XML much larger than the data; the exact decoder stops at such a row.
+    /// <see cref="ToXml"/> keeps the limit of <see cref="PackageLimits.MaxResourceSize"/>.
+    /// </remarks>
+    internal static int MaxExactXmlBytes(int dataLength) =>
+        (int)Math.Min(MaxExactXmlCap, ((long)MaxExactXmlRatio * Math.Max(0, dataLength)) + MaxExactXmlBase);
+
+    /// <summary>
+    /// The deepest element of valid SimData XML. An instance <c>&lt;I&gt;</c> is at depth 2 (below
+    /// <c>&lt;SimData&gt;</c> and <c>&lt;Instances&gt;</c>) and is a value at depth 0. Each level of values is one level
+    /// of elements, and the encoder refuses a value deeper than <see cref="SimDataEncoder.MaxDepth"/>. A
+    /// <c>&lt;Column&gt;</c> is at depth 4.
+    /// </summary>
+    internal const int MaxElementDepth = SimDataEncoder.MaxDepth + 2;
+
+    /// <summary>The most attributes that an element of SimData XML has (<c>&lt;I&gt;</c>, <c>&lt;V&gt;</c>, <c>&lt;Column&gt;</c>).</summary>
+    internal const int MaxAttributes = 3;
 
     /// <summary>
     /// Converts SimData XML to the binary form that the game reads.
@@ -37,7 +55,13 @@ public static class SimDataXml
     /// <exception cref="ResourceFormatException">
     /// The text is not XML, or not SimData XML. The message names the line and the reason.
     /// </exception>
-    public static byte[] FromXml(ReadOnlyMemory<byte> xml)
+    public static byte[] FromXml(ReadOnlyMemory<byte> xml) => Encode(xml, checkStructure: true);
+
+    /// <summary>
+    /// Converts SimData XML to binary. <paramref name="checkStructure"/> false skips the check before the tree, for
+    /// XML that the decoder wrote: its structure is right, and the check would cost 17% more on game data.
+    /// </summary>
+    private static byte[] Encode(ReadOnlyMemory<byte> xml, bool checkStructure)
     {
         var settings = new XmlReaderSettings
         {
@@ -49,7 +73,11 @@ public static class SimDataXml
         try
         {
             var bytes = MemoryMarshal.TryGetArray(xml, out var segment) ? segment : new ArraySegment<byte>(xml.ToArray());
-            CheckSize(bytes, settings);
+            if (checkStructure)
+            {
+                CheckStructure(bytes, settings);
+            }
+
             using var stream = new MemoryStream(bytes.Array!, bytes.Offset, bytes.Count, writable: false);
             using var reader = XmlReader.Create(stream, settings);
             document = XDocument.Load(reader, LoadOptions.SetLineInfo | LoadOptions.PreserveWhitespace);
@@ -62,58 +90,171 @@ public static class SimDataXml
         return SimDataEncoder.Encode(document);
     }
 
+    private static ResourceFormatException StructureError(FormattableString message) =>
+        new(FormattableString.Invariant(message));
+
     /// <summary>
-    /// Counts the nodes of the document with a reader that builds no tree, and stops a document that is too large
-    /// before <see cref="XDocument"/> builds the tree: 100 MB of <c>&lt;a/&gt;</c> took 2.4 GB as a tree. Each element
-    /// below <c>&lt;Instances&gt;</c> is a value, which the encoder counts against
-    /// <see cref="SimDataEncoder.MaxValues"/>. This check counts them as the encoder does, so it refuses no document
-    /// that the encoder takes, and the other nodes against <see cref="MaxNodes"/>.
+    /// Reads the document with a reader that builds no tree, and refuses each structure that SimData XML does not
+    /// have, before <see cref="XDocument"/> builds the tree. So the tree costs no more than the tree of valid data:
+    /// 96 MB of <c>&lt;a/&gt;</c> took 2.4 GB as a tree, and 1,000,000 nested elements took minutes, because
+    /// <see cref="XDocument.Load(XmlReader, LoadOptions)"/> takes time that grows with the square of the depth.
     /// </summary>
+    /// <remarks>
+    /// The rules: the root is <c>&lt;SimData&gt;</c> with one <c>&lt;Instances&gt;</c> and one <c>&lt;Schemas&gt;</c>
+    /// and no other element. <c>&lt;Schemas&gt;</c> holds <c>&lt;Schema&gt;</c> elements, each with one
+    /// <c>&lt;Columns&gt;</c> of <c>&lt;Column&gt;</c> elements with no children. No element is deeper than
+    /// <see cref="MaxElementDepth"/> or has more than <see cref="MaxAttributes"/> attributes, and an element with
+    /// children holds no text but white space. Each element, and each other node that is not white space or text,
+    /// counts against <see cref="SimDataEncoder.MaxValues"/>. The 83,399 SimData files that Sims 4 Studio exported
+    /// from the game of December 2026 keep these rules: they hold an XML declaration, elements, text and white space.
+    /// A comment is allowed.
+    /// </remarks>
     /// <exception cref="XmlException">The text is not XML.</exception>
-    /// <exception cref="ResourceFormatException">The document has too many values or nodes.</exception>
-    private static void CheckSize(ArraySegment<byte> xml, XmlReaderSettings settings)
+    /// <exception cref="ResourceFormatException">The structure is not the structure of SimData XML.</exception>
+    private static void CheckStructure(ArraySegment<byte> xml, XmlReaderSettings settings)
     {
         using var stream = new MemoryStream(xml.Array!, xml.Offset, xml.Count, writable: false);
         using var reader = XmlReader.Create(stream, settings);
         var lineInfo = (IXmlLineInfo)reader;
-        long nodes = 0;
-        var values = 0;
-        var inInstances = false;
+
+        // For each open element: its name, whether it has child elements, and the line of its first text (0: none).
+        var open = new List<(string Name, int Line, bool HasChildren, int TextLine)>();
+        bool instances = false, schemas = false, columns = false;
+        var nodes = 0;
         while (reader.Read())
         {
+            var line = lineInfo.LineNumber;
             switch (reader.NodeType)
             {
+                case XmlNodeType.Whitespace:
+                case XmlNodeType.SignificantWhitespace:
+                case XmlNodeType.EndElement when open.Count > 0:
+                    if (reader.NodeType == XmlNodeType.EndElement)
+                    {
+                        open.RemoveAt(open.Count - 1);
+                    }
+
+                    continue;
+                case XmlNodeType.Text:
+                case XmlNodeType.CDATA:
+                {
+                    // Text outside the root is an XmlException of the reader. A CDATA section is text, but it is a
+                    // node of its own in the tree, so it also counts below.
+                    var parent = open[^1];
+                    if (parent.HasChildren)
+                    {
+                        throw MixedText(parent.Name, parent.Line, line);
+                    }
+
+                    if (parent.TextLine == 0)
+                    {
+                        open[^1] = parent with { TextLine = line };
+                    }
+
+                    if (reader.NodeType == XmlNodeType.Text)
+                    {
+                        continue;
+                    }
+
+                    break;
+                }
+
                 case XmlNodeType.Element:
-                    nodes += 1 + reader.AttributeCount;
-                    if (inInstances && ++values > SimDataEncoder.MaxValues)
+                {
+                    var name = reader.LocalName;
+                    if (open.Count > 0)
                     {
-                        throw new ResourceFormatException(string.Create(CultureInfo.InvariantCulture,
-                            $"The value on line {lineInfo.LineNumber} is more than the limit of {SimDataEncoder.MaxValues:N0} values."));
+                        var parent = open[^1];
+                        if (parent.TextLine > 0)
+                        {
+                            throw MixedText(parent.Name, parent.Line, parent.TextLine);
+                        }
+
+                        open[^1] = parent with { HasChildren = true };
                     }
 
-                    if (reader.Depth == 1 && reader.LocalName == "Instances" && !reader.IsEmptyElement)
+                    CheckPlace(open, name, line, ref instances, ref schemas, ref columns);
+                    if (reader.Depth > MaxElementDepth)
                     {
-                        inInstances = true;
+                        throw StructureError($"The element <{name}> on line {line} is nested more than {SimDataEncoder.MaxDepth} levels deep below its instance.");
+                    }
+
+                    if (reader.AttributeCount > MaxAttributes)
+                    {
+                        throw StructureError($"The element <{name}> on line {line} has {reader.AttributeCount} attributes. An element of SimData XML has at most {MaxAttributes}.");
+                    }
+
+                    if (!reader.IsEmptyElement)
+                    {
+                        open.Add((name, line, false, 0));
                     }
 
                     break;
-                case XmlNodeType.EndElement:
-                    if (reader.Depth == 1)
-                    {
-                        inInstances = false;
-                    }
-
-                    break;
-                default:
-                    nodes++;
-                    break;
+                }
             }
 
-            if (nodes > MaxNodes)
+            if (++nodes > SimDataEncoder.MaxValues)
             {
-                throw new ResourceFormatException(string.Create(CultureInfo.InvariantCulture,
-                    $"The SimData XML on line {lineInfo.LineNumber} has more than {MaxNodes:N0} nodes (elements, attributes, texts and comments). That is the limit for {SimDataEncoder.MaxValues:N0} values."));
+                throw StructureError($"The node on line {line} is more than the limit of {SimDataEncoder.MaxValues:N0} elements and other nodes, the limit of values.");
             }
+        }
+    }
+
+    private static ResourceFormatException MixedText(string name, int line, int textLine) =>
+        StructureError($"The element <{name}> on line {line} holds child elements and the text on line {textLine}. An element with children can hold only white space.");
+
+    /// <summary>Refuses an element at a place where SimData XML has no such element.</summary>
+    private static void CheckPlace(List<(string Name, int Line, bool HasChildren, int TextLine)> open, string name,
+        int line, ref bool instances, ref bool schemas, ref bool columns)
+    {
+        switch (open.Count)
+        {
+            case 0:
+                if (name != "SimData")
+                {
+                    throw StructureError($"The root element on line {line} is <{name}>. It must be <SimData>.");
+                }
+
+                return;
+            case 1:
+                if (name is not ("Instances" or "Schemas"))
+                {
+                    throw StructureError($"The element <{name}> on line {line} cannot be in <SimData>. <SimData> holds one <Instances> and one <Schemas>.");
+                }
+
+                ref var seen = ref name == "Instances" ? ref instances : ref schemas;
+                if (seen)
+                {
+                    throw StructureError($"The element <{name}> on line {line} is there two times. <SimData> holds one <Instances> and one <Schemas>.");
+                }
+
+                seen = true;
+                return;
+        }
+
+        if (open[1].Name != "Schemas")
+        {
+            return;
+        }
+
+        var expected = open.Count switch { 2 => "Schema", 3 => "Columns", 4 => "Column", _ => null };
+        if (name != expected)
+        {
+            throw StructureError($"The element <{name}> on line {line} cannot be in <{open[^1].Name}>. <Schemas> holds <Schema> elements, each <Schema> one <Columns>, and <Columns> holds <Column> elements with no children.");
+        }
+
+        if (name == "Schema")
+        {
+            columns = false;
+        }
+        else if (name == "Columns")
+        {
+            if (columns)
+            {
+                throw StructureError($"The element <Columns> on line {line} is there two times. A <Schema> holds one <Columns>.");
+            }
+
+            columns = true;
         }
     }
 
@@ -137,7 +278,7 @@ public static class SimDataXml
     /// <returns>
     /// True when the XML gives back the same bytes. False when the data is not valid SimData, when it has no XML
     /// form, when the XML would give other bytes (for example another layout of the same values, or a row that many
-    /// values share), or when the XML would have more than 32 MiB (33,554,432 bytes).
+    /// values share), or when the XML would have more than 32 bytes for each byte of the data plus 64 KiB, or more than 8 MiB.
     /// </returns>
     /// <remarks>It is safe to call from many threads at once.</remarks>
     public static bool TryToExactXml(ReadOnlyMemory<byte> data, [NotNullWhen(true)] out byte[]? xml)
@@ -147,7 +288,7 @@ public static class SimDataXml
         {
             // The exact mode stops at the first row that the XML would hold two times, and at MaxExactXmlBytes.
             var result = SimDataDecoder.DecodeExact(data);
-            if (!FromXml(result).AsSpan().SequenceEqual(data.Span))
+            if (!Encode(result, checkStructure: false).AsSpan().SequenceEqual(data.Span))
             {
                 return false;
             }

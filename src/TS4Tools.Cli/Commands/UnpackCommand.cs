@@ -12,6 +12,24 @@ namespace TS4Tools.Cli.Commands;
 /// </summary>
 internal static class UnpackCommand
 {
+    /// <summary>
+    /// The size above which a SimData is converted to XML only one at a time, through <see cref="LargeSimDataGate"/>.
+    /// </summary>
+    /// <remarks>
+    /// The library allows XML of at most min(8 MiB, 32 x the data length + 64 KiB) for an exact conversion
+    /// (<c>SimDataXml.MaxExactXmlBytes</c>). Measured: a conversion allocates up to 24 times the size of its XML
+    /// (SimData of many small values; 18 times for larger values). Below this size the XML has at most
+    /// 32 x 16 KiB + 64 KiB = 576 KiB, so a conversion costs at most 24 x 576 KiB = 13.5 MiB, and the 16 conversions of
+    /// the default parallel degree at most 216 MiB. One conversion above this size costs at most 24 x 8 MiB = 192 MiB.
+    /// Together that is about 410 MiB, below the 500 MB that unpack may use for conversions. In the game of December
+    /// 2026 most SimData are smaller than this. The gate is for the whole process, so that two unpacks in one process
+    /// cannot add their costs. The library has no gate: a caller decides how many conversions run at once.
+    /// </remarks>
+    internal const int LargeSimDataBytes = 16 * 1024;
+
+    /// <summary>Lets one SimData above <see cref="LargeSimDataBytes"/> be converted at a time.</summary>
+    internal static readonly SemaphoreSlim LargeSimDataGate = new(1, 1);
+
     public static readonly CommandSpec Spec = new(
         "unpack",
         "ts4tools unpack <package> <outdir> [--force] [--parallel N] [--use-s4s-filenames]",
@@ -107,7 +125,18 @@ internal static class UnpackCommand
                     {
                         // The conversion of a large SimData takes a while and does not look at the token.
                         token.ThrowIfCancellationRequested();
-                        (names[i], data, converted[i]) = S4sName.ToFile(entries[i].Key, dups[i], data);
+                        bool large = entries[i].Key.ResourceType == S4sName.SimDataType && data.Length > LargeSimDataBytes;
+                        if (large)
+                            await LargeSimDataGate.WaitAsync(token).ConfigureAwait(false);
+                        try
+                        {
+                            (names[i], data, converted[i]) = S4sName.ToFile(entries[i].Key, dups[i], data);
+                        }
+                        finally
+                        {
+                            if (large)
+                                LargeSimDataGate.Release();
+                        }
                         // An empty resource (a deletion record of a delta build) has nothing to convert.
                         if (!converted[i] && entries[i].Key.ResourceType == S4sName.SimDataType && data.Length > 0)
                             Interlocked.Increment(ref keptSimData);
