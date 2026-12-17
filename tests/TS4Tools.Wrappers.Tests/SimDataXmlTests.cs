@@ -199,9 +199,14 @@ public class SimDataXmlTests
         var xml = $"""
             <SimData version="0x00000101" u="0x00000000">
               <Instances>
-                <I name="deep" schema="N" type="Object">{nested}</I>
+                <I name="deep" schema="R" type="Object">{nested}</I>
               </Instances>
               <Schemas>
+                <Schema name="R" schema_hash="0x00000002">
+                  <Columns>
+                    <Column name="v" type="Variant" flags="0x00000000"/>
+                  </Columns>
+                </Schema>
                 <Schema name="N" schema_hash="0x00000001">
                   <Columns>
                     <Column name="v" type="Variant" flags="0x00000000"/>
@@ -427,5 +432,514 @@ public class SimDataXmlTests
 
         // Some changes hit a value, and the result is still SimData that comes back exactly.
         exact.Should().BePositive();
+    }
+
+    // ---- The XML form that ToXml writes, built in tests (duel review round 1) ----
+
+    /// <summary>A value of a SimData document, written in the exact form that <see cref="SimDataXml.ToXml"/> gives.</summary>
+    private abstract record Value(string Type);
+
+    private sealed record Number(string NumberType, string Text) : Value(NumberType);
+
+    private sealed record Obj(string Schema, List<(string Name, Value Value)> Columns) : Value("Object");
+
+    private sealed record Vec(List<Value> Items) : Value("Vector");
+
+    private sealed record Var(uint Variant, Value? Content) : Value("Variant");
+
+    private sealed record SchemaDef(string Name, uint Hash, List<(string Name, string Type)> Columns);
+
+    private static string Document(List<(string Name, Obj Value)> instances, List<SchemaDef> schemas)
+    {
+        var xml = new StringBuilder("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<SimData version=\"0x00000101\" u=\"0x00000000\">\n");
+        if (instances.Count == 0)
+        {
+            xml.Append("  <Instances/>\n");
+        }
+        else
+        {
+            xml.Append("  <Instances>\n");
+            foreach (var (name, value) in instances)
+            {
+                xml.Append(CultureInfo.InvariantCulture, $"    <I name=\"{name}\" schema=\"{value.Schema}\" type=\"Object\"");
+                Columns(xml, value, 0, "I");
+            }
+
+            xml.Append("  </Instances>\n");
+        }
+
+        xml.Append("  <Schemas>\n");
+        foreach (var schema in schemas)
+        {
+            xml.Append(CultureInfo.InvariantCulture, $"    <Schema name=\"{schema.Name}\" schema_hash=\"0x{schema.Hash:X8}\">\n      <Columns>\n");
+            foreach (var (name, type) in schema.Columns)
+            {
+                xml.Append(CultureInfo.InvariantCulture, $"        <Column name=\"{name}\" type=\"{type}\" flags=\"0x00000000\"/>\n");
+            }
+
+            xml.Append("      </Columns>\n    </Schema>\n");
+        }
+
+        xml.Append("  </Schemas>\n</SimData>\n");
+        return xml.ToString();
+    }
+
+    private static string Indent(int depth) => new(' ', 2 * (depth + 2));
+
+    private static void Columns(StringBuilder xml, Obj value, int depth, string tag)
+    {
+        if (value.Columns.Count == 0)
+        {
+            xml.Append("/>\n");
+            return;
+        }
+
+        xml.Append(">\n");
+        foreach (var (name, column) in value.Columns)
+        {
+            Write(xml, column, depth + 1, name);
+        }
+
+        xml.Append(Indent(depth)).Append("</").Append(tag).Append(">\n");
+    }
+
+    private static void Write(StringBuilder xml, Value value, int depth, string? name)
+    {
+        var tag = value switch { Obj => "U", Vec => "L", Var => "V", _ => "T" };
+        xml.Append(Indent(depth)).Append('<').Append(tag);
+        xml.Append(name is not null ? $" name=\"{name}\"" : $" type=\"{value.Type}\"");
+        switch (value)
+        {
+            case Obj obj:
+                xml.Append(CultureInfo.InvariantCulture, $" schema=\"{obj.Schema}\"");
+                Columns(xml, obj, depth, "U");
+                break;
+            case Vec { Items.Count: 0 }:
+                xml.Append("/>\n");
+                break;
+            case Vec vec:
+                xml.Append(">\n");
+                foreach (var item in vec.Items)
+                {
+                    Write(xml, item, depth + 1, null);
+                }
+
+                xml.Append(Indent(depth)).Append("</L>\n");
+                break;
+            case Var { Content: null } variant:
+                xml.Append(CultureInfo.InvariantCulture, $" variant=\"0x{variant.Variant:X8}\"/>\n");
+                break;
+            case Var { Content: Obj obj } variant:
+                xml.Append(CultureInfo.InvariantCulture, $" variant=\"0x{variant.Variant:X8}\" schema=\"{obj.Schema}\"");
+                Columns(xml, obj, depth, "V");
+                break;
+            case Var variant:
+                xml.Append(CultureInfo.InvariantCulture, $" variant=\"0x{variant.Variant:X8}\">\n");
+                Write(xml, variant.Content!, depth + 1, null);
+                xml.Append(Indent(depth)).Append("</V>\n");
+                break;
+            case Number { Text.Length: 0 }:
+                xml.Append("/>\n");
+                break;
+            case Number number:
+                xml.Append('>').Append(number.Text).Append("</T>\n");
+                break;
+        }
+    }
+
+    private static Number Int32Value(int value) => new("Int32", value.ToString(CultureInfo.InvariantCulture));
+
+    private static void ShouldComeBack(string xml)
+    {
+        var data = ToBinary(xml);
+        Encoding.UTF8.GetString(SimDataXml.ToXml(data)).Should().Be(xml);
+        SimDataXml.TryToExactXml(data, out var exact).Should().BeTrue();
+        Encoding.UTF8.GetString(exact!).Should().Be(xml);
+    }
+
+    [Fact]
+    public void FromXml_VectorOfVectorsOfVectors_KeepsEveryCount()
+    {
+        // The items of the inner vectors are rows of the Vector table, which also holds the slot of each middle
+        // vector. 2 x 10 x 8 bytes of rows pass the first 64 bytes of the table and its doublings.
+        var outer = new Vec([]);
+        for (var i = 0; i < 2; i++)
+        {
+            var middle = new Vec([]);
+            for (var j = 0; j < 10; j++)
+            {
+                middle.Items.Add(new Vec([Int32Value((i * 100) + j), Int32Value(-j)]));
+            }
+
+            outer.Items.Add(middle);
+        }
+
+        ShouldComeBack(Document(
+            [("deep", new Obj("Root", [("v", outer)]))],
+            [new SchemaDef("Root", 1, [("v", "Vector")])]));
+    }
+
+    [Fact]
+    public void FromXml_VectorOfObjectsOfItsOwnSchema_KeepsEveryItem()
+    {
+        // The rows of the 20 children go into the table of Node, which holds the slot of the vector that lists them.
+        var children = new Vec([]);
+        for (var i = 0; i < 20; i++)
+        {
+            var grandchildren = new Vec([]);
+            for (var j = 0; j < i % 4; j++)
+            {
+                grandchildren.Items.Add(new Obj("Node", [("children", new Vec([])), ("value", Int32Value(j))]));
+            }
+
+            children.Items.Add(new Obj("Node", [("children", grandchildren), ("value", Int32Value(i))]));
+        }
+
+        ShouldComeBack(Document(
+            [("tree", new Obj("Root", [("node", new Obj("Node", [("children", children), ("value", Int32Value(-1))]))]))],
+            [
+                new SchemaDef("Root", 1, [("node", "Object")]),
+                new SchemaDef("Node", 2, [("children", "Vector"), ("value", "Int32")]),
+            ]));
+    }
+
+    [Fact]
+    public void FromXml_RandomNestedDocuments_ComeBack()
+    {
+        var random = new Random(20261218);
+        for (var i = 0; i < 60; i++)
+        {
+            var xml = new RandomDocument(random).Build();
+            try
+            {
+                ShouldComeBack(xml);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                throw new InvalidOperationException($"Document {i} does not come back:\n{xml}", ex);
+            }
+        }
+    }
+
+    /// <summary>A random document of nested vectors, objects, variants and texts.</summary>
+    private sealed class RandomDocument(Random random)
+    {
+        // Counts around 64 bytes (the start size of a table) and its doublings, for rows of 1 to 16 bytes.
+        private static readonly int[] Counts = [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 33, 63, 65, 129];
+        private static readonly string[] NumberTypes =
+            ["Boolean", "Char8", "Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64",
+                "LocalizationKey", "TableSetReference", "ResourceKey"];
+        private static readonly string[] ColumnTypes =
+            [.. NumberTypes, "String", "HashedString", "Vector", "Variant", "Object", "Vector", "Variant"];
+
+        private const int MaxDepth = 6;
+        private List<SchemaDef> _nested = [];
+        private int _values;
+
+        public string Build()
+        {
+            // Nested schemas: an Object column holds an object of a later schema, so that it ends. A vector or a
+            // variant can hold an object of any nested schema, its own included, and ends by the depth.
+            var count = random.Next(1, 5);
+            _nested = [];
+            for (var i = 0; i < count; i++)
+            {
+                _nested.Add(RandomSchema($"N{i}", 0x100u + (uint)i, allowObject: i < count - 1));
+            }
+
+            var schemas = new List<SchemaDef>();
+            var instances = new List<(string, Obj)>();
+            var instanceCount = random.Next(1, 4);
+            for (var i = 0; i < instanceCount; i++)
+            {
+                var schema = RandomSchema($"I{i}", (uint)i + 1, allowObject: true);
+                schemas.Add(schema);
+                instances.Add(($"inst{i}", Fill(schema, -1, 0)));
+            }
+
+            return Document(instances, [.. schemas, .. _nested]);
+        }
+
+        private SchemaDef RandomSchema(string name, uint hash, bool allowObject)
+        {
+            var columns = new List<(string, string)>();
+            var count = random.Next(1, 6);
+            for (var i = 0; i < count; i++)
+            {
+                string type;
+                do
+                {
+                    type = ColumnTypes[random.Next(ColumnTypes.Length)];
+                }
+                while (type == "Object" && !allowObject);
+                columns.Add(($"c{i}", type));
+            }
+
+            return new SchemaDef(name, hash, columns);
+        }
+
+        /// <summary>An object of <paramref name="schema"/>, which is nested schema <paramref name="index"/> (-1 for an instance).</summary>
+        private Obj Fill(SchemaDef schema, int index, int depth)
+        {
+            var obj = new Obj(schema.Name, []);
+            foreach (var (name, type) in schema.Columns)
+            {
+                obj.Columns.Add((name, ValueOf(type, index, depth + 1)));
+            }
+
+            return obj;
+        }
+
+        private Value ValueOf(string type, int index, int depth)
+        {
+            _values++;
+            switch (type)
+            {
+                case "Object":
+                {
+                    var next = random.Next(index + 1, _nested.Count);
+                    return Fill(_nested[next], next, depth);
+                }
+
+                case "Vector":
+                {
+                    var vector = new Vec([]);
+                    if (depth >= MaxDepth || _values > 3_000)
+                    {
+                        return vector;
+                    }
+
+                    var itemType = ItemType();
+                    var schema = random.Next(_nested.Count);
+                    var count = Counts[random.Next(Counts.Length)];
+                    for (var i = 0; i < count; i++)
+                    {
+                        vector.Items.Add(Item(itemType, schema, depth + 1));
+                    }
+
+                    return vector;
+                }
+
+                case "Variant":
+                {
+                    var variant = (uint)random.Next();
+                    if (depth >= MaxDepth || _values > 3_000 || random.Next(4) == 0)
+                    {
+                        return new Var(variant, null);
+                    }
+
+                    var itemType = ItemType();
+                    return new Var(variant, Item(itemType, random.Next(_nested.Count), depth + 1));
+                }
+
+                case "String":
+                case "HashedString":
+                    return new Number(type, RandomText());
+
+                default:
+                    return new Number(type, RandomNumber(type));
+            }
+        }
+
+        private string ItemType() => random.Next(5) switch
+        {
+            0 => "Object",
+            1 => "Vector",
+            2 => "Variant",
+            3 => "String",
+            _ => NumberTypes[random.Next(NumberTypes.Length)],
+        };
+
+        private Value Item(string type, int schema, int depth) =>
+            type == "Object" ? Fill(_nested[schema], schema, depth) : ValueOf(type, schema, depth);
+
+        private string RandomText()
+        {
+            var length = Counts[random.Next(Counts.Length)];
+            var text = new char[length];
+            for (var i = 0; i < length; i++)
+            {
+                text[i] = (char)random.Next('a', 'z' + 1);
+            }
+
+            return new string(text);
+        }
+
+        private string RandomNumber(string type)
+        {
+            var bytes = new byte[16];
+            random.NextBytes(bytes);
+            var value = BinaryPrimitives.ReadUInt64LittleEndian(bytes);
+            var c = CultureInfo.InvariantCulture;
+            return type switch
+            {
+                "Boolean" => (value & 1).ToString(c),
+                "Char8" or "UInt8" => ((byte)value).ToString(c),
+                "Int8" => ((sbyte)value).ToString(c),
+                "Int16" => ((short)value).ToString(c),
+                "UInt16" => ((ushort)value).ToString(c),
+                "Int32" => ((int)value).ToString(c),
+                "UInt32" => ((uint)value).ToString(c),
+                "Int64" => ((long)value).ToString(c),
+                "LocalizationKey" => $"0x{(uint)value:X8}",
+                "ResourceKey" => $"{(uint)value:X8}-{(uint)(value >> 32):X8}-{BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(8)):X16}",
+                _ => value.ToString(c),
+            };
+        }
+    }
+
+    [Theory]
+    [InlineData("object, then instance", true, "<U name=\"o\" schema=\"S\"><T name=\"x\">1</T></U>", "Object")]
+    [InlineData("instance, then object", false, "<U name=\"o\" schema=\"S\"><T name=\"x\">1</T></U>", "Object")]
+    [InlineData("vector item, then instance", true, "<L name=\"o\"><U type=\"Object\" schema=\"S\"><T name=\"x\">1</T></U></L>", "Vector")]
+    [InlineData("instance, then vector item", false, "<L name=\"o\"><U type=\"Object\" schema=\"S\"><T name=\"x\">1</T></U></L>", "Vector")]
+    [InlineData("variant, then instance", true, "<V name=\"o\" variant=\"0x00000001\" schema=\"S\"><T name=\"x\">1</T></V>", "Variant")]
+    [InlineData("instance, then variant", false, "<V name=\"o\" variant=\"0x00000001\" schema=\"S\"><T name=\"x\">1</T></V>", "Variant")]
+    public void FromXml_NestedObjectWithTheSchemaOfAnInstance_IsRefused(string order, bool nestedFirst, string value, string type)
+    {
+        // Every row of the table of an instance is an instance, so a nested object of that schema would come back as
+        // one more instance.
+        var holder = $"<I name=\"holder\" schema=\"R\" type=\"Object\">\n{value}\n</I>";
+        var instance = "<I name=\"one\" schema=\"S\" type=\"Object\">\n<T name=\"x\">2</T>\n</I>";
+        var xml = $"""
+            <SimData version="0x00000101" u="0x00000000">
+              <Instances>
+            {(nestedFirst ? holder : instance)}
+            {(nestedFirst ? instance : holder)}
+              </Instances>
+              <Schemas>
+                <Schema name="R" schema_hash="0x00000001">
+                  <Columns>
+                    <Column name="o" type="{type}" flags="0x00000000"/>
+                  </Columns>
+                </Schema>
+                <Schema name="S" schema_hash="0x00000002">
+                  <Columns>
+                    <Column name="x" type="Int32" flags="0x00000000"/>
+                  </Columns>
+                </Schema>
+              </Schemas>
+            </SimData>
+            """;
+
+        var act = () => ToBinary(xml);
+
+        var message = act.Should().Throw<ResourceFormatException>(order).Which.Message;
+        message.Should().Contain("'S'").And.Contain("'one'").And.MatchRegex(@"line \d+");
+    }
+
+    /// <summary>
+    /// A small SimData whose rows many references share: a chain of <paramref name="length"/> Node rows, where the
+    /// vector of each row lists the next three rows. Each row holds a text of <paramref name="labelLength"/> letters.
+    /// The XML holds each row once for each reference, so it grows by a factor of about 1.8 for each row.
+    /// </summary>
+    private static byte[] SharedRows(int length, int labelLength)
+    {
+        Value Chain(int i) => new Obj("Node",
+        [
+            ("kids", i + 1 < length ? new Vec([Chain(i + 1)]) : new Vec([])),
+            ("label", new Number("String", new string('x', labelLength))),
+        ]);
+
+        var data = ToBinary(Document(
+            [("root", new Obj("Root", [("kids", new Vec([Chain(0)]))]))],
+            [
+                new SchemaDef("Root", 1, [("kids", "Vector")]),
+                new SchemaDef("Node", 2, [("kids", "Vector"), ("label", "String")]),
+            ]));
+
+        // Find the table of Node rows by its row count, and give the vector of each row 3 items.
+        var tableCount = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(12));
+        for (var i = 0; i < tableCount; i++)
+        {
+            var entry = 32 + (28 * i);
+            if (BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(entry + 24)) != length)
+                continue;
+
+            var rowSize = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(entry + 16));
+            var rows = entry + 20 + BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(entry + 20));
+            for (var row = 0; row + 3 < length; row++)
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(rows + (row * rowSize) + 4), 3);
+            }
+
+            return data;
+        }
+
+        throw new InvalidOperationException("The table of Node rows was not found.");
+    }
+
+    [Fact]
+    public void TryToExactXml_SharedRows_IsFalseFast()
+    {
+        var data = SharedRows(28, 0);
+        data.Length.Should().BeLessThan(2_000);
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        var exact = SimDataXml.TryToExactXml(data, out var xml);
+        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+
+        exact.Should().BeFalse();
+        xml.Should().BeNull();
+        allocated.Should().BeLessThan(1024 * 1024);
+        var act = () => SimDataDecoder.DecodeExact(data);
+        act.Should().Throw<ResourceFormatException>().WithMessage("*two times*");
+    }
+
+    [Theory]
+    [InlineData(0, "*limit of*")]
+    [InlineData(1_000, "*limit of 104,857,600 bytes*")]
+    public void ToXml_SharedRowsPastTheLimits_Throws(int labelLength, string message)
+    {
+        var data = SharedRows(28, labelLength);
+
+        var act = () => SimDataXml.ToXml(data);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage(message);
+    }
+
+    [Theory]
+    [InlineData(-1_000, true)]
+    [InlineData(1, false)]
+    public void TryToExactXml_XmlLargerThanTheLimit_StaysBinary(int textAboveLimit, bool exact)
+    {
+        // One text that makes the XML a little smaller or larger than the limit of the exact XML.
+        var text = new string('a', SimDataXml.MaxExactXmlBytes + textAboveLimit);
+        var xml = Document(
+            [("big", new Obj("S", [("t", new Number("String", text))]))],
+            [new SchemaDef("S", 1, [("t", "String")])]);
+        var data = ToBinary(xml);
+
+        SimDataXml.TryToExactXml(data, out var result).Should().Be(exact);
+
+        if (exact)
+        {
+            result!.Length.Should().Be(Encoding.UTF8.GetByteCount(xml));
+        }
+        else
+        {
+            result.Should().BeNull();
+            SimDataXml.ToXml(data).Length.Should().BeGreaterThan(SimDataXml.MaxExactXmlBytes);
+        }
+    }
+
+    [Fact]
+    public void FromXml_MoreElementsThanValues_StopsBeforeTheTree()
+    {
+        // 4,000,001 empty elements below <Instances>: 16 MB of text. As a tree they would take about 400 MB.
+        var xml = new StringBuilder("<SimData version=\"0x00000101\" u=\"0x00000000\">\n<Instances>\n");
+        xml.Insert(xml.Length, "<a/>", SimDataEncoder.MaxValues + 1);
+        xml.Append("\n</Instances>\n<Schemas/>\n</SimData>\n");
+        var bytes = Encoding.UTF8.GetBytes(xml.ToString());
+        xml.Clear();
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        var act = () => SimDataXml.FromXml(bytes);
+
+        var error = act.Should().Throw<ResourceFormatException>().Which.Message;
+        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+
+        error.Should().Be("The value on line 3 is more than the limit of 4,000,000 values.");
+        allocated.Should().BeLessThan(16L * 1024 * 1024);
     }
 }

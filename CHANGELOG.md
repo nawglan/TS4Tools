@@ -508,7 +508,7 @@ Command-line tool (`ts4tools`), Sims 4 Studio (S4S) file names:
   types that S4S exports. A resource without a name has no `<name>` part, and a long name is cut so that the file name
   has 255 bytes at most. SimData files take the same form with the first table name as `<name>` and the extension of
   their type. `unpack` writes a SimData resource as S4S XML (`.SimData.xml`) when that XML gives back exactly the same
-  bytes. Other SimData keeps its binary data and the name `.SimData.data`, and a `note:` line on stderr gives the count.
+  bytes and has at most 32 MiB. Other SimData keeps its binary data and the name `.SimData.data`, and a `note:` line on stderr gives the count.
   Empty SimData is not in that count. A type that is not in the table keeps the `_` form.
 - `extract --use-s4s-filenames` makes `<file>` optional and writes the resource under the same name in the current
   directory. It does not overwrite a file that has that name. It follows the same rule for SimData as `unpack`.
@@ -520,7 +520,9 @@ Command-line tool (`ts4tools`), Sims 4 Studio (S4S) file names:
   that S4S exports, to the binary form that the game reads. 0.5.0 stored the text. `pack` converts a file that is new
   or edited, and a file that the manifest marks as converted by `unpack`. Both write a `note:` line with the count.
   XML that cannot be converted stops the command before it writes a package, and the error names the file and the line.
-  `pack` stores a file that is not edited and that the package held as XML text already as it is.
+  `pack` stores a file that is not edited and that the package held as XML text already as it is. A file that the
+  manifest marks as converted must hold SimData XML or binary SimData (it starts with `DATA`); anything else, an empty
+  file included, stops `pack` with an error that names the file.
 - The XML that S4S exports has rounded decimals, so a package built from an S4S export can differ from the game in the
   last digits. The XML of `unpack` keeps every digit.
 - `manifest.json` has `"form": "simdata-xml"` for each SimData file that `unpack` converted, and `formatVersion` 2 when

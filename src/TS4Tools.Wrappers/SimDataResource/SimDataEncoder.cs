@@ -111,6 +111,11 @@ internal static class SimDataEncoder
     private readonly record struct Reference(int Position, Table Target, int TargetPosition);
 
     /// <summary>A table: the rows of one type, or of one schema for objects.</summary>
+    /// <remarks>
+    /// <see cref="Add"/> can move the bytes of the table to a larger array. So the table gives no span of its bytes
+    /// to keep: each write takes a position and finds the current array, also after rows were added to this table
+    /// or to another one.
+    /// </remarks>
     private sealed class Table(SimDataType type, Schema? schema, int rowSize)
     {
         private byte[] _data = new byte[64];
@@ -121,6 +126,9 @@ internal static class SimDataEncoder
 
         /// <summary>The name of the table. Only the table of an instance has one.</summary>
         public string? Name { get; set; }
+
+        /// <summary>The line of the first object inside a value that has a row in this table, or 0 for none.</summary>
+        public int NestedLine { get; set; }
 
         public int RowCount { get; set; }
         public int Length { get; private set; }
@@ -152,7 +160,13 @@ internal static class SimDataEncoder
             return position;
         }
 
-        public Span<byte> At(int position, int count) => _data.AsSpan(position, count);
+        public void Write(int position, ReadOnlySpan<byte> bytes) => bytes.CopyTo(_data.AsSpan(position, bytes.Length));
+
+        public void WriteUInt32(int position, uint value) =>
+            BinaryPrimitives.WriteUInt32LittleEndian(_data.AsSpan(position, 4), value);
+
+        public void WriteInt32(int position, int value) =>
+            BinaryPrimitives.WriteInt32LittleEndian(_data.AsSpan(position, 4), value);
     }
 
     /// <summary>Builds the tables of one document and writes them.</summary>
@@ -263,7 +277,7 @@ internal static class SimDataEncoder
                     + "'Object'.");
             }
 
-            var (table, position) = AddRow(SimDataType.Object, RequiredAttribute(instance, "schema"), instance);
+            var (table, position) = AddRow(SimDataType.Object, RequiredAttribute(instance, "schema"), instance, name);
             if (table.Name is not null && table.Name != name)
             {
                 throw Error($"The instance '{name}' on line {Line(instance)} has the schema of the instance "
@@ -294,8 +308,17 @@ internal static class SimDataEncoder
                 ? schema
                 : throw Error($"The schema '{name}' on line {Line(element)} does not exist.");
 
-        /// <summary>Adds an empty row to the table of the type, or of the schema for an object.</summary>
-        private (Table Table, int Position) AddRow(SimDataType type, string? schemaName, XElement element)
+        /// <summary>
+        /// Adds an empty row to the table of the type, or of the schema for an object. <paramref name="instance"/> is
+        /// the name of an instance, or null for an object inside a value.
+        /// </summary>
+        /// <remarks>
+        /// The table of an instance gets its name, and the reader shows every row of a named table as an instance.
+        /// So an object inside a value cannot have the schema of an instance: it would come back as one more
+        /// instance. No SimData of the game of December 2026 or of the mods that were checked has such an object.
+        /// </remarks>
+        private (Table Table, int Position) AddRow(SimDataType type, string? schemaName, XElement element,
+            string? instance = null)
         {
             Table? table;
             if (type == SimDataType.Object)
@@ -308,6 +331,28 @@ internal static class SimDataEncoder
                     table = new Table(type, schema, schema.RowSize);
                     _objectTables.Add(schema, table);
                     _objectOrder.Add(table);
+                }
+
+                if (instance is not null && table.NestedLine > 0)
+                {
+                    throw Error($"The instance '{instance}' on line {Line(element)} has the schema '{schema.Name}' "
+                        + $"of the object on line {table.NestedLine}, which is inside a value. An object inside a "
+                        + "value cannot have the schema of an instance.");
+                }
+
+                if (instance is null)
+                {
+                    if (table.Name is not null)
+                    {
+                        throw Error($"The object on line {Line(element)} has the schema '{schema.Name}' of the "
+                            + $"instance '{table.Name}'. An object inside a value cannot have the schema of an "
+                            + "instance.");
+                    }
+
+                    if (table.NestedLine == 0)
+                    {
+                        table.NestedLine = Line(element);
+                    }
                 }
             }
             else
@@ -432,12 +477,12 @@ internal static class SimDataEncoder
                     var bytes = Encoding.UTF8.GetBytes(text);
                     Reserve(bytes.Length + 1L, element);
                     var textPosition = characters.Add(bytes.Length + 1);
-                    bytes.CopyTo(characters.At(textPosition, bytes.Length));
+                    characters.Write(textPosition, bytes);
                     characters.RowCount += bytes.Length + 1;
                     table.References.Add(new Reference(position, characters, textPosition));
                     if (type == SimDataType.HashedString)
                     {
-                        BinaryPrimitives.WriteUInt32LittleEndian(table.At(position + 4, 4), FnvHash.Fnv32Lower(text));
+                        table.WriteUInt32(position + 4, FnvHash.Fnv32Lower(text));
                     }
 
                     break;
@@ -446,7 +491,7 @@ internal static class SimDataEncoder
                 default:
                     CheckName(element, "T");
                     CheckText(element);
-                    WriteNumber(type, element, table.At(position, SimDataTypes.Size(type)));
+                    WriteNumber(type, element, table, position);
                     break;
             }
         }
@@ -454,10 +499,9 @@ internal static class SimDataEncoder
         private void FillVector(XElement element, Table table, int position, int depth)
         {
             var items = element.Elements().ToList();
-            var slot = table.At(position, 8);
             if (items.Count == 0)
             {
-                BinaryPrimitives.WriteUInt32LittleEndian(slot, NullOffset);
+                table.WriteUInt32(position, NullOffset);
                 return;
             }
 
@@ -498,7 +542,7 @@ internal static class SimDataEncoder
             }
 
             table.References.Add(new Reference(position, rows[0].Table, rows[0].Position));
-            BinaryPrimitives.WriteInt32LittleEndian(slot[4..], items.Count);
+            table.WriteInt32(position + 4, items.Count);
             for (var i = 0; i < items.Count; i++)
             {
                 FillRow(type, items[i], rows[i].Table, rows[i].Position, depth + 1);
@@ -507,9 +551,8 @@ internal static class SimDataEncoder
 
         private void FillVariant(XElement element, Table table, int position, int depth)
         {
-            var slot = table.At(position, 8);
-            BinaryPrimitives.WriteUInt32LittleEndian(slot, NullOffset);
-            BinaryPrimitives.WriteUInt32LittleEndian(slot[4..], HexAttribute(element, "variant"));
+            table.WriteUInt32(position, NullOffset);
+            table.WriteUInt32(position + 4, HexAttribute(element, "variant"));
 
             // A variant with a schema holds an object, and its children are the columns of that object.
             var schema = element.Attribute("schema")?.Value;
@@ -556,8 +599,11 @@ internal static class SimDataEncoder
             }
         }
 
-        private static void WriteNumber(SimDataType type, XElement element, Span<byte> slot)
+        private static void WriteNumber(SimDataType type, XElement element, Table table, int position)
         {
+            // The value is built in a buffer of its own and then copied to the row.
+            Span<byte> slot = stackalloc byte[16];
+            slot = slot[..SimDataTypes.Size(type)];
             var text = element.Value.Trim();
             var valid = type switch
             {
@@ -582,6 +628,8 @@ internal static class SimDataEncoder
             {
                 throw Error($"The value '{text}' on line {Line(element)} is not a valid {type}.{Hint(type)}");
             }
+
+            table.Write(position, slot);
         }
 
         private static string Hint(SimDataType type) => type switch

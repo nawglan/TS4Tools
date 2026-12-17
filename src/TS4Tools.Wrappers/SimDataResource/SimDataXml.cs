@@ -11,6 +11,25 @@ namespace TS4Tools.Wrappers;
 public static class SimDataXml
 {
     /// <summary>
+    /// The largest XML text, in bytes, that <see cref="TryToExactXml"/> gives. Larger SimData stays binary.
+    /// </summary>
+    /// <remarks>
+    /// The largest XML of a SimData of the game of December 2026 (324,785 SimData in all packages below the game
+    /// folder) has 3,219,556 bytes. The largest of 10,025 SimData of mods has 152,757 bytes. The limit is more than 10
+    /// times the largest. It keeps the memory of a conversion low: a check of a valid SimData of 3 MB gave 87 MB of XML
+    /// and took 1.7 GB of memory, because <see cref="FromXml"/> reads the whole XML to check it.
+    /// <see cref="ToXml"/> keeps the limit of <see cref="PackageLimits.MaxResourceSize"/>.
+    /// </remarks>
+    internal const int MaxExactXmlBytes = 32 * 1024 * 1024;
+
+    /// <summary>
+    /// The largest number of nodes (elements, attributes, texts, comments and the like) of a document that
+    /// <see cref="FromXml"/> reads. A value is one element with at most three attributes, one text and the white space
+    /// before it, so a document with <see cref="SimDataEncoder.MaxValues"/> values and its schemas fits.
+    /// </summary>
+    internal const int MaxNodes = 6 * SimDataEncoder.MaxValues;
+
+    /// <summary>
     /// Converts SimData XML to the binary form that the game reads.
     /// </summary>
     /// <param name="xml">The XML text, in any encoding that its byte order mark or declaration names.</param>
@@ -29,9 +48,9 @@ public static class SimDataXml
         XDocument document;
         try
         {
-            using var stream = MemoryMarshal.TryGetArray(xml, out var segment)
-                ? new MemoryStream(segment.Array!, segment.Offset, segment.Count, writable: false)
-                : new MemoryStream(xml.ToArray(), writable: false);
+            var bytes = MemoryMarshal.TryGetArray(xml, out var segment) ? segment : new ArraySegment<byte>(xml.ToArray());
+            CheckSize(bytes, settings);
+            using var stream = new MemoryStream(bytes.Array!, bytes.Offset, bytes.Count, writable: false);
             using var reader = XmlReader.Create(stream, settings);
             document = XDocument.Load(reader, LoadOptions.SetLineInfo | LoadOptions.PreserveWhitespace);
         }
@@ -41,6 +60,61 @@ public static class SimDataXml
         }
 
         return SimDataEncoder.Encode(document);
+    }
+
+    /// <summary>
+    /// Counts the nodes of the document with a reader that builds no tree, and stops a document that is too large
+    /// before <see cref="XDocument"/> builds the tree: 100 MB of <c>&lt;a/&gt;</c> took 2.4 GB as a tree. Each element
+    /// below <c>&lt;Instances&gt;</c> is a value, which the encoder counts against
+    /// <see cref="SimDataEncoder.MaxValues"/>. This check counts them as the encoder does, so it refuses no document
+    /// that the encoder takes, and the other nodes against <see cref="MaxNodes"/>.
+    /// </summary>
+    /// <exception cref="XmlException">The text is not XML.</exception>
+    /// <exception cref="ResourceFormatException">The document has too many values or nodes.</exception>
+    private static void CheckSize(ArraySegment<byte> xml, XmlReaderSettings settings)
+    {
+        using var stream = new MemoryStream(xml.Array!, xml.Offset, xml.Count, writable: false);
+        using var reader = XmlReader.Create(stream, settings);
+        var lineInfo = (IXmlLineInfo)reader;
+        long nodes = 0;
+        var values = 0;
+        var inInstances = false;
+        while (reader.Read())
+        {
+            switch (reader.NodeType)
+            {
+                case XmlNodeType.Element:
+                    nodes += 1 + reader.AttributeCount;
+                    if (inInstances && ++values > SimDataEncoder.MaxValues)
+                    {
+                        throw new ResourceFormatException(string.Create(CultureInfo.InvariantCulture,
+                            $"The value on line {lineInfo.LineNumber} is more than the limit of {SimDataEncoder.MaxValues:N0} values."));
+                    }
+
+                    if (reader.Depth == 1 && reader.LocalName == "Instances" && !reader.IsEmptyElement)
+                    {
+                        inInstances = true;
+                    }
+
+                    break;
+                case XmlNodeType.EndElement:
+                    if (reader.Depth == 1)
+                    {
+                        inInstances = false;
+                    }
+
+                    break;
+                default:
+                    nodes++;
+                    break;
+            }
+
+            if (nodes > MaxNodes)
+            {
+                throw new ResourceFormatException(string.Create(CultureInfo.InvariantCulture,
+                    $"The SimData XML on line {lineInfo.LineNumber} has more than {MaxNodes:N0} nodes (elements, attributes, texts and comments). That is the limit for {SimDataEncoder.MaxValues:N0} values."));
+            }
+        }
     }
 
     /// <summary>
@@ -62,7 +136,8 @@ public static class SimDataXml
     /// <param name="xml">The XML text when the result is true, else null.</param>
     /// <returns>
     /// True when the XML gives back the same bytes. False when the data is not valid SimData, when it has no XML
-    /// form, or when the XML would give other bytes (for example another layout of the same values).
+    /// form, when the XML would give other bytes (for example another layout of the same values, or a row that many
+    /// values share), or when the XML would have more than 32 MiB (33,554,432 bytes).
     /// </returns>
     /// <remarks>It is safe to call from many threads at once.</remarks>
     public static bool TryToExactXml(ReadOnlyMemory<byte> data, [NotNullWhen(true)] out byte[]? xml)
@@ -70,7 +145,8 @@ public static class SimDataXml
         xml = null;
         try
         {
-            var result = ToXml(data);
+            // The exact mode stops at the first row that the XML would hold two times, and at MaxExactXmlBytes.
+            var result = SimDataDecoder.DecodeExact(data);
             if (!FromXml(result).AsSpan().SequenceEqual(data.Span))
             {
                 return false;

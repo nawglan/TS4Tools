@@ -37,7 +37,21 @@ internal static class SimDataDecoder
     /// <exception cref="ResourceFormatException">
     /// The data is not valid SimData, it holds a value that the XML form cannot hold, or it passes a limit.
     /// </exception>
-    public static byte[] Decode(ReadOnlyMemory<byte> data) => new Reader(data).Read();
+    public static byte[] Decode(ReadOnlyMemory<byte> data) => new Reader(data, exact: false).Read();
+
+    /// <summary>
+    /// Converts binary SimData to XML text, as <see cref="Decode"/> does, for data that the XML can give back
+    /// exactly. It stops with <see cref="ResourceFormatException"/> as soon as the XML cannot give back the data:
+    /// when a row or a text is reached a second time, because the encoder writes each value of the XML in a row of its
+    /// own, or when the XML text passes <see cref="SimDataXml.MaxExactXmlBytes"/>.
+    /// </summary>
+    /// <remarks>
+    /// Many references to the same rows are valid SimData, and <see cref="Decode"/> writes each of them. A small file
+    /// can so give XML text up to <see cref="MaxXmlBytes"/> (a file of 21 KB took 1.7 GB of memory and 6 seconds). For
+    /// <see cref="SimDataXml.TryToExactXml"/> such text is of no use, because its answer would be false. No SimData of
+    /// the game of December 2026 or of the mods that were checked shares a row or a text.
+    /// </remarks>
+    public static byte[] DecodeExact(ReadOnlyMemory<byte> data) => new Reader(data, exact: true).Read();
 
     private static ResourceFormatException Error(string message) => new(message);
 
@@ -79,11 +93,14 @@ internal static class SimDataDecoder
         public int End => Start + (RowSize * RowCount);
     }
 
-    private sealed class Reader(ReadOnlyMemory<byte> memory)
+    private sealed class Reader(ReadOnlyMemory<byte> memory, bool exact)
     {
         private readonly ReadOnlyMemory<byte> _memory = memory;
         private readonly Dictionary<int, string> _names = [];
-        private readonly Output _output = new();
+        private readonly Output _output = new(exact ? SimDataXml.MaxExactXmlBytes : MaxXmlBytes);
+
+        // In the exact mode: the bytes of the rows and texts that the XML holds already.
+        private readonly BitArray? _reached = exact ? new BitArray(memory.Length) : null;
         private Table[] _tables = [];
 
         // The tables that hold at least one byte, sorted by position, to find the table of an offset.
@@ -396,6 +413,30 @@ internal static class SimDataDecoder
             }
         }
 
+        /// <summary>
+        /// In the exact mode, records that the XML holds the <paramref name="length"/> bytes at
+        /// <paramref name="position"/>, and stops when it holds one of them already. A row of no bytes is not recorded:
+        /// the encoder gives each object of a schema with no columns the same position.
+        /// </summary>
+        private void Reach(int position, long length, string what)
+        {
+            if (_reached is null || length <= 0)
+            {
+                return;
+            }
+
+            for (var i = position; i < position + length; i++)
+            {
+                if (_reached[i])
+                {
+                    throw Error($"The {what} at 0x{Hex(position)} holds bytes that another value of the SimData holds "
+                        + "too. The XML would hold them two times and would not give back the same data.");
+                }
+
+                _reached[i] = true;
+            }
+        }
+
         private void WriteInstances()
         {
             // Only the table of an instance has a name. Its rows are the instances, in table order.
@@ -420,6 +461,7 @@ internal static class SimDataDecoder
                     }
 
                     CountValue(0);
+                    Reach(table.Start + (row * table.RowSize), table.RowSize, "instance");
                     _output.Indent(2);
                     _output.Raw("<I name=\""u8);
                     _output.Attribute(name);
@@ -498,6 +540,7 @@ internal static class SimDataDecoder
                 {
                     var target = RequiredOffset(position, "object offset");
                     var schema = ObjectSchema(FindTable(target, "object offset"));
+                    Reach(target, schema.RowSize, "object");
                     _output.Raw(" schema=\""u8);
                     _output.Attribute(schema.Name);
                     _output.Raw("\""u8);
@@ -523,6 +566,7 @@ internal static class SimDataDecoder
                     }
 
                     var text = Text(target, "text");
+                    Reach(target, Encoding.UTF8.GetByteCount(text) + 1L, "text");
                     if (text.Length == 0)
                     {
                         _output.Raw("/>\n"u8);
@@ -574,6 +618,7 @@ internal static class SimDataDecoder
                     + $"0x{Hex(position)} do not fit in their table.");
             }
 
+            Reach(target, count * (long)table.RowSize, "vector");
             _output.Raw(">\n"u8);
             for (var i = 0; i < count; i++)
             {
@@ -598,6 +643,7 @@ internal static class SimDataDecoder
             // A variant that holds an object has its schema and the columns of the object as children. A variant
             // that holds another value has that value as its one child.
             var table = FindTable(target, "variant offset");
+            Reach(target, table.RowSize, "variant value");
             if (table.Schema is { } schema)
             {
                 _output.Raw(" schema=\""u8);
@@ -753,7 +799,7 @@ internal static class SimDataDecoder
     /// <c>XmlWriter</c> is not used: it ends an empty element with <c>" /&gt;"</c>, and Sims 4 Studio writes
     /// <c>"/&gt;"</c> with no space.
     /// </remarks>
-    private sealed class Output
+    private sealed class Output(int maxBytes)
     {
         private byte[] _buffer = new byte[4096];
         private int _length;
@@ -762,14 +808,14 @@ internal static class SimDataDecoder
 
         private Span<byte> Reserve(int count)
         {
-            if (count > MaxXmlBytes - _length)
+            if (count > maxBytes - _length)
             {
-                throw Error($"The XML text of the SimData would be larger than the limit of {MaxXmlBytes.ToString("N0", CultureInfo.InvariantCulture)} bytes.");
+                throw Error($"The XML text of the SimData would be larger than the limit of {maxBytes.ToString("N0", CultureInfo.InvariantCulture)} bytes.");
             }
 
             if (_length + count > _buffer.Length)
             {
-                var size = (int)Math.Min(MaxXmlBytes, Math.Max(_length + (long)count, 2L * _buffer.Length));
+                var size = (int)Math.Min(maxBytes, Math.Max(_length + (long)count, 2L * _buffer.Length));
                 Array.Resize(ref _buffer, size);
             }
 

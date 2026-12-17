@@ -26,7 +26,7 @@ Throwaway scripts checked the rules below on 2026-12-17.
 
 - `pack` and `replace` convert SimData XML to binary. They refuse it today.
 - `unpack --use-s4s-filenames` writes SimData as `<T>!<G>!<I>[.<n>][.<name>].SimData.xml`. If the XML would not give back
-  the same bytes, the file keeps the binary data and the name `.SimData.data`. So an unpack and a pack change no
+  the same bytes, or if it would have more than 32 MiB, the file keeps the binary data and the name `.SimData.data`. So an unpack and a pack change no
   resource that the user did not edit. One `note:` line on stderr counts the SimData that stayed binary.
 - `extract --use-s4s-filenames` without `<file>` follows the same rule. `unpack` without the option, and `extract` with
   `<file>`, give the raw bytes.
@@ -109,6 +109,14 @@ The text of a value is decimal, `0x%08X` for a LocalizationKey, `TTTTTTTT-GGGGGG
 - The converter reads at most 4,000,000 values and 64 nested levels, so that a damaged or hostile file cannot use all
   memory or loop. `unpack` keeps such a file binary.
 - Two instances with the same schema must have the same name, because a table has one name.
+- An object inside a value (a column, a vector item or a variant) cannot have the schema of an instance, because every
+  row of the table of an instance comes back as an instance. No SimData of the game or of the checked mods has one.
+- `TryToExactXml` keeps SimData binary when its XML would have more than 32 MiB (33,554,432 bytes). The largest XML of a
+  game SimData has 3,219,556 bytes. It also keeps SimData binary when two values share a row or a text, because the
+  XML would hold them two times and give other bytes. `FromXml` counts the elements and other nodes of a document
+  before it builds the tree, and refuses more than 4,000,000 values or 24,000,000 nodes.
+- For a manifest entry with `"form": "simdata-xml"`, `pack` refuses a file that is neither SimData XML nor binary
+  SimData (it starts with `DATA`), for example an empty file.
 - A missing column, an unknown column, a value out of range, and a vector with items of two types are errors. The tool
   does not guess a value.
 - The real-data tests find the S4S export through the new variable `TS4TOOLS_S4S_TUNING` and skip without it.

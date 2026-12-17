@@ -218,6 +218,23 @@ public class SimDataXmlCliTests
         (await ResourceOfAsync(scratch, repacked)).Should().Equal(binary);
     }
 
+    [Theory]
+    [InlineData("garbage")]
+    [InlineData("")]
+    [InlineData("SimData version=\"0x00000101\"")]
+    public async Task Pack_ConvertedEntryWithNeitherXmlNorBinary_IsRefused_AndWritesNoPackage(string text)
+    {
+        using var scratch = new Scratch();
+        string dir = await UnpackAsync(scratch, await SamplePackageAsync(scratch), "--use-s4s-filenames");
+        await File.WriteAllTextAsync(Path.Combine(dir, "resources", XmlName), text);
+
+        string output = scratch.PathOf("new.package");
+        var run = await CliRunner.RunAsync("pack", dir, output);
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain("resources/" + XmlName + ": ").And.Contain("SimData XML").And.Contain("DATA");
+        File.Exists(output).Should().BeFalse();
+    }
+
     [Fact]
     public async Task Pack_BrokenXml_NamesFileAndLine_AndWritesNoPackage()
     {

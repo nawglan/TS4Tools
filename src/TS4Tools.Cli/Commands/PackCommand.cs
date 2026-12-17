@@ -111,6 +111,8 @@ internal static class PackCommand
                 // text. Without a hash, nothing says that the file is unchanged.
                 if (!unchanged || res.Form == ManifestResource.SimDataXmlForm)
                 {
+                    if (res.Form == ManifestResource.SimDataXmlForm)
+                        CheckConvertedFile(key, data, res.File);
                     byte[] stored = ToResourceData(key, data, res.File);
                     if (!ReferenceEquals(stored, data)) converted++;
                     data = stored;
@@ -222,6 +224,20 @@ internal static class PackCommand
         {
             throw new CliException($"{file}: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// Checks the file of a manifest entry that <c>unpack</c> converted to XML. Such a file must still be SimData XML,
+    /// or binary SimData (it starts with <c>DATA</c>), which is stored as it is. Anything else (an empty file, text that
+    /// is not XML) would be stored as a resource that the game cannot read, so it stops the <c>pack</c>.
+    /// </summary>
+    /// <exception cref="CliException">The file is neither SimData XML nor binary SimData.</exception>
+    internal static void CheckConvertedFile(ResourceKey key, byte[] data, string file)
+    {
+        if (S4sName.IsSimDataXml(key, data) || data.AsSpan().StartsWith("DATA"u8)) return;
+        throw new CliException($"{file}: the manifest marks this file as SimData XML, but it holds neither SimData XML " +
+                               "nor binary SimData. It must hold the XML (starting with '<') or the binary data " +
+                               "(starting with 'DATA').");
     }
 
     /// <exception cref="CliException">File larger than a package resource may be.</exception>

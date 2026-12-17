@@ -244,7 +244,7 @@ if (SimDataXml.TryToExactXml(binary, out byte[]? xml))
 }
 else
 {
-    // No exact XML form (or not SimData): keep the binary data.
+    // No exact XML form, XML larger than 32 MiB, or not SimData: keep the binary data.
 }
 ```
 
@@ -543,8 +543,8 @@ resource type (for example `BuffTuning`), from a fixed table of the types that S
 table keeps the `_` form above.
 
 SimData files take `<name>` from the first table name that is not empty, and `<factory>` is `SimData`. `unpack` writes
-the file as S4S XML (`.SimData.xml`) when that XML gives back exactly the same bytes. Otherwise the file keeps the binary
-data and the name `.SimData.data`, and a `note:` line on stderr gives the count. Empty SimData (entries that mark a
+the file as S4S XML (`.SimData.xml`) when that XML gives back exactly the same bytes and has at most 32 MiB (33,554,432
+bytes; the largest XML of a game SimData has 3.2 MB). Otherwise the file keeps the binary data and the name `.SimData.data`, and a `note:` line on stderr gives the count. Empty SimData (entries that mark a
 deleted resource) also stays as it is and is not in that count.
 
 The manifest holds the names that `unpack` wrote (`file`), so `pack` gives back the original package.
@@ -577,7 +577,7 @@ Manifest (formatVersion 1; version 2 when it lists a converted SimData file, see
   a Sims 4 Studio name `<T>!<G>!<I>[.<n>][.<name>][.<factory>].<ext>`), and they are compressed by default (`--no-compress-new` stores them raw).
 - Files in subfolders of `resources/` are not read. An S4S export has one folder for each type, so copy the files out of these folders.
 - Two added files with the same key and the same `.<n>` (for example `x.xml` and its copy `x.xml.bak`) are both added, with a warning.
-- A SimData file (type `0x545AC67A`) that holds XML text is converted to the binary form that the game reads. This is done for a file that is new or edited, and for a manifest entry with `"form": "simdata-xml"` (a file that `unpack` converted). `pack` writes a `note:` line with the count. XML that cannot be converted stops the `pack` before it writes a package, and the error names the file and the line. An unedited file that the package held as XML text already has no `form` and is stored as it is.
+- A SimData file (type `0x545AC67A`) that holds XML text is converted to the binary form that the game reads. This is done for a file that is new or edited, and for a manifest entry with `"form": "simdata-xml"` (a file that `unpack` converted). The file of such an entry must hold SimData XML, or binary SimData (it starts with `DATA`), which is stored as it is; anything else, an empty file included, stops the `pack` with an error that names the file. `pack` writes a `note:` line with the count. XML that cannot be converted stops the `pack` before it writes a package, and the error names the file and the line. An unedited file that the package held as XML text already has no `form` and is stored as it is.
 - A manifest that lists a converted file has `formatVersion` 2, and the entry has `"form": "simdata-xml"`. An older tool refuses such a manifest. Without a converted file the manifest stays version 1.
 - The XML that S4S exports has rounded decimals, so a package built from an S4S export can differ from the game in the last digits. The XML of `unpack` keeps every digit.
 - Manifest entries whose file is missing are dropped, with a warning.

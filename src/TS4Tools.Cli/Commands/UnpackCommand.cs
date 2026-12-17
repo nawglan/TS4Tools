@@ -105,6 +105,8 @@ internal static class UnpackCommand
                     // Each index is written by one iteration only, so the arrays need no lock.
                     if (s4sNames)
                     {
+                        // The conversion of a large SimData takes a while and does not look at the token.
+                        token.ThrowIfCancellationRequested();
                         (names[i], data, converted[i]) = S4sName.ToFile(entries[i].Key, dups[i], data);
                         // An empty resource (a deletion record of a delta build) has nothing to convert.
                         if (!converted[i] && entries[i].Key.ResourceType == S4sName.SimDataType && data.Length > 0)
