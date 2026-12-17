@@ -23,7 +23,8 @@ internal static class HashCommand
         "Compute the FNV hashes of a text, for the id of new tuning, a CAS part or a string.",
         """
         Without options, the command prints every hash of each text in hex and in decimal. Tuning XML writes an id in
-        decimal (s="..."). Resource keys and file names use hex. Letter case does not change a hash.
+        decimal (s="..."). Resource keys use hex, and the file names of 'unpack' use hex without 0x. Letter case does
+        not change a hash.
 
         Options:
           --algorithm <a>  Print only this hash, one line for each text: fnv24, fnv32 or fnv64.
@@ -31,13 +32,14 @@ internal static class HashCommand
           --decimal        With --algorithm: print the value in decimal instead of hex.
           --json           Write a JSON array with one object for each text. The values are hex strings.
 
-        If a text starts with '-', put '--' before it.
+        If a text starts with '-', put '--' before it, and put the options before the '--'. Everything after '--' is text.
 
         Which hash to use:
           Tuning (interaction, aspiration, buff, ...)  fnv64, with or without the high bit. Mods use both.
           Tuning whose id the game keeps in 32 bits    fnv32, with or without the high bit. These are relationship
-                                                       bits, bucks perks, household milestones, achievements and the
-                                                       objectives of those two. Other types can have the same limit.
+                                                       bits, bucks perks, household milestones, achievements, the
+                                                       objectives of those two, recipes, and the traits that are
+                                                       relationship expectations. Other types can have the same limit.
                                                        An fnv32 id is safe for each tuning type, but two names get
                                                        the same fnv32 hash more easily.
           Key of a string in a string table (STBL)     fnv32
@@ -74,14 +76,18 @@ internal static class HashCommand
         if (algorithm == "fnv24" && highBit)
             throw new UsageException("option --high-bit cannot be used with fnv24");
         // The hash of an empty text is a constant, so two resources would get the same id. An unset shell variable
-        // gives such a text.
-        if (args.Positionals.Contains(string.Empty))
-            throw new UsageException("the text to hash is empty");
+        // gives such a text, or one of only spaces when the quotes hold more than the variable.
+        if (args.Positionals.Exists(string.IsNullOrWhiteSpace))
+            throw new UsageException("a text to hash is empty or has only spaces");
 
         foreach (string text in args.Positionals)
         {
-            if (!Ascii.IsValid(text))
-                context.Warn($"'{text}' has a character that is not ASCII. The hash replaces each such character with '?', so another text can have the same hash.");
+            // The hash uses the lower-case text (FNVHash.cs line 50), and the lower case of a few characters is ASCII.
+            if (!Ascii.IsValid(text.ToLowerInvariant()))
+                context.Warn($"'{text}' has characters that are not ASCII. The hash uses '?' in their place, so another text can have the same hash.");
+            // For example the carriage return of a list of names from Windows.
+            if (char.IsWhiteSpace(text[0]) || char.IsWhiteSpace(text[^1]))
+                context.Warn($"'{text.Trim()}' has a space, a tab or a line end at its start or end. The hash includes it, so the result is not the hash of the name alone.");
         }
 
         if (json)

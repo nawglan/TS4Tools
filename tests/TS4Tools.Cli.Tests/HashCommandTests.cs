@@ -101,6 +101,57 @@ public class HashCommandTests
     }
 
     [Fact]
+    public async Task NonAsciiCharacterWithAnAsciiLowerCase_GivesNoWarning()
+    {
+        // The lower case of the Kelvin sign is the ASCII letter k, and the hash uses the lower-case text.
+        var run = await CliRunner.RunAsync("hash", "\u212A", "k", "--algorithm", "fnv32");
+
+        run.ExitCode.Should().Be(0);
+        run.Err.Should().BeEmpty();
+        Lines(run.Out).Distinct().Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("abc ")]
+    [InlineData(" abc")]
+    [InlineData("abc\r")]
+    public async Task SpaceAtTheStartOrEnd_WarnsAndIsPartOfTheHash(string text)
+    {
+        var run = await CliRunner.RunAsync("hash", text, "--algorithm", "fnv32");
+
+        run.ExitCode.Should().Be(0);
+        run.Err.Should().StartWith("warning: ").And.Contain("start or end");
+        run.Out.Trim().Should().NotBe("0x439C2F4B", "that is the hash of the text without the space");
+    }
+
+    [Fact]
+    public async Task OptionAfterTheDoubleDash_IsAText()
+    {
+        var run = await CliRunner.RunAsync("hash", "--algorithm", "fnv32", "--", "-x", "--decimal");
+
+        run.ExitCode.Should().Be(0);
+        Lines(run.Out).Should().HaveCount(2).And.OnlyContain(l => l.StartsWith("0x"));
+    }
+
+    [Fact]
+    public async Task Help_SaysWhichHashToUse()
+    {
+        var run = await CliRunner.RunAsync("hash", "--help");
+
+        run.ExitCode.Should().Be(0);
+        var rows = Lines(run.Out).SkipWhile(l => l != "Which hash to use:").ToList();
+        string Row(string start) => rows.Should().ContainSingle(l => l.StartsWith("  " + start)).Subject;
+        Row("Tuning (interaction").Should().Contain("fnv64");
+        Row("Tuning whose id the game keeps in 32 bits").Should().Contain("fnv32");
+        Row("Key of a string").Should().Contain("fnv32");
+        Row("Animation clip").Should().Contain("fnv64").And.Contain("without the high bit");
+        Row("CAS part").Should().Contain("fnv64").And.Contain("with the high bit");
+        Row("String table (STBL), its instance").Should().Contain("fnv64");
+        Row("SimData").Should().Contain("the instance of its tuning");
+        rows.Where(l => l.Contains(", with the high bit")).Should().ContainSingle("only a CAS part needs the high bit");
+    }
+
+    [Fact]
     public async Task TextThatStartsWithADash_GoesAfterTheDoubleDash()
     {
         var run = await CliRunner.RunAsync("hash", "--", "--json");
@@ -112,6 +163,8 @@ public class HashCommandTests
     [Theory]
     [InlineData("argument", "hash")]
     [InlineData("empty", "hash", "")]
+    [InlineData("empty", "hash", "abc", "  ")]
+    [InlineData("empty", "hash", "\r\n")]
     [InlineData("md5", "hash", "abc", "--algorithm", "md5")]
     [InlineData("--algorithm", "hash", "abc", "--high-bit")]
     [InlineData("--algorithm", "hash", "abc", "--decimal")]
