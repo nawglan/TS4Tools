@@ -11,10 +11,8 @@ namespace TS4Tools.Wrappers.Tests;
 /// - Source: legacy_references/Sims4Tools/CS System Classes/FNVHash.cs
 /// - The legacy s4pi uses FNV-1 variant (multiply then XOR), with ASCII encoding
 ///   and automatic lowercase conversion.
-/// - Our implementation uses FNV-1a variant (XOR then multiply), which is the
-///   standard algorithm used in newer Sims 4 content. This matches what the game
-///   engine actually uses for most string hashing.
-/// - FNV-1a constants (same as legacy):
+/// - Our implementation is the same FNV-1 variant, NOT FNV-1a (XOR then multiply).
+/// - FNV-1 constants:
 ///   - 32-bit: prime=0x01000193, offset=0x811C9DC5
 ///   - 64-bit: prime=0x00000100000001B3, offset=0xCBF29CE484222325
 /// - Test values verified against: https://www.tools4noobs.com/online_tools/hash/
@@ -80,11 +78,10 @@ public class FnvHashTests
     [Fact]
     public void Fnv64_KnownValue_ReturnsExpectedHash()
     {
-        // FNV-1a 64-bit hash of "hello"
-        // Verified against: https://www.tools4noobs.com/online_tools/hash/
+        // Legacy s4pi FNV-1 64-bit hash of "hello" (CS System Classes/FNVHash.cs line 65)
         var result = FnvHash.Fnv64("hello");
 
-        // FNV-1a 64-bit("hello") = 0xA430D84680AABD0B
+        // FNV-1a gives another value for "hello": 0xA430D84680AABD0B
         result.Should().Be(0x7B495389BDBDD4C7);
     }
 
