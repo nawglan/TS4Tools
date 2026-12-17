@@ -1190,7 +1190,7 @@ my_mod
 - An empty text is a usage error (exit code 2). If a text starts with `-`, put `--` before it.
 - Which hash: `ts4tools hash --help` has the list. It agrees with a count over 708 mod packages:
   - Tuning uses FNV-64 the most. Of 8,210 interactions, 4,374 have the FNV-64 hash of their name as the instance, 2,023 have it with the high bit, 316 have the FNV-32 hash (with or without the high bit), and 1,497 have another value.
-  - All 170 relationship bits have an id that fits 32 bits.
+  - All 170 relationship bits have an id that fits 32 bits. The game keeps the ids of some tuning types in `uint32` fields: relationship bits (`RelationshipTrack.track_bit_id`), bucks perks (`BucksData.UnlockedPerk.perk`), and household milestones, achievements and their objectives (`HouseholdMilestoneDataTracker`, `AccountEventDataTracker`). Use FNV-32 for them, because a 64-bit id does not fit. The aspirations of a Sim and their objectives are in 64-bit fields (`PersistableEventDataTracker`). This list can be incomplete. When you are not sure, FNV-32 fits both field sizes, but two names get the same hash more easily.
   - The name that a CAS part stores gives its instance for 16 of 2,189 CAS parts only, so any name that no other mod uses is good for a new one.
   - The top byte of a string table instance is the language (see "8. Hashing"), so do not use the high bit there.
   - A SimData resource has the instance of its tuning: 9,825 of 9,884 have the instance of another resource in the package.

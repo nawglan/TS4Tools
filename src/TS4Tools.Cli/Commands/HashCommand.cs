@@ -35,7 +35,11 @@ internal static class HashCommand
 
         Which hash to use:
           Tuning (interaction, aspiration, buff, ...)  fnv64, with or without the high bit. Mods use both.
-          Tuning with a 32-bit id (relationship bit)   fnv32, with or without the high bit.
+          Tuning whose id the game keeps in 32 bits    fnv32, with or without the high bit. These are relationship
+                                                       bits, bucks perks, household milestones, achievements and the
+                                                       objectives of those two. Other types can have the same limit.
+                                                       An fnv32 id is safe for each tuning type, but two names get
+                                                       the same fnv32 hash more easily.
           Key of a string in a string table (STBL)     fnv32
           Animation clip                               fnv64 of the clip name, without the high bit. The game finds a
                                                        clip by this value.
