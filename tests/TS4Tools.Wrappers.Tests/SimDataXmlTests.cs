@@ -264,4 +264,168 @@ public class SimDataXmlTests
         message.Should().Be("The element on line 4 makes the SimData larger than the limit of 104,857,600 bytes.");
         allocated.Should().BeLessThan(32L * 1024 * 1024);
     }
+
+    private static byte[] SampleData => Convert.FromHexString(SampleHex);
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("de-DE")]
+    public void ToXml_Sample_GivesTheS4sForm(string cultureName)
+    {
+        var culture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = new CultureInfo(cultureName);
+            var xml = SimDataXml.ToXml(SampleData);
+
+            // UTF-8 with no byte order mark, \n line ends and one line end at the end, as Sims 4 Studio writes it.
+            xml[0].Should().Be((byte)'<');
+            Encoding.UTF8.GetString(xml).Should().Be(Sample + "\n");
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
+    }
+
+    [Fact]
+    public void TryToExactXml_Sample_IsTrue()
+    {
+        SimDataXml.TryToExactXml(SampleData, out var xml).Should().BeTrue();
+
+        Encoding.UTF8.GetString(xml!).Should().Be(Sample + "\n");
+    }
+
+    [Theory]
+    [InlineData("  a ", "  a ")]
+    [InlineData("a\nb", "a\nb")]
+    [InlineData("a\r\nb", "a&#xD;\nb")]
+    [InlineData("<&>\"", "&lt;&amp;&gt;\"")]
+    [InlineData("\u00E9", "\u00E9")]
+    public void TryToExactXml_Text_ComesBack(string text, string xmlText)
+    {
+        var xml = Sample.Replace(">Hi<", $">{xmlText}<", StringComparison.Ordinal);
+        var data = ToBinary(xml);
+        byte[] stored = [.. Encoding.UTF8.GetBytes(text), 0];
+        data.AsSpan().IndexOf(stored).Should().BePositive("the XML must give the text");
+
+        SimDataXml.TryToExactXml(data, out var result).Should().BeTrue();
+
+        Encoding.UTF8.GetString(result!).Should().Be(xml + "\n");
+        SimDataXml.FromXml(result).Should().Equal(data);
+    }
+
+    [Fact]
+    public void TryToExactXml_TextThatXmlCannotHold_IsRefused()
+    {
+        // The text "Hi" of the column label, with the H changed to the control character 0x01.
+        var data = SampleData;
+        var text = data.AsSpan().IndexOf("Hi\0"u8);
+        data[text] = 0x01;
+
+        SimDataXml.TryToExactXml(data, out var xml).Should().BeFalse();
+        xml.Should().BeNull();
+        var act = () => SimDataXml.ToXml(data);
+        act.Should().Throw<ResourceFormatException>();
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("<T name=\"t\">x</T>", false)]
+    public void TryToExactXml_SchemaWithNoColumns_IsFalseWhenAnotherTableStartsThere(string text, bool exact)
+    {
+        // A row of the schema E has no bytes. The text is in the next table, which then starts at the same position,
+        // so the offset of the variant could point to either table.
+        var column = text.Length > 0 ? "<Column name=\"t\" type=\"String\" flags=\"0x00000000\"/>" : "";
+        var xml = $"""
+            <SimData version="0x00000101" u="0x00000000">
+              <Instances>
+                <I name="one" schema="S" type="Object">
+                  <V name="v" variant="0x00000001" schema="E"/>
+                  {text}
+                </I>
+              </Instances>
+              <Schemas>
+                <Schema name="S" schema_hash="0x00000001">
+                  <Columns>
+                    <Column name="v" type="Variant" flags="0x00000000"/>
+                    {column}
+                  </Columns>
+                </Schema>
+                <Schema name="E" schema_hash="0x00000002">
+                  <Columns/>
+                </Schema>
+              </Schemas>
+            </SimData>
+            """;
+        var data = ToBinary(xml);
+
+        SimDataXml.TryToExactXml(data, out var result).Should().Be(exact);
+
+        if (!exact)
+        {
+            var act = () => SimDataXml.ToXml(data);
+            act.Should().Throw<ResourceFormatException>().WithMessage("*two tables start*");
+        }
+        else
+        {
+            Encoding.UTF8.GetString(result!).Should().Contain("<V name=\"v\" variant=\"0x00000001\" schema=\"E\"/>");
+        }
+    }
+
+    [Fact]
+    public void TryToExactXml_DamagedData_IsFalse()
+    {
+        var sample = SampleData;
+        var damaged = new List<(string Name, byte[] Data)> { ("empty", []) };
+        for (var length = 1; length < sample.Length; length++)
+        {
+            damaged.Add(($"cut to {length} bytes", sample[..length]));
+        }
+
+        var tableCount = SampleData;
+        BinaryPrimitives.WriteInt32LittleEndian(tableCount.AsSpan(12), 0x7FFFFFFF);
+        damaged.Add(("table count 0x7FFFFFFF", tableCount));
+
+        // The column pick (a Variant at position 12 of the instance row) points to the instance row itself, so the
+        // object holds itself without end. The entry of the first table holds the offset of its rows at 52.
+        var loop = SampleData;
+        var row = 52 + BinaryPrimitives.ReadInt32LittleEndian(loop.AsSpan(52));
+        BinaryPrimitives.WriteInt32LittleEndian(loop.AsSpan(row + 12), -12);
+        damaged.Add(("variant that holds its own object", loop));
+
+        foreach (var (name, data) in damaged)
+        {
+            SimDataXml.TryToExactXml(data, out var xml).Should().BeFalse(name);
+            xml.Should().BeNull(name);
+            var act = () => SimDataXml.ToXml(data);
+            act.Should().Throw<ResourceFormatException>(name);
+        }
+    }
+
+    [Fact]
+    public void TryToExactXml_RandomDamage_NeverThrows()
+    {
+        var sample = SampleData;
+        var random = new Random(20261217);
+        var exact = 0;
+        for (var i = 0; i < 5_000; i++)
+        {
+            var data = (byte[])sample.Clone();
+            var changes = random.Next(1, 5);
+            for (var j = 0; j < changes; j++)
+            {
+                data[random.Next(data.Length)] = (byte)random.Next(256);
+            }
+
+            if (SimDataXml.TryToExactXml(data, out var xml))
+            {
+                SimDataXml.FromXml(xml).Should().Equal(data);
+                exact++;
+            }
+        }
+
+        // Some changes hit a value, and the result is still SimData that comes back exactly.
+        exact.Should().BePositive();
+    }
 }

@@ -51,6 +51,11 @@ and `TS4TOOLS_S4S_SAMPLES` (the folder with the Sims 4 Studio sample files, defa
 repository root). Run them with `dotnet test tests/TS4Tools.Blender.Tests` and
 `dotnet test tests/TS4Tools.Cli.Tests --filter "FullyQualifiedName~Blender"`.
 
+The tests of the SimData XML conversion (`SimDataXmlRealDataTests`) need the game too (`TS4TOOLS_GAME_DIR`). One of
+them also needs `TS4TOOLS_S4S_TUNING`: the folder with the SimData that Sims 4 Studio exported from the game as
+`*.SimData.xml` files (subfolders are searched). It skips when the variable does not name a folder. Run them with
+`dotnet test tests/TS4Tools.Wrappers.Tests --filter "FullyQualifiedName~SimDataXmlRealDataTests"`.
+
 `scripts/check-format.sh` runs `dotnet format` on the solution with the rules in `.editorconfig`. It skips files that
 `.gitignore` excludes. It exits 1 and prints the file and line of each problem. Run it before you commit.
 
