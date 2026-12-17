@@ -298,8 +298,9 @@ The Sims 4 uses FNV-1 (multiply, then xor; not FNV-1a) over the lower-cased ASCI
 - The classes `FNV32`, `FNV64`, `FNV24`, `FNV64CLIP` (`GetHash(string)`, plus `HashAlgorithm` use) are the faithful ports. `FNV64CLIP.GetHash` is the CLIP instance id of s4pe (the top bit of the hash cleared, and the age/species prefix folded into the top bits). The game does not use it: see the next line.
 - Clip instance ids: the game stores a clip under `FnvHash.Fnv64Lower(name)`, and a state machine finds it by that value (`AsmDocument.ClipInstancesOf`). The packages of a game install hold 51,722 different clips (instances that have data in some package). 51,714 of them have that instance: all but the eight `_secondaryMotion_additiveClip_*` clips of the base game. `FNV64CLIP.GetHash` gives the instance of 13,883 of them only. The button "CLIP IID" of the application and `ts4tools blender` use the game's rule.
 - String-table key: `FnvHash.Fnv32("my_key")` is the 32-bit `keyHash` in a STBL.
-- Tuning and most game resources use `FnvHash.Fnv64(name)` as the instance id.
+- Most new resources use `FnvHash.Fnv64(name)` as the instance id. For tuning other than interactions, buffs and the aspirations of a Sim, use `FnvHash.Fnv32(name)`, because the game keeps the ids of some tuning types in 32 bits (see "hash" in section 14).
 - STBL instance ids: by convention the top byte is the locale (`0x00` English) and the lower 56 bits are the hash of a name. The libraries do not enforce this; match what the base game uses for the locale you target.
+- Without C#: `ts4tools hash <text>` prints these hashes (see "hash" in section 14).
 
 **Sample 9: hashing**
 
@@ -494,6 +495,7 @@ ts4tools compare <a.package> <b.package> [--parallel N]
 ts4tools scan    <path>... [--json <file>] [--markdown <file>] [--roundtrip] [--parallel N] [--types 0xT,0xT] [--all] [--quiet]
 ts4tools extract <package> <key> <file>
 ts4tools replace <package> <key> <file> [--output <package>] [--force]
+ts4tools hash    <text>... [--json | --algorithm fnv24|fnv32|fnv64 [--high-bit] [--decimal]]
 ts4tools asm     <action> <path>... [--clips <path>[,..]] [--asm <name|key>] [--json] [--dry-run] [--force] [--no-tuning]
 ts4tools blender check
 ts4tools blender export [<package>] <clip> <out.blend> [--rig <name|key>] [--rigs <path>[,..]] [--force]
@@ -1166,6 +1168,33 @@ Blender keeps), so a file from `Write` can always be read back. The message name
 
 - `ts4tools extract <package> <key> <file>` writes the decompressed bytes of one resource.
 - `ts4tools replace <package> <key> <file> [--output <package>]` swaps one resource's bytes for the file. Without `--output` it edits `<package>` in place. Always pass `--output` for anything that is not your own scratch copy.
+
+### hash
+
+`ts4tools hash <text>...` computes the FNV hashes of a text, for the id of a new resource or string. It needs no package and no game.
+
+```
+$ ts4tools hash my_mod
+my_mod
+  FNV-32            0xA75CB4FE          2807870718
+  FNV-32, high bit  0xA75CB4FE          2807870718
+  FNV-64            0x2AB1C925B4441CFE  3076461184246095102
+  FNV-64, high bit  0xAAB1C925B4441CFE  12299833221100870910
+  FNV-24            0x5CB459            6075481
+```
+
+- "High bit" means that the top bit of the hash is 1. Tuning XML writes an id in decimal (`s="..."`). Resource keys use hex. The file names of `unpack` use hex without `0x`.
+- `--algorithm fnv24|fnv32|fnv64` prints only the value, one line for each text. `--high-bit` sets the top bit (not for `fnv24`), and `--decimal` prints decimal. Example: `id=$(ts4tools hash my_mod --algorithm fnv64 --high-bit)`. For a file name in an unpack folder, remove the `0x`: `${id#0x}`. `pack` ignores a file that has `0x` in its name.
+- `--json` writes an array with one object for each text: `text`, then `fnv32`, `fnv32HighBit`, `fnv64`, `fnv64HighBit` and `fnv24` in hex, each followed by the same name with `Decimal` (for example `fnv64Decimal`). The values are strings, because many JSON readers lose digits of a 64-bit number.
+- Letter case does not change a hash. A text with characters that are not ASCII gives a `warning:` line, because the hash uses `?` in their place. A text with a space at its start or end, or with a line end, a tab or another control character, also gives one, because the hash includes it. To hash several names, give each name as its own argument.
+- A text that is empty or has only spaces is a usage error (exit code 2). If a text starts with `-`, put `--` before it, and put the options before the `--`. Everything after `--` is text.
+- Which hash: `ts4tools hash --help` has the list. The reasons, with counts over 708 mod packages:
+  - Interactions, buffs and the aspirations of a Sim with their objectives: FNV-64. Of 8,210 interactions, 4,374 have the FNV-64 hash of their name as the instance, 2,023 have it with the high bit, 316 have the FNV-32 hash (with or without the high bit), and 1,497 have another value.
+  - All other tuning: FNV-32, because an FNV-32 id fits in 32-bit and 64-bit fields. The game keeps the ids of some types in `uint32` fields, and a 64-bit id does not fit there. Known cases are the traits of dating candidates (`MatchmakingCandidateData.trait_ids`), the traits that are relationship expectations (`SimKnowledge.known_relationship_expectations_ids`), relationship bits (`RelationshipTrack.track_bit_id`), bucks perks (`BucksData.UnlockedPerk.perk`), household milestones, achievements and their objectives (`HouseholdMilestoneDataTracker`, `AccountEventDataTracker`), and recipes in the picker of family recipes (`PickerBaseRowData.option_id`). This list can be incomplete. Many mods use FNV-64 for other types too. The cost of FNV-32 is that two names get the same hash more easily.
+  - The name that a CAS part stores gives its instance for 16 of 2,189 CAS parts only, so any name that no other mod uses is good for a new one.
+  - The top byte of a string table instance is the language (see "8. Hashing"), so do not use the high bit there.
+  - A SimData resource has the instance of its tuning: 9,825 of 9,884 have the instance of another resource in the package.
+- The command does not give the clip hash of s4pe (`FNV64CLIP`). The game finds a clip by the FNV-64 value as the command prints it without `--high-bit`. If the top bit of that value is 1, keep it.
 
 ### Agent workflow: edit a package without writing C#
 

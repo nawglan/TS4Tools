@@ -18,7 +18,7 @@ library plus Avalonia UI 12 app for reading and editing Sims 4 `.package` (DBPF)
   WinForms) are **not** binary compatible and must be recompiled against TS4Tools.Compatibility.
 - `src/TS4Tools.Blender`: the exchange with Blender (the exchange file, the Blender runner and the embedded Python
   script). It is optional at run time: only `ts4tools blender` starts Blender
-- `src/TS4Tools.Cli`: headless `ts4tools` command-line tool (inspect, extract/replace, unpack/pack, compare, scan)
+- `src/TS4Tools.Cli`: headless `ts4tools` command-line tool (inspect, extract/replace, unpack/pack, compare, scan, hash)
 - `src/TS4Tools.UI`: Avalonia MVVM app
 - `tests/`: xUnit v3 + AwesomeAssertions (all test projects are in `TS4Tools.sln`); `tests/TS4Tools.TestLegacyPlugin` is
   not a test project but the sample legacy plugin the Compatibility tests load
@@ -118,6 +118,8 @@ which needs a Blender install (4.5 or later). No other command may depend on Ble
 | `$T extract <package> <key> <file>` | write one resource's decompressed bytes |
 | `$T replace <package> <key> <file> [--output <new.package>] [--force]` | replace one resource (in place unless `--output`) |
 | `$T scan <path>... [--roundtrip] [--json f] [--markdown f] [--types 0xT,..] [--parallel N] [--all] [--quiet]` | report types/versions the wrappers cannot handle |
+| `$T hash <text>... [--json]` | print the FNV-32, FNV-64 and FNV-24 hashes of each text, in hex and decimal, with and without the high bit |
+| `$T hash <text>... --algorithm fnv24\|fnv32\|fnv64 [--high-bit] [--decimal]` | print only that hash, one line for each text, for a script |
 | `$T asm list\|check <path>... [--clips <path>[,..]] [--json]` | list the animation state machines (type `0x02D5DF13`, XML or binary form) of a package, an unpack folder or a file, or check their references; `check` exits 1 on an error |
 | `$T asm to-xml <path>... --output <folder> [--force]` | write each state machine as XML (decodes the binary form) |
 | `$T asm graph <path>... [--asm <name>] [--output <folder> [--force]] [--no-clips]` | write a state machine as a diagram in Mermaid text (states with their clips, connections): to standard output for one, or one `.mmd` file each into `<folder>` |
@@ -173,6 +175,7 @@ $T scan out.package --roundtrip       # 5. every wrapped resource still parses a
 | Remove resources | `unpack`, delete the files from `work/resources/`, `pack` (warns `file missing, entry ... dropped`) |
 | Change a resource's key | `unpack`, rename the file, `pack`: the old entry is dropped and the renamed file is added |
 | Create a package from nothing | put key-named files in `new/resources/` (no `manifest.json`), then `$T pack new/ out.package` |
+| Make the id of a new tuning, CAS part or string | `$T hash my_name:aspiration_baker`; `$T hash --help` says which hash to use for which resource |
 | Check the result | `$T compare in.package out.package` lists every difference; `$T scan out.package --roundtrip` |
 | Check or edit animation state machines | `$T asm check work/ --clips <game folder>`; `$T asm rename-state work/ <old> <new> --asm <name>`; many edits at once: `python3 scripts/asm_batch.py work/ edits.json` (see `docs/agent-guide.md`, "asm") |
 | Edit an animation in Blender | `$T blender export <clip> a.blend`, edit in Blender, `$T blender import a.blend <package> <clip> --output out.package`; see "Animations in Blender" |

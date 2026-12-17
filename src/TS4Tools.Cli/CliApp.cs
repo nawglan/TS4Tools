@@ -100,6 +100,7 @@ internal static class CliApp
         (ScanCommand.Spec, ScanCommand.RunAsync),
         (ResourceCommands.ExtractSpec, ResourceCommands.ExtractAsync),
         (ResourceCommands.ReplaceSpec, ResourceCommands.ReplaceAsync),
+        (HashCommand.Spec, HashCommand.RunAsync),
         (AsmCommand.Spec, AsmCommand.RunAsync),
         (BlenderCommand.Spec, BlenderCommand.RunAsync),
     ];

@@ -13,7 +13,7 @@ namespace TS4Tools.Wrappers.Tests.Hashing;
 ///   FNV1-32("a") = 0x050C5D7E and FNV1-64("a") = 0xAF63BD4C8601B7BE (isthe.com/chongo/tech/comp/fnv test vectors).
 /// - Remaining vectors, including FNV24 folding (hash >> 24 ^ hash &amp; 0xFFFFFF) and FNV64CLIP age/species prefix masks,
 ///   were produced by an independent transcription of the legacy algorithm.
-/// - The existing static FnvHash class implements FNV-1a and is intentionally different.
+/// - The string overloads of the static FnvHash class call these classes, so both give the same FNV-1 values.
 /// </summary>
 public class FnvHashAlgorithmTests
 {

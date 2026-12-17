@@ -51,7 +51,8 @@ The original s4pe (Sims 4 Package Editor), based on the s4pi (Sims 4 Package Int
   These commands need Blender 4.5 or later, and no other command needs Blender. The `.blend` has bones only, and root
   motion is not exchanged (`docs/agent-guide.md`, "Animations in Blender")
 - `ts4tools` command-line tool: inspect, list, extract and replace resources, unpack and pack packages, compare packages and
-  scan folders for wrapper coverage, without a display (`docs/agent-guide.md`)
+  scan folders for wrapper coverage, without a display. `ts4tools hash` computes the FNV hash of a name, for the id of new
+  tuning, a CAS part or a string (`docs/agent-guide.md`)
 - s4pe GUI parity: multi-column browser and filter, editors/viewers for every wrapped type, property grid, commit/save workflow,
   import/export/copy/paste, helpers, DDS/RLE/DMAP tools, 3D model viewer
 - Text editor XML pretty print (a TS4Tools addition): XML stored on one line opens indented, one element per line. Viewing
