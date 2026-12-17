@@ -507,16 +507,25 @@ Command-line tool (`ts4tools`), Sims 4 Studio (S4S) file names:
   resource, with `%XX` for each character that a file name cannot hold. `<factory>` comes from a fixed table of the
   types that S4S exports. A resource without a name has no `<name>` part, and a long name is cut so that the file name
   has 255 bytes at most. SimData files take the same form with the first table name as `<name>` and the extension of
-  their type, because they hold the binary data. A type that is not in the table keeps the `_` form.
+  their type. `unpack` writes a SimData resource as S4S XML (`.SimData.xml`) when that XML gives back exactly the same
+  bytes. Other SimData keeps its binary data and the name `.SimData.data`, and a `note:` line on stderr gives the count.
+  Empty SimData is not in that count. A type that is not in the table keeps the `_` form.
 - `extract --use-s4s-filenames` makes `<file>` optional and writes the resource under the same name in the current
-  directory. It does not overwrite a file that has that name.
+  directory. It does not overwrite a file that has that name. It follows the same rule for SimData as `unpack`.
 - `pack` reads S4S names with no flag, and a `<key>` argument accepts them. 0.5.0 skipped such a file in `resources/`
   with a warning, and now `pack` adds it.
 - `pack` warns when two files that are not in the manifest give the same key and the same `.<n>`, for example a file
   and its backup copy. It adds both, as 0.5.0 did.
-- `pack` and `replace` refuse a SimData resource (type `0x545AC67A`) whose new data is XML text, which is the form that
-  S4S exports. The game reads binary SimData only. 0.5.0 stored the text. `pack` still accepts such a file when it did
-  not change since the `unpack`.
+- `pack` and `replace` convert a SimData resource (type `0x545AC67A`) whose new data is XML text, which is the form
+  that S4S exports, to the binary form that the game reads. 0.5.0 stored the text. `pack` converts a file that is new
+  or edited, and a file that the manifest marks as converted by `unpack`. Both write a `note:` line with the count.
+  XML that cannot be converted stops the command before it writes a package, and the error names the file and the line.
+  `pack` stores a file that is not edited and that the package held as XML text already as it is.
+- The XML that S4S exports has rounded decimals, so a package built from an S4S export can differ from the game in the
+  last digits. The XML of `unpack` keeps every digit.
+- `manifest.json` has `"form": "simdata-xml"` for each SimData file that `unpack` converted, and `formatVersion` 2 when
+  it lists at least one. An older tool refuses such a manifest. A manifest with no such file stays version 1.
+- New library members in `TS4Tools.Wrappers`: `SimDataXml.FromXml`, `ToXml` and `TryToExactXml`.
 
 ## 0.5.0
 

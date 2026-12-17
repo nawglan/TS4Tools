@@ -553,6 +553,46 @@ public class DocSamplesTests
         _ = (name, casp.BodyType, casp.AgeGender, rcol);
     }
 
+    /// <summary>The SimData of a small hand-made resource, the bytes of <c>SimDataXmlTests.SampleHex</c>.</summary>
+    private const string SimDataSampleHex =
+        "44415441010100001800000004000000E0000000020000000000000000000000" +
+        "B7010000FF98DA23C80000000D000000180000006C0000000100000000000080" +
+        "C59D1C81C40000000D00000003000000700000000100000000000080C59D1C81" +
+        "000000800100000001000000640000000300000000000080C59D1C8100000080" +
+        "0800000008000000580000000200000000000000000000000000000000000000" +
+        "300000003C000000020000001400000010000000CDCCCC3D0000000000000000" +
+        "0100010000000000000000000000000048690000000000000000000000000000" +
+        "0500000000000000FFFFFFFFFFFFFFFFD4000000FF98DA231111111118000000" +
+        "2000000004000000C900000032F6CD6822222222030000005800000003000000" +
+        "9F000000729FFE230A00000014000000000000807E0000006D0864660E000000" +
+        "0400000000000080720000006633E780150000000C0000000000008050000000" +
+        "7D7A86E10B00000000000000000000805F0000007C5D0C050000000002000000" +
+        "00000080490000007D5D0C05000000000100000000000080330000007E5D0C05" +
+        "0000000000000000000000806C6162656C006E756D62657273007069636B0073" +
+        "697A650053616D706C6500610062006300466C6167730073616D706C6500";
+
+    [Fact]
+    public void Sample_SimDataXmlRoundTrip()
+    {
+        byte[] simDataBytes = Convert.FromHexString(SimDataSampleHex);
+        // Sample 23: SimData binary <-> the XML of Sims 4 Studio
+        bool exact = false;
+        byte[] binary = simDataBytes;                        // the data of a SimData resource
+        if (SimDataXml.TryToExactXml(binary, out byte[]? xml))
+        {
+            // The XML gives back exactly these bytes, so it is safe to hand out for editing.
+            byte[] again = SimDataXml.FromXml(xml);          // throws ResourceFormatException for XML that cannot be converted
+            exact = again.AsSpan().SequenceEqual(binary);    // true
+        }
+        else
+        {
+            // No exact XML form (or not SimData): keep the binary data.
+        }
+        // end sample
+
+        exact.Should().BeTrue();
+    }
+
     [Fact]
     public void CompileOnlySamplesExist() => ((Delegate)CompileOnly).Should().NotBeNull();
 }

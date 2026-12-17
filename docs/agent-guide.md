@@ -230,6 +230,24 @@ string name = casp.Name;
 _ = (name, casp.BodyType, casp.AgeGender, rcol);
 ```
 
+**Sample 23: SimData to S4S XML and back**
+
+```csharp
+// Sample 23: SimData binary <-> the XML of Sims 4 Studio
+bool exact = false;
+byte[] binary = simDataBytes;                        // the data of a SimData resource
+if (SimDataXml.TryToExactXml(binary, out byte[]? xml))
+{
+    // The XML gives back exactly these bytes, so it is safe to hand out for editing.
+    byte[] again = SimDataXml.FromXml(xml);          // throws ResourceFormatException for XML that cannot be converted
+    exact = again.AsSpan().SequenceEqual(binary);    // true
+}
+else
+{
+    // No exact XML form (or not SimData): keep the binary data.
+}
+```
+
 ## 6. Adding, compressing, deleting
 
 - `AddResource(key, byte[]/ReadOnlyMemory<byte>, rejectDuplicates = true)` returns the new entry, or `null` when `rejectDuplicates` and a non-deleted entry with the key exists. `AddResource(key, IResource)` stores `resource.Data`. `AddResource(key)` adds an empty resource.
@@ -524,12 +542,14 @@ name cannot hold (`\ / : * ? " < > |` and controls) is written as `%XX`. A resou
 resource type (for example `BuffTuning`), from a fixed table of the types that S4S exports. A type that is not in the
 table keeps the `_` form above.
 
-SimData files differ from the S4S files. `<name>` is the first table name that is not empty, and the extension is the one
-of the type, because the file holds the binary data. S4S writes SimData as XML text with the extension `.xml`.
+SimData files take `<name>` from the first table name that is not empty, and `<factory>` is `SimData`. `unpack` writes
+the file as S4S XML (`.SimData.xml`) when that XML gives back exactly the same bytes. Otherwise the file keeps the binary
+data and the name `.SimData.data`, and a `note:` line on stderr gives the count. Empty SimData (entries that mark a
+deleted resource) also stays as it is and is not in that count.
 
 The manifest holds the names that `unpack` wrote (`file`), so `pack` gives back the original package.
 
-Manifest (formatVersion 1):
+Manifest (formatVersion 1; version 2 when it lists a converted SimData file, see "pack behavior"):
 
 ```json
 {
@@ -557,7 +577,9 @@ Manifest (formatVersion 1):
   a Sims 4 Studio name `<T>!<G>!<I>[.<n>][.<name>][.<factory>].<ext>`), and they are compressed by default (`--no-compress-new` stores them raw).
 - Files in subfolders of `resources/` are not read. An S4S export has one folder for each type, so copy the files out of these folders.
 - Two added files with the same key and the same `.<n>` (for example `x.xml` and its copy `x.xml.bak`) are both added, with a warning.
-- A new or edited SimData file (type `0x545AC67A`) that holds XML text stops the `pack`. S4S exports SimData as XML, and the game reads the binary form only. `replace` refuses it too.
+- A SimData file (type `0x545AC67A`) that holds XML text is converted to the binary form that the game reads. This is done for a file that is new or edited, and for a manifest entry with `"form": "simdata-xml"` (a file that `unpack` converted). `pack` writes a `note:` line with the count. XML that cannot be converted stops the `pack` before it writes a package, and the error names the file and the line. An unedited file that the package held as XML text already has no `form` and is stored as it is.
+- A manifest that lists a converted file has `formatVersion` 2, and the entry has `"form": "simdata-xml"`. An older tool refuses such a manifest. Without a converted file the manifest stays version 1.
+- The XML that S4S exports has rounded decimals, so a package built from an S4S export can differ from the game in the last digits. The XML of `unpack` keeps every digit.
 - Manifest entries whose file is missing are dropped, with a warning.
 - Packing an unchanged directory yields a package identical resource-for-resource to the original (`ts4tools compare` proves it), with one exception: RefPack (`0xFFFF`) resources are re-encoded as ZLIB (`0x5A42`) because, like legacy, TS4Tools has no RefPack compressor; `pack` warns and `compare` reports the label change. A ZLIB entry with equal sizes (see `GetResourceDataAsync` above) can also come back labelled `0x0000`, because the writer keeps zlib data only when it is smaller; `compare` reports that label change and the data is the same.
 - An existing output package is refused unless `--force`; output goes to a temp file first. Manifest paths that escape the directory are rejected. File names may also use the legacy `S4_` export prefix.
@@ -1190,8 +1212,8 @@ Blender keeps), so a file from `Write` can always be read back. The message name
 - `ts4tools extract <package> <key> <file>` writes the decompressed bytes of one resource. With
   `--use-s4s-filenames` the `<file>` argument is optional. Without `<file>`, the output goes to the current directory
   under the name that `unpack --use-s4s-filenames` gives the resource, and a file that has that name already is not
-  overwritten. An existing `<file>` is overwritten.
-- `ts4tools replace <package> <key> <file> [--output <package>]` swaps one resource's bytes for the file. Without `--output` it edits `<package>` in place. Always pass `--output` for anything that is not your own scratch copy.
+  overwritten. An existing `<file>` is overwritten. A SimData resource follows the rule of `unpack`: S4S XML when that XML gives back the same bytes, else binary with a `note:` line.
+- `ts4tools replace <package> <key> <file> [--output <package>]` swaps one resource's bytes for the file. A SimData file that holds XML text is converted to binary, and a `note:` line says so. Without `--output` it edits `<package>` in place. Always pass `--output` for anything that is not your own scratch copy.
 
 ### hash
 

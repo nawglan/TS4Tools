@@ -168,9 +168,18 @@ $T scan out.package --roundtrip       # 5. every wrapped resource still parses a
 ```
 
 `unpack --use-s4s-filenames` names tuning files as the Sims 4 Studio (S4S) export does: `<T>!<G>!<I>[.<n>][.<name>].<factory>.xml`. SimData files
-take the same form with the extension of their type, because they hold the binary data. Other types keep the `_` form.
-`pack` reads both forms with no flag. `extract --use-s4s-filenames` without `<file>` writes one resource under the same
-name, and does not overwrite a file. S4S exports SimData as XML text, which the game cannot read: `pack` and `replace` refuse such a file.
+take the same form and are written as S4S XML (`.SimData.xml`) when that XML gives back exactly the same bytes. Other
+SimData stays binary (`.SimData.data`), and a `note:` line on stderr gives the count. Empty SimData (the entries that mark a
+deleted resource) also stays as it is and is not in that count. Other types keep the `_` form. `pack` reads both forms
+with no flag. `extract --use-s4s-filenames` without `<file>` writes one resource under the same name, and does not
+overwrite a file.
+
+`pack` and `replace` convert SimData XML (type `0x545AC67A`) to the binary form that the game reads. `pack` does it for
+a file that is new or edited, and for a file that the manifest marks `"form": "simdata-xml"` (one that `unpack` converted).
+Both write a `note:` line with the count. XML that cannot be converted stops the command before it writes a package,
+and the error names the file and the line. The XML that S4S exports has rounded decimals, so a package built from an S4S
+export can differ from the game in the last digits. The XML of `unpack` keeps every digit. The library has
+`SimDataXml.FromXml`, `ToXml` and `TryToExactXml` in `TS4Tools.Wrappers`.
 
 ### Common tasks
 
@@ -181,7 +190,7 @@ name, and does not overwrite a file. S4S exports SimData as XML text, which the 
 | Edit a text resource (tuning XML, ...) | `unpack`, edit the file as text (keep UTF-8 and line endings), `pack`; or `extract`, edit, `replace --output` |
 | Edit a binary resource (STBL, SimData, CASP, images, ...) | through the library, see "Typed edits" below; the CLI only moves raw bytes |
 | Replace one resource with a file | `$T replace p.package <key> new.bin --output out.package` |
-| Add resources | `unpack`, drop files named `<T>_<G>_<I>.<ext>` (8/8/16 hex digits, any extension) or an S4S name (`<T>!<G>!<I>[.<n>][.<name>][.<factory>].<ext>`, but not the SimData XML of S4S) directly into `work/resources/` (`pack` does not read subfolders, and an S4S export has one for each type), `pack`. Added entries go after the manifest's entries and are ZLIB-compressed unless `--no-compress-new` |
+| Add resources | `unpack`, drop files named `<T>_<G>_<I>.<ext>` (8/8/16 hex digits, any extension) or an S4S name (`<T>!<G>!<I>[.<n>][.<name>][.<factory>].<ext>`) directly into `work/resources/` (`pack` does not read subfolders, and an S4S export has one for each type), `pack`. Added entries go after the manifest's entries and are ZLIB-compressed unless `--no-compress-new` |
 | Remove resources | `unpack`, delete the files from `work/resources/`, `pack` (warns `file missing, entry ... dropped`) |
 | Change a resource's key | `unpack`, rename the file, `pack`: the old entry is dropped and the renamed file is added |
 | Create a package from nothing | put key-named files in `new/resources/` (no `manifest.json`), then `$T pack new/ out.package` |

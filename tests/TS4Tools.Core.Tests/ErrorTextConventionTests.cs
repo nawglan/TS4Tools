@@ -57,6 +57,8 @@ public partial class ErrorTextConventionTests
         ("src/TS4Tools.Cli/Commands/ResourceCommands.cs",
             "throw new CliException($\"{path}: not a valid package: {ex.Message}\");", 1,
             "wrapped in a CliException; CliApp redacts its whole message with context.Redactor"),
+        ("src/TS4Tools.Cli/Commands/PackCommand.cs", "throw new CliException($\"{file}: {ex.Message}\");", 1,
+            "wrapped in a CliException; CliApp redacts its whole message with context.Redactor"),
         ("src/TS4Tools.Cli/Commands/InfoCommand.cs",
             "throw new CliException($\"{path}: not a valid package: {ex.Message}\");", 1,
             "wrapped in a CliException; CliApp redacts its whole message with context.Redactor"),
