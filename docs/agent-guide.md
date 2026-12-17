@@ -300,6 +300,7 @@ The Sims 4 uses FNV-1 (multiply, then xor; not FNV-1a) over the lower-cased ASCI
 - String-table key: `FnvHash.Fnv32("my_key")` is the 32-bit `keyHash` in a STBL.
 - Tuning and most game resources use `FnvHash.Fnv64(name)` as the instance id.
 - STBL instance ids: by convention the top byte is the locale (`0x00` English) and the lower 56 bits are the hash of a name. The libraries do not enforce this; match what the base game uses for the locale you target.
+- Without C#: `ts4tools hash <text>` prints these hashes (see "hash" in section 14).
 
 **Sample 9: hashing**
 
@@ -494,6 +495,7 @@ ts4tools compare <a.package> <b.package> [--parallel N]
 ts4tools scan    <path>... [--json <file>] [--markdown <file>] [--roundtrip] [--parallel N] [--types 0xT,0xT] [--all] [--quiet]
 ts4tools extract <package> <key> <file>
 ts4tools replace <package> <key> <file> [--output <package>] [--force]
+ts4tools hash    <text>... [--json | --algorithm fnv24|fnv32|fnv64 [--high-bit] [--decimal]]
 ts4tools asm     <action> <path>... [--clips <path>[,..]] [--asm <name|key>] [--json] [--dry-run] [--force] [--no-tuning]
 ts4tools blender check
 ts4tools blender export [<package>] <clip> <out.blend> [--rig <name|key>] [--rigs <path>[,..]] [--force]
@@ -1166,6 +1168,28 @@ Blender keeps), so a file from `Write` can always be read back. The message name
 
 - `ts4tools extract <package> <key> <file>` writes the decompressed bytes of one resource.
 - `ts4tools replace <package> <key> <file> [--output <package>]` swaps one resource's bytes for the file. Without `--output` it edits `<package>` in place. Always pass `--output` for anything that is not your own scratch copy.
+
+### hash
+
+`ts4tools hash <text>...` computes the FNV hashes of a text, for the id of a new resource or string. It needs no package and no game.
+
+```
+$ ts4tools hash my_mod
+my_mod
+  FNV-32            0xA75CB4FE          2807870718
+  FNV-32, high bit  0xA75CB4FE          2807870718
+  FNV-64            0x2AB1C925B4441CFE  3076461184246095102
+  FNV-64, high bit  0xAAB1C925B4441CFE  12299833221100870910
+  FNV-24            0x5CB459            6075481
+```
+
+- "High bit" means that the top bit of the hash is 1. Tuning XML writes an id in decimal (`s="..."`). Resource keys and file names use hex.
+- `--algorithm fnv24|fnv32|fnv64` prints only the value, one line for each text. `--high-bit` sets the top bit (not for `fnv24`), and `--decimal` prints decimal. Example: `id=$(ts4tools hash my_mod --algorithm fnv64 --high-bit)`.
+- `--json` writes an array with one object for each text: `text`, `fnv32`, `fnv32HighBit`, `fnv64`, `fnv64HighBit` and `fnv24`. The values are hex strings, because many JSON readers lose digits of a 64-bit number.
+- Letter case does not change a hash. A text with a character that is not ASCII gives a `warning:` line, because the hash replaces each such character with `?`.
+- An empty text is a usage error (exit code 2). If a text starts with `-`, put `--` before it.
+- Which hash: `ts4tools hash --help` has the list. In the 708 mod packages that were measured for issue #285, tuning uses FNV-64 the most, with and without the high bit. All 20 relationship bits have an id that fits 32 bits. The name that a CAS part stores gives its instance for 2 of 311 CAS parts only, so any name that no other mod uses is good for a new one.
+- The command does not give the clip hash of s4pe (`FNV64CLIP`). The game finds a clip by the FNV-64 value without the high bit.
 
 ### Agent workflow: edit a package without writing C#
 

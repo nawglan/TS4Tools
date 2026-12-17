@@ -1,0 +1,149 @@
+// Source: legacy_references/Sims4Tools/s4pe/Tools/FNVHashDialog.cs lines 38-44 (btnCalc_Click: the hashes of a text) and
+//   lines 51-61 (btnHighBit_Click: the top bit of the 32-bit and the 64-bit hash)
+// Planned difference from legacy: the dialog also shows FNV64CLIP.GetHash. This command does not, because the game does
+// not use that value: it finds a clip by the FNV-64 hash of the lower-case name (AsmDocument.ClipInstancesOf), which is
+// the FNV-64 value here.
+
+using TS4Tools.Wrappers.Hashing;
+
+namespace TS4Tools.Cli.Commands;
+
+/// <summary>
+/// <c>ts4tools hash &lt;text&gt;... [--algorithm a] [--high-bit] [--decimal] [--json]</c>: the FNV hashes of a text, for
+/// the id of a new resource or string.
+/// </summary>
+internal static class HashCommand
+{
+    private const uint HighBit32 = 1u << 31;
+    private const ulong HighBit64 = 1ul << 63;
+
+    public static readonly CommandSpec Spec = new(
+        "hash",
+        "ts4tools hash <text>... [--json | --algorithm fnv24|fnv32|fnv64 [--high-bit] [--decimal]]",
+        "Compute the FNV hashes of a text, for the id of new tuning, a CAS part or a string.",
+        """
+        Without options, the command prints every hash of each text in hex and in decimal. Tuning XML writes an id in
+        decimal (s="..."). Resource keys and file names use hex. Letter case does not change a hash.
+
+        Options:
+          --algorithm <a>  Print only this hash, one line for each text: fnv24, fnv32 or fnv64.
+          --high-bit       With --algorithm fnv32 or fnv64: set the top bit of the hash to 1.
+          --decimal        With --algorithm: print the value in decimal instead of hex.
+          --json           Write a JSON array with one object for each text. The values are hex strings.
+
+        If a text starts with '-', put '--' before it.
+
+        Which hash to use:
+          Tuning (interaction, aspiration, buff, ...)  fnv64, with or without the high bit. Mods use both.
+          Tuning with a 32-bit id (relationship bit)   fnv32, with or without the high bit.
+          Key of a string in a string table (STBL)     fnv32
+          Animation clip                               fnv64 of the clip name, without the high bit. The game finds a
+                                                       clip by this value.
+          CAS part and other new resources             fnv64 of a name that no other mod uses, with the high bit.
+
+        Put your own name in the text (for example my_name:trait_brave), so that another mod does not get the same id.
+        The command does not look for an id that is already in use.
+
+        Examples:
+          ts4tools hash my_name:aspiration_baker
+          ts4tools hash my_name:aspiration_baker --algorithm fnv64 --high-bit --decimal
+        """,
+        1, int.MaxValue, ["--high-bit", "--decimal", "--json"], ["--algorithm"]);
+
+    public static Task<int> RunAsync(ParsedArgs args, CliContext context)
+    {
+        string? algorithm = args.Get("--algorithm");
+        bool highBit = args.Has("--high-bit");
+        bool isDecimal = args.Has("--decimal");
+        bool json = args.Has("--json");
+
+        if (algorithm is not (null or "fnv24" or "fnv32" or "fnv64"))
+            throw new UsageException($"unknown algorithm '{algorithm}' (expected fnv24, fnv32 or fnv64)");
+        if (algorithm is null && (highBit || isDecimal))
+            throw new UsageException($"option {(highBit ? "--high-bit" : "--decimal")} needs --algorithm");
+        if (algorithm is not null && json)
+            throw new UsageException("option --json cannot be used with --algorithm: the JSON output holds every hash");
+        // Legacy sets the top bit of the 32-bit and the 64-bit hash only.
+        if (algorithm == "fnv24" && highBit)
+            throw new UsageException("option --high-bit cannot be used with fnv24");
+        // The hash of an empty text is a constant, so two resources would get the same id. An unset shell variable
+        // gives such a text.
+        if (args.Positionals.Contains(string.Empty))
+            throw new UsageException("the text to hash is empty");
+
+        foreach (string text in args.Positionals)
+        {
+            if (!Ascii.IsValid(text))
+                context.Warn($"'{text}' has a character that is not ASCII. The hash replaces each such character with '?', so another text can have the same hash.");
+        }
+
+        if (json)
+            WriteJson(args.Positionals, context.Out);
+        else if (algorithm is not null)
+            foreach (string text in args.Positionals)
+                context.Out.WriteLine(ValueOf(text, algorithm, highBit, isDecimal));
+        else
+            foreach (string text in args.Positionals)
+                WriteTable(text, context.Out);
+        return Task.FromResult(ExitCodes.Success);
+    }
+
+    private static string ValueOf(string text, string algorithm, bool highBit, bool isDecimal)
+    {
+        ulong value = algorithm switch
+        {
+            "fnv24" => FnvHash.Fnv24(text),
+            "fnv32" => FnvHash.Fnv32(text) | (highBit ? HighBit32 : 0),
+            _ => FnvHash.Fnv64(text) | (highBit ? HighBit64 : 0),
+        };
+        if (isDecimal)
+            return value.ToString(CultureInfo.InvariantCulture);
+        return algorithm switch
+        {
+            "fnv24" => Hex24((uint)value),
+            "fnv32" => KeyFormat.Hex32((uint)value),
+            _ => KeyFormat.Hex64(value),
+        };
+    }
+
+    private static void WriteTable(string text, TextWriter output)
+    {
+        uint fnv24 = FnvHash.Fnv24(text);
+        uint fnv32 = FnvHash.Fnv32(text);
+        ulong fnv64 = FnvHash.Fnv64(text);
+
+        output.WriteLine(text);
+        Row("FNV-32", KeyFormat.Hex32(fnv32), fnv32);
+        Row("FNV-32, high bit", KeyFormat.Hex32(fnv32 | HighBit32), fnv32 | HighBit32);
+        Row("FNV-64", KeyFormat.Hex64(fnv64), fnv64);
+        Row("FNV-64, high bit", KeyFormat.Hex64(fnv64 | HighBit64), fnv64 | HighBit64);
+        Row("FNV-24", Hex24(fnv24), fnv24);
+
+        void Row(string name, string hex, ulong value) =>
+            output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"  {name,-16}  {hex,-18}  {value}"));
+    }
+
+    private static void WriteJson(IEnumerable<string> texts, TextWriter output)
+    {
+        using var json = new JsonOutput(output);
+        var w = json.Writer;
+        w.WriteStartArray();
+        foreach (string text in texts)
+        {
+            uint fnv32 = FnvHash.Fnv32(text);
+            ulong fnv64 = FnvHash.Fnv64(text);
+            w.WriteStartObject();
+            w.WriteString("text", text);
+            // Strings, not numbers: many JSON readers keep 53 bits of a number only.
+            w.WriteString("fnv32", KeyFormat.Hex32(fnv32));
+            w.WriteString("fnv32HighBit", KeyFormat.Hex32(fnv32 | HighBit32));
+            w.WriteString("fnv64", KeyFormat.Hex64(fnv64));
+            w.WriteString("fnv64HighBit", KeyFormat.Hex64(fnv64 | HighBit64));
+            w.WriteString("fnv24", Hex24(FnvHash.Fnv24(text)));
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+    }
+
+    private static string Hex24(uint value) => "0x" + value.ToString("X6", CultureInfo.InvariantCulture);
+}
