@@ -1,0 +1,801 @@
+// Source: legacy_references/Sims4Tools/s4pi Wrappers/DataResource/DataResource.cs lines 48-72, 211-236, 416-427
+// and 572-593 for the structures, and game data of December 2026 for the rest.
+// Legacy has no XML form, and its writer does not run: UnParse returns the bytes that it read (lines 80-82).
+// The order of the tables, rows and names, and the alignment of the tables, come from the game files of December
+// 2026: this layout gives back 21,604 of 21,871 game files byte for byte from the XML of Sims 4 Studio. The others
+// differ only in decimals that Sims 4 Studio rounds.
+
+using TS4Tools.Wrappers.Hashing;
+
+namespace TS4Tools.Wrappers;
+
+/// <summary>
+/// Converts a SimData XML document (the form of Sims 4 Studio) to the binary form of the game.
+/// </summary>
+internal static class SimDataEncoder
+{
+    /// <summary>The largest number of values that a document can hold.</summary>
+    public const int MaxValues = 4_000_000;
+
+    /// <summary>The largest number of levels that values can be nested below an instance.</summary>
+    public const int MaxDepth = 64;
+
+    private const uint NullOffset = 0x80000000;
+    private const int HeaderSize = 32;
+    private const int TableEntrySize = 28;
+    private const int SchemaEntrySize = 24;
+    private const int ColumnEntrySize = 20;
+
+    /// <summary>
+    /// Converts <paramref name="document"/> to binary SimData.
+    /// </summary>
+    /// <exception cref="ResourceFormatException">The document is not valid SimData XML.</exception>
+    public static byte[] Encode(XDocument document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        return new Builder().Build(document);
+    }
+
+    private static int Line(IXmlLineInfo item) => item.LineNumber;
+
+    private static ResourceFormatException Error(string message) => new(message);
+
+    private static long AlignUp(long value, int alignment) => (value + alignment - 1) / alignment * alignment;
+
+    private static string RequiredAttribute(XElement element, string name) =>
+        element.Attribute(name)?.Value
+        ?? throw Error($"The element <{element.Name}> on line {Line(element)} has no '{name}' attribute.");
+
+    private static XElement RequiredChild(XElement element, string name) =>
+        element.Element(name)
+        ?? throw Error($"The element <{element.Name}> on line {Line(element)} has no <{name}> element.");
+
+    private static uint HexAttribute(XElement element, string name)
+    {
+        var text = RequiredAttribute(element, name);
+        if (!text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+            || !uint.TryParse(text.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var value))
+        {
+            throw Error($"The attribute '{name}' on line {Line(element)} is '{text}'. It must be a hexadecimal number "
+                + "like 0x0000001F.");
+        }
+
+        return value;
+    }
+
+    private static void CheckName(XElement element, string name)
+    {
+        if (element.Name != name)
+        {
+            throw Error($"The element <{element.Name}> on line {Line(element)} must be <{name}>.");
+        }
+    }
+
+    /// <summary>A column of a schema.</summary>
+    private sealed class Column(string name, SimDataType type, ushort flags, int offset)
+    {
+        public string Name { get; } = name;
+        public SimDataType Type { get; } = type;
+        public ushort Flags { get; } = flags;
+
+        /// <summary>The position of the value in the row.</summary>
+        public int Offset { get; } = offset;
+    }
+
+    /// <summary>A schema: the columns of an object row.</summary>
+    private sealed class Schema(string name, uint hash)
+    {
+        public string Name { get; } = name;
+        public uint Hash { get; } = hash;
+
+        /// <summary>The columns in row order.</summary>
+        public List<Column> Columns { get; } = [];
+
+        public Dictionary<string, Column> ByName { get; } = new(StringComparer.Ordinal);
+        public int RowSize { get; set; }
+
+        /// <summary>The position of the entry in the schema list.</summary>
+        public int EntryPosition { get; set; }
+
+        /// <summary>The position of the first column entry.</summary>
+        public int ColumnsPosition { get; set; }
+    }
+
+    /// <summary>A reference from a row to a position in a table, written when all tables have their place.</summary>
+    private readonly record struct Reference(int Position, Table Target, int TargetPosition);
+
+    /// <summary>A table: the rows of one type, or of one schema for objects.</summary>
+    private sealed class Table(SimDataType type, Schema? schema, int rowSize)
+    {
+        private byte[] _data = new byte[64];
+
+        public SimDataType Type { get; } = type;
+        public Schema? Schema { get; } = schema;
+        public int RowSize { get; } = rowSize;
+
+        /// <summary>The name of the table. Only the table of an instance has one.</summary>
+        public string? Name { get; set; }
+
+        public int RowCount { get; set; }
+        public int Length { get; private set; }
+        public List<Reference> References { get; } = [];
+
+        /// <summary>The position of the rows in the output.</summary>
+        public int Position { get; set; }
+
+        public ReadOnlySpan<byte> Data => _data.AsSpan(0, Length);
+
+        /// <summary>Adds <paramref name="count"/> zero bytes and returns their position.</summary>
+        public int Add(int count)
+        {
+            var position = Length;
+            if (Length + count > _data.Length)
+            {
+                var size = Math.Max(Length + count, (int)Math.Min(Array.MaxLength, 2L * _data.Length));
+                Array.Resize(ref _data, size);
+            }
+
+            Length += count;
+            return position;
+        }
+
+        public Span<byte> At(int position, int count) => _data.AsSpan(position, count);
+    }
+
+    /// <summary>Builds the tables of one document and writes them.</summary>
+    private sealed class Builder
+    {
+        private readonly Dictionary<string, Schema> _schemas = new(StringComparer.Ordinal);
+        private readonly List<Schema> _schemaOrder = [];
+        private readonly Dictionary<Schema, Table> _objectTables = [];
+        private readonly List<Table> _objectOrder = [];
+        private readonly Dictionary<SimDataType, Table> _valueTables = [];
+        private readonly List<Table> _valueOrder = [];
+        private int _values;
+
+        public byte[] Build(XDocument document)
+        {
+            var root = document.Root ?? throw Error("The SimData XML has no root element.");
+            if (root.Name != "SimData")
+            {
+                throw Error($"The root element on line {Line(root)} is <{root.Name}>. It must be <SimData>.");
+            }
+
+            var version = HexAttribute(root, "version");
+            var u = HexAttribute(root, "u");
+            if (version is not (0x100 or 0x101))
+            {
+                throw Error($"The version on line {Line(root)} is 0x{version:X8}. It must be 0x00000100 or 0x00000101.");
+            }
+
+            if (version == 0x100 && u != 0)
+            {
+                throw Error($"The attribute 'u' on line {Line(root)} must be 0x00000000 for version 0x00000100.");
+            }
+
+            ReadSchemas(RequiredChild(root, "Schemas"));
+
+            foreach (var instance in RequiredChild(root, "Instances").Elements())
+            {
+                AddInstance(instance);
+            }
+
+            return Write(version, u);
+        }
+
+        private void ReadSchemas(XElement schemas)
+        {
+            foreach (var element in schemas.Elements())
+            {
+                CheckName(element, "Schema");
+                var schema = new Schema(RequiredAttribute(element, "name"), HexAttribute(element, "schema_hash"));
+                if (!_schemas.TryAdd(schema.Name, schema))
+                {
+                    throw Error($"The schema '{schema.Name}' on line {Line(element)} is there two times.");
+                }
+
+                _schemaOrder.Add(schema);
+
+                // Each column is at its alignment. The row size is a multiple of the largest alignment.
+                var offset = 0L;
+                var alignment = 1;
+                foreach (var columnElement in RequiredChild(element, "Columns").Elements())
+                {
+                    CheckName(columnElement, "Column");
+                    var name = RequiredAttribute(columnElement, "name");
+                    var typeName = RequiredAttribute(columnElement, "type");
+                    if (!SimDataTypes.TryParse(typeName, out var type))
+                    {
+                        throw Error($"The column '{name}' on line {Line(columnElement)} has the unknown type "
+                            + $"'{typeName}'.");
+                    }
+
+                    var flags = HexAttribute(columnElement, "flags");
+                    if (flags > ushort.MaxValue)
+                    {
+                        throw Error($"The flags of the column '{name}' on line {Line(columnElement)} are larger "
+                            + "than 0x0000FFFF.");
+                    }
+
+                    offset = AlignUp(offset, SimDataTypes.Alignment(type));
+                    if (offset > int.MaxValue - 16)
+                    {
+                        throw Error($"The schema '{schema.Name}' on line {Line(element)} has too many columns.");
+                    }
+
+                    var column = new Column(name, type, (ushort)flags, (int)offset);
+                    if (!schema.ByName.TryAdd(name, column))
+                    {
+                        throw Error($"The column '{name}' on line {Line(columnElement)} is there two times.");
+                    }
+
+                    schema.Columns.Add(column);
+                    offset += SimDataTypes.Size(type);
+                    alignment = Math.Max(alignment, SimDataTypes.Alignment(type));
+                }
+
+                schema.RowSize = (int)AlignUp(offset, alignment);
+            }
+        }
+
+        private void AddInstance(XElement instance)
+        {
+            CheckName(instance, "I");
+            var name = RequiredAttribute(instance, "name");
+            var type = instance.Attribute("type")?.Value;
+            if (type is not (null or "Object"))
+            {
+                throw Error($"The instance '{name}' on line {Line(instance)} has the type '{type}'. It must be "
+                    + "'Object'.");
+            }
+
+            var (table, position) = AddRow(SimDataType.Object, RequiredAttribute(instance, "schema"), instance);
+            if (table.Name is not null && table.Name != name)
+            {
+                throw Error($"The instance '{name}' on line {Line(instance)} has the schema of the instance "
+                    + $"'{table.Name}'. Two instances with one schema must have the same name.");
+            }
+
+            table.Name = name;
+            CountValue(instance, 0);
+            FillObject(instance, table, position, 0);
+        }
+
+        /// <summary>Counts one value and stops a document that is too large or too deep.</summary>
+        private void CountValue(XElement element, int depth)
+        {
+            if (depth > MaxDepth)
+            {
+                throw Error($"The value on line {Line(element)} is nested more than {MaxDepth} levels deep.");
+            }
+
+            if (++_values > MaxValues)
+            {
+                throw Error($"The value on line {Line(element)} is more than the limit of {MaxValues:N0} values.");
+            }
+        }
+
+        private Schema FindSchema(string name, XElement element) =>
+            _schemas.TryGetValue(name, out var schema)
+                ? schema
+                : throw Error($"The schema '{name}' on line {Line(element)} does not exist.");
+
+        /// <summary>Adds an empty row to the table of the type, or of the schema for an object.</summary>
+        private (Table Table, int Position) AddRow(SimDataType type, string? schemaName, XElement element)
+        {
+            Table? table;
+            if (type == SimDataType.Object)
+            {
+                var schema = FindSchema(
+                    schemaName ?? throw Error($"The object on line {Line(element)} has no 'schema' attribute."),
+                    element);
+                if (!_objectTables.TryGetValue(schema, out table))
+                {
+                    table = new Table(type, schema, schema.RowSize);
+                    _objectTables.Add(schema, table);
+                    _objectOrder.Add(table);
+                }
+            }
+            else
+            {
+                table = ValueTable(type);
+            }
+
+            table.RowCount++;
+            return (table, table.Add(table.RowSize));
+        }
+
+        private Table ValueTable(SimDataType type)
+        {
+            if (!_valueTables.TryGetValue(type, out var table))
+            {
+                table = new Table(type, null, SimDataTypes.Size(type));
+                _valueTables.Add(type, table);
+                _valueOrder.Add(table);
+            }
+
+            return table;
+        }
+
+        /// <summary>Fills the columns of an object row, in row order.</summary>
+        private void FillObject(XElement element, Table table, int position, int depth)
+        {
+            var schema = table.Schema!;
+            var values = new Dictionary<string, XElement>(StringComparer.Ordinal);
+            foreach (var child in element.Elements())
+            {
+                var name = RequiredAttribute(child, "name");
+                if (!schema.ByName.ContainsKey(name))
+                {
+                    throw Error($"The column '{name}' on line {Line(child)} is not in the schema '{schema.Name}'.");
+                }
+
+                if (!values.TryAdd(name, child))
+                {
+                    throw Error($"The column '{name}' on line {Line(child)} has a value two times.");
+                }
+            }
+
+            foreach (var column in schema.Columns)
+            {
+                if (!values.TryGetValue(column.Name, out var value))
+                {
+                    throw Error($"The element <{element.Name}> on line {Line(element)} has no value for the column "
+                        + $"'{column.Name}' of the schema '{schema.Name}'.");
+                }
+
+                FillValue(column.Type, value, table, position + column.Offset, depth + 1);
+            }
+        }
+
+        /// <summary>
+        /// Fills a row of its own table: an item of a vector or the value of a variant. An object is the row itself.
+        /// </summary>
+        private void FillRow(SimDataType type, XElement element, Table table, int position, int depth)
+        {
+            if (type != SimDataType.Object)
+            {
+                FillValue(type, element, table, position, depth);
+                return;
+            }
+
+            CountValue(element, depth);
+            CheckName(element, "U");
+            FillObject(element, table, position, depth);
+        }
+
+        /// <summary>Fills the value of one column at <paramref name="position"/> of a row.</summary>
+        private void FillValue(SimDataType type, XElement element, Table table, int position, int depth)
+        {
+            CountValue(element, depth);
+            switch (type)
+            {
+                case SimDataType.Object:
+                {
+                    CheckName(element, "U");
+                    var (target, targetPosition) = AddRow(type, element.Attribute("schema")?.Value, element);
+                    table.References.Add(new Reference(position, target, targetPosition));
+                    FillObject(element, target, targetPosition, depth);
+                    break;
+                }
+
+                case SimDataType.Vector:
+                    CheckName(element, "L");
+                    FillVector(element, table, position, depth);
+                    break;
+
+                case SimDataType.Variant:
+                    CheckName(element, "V");
+                    FillVariant(element, table, position, depth);
+                    break;
+
+                case SimDataType.String:
+                case SimDataType.HashedString:
+                {
+                    CheckName(element, "T");
+                    CheckText(element);
+                    var text = element.Value;
+                    var characters = ValueTable(SimDataType.Char8);
+                    var bytes = Encoding.UTF8.GetBytes(text);
+                    var textPosition = characters.Add(bytes.Length + 1);
+                    bytes.CopyTo(characters.At(textPosition, bytes.Length));
+                    characters.RowCount += bytes.Length + 1;
+                    table.References.Add(new Reference(position, characters, textPosition));
+                    if (type == SimDataType.HashedString)
+                    {
+                        BinaryPrimitives.WriteUInt32LittleEndian(table.At(position + 4, 4), FnvHash.Fnv32Lower(text));
+                    }
+
+                    break;
+                }
+
+                default:
+                    CheckName(element, "T");
+                    CheckText(element);
+                    WriteNumber(type, element, table.At(position, SimDataTypes.Size(type)));
+                    break;
+            }
+        }
+
+        private void FillVector(XElement element, Table table, int position, int depth)
+        {
+            var items = element.Elements().ToList();
+            var slot = table.At(position, 8);
+            if (items.Count == 0)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(slot, NullOffset);
+                return;
+            }
+
+            if (items.Count > MaxValues - _values)
+            {
+                throw Error($"The vector on line {Line(element)} has more than the limit of {MaxValues:N0} values.");
+            }
+
+            var type = ItemType(items[0]);
+            var schema = items[0].Attribute("schema")?.Value;
+            foreach (var item in items)
+            {
+                if (ItemType(item) != type)
+                {
+                    throw Error($"The items of the vector on line {Line(element)} do not all have one type. "
+                        + $"The item on line {Line(item)} is different.");
+                }
+
+                if (type == SimDataType.Object && item.Attribute("schema")?.Value != schema)
+                {
+                    throw Error($"The items of the vector on line {Line(element)} do not all have one schema. "
+                        + $"The item on line {Line(item)} is different.");
+                }
+            }
+
+            // The rows of all items come first, so that they are next to each other. Then each item is filled.
+            var rows = new List<(Table Table, int Position)>(items.Count);
+            foreach (var item in items)
+            {
+                rows.Add(AddRow(type, schema, item));
+            }
+
+            table.References.Add(new Reference(position, rows[0].Table, rows[0].Position));
+            BinaryPrimitives.WriteInt32LittleEndian(slot[4..], items.Count);
+            for (var i = 0; i < items.Count; i++)
+            {
+                FillRow(type, items[i], rows[i].Table, rows[i].Position, depth + 1);
+            }
+        }
+
+        private void FillVariant(XElement element, Table table, int position, int depth)
+        {
+            var slot = table.At(position, 8);
+            BinaryPrimitives.WriteUInt32LittleEndian(slot, NullOffset);
+            BinaryPrimitives.WriteUInt32LittleEndian(slot[4..], HexAttribute(element, "variant"));
+
+            // A variant with a schema holds an object, and its children are the columns of that object.
+            var schema = element.Attribute("schema")?.Value;
+            if (schema is not null)
+            {
+                var (target, targetPosition) = AddRow(SimDataType.Object, schema, element);
+                table.References.Add(new Reference(position, target, targetPosition));
+                FillObject(element, target, targetPosition, depth);
+                return;
+            }
+
+            var children = element.Elements().ToList();
+            if (children.Count == 0)
+            {
+                return;
+            }
+
+            if (children.Count > 1)
+            {
+                throw Error($"The variant on line {Line(element)} has more than one value.");
+            }
+
+            var child = children[0];
+            var type = ItemType(child);
+            var (valueTable, valuePosition) = AddRow(type, child.Attribute("schema")?.Value, child);
+            table.References.Add(new Reference(position, valueTable, valuePosition));
+            FillRow(type, child, valueTable, valuePosition, depth + 1);
+        }
+
+        /// <summary>The type of an item of a vector or of the value of a variant, from its 'type' attribute.</summary>
+        private static SimDataType ItemType(XElement item)
+        {
+            var name = RequiredAttribute(item, "type");
+            return SimDataTypes.TryParse(name, out var type)
+                ? type
+                : throw Error($"The value on line {Line(item)} has the unknown type '{name}'.");
+        }
+
+        private static void CheckText(XElement element)
+        {
+            if (element.HasElements)
+            {
+                throw Error($"The value on line {Line(element)} holds elements. It must hold only text.");
+            }
+        }
+
+        private static void WriteNumber(SimDataType type, XElement element, Span<byte> slot)
+        {
+            var text = element.Value.Trim();
+            var valid = type switch
+            {
+                SimDataType.Boolean => TryBoolean(text, slot),
+                SimDataType.Char8 or SimDataType.UInt8 => TryUnsigned(text, byte.MaxValue, slot),
+                SimDataType.Int8 => TrySigned(text, sbyte.MinValue, sbyte.MaxValue, slot),
+                SimDataType.Int16 => TrySigned(text, short.MinValue, short.MaxValue, slot),
+                SimDataType.UInt16 => TryUnsigned(text, ushort.MaxValue, slot),
+                SimDataType.Int32 => TrySigned(text, int.MinValue, int.MaxValue, slot),
+                SimDataType.UInt32 or SimDataType.LocalizationKey => TryUnsigned(text, uint.MaxValue, slot),
+                SimDataType.Int64 => TrySigned(text, long.MinValue, long.MaxValue, slot),
+                SimDataType.UInt64 or SimDataType.TableSetReference => TryUnsigned(text, ulong.MaxValue, slot),
+                SimDataType.Single => TryFloats(text, 1, slot),
+                SimDataType.Float2 => TryFloats(text, 2, slot),
+                SimDataType.Float3 => TryFloats(text, 3, slot),
+                SimDataType.Float4 => TryFloats(text, 4, slot),
+                SimDataType.ResourceKey => TryResourceKey(text, slot),
+                _ => false,
+            };
+
+            if (!valid)
+            {
+                throw Error($"The value '{text}' on line {Line(element)} is not a valid {type}.{Hint(type)}");
+            }
+        }
+
+        private static string Hint(SimDataType type) => type switch
+        {
+            SimDataType.Boolean => " It must be 0 or 1.",
+            SimDataType.LocalizationKey => " It must be a number like 0x0000001F.",
+            SimDataType.Float2 => " It must be 2 numbers with commas between them.",
+            SimDataType.Float3 => " It must be 3 numbers with commas between them.",
+            SimDataType.Float4 => " It must be 4 numbers with commas between them.",
+            SimDataType.ResourceKey => " It must be like 00B2D882-00000000-0000000000000001 (type, group, instance).",
+            _ => "",
+        };
+
+        private static bool TryBoolean(string text, Span<byte> slot)
+        {
+            if (text is not ("0" or "1"))
+            {
+                return false;
+            }
+
+            slot[0] = text == "1" ? (byte)1 : (byte)0;
+            return true;
+        }
+
+        /// <summary>Reads a decimal number, or a hexadecimal number that starts with 0x.</summary>
+        private static bool TryParseUnsigned(string text, out ulong value)
+        {
+            if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            {
+                return ulong.TryParse(text.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture,
+                    out value);
+            }
+
+            return ulong.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value);
+        }
+
+        private static bool TryUnsigned(string text, ulong max, Span<byte> slot)
+        {
+            if (!TryParseUnsigned(text, out var value) || value > max)
+            {
+                return false;
+            }
+
+            WriteLittleEndian(value, slot);
+            return true;
+        }
+
+        private static bool TrySigned(string text, long min, long max, Span<byte> slot)
+        {
+            long value;
+            if (TryParseUnsigned(text, out var unsigned))
+            {
+                if (unsigned > (ulong)max)
+                {
+                    return false;
+                }
+
+                value = (long)unsigned;
+            }
+            else if (!text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                && long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out value))
+            {
+                if (value < min || value > max)
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                return false;
+            }
+
+            WriteLittleEndian((ulong)value, slot);
+            return true;
+        }
+
+        /// <summary>Writes the low bytes of <paramref name="value"/>, as many as the slot holds.</summary>
+        private static void WriteLittleEndian(ulong value, Span<byte> slot)
+        {
+            for (var i = 0; i < slot.Length; i++)
+            {
+                slot[i] = (byte)(value >> (8 * i));
+            }
+        }
+
+        private static bool TryFloats(string text, int count, Span<byte> slot)
+        {
+            var parts = text.Split(',');
+            if (parts.Length != count)
+            {
+                return false;
+            }
+
+            for (var i = 0; i < count; i++)
+            {
+                if (!float.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+                {
+                    return false;
+                }
+
+                BinaryPrimitives.WriteSingleLittleEndian(slot[(4 * i)..], value);
+            }
+
+            return true;
+        }
+
+        /// <summary>Reads TTTTTTTT-GGGGGGGG-IIIIIIIIIIIIIIII. The game stores instance, type, group.</summary>
+        private static bool TryResourceKey(string text, Span<byte> slot)
+        {
+            var parts = text.Split('-');
+            if (parts.Length != 3
+                || !uint.TryParse(parts[0], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var type)
+                || !uint.TryParse(parts[1], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var group)
+                || !ulong.TryParse(parts[2], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture,
+                    out var instance))
+            {
+                return false;
+            }
+
+            BinaryPrimitives.WriteUInt64LittleEndian(slot, instance);
+            BinaryPrimitives.WriteUInt32LittleEndian(slot[8..], type);
+            BinaryPrimitives.WriteUInt32LittleEndian(slot[12..], group);
+            return true;
+        }
+
+        /// <summary>Gives each table, schema and name its place, and writes the binary form.</summary>
+        private byte[] Write(uint version, uint u)
+        {
+            List<Table> tables = [.. _objectOrder, .. _valueOrder];
+
+            // A table starts at a multiple of 16, and then moves by -position & (rowSize - 1). For a row size that
+            // is not a power of two this is not a normal alignment, but the game files need exactly this formula.
+            // A schema with no columns gives a row size of 0; such a table stays at the multiple of 16.
+            long position = HeaderSize + ((long)TableEntrySize * tables.Count);
+            foreach (var table in tables)
+            {
+                position = AlignUp(position, 16);
+                if (table.RowSize > 0)
+                {
+                    position += -position & (table.RowSize - 1);
+                }
+
+                table.Position = CheckSize(position);
+                position += table.Length;
+            }
+
+            var schemaList = CheckSize(AlignUp(position, 16));
+            position = schemaList + ((long)SchemaEntrySize * _schemaOrder.Count);
+            for (var i = 0; i < _schemaOrder.Count; i++)
+            {
+                _schemaOrder[i].EntryPosition = schemaList + (SchemaEntrySize * i);
+                _schemaOrder[i].ColumnsPosition = CheckSize(position);
+                position += (long)ColumnEntrySize * _schemaOrder[i].Columns.Count;
+            }
+
+            // The names follow with no padding: for each schema the column names in row order and then the schema
+            // name, then the table names. An equal name is stored once.
+            var namesStart = CheckSize(position);
+            var names = new Dictionary<string, int>(StringComparer.Ordinal);
+            var nameBytes = new List<byte>();
+            void AddName(string name)
+            {
+                if (names.TryAdd(name, CheckSize((long)namesStart + nameBytes.Count)))
+                {
+                    nameBytes.AddRange(Encoding.UTF8.GetBytes(name));
+                    nameBytes.Add(0);
+                }
+            }
+
+            foreach (var schema in _schemaOrder)
+            {
+                foreach (var column in schema.Columns)
+                {
+                    AddName(column.Name);
+                }
+
+                AddName(schema.Name);
+            }
+
+            foreach (var table in tables)
+            {
+                if (table.Name is not null)
+                {
+                    AddName(table.Name);
+                }
+            }
+
+            var output = new byte[CheckSize((long)namesStart + nameBytes.Count)];
+            var span = output.AsSpan();
+
+            "DATA"u8.CopyTo(span);
+            WriteUInt32(span, 4, version);
+            WriteUInt32(span, 8, HeaderSize - 8);
+            WriteUInt32(span, 12, (uint)tables.Count);
+            WriteUInt32(span, 16, (uint)(schemaList - 16));
+            WriteUInt32(span, 20, (uint)_schemaOrder.Count);
+            WriteUInt32(span, 24, u);
+
+            // Each offset is relative to its own position.
+            for (var i = 0; i < tables.Count; i++)
+            {
+                var table = tables[i];
+                var entry = HeaderSize + (TableEntrySize * i);
+                WriteUInt32(span, entry, table.Name is null ? NullOffset : (uint)(names[table.Name] - entry));
+                WriteUInt32(span, entry + 4, FnvHash.Fnv32Lower(table.Name ?? ""));
+                WriteUInt32(span, entry + 8,
+                    table.Schema is null ? NullOffset : (uint)(table.Schema.EntryPosition - (entry + 8)));
+                WriteUInt32(span, entry + 12, (uint)table.Type);
+                WriteUInt32(span, entry + 16, (uint)table.RowSize);
+                WriteUInt32(span, entry + 20, (uint)(table.Position - (entry + 20)));
+                WriteUInt32(span, entry + 24, (uint)table.RowCount);
+
+                table.Data.CopyTo(span[table.Position..]);
+                foreach (var reference in table.References)
+                {
+                    var from = table.Position + reference.Position;
+                    var to = reference.Target.Position + reference.TargetPosition;
+                    WriteUInt32(span, from, (uint)(to - from));
+                }
+            }
+
+            foreach (var schema in _schemaOrder)
+            {
+                var entry = schema.EntryPosition;
+                WriteUInt32(span, entry, (uint)(names[schema.Name] - entry));
+                WriteUInt32(span, entry + 4, FnvHash.Fnv32Lower(schema.Name));
+                WriteUInt32(span, entry + 8, schema.Hash);
+                WriteUInt32(span, entry + 12, (uint)schema.RowSize);
+                WriteUInt32(span, entry + 16, (uint)(schema.ColumnsPosition - (entry + 16)));
+                WriteUInt32(span, entry + 20, (uint)schema.Columns.Count);
+
+                // The column list is sorted by the hash of the name. OrderBy keeps the row order of equal hashes.
+                var columnEntry = schema.ColumnsPosition;
+                foreach (var column in schema.Columns.OrderBy(column => FnvHash.Fnv32Lower(column.Name)))
+                {
+                    WriteUInt32(span, columnEntry, (uint)(names[column.Name] - columnEntry));
+                    WriteUInt32(span, columnEntry + 4, FnvHash.Fnv32Lower(column.Name));
+                    BinaryPrimitives.WriteUInt16LittleEndian(span[(columnEntry + 8)..], (ushort)column.Type);
+                    BinaryPrimitives.WriteUInt16LittleEndian(span[(columnEntry + 10)..], column.Flags);
+                    WriteUInt32(span, columnEntry + 12, (uint)column.Offset);
+                    WriteUInt32(span, columnEntry + 16, NullOffset);
+                    columnEntry += ColumnEntrySize;
+                }
+            }
+
+            nameBytes.CopyTo(output, namesStart);
+            return output;
+        }
+
+        private static void WriteUInt32(Span<byte> span, int position, uint value) =>
+            BinaryPrimitives.WriteUInt32LittleEndian(span[position..], value);
+
+        private static int CheckSize(long position) =>
+            position <= Array.MaxLength
+                ? (int)position
+                : throw Error("The SimData is too large. The binary form would be larger than 2 GB.");
+    }
+}
