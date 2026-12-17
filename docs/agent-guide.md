@@ -1188,7 +1188,12 @@ my_mod
 - `--json` writes an array with one object for each text: `text`, `fnv32`, `fnv32HighBit`, `fnv64`, `fnv64HighBit` and `fnv24`. The values are hex strings, because many JSON readers lose digits of a 64-bit number.
 - Letter case does not change a hash. A text with a character that is not ASCII gives a `warning:` line, because the hash replaces each such character with `?`.
 - An empty text is a usage error (exit code 2). If a text starts with `-`, put `--` before it.
-- Which hash: `ts4tools hash --help` has the list. In the 708 mod packages that were measured for issue #285, tuning uses FNV-64 the most, with and without the high bit. All 20 relationship bits have an id that fits 32 bits. The name that a CAS part stores gives its instance for 2 of 311 CAS parts only, so any name that no other mod uses is good for a new one.
+- Which hash: `ts4tools hash --help` has the list. It agrees with a count over 708 mod packages:
+  - Tuning uses FNV-64 the most. Of 8,210 interactions, 4,374 have the FNV-64 hash of their name as the instance, 2,023 have it with the high bit, 316 have the FNV-32 hash (with or without the high bit), and 1,497 have another value.
+  - All 170 relationship bits have an id that fits 32 bits.
+  - The name that a CAS part stores gives its instance for 16 of 2,189 CAS parts only, so any name that no other mod uses is good for a new one.
+  - The top byte of a string table instance is the language (see "8. Hashing"), so do not use the high bit there.
+  - A SimData resource has the instance of its tuning: 9,825 of 9,884 have the instance of another resource in the package.
 - The command does not give the clip hash of s4pe (`FNV64CLIP`). The game finds a clip by the FNV-64 value without the high bit.
 
 ### Agent workflow: edit a package without writing C#

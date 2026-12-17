@@ -39,7 +39,10 @@ internal static class HashCommand
           Key of a string in a string table (STBL)     fnv32
           Animation clip                               fnv64 of the clip name, without the high bit. The game finds a
                                                        clip by this value.
-          CAS part and other new resources             fnv64 of a name that no other mod uses, with the high bit.
+          CAS part                                     fnv64 of a name that no other mod uses, with the high bit.
+          String table (STBL), its instance            fnv64 in hex, with the first two digits after 0x replaced by
+                                                       the language code (00 for English). Not the high bit.
+          SimData                                      no hash of its own: use the instance of its tuning.
 
         Put your own name in the text (for example my_name:trait_brave), so that another mod does not get the same id.
         The command does not look for an id that is already in use.
