@@ -1,0 +1,114 @@
+# Design: SimData converts between the game's binary form and the XML form of Sims 4 Studio
+
+Status: approved by the user on 2026-12-17. Nothing is built.
+
+The game stores SimData (type `0x545AC67A`) in a binary form. Sims 4 Studio (S4S) exports it as XML text. `ts4tools`
+gets a converter for both directions, so that a user can edit SimData as text and can pack a folder that S4S exported.
+
+## Why
+
+`--use-s4s-filenames` (branch `s4s_filename_support`) lets a user copy S4S files into an unpack folder. `pack` refuses
+the SimData files of such a folder, because the game cannot read the XML. The user asked why the tool does not convert
+them, and approved this design.
+
+## What the game data shows
+
+Throwaway scripts checked the rules below on 2026-12-17.
+
+| Check | Files | Result |
+|---|---|---|
+| S4S XML to binary, compared with the game file (`Data/Simulation/SimulationDeltaBuild0.package`) | 21,871 | 21,604 identical. 267 differ only in decimals that S4S rounds, by 6 units in the last place at most |
+| Binary to XML to binary, the same package | 21,945 | All identical |
+| Binary to XML to binary, the other packages of the game install | 95,678 | All identical except 2, which keep their values and get another byte layout: `009BC58E:000000000002DF45` in `EP06/SimulationFullBuild0.package` and `00224F51:00000000000528AD` in `EP14/SimulationFullBuild0.package` (group and instance) |
+| Binary to XML to binary, 185 mod packages | 7,079 | All identical |
+
+## Behavior
+
+- `pack` and `replace` convert SimData XML to binary. They refuse it today.
+- `unpack --use-s4s-filenames` writes SimData as `<T>!<G>!<I>[.<n>][.<name>].SimData.xml`. If the XML would not give back
+  the same bytes, the file keeps the binary data and the name `.SimData.data`. So an unpack and a pack change no
+  resource that the user did not edit. One `note:` line on stderr counts the SimData that stayed binary.
+- `extract --use-s4s-filenames` without `<file>` follows the same rule. `unpack` without the option, and `extract` with
+  `<file>`, give the raw bytes.
+- XML that cannot be converted stops the command before it writes a package. The message names the file, the line and
+  the reason.
+- A decimal is written with the shortest text that gives back the same value. A file from S4S keeps the rounding of S4S.
+- A manifest that lists a converted file has `formatVersion` 2, and each such entry has `"form": "simdata-xml"`. A version
+  of the tool that does not know the form refuses the folder. Without converted files the manifest stays version 1.
+- A package can hold XML text as SimData already. An unpacked file of that kind has no `form`, and `pack` stores it
+  unchanged when the user did not edit it.
+
+## Not included
+
+- An XML editor for SimData in the application.
+- The names in `SimDataFieldType`. Some are wrong (`Integer16` is a 32-bit integer), but they are public API.
+- Conversion without S4S names, and separate conversion commands.
+
+## The binary form
+
+All numbers are little-endian. Each offset is relative to its own position, and `0x80000000` is the null offset. The
+hash of a name is `FnvHash.Fnv32Lower`, and a null name has the hash `0x811C9DC5`.
+
+1. The header has 32 bytes: `DATA`, version (`0x100` or `0x101`), offset and count of the table list, offset and count
+   of the schema list, `u`, and a zero. For version `0x100`, `u` is zero.
+2. The table list starts at 32. An entry has 28 bytes: name offset, name hash, schema offset, type, row size, row offset
+   and row count. The schema offset is null for a table that does not hold objects.
+3. The rows of the tables follow in the order of the table list. A table starts at `o = alignUp(o, 16)`, and then
+   `o += -o & (rowSize - 1)`. The second step is not a normal alignment when the row size is not a power of two, and the
+   game files need exactly this formula.
+4. The schema list starts at the next multiple of 16. An entry has 24 bytes: name offset, name hash, schema hash, row
+   size, column offset and column count.
+5. The columns of each schema follow, in schema order. An entry has 20 bytes: name offset, name hash, type (16 bits),
+   flags (16 bits), position in the row, and a null offset. The columns are sorted by name hash.
+6. The names follow, each ended by a zero byte, with no padding: for each schema the column names in row order and then
+   the schema name, then the table names. An equal name is stored once.
+
+| Type | Code | Size | Alignment | | Type | Code | Size | Alignment |
+|---|---|---|---|---|---|---|---|---|
+| Boolean | 0 | 1 | 1 | | String | 11 | 4 | 4 |
+| Char8 | 1 | 1 | 1 | | HashedString | 12 | 8 | 4 |
+| Int8 | 2 | 1 | 1 | | Object | 13 | 4 | 4 |
+| UInt8 | 3 | 1 | 1 | | Vector | 14 | 8 | 4 |
+| Int16 | 4 | 2 | 2 | | Float2 | 15 | 8 | 4 |
+| UInt16 | 5 | 2 | 2 | | Float3 | 16 | 12 | 4 |
+| Int32 | 6 | 4 | 4 | | Float4 | 17 | 16 | 4 |
+| UInt32 | 7 | 4 | 4 | | TableSetReference | 18 | 8 | 8 |
+| Int64 | 8 | 8 | 8 | | ResourceKey | 19 | 16 | 8 |
+| UInt64 | 9 | 8 | 8 | | LocalizationKey | 20 | 4 | 4 |
+| Single | 10 | 4 | 4 | | Variant | 21 | 8 | 4 |
+
+A row holds its columns in the order of the XML, each at its alignment. The row size is rounded up to the largest
+alignment of its columns, so three Boolean columns give a row of 3 bytes. A ResourceKey is instance, type, group. A
+String is an offset to text in the `Char8` table. A HashedString is that offset and the hash of the text. An Object is
+an offset to a row. A Vector is an offset to its first item and a count, or the null offset and 0. A Variant is an
+offset to its value and the variant hash, and the offset is null when there is no value.
+
+The converter fills the tables in this order. It adds the row of an instance, and then goes through its columns in row
+order. For a vector it adds the rows of all items first, and then fills them one by one. For an object or a variant it
+adds the row and fills it at once. Each text is added to the `Char8` table as it is met, with a zero byte, and equal
+texts are stored again. The table list has the object tables first (one for each schema) and then the other tables (one
+for each type), each group in the order of first use. Only the table of an instance has a name.
+
+## The XML form
+
+The root is `<SimData version="0x00000101" u="0x00000000">` with `<Instances>` and `<Schemas>`. `<I name schema type="Object">`
+is an instance. Its children have the column name in `name`: `<T>` for a value, `<L>` for a Vector, `<V variant="0x…">`
+for a Variant and `<U schema>` for an Object. An item of a vector has `type` in place of `name`, and an object also has
+`schema`. A variant with an object has `schema` and the columns as children. A variant with another value has one child.
+The text of a value is decimal, `0x%08X` for a LocalizationKey, `TTTTTTTT-GGGGGGGG-IIIIIIIIIIIIIIII` for a ResourceKey,
+`0` or `1` for a Boolean, and numbers with commas for Float2 to Float4.
+
+## Approaches
+
+1. Conversion inside `pack`, `replace`, `unpack` and `extract`. The user approved this one.
+2. Separate `simdata to-xml` and `to-binary` commands. They add a manual step for each file.
+3. Leave the conversion to S4S. S4S has no Linux version.
+
+## Decided by the builder
+
+- The converter reads at most 4,000,000 values and 64 nested levels, so that a damaged or hostile file cannot use all
+  memory or loop. `unpack` keeps such a file binary.
+- Two instances with the same schema must have the same name, because a table has one name.
+- A missing column, an unknown column, a value out of range, and a vector with items of two types are errors. The tool
+  does not guess a value.
+- The real-data tests find the S4S export through the new variable `TS4TOOLS_S4S_TUNING` and skip without it.
