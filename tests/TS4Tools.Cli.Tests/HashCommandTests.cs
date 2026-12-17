@@ -158,8 +158,8 @@ public class HashCommandTests
         run.ExitCode.Should().Be(0);
         var rows = Lines(run.Out).SkipWhile(l => l != "Which hash to use:").ToList();
         string Row(string start) => rows.Should().ContainSingle(l => l.StartsWith("  " + start)).Subject;
-        Row("Tuning (interaction").Should().Contain("fnv64");
-        Row("Tuning whose id the game keeps in 32 bits").Should().Contain("fnv32");
+        Row("Interaction, buff, aspiration of a Sim").Should().Contain("fnv64");
+        Row("Other tuning (trait, relationship bit, ...)").Should().Contain("fnv32");
         Row("Key of a string").Should().Contain("fnv32");
         Row("Animation clip").Should().Contain("fnv64").And.Contain("as printed, without --high-bit");
         Row("CAS part").Should().Contain("fnv64").And.Contain("with the high bit");

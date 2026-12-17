@@ -35,13 +35,10 @@ internal static class HashCommand
         If a text starts with '-', put '--' before it, and put the options before the '--'. Everything after '--' is text.
 
         Which hash to use:
-          Tuning (interaction, aspiration, buff, ...)  fnv64, with or without the high bit. Mods use both.
-          Tuning whose id the game keeps in 32 bits    fnv32, with or without the high bit. These are relationship
-                                                       bits, bucks perks, household milestones, achievements, the
-                                                       objectives of those two, recipes, and the traits that are
-                                                       relationship expectations. Other types can have the same limit.
-                                                       An fnv32 id is safe for each tuning type, but two names get
-                                                       the same fnv32 hash more easily.
+          Interaction, buff, aspiration of a Sim       fnv64, with or without the high bit. Mods use both.
+          Other tuning (trait, relationship bit, ...)  fnv32, with or without the high bit. The game keeps the ids of
+                                                       some types in 32 bits, and an fnv32 id fits everywhere. But two
+                                                       names get the same fnv32 hash more easily.
           Key of a string in a string table (STBL)     fnv32
           Animation clip                               fnv64 of the clip name as printed, without --high-bit. The game
                                                        finds a clip by this value. If its top bit is 1, keep it.
