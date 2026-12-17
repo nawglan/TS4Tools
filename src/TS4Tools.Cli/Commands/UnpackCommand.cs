@@ -31,10 +31,11 @@ internal static class UnpackCommand
                          <TTTTTTTT>!<GGGGGGGG>!<IIIIIIIIIIIIIIII>[.<n>][.<name>].<factory>.xml
                          <name> is the first n= or name= attribute of the resource, or the first
                          table name of a SimData. It is left out when there is none, and cut when
-                         the file name would be longer than 255 bytes. SimData files keep the
-                         extension of their type and hold the binary data, not the XML that S4S
-                         writes. Types without an S4S factory name keep the underscore form above.
-                         'pack' reads both forms.
+                         the file name would be longer than 255 bytes. SimData is written as the
+                         XML that S4S writes, and 'pack' converts it back. SimData whose XML would
+                         not give back the same bytes keeps its data and the name
+                         <...>.SimData.data; a note line counts these files. Types without an S4S
+                         factory name keep the underscore form above. 'pack' reads both forms.
 
         A warning names each resource whose stored zlib stream had a wrong checksum or was shorter
         than its index size (at most 20 by name). Its file holds the repaired data (missing bytes
@@ -89,6 +90,8 @@ internal static class UnpackCommand
         }
 
         var hashes = new string[entries.Count];
+        var converted = new bool[entries.Count];
+        int keptSimData = 0;
         var repairs = new ResourceReadRepair[entries.Count];
         long totalBytes = 0;
         try
@@ -99,9 +102,14 @@ internal static class UnpackCommand
                 {
                     var read = await package.GetResourceDataWithRepairAsync(entries[i], token).ConfigureAwait(false);
                     var data = read.Data;
-                    // Each index is written by one iteration only, so the array needs no lock.
+                    // Each index is written by one iteration only, so the arrays need no lock.
                     if (s4sNames)
-                        names[i] = S4sName.FileName(entries[i].Key, dups[i], data.Span);
+                    {
+                        (names[i], data, converted[i]) = S4sName.ToFile(entries[i].Key, dups[i], data);
+                        // An empty resource (a deletion record of a delta build) has nothing to convert.
+                        if (!converted[i] && entries[i].Key.ResourceType == S4sName.SimDataType && data.Length > 0)
+                            Interlocked.Increment(ref keptSimData);
+                    }
                     await using (var fs = new FileStream(Path.Combine(resourcesDir, names[i]), FileMode.CreateNew,
                                      FileAccess.Write, FileShare.None, 65536, useAsync: true))
                     {
@@ -122,6 +130,7 @@ internal static class UnpackCommand
 
         var manifest = new PackageManifest
         {
+            FormatVersion = converted.Contains(true) ? PackageManifest.ConvertedFormatVersion : PackageManifest.CurrentFormatVersion,
             Source = Path.GetFileName(packagePath),
             Header = ManifestHeader.From(package),
         };
@@ -138,9 +147,13 @@ internal static class UnpackCommand
                 Unknown2 = DbpfPackage.GetUnknown2(e),
                 MemSize = e.MemorySize,
                 Sha256 = hashes[i],
+                Form = converted[i] ? ManifestResource.SimDataXmlForm : null,
             });
         }
         await manifest.WriteAsync(manifestPath, ct).ConfigureAwait(false);
+        if (keptSimData > 0)
+            context.Err.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"note: {keptSimData} SimData file(s) keep the data of the package (.SimData.data), because their XML would not give back the same bytes"));
 
         context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"Unpacked {entries.Count} resources ({totalBytes:N0} bytes) to {outDir} in {sw.Elapsed.TotalSeconds:F1}s"));

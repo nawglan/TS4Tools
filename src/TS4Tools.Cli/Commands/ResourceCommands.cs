@@ -19,10 +19,12 @@ internal static class ResourceCommands
         S4S file name in single quotes, because a shell can give '!' a special meaning.
 
         Options:
-          --use-s4s-filenames  Without <file>, write to the current directory under the name that
-                               'unpack --use-s4s-filenames' gives the resource. A file that has
-                               that name already is not overwritten. With <file>, the option has no
-                               effect, and an existing <file> is overwritten.
+          --use-s4s-filenames  Without <file>, write to the current directory the file that
+                               'unpack --use-s4s-filenames' writes for the resource: the same name,
+                               and SimData as the XML of Sims 4 Studio when that XML gives back the
+                               same bytes. A file that has that name already is not overwritten.
+                               With <file>, the option has no effect: the file gets the
+                               decompressed bytes, and an existing <file> is overwritten.
         """,
         2, 3, ["--use-s4s-filenames"], []);
 
@@ -31,8 +33,9 @@ internal static class ResourceCommands
         "ts4tools replace <package> <key> <file> [--output <package>] [--force]",
         "Replace one resource's data with a file's bytes (in place, or into a new package).",
         """
-        <key> takes the same forms as in 'extract'. A SimData resource (type 0x545AC67A) takes binary
-        data only: the SimData XML that Sims 4 Studio exports is refused.
+        <key> takes the same forms as in 'extract'. For a SimData resource (type 0x545AC67A), a file
+        with the SimData XML that Sims 4 Studio exports is converted to the binary form that the game
+        reads. XML that cannot be converted changes no package; the message names the line.
 
         The resource keeps its compression label (0x5A42 entries are re-compressed). Without
         --output the package is saved in place; otherwise it is copied to --output first and the
@@ -56,10 +59,12 @@ internal static class ResourceCommands
         var read = await package.GetResourceDataWithRepairAsync(entry, context.CancellationToken).ConfigureAwait(false);
         var data = read.Data;
         var mode = FileMode.Create;
+        bool keptSimData = false;
         if (file is null)
         {
             // Find returns the first entry with the key, so the name has no duplicate suffix.
-            file = S4sName.FileName(key, 0, data.Span);
+            (file, data, bool converted) = S4sName.ToFile(key, 0, data);
+            keptSimData = !converted && key.ResourceType == S4sName.SimDataType && data.Length > 0;
             // The user did not type this name, so a file that has it can hold an edit that they want to keep.
             if (File.Exists(file))
                 throw new CliException($"output file exists: {file} (give <file> to write over it or to use another name)");
@@ -71,6 +76,8 @@ internal static class ResourceCommands
         }
         if (read.Repair.IsRepaired)
             context.Warn($"{KeyFormat.Compact(key)}: damaged zlib stream, {read.Repair.Describe()}");
+        if (keptSimData)
+            context.Err.WriteLine("note: the SimData keeps the data of the package (.SimData.data), because its XML would not give back the same bytes");
         context.Out.WriteLine($"Extracted {KeyFormat.Compact(key)} ({data.Length:N0} bytes) to {file}");
         return ExitCodes.Success;
     }
@@ -88,7 +95,10 @@ internal static class ResourceCommands
         if (!File.Exists(file))
             throw new CliException($"file not found: {file}");
         byte[] data = await PackCommand.ReadResourceFileAsync(file, ct).ConfigureAwait(false);
-        PackCommand.RejectSimDataXml(key, data, file);
+        byte[] stored = PackCommand.ToResourceData(key, data, file);
+        if (!ReferenceEquals(stored, data))
+            context.Err.WriteLine("note: converted 1 SimData file from XML");
+        data = stored;
 
         string target = source;
         if (output != null)

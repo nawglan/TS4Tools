@@ -31,6 +31,7 @@
     <Using Include="System.Globalization" />
     <Using Include="System.Runtime.InteropServices" />
     <Using Include="System.Runtime.Versioning" />
+    <Using Include="System.Security.Cryptography" />
     <Using Include="System.Text" />
     <Using Include="System.Text.Json" />
     <Using Include="System.Text.RegularExpressions" />

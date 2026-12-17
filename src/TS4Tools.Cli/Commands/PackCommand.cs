@@ -3,6 +3,7 @@
 // Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 810-826 (ImportStream: new resources, "compress" option)
 
 using TS4Tools.Package;
+using TS4Tools.Wrappers;
 
 namespace TS4Tools.Cli.Commands;
 
@@ -28,8 +29,11 @@ internal static class PackCommand
         subfolders of resources/ are not read. Files whose names
         'unpack --use-s4s-filenames' wrote pack back to their own key.
 
-        SimData (type 0x545AC67A) must be binary. 'pack' stops at a new or edited SimData file that
-        holds XML text, the form that Sims 4 Studio exports, because the game cannot read it.
+        SimData (type 0x545AC67A) as XML text, the form that Sims 4 Studio exports, is converted to
+        the binary form that the game reads. This is done for a file that 'unpack --use-s4s-filenames'
+        wrote as XML, and for a file that is new or edited. A file that is not edited and that
+        the package held as XML text already is stored as it is. XML that cannot be converted stops
+        'pack' before it writes <package>; the message names the file and the line.
 
         Compression: an entry labelled 0x5A42 is ZLIB-compressed (kept only if smaller, as in s4pi),
         0x0000 is stored, 0xFFE0 empty deletion records keep their label, and RefPack (0xFFFF)
@@ -76,7 +80,7 @@ internal static class PackCommand
 
         var pathComparer = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
         var used = new HashSet<string>(pathComparer);
-        int fromManifest = 0, edited = 0, added = 0, dropped = 0, reencoded = 0;
+        int fromManifest = 0, edited = 0, added = 0, dropped = 0, reencoded = 0, converted = 0;
 
         using var package = DbpfPackage.CreateNew(manifest?.Header.Major ?? 2);
         manifest?.Header.ApplyTo(package);
@@ -103,9 +107,14 @@ internal static class PackCommand
                     string.Equals(res.Sha256, Convert.ToHexStringLower(SHA256.HashData(data)), StringComparison.OrdinalIgnoreCase);
                 if (hasHash && !unchanged)
                     edited++;
-                // An unchanged file gives back what the original package holds. Without a hash, nothing says that it is unchanged.
-                if (!unchanged)
-                    RejectSimDataXml(key, data, res.File);
+                // An unchanged file without a form gives back what the original package holds, also when that is XML
+                // text. Without a hash, nothing says that the file is unchanged.
+                if (!unchanged || res.Form == ManifestResource.SimDataXmlForm)
+                {
+                    byte[] stored = ToResourceData(key, data, res.File);
+                    if (!ReferenceEquals(stored, data)) converted++;
+                    data = stored;
+                }
 
                 var entry = package.AddResource(key, data, rejectDuplicates: false)!;
                 if (compression == RefPackCompressionType && data.Length > 0)
@@ -151,7 +160,9 @@ internal static class PackCommand
                 var (key, dup, name, full) = extras[i];
                 ct.ThrowIfCancellationRequested();
                 byte[] data = await ReadResourceFileAsync(full, ct).ConfigureAwait(false);
-                RejectSimDataXml(key, data, $"{PackageManifest.ResourcesDirectory}/{name}");
+                byte[] stored = ToResourceData(key, data, $"{PackageManifest.ResourcesDirectory}/{name}");
+                if (!ReferenceEquals(stored, data)) converted++;
+                data = stored;
                 if (manifest != null && package.Find(key) != null)
                     context.Warn($"{PackageManifest.ResourcesDirectory}/{name}: key {KeyFormat.Compact(key)} already in the package, added as a duplicate");
                 else if (i > 0 && extras[i - 1].Key == key && extras[i - 1].Dup == dup)
@@ -170,6 +181,8 @@ internal static class PackCommand
             throw new CliException($"too many resources ({package.ResourceCount}, max {PackageLimits.MaxResourceCount})");
 
         await SaveAtomicallyAsync(package, output, ct).ConfigureAwait(false);
+        if (converted > 0)
+            context.Err.WriteLine(string.Create(CultureInfo.InvariantCulture, $"note: converted {converted} SimData file(s) from XML"));
         return new PackResult(package.ResourceCount, fromManifest, edited, added, dropped, reencoded);
     }
 
@@ -191,15 +204,24 @@ internal static class PackCommand
     }
 
     /// <summary>
-    /// Refuses XML text as the data of a SimData resource. Sims 4 Studio exports SimData as XML under a name that gives
-    /// the key of the resource, and the game reads the binary form only. Legacy s4pe imports any bytes for any type
-    /// (Import.cs lines 810-826); this planned difference from legacy stops a package with a resource that cannot load.
+    /// The data to store for the file <paramref name="file"/>: SimData as XML text (the form that Sims 4 Studio exports)
+    /// converted to the binary form, because the game reads the binary form only. Other data is returned as it is, as
+    /// the same array, so that a caller can tell that nothing was converted.
+    /// Legacy s4pe imports any bytes for any type (s4pe/Import/Import.cs lines 810-826). This planned difference from
+    /// legacy converts the XML, so that a package does not get a resource that the game cannot load.
     /// </summary>
-    /// <exception cref="CliException">The data is XML text and the type is SimData.</exception>
-    internal static void RejectSimDataXml(ResourceKey key, byte[] data, string file)
+    /// <exception cref="CliException">The XML cannot be converted; the message names the file and the line.</exception>
+    internal static byte[] ToResourceData(ResourceKey key, byte[] data, string file)
     {
-        if (S4sName.IsSimDataXml(key, data))
-            throw new CliException($"{file}: SimData as XML text (a Sims 4 Studio export); the game reads binary SimData only, and this tool cannot convert it");
+        if (!S4sName.IsSimDataXml(key, data)) return data;
+        try
+        {
+            return SimDataXml.FromXml(data);
+        }
+        catch (ResourceFormatException ex)
+        {
+            throw new CliException($"{file}: {ex.Message}");
+        }
     }
 
     /// <exception cref="CliException">File larger than a package resource may be.</exception>

@@ -1,0 +1,356 @@
+using AwesomeAssertions;
+using TS4Tools.Wrappers;
+using Xunit;
+
+namespace TS4Tools.Cli.Tests;
+
+/// <summary>
+/// The conversion of SimData between the binary form of the game and the XML form of Sims 4 Studio in
+/// <c>unpack</c>, <c>pack</c>, <c>extract</c> and <c>replace</c>.
+///
+/// LEGACY ANALYSIS:
+/// - Source: legacy_references/Sims4Tools/s4pe/Import/Import.cs lines 810-826 (ImportStream imports any bytes for any
+///   type) and s4pe/MainForm.cs lines 1866-1880 (ExportFile writes the decompressed bytes). Legacy has no XML form of
+///   SimData; the expected bytes come from the golden sample of SimDataXmlTests, which matches the game data.
+/// </summary>
+public class SimDataXmlCliTests
+{
+    private static readonly ResourceKey SimDataKey = new(0x545AC67A, 0x005FDD0C, 0x3518A);
+
+    private const string KeyText = "545AC67A:005FDD0C:000000000003518A";
+
+    private const string XmlName = "545AC67A!005FDD0C!000000000003518A.sample.SimData.xml";
+
+    /// <summary>A copy of <c>SimDataXmlTests.SampleXml</c>: the XML that <c>ToXml</c> writes for <see cref="SampleHex"/>.</summary>
+    private const string SampleXml = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <SimData version="0x00000101" u="0x00000000">
+          <Instances>
+            <I name="sample" schema="Sample" type="Object">
+              <T name="label">Hi</T>
+              <L name="numbers">
+                <T type="Int64">5</T>
+                <T type="Int64">-1</T>
+              </L>
+              <V name="pick" variant="0x00000010" schema="Flags">
+                <T name="a">1</T>
+                <T name="b">0</T>
+                <T name="c">1</T>
+              </V>
+              <T name="size">0.1</T>
+            </I>
+          </Instances>
+          <Schemas>
+            <Schema name="Sample" schema_hash="0x11111111">
+              <Columns>
+                <Column name="label" type="String" flags="0x00000000"/>
+                <Column name="numbers" type="Vector" flags="0x00000000"/>
+                <Column name="pick" type="Variant" flags="0x00000000"/>
+                <Column name="size" type="Single" flags="0x00000000"/>
+              </Columns>
+            </Schema>
+            <Schema name="Flags" schema_hash="0x22222222">
+              <Columns>
+                <Column name="a" type="Boolean" flags="0x00000000"/>
+                <Column name="b" type="Boolean" flags="0x00000000"/>
+                <Column name="c" type="Boolean" flags="0x00000000"/>
+              </Columns>
+            </Schema>
+          </Schemas>
+        </SimData>
+        """;
+
+    /// <summary>A copy of <c>SimDataXmlTests.SampleHex</c>.</summary>
+    private const string SampleHex =
+        "44415441010100001800000004000000E0000000020000000000000000000000" +
+        "B7010000FF98DA23C80000000D000000180000006C0000000100000000000080" +
+        "C59D1C81C40000000D00000003000000700000000100000000000080C59D1C81" +
+        "000000800100000001000000640000000300000000000080C59D1C8100000080" +
+        "0800000008000000580000000200000000000000000000000000000000000000" +
+        "300000003C000000020000001400000010000000CDCCCC3D0000000000000000" +
+        "0100010000000000000000000000000048690000000000000000000000000000" +
+        "0500000000000000FFFFFFFFFFFFFFFFD4000000FF98DA231111111118000000" +
+        "2000000004000000C900000032F6CD6822222222030000005800000003000000" +
+        "9F000000729FFE230A00000014000000000000807E0000006D0864660E000000" +
+        "0400000000000080720000006633E780150000000C0000000000008050000000" +
+        "7D7A86E10B00000000000000000000805F0000007C5D0C050000000002000000" +
+        "00000080490000007D5D0C05000000000100000000000080330000007E5D0C05" +
+        "0000000000000000000000806C6162656C006E756D62657273007069636B0073" +
+        "697A650053616D706C6500610062006300466C6167730073616D706C6500";
+
+    // A checkout on Windows can turn the line ends of this file into \r\n. The text must not depend on that.
+    private static string Sample => SampleXml.ReplaceLineEndings("\n") + "\n";
+
+    private static byte[] SampleData => Convert.FromHexString(SampleHex);
+
+    private static Task<string> SamplePackageAsync(Scratch scratch, byte[]? data = null) =>
+        TestPackages.CreateAsync(scratch.PathOf("in.package"), [new TestResource(SimDataKey, data ?? SampleData)]);
+
+    private static async Task<string> UnpackAsync(Scratch scratch, string package, params string[] options)
+    {
+        string dir = scratch.PathOf("out");
+        var run = await CliRunner.RunAsync(["unpack", package, dir, .. options]);
+        run.ExitCode.Should().Be(0, run.Err);
+        return dir;
+    }
+
+    /// <summary>The decompressed bytes of the SimData resource of <paramref name="package"/>.</summary>
+    private static async Task<byte[]> ResourceOfAsync(Scratch scratch, string package)
+    {
+        string file = scratch.PathOf(Guid.NewGuid().ToString("N") + ".bin");
+        var run = await CliRunner.RunAsync("extract", package, KeyText, file);
+        run.ExitCode.Should().Be(0, run.Err);
+        return await File.ReadAllBytesAsync(file);
+    }
+
+    [Fact]
+    public async Task Unpack_S4sNames_WritesSimDataXml_AndPackGivesItBack()
+    {
+        using var scratch = new Scratch();
+        string package = await SamplePackageAsync(scratch);
+        string dir = await UnpackAsync(scratch, package, "--use-s4s-filenames");
+
+        string file = Directory.GetFiles(Path.Combine(dir, "resources")).Should().ContainSingle().Subject;
+        Path.GetFileName(file).Should().Be(XmlName);
+        (await File.ReadAllTextAsync(file)).Should().Be(Sample);
+
+        using (var manifest = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(dir, "manifest.json"))))
+        {
+            manifest.RootElement.GetProperty("formatVersion").GetInt32().Should().Be(2);
+            var entry = manifest.RootElement.GetProperty("resources")[0];
+            entry.GetProperty("form").GetString().Should().Be("simdata-xml");
+            entry.GetProperty("memSize").GetInt64().Should().Be(SampleData.Length, "memSize is the size of the resource");
+            entry.GetProperty("sha256").GetString().Should()
+                .Be(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Sample))), "the hash covers the file");
+        }
+
+        string repacked = scratch.PathOf("repacked.package");
+        var pack = await CliRunner.RunAsync("pack", dir, repacked);
+        pack.ExitCode.Should().Be(0, pack.Err);
+        pack.Out.Should().Contain("0 edited");
+        pack.Err.Should().Contain("note: converted 1 SimData file(s) from XML");
+
+        var compare = await CliRunner.RunAsync("compare", package, repacked);
+        compare.ExitCode.Should().Be(0, compare.Out + compare.Err);
+    }
+
+    [Fact]
+    public async Task Unpack_WithoutTheOption_KeepsBinary_AndManifestVersion1()
+    {
+        using var scratch = new Scratch();
+        string dir = await UnpackAsync(scratch, await SamplePackageAsync(scratch));
+
+        string file = Directory.GetFiles(Path.Combine(dir, "resources")).Should().ContainSingle().Subject;
+        (await File.ReadAllBytesAsync(file)).Should().Equal(SampleData);
+        string manifest = await File.ReadAllTextAsync(Path.Combine(dir, "manifest.json"));
+        manifest.Should().Contain("\"formatVersion\": 1").And.NotContain("form\"");
+    }
+
+    [Fact]
+    public async Task Unpack_SimDataThatDoesNotComeBack_StaysBinary()
+    {
+        using var scratch = new Scratch();
+        byte[] data = [.. SampleData, 0];
+        string package = await SamplePackageAsync(scratch, data);
+        string dir = scratch.PathOf("out");
+        var run = await CliRunner.RunAsync("unpack", package, dir, "--use-s4s-filenames");
+        run.ExitCode.Should().Be(0, run.Err);
+
+        string file = Directory.GetFiles(Path.Combine(dir, "resources")).Should().ContainSingle().Subject;
+        Path.GetFileName(file).Should().Be("545AC67A!005FDD0C!000000000003518A.sample.SimData.data");
+        (await File.ReadAllBytesAsync(file)).Should().Equal(data);
+        run.Err.Split('\n').Where(l => l.StartsWith("note: ", StringComparison.Ordinal)).Should().ContainSingle()
+            .Which.Should().Contain("1 SimData");
+        (await File.ReadAllTextAsync(Path.Combine(dir, "manifest.json"))).Should().Contain("\"formatVersion\": 1");
+
+        string repacked = scratch.PathOf("repacked.package");
+        (await CliRunner.RunAsync("pack", dir, repacked)).ExitCode.Should().Be(0);
+        (await ResourceOfAsync(scratch, repacked)).Should().Equal(data);
+    }
+
+    [Fact]
+    public async Task Unpack_EmptySimData_StaysEmpty_WithoutANote()
+    {
+        using var scratch = new Scratch();
+        // A delta build of the game holds deletion records: SimData entries with no data.
+        string package = await SamplePackageAsync(scratch, []);
+        string dir = scratch.PathOf("out");
+        var run = await CliRunner.RunAsync("unpack", package, dir, "--use-s4s-filenames");
+        run.ExitCode.Should().Be(0, run.Err);
+
+        string file = Directory.GetFiles(Path.Combine(dir, "resources")).Should().ContainSingle().Subject;
+        Path.GetFileName(file).Should().Be("545AC67A!005FDD0C!000000000003518A.SimData.data");
+        new FileInfo(file).Length.Should().Be(0);
+        run.Err.Should().NotContain("note:");
+    }
+
+    [Fact]
+    public async Task Pack_EditedXml_ChangesTheValue()
+    {
+        using var scratch = new Scratch();
+        string dir = await UnpackAsync(scratch, await SamplePackageAsync(scratch), "--use-s4s-filenames");
+        string file = Path.Combine(dir, "resources", XmlName);
+        string edited = (await File.ReadAllTextAsync(file)).Replace(">5<", ">7<", StringComparison.Ordinal);
+        await File.WriteAllTextAsync(file, edited);
+
+        string repacked = scratch.PathOf("repacked.package");
+        var pack = await CliRunner.RunAsync("pack", dir, repacked);
+        pack.ExitCode.Should().Be(0, pack.Err);
+        pack.Out.Should().Contain("1 edited");
+
+        var expected = SimDataXml.FromXml(Encoding.UTF8.GetBytes(edited));
+        expected.Should().NotEqual(SampleData);
+        (await ResourceOfAsync(scratch, repacked)).Should().Equal(expected);
+    }
+
+    [Fact]
+    public async Task Pack_XmlFileReplacedByBinary_IsStoredAsItIs()
+    {
+        using var scratch = new Scratch();
+        string dir = await UnpackAsync(scratch, await SamplePackageAsync(scratch), "--use-s4s-filenames");
+        byte[] binary = [.. SampleData, 0];
+        await File.WriteAllBytesAsync(Path.Combine(dir, "resources", XmlName), binary);
+
+        string repacked = scratch.PathOf("repacked.package");
+        var pack = await CliRunner.RunAsync("pack", dir, repacked);
+        pack.ExitCode.Should().Be(0, pack.Err);
+        pack.Err.Should().NotContain("note:");
+        (await ResourceOfAsync(scratch, repacked)).Should().Equal(binary);
+    }
+
+    [Fact]
+    public async Task Pack_BrokenXml_NamesFileAndLine_AndWritesNoPackage()
+    {
+        using var scratch = new Scratch();
+        string dir = await UnpackAsync(scratch, await SamplePackageAsync(scratch), "--use-s4s-filenames");
+        string file = Path.Combine(dir, "resources", XmlName);
+        var lines = (await File.ReadAllTextAsync(file)).Split('\n');
+        int line = Array.FindIndex(lines, l => l.Contains(">5<", StringComparison.Ordinal)) + 1;
+        await File.WriteAllTextAsync(file, string.Join('\n', lines).Replace(">5<", ">five<", StringComparison.Ordinal));
+
+        string output = scratch.PathOf("new.package");
+        var run = await CliRunner.RunAsync("pack", dir, output);
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain("resources/" + XmlName + ": ").And.Contain("line " + line.ToString(CultureInfo.InvariantCulture));
+        File.Exists(output).Should().BeFalse();
+
+        // An existing output stays as it was.
+        await File.WriteAllBytesAsync(output, [1, 2, 3]);
+        (await CliRunner.RunAsync("pack", dir, output, "--force")).ExitCode.Should().Be(1);
+        (await File.ReadAllBytesAsync(output)).Should().Equal(1, 2, 3);
+    }
+
+    [Theory]
+    [InlineData("utf-8")]
+    [InlineData("utf-16")]
+    public async Task Pack_S4sFileAdded_IsConverted(string encodingName)
+    {
+        using var scratch = new Scratch();
+        string resources = scratch.PathOf("work", "resources");
+        Directory.CreateDirectory(resources);
+        var encoding = Encoding.GetEncoding(encodingName);
+        string text = Sample.Replace("encoding=\"utf-8\"", $"encoding=\"{encodingName}\"", StringComparison.Ordinal);
+        await File.WriteAllBytesAsync(Path.Combine(resources, XmlName), [.. encoding.GetPreamble(), .. encoding.GetBytes(text)]);
+
+        string output = scratch.PathOf("out.package");
+        var run = await CliRunner.RunAsync("pack", scratch.PathOf("work"), output);
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Err.Should().Contain("note: converted 1 SimData file(s) from XML");
+        (await ResourceOfAsync(scratch, output)).Should().Equal(SampleData);
+    }
+
+    [Fact]
+    public async Task Pack_ManifestVersion3_IsRefused()
+    {
+        using var scratch = new Scratch();
+        string dir = await UnpackAsync(scratch, await SamplePackageAsync(scratch), "--use-s4s-filenames");
+        string manifestPath = Path.Combine(dir, "manifest.json");
+        string json = await File.ReadAllTextAsync(manifestPath);
+        json.Should().Contain("\"formatVersion\": 2");
+        await File.WriteAllTextAsync(manifestPath, json.Replace("\"formatVersion\": 2", "\"formatVersion\": 3", StringComparison.Ordinal));
+
+        string output = scratch.PathOf("out.package");
+        var run = await CliRunner.RunAsync("pack", dir, output);
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain("formatVersion 3");
+        File.Exists(output).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Pack_ManifestWithAnUnknownForm_IsRefused()
+    {
+        using var scratch = new Scratch();
+        string dir = await UnpackAsync(scratch, await SamplePackageAsync(scratch), "--use-s4s-filenames");
+        string manifestPath = Path.Combine(dir, "manifest.json");
+        string json = await File.ReadAllTextAsync(manifestPath);
+        await File.WriteAllTextAsync(manifestPath, json.Replace("\"simdata-xml\"", "\"yaml\"", StringComparison.Ordinal));
+
+        string output = scratch.PathOf("out.package");
+        var run = await CliRunner.RunAsync("pack", dir, output);
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain(XmlName).And.Contain("'yaml'");
+        File.Exists(output).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Replace_Xml_IsConverted()
+    {
+        using var scratch = new Scratch();
+        byte[] other = [.. SampleData, 0];
+        string package = await SamplePackageAsync(scratch, other);
+        string xml = scratch.PathOf(XmlName);
+        await File.WriteAllTextAsync(xml, Sample);
+
+        string output = scratch.PathOf("new.package");
+        var run = await CliRunner.RunAsync("replace", package, XmlName, xml, "--output", output);
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Err.Should().Contain("note: converted");
+        (await ResourceOfAsync(scratch, output)).Should().Equal(SampleData);
+
+        // XML that does not convert leaves the package as it was.
+        await File.WriteAllTextAsync(xml, Sample.Replace(">5<", ">five<", StringComparison.Ordinal));
+        byte[] before = await File.ReadAllBytesAsync(package);
+        var broken = await CliRunner.RunAsync("replace", package, XmlName, xml);
+        broken.ExitCode.Should().Be(1);
+        broken.Err.Should().Contain(xml + ": ");
+        (await File.ReadAllBytesAsync(package)).Should().Equal(before);
+    }
+
+    [Fact]
+    public async Task Extract_S4sName_WritesXml_AndExtractToAFile_WritesBinary()
+    {
+        using var scratch = new Scratch();
+        string package = await SamplePackageAsync(scratch);
+
+        // The output goes to the working directory, which belongs to the process, and the tests run in parallel. So
+        // this half runs the real program in its own process.
+        var tool = Path.Combine(AppContext.BaseDirectory, "ts4tools.dll");
+        var host = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..",
+            OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
+        Assert.SkipUnless(File.Exists(host), $"the dotnet host is not at {host}");
+        string outDir = scratch.PathOf("out");
+        Directory.CreateDirectory(outDir);
+        var start = new ProcessStartInfo(host)
+        {
+            WorkingDirectory = outDir,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (var argument in (string[])[tool, "extract", package, KeyText, "--use-s4s-filenames"])
+            start.ArgumentList.Add(argument);
+        using (var run = Process.Start(start)!)
+        {
+            var stdout = run.StandardOutput.ReadToEndAsync();
+            var stderr = run.StandardError.ReadToEndAsync();
+            await run.WaitForExitAsync();
+            await stdout;
+            run.ExitCode.Should().Be(0, await stderr);
+        }
+        string file = Directory.GetFiles(outDir).Should().ContainSingle().Subject;
+        Path.GetFileName(file).Should().Be(XmlName);
+        (await File.ReadAllTextAsync(file)).Should().Be(Sample);
+
+        (await ResourceOfAsync(scratch, package)).Should().Equal(SampleData);
+    }
+}
