@@ -11,19 +11,29 @@ internal static class ResourceCommands
 {
     public static readonly CommandSpec ExtractSpec = new(
         "extract",
-        "ts4tools extract <package> <key> <file>",
+        "ts4tools extract <package> <key> [<file>] [--use-s4s-filenames]",
         "Write one resource's decompressed bytes to a file.",
         """
-        <key> is TTTTTTTT:GGGGGGGG:IIIIIIIIIIIIIIII (also 0xT-0xG-0xI, 'T:0x.. G:0x.. I:0x..' or an
-        unpack file name). The first index entry with that key is used.
+        <key> is TTTTTTTT:GGGGGGGG:IIIIIIIIIIIIIIII (also 0xT-0xG-0xI, 'T:0x.. G:0x.. I:0x..', an
+        unpack file name or an S4S file name). The first index entry with that key is used. Put an
+        S4S file name in single quotes, because a shell can give '!' a special meaning.
+
+        Options:
+          --use-s4s-filenames  Without <file>, write to the current directory under the name that
+                               'unpack --use-s4s-filenames' gives the resource. A file that has
+                               that name already is not overwritten. With <file>, the option has no
+                               effect, and an existing <file> is overwritten.
         """,
-        3, 3, [], []);
+        2, 3, ["--use-s4s-filenames"], []);
 
     public static readonly CommandSpec ReplaceSpec = new(
         "replace",
         "ts4tools replace <package> <key> <file> [--output <package>] [--force]",
         "Replace one resource's data with a file's bytes (in place, or into a new package).",
         """
+        <key> takes the same forms as in 'extract'. A SimData resource (type 0x545AC67A) takes binary
+        data only: the SimData XML that Sims 4 Studio exports is refused.
+
         The resource keeps its compression label (0x5A42 entries are re-compressed). Without
         --output the package is saved in place; otherwise it is copied to --output first and the
         original is left untouched.
@@ -37,13 +47,25 @@ internal static class ResourceCommands
     public static async Task<int> ExtractAsync(ParsedArgs args, CliContext context)
     {
         var key = KeyFormat.ParseKey(args.Positionals[1]);
-        string file = args.Positionals[2];
+        string? file = args.Positionals.Count > 2 ? args.Positionals[2] : null;
+        if (file is null && !args.Has("--use-s4s-filenames"))
+            throw new UsageException("a file name is required, or give --use-s4s-filenames to name the output");
         await using var package = await PackageFiles.OpenReadAsync(args.Positionals[0], context.CancellationToken)
             .ConfigureAwait(false);
         var entry = package.Find(key) ?? throw new CliException($"resource {KeyFormat.Compact(key)} not found");
         var read = await package.GetResourceDataWithRepairAsync(entry, context.CancellationToken).ConfigureAwait(false);
         var data = read.Data;
-        await using (var fs = new FileStream(file, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+        var mode = FileMode.Create;
+        if (file is null)
+        {
+            // Find returns the first entry with the key, so the name has no duplicate suffix.
+            file = S4sName.FileName(key, 0, data.Span);
+            // The user did not type this name, so a file that has it can hold an edit that they want to keep.
+            if (File.Exists(file))
+                throw new CliException($"output file exists: {file} (give <file> to write over it or to use another name)");
+            mode = FileMode.CreateNew;
+        }
+        await using (var fs = new FileStream(file, mode, FileAccess.Write, FileShare.None, 65536, useAsync: true))
         {
             await fs.WriteAsync(data, context.CancellationToken).ConfigureAwait(false);
         }
@@ -66,6 +88,7 @@ internal static class ResourceCommands
         if (!File.Exists(file))
             throw new CliException($"file not found: {file}");
         byte[] data = await PackCommand.ReadResourceFileAsync(file, ct).ConfigureAwait(false);
+        PackCommand.RejectSimDataXml(key, data, file);
 
         string target = source;
         if (output != null)
