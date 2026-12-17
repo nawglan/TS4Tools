@@ -11,13 +11,18 @@ internal static class ResourceCommands
 {
     public static readonly CommandSpec ExtractSpec = new(
         "extract",
-        "ts4tools extract <package> <key> <file>",
+        "ts4tools extract <package> <key> [<file>] [--use-s4s-filenames]",
         "Write one resource's decompressed bytes to a file.",
         """
-        <key> is TTTTTTTT:GGGGGGGG:IIIIIIIIIIIIIIII (also 0xT-0xG-0xI, 'T:0x.. G:0x.. I:0x..' or an
-        unpack file name). The first index entry with that key is used.
+        <key> is TTTTTTTT:GGGGGGGG:IIIIIIIIIIIIIIII (also 0xT-0xG-0xI, 'T:0x.. G:0x.. I:0x..', an
+        unpack file name or an S4S file name). The first index entry with that key is used.
+
+        Options:
+          --use-s4s-filenames  Name the output as S4S does (TTTTTTTT!GGGGGGGG!IIIIIIIIIIIIIIII[.n]
+                               [.Name.Factory][.xml]); <file> is then optional and the resource is
+                               written to the current directory under that name.
         """,
-        3, 3, [], []);
+        2, 3, ["--use-s4s-filenames"], []);
 
     public static readonly CommandSpec ReplaceSpec = new(
         "replace",
@@ -37,12 +42,27 @@ internal static class ResourceCommands
     public static async Task<int> ExtractAsync(ParsedArgs args, CliContext context)
     {
         var key = KeyFormat.ParseKey(args.Positionals[1]);
-        string file = args.Positionals[2];
+        string? file = args.Positionals.Count > 2 ? args.Positionals[2] : null;
+        bool s4sNames = args.Has("--use-s4s-filenames");
         await using var package = await PackageFiles.OpenReadAsync(args.Positionals[0], context.CancellationToken)
             .ConfigureAwait(false);
         var entry = package.Find(key) ?? throw new CliException($"resource {KeyFormat.Compact(key)} not found");
         var read = await package.GetResourceDataWithRepairAsync(entry, context.CancellationToken).ConfigureAwait(false);
         var data = read.Data;
+        if (file is null)
+        {
+            if (!s4sNames)
+                throw new UsageException("a file name is required, or give --use-s4s-filenames to name the output");
+            // The duplicate suffix counts the entries of the same key before this one, as unpack does.
+            int dup = 0;
+            foreach (var e in package.FindAll(e2 => e2.Key == key))
+            {
+                if (e == entry) break;
+                dup++;
+            }
+            string? factory = S4sFactoryNames.TryGetFactory(key.ResourceType);
+            file = S4sName.Format(key, dup, factory, factory is null ? null : S4sName.ExtractName(data.Span));
+        }
         await using (var fs = new FileStream(file, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
         {
             await fs.WriteAsync(data, context.CancellationToken).ConfigureAwait(false);

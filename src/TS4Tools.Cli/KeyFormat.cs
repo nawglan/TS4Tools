@@ -31,12 +31,12 @@ internal static partial class KeyFormat
         if (TryParseKey(text, out var key))
             return key;
         throw new UsageException(
-            $"invalid resource key '{text}' (expected TTTTTTTT:GGGGGGGG:IIIIIIIIIIIIIIII, 0xT-0xG-0xI or 'T:0x.. G:0x.. I:0x..')");
+            $"invalid resource key '{text}' (expected TTTTTTTT:GGGGGGGG:IIIIIIIIIIIIIIII, 0xT-0xG-0xI, 'T:0x.. G:0x.. I:0x..', an unpack file name or an S4S file name)");
     }
 
     /// <summary>The rule of <see cref="ParseKey"/>, without an exception: false when the text is not a key.</summary>
     public static bool TryParseKey(string text, out ResourceKey key) =>
-        ResourceKey.TryParse(text, out key) || TryParseFileName(text, out key, out _);
+        ResourceKey.TryParse(text, out key) || TryParseFileName(text, out key, out _) || S4sName.TryParse(text, out key, out _);
 
     /// <summary>Parses a 32-bit hex number with or without a 0x prefix.</summary>
     public static bool TryParseHex32(string? text, out uint value)

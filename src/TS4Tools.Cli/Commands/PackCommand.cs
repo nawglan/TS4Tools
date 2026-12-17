@@ -21,9 +21,11 @@ internal static class PackCommand
           - entries are written in manifest order from the current file contents, so edited files
             are picked up automatically; header fields, compression labels and Unknown2 are restored;
           - files under resources/ that the manifest does not list are ADDED, their key parsed from
-            the file name (TTTTTTTT_GGGGGGGG_IIIIIIIIIIIIIIII[.n][.ext]);
+            the file name (TTTTTTTT_GGGGGGGG_IIIIIIIIIIIIIIII[.n][.ext], or an S4S name
+            TTTTTTTT!GGGGGGGG!IIIIIIIIIIIIIIII[.n][.Name.Factory][.ext]);
           - manifest entries whose file is missing are DROPPED (with a warning).
-        Without a manifest every file in <dir>/resources/ is packed, keyed by its file name.
+        Without a manifest every file in <dir>/resources/ is packed, keyed by its file name. Files whose names
+        'unpack --use-s4s-filenames' wrote pack back to their own key.
 
         Compression: an entry labelled 0x5A42 is ZLIB-compressed (kept only if smaller, as in s4pi),
         0x0000 is stored, 0xFFE0 empty deletion records keep their label, and RefPack (0xFFFF)
@@ -118,9 +120,11 @@ internal static class PackCommand
                 string full = Path.GetFullPath(file);
                 if (used.Contains(full)) continue;
                 string name = Path.GetFileName(file);
-                if (!KeyFormat.TryParseFileName(name, out var key, out int dup))
+                if (!KeyFormat.TryParseFileName(name, out var key, out int dup) &&
+                    !S4sName.TryParse(name, out key, out dup))
                 {
-                    context.Warn($"{PackageManifest.ResourcesDirectory}/{name}: not named TTTTTTTT_GGGGGGGG_IIIIIIIIIIIIIIII[.n][.ext], skipped");
+                    context.Warn($"{PackageManifest.ResourcesDirectory}/{name}: not named TTTTTTTT_GGGGGGGG_IIIIIIIIIIIIIIII[.n][.ext] " +
+                                 "or TTTTTTTT!GGGGGGGG!IIIIIIIIIIIIIIII[.n][.Name.Factory][.ext], skipped");
                     continue;
                 }
                 extras.Add((key, dup, name, full));

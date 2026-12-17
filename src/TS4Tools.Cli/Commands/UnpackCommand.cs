@@ -14,30 +14,39 @@ internal static class UnpackCommand
 {
     public static readonly CommandSpec Spec = new(
         "unpack",
-        "ts4tools unpack <package> <outdir> [--force] [--parallel N]",
+        "ts4tools unpack <package> <outdir> [--force] [--parallel N] [--use-s4s-filenames]",
         "Extract every resource (decompressed) plus a manifest.json that 'pack' can rebuild from.",
         """
         Layout:
           <outdir>/manifest.json
           <outdir>/resources/<TTTTTTTT>_<GGGGGGGG>_<IIIIIIIIIIIIIIII>[.<n>]<ext>
         <ext> comes from the resource type (e.g. .stbl; unknown types use .bnry). The .<n> suffix
-        (1, 2, ...) only appears on the second and later entries that share a key.
+        (1, 2, ...) only appears on the second and later entries that share a key. With
+        --use-s4s-filenames the resource files take the Sims 4 Studio tuning form instead:
+          <outdir>/resources/<TTTTTTTT>!<GGGGGGGG>!<IIIIIIIIIIIIIIII>[.<n>][.<name>][.<factory>].xml
 
         Options:
           --force        Allow a non-empty <outdir>; its manifest.json and resources/ are replaced.
           --parallel N   Resources decompressed/written concurrently (default: CPU count, max 16).
+          --use-s4s-filenames
+                         Name the files as the Sims 4 Studio tuning export does:
+                         <TTTTTTTT>!<GGGGGGGG>!<IIIIIIIIIIIIIIII>[.<n>][.<name>][.<factory>].xml.
+                         The factory comes from the S4S table (its base-game tuning export) and the
+                         name from the resource's own n="/name=" attribute; types the table does not
+                         know keep the underscore form above. 'pack' reads both forms.
 
         A warning names each resource whose stored zlib stream had a wrong checksum or was shorter
         than its index size (at most 20 by name). Its file holds the repaired data (missing bytes
         are zeros). <outdir>/repaired-reads.txt lists every such file; 'pack' does not read it.
         """,
-        2, 2, ["--force"], ["--parallel"]);
+        2, 2, ["--force", "--use-s4s-filenames"], ["--parallel"]);
 
     public static async Task<int> RunAsync(ParsedArgs args, CliContext context)
     {
         string packagePath = args.Positionals[0];
         string outDir = args.Positionals[1];
         int parallel = ParseParallel(args.Get("--parallel"), Math.Min(Environment.ProcessorCount, 16));
+        bool s4sNames = args.Has("--use-s4s-filenames");
         var ct = context.CancellationToken;
 
         string manifestPath = Path.Combine(outDir, PackageManifest.FileName);
@@ -63,15 +72,18 @@ internal static class UnpackCommand
         }
         Directory.CreateDirectory(resourcesDir);
 
-        // File names are assigned in index order so duplicate suffixes are deterministic.
+        // File names are assigned in index order so duplicate suffixes are deterministic. With --use-s4s-filenames
+        // the name part still needs the decompressed data, so those names are finished in the read loop below.
         var entries = package.Resources;
         var names = new string[entries.Count];
+        var dups = new int[entries.Count];
         var seen = new Dictionary<ResourceKey, int>();
         for (int i = 0; i < entries.Count; i++)
         {
             var key = entries[i].Key;
             int dup = seen.TryGetValue(key, out int n) ? n : 0;
             seen[key] = dup + 1;
+            dups[i] = dup;
             names[i] = KeyFormat.FileName(key, dup);
         }
 
@@ -86,6 +98,11 @@ internal static class UnpackCommand
                 {
                     var read = await package.GetResourceDataWithRepairAsync(entries[i], token).ConfigureAwait(false);
                     var data = read.Data;
+                    if (s4sNames && S4sFactoryNames.TryGetFactory(entries[i].Key.ResourceType) is string factory)
+                    {
+                        // Each index is written by one iteration only, so the array needs no lock.
+                        names[i] = S4sName.Format(entries[i].Key, dups[i], factory, S4sName.ExtractName(data.Span));
+                    }
                     await using (var fs = new FileStream(Path.Combine(resourcesDir, names[i]), FileMode.CreateNew,
                                      FileAccess.Write, FileShare.None, 65536, useAsync: true))
                     {

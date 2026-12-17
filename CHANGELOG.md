@@ -498,6 +498,22 @@ Wrappers (`TS4Tools.Wrappers`), the SimData writer and text resources whose byte
   showed nothing. The next edit that the grid writes, and a change of the resource from outside the grid, show the
   row count again.
 
+### Additions
+
+New options that older scripts do not use. Without them, the behavior and the output of 0.5.0 do not change.
+
+Command-line tool (`ts4tools`), Sims 4 Studio file names:
+
+- `unpack`, `pack` and `extract` take `--use-s4s-filenames`. `unpack --use-s4s-filenames` names the files of
+  `resources/` the way the Sims 4 Studio tuning export names them:
+  `<T>!<G>!<I>[.<n>].<name>.<factory>.<ext>`, where `<name>` is the first `n="..."` or `name="..."` attribute of
+  the resource (its file-system-invalid characters as `%XX` escapes) and `<factory>` is the folder the export would
+  put the type in, from a fixed table of the types S4S ships factories for. A resource without such an attribute
+  keeps the plain key name, so an unpack is never lost. `extract --use-s4s-filenames` makes `<file>` optional and
+  writes the one resource under such a name in the current directory. `pack` reads those names back, so a directory
+  unpacked with the flag packs to a package identical to the original, and a new file under such a name adds its
+  resource.
+
 ## 0.5.0
 
 Code that uses the members in "Breaking API changes" does not compile against 0.5.0 until you change it. All of
