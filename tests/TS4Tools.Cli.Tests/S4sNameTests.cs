@@ -107,6 +107,7 @@ public class S4sNameTests
     {
         var data = Encoding.UTF8.GetBytes("""<I n="a &amp; b &lt;c&gt;" x="1" />""");
         S4sName.ExtractName(data).Should().Be("a & b <c>");
+        S4sName.ExtractName("<I n=\"a&amp;lt;b&#39;\" />"u8).Should().Be("a&lt;b'", "each entity is decoded one time");
     }
 
     [Fact]
@@ -184,27 +185,50 @@ public class S4sNameTests
     }
 
     [Fact]
-    public async Task Extract_S4sNames_WritesTheResourceUnderItsS4sName()
+    public async Task Extract_S4sNames_WritesTheResourceUnderItsS4sName_AndKeepsAnExistingFile()
     {
         using var scratch = new Scratch();
+        // The output goes to the working directory, which belongs to the process, and the tests run in parallel. So
+        // this test runs the real program in its own process.
+        var tool = Path.Combine(AppContext.BaseDirectory, "ts4tools.dll");
+        var host = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..",
+            OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
+        Assert.SkipUnless(File.Exists(host), $"the dotnet host is not at {host}");
         string package = await TestPackages.CreateAsync(
             scratch.PathOf("in.package"), [new TestResource(BuffKey, BuffXml("buff_Object_Bathtub-Play"))]);
 
         string outDir = scratch.PathOf("out");
         Directory.CreateDirectory(outDir);
-        var cwd = Directory.GetCurrentDirectory();
-        Directory.SetCurrentDirectory(outDir);
-        try
+
+        async Task<(int ExitCode, string Err)> ExtractAsync()
         {
-            var run = await CliRunner.RunAsync("extract", package, "6017E896!00000000!0000000000002027", "--use-s4s-filenames");
-            run.ExitCode.Should().Be(0, run.Err);
-            Directory.GetFiles(scratch.PathOf("out")).Select(Path.GetFileName).Order(StringComparer.Ordinal)
-                .Should().Equal("6017E896!00000000!0000000000002027.buff_Object_Bathtub-Play.BuffTuning.xml");
+            var start = new ProcessStartInfo(host)
+            {
+                WorkingDirectory = outDir,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            foreach (var argument in (string[])[tool, "extract", package, "6017E896!00000000!0000000000002027", "--use-s4s-filenames"])
+                start.ArgumentList.Add(argument);
+            using var run = Process.Start(start)!;
+            var stdout = run.StandardOutput.ReadToEndAsync();
+            var stderr = run.StandardError.ReadToEndAsync();
+            await run.WaitForExitAsync();
+            await stdout;
+            return (run.ExitCode, await stderr);
         }
-        finally
-        {
-            Directory.SetCurrentDirectory(cwd);
-        }
+
+        var first = await ExtractAsync();
+        first.ExitCode.Should().Be(0, first.Err);
+        string file = Directory.GetFiles(outDir).Should().ContainSingle().Subject;
+        Path.GetFileName(file).Should().Be("6017E896!00000000!0000000000002027.buff_Object_Bathtub-Play.BuffTuning.xml");
+
+        await File.WriteAllTextAsync(file, "my edit");
+        var second = await ExtractAsync();
+        second.ExitCode.Should().Be(1);
+        second.Err.Should().Contain("output file exists");
+        (await File.ReadAllTextAsync(file)).Should().Be("my edit");
     }
 
     // ---- names of each kind of resource ----
@@ -253,8 +277,8 @@ public class S4sNameTests
     public async Task Extract_NoFileAndNoFlag_IsAUsageError()
     {
         using var scratch = new Scratch();
-        string package = await TestPackages.StblPackageAsync(scratch.PathOf("in.package"), 1);
-        var run = await CliRunner.RunAsync("extract", package, "220557DA:00000000:0000000000000001");
+        // The package does not exist: the usage error comes before any read.
+        var run = await CliRunner.RunAsync("extract", scratch.PathOf("none.package"), "220557DA:00000000:0000000000000001");
         run.ExitCode.Should().Be(2);
         run.Err.Should().Contain("--use-s4s-filenames");
     }
@@ -275,6 +299,51 @@ public class S4sNameTests
     {
         S4sName.IsSimDataXml(SimDataKey, Encoding.UTF8.GetBytes(text)).Should().Be(expected);
         S4sName.IsSimDataXml(BuffKey, Encoding.UTF8.GetBytes(text)).Should().BeFalse("only SimData must be binary");
+    }
+
+    [Theory]
+    [InlineData("utf-16", true)]
+    [InlineData("utf-16", false)]
+    [InlineData("utf-16BE", true)]
+    [InlineData("utf-16BE", false)]
+    public void IsSimDataXml_Utf16_IsFound(string encodingName, bool withBom)
+    {
+        var encoding = Encoding.GetEncoding(encodingName);
+        byte[] data = [.. withBom ? encoding.GetPreamble() : [], .. encoding.GetBytes("<SimData />")];
+        S4sName.IsSimDataXml(SimDataKey, data).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Pack_ManifestWithoutAHash_RefusesSimDataXml()
+    {
+        using var scratch = new Scratch();
+        string package = await TestPackages.CreateAsync(scratch.PathOf("in.package"), [new TestResource(SimDataKey, S4sSimDataXml)]);
+        string dir = scratch.PathOf("out");
+        (await CliRunner.RunAsync("unpack", package, dir)).ExitCode.Should().Be(0);
+        string manifest = Path.Combine(dir, "manifest.json");
+        string text = await File.ReadAllTextAsync(manifest);
+        string without = Regex.Replace(text, "\"sha256\": \"[0-9a-f]{64}\"", "\"sha256\": \"\"");
+        without.Should().NotBe(text);
+        await File.WriteAllTextAsync(manifest, without);
+
+        var run = await CliRunner.RunAsync("pack", dir, scratch.PathOf("out.package"));
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain("binary SimData");
+    }
+
+    [Fact]
+    public async Task Pack_FileAndItsBackupCopy_WarnsAboutTheSameKey()
+    {
+        using var scratch = new Scratch();
+        string resources = scratch.PathOf("work", "resources");
+        Directory.CreateDirectory(resources);
+        foreach (var name in new[] { "x.BuffTuning.xml", "x.BuffTuning.xml.bak", "1.x.BuffTuning.xml" })
+            await File.WriteAllBytesAsync(Path.Combine(resources, "6017E896!00000000!0000000000002027." + name), BuffXml("x"));
+
+        var run = await CliRunner.RunAsync("pack", scratch.PathOf("work"), scratch.PathOf("out.package"));
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Err.Split('\n').Where(l => l.Contains("same key as")).Should().ContainSingle("a .1 suffix is a wanted duplicate")
+            .Which.Should().Contain("xml.bak");
     }
 
     [Theory]

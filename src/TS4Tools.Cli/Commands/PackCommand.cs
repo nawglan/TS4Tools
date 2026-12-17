@@ -24,7 +24,8 @@ internal static class PackCommand
             the file name (TTTTTTTT_GGGGGGGG_IIIIIIIIIIIIIIII[.n][.ext], or an S4S name
             TTTTTTTT!GGGGGGGG!IIIIIIIIIIIIIIII[.n][.Name][.Factory][.ext]);
           - manifest entries whose file is missing are DROPPED (with a warning).
-        Without a manifest every file in <dir>/resources/ is packed, keyed by its file name. Files whose names
+        Without a manifest every file in <dir>/resources/ is packed, keyed by its file name. Files in
+        subfolders of resources/ are not read. Files whose names
         'unpack --use-s4s-filenames' wrote pack back to their own key.
 
         SimData (type 0x545AC67A) must be binary. 'pack' stops at a new or edited SimData file that
@@ -97,13 +98,14 @@ internal static class PackCommand
                 }
 
                 byte[] data = await ReadResourceFileAsync(full, ct).ConfigureAwait(false);
-                if (res.Sha256 is { Length: > 0 } sha &&
-                    !string.Equals(sha, Convert.ToHexStringLower(SHA256.HashData(data)), StringComparison.OrdinalIgnoreCase))
-                {
+                bool hasHash = res.Sha256 is { Length: > 0 };
+                bool unchanged = hasHash &&
+                    string.Equals(res.Sha256, Convert.ToHexStringLower(SHA256.HashData(data)), StringComparison.OrdinalIgnoreCase);
+                if (hasHash && !unchanged)
                     edited++;
-                    // Only for a changed file: an unchanged one gives back what the original package holds.
+                // An unchanged file gives back what the original package holds. Without a hash, nothing says that it is unchanged.
+                if (!unchanged)
                     RejectSimDataXml(key, data, res.File);
-                }
 
                 var entry = package.AddResource(key, data, rejectDuplicates: false)!;
                 if (compression == RefPackCompressionType && data.Length > 0)
@@ -144,13 +146,17 @@ internal static class PackCommand
                 return c != 0 ? c : string.CompareOrdinal(a.Name, b.Name);
             });
 
-            foreach (var (key, _, name, full) in extras)
+            for (int i = 0; i < extras.Count; i++)
             {
+                var (key, dup, name, full) = extras[i];
                 ct.ThrowIfCancellationRequested();
                 byte[] data = await ReadResourceFileAsync(full, ct).ConfigureAwait(false);
                 RejectSimDataXml(key, data, $"{PackageManifest.ResourcesDirectory}/{name}");
                 if (manifest != null && package.Find(key) != null)
                     context.Warn($"{PackageManifest.ResourcesDirectory}/{name}: key {KeyFormat.Compact(key)} already in the package, added as a duplicate");
+                else if (i > 0 && extras[i - 1].Key == key && extras[i - 1].Dup == dup)
+                    // For example a file and its backup copy (x.xml and x.xml.bak). Wanted duplicates differ in the .n suffix.
+                    context.Warn($"{PackageManifest.ResourcesDirectory}/{name}: same key as {extras[i - 1].Name}, added as a duplicate");
                 var entry = package.AddResource(key, data, rejectDuplicates: false)!;
                 if (compressNew)
                     package.SetCompression(entry, ZlibCompressionType);

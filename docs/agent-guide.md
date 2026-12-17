@@ -502,7 +502,8 @@ ts4tools blender import <in.blend> <package> <clip> --output <new.package> [--ba
 ```
 
 `<key>` accepts every `ResourceKey.Parse` form (for example `0x220557DA-0x00000000-0x00000000DEADBEEF`). It also
-accepts an unpack file name and a Sims 4 Studio file name (see "unpack layout" below).
+accepts an unpack file name and a Sims 4 Studio file name (see "unpack layout" below). Put an S4S
+name in single quotes, because bash gives `!` a special meaning.
 
 ### unpack layout
 
@@ -552,6 +553,8 @@ Manifest (formatVersion 1):
 - Resources are written in manifest order. Edited files are picked up. The header is restored from the manifest.
 - Files in `resources/` that are not in the manifest are added; the key comes from the file name (the `_` form or
   a Sims 4 Studio name `<T>!<G>!<I>[.<n>][.<name>][.<factory>].<ext>`), and they are compressed by default (`--no-compress-new` stores them raw).
+- Files in subfolders of `resources/` are not read. An S4S export has one folder for each type, so copy the files out of these folders.
+- Two added files with the same key and the same `.<n>` (for example `x.xml` and its copy `x.xml.bak`) are both added, with a warning.
 - A new or edited SimData file (type `0x545AC67A`) that holds XML text stops the `pack`. S4S exports SimData as XML, and the game reads the binary form only. `replace` refuses it too.
 - Manifest entries whose file is missing are dropped, with a warning.
 - Packing an unchanged directory yields a package identical resource-for-resource to the original (`ts4tools compare` proves it), with one exception: RefPack (`0xFFFF`) resources are re-encoded as ZLIB (`0x5A42`) because, like legacy, TS4Tools has no RefPack compressor; `pack` warns and `compare` reports the label change. A ZLIB entry with equal sizes (see `GetResourceDataAsync` above) can also come back labelled `0x0000`, because the writer keeps zlib data only when it is smaller; `compare` reports that label change and the data is the same.
@@ -1184,7 +1187,8 @@ Blender keeps), so a file from `Write` can always be read back. The message name
 
 - `ts4tools extract <package> <key> <file>` writes the decompressed bytes of one resource. With
   `--use-s4s-filenames` the `<file>` argument is optional. Without `<file>`, the output goes to the current directory
-  under the name that `unpack --use-s4s-filenames` gives the resource.
+  under the name that `unpack --use-s4s-filenames` gives the resource, and a file that has that name already is not
+  overwritten. An existing `<file>` is overwritten.
 - `ts4tools replace <package> <key> <file> [--output <package>]` swaps one resource's bytes for the file. Without `--output` it edits `<package>` in place. Always pass `--output` for anything that is not your own scratch copy.
 
 ### Agent workflow: edit a package without writing C#

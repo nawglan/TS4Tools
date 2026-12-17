@@ -509,9 +509,11 @@ Command-line tool (`ts4tools`), Sims 4 Studio (S4S) file names:
   has 255 bytes at most. SimData files take the same form with the first table name as `<name>` and the extension of
   their type, because they hold the binary data. A type that is not in the table keeps the `_` form.
 - `extract --use-s4s-filenames` makes `<file>` optional and writes the resource under the same name in the current
-  directory.
+  directory. It does not overwrite a file that has that name.
 - `pack` reads S4S names with no flag, and a `<key>` argument accepts them. 0.5.0 skipped such a file in `resources/`
   with a warning, and now `pack` adds it.
+- `pack` warns when two files that are not in the manifest give the same key and the same `.<n>`, for example a file
+  and its backup copy. It adds both, as 0.5.0 did.
 - `pack` and `replace` refuse a SimData resource (type `0x545AC67A`) whose new data is XML text, which is the form that
   S4S exports. The game reads binary SimData only. 0.5.0 stored the text. `pack` still accepts such a file when it did
   not change since the `unpack`.

@@ -113,7 +113,7 @@ internal static partial class S4sName
             int end = valueStart;
             while (end < limit && data[end] != (byte)'"') end++;
             if (end == valueStart) return null;                      // empty value
-            return DecodeEntities(data.Slice(valueStart, end - valueStart));
+            return WebUtility.HtmlDecode(Encoding.UTF8.GetString(data.Slice(valueStart, end - valueStart)));
         }
         return null;
     }
@@ -136,20 +136,14 @@ internal static partial class S4sName
 
     /// <summary>
     /// True for a SimData resource whose data is XML text: the form that S4S exports. The game reads binary SimData only.
+    /// S4S writes UTF-8. An editor can save the file as UTF-16, so the zero bytes of that encoding are skipped too.
     /// </summary>
     public static bool IsSimDataXml(ResourceKey key, ReadOnlySpan<byte> data)
     {
         if (key.ResourceType != SimDataType) return false;
         if (data.StartsWith("\uFEFF"u8)) data = data[3..];
-        return data.TrimStart(" \t\r\n"u8).StartsWith("<"u8);
-    }
-
-    private static string DecodeEntities(ReadOnlySpan<byte> raw)
-    {
-        if (!raw.Contains((byte)'&')) return Encoding.UTF8.GetString(raw);
-        var text = Encoding.UTF8.GetString(raw);
-        return text.Replace("&amp;", "&").Replace("&lt;", "<").Replace("&gt;", ">")
-                   .Replace("&quot;", "\"").Replace("&apos;", "'");
+        else if (data.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE]) || data.StartsWith((ReadOnlySpan<byte>)[0xFE, 0xFF])) data = data[2..];
+        return data.TrimStart(" \t\r\n\0"u8).StartsWith("<"u8);
     }
 
     [GeneratedRegex(@"^([0-9A-Fa-f]{8})!([0-9A-Fa-f]{8})!([0-9A-Fa-f]{16})(?:\.([0-9]{1,9}))?(?:\..*)?$", RegexOptions.CultureInvariant)]

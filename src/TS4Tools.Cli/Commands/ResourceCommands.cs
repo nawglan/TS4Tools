@@ -15,12 +15,14 @@ internal static class ResourceCommands
         "Write one resource's decompressed bytes to a file.",
         """
         <key> is TTTTTTTT:GGGGGGGG:IIIIIIIIIIIIIIII (also 0xT-0xG-0xI, 'T:0x.. G:0x.. I:0x..', an
-        unpack file name or an S4S file name). The first index entry with that key is used.
+        unpack file name or an S4S file name). The first index entry with that key is used. Put an
+        S4S file name in single quotes, because a shell can give '!' a special meaning.
 
         Options:
           --use-s4s-filenames  Without <file>, write to the current directory under the name that
-                               'unpack --use-s4s-filenames' gives the resource. With <file>, the
-                               option has no effect.
+                               'unpack --use-s4s-filenames' gives the resource. A file that has
+                               that name already is not overwritten. With <file>, the option has no
+                               effect, and an existing <file> is overwritten.
         """,
         2, 3, ["--use-s4s-filenames"], []);
 
@@ -46,26 +48,24 @@ internal static class ResourceCommands
     {
         var key = KeyFormat.ParseKey(args.Positionals[1]);
         string? file = args.Positionals.Count > 2 ? args.Positionals[2] : null;
-        bool s4sNames = args.Has("--use-s4s-filenames");
+        if (file is null && !args.Has("--use-s4s-filenames"))
+            throw new UsageException("a file name is required, or give --use-s4s-filenames to name the output");
         await using var package = await PackageFiles.OpenReadAsync(args.Positionals[0], context.CancellationToken)
             .ConfigureAwait(false);
         var entry = package.Find(key) ?? throw new CliException($"resource {KeyFormat.Compact(key)} not found");
         var read = await package.GetResourceDataWithRepairAsync(entry, context.CancellationToken).ConfigureAwait(false);
         var data = read.Data;
+        var mode = FileMode.Create;
         if (file is null)
         {
-            if (!s4sNames)
-                throw new UsageException("a file name is required, or give --use-s4s-filenames to name the output");
-            // The duplicate suffix counts the entries of the same key before this one, as unpack does.
-            int dup = 0;
-            foreach (var e in package.FindAll(e2 => e2.Key == key))
-            {
-                if (e == entry) break;
-                dup++;
-            }
-            file = S4sName.FileName(key, dup, data.Span);
+            // Find returns the first entry with the key, so the name has no duplicate suffix.
+            file = S4sName.FileName(key, 0, data.Span);
+            // The user did not type this name, so a file that has it can hold an edit that they want to keep.
+            if (File.Exists(file))
+                throw new CliException($"output file exists: {file} (give <file> to write over it or to use another name)");
+            mode = FileMode.CreateNew;
         }
-        await using (var fs = new FileStream(file, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+        await using (var fs = new FileStream(file, mode, FileAccess.Write, FileShare.None, 65536, useAsync: true))
         {
             await fs.WriteAsync(data, context.CancellationToken).ConfigureAwait(false);
         }

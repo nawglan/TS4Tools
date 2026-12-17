@@ -145,7 +145,7 @@ An `asm` edit that adds an error is not written unless you give `--force`. The e
 `asm check` and the `asm` edits keep what they found in the tuning files in a cache, so that the next run on a folder or package that did not change reads no tuning file. The cache is in the cache folder of the user (`~/.cache/TS4Tools` on Linux, `~/Library/Caches/TS4Tools` on macOS, `%LOCALAPPDATA%\TS4Tools\Cache` on Windows, or the folder that `TS4TOOLS_CACHE_DIR` names), never beside a package or in an unpack folder. It never changes a result: a file that changed is read again, and so is each source after an update of the tool. `TS4TOOLS_CACHE_DIR=off` turns it off, `$T asm cache` shows if it is in use, and `$T asm cache --clear` removes it. See `docs/agent-guide.md`, "The tuning cache".
 
 Keys: `TTTTTTTT:GGGGGGGG:IIIIIIIIIIIIIIII`, `0xT-0xG-0xI`, `'T:0x.. G:0x.. I:0x..'`, an unpack file name (with or
-without its extension), or an S4S export file name (`TTTTTTTT!GGGGGGGG!IIIIIIIIIIIIIIII[.n][.Name][.Factory].ext`). Leading zeros may be omitted in the first three forms. Exit codes: 0 ok, 1 failure / differences /
+without its extension), or an S4S export file name (`TTTTTTTT!GGGGGGGG!IIIIIIIIIIIIIIII[.<n>][.<name>][.<factory>][.<ext>]`). Put an S4S name in single quotes, because bash gives `!` a special meaning. Leading zeros may be omitted in the first three forms. Exit codes: 0 ok, 1 failure / differences /
 scan issues, 2 usage error.
 
 Edit workflow:
@@ -163,7 +163,7 @@ $T scan out.package --roundtrip       # 5. every wrapped resource still parses a
 `unpack --use-s4s-filenames` names tuning files as the Sims 4 Studio (S4S) export does: `<T>!<G>!<I>[.<n>][.<name>].<factory>.xml`. SimData files
 take the same form with the extension of their type, because they hold the binary data. Other types keep the `_` form.
 `pack` reads both forms with no flag. `extract --use-s4s-filenames` without `<file>` writes one resource under the same
-name. S4S exports SimData as XML text, which the game cannot read: `pack` and `replace` refuse such a file.
+name, and does not overwrite a file. S4S exports SimData as XML text, which the game cannot read: `pack` and `replace` refuse such a file.
 
 ### Common tasks
 
@@ -174,7 +174,7 @@ name. S4S exports SimData as XML text, which the game cannot read: `pack` and `r
 | Edit a text resource (tuning XML, ...) | `unpack`, edit the file as text (keep UTF-8 and line endings), `pack`; or `extract`, edit, `replace --output` |
 | Edit a binary resource (STBL, SimData, CASP, images, ...) | through the library, see "Typed edits" below; the CLI only moves raw bytes |
 | Replace one resource with a file | `$T replace p.package <key> new.bin --output out.package` |
-| Add resources | `unpack`, drop files named `<T>_<G>_<I>.<ext>` (8/8/16 hex digits, any extension) or an S4S name (`<T>!<G>!<I>[.<n>][.<name>][.<factory>].<ext>`, but not the SimData XML of S4S) into `work/resources/`, `pack`. Added entries go after the manifest's entries and are ZLIB-compressed unless `--no-compress-new` |
+| Add resources | `unpack`, drop files named `<T>_<G>_<I>.<ext>` (8/8/16 hex digits, any extension) or an S4S name (`<T>!<G>!<I>[.<n>][.<name>][.<factory>].<ext>`, but not the SimData XML of S4S) directly into `work/resources/` (`pack` does not read subfolders, and an S4S export has one for each type), `pack`. Added entries go after the manifest's entries and are ZLIB-compressed unless `--no-compress-new` |
 | Remove resources | `unpack`, delete the files from `work/resources/`, `pack` (warns `file missing, entry ... dropped`) |
 | Change a resource's key | `unpack`, rename the file, `pack`: the old entry is dropped and the renamed file is added |
 | Create a package from nothing | put key-named files in `new/resources/` (no `manifest.json`), then `$T pack new/ out.package` |
