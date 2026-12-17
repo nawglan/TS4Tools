@@ -1185,8 +1185,8 @@ my_mod
 
 - "High bit" means that the top bit of the hash is 1. Tuning XML writes an id in decimal (`s="..."`). Resource keys use hex. The file names of `unpack` use hex without `0x`.
 - `--algorithm fnv24|fnv32|fnv64` prints only the value, one line for each text. `--high-bit` sets the top bit (not for `fnv24`), and `--decimal` prints decimal. Example: `id=$(ts4tools hash my_mod --algorithm fnv64 --high-bit)`. For a file name in an unpack folder, remove the `0x`: `${id#0x}`. `pack` ignores a file that has `0x` in its name.
-- `--json` writes an array with one object for each text: `text`, `fnv32`, `fnv32HighBit`, `fnv64`, `fnv64HighBit` and `fnv24`. The values are hex strings, because many JSON readers lose digits of a 64-bit number.
-- Letter case does not change a hash. A text with characters that are not ASCII gives a `warning:` line, because the hash uses `?` in their place. A text with a space, a tab or a line end at its start or end also gives one, because the hash includes it.
+- `--json` writes an array with one object for each text: `text`, then `fnv32`, `fnv32HighBit`, `fnv64`, `fnv64HighBit` and `fnv24` in hex, each followed by the same name with `Decimal` (for example `fnv64Decimal`). The values are strings, because many JSON readers lose digits of a 64-bit number.
+- Letter case does not change a hash. A text with characters that are not ASCII gives a `warning:` line, because the hash uses `?` in their place. A text with a space at its start or end, or with a line end, a tab or another control character, also gives one, because the hash includes it. To hash several names, give each name as its own argument.
 - A text that is empty or has only spaces is a usage error (exit code 2). If a text starts with `-`, put `--` before it, and put the options before the `--`. Everything after `--` is text.
 - Which hash: `ts4tools hash --help` has the list. It agrees with a count over 708 mod packages:
   - Tuning uses FNV-64 the most. Of 8,210 interactions, 4,374 have the FNV-64 hash of their name as the instance, 2,023 have it with the high bit, 316 have the FNV-32 hash (with or without the high bit), and 1,497 have another value.
@@ -1194,7 +1194,7 @@ my_mod
   - The name that a CAS part stores gives its instance for 16 of 2,189 CAS parts only, so any name that no other mod uses is good for a new one.
   - The top byte of a string table instance is the language (see "8. Hashing"), so do not use the high bit there.
   - A SimData resource has the instance of its tuning: 9,825 of 9,884 have the instance of another resource in the package.
-- The command does not give the clip hash of s4pe (`FNV64CLIP`). The game finds a clip by the FNV-64 value without the high bit.
+- The command does not give the clip hash of s4pe (`FNV64CLIP`). The game finds a clip by the FNV-64 value as the command prints it without `--high-bit`. If the top bit of that value is 1, keep it.
 
 ### Agent workflow: edit a package without writing C#
 

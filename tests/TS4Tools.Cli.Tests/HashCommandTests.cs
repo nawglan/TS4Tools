@@ -81,10 +81,15 @@ public class HashCommandTests
         json.RootElement[0].EnumerateObject().Select(p => (p.Name, p.Value.GetString())).Should().Equal(
             ("text", "abc"),
             ("fnv32", "0x439C2F4B"),
+            ("fnv32Decimal", "1134309195"),
             ("fnv32HighBit", "0xC39C2F4B"),
+            ("fnv32HighBitDecimal", "3281792843"),
             ("fnv64", "0xD8DCCA186BAFADCB"),
+            ("fnv64Decimal", "15626587013303479755"),
             ("fnv64HighBit", "0xD8DCCA186BAFADCB"),
-            ("fnv24", "0x9C2F08"));
+            ("fnv64HighBitDecimal", "15626587013303479755"),
+            ("fnv24", "0x9C2F08"),
+            ("fnv24Decimal", "10235656"));
         json.RootElement[1].GetProperty("text").GetString().Should().Be("hello");
     }
 
@@ -112,16 +117,28 @@ public class HashCommandTests
     }
 
     [Theory]
-    [InlineData("abc ")]
-    [InlineData(" abc")]
-    [InlineData("abc\r")]
-    public async Task SpaceAtTheStartOrEnd_WarnsAndIsPartOfTheHash(string text)
+    [InlineData("abc ", "'abc ' has a space at its start or end")]
+    [InlineData(" abc", "' abc' has a space at its start or end")]
+    [InlineData("abc\r", @"'abc\r' has a line end")]
+    [InlineData("abc\nabc", @"'abc\nabc' has a line end")]
+    [InlineData("a\tbc", @"'a\tbc' has a line end")]
+    [InlineData("abc\u001B", @"'abc\u001B' has a line end")]
+    public async Task SpaceAtTheStartOrEndOrControlCharacter_WarnsAndIsPartOfTheHash(string text, string warning)
     {
         var run = await CliRunner.RunAsync("hash", text, "--algorithm", "fnv32");
 
         run.ExitCode.Should().Be(0);
-        run.Err.Should().StartWith("warning: ").And.Contain("start or end");
+        Lines(run.Err).Should().ContainSingle().Which.Should().StartWith("warning: " + warning);
         run.Out.Trim().Should().NotBe("0x439C2F4B", "that is the hash of the text without the space");
+    }
+
+    [Fact]
+    public async Task NonAsciiWarning_ShowsAControlCharacterAsText()
+    {
+        // A raw carriage return lets the rest of the line overwrite its start on a terminal.
+        var run = await CliRunner.RunAsync("hash", "caf\u00E9\r", "--algorithm", "fnv32");
+
+        Lines(run.Err).Should().HaveCount(2).And.OnlyContain(l => l.StartsWith("warning: 'caf\u00E9\\r' has "));
     }
 
     [Fact]
@@ -144,7 +161,7 @@ public class HashCommandTests
         Row("Tuning (interaction").Should().Contain("fnv64");
         Row("Tuning whose id the game keeps in 32 bits").Should().Contain("fnv32");
         Row("Key of a string").Should().Contain("fnv32");
-        Row("Animation clip").Should().Contain("fnv64").And.Contain("without the high bit");
+        Row("Animation clip").Should().Contain("fnv64").And.Contain("as printed, without --high-bit");
         Row("CAS part").Should().Contain("fnv64").And.Contain("with the high bit");
         Row("String table (STBL), its instance").Should().Contain("fnv64");
         Row("SimData").Should().Contain("the instance of its tuning");

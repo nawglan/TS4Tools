@@ -30,7 +30,7 @@ internal static class HashCommand
           --algorithm <a>  Print only this hash, one line for each text: fnv24, fnv32 or fnv64.
           --high-bit       With --algorithm fnv32 or fnv64: set the top bit of the hash to 1.
           --decimal        With --algorithm: print the value in decimal instead of hex.
-          --json           Write a JSON array with one object for each text. The values are hex strings.
+          --json           Write a JSON array with one object for each text. The values are strings, in hex and in decimal.
 
         If a text starts with '-', put '--' before it, and put the options before the '--'. Everything after '--' is text.
 
@@ -43,8 +43,8 @@ internal static class HashCommand
                                                        An fnv32 id is safe for each tuning type, but two names get
                                                        the same fnv32 hash more easily.
           Key of a string in a string table (STBL)     fnv32
-          Animation clip                               fnv64 of the clip name, without the high bit. The game finds a
-                                                       clip by this value.
+          Animation clip                               fnv64 of the clip name as printed, without --high-bit. The game
+                                                       finds a clip by this value. If its top bit is 1, keep it.
           CAS part                                     fnv64 of a name that no other mod uses, with the high bit.
           String table (STBL), its instance            fnv64 in hex, with the first two digits after 0x replaced by
                                                        the language code (00 for English). Not the high bit.
@@ -84,10 +84,12 @@ internal static class HashCommand
         {
             // The hash uses the lower-case text (FNVHash.cs line 50), and the lower case of a few characters is ASCII.
             if (!Ascii.IsValid(text.ToLowerInvariant()))
-                context.Warn($"'{text}' has characters that are not ASCII. The hash uses '?' in their place, so another text can have the same hash.");
-            // For example the carriage return of a list of names from Windows.
-            if (char.IsWhiteSpace(text[0]) || char.IsWhiteSpace(text[^1]))
-                context.Warn($"'{text.Trim()}' has a space, a tab or a line end at its start or end. The hash includes it, so the result is not the hash of the name alone.");
+                context.Warn($"'{Printable(text)}' has characters that are not ASCII. The hash uses '?' in their place, so another text can have the same hash.");
+            // For example the carriage return of a name from a Windows file, or a list of names in one argument.
+            if (text.Any(char.IsControl))
+                context.Warn($"'{Printable(text)}' has a line end, a tab or another control character. The hash includes it. To hash several names, give each name as its own argument.");
+            else if (char.IsWhiteSpace(text[0]) || char.IsWhiteSpace(text[^1]))
+                context.Warn($"'{Printable(text)}' has a space at its start or end. The hash includes it, so the result is not the hash of the name alone.");
         }
 
         if (json)
@@ -143,20 +145,38 @@ internal static class HashCommand
         w.WriteStartArray();
         foreach (string text in texts)
         {
+            uint fnv24 = FnvHash.Fnv24(text);
             uint fnv32 = FnvHash.Fnv32(text);
             ulong fnv64 = FnvHash.Fnv64(text);
             w.WriteStartObject();
             w.WriteString("text", text);
-            // Strings, not numbers: many JSON readers keep 53 bits of a number only.
-            w.WriteString("fnv32", KeyFormat.Hex32(fnv32));
-            w.WriteString("fnv32HighBit", KeyFormat.Hex32(fnv32 | HighBit32));
-            w.WriteString("fnv64", KeyFormat.Hex64(fnv64));
-            w.WriteString("fnv64HighBit", KeyFormat.Hex64(fnv64 | HighBit64));
-            w.WriteString("fnv24", Hex24(FnvHash.Fnv24(text)));
+            Value("fnv32", KeyFormat.Hex32(fnv32), fnv32);
+            Value("fnv32HighBit", KeyFormat.Hex32(fnv32 | HighBit32), fnv32 | HighBit32);
+            Value("fnv64", KeyFormat.Hex64(fnv64), fnv64);
+            Value("fnv64HighBit", KeyFormat.Hex64(fnv64 | HighBit64), fnv64 | HighBit64);
+            Value("fnv24", Hex24(fnv24), fnv24);
             w.WriteEndObject();
         }
         w.WriteEndArray();
+
+        // Strings, not numbers: many JSON readers keep 53 bits of a number only. For the same reason such a reader
+        // cannot turn the hex value into the decimal one, which tuning XML needs.
+        void Value(string name, string hex, ulong value)
+        {
+            w.WriteString(name, hex);
+            w.WriteString(name + "Decimal", value.ToString(CultureInfo.InvariantCulture));
+        }
     }
+
+    /// <summary>The text for a message: a control character shows as an escape, for example <c>\r</c>.</summary>
+    private static string Printable(string text) => string.Concat(text.Select(c => c switch
+    {
+        '\r' => @"\r",
+        '\n' => @"\n",
+        '\t' => @"\t",
+        _ when char.IsControl(c) => string.Create(CultureInfo.InvariantCulture, $@"\u{(int)c:X4}"),
+        _ => c.ToString(),
+    }));
 
     private static string Hex24(uint value) => "0x" + value.ToString("X6", CultureInfo.InvariantCulture);
 }
