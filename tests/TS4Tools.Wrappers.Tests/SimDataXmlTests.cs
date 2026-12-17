@@ -215,4 +215,53 @@ public class SimDataXmlTests
 
         act.Should().Throw<ResourceFormatException>().WithMessage("*64*");
     }
+
+    [Fact]
+    public void FromXml_WideRowsInAVector_StopsAtTheByteLimit()
+    {
+        // 1,000 ResourceKey columns give a row of 16,000 bytes. 7,000 empty items would need 112,000,000 bytes,
+        // more than the limit of 104,857,600. The XML is about 300 KB. The limit must stop the conversion before the
+        // rows are added, so the message is not the one about the missing columns of the first item.
+        var columns = new StringBuilder();
+        for (var i = 0; i < 1_000; i++)
+        {
+            columns.Append(CultureInfo.InvariantCulture, $"<Column name=\"k{i}\" type=\"ResourceKey\" flags=\"0x00000000\"/>");
+        }
+
+        var items = new StringBuilder();
+        for (var i = 0; i < 7_000; i++)
+        {
+            items.Append("\n<U type=\"Object\" schema=\"Big\"/>");
+        }
+
+        var xml = $"""
+            <SimData version="0x00000101" u="0x00000000">
+              <Instances>
+                <I name="wide" schema="List" type="Object">
+                  <L name="items">{items}</L>
+                </I>
+              </Instances>
+              <Schemas>
+                <Schema name="List" schema_hash="0x00000001">
+                  <Columns>
+                    <Column name="items" type="Vector" flags="0x00000000"/>
+                  </Columns>
+                </Schema>
+                <Schema name="Big" schema_hash="0x00000002">
+                  <Columns>{columns}</Columns>
+                </Schema>
+              </Schemas>
+            </SimData>
+            """;
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        var act = () => ToBinary(xml);
+
+        var message = act.Should().Throw<ResourceFormatException>().Which.Message;
+        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+
+        // The vector is on line 4 and each item on a line of its own: the check of the vector stopped it.
+        message.Should().Be("The element on line 4 makes the SimData larger than the limit of 104,857,600 bytes.");
+        allocated.Should().BeLessThan(32L * 1024 * 1024);
+    }
 }

@@ -20,6 +20,12 @@ internal static class SimDataEncoder
     /// <summary>The largest number of levels that values can be nested below an instance.</summary>
     public const int MaxDepth = 64;
 
+    /// <summary>
+    /// The largest number of bytes of the binary form, for the rows of all tables together and for the whole output.
+    /// A package can hold no larger resource.
+    /// </summary>
+    public const int MaxBytes = PackageLimits.MaxResourceSize;
+
     private const uint NullOffset = 0x80000000;
     private const int HeaderSize = 32;
     private const int TableEntrySize = 28;
@@ -128,10 +134,17 @@ internal static class SimDataEncoder
         /// <summary>Adds <paramref name="count"/> zero bytes and returns their position.</summary>
         public int Add(int count)
         {
-            var position = Length;
-            if (Length + count > _data.Length)
+            // The builder checks its byte budget before it adds rows. This check only keeps the arithmetic safe.
+            var end = (long)Length + count;
+            if (count < 0 || end > MaxBytes)
             {
-                var size = Math.Max(Length + count, (int)Math.Min(Array.MaxLength, 2L * _data.Length));
+                throw Error($"The SimData is larger than the limit of {MaxBytes:N0} bytes.");
+            }
+
+            var position = Length;
+            if (end > _data.Length)
+            {
+                var size = (int)Math.Max(end, Math.Min(MaxBytes, 2L * _data.Length));
                 Array.Resize(ref _data, size);
             }
 
@@ -152,6 +165,7 @@ internal static class SimDataEncoder
         private readonly Dictionary<SimDataType, Table> _valueTables = [];
         private readonly List<Table> _valueOrder = [];
         private int _values;
+        private long _bytes;
 
         public byte[] Build(XDocument document)
         {
@@ -301,8 +315,27 @@ internal static class SimDataEncoder
                 table = ValueTable(type);
             }
 
+            Reserve(table.RowSize, element);
             table.RowCount++;
             return (table, table.Add(table.RowSize));
+        }
+
+        /// <summary>
+        /// Stops the conversion when <paramref name="count"/> more bytes of rows would pass <see cref="MaxBytes"/>.
+        /// </summary>
+        private void CheckBudget(long count, XElement element)
+        {
+            if (count > MaxBytes - _bytes)
+            {
+                throw Error($"The element on line {Line(element)} makes the SimData larger than the limit of "
+                    + $"{MaxBytes:N0} bytes.");
+            }
+        }
+
+        private void Reserve(long count, XElement element)
+        {
+            CheckBudget(count, element);
+            _bytes += count;
         }
 
         private Table ValueTable(SimDataType type)
@@ -397,6 +430,7 @@ internal static class SimDataEncoder
                     var text = element.Value;
                     var characters = ValueTable(SimDataType.Char8);
                     var bytes = Encoding.UTF8.GetBytes(text);
+                    Reserve(bytes.Length + 1L, element);
                     var textPosition = characters.Add(bytes.Length + 1);
                     bytes.CopyTo(characters.At(textPosition, bytes.Length));
                     characters.RowCount += bytes.Length + 1;
@@ -448,6 +482,13 @@ internal static class SimDataEncoder
                         + $"The item on line {Line(item)} is different.");
                 }
             }
+
+            // All rows of the vector are added before any item is filled, so a wide schema and many empty items
+            // could allocate much memory before an error in an item stops the conversion. Check the size first.
+            var rowSize = type != SimDataType.Object ? SimDataTypes.Size(type)
+                : schema is not null ? FindSchema(schema, items[0]).RowSize
+                : 0;
+            CheckBudget((long)items.Count * rowSize, element);
 
             // The rows of all items come first, so that they are next to each other. Then each item is filled.
             var rows = new List<(Table Table, int Position)>(items.Count);
@@ -794,8 +835,8 @@ internal static class SimDataEncoder
             BinaryPrimitives.WriteUInt32LittleEndian(span[position..], value);
 
         private static int CheckSize(long position) =>
-            position <= Array.MaxLength
+            position <= MaxBytes
                 ? (int)position
-                : throw Error("The SimData is too large. The binary form would be larger than 2 GB.");
+                : throw Error($"The binary form of the SimData would be larger than the limit of {MaxBytes:N0} bytes.");
     }
 }
