@@ -18,9 +18,9 @@ internal static class ResourceCommands
         unpack file name or an S4S file name). The first index entry with that key is used.
 
         Options:
-          --use-s4s-filenames  Name the output as S4S does (TTTTTTTT!GGGGGGGG!IIIIIIIIIIIIIIII[.n]
-                               [.Name.Factory][.xml]); <file> is then optional and the resource is
-                               written to the current directory under that name.
+          --use-s4s-filenames  Without <file>, write to the current directory under the name that
+                               'unpack --use-s4s-filenames' gives the resource. With <file>, the
+                               option has no effect.
         """,
         2, 3, ["--use-s4s-filenames"], []);
 
@@ -29,6 +29,9 @@ internal static class ResourceCommands
         "ts4tools replace <package> <key> <file> [--output <package>] [--force]",
         "Replace one resource's data with a file's bytes (in place, or into a new package).",
         """
+        <key> takes the same forms as in 'extract'. A SimData resource (type 0x545AC67A) takes binary
+        data only: the SimData XML that Sims 4 Studio exports is refused.
+
         The resource keeps its compression label (0x5A42 entries are re-compressed). Without
         --output the package is saved in place; otherwise it is copied to --output first and the
         original is left untouched.
@@ -60,8 +63,7 @@ internal static class ResourceCommands
                 if (e == entry) break;
                 dup++;
             }
-            string? factory = S4sFactoryNames.TryGetFactory(key.ResourceType);
-            file = S4sName.Format(key, dup, factory, factory is null ? null : S4sName.ExtractName(data.Span));
+            file = S4sName.FileName(key, dup, data.Span);
         }
         await using (var fs = new FileStream(file, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
         {
@@ -86,6 +88,7 @@ internal static class ResourceCommands
         if (!File.Exists(file))
             throw new CliException($"file not found: {file}");
         byte[] data = await PackCommand.ReadResourceFileAsync(file, ct).ConfigureAwait(false);
+        PackCommand.RejectSimDataXml(key, data, file);
 
         string target = source;
         if (output != null)

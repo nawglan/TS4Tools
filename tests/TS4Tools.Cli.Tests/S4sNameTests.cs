@@ -1,4 +1,3 @@
-using System.Text;
 using TS4Tools.Wrappers;
 using AwesomeAssertions;
 using Xunit;
@@ -10,8 +9,8 @@ namespace TS4Tools.Cli.Tests;
 ///
 /// LEGACY ANALYSIS:
 /// - Source: legacy_references/Sims4Tools/s4pi Extras/Extensions/TGIN.cs lines 105-186 (export names with a name part)
-/// - No legacy counterpart for the "T!G!I[.n][.Name][.Factory].xml" form; validated against the S4S base-game
-///   tuning export folder (see S4sFactoryNames), e.g. "6017E896!00000000!0000000000002027.buff_Object_Bathtub-Play.BuffTuning.xml".
+/// - No legacy counterpart for the "T!G!I[.n][.Name].Factory.xml" form; the expected names follow the files of an S4S
+///   base-game tuning export (see S4sFactoryNames), e.g. "6017E896!00000000!0000000000002027.buff_Object_Bathtub-Play.BuffTuning.xml".
 /// </summary>
 public class S4sNameTests
 {
@@ -28,11 +27,22 @@ public class S4sNameTests
             .Should().Be("6017E896!00000000!0000000000002027.2.x.Tuning.xml");
 
     [Fact]
-    public void Format_WithoutNameOrFactory_OmitsParts()
-    {
-        S4sName.Format(Key, 0, null, null).Should().Be("6017E896!00000000!0000000000002027.xml");
+    public void Format_WithoutName_OmitsThePart() =>
         S4sName.Format(Key, 0, "Tuning", null).Should().Be("6017E896!00000000!0000000000002027.Tuning.xml");
-        S4sName.Format(Key, 0, null, "buff").Should().Be("6017E896!00000000!0000000000002027.buff.xml");
+
+    [Theory]
+    [InlineData("A", 1)]
+    [InlineData("\u00E9", 2)]
+    [InlineData("\U0001F600", 4)]
+    public void Format_LongName_IsCutToAFileNameOf255Bytes(string character, int bytes)
+    {
+        string fileName = S4sName.Format(Key, 2, "BuffTuning", string.Concat(Enumerable.Repeat(character, 300)));
+
+        Encoding.UTF8.GetByteCount(fileName).Should().BeInRange(S4sName.MaxFileNameBytes - bytes + 1, S4sName.MaxFileNameBytes);
+        fileName.Should().StartWith("6017E896!00000000!0000000000002027.2." + character).And.EndWith(character + ".BuffTuning.xml");
+        S4sName.TryParse(fileName, out var key, out int dup).Should().BeTrue();
+        key.Should().Be(Key);
+        dup.Should().Be(2);
     }
 
     [Theory]
@@ -197,11 +207,128 @@ public class S4sNameTests
         }
     }
 
+    // ---- names of each kind of resource ----
+
+    private static readonly ResourceKey SimDataKey = new(0x545AC67A, 0x005FDD0C, 0x3518A);
+    private static readonly ResourceKey StblKey = new(TestPackages.StblType, 0x80000000, 0x1);
+
     [Fact]
-    public void ExtractName_SimDataBinary_TakesFirstNamedTable()
+    public async Task Unpack_S4sNames_NamesEachKindOfResource_AndPacksBack()
     {
-        // Binary SimData ("DATA" magic): two tables, the first with an empty name, the second named.
-        // S4S names such resources by the first table name, not by an XML attribute.
+        using var scratch = new Scratch();
+        string package = await TestPackages.CreateAsync(scratch.PathOf("in.package"),
+        [
+            new TestResource(BuffKey, BuffXml("first")),
+            new TestResource(BuffKey, BuffXml("second")),
+            new TestResource(new ResourceKey(BuffType, 0, 0x2), "<I s=\"2\" />"u8.ToArray()),
+            new TestResource(new ResourceKey(BuffType, 0, 0x3), BuffXml(new string('A', 300))),
+            new TestResource(SimDataKey, NamedSimData()),
+            new TestResource(StblKey, TestPackages.ValidStbl()),
+        ]);
+        string dir = scratch.PathOf("out");
+        var run = await CliRunner.RunAsync("unpack", package, dir, "--use-s4s-filenames");
+        run.ExitCode.Should().Be(0, run.Err);
+
+        var files = Directory.GetFiles(Path.Combine(dir, "resources")).Select(f => Path.GetFileName(f)!).ToList();
+        files.Should().HaveCount(6).And.Contain(
+        [
+            "6017E896!00000000!0000000000002027.first.BuffTuning.xml",
+            "6017E896!00000000!0000000000002027.1.second.BuffTuning.xml",
+            "6017E896!00000000!0000000000000002.BuffTuning.xml",
+            "545AC67A!005FDD0C!000000000003518A.Buff_Jealousy.SimData" + Path.GetExtension(KeyFormat.FileName(SimDataKey, 0)),
+            KeyFormat.FileName(StblKey, 0),
+        ]);
+        files.Should().NotContain(f => f.EndsWith(".SimData.xml"), "S4S writes XML text under that name");
+
+        string repacked = scratch.PathOf("repacked.package");
+        (await CliRunner.RunAsync("pack", dir, repacked)).ExitCode.Should().Be(0);
+        (await CliRunner.RunAsync("compare", package, repacked)).ExitCode.Should().Be(0);
+    }
+
+    [Fact]
+    public void FileName_TypeWithoutAFactory_IsThePlainName() =>
+        S4sName.FileName(StblKey, 1, TestPackages.ValidStbl()).Should().Be(KeyFormat.FileName(StblKey, 1));
+
+    [Fact]
+    public async Task Extract_NoFileAndNoFlag_IsAUsageError()
+    {
+        using var scratch = new Scratch();
+        string package = await TestPackages.StblPackageAsync(scratch.PathOf("in.package"), 1);
+        var run = await CliRunner.RunAsync("extract", package, "220557DA:00000000:0000000000000001");
+        run.ExitCode.Should().Be(2);
+        run.Err.Should().Contain("--use-s4s-filenames");
+    }
+
+    // ---- SimData XML of an S4S export ----
+
+    private const string S4sSimDataName = "545AC67A!005FDD0C!000000000003518A.trait_x.SimData.xml";
+
+    private static readonly byte[] S4sSimDataXml = Encoding.UTF8.GetBytes(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<SimData version=\"0x00000101\" u=\"0x00000000\" />");
+
+    [Theory]
+    [InlineData("<SimData />", true)]
+    [InlineData("\uFEFF\r\n <SimData />", true)]
+    [InlineData("DATA<", false)]
+    [InlineData("", false)]
+    public void IsSimDataXml_ReadsTheStartOfTheData(string text, bool expected)
+    {
+        S4sName.IsSimDataXml(SimDataKey, Encoding.UTF8.GetBytes(text)).Should().Be(expected);
+        S4sName.IsSimDataXml(BuffKey, Encoding.UTF8.GetBytes(text)).Should().BeFalse("only SimData must be binary");
+    }
+
+    [Theory]
+    [InlineData(S4sSimDataName)]
+    [InlineData("545AC67A_005FDD0C_000000000003518A.xml")]
+    public async Task Pack_AddedSimDataXml_IsRefused(string fileName)
+    {
+        using var scratch = new Scratch();
+        Directory.CreateDirectory(scratch.PathOf("work", "resources"));
+        await File.WriteAllBytesAsync(scratch.PathOf("work", "resources", fileName), S4sSimDataXml);
+
+        string output = scratch.PathOf("out.package");
+        var run = await CliRunner.RunAsync("pack", scratch.PathOf("work"), output);
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain(fileName).And.Contain("binary SimData");
+        File.Exists(output).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Pack_SimDataOfTheManifest_RefusesXmlOnlyAfterAnEdit()
+    {
+        using var scratch = new Scratch();
+        // A package that holds XML text already must still unpack and pack unchanged.
+        string package = await TestPackages.CreateAsync(scratch.PathOf("in.package"), [new TestResource(SimDataKey, S4sSimDataXml)]);
+        string dir = scratch.PathOf("out");
+        (await CliRunner.RunAsync("unpack", package, dir)).ExitCode.Should().Be(0);
+        (await CliRunner.RunAsync("pack", dir, scratch.PathOf("same.package"))).ExitCode.Should().Be(0);
+
+        await File.AppendAllTextAsync(Directory.GetFiles(Path.Combine(dir, "resources")).Single(), "\n");
+        var run = await CliRunner.RunAsync("pack", dir, scratch.PathOf("edited.package"));
+        run.ExitCode.Should().Be(1);
+        run.Err.Should().Contain("binary SimData");
+    }
+
+    [Fact]
+    public async Task Replace_TakesAnS4sKey_AndRefusesSimDataXml()
+    {
+        using var scratch = new Scratch();
+        string package = await TestPackages.CreateAsync(scratch.PathOf("in.package"), [new TestResource(SimDataKey, NamedSimData())]);
+        byte[] before = await File.ReadAllBytesAsync(package);
+        string xml = scratch.PathOf(S4sSimDataName), binary = scratch.PathOf("new.simdata");
+        await File.WriteAllBytesAsync(xml, S4sSimDataXml);
+        await File.WriteAllBytesAsync(binary, [.. NamedSimData(), 0]);
+
+        (await CliRunner.RunAsync("replace", package, S4sSimDataName, xml)).ExitCode.Should().Be(1);
+        (await File.ReadAllBytesAsync(package)).Should().Equal(before);
+
+        (await CliRunner.RunAsync("replace", package, S4sSimDataName, binary)).ExitCode.Should().Be(0);
+        (await File.ReadAllBytesAsync(package)).Should().NotEqual(before);
+    }
+
+    /// <summary>Binary SimData ("DATA" magic) with two tables: the first has an empty name, the second is "Buff_Jealousy".</summary>
+    private static byte[] NamedSimData()
+    {
         var data = new byte[125];
         // Header @0: magic, version, data table rel, data count, structure table rel, structure count
         "DATA"u8.CopyTo(data.AsSpan(0, 4));
@@ -226,7 +353,13 @@ public class S4sNameTests
         "Buff_Jealousy"u8.CopyTo(data.AsSpan(105, 14));
         data[119] = 0;
         "Test\0"u8.CopyTo(data.AsSpan(120..));
+        return data;
+    }
 
+    [Fact]
+    public void ExtractName_SimDataBinary_TakesFirstNamedTable()
+    {
+        var data = NamedSimData();
         var resource = new SimDataResource(default, data);
         resource.IsValid.Should().BeTrue();
         resource.Tables.Select(t => t.Name).Should().Equal("", "Buff_Jealousy");

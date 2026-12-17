@@ -500,19 +500,21 @@ Wrappers (`TS4Tools.Wrappers`), the SimData writer and text resources whose byte
 
 ### Additions
 
-New options that older scripts do not use. Without them, the behavior and the output of 0.5.0 do not change.
+Command-line tool (`ts4tools`), Sims 4 Studio (S4S) file names:
 
-Command-line tool (`ts4tools`), Sims 4 Studio file names:
-
-- `unpack`, `pack` and `extract` take `--use-s4s-filenames`. `unpack --use-s4s-filenames` names the files of
-  `resources/` the way the Sims 4 Studio tuning export names them:
-  `<T>!<G>!<I>[.<n>].<name>.<factory>.<ext>`, where `<name>` is the first `n="..."` or `name="..."` attribute of
-  the resource (its file-system-invalid characters as `%XX` escapes) and `<factory>` is the folder the export would
-  put the type in, from a fixed table of the types S4S ships factories for. A resource without such an attribute
-  keeps the plain key name, so an unpack is never lost. `extract --use-s4s-filenames` makes `<file>` optional and
-  writes the one resource under such a name in the current directory. `pack` reads those names back, so a directory
-  unpacked with the flag packs to a package identical to the original, and a new file under such a name adds its
-  resource.
+- `unpack` and `extract` take `--use-s4s-filenames`. `unpack --use-s4s-filenames` names tuning files as the S4S export
+  names them: `<T>!<G>!<I>[.<n>][.<name>].<factory>.xml`. `<name>` is the first `n="..."` or `name="..."` attribute of the
+  resource, with `%XX` for each character that a file name cannot hold. `<factory>` comes from a fixed table of the
+  types that S4S exports. A resource without a name has no `<name>` part, and a long name is cut so that the file name
+  has 255 bytes at most. SimData files take the same form with the first table name as `<name>` and the extension of
+  their type, because they hold the binary data. A type that is not in the table keeps the `_` form.
+- `extract --use-s4s-filenames` makes `<file>` optional and writes the resource under the same name in the current
+  directory.
+- `pack` reads S4S names with no flag, and a `<key>` argument accepts them. 0.5.0 skipped such a file in `resources/`
+  with a warning, and now `pack` adds it.
+- `pack` and `replace` refuse a SimData resource (type `0x545AC67A`) whose new data is XML text, which is the form that
+  S4S exports. The game reads binary SimData only. 0.5.0 stored the text. `pack` still accepts such a file when it did
+  not change since the `unpack`.
 
 ## 0.5.0
 

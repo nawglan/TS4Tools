@@ -21,19 +21,20 @@ internal static class UnpackCommand
           <outdir>/manifest.json
           <outdir>/resources/<TTTTTTTT>_<GGGGGGGG>_<IIIIIIIIIIIIIIII>[.<n>]<ext>
         <ext> comes from the resource type (e.g. .stbl; unknown types use .bnry). The .<n> suffix
-        (1, 2, ...) only appears on the second and later entries that share a key. With
-        --use-s4s-filenames the resource files take the Sims 4 Studio tuning form instead:
-          <outdir>/resources/<TTTTTTTT>!<GGGGGGGG>!<IIIIIIIIIIIIIIII>[.<n>][.<name>][.<factory>].xml
+        (1, 2, ...) only appears on the second and later entries that share a key.
 
         Options:
           --force        Allow a non-empty <outdir>; its manifest.json and resources/ are replaced.
           --parallel N   Resources decompressed/written concurrently (default: CPU count, max 16).
           --use-s4s-filenames
-                         Name the files as the Sims 4 Studio tuning export does:
-                         <TTTTTTTT>!<GGGGGGGG>!<IIIIIIIIIIIIIIII>[.<n>][.<name>][.<factory>].xml.
-                         The factory comes from the S4S table (its base-game tuning export) and the
-                         name from the resource's own n="/name=" attribute; types the table does not
-                         know keep the underscore form above. 'pack' reads both forms.
+                         Name tuning and SimData files as the Sims 4 Studio (S4S) export does:
+                         <TTTTTTTT>!<GGGGGGGG>!<IIIIIIIIIIIIIIII>[.<n>][.<name>].<factory>.xml
+                         <name> is the first n= or name= attribute of the resource, or the first
+                         table name of a SimData. It is left out when there is none, and cut when
+                         the file name would be longer than 255 bytes. SimData files keep the
+                         extension of their type and hold the binary data, not the XML that S4S
+                         writes. Types without an S4S factory name keep the underscore form above.
+                         'pack' reads both forms.
 
         A warning names each resource whose stored zlib stream had a wrong checksum or was shorter
         than its index size (at most 20 by name). Its file holds the repaired data (missing bytes
@@ -98,11 +99,9 @@ internal static class UnpackCommand
                 {
                     var read = await package.GetResourceDataWithRepairAsync(entries[i], token).ConfigureAwait(false);
                     var data = read.Data;
-                    if (s4sNames && S4sFactoryNames.TryGetFactory(entries[i].Key.ResourceType) is string factory)
-                    {
-                        // Each index is written by one iteration only, so the array needs no lock.
-                        names[i] = S4sName.Format(entries[i].Key, dups[i], factory, S4sName.ExtractName(data.Span));
-                    }
+                    // Each index is written by one iteration only, so the array needs no lock.
+                    if (s4sNames)
+                        names[i] = S4sName.FileName(entries[i].Key, dups[i], data.Span);
                     await using (var fs = new FileStream(Path.Combine(resourcesDir, names[i]), FileMode.CreateNew,
                                      FileAccess.Write, FileShare.None, 65536, useAsync: true))
                     {

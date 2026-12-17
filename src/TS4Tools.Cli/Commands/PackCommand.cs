@@ -22,10 +22,13 @@ internal static class PackCommand
             are picked up automatically; header fields, compression labels and Unknown2 are restored;
           - files under resources/ that the manifest does not list are ADDED, their key parsed from
             the file name (TTTTTTTT_GGGGGGGG_IIIIIIIIIIIIIIII[.n][.ext], or an S4S name
-            TTTTTTTT!GGGGGGGG!IIIIIIIIIIIIIIII[.n][.Name.Factory][.ext]);
+            TTTTTTTT!GGGGGGGG!IIIIIIIIIIIIIIII[.n][.Name][.Factory][.ext]);
           - manifest entries whose file is missing are DROPPED (with a warning).
         Without a manifest every file in <dir>/resources/ is packed, keyed by its file name. Files whose names
         'unpack --use-s4s-filenames' wrote pack back to their own key.
+
+        SimData (type 0x545AC67A) must be binary. 'pack' stops at a new or edited SimData file that
+        holds XML text, the form that Sims 4 Studio exports, because the game cannot read it.
 
         Compression: an entry labelled 0x5A42 is ZLIB-compressed (kept only if smaller, as in s4pi),
         0x0000 is stored, 0xFFE0 empty deletion records keep their label, and RefPack (0xFFFF)
@@ -96,7 +99,11 @@ internal static class PackCommand
                 byte[] data = await ReadResourceFileAsync(full, ct).ConfigureAwait(false);
                 if (res.Sha256 is { Length: > 0 } sha &&
                     !string.Equals(sha, Convert.ToHexStringLower(SHA256.HashData(data)), StringComparison.OrdinalIgnoreCase))
+                {
                     edited++;
+                    // Only for a changed file: an unchanged one gives back what the original package holds.
+                    RejectSimDataXml(key, data, res.File);
+                }
 
                 var entry = package.AddResource(key, data, rejectDuplicates: false)!;
                 if (compression == RefPackCompressionType && data.Length > 0)
@@ -124,7 +131,7 @@ internal static class PackCommand
                     !S4sName.TryParse(name, out key, out dup))
                 {
                     context.Warn($"{PackageManifest.ResourcesDirectory}/{name}: not named TTTTTTTT_GGGGGGGG_IIIIIIIIIIIIIIII[.n][.ext] " +
-                                 "or TTTTTTTT!GGGGGGGG!IIIIIIIIIIIIIIII[.n][.Name.Factory][.ext], skipped");
+                                 "or TTTTTTTT!GGGGGGGG!IIIIIIIIIIIIIIII[.n][.Name][.Factory][.ext], skipped");
                     continue;
                 }
                 extras.Add((key, dup, name, full));
@@ -141,6 +148,7 @@ internal static class PackCommand
             {
                 ct.ThrowIfCancellationRequested();
                 byte[] data = await ReadResourceFileAsync(full, ct).ConfigureAwait(false);
+                RejectSimDataXml(key, data, $"{PackageManifest.ResourcesDirectory}/{name}");
                 if (manifest != null && package.Find(key) != null)
                     context.Warn($"{PackageManifest.ResourcesDirectory}/{name}: key {KeyFormat.Compact(key)} already in the package, added as a duplicate");
                 var entry = package.AddResource(key, data, rejectDuplicates: false)!;
@@ -174,6 +182,18 @@ internal static class PackCommand
         if (!full.StartsWith(prefix, OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase))
             throw new CliException($"manifest file path '{relative}' points outside the unpack directory");
         return full;
+    }
+
+    /// <summary>
+    /// Refuses XML text as the data of a SimData resource. Sims 4 Studio exports SimData as XML under a name that gives
+    /// the key of the resource, and the game reads the binary form only. Legacy s4pe imports any bytes for any type
+    /// (Import.cs lines 810-826); this planned difference from legacy stops a package with a resource that cannot load.
+    /// </summary>
+    /// <exception cref="CliException">The data is XML text and the type is SimData.</exception>
+    internal static void RejectSimDataXml(ResourceKey key, byte[] data, string file)
+    {
+        if (S4sName.IsSimDataXml(key, data))
+            throw new CliException($"{file}: SimData as XML text (a Sims 4 Studio export); the game reads binary SimData only, and this tool cannot convert it");
     }
 
     /// <exception cref="CliException">File larger than a package resource may be.</exception>

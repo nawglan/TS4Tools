@@ -1,9 +1,7 @@
-// Source: generated from a Sims 4 Studio export of the base game tuning files (the "StudiosBatch" export folder),
-//   2026-12-16: every (resource type, factory) pair the S4S "Export .package tuning" feature produces.
-//   The S4S factory names come from its batch export code (s4pe/studio "Tuning" tab); this table records which
-//   factory each resource type uses, so `unpack --use-s4s-filenames` can name files as S4S does.
-//   Regenerate from the export folder with:
-//     find <tuning folder> -type f | sed -E 's|.*/([0-9A-F]{8})!.*\.([A-Za-z0-9_]+)\.xml|\1 \2|' | sort -u
+// Source: no legacy counterpart (legacy s4pe has no factory names). The table is derived from the file names of a Sims 4
+//   Studio (S4S) export of the base game tuning, made on 2026-12-16: every (resource type, factory) pair in those names.
+//   No S4S code was used. Regenerate from an export folder with:
+//     find <export folder> -type f | sed -E 's|.*/([0-9A-F]{8})!.*\.([A-Za-z0-9_]+)\.xml|\1 \2|' | sort -u
 
 namespace TS4Tools.Cli;
 

@@ -97,7 +97,8 @@ internal static partial class KeyFormat
         return stem + dup + SafeExtension(key.ResourceType);
     }
 
-    private static string SafeExtension(uint resourceType)
+    /// <summary>The extension of a type from <see cref="ExtList"/>, or ".bnry" when the list has no plain one.</summary>
+    internal static string SafeExtension(uint resourceType)
     {
         // Guard against a list entry that is not a plain ".ext" (separators, or digits only, which would read as a .n suffix).
         string ext = ExtList.GetExtension(resourceType);

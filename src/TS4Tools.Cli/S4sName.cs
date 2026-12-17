@@ -1,31 +1,64 @@
 // Source: legacy_references/Sims4Tools/s4pi Extras/Extensions/TGIN.cs lines 105-186 (export names with a name part,
-//   "S4_TTTTTTTT_GGGGGGGG_IIIIIIIIIIIIIIII_%%+name.ext"); the S4S batch export writes "T!G!I[.n][.Name][.Factory].xml"
-//   instead, which no legacy file covers, so this file has no direct legacy counterpart and follows the S4S export
-//   folder in /mnt/ai/sims/base_game/tuning (see S4sFactoryNames for its provenance).
+//   "S4_TTTTTTTT_GGGGGGGG_IIIIIIIIIIIIIIII_%%+name.ext"); Sims 4 Studio (S4S) writes "T!G!I[.Name].Factory.xml"
+//   instead, which no legacy file covers, so this file has no direct legacy counterpart. The form follows the file names
+//   of an S4S export of the base game tuning (see S4sFactoryNames). The ".n" of duplicate keys is an addition of TS4Tools.
 
 namespace TS4Tools.Cli;
 
 using TS4Tools.Wrappers;
 
 /// <summary>
-/// Sims 4 Studio export file names: <c>TTTTTTTT!GGGGGGGG!IIIIIIIIIIIIIIII[.n][.Name][.Factory].xml</c>, where
+/// Sims 4 Studio export file names: <c>TTTTTTTT!GGGGGGGG!IIIIIIIIIIIIIIII[.n][.Name].Factory.xml</c>, where
 /// <c>.n</c> (1, 2, ...) marks the second and later entries sharing a key, <c>Name</c> is the resource's own name
 /// (sanitised) and <c>Factory</c> the S4S factory that reads the type. The name and factory parts are cosmetic:
 /// they only help a human, and parsing reads the key and the duplicate index alone.
+/// SimData takes the extension of its type in place of <c>.xml</c>: S4S converts SimData to XML text, and TS4Tools writes
+/// the binary data, so the two must not have the same file name.
 /// </summary>
 internal static partial class S4sName
 {
-    private const string Extension = ".xml";
+    /// <summary>The resource type of SimData, the one type of <see cref="S4sFactoryNames"/> that is not XML text.</summary>
+    public const uint SimDataType = 0x545AC67A;
 
-    /// <summary>Formats the S4S export name; the name and factory parts drop out when null or empty.</summary>
-    public static string Format(ResourceKey key, int duplicateIndex, string? factory, string? name)
+    /// <summary>The longest file name, in UTF-8 bytes, that the usual file systems of Linux, macOS and Windows all take.</summary>
+    internal const int MaxFileNameBytes = 255;
+
+    /// <summary>
+    /// The file name that <c>--use-s4s-filenames</c> gives a resource: the S4S form for a type that S4S has a factory
+    /// for, else the plain name of <see cref="KeyFormat.FileName"/>.
+    /// </summary>
+    public static string FileName(ResourceKey key, int duplicateIndex, ReadOnlySpan<byte> data) =>
+        S4sFactoryNames.TryGetFactory(key.ResourceType) is string factory
+            ? Format(key, duplicateIndex, factory, ExtractName(data))
+            : KeyFormat.FileName(key, duplicateIndex);
+
+    /// <summary>
+    /// Formats the S4S export name; the name part drops out when null or empty, and is cut when the file name would be
+    /// longer than <see cref="MaxFileNameBytes"/>. The cut loses nothing: the key alone identifies the resource.
+    /// </summary>
+    public static string Format(ResourceKey key, int duplicateIndex, string factory, string? name)
     {
         string stem = string.Create(CultureInfo.InvariantCulture,
             $"{key.ResourceType:X8}!{key.ResourceGroup:X8}!{key.Instance:X16}");
         string dup = duplicateIndex > 0 ? "." + duplicateIndex.ToString(CultureInfo.InvariantCulture) : string.Empty;
-        string namePart = string.IsNullOrEmpty(name) ? string.Empty : "." + Sanitize(name);
-        string factoryPart = string.IsNullOrEmpty(factory) ? string.Empty : "." + factory;
-        return stem + dup + namePart + factoryPart + Extension;
+        string start = stem + dup;
+        string end = "." + factory + (key.ResourceType == SimDataType ? KeyFormat.SafeExtension(key.ResourceType) : ".xml");
+        if (string.IsNullOrEmpty(name)) return start + end;
+        int room = MaxFileNameBytes - Encoding.UTF8.GetByteCount(start) - Encoding.UTF8.GetByteCount(end) - 1;
+        return start + "." + CutToBytes(Sanitize(name), room) + end;
+    }
+
+    /// <summary>The longest start of <paramref name="text"/> that fits in <paramref name="maxBytes"/> UTF-8 bytes, in whole characters.</summary>
+    private static string CutToBytes(string text, int maxBytes)
+    {
+        int bytes = 0, length = 0;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            bytes += rune.Utf8SequenceLength;
+            if (bytes > maxBytes) return text[..length];
+            length += rune.Utf16SequenceLength;
+        }
+        return text;
     }
 
     /// <summary>
@@ -99,6 +132,16 @@ internal static partial class S4sName
             else sb.Append(c);
         }
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// True for a SimData resource whose data is XML text: the form that S4S exports. The game reads binary SimData only.
+    /// </summary>
+    public static bool IsSimDataXml(ResourceKey key, ReadOnlySpan<byte> data)
+    {
+        if (key.ResourceType != SimDataType) return false;
+        if (data.StartsWith("\uFEFF"u8)) data = data[3..];
+        return data.TrimStart(" \t\r\n"u8).StartsWith("<"u8);
     }
 
     private static string DecodeEntities(ReadOnlySpan<byte> raw)

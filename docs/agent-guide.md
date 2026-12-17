@@ -489,10 +489,10 @@ Run it with `dotnet run --project src/TS4Tools.Cli -- <command> ...`, or build i
 ts4tools info    <package> [--json]
 ts4tools list    <package> [--type 0xTTTTTTTT[,..]] [--json]
 ts4tools unpack  <package> <outdir> [--force] [--parallel N] [--use-s4s-filenames]
-ts4tools pack    <dir> <package> [--force] [--no-compress-new] [--use-s4s-filenames]
+ts4tools pack    <dir> <package> [--force] [--no-compress-new]
 ts4tools compare <a.package> <b.package> [--parallel N]
 ts4tools scan    <path>... [--json <file>] [--markdown <file>] [--roundtrip] [--parallel N] [--types 0xT,0xT] [--all] [--quiet]
-ts4tools extract <package> <key> <file> [--use-s4s-filenames]
+ts4tools extract <package> <key> [<file>] [--use-s4s-filenames]
 ts4tools replace <package> <key> <file> [--output <package>] [--force]
 ts4tools asm     <action> <path>... [--clips <path>[,..]] [--asm <name|key>] [--json] [--dry-run] [--force] [--no-tuning]
 ts4tools blender check
@@ -501,9 +501,8 @@ ts4tools blender export-rig <rig> <out.blend> [--rigs <path>[,..]] [--force]
 ts4tools blender import <in.blend> <package> <clip> --output <new.package> [--base <path>[,..]] [--name <clip name>] [--action <name>] [--armature <object>] [--keep-ik] [--force]
 ```
 
-`<key>` accepts every `ResourceKey.Parse` form (for example `0x220557DA-0x00000000-0x00000000DEADBEEF`). `unpack`,
-`pack` and `extract` also take a Sims 4 Studio file name (`TTTTTTTT!GGGGGGGG!IIIIIIIIIIIIIIII[.<n>].<name>.<factory>.<ext>`,
-see "unpack layout" below).
+`<key>` accepts every `ResourceKey.Parse` form (for example `0x220557DA-0x00000000-0x00000000DEADBEEF`). It also
+accepts an unpack file name and a Sims 4 Studio file name (see "unpack layout" below).
 
 ### unpack layout
 
@@ -512,17 +511,20 @@ see "unpack layout" below).
 - `out/manifest.json`
 - `out/resources/<TTTTTTTT>_<GGGGGGGG>_<IIIIIIIIIIIIIIII>[.<n>]<ext>`: decompressed bytes. Type, group, instance are zero-padded upper-case hex. `<ext>` comes from `ExtList` (unknown types get `.bnry`). `pack` takes file names from the manifest and keys from the name, not the extension, so a directory unpacked before an extension changed (LRLE was `.bnry` before it got `.lrle`) still packs. `.<n>` appears only for duplicate keys.
 
-With `--use-s4s-filenames`, the file names follow the Sims 4 Studio export layout instead:
+With `--use-s4s-filenames`, tuning and SimData files get the names of the Sims 4 Studio (S4S) export instead:
 
-- `out/resources/<TTTTTTTT>!<GGGGGGGG>!<IIIIIIIIIIIIIIII>[.<n>].<name>.<Factory>.<ext>`
+- `out/resources/<TTTTTTTT>!<GGGGGGGG>!<IIIIIIIIIIIIIIII>[.<n>][.<name>].<factory>.xml`
 
-`<name>` is the first `n="..."` or `name="..."` attribute in the first 4 KiB of the resource (the tuning XML form),
-XML-unescaped, and its file-system-invalid characters (`\ / : * ? " < > |` and controls) are written as `%XX` hex
-escapes. Resources without such an attribute keep the plain key form (`TTTTTTTT_GGGGGGGG_IIIIIIIIIIIIIIII[.<n>].<ext>`),
-so an unpack is never lost. `<Factory>` is the folder the S4S export would put the type in, from a fixed table of the
-types S4S ships factories for; a type the table does not know gets no factory part. The file name is the key in the
-same `T!G!I[.n]` form S4S writes, so `pack` reads those names back and an unpack with the flag still packs to a
-package identical to the original. The manifest holds the same names it wrote (`file`).
+`<name>` is the first `n="..."` or `name="..."` attribute in the first 4 KiB of the resource. Each character that a file
+name cannot hold (`\ / : * ? " < > |` and controls) is written as `%XX`. A resource without such an attribute has no
+`<name>` part. A long name is cut, so that the file name has 255 UTF-8 bytes at most. `<factory>` is the S4S name of the
+resource type (for example `BuffTuning`), from a fixed table of the types that S4S exports. A type that is not in the
+table keeps the `_` form above.
+
+SimData files differ from the S4S files. `<name>` is the first table name that is not empty, and the extension is the one
+of the type, because the file holds the binary data. S4S writes SimData as XML text with the extension `.xml`.
+
+The manifest holds the names that `unpack` wrote (`file`), so `pack` gives back the original package.
 
 Manifest (formatVersion 1):
 
@@ -548,8 +550,9 @@ Manifest (formatVersion 1):
 ### pack behavior
 
 - Resources are written in manifest order. Edited files are picked up. The header is restored from the manifest.
-- Files in `resources/` that are not in the manifest are added; the key comes from the file name (the plain key form or
-  a Sims 4 Studio `T!G!I[.n].<name>.<factory>.<ext>` name, as `unpack --use-s4s-filenames` writes them), and they are compressed by default (`--no-compress-new` stores them raw).
+- Files in `resources/` that are not in the manifest are added; the key comes from the file name (the `_` form or
+  a Sims 4 Studio name `<T>!<G>!<I>[.<n>][.<name>][.<factory>].<ext>`), and they are compressed by default (`--no-compress-new` stores them raw).
+- A new or edited SimData file (type `0x545AC67A`) that holds XML text stops the `pack`. S4S exports SimData as XML, and the game reads the binary form only. `replace` refuses it too.
 - Manifest entries whose file is missing are dropped, with a warning.
 - Packing an unchanged directory yields a package identical resource-for-resource to the original (`ts4tools compare` proves it), with one exception: RefPack (`0xFFFF`) resources are re-encoded as ZLIB (`0x5A42`) because, like legacy, TS4Tools has no RefPack compressor; `pack` warns and `compare` reports the label change. A ZLIB entry with equal sizes (see `GetResourceDataAsync` above) can also come back labelled `0x0000`, because the writer keeps zlib data only when it is smaller; `compare` reports that label change and the data is the same.
 - An existing output package is refused unless `--force`; output goes to a temp file first. Manifest paths that escape the directory are rejected. File names may also use the legacy `S4_` export prefix.
@@ -1180,8 +1183,8 @@ Blender keeps), so a file from `Write` can always be read back. The message name
 ### extract / replace
 
 - `ts4tools extract <package> <key> <file>` writes the decompressed bytes of one resource. With
-  `--use-s4s-filenames` the `<file>` argument is optional and the output goes to the current directory under the S4S
-  name (`T!G!I[.n].<name>.<Factory>.<ext>`, the same rule as `unpack --use-s4s-filenames`).
+  `--use-s4s-filenames` the `<file>` argument is optional. Without `<file>`, the output goes to the current directory
+  under the name that `unpack --use-s4s-filenames` gives the resource.
 - `ts4tools replace <package> <key> <file> [--output <package>]` swaps one resource's bytes for the file. Without `--output` it edits `<package>` in place. Always pass `--output` for anything that is not your own scratch copy.
 
 ### Agent workflow: edit a package without writing C#
