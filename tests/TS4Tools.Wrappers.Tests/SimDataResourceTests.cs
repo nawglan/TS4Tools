@@ -243,7 +243,7 @@ public class SimDataResourceTests
             Index = 2,
             Name = "TestField",
             NameHash = 0xABCDEF01,
-            Type = SimDataFieldType.FloatValue,
+            Type = SimDataFieldType.Single,
             TypeValue = 0x0A,
             DataOffset = 16
         };
@@ -251,7 +251,7 @@ public class SimDataResourceTests
         field.Index.Should().Be(2);
         field.Name.Should().Be("TestField");
         field.NameHash.Should().Be(0xABCDEF01);
-        field.Type.Should().Be(SimDataFieldType.FloatValue);
+        field.Type.Should().Be(SimDataFieldType.Single);
         field.TypeValue.Should().Be(0x0A);
         field.DataOffset.Should().Be(16);
         field.DataSize.Should().Be(4); // Float is 4 bytes
@@ -286,15 +286,39 @@ public class SimDataResourceTests
     [Fact]
     public void SimDataFieldType_GetSize_ReturnsCorrectSizes()
     {
-        SimDataFieldType.Boolean.GetSize().Should().Be(4);
-        SimDataFieldType.Integer16.GetSize().Should().Be(4);
-        SimDataFieldType.FloatValue.GetSize().Should().Be(4);
-        SimDataFieldType.VFX.GetSize().Should().Be(8);
-        SimDataFieldType.RGBColor.GetSize().Should().Be(12);
-        SimDataFieldType.ARGBColor.GetSize().Should().Be(16);
-        SimDataFieldType.DataInstance.GetSize().Should().Be(8);
-        SimDataFieldType.ImageInstance.GetSize().Should().Be(16);
-        SimDataFieldType.StringInstance.GetSize().Should().Be(4);
+        // The sizes of the game (issue #289). The legacy table had 4 bytes for a Boolean and 8 for type 11.
+        SimDataFieldType.Boolean.GetSize().Should().Be(1);
+        SimDataFieldType.Int32.GetSize().Should().Be(4);
+        SimDataFieldType.Single.GetSize().Should().Be(4);
+        SimDataFieldType.String.GetSize().Should().Be(4);
+        SimDataFieldType.Float3.GetSize().Should().Be(12);
+        SimDataFieldType.Float4.GetSize().Should().Be(16);
+        SimDataFieldType.TableSetReference.GetSize().Should().Be(8);
+        SimDataFieldType.ResourceKey.GetSize().Should().Be(16);
+        SimDataFieldType.LocalizationKey.GetSize().Should().Be(4);
+    }
+
+    [Fact]
+    public void SimDataFieldType_EveryTypeOfTheGame_HasTheSizeAndTheNameOfTheInternalTable()
+    {
+        foreach (var type in Enum.GetValues<SimDataType>())
+        {
+            var publicType = (SimDataFieldType)(uint)type;
+            publicType.GetSize().Should().Be(SimDataTypes.Size(type));
+            publicType.GetName().Should().Be(type.ToString());
+            Enum.IsDefined(publicType).Should().BeTrue();
+        }
+
+        // Each name of the public enum has the code of a type of the game: an obsolete name is a second name.
+        Enum.GetValues<SimDataFieldType>().Should().OnlyContain(t => SimDataFieldTypeExtensions.IsKnownType((uint)t));
+    }
+
+    [Fact]
+    public void SimDataFieldType_ATypeThatTheGameDoesNotHave_HasNoSize()
+    {
+        ((SimDataFieldType)22).GetSize().Should().Be(0);
+        ((SimDataFieldType)22).GetName().Should().Be("Unknown (0x16)");
+        ((SimDataFieldType)0x10006).GetSize().Should().Be(0);
     }
 
     [Fact]
@@ -302,7 +326,9 @@ public class SimDataResourceTests
     {
         SimDataFieldTypeExtensions.IsKnownType(0x00).Should().BeTrue(); // Boolean
         SimDataFieldTypeExtensions.IsKnownType(0x0A).Should().BeTrue(); // Float
-        SimDataFieldTypeExtensions.IsKnownType(0x14).Should().BeTrue(); // StringInstance
+        SimDataFieldTypeExtensions.IsKnownType(0x14).Should().BeTrue(); // LocalizationKey
+        SimDataFieldTypeExtensions.IsKnownType(0x01).Should().BeTrue(); // Char8, not in the legacy table
+        SimDataFieldTypeExtensions.IsKnownType(0x15).Should().BeTrue(); // Variant, the last type
     }
 
     [Fact]
@@ -310,6 +336,7 @@ public class SimDataResourceTests
     {
         SimDataFieldTypeExtensions.IsKnownType(0xFF).Should().BeFalse();
         SimDataFieldTypeExtensions.IsKnownType(0x99).Should().BeFalse();
+        SimDataFieldTypeExtensions.IsKnownType(0x16).Should().BeFalse();
     }
 
     [Fact]
@@ -643,7 +670,7 @@ public class SimDataResourceTests
     public void SetUInt32_ModifiesData()
     {
         var rawData = new byte[] { 0x00, 0x00, 0x00, 0x00 };
-        var table = CreateTableWithField(SimDataFieldType.Boolean, 4, rawData);
+        var table = CreateTableWithField(SimDataFieldType.UInt32, 4, rawData);
         var field = table.Schema!.Fields[0];
 
         table.SetUInt32(0, field, 0x12345678);
@@ -655,7 +682,7 @@ public class SimDataResourceTests
     public void SetFloat_ModifiesData()
     {
         var rawData = new byte[] { 0x00, 0x00, 0x00, 0x00 };
-        var table = CreateTableWithField(SimDataFieldType.FloatValue, 4, rawData);
+        var table = CreateTableWithField(SimDataFieldType.Single, 4, rawData);
         var field = table.Schema!.Fields[0];
 
         table.SetFloat(0, field, 3.14159f);
@@ -664,36 +691,116 @@ public class SimDataResourceTests
     }
 
     [Fact]
-    public void SetBoolean_True_SetsNonZero()
+    public void SetBoolean_True_WritesOneByte()
     {
-        var rawData = new byte[] { 0x00, 0x00, 0x00, 0x00 };
+        // The row has a second column after the Boolean. The legacy size of 4 bytes wrote over it (issue #289).
+        var rawData = new byte[] { 0x00, 0xAA, 0xBB, 0xCC };
         var table = CreateTableWithField(SimDataFieldType.Boolean, 4, rawData);
         var field = table.Schema!.Fields[0];
 
         table.SetBoolean(0, field, true);
 
         table.GetBoolean(0, field).Should().BeTrue();
-        table.GetUInt32(0, field).Should().Be(1);
+        rawData.Should().Equal(0x01, 0xAA, 0xBB, 0xCC);
     }
 
     [Fact]
-    public void SetBoolean_False_SetsZero()
+    public void SetBoolean_False_WritesOneByte()
     {
-        var rawData = new byte[] { 0xFF, 0xFF, 0xFF, 0xFF };
+        var rawData = new byte[] { 0x01, 0xFF, 0xFF, 0xFF };
         var table = CreateTableWithField(SimDataFieldType.Boolean, 4, rawData);
         var field = table.Schema!.Fields[0];
 
         table.SetBoolean(0, field, false);
 
         table.GetBoolean(0, field).Should().BeFalse();
-        table.GetUInt32(0, field).Should().Be(0);
+        rawData.Should().Equal(0x00, 0xFF, 0xFF, 0xFF);
+    }
+
+    [Theory]
+    [InlineData(SimDataFieldType.Boolean)] // 1 byte
+    [InlineData(SimDataFieldType.Int16)] // 2 bytes
+    [InlineData(SimDataFieldType.Int64)] // 8 bytes
+    [InlineData(SimDataFieldType.Float3)] // 12 bytes
+    public void SetUInt32_OnAColumnOfAnotherSize_ThrowsAndWritesNothing(SimDataFieldType type)
+    {
+        var rawData = Enumerable.Repeat((byte)0x77, 16).ToArray();
+        var table = CreateTableWithField(type, 16, rawData);
+        var field = table.Schema!.Fields[0];
+        var changes = 0;
+        table.DataChanged += (_, _) => changes++;
+
+        var act = () => table.SetUInt32(0, field, 0x12345678);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*'TestField'*{type.GetName()}*4 bytes*");
+        rawData.Should().OnlyContain(b => b == 0x77);
+        changes.Should().Be(0);
+    }
+
+    [Fact]
+    public void Setters_OnAColumnOfAnotherSize_Throw()
+    {
+        var rawData = new byte[16];
+        var int32 = CreateTableWithField(SimDataFieldType.Int32, 16, rawData);
+        var field = int32.Schema!.Fields[0];
+
+        // Type 6 is a 32-bit integer. The legacy name was Integer16, and SetInt16 wrote 2 of its 4 bytes.
+        FluentActions.Invoking(() => int32.SetInt16(0, field, -1)).Should().Throw<InvalidOperationException>();
+        FluentActions.Invoking(() => int32.SetBoolean(0, field, true)).Should().Throw<InvalidOperationException>();
+        FluentActions.Invoking(() => int32.SetUInt64(0, field, 1)).Should().Throw<InvalidOperationException>();
+        FluentActions.Invoking(() => int32.SetFieldBytes(0, field, new byte[3])).Should().Throw<InvalidOperationException>();
+        rawData.Should().OnlyContain(b => b == 0);
+    }
+
+    [Fact]
+    public void SetFieldBytes_WritesTheWholeCell_AndRaisesDataChanged()
+    {
+        var rawData = new byte[13];
+        var table = CreateTableWithField(SimDataFieldType.Float3, 13, rawData);
+        var field = table.Schema!.Fields[0];
+        var changes = 0;
+        table.DataChanged += (_, _) => changes++;
+
+        table.SetFieldBytes(0, field, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+
+        rawData.Should().Equal(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0);
+        changes.Should().Be(1);
+    }
+
+    [Fact]
+    public void ACellThatEndsAfterItsRow_IsNotRead_AndAWriteThrows()
+    {
+        // The offset and the row size come from the file. A cell that ends after its row lies in the next row.
+        var rawData = new byte[8];
+        var field = new SimDataField { Index = 0, Name = "f", Type = SimDataFieldType.UInt32, TypeValue = 7, DataOffset = 2 };
+        var schema = new SimDataSchema { Index = 0, Name = "s", Size = 4, FieldCount = 1 };
+        schema.AddField(field);
+        var table = new SimDataTable { Index = 0, Name = "t", Schema = schema, RowCount = 2 };
+        table.SetRawData(rawData);
+
+        table.GetFieldBytes(0, field).IsEmpty.Should().BeTrue();
+        FluentActions.Invoking(() => table.SetUInt32(0, field, 1)).Should().Throw<InvalidOperationException>();
+        rawData.Should().OnlyContain(b => b == 0);
+    }
+
+    [Fact]
+    public void AColumnWithATypeThatTheGameDoesNotHave_IsNotRead_AndAWriteThrows()
+    {
+        var rawData = new byte[8];
+        var table = CreateTableWithField((SimDataFieldType)22, 8, rawData);
+        var field = table.Schema!.Fields[0];
+
+        table.GetFieldBytes(0, field).IsEmpty.Should().BeTrue();
+        FluentActions.Invoking(() => table.SetUInt32(0, field, 1)).Should().Throw<InvalidOperationException>()
+            .WithMessage("*not a SimData type*");
+        rawData.Should().OnlyContain(b => b == 0);
     }
 
     [Fact]
     public void SetInt16_ModifiesData()
     {
-        var rawData = new byte[] { 0x00, 0x00, 0x00, 0x00 };
-        var table = CreateTableWithField(SimDataFieldType.Integer16, 4, rawData);
+        var rawData = new byte[] { 0x00, 0x00 };
+        var table = CreateTableWithField(SimDataFieldType.Int16, 2, rawData);
         var field = table.Schema!.Fields[0];
 
         table.SetInt16(0, field, -1234);
@@ -705,7 +812,7 @@ public class SimDataResourceTests
     public void SetUInt64_ModifiesData()
     {
         var rawData = new byte[] { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
-        var table = CreateTableWithField(SimDataFieldType.DataInstance, 8, rawData);
+        var table = CreateTableWithField(SimDataFieldType.TableSetReference, 8, rawData);
         var field = table.Schema!.Fields[0];
 
         table.SetUInt64(0, field, 0xDEADBEEFCAFEBABE);
@@ -717,7 +824,7 @@ public class SimDataResourceTests
     public void DataChanged_RaisesEventOnSet()
     {
         var rawData = new byte[] { 0x00, 0x00, 0x00, 0x00 };
-        var table = CreateTableWithField(SimDataFieldType.Boolean, 4, rawData);
+        var table = CreateTableWithField(SimDataFieldType.UInt32, 4, rawData);
         var field = table.Schema!.Fields[0];
 
         var eventRaised = false;
@@ -732,7 +839,7 @@ public class SimDataResourceTests
     public void GetFieldBytes_InvalidRow_ReturnsEmpty()
     {
         var rawData = new byte[] { 0x00, 0x00, 0x00, 0x00 };
-        var table = CreateTableWithField(SimDataFieldType.Boolean, 4, rawData);
+        var table = CreateTableWithField(SimDataFieldType.UInt32, 4, rawData);
         var field = table.Schema!.Fields[0];
 
         var bytes = table.GetFieldBytes(-1, field);
@@ -744,7 +851,7 @@ public class SimDataResourceTests
     public void GetFieldBytes_RowOutOfRange_ReturnsEmpty()
     {
         var rawData = new byte[] { 0x00, 0x00, 0x00, 0x00 };
-        var table = CreateTableWithField(SimDataFieldType.Boolean, 4, rawData);
+        var table = CreateTableWithField(SimDataFieldType.UInt32, 4, rawData);
         var field = table.Schema!.Fields[0];
 
         var bytes = table.GetFieldBytes(10, field);
@@ -753,20 +860,21 @@ public class SimDataResourceTests
     }
 
     [Fact]
-    public void SetUInt32_InvalidRow_DoesNothing()
+    public void SetUInt32_InvalidRow_ThrowsAndWritesNothing()
     {
         var rawData = new byte[] { 0x12, 0x34, 0x56, 0x78 };
-        var table = CreateTableWithField(SimDataFieldType.Boolean, 4, rawData);
+        var table = CreateTableWithField(SimDataFieldType.UInt32, 4, rawData);
         var field = table.Schema!.Fields[0];
 
-        table.SetUInt32(-1, field, 0);
+        // A setter writes the cell or throws: an edit that is dropped with no sign is lost (issue #289).
+        FluentActions.Invoking(() => table.SetUInt32(-1, field, 0)).Should().Throw<ArgumentOutOfRangeException>();
+        FluentActions.Invoking(() => table.SetUInt32(1, field, 0)).Should().Throw<ArgumentOutOfRangeException>();
 
-        // Data should be unchanged
         table.GetUInt32(0, field).Should().Be(0x78563412);
     }
 
     [Fact]
-    public void SetUInt32_NoSchema_DoesNothing()
+    public void SetUInt32_NoSchema_ThrowsAndWritesNothing()
     {
         var table = new SimDataTable
         {
@@ -778,16 +886,15 @@ public class SimDataResourceTests
         var field = new SimDataField
         {
             Index = 0,
-            Type = SimDataFieldType.Boolean,
+            Type = SimDataFieldType.UInt32,
             DataOffset = 0
         };
 
         var changeCount = 0;
         table.DataChanged += (_, _) => changeCount++;
 
-        // Should not throw
         var act = () => table.SetUInt32(0, field, 123);
-        act.Should().NotThrow();
+        act.Should().Throw<InvalidOperationException>().WithMessage("*no schema*");
 
         // Without a schema there is no backing row data: nothing is written, no change is signalled,
         // and reading back yields the default value rather than the value we tried to set.
@@ -836,7 +943,7 @@ public class SimDataResourceTests
         // 0x50: field entry
         w.Write(Null);
         w.Write(0u);
-        w.Write((uint)SimDataFieldType.FloatValue);
+        w.Write((uint)SimDataFieldType.Single);
         w.Write(0u); // data offset
         w.Write(Null);
         return ms.ToArray();
@@ -906,13 +1013,13 @@ public class SimDataResourceTests
         // 0x98: field "a" at offset 0 of a row
         Offset(NameA);
         w.Write(0x44444444u);
-        w.Write((uint)SimDataFieldType.Boolean);
+        w.Write((uint)SimDataFieldType.UInt32);
         w.Write(0u);
         w.Write(Null);
         // 0xAC: field "b" at offset 4 of a row
         Offset(NameB);
         w.Write(0x55555555u);
-        w.Write((uint)SimDataFieldType.FloatValue);
+        w.Write((uint)SimDataFieldType.Single);
         w.Write(4u);
         w.Write(Null);
         // 0xC0: names, then 2 bytes that nothing points at
@@ -1043,10 +1150,10 @@ public class SimDataResourceTests
 
     /// <summary>The row size and the offset of a field come from the file. A huge value must not wrap around.</summary>
     [Fact]
-    public void CellAccess_WithARowSizeThatWouldOverflow_ReadsNothingAndWritesNothing()
+    public void CellAccess_WithARowSizeThatWouldOverflow_ReadsNothing_AndAWriteThrows()
     {
         // In 32 bits, row 2 of rows of 0x80000000 bytes starts at 0 again, which is the cell of row 0.
-        var field = new SimDataField { Index = 0, Type = SimDataFieldType.Boolean, TypeValue = 0, DataOffset = 0 };
+        var field = new SimDataField { Index = 0, Type = SimDataFieldType.UInt32, TypeValue = 7, DataOffset = 0 };
         var schema = new SimDataSchema { Index = 0, Size = 0x80000000, FieldCount = 1 };
         schema.AddField(field);
         var table = new SimDataTable { Index = 0, Schema = schema, RowCount = 3 };
@@ -1056,7 +1163,7 @@ public class SimDataResourceTests
         table.DataChanged += (_, _) => changes++;
 
         table.GetFieldBytes(2, field).IsEmpty.Should().BeTrue();
-        table.SetUInt32(2, field, 0xFFFFFFFF);
+        FluentActions.Invoking(() => table.SetUInt32(2, field, 0xFFFFFFFF)).Should().Throw<InvalidOperationException>();
 
         rows.Should().Equal(1, 2, 3, 4, 5, 6, 7, 8);
         changes.Should().Be(0);

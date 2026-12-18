@@ -3,6 +3,41 @@
 This file lists the changes that can break code or scripts that use TS4Tools. The GitHub Releases page lists every
 pull request of a release.
 
+## Unreleased
+
+### Changes in behavior
+
+Wrappers (`TS4Tools.Wrappers`), the types and the cell setters of SimData (#289):
+
+- `SimDataFieldType` has the 22 column types of the game, with the names of the SimData XML form of Sims 4 Studio
+  (`Boolean`, `Int32`, `Single`, `Float3`, `ResourceKey`, ...). 0.6.0 had the 12 types of the legacy table. The
+  legacy names stay as obsolete names for the same codes, so code that uses them compiles with a warning:
+  `Integer16` is `Int32`, `Unknown1` is `UInt32`, `Unknown2` is `Int64`, `FloatValue` is `Single`, `VFX` is `String`,
+  `Unknown3` is `Vector`, `RGBColor` is `Float3`, `ARGBColor` is `Float4`, `DataInstance` is `TableSetReference`,
+  `ImageInstance` is `ResourceKey` and `StringInstance` is `LocalizationKey`. `ToString` of a value can give either
+  name. `SimDataFieldTypeExtensions.GetName` gives the new name.
+- `SimDataFieldTypeExtensions.GetSize` and `SimDataField.DataSize` give the sizes of the game. A `Boolean` has
+  1 byte (0.6.0: 4) and a `String` has 4 (0.6.0: 8). The types that 0.6.0 did not have are 1 to 8 bytes
+  (0.6.0: 4 for each). A code that the game does not have gives 0 (0.6.0: 4), and `IsKnownType` is true for the
+  codes 0 to 21.
+- `SimDataField.Type` and `SimDataField.TypeValue` are the 16-bit type of the column. The new `SimDataField.Flags`
+  holds the 16 bits after it. 0.6.0 read both as one number, so a column with flags had an unknown type.
+- A setter of `SimDataTable` (`SetBoolean`, `SetInt16`, `SetUInt32`, `SetFloat`, `SetUInt64`) writes the whole cell
+  or throws. It throws `InvalidOperationException` when the size of the column is not the size of the value, when
+  the table has no schema, or when the cell does not lie inside its row. It throws `ArgumentOutOfRangeException` for
+  a row that the table does not have. 0.6.0 wrote nothing in these cases and reported nothing, and it wrote the first
+  bytes of a longer cell. `SetBoolean` writes 1 byte. In 0.6.0 it wrote 4 bytes, which changed the next 3 bytes of
+  the row or of the next row. `SetInt16` on a column of the type `Int32` (the legacy `Integer16`) throws. In 0.6.0
+  it wrote 2 of the 4 bytes.
+- The new `SimDataTable.SetFieldBytes` writes a cell of any type. It takes exactly `DataSize` bytes.
+- `SimDataTable.GetFieldBytes` returns no bytes for a column whose type the game does not have, and for a cell that
+  ends after its row. `GetBoolean` reads the bytes of the cell (0.6.0 read 4 bytes).
+- The SimData editor of the application shows and edits each cell as the type of the game. A column of the type
+  `Int32` shows the 32-bit number (0.6.0 showed its low 16 bits), and a `Float3` shows three numbers (0.6.0 showed
+  the first as a color). A text that is not a value of the type is refused, and the cell gets a red border. In 0.6.0
+  such a text set a `Boolean` to false. A cell of the type `String`, `HashedString`, `Object`, `Vector` or `Variant`
+  is read-only.
+
 ## 0.6.0
 
 ### Changes in behavior

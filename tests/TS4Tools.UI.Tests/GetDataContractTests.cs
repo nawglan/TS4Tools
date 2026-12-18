@@ -206,7 +206,7 @@ public sealed class GetDataContractTests
         // 0x50: field entry
         w.Write(Null);
         w.Write(0u);
-        w.Write((uint)SimDataFieldType.FloatValue);
+        w.Write((uint)SimDataFieldType.Single);
         w.Write(0u); // data offset
         w.Write(Null);
         return ms.ToArray();
