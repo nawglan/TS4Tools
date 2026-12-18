@@ -39,6 +39,7 @@ public sealed partial class ResourceItemViewModel : ViewModelBase
     private ResourceKey _key;
     private uint _fileSize;
     private string? _instanceName;
+    private string? _resourceName;
 
     /// <summary>
     /// Creates a row for a package index entry.
@@ -107,6 +108,25 @@ public sealed partial class ResourceItemViewModel : ViewModelBase
                 OnPropertyChanged(nameof(NameText));
                 OnPropertyChanged(nameof(InstanceDisplay));
                 OnPropertyChanged(nameof(DisplayKey));
+            }
+        }
+    }
+
+    /// <summary>
+    /// The name that the data of a resource holds (a tuning, a clip or a state machine, see
+    /// <see cref="TS4Tools.Wrappers.ResourceNameReader"/>), or of another resource with the same instance. It is read in
+    /// the background after the list is filled, and the Name column shows it only when <see cref="InstanceName"/> is
+    /// null: a name from the name map wins. Only the Name column uses it. Export file names and the other uses of
+    /// <see cref="InstanceName"/> stay with the name map, as in legacy.
+    /// </summary>
+    public string? ResourceName
+    {
+        get => _resourceName;
+        set
+        {
+            if (SetProperty(ref _resourceName, value))
+            {
+                OnPropertyChanged(nameof(NameText));
             }
         }
     }

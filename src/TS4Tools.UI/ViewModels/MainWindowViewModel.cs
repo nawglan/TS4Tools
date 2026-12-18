@@ -365,7 +365,11 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         Resources.Clear();
         FilteredResources.Clear();
 
-        if (_package == null) return;
+        if (_package == null)
+        {
+            StopResourceNameRead();
+            return;
+        }
 
         foreach (var entry in _package.Resources)
         {
@@ -376,6 +380,10 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         }
 
         ApplyFilter();
+
+        // The names that the name map does not give are read from the resources, in the background
+        // (MainWindowViewModel.ResourceNames.cs, issue #268).
+        RestartResourceNameRead(Resources);
     }
 
     /// <summary>
@@ -3366,6 +3374,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         var old = _package;
         var session = _packageSession;
         ClearPackageView();
+        await StopResourceNameReadAsync();
         try
         {
             await AttachPackageAsync(reopened, path, readOnly: false, session);
@@ -3471,6 +3480,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
         var old = _package;
         SetPackage(null);
         ClearPackageView();
+        await StopResourceNameReadAsync();
         if (old != null) await old.DisposeAsync();
     }
 
@@ -3493,6 +3503,7 @@ public partial class MainWindowViewModel : ViewModelBase, IAsyncDisposable
 
         _isPackageDirty = false;
         _hashNameService.Clear();
+        StopResourceNameRead();
         PackagePath = string.Empty;
         IsReadOnly = false;
         Resources.Clear();

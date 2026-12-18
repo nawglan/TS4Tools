@@ -44,7 +44,14 @@ public static class PackedXml
     /// name is not a valid XML name, or the tree is deeper than <see cref="StyledXml.MaxDepth"/> or larger than
     /// <see cref="MaxNodes"/>.
     /// </exception>
-    public static XElement Decode(ReadOnlyMemory<byte> data) => new Reader(data).ReadDocument();
+    public static XElement Decode(ReadOnlyMemory<byte> data) => new Reader(data, rootOnly: false).ReadDocument();
+
+    /// <summary>
+    /// Decodes the root element with its attributes and without its children: enough to read the name of a state
+    /// machine without the cost of its whole tree.
+    /// </summary>
+    /// <exception cref="ResourceFormatException">See <see cref="Decode"/>, for the parts of the data that it reads.</exception>
+    public static XElement DecodeRoot(ReadOnlyMemory<byte> data) => new Reader(data, rootOnly: true).ReadDocument();
 
     /// <summary>
     /// The document as XML text in the layout of the game's XML state machines: a declaration, CRLF line ends, two
@@ -121,9 +128,10 @@ public static class PackedXml
         }
     }
 
-    private sealed class Reader(ReadOnlyMemory<byte> memory)
+    private sealed class Reader(ReadOnlyMemory<byte> memory, bool rootOnly)
     {
         private readonly ReadOnlyMemory<byte> _memory = memory;
+        private readonly bool _rootOnly = rootOnly;
         private string[] _strings = [];
         private int _textOffset, _attrsOffset, _childrenOffset, _nodeSize;
         private int _attrNameOffset, _attrValueOffset, _attrSize;
@@ -243,6 +251,9 @@ public static class PackedXml
             {
                 throw new ResourceFormatException("packed XML has a value that XML cannot hold", ex);
             }
+
+            if (_rootOnly)
+                return element;
 
             if (U32(node + _childrenOffset) != NullOffset)
             {

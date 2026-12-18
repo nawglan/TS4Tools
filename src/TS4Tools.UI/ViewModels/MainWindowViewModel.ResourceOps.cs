@@ -176,6 +176,7 @@ public partial class MainWindowViewModel
     {
         var item = new ResourceItemViewModel(entry, _hashNameService.TryGetName(entry.Key.Instance));
         Resources.Add(item);
+        RequestResourceNames([item]);
         if (refreshList || select)
         {
             ApplyFilter();
@@ -396,6 +397,9 @@ public partial class MainWindowViewModel
             if (ReferenceEquals(item.Entry, entry))
             {
                 item.Refresh();
+
+                // The data can be new: read its name again (issue #268).
+                RequestResourceNames([item]);
             }
         }
         OnSelectionStateChanged();

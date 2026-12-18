@@ -61,8 +61,14 @@ public sealed partial class ResourceItemViewModel
         FileSize = entry.FileSize;
     }
 
-    /// <summary>Name column text: the NameMap name, or empty when the instance has none.</summary>
-    public string NameText => InstanceName ?? string.Empty;
+    /// <summary>
+    /// Name column text: the NameMap name, else the name read from the resource (<see cref="ResourceName"/>), else empty.
+    /// </summary>
+    /// <remarks>
+    /// Planned difference from legacy: legacy shows the name map name only (BrowserWidget.cs lines 227-234), so the
+    /// column is empty for a package with no name map, which is most mods (GitHub issue 268).
+    /// </remarks>
+    public string NameText => InstanceName ?? ResourceName ?? string.Empty;
 
     /// <summary>Type column text: 0x{X8}.</summary>
     public string TypeText => $"0x{Key.ResourceType:X8}";
