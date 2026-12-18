@@ -425,9 +425,8 @@ internal static class BlenderCommand
     private static Task SaveCopyAsync(string source, string output,
         IReadOnlyList<(ResourceKey Key, ReadOnlyMemory<byte> Data)> resources, IReadOnlyList<ResourceKey> removed,
         CancellationToken ct) =>
-        PackageFiles.WriteEditedCopyAsync(source, output, async (temp, token) =>
+        PackageFiles.WriteEditedCopyAsync(source, output, (package, _) =>
         {
-            await using var package = await DbpfPackage.OpenAsync(temp, readWrite: true, token).ConfigureAwait(false);
             foreach (var key in removed)
             {
                 if (package.Find(key) is { } old)
@@ -440,7 +439,7 @@ internal static class BlenderCommand
                 else
                     package.SetCompression(package.AddResource(key, data)!, ZlibCompression);
             }
-            await package.SaveAsync(token).ConfigureAwait(false);
+            return Task.CompletedTask;
         }, ct);
 
     /// <summary>Where the base clip of an import was found, and the packages that can hold its clip header, in the

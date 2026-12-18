@@ -185,8 +185,12 @@ internal static class ResourceCommands
             }
             // Edit a copy next to the output and move it into place only when the save succeeded, so a failure or
             // Ctrl-C never leaves a half-written output or destroys an existing one.
-            await PackageFiles.WriteEditedCopyAsync(source, output,
-                (temp, token) => ReplaceInPlaceAsync(temp, key, data, token), ct).ConfigureAwait(false);
+            await PackageFiles.WriteEditedCopyAsync(source, output, (package, _) =>
+            {
+                var entry = package.Find(key) ?? throw new CliException($"resource {KeyFormat.Compact(key)} not found");
+                package.ReplaceResource(entry, data);
+                return Task.CompletedTask;
+            }, ct).ConfigureAwait(false);
             target = output;
         }
         else

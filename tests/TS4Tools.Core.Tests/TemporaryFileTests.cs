@@ -55,14 +55,56 @@ public sealed class TemporaryFileTests : IDisposable
     }
 
     [Fact]
-    public void CreateBeside_MakesAnEmptyNewFile()
+    public void CreateBeside_GivesTheOnlyOpenOfANewFile()
     {
-        string temp = TemporaryFile.CreateBeside(Path.Combine(_dir, "out.package"));
+        string temp;
+        using (var stream = TemporaryFile.CreateBeside(Path.Combine(_dir, "out.package")))
+        {
+            temp = stream.Name;
+            Path.GetFileName(temp).Should().StartWith("out.package.tmp-");
+            stream.Length.Should().Be(0);
+            // FileShare.None: no second open of the file while the stream is open.
+            var second = () => new FileStream(temp, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            second.Should().Throw<IOException>();
+        }
 
-        new FileInfo(temp).Length.Should().Be(0);
-        Path.GetFileName(temp).Should().StartWith("out.package.tmp-");
         TemporaryFile.TryDelete(temp);
         Directory.GetFiles(_dir).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void CreateBeside_APlantedLinkAtTheName_IsNotWrittenThrough()
+    {
+        string victim = Path.Combine(_dir, "victim.txt");
+        File.WriteAllText(victim, "keep");
+        string planted = Path.Combine(_dir, "out.package.tmp-planted");
+        FileSystemTestSetups.CreateFileLinkOrSkip(planted, victim);
+        int calls = 0;
+
+        using (var stream = TemporaryFile.CreateBeside(Path.Combine(_dir, "out.package"), FileAccess.Write,
+                   FileOptions.None, null, _ => ++calls == 1 ? planted : Path.Combine(_dir, "out.package.tmp-fresh")))
+        {
+            stream.Name.Should().Be(Path.Combine(_dir, "out.package.tmp-fresh"));
+            stream.Write([1, 2, 3]);
+        }
+
+        File.ReadAllText(victim).Should().Be("keep");
+        new FileInfo(planted).LinkTarget.Should().Be(victim, "the link stays as it was");
+    }
+
+    [Fact]
+    public void CreateBeside_OnlyTakenNames_Throws_AndWritesNothing()
+    {
+        string victim = Path.Combine(_dir, "victim.txt");
+        File.WriteAllText(victim, "keep");
+        string planted = Path.Combine(_dir, "out.package.tmp-planted");
+        FileSystemTestSetups.CreateFileLinkOrSkip(planted, victim);
+
+        var create = () => TemporaryFile.CreateBeside(Path.Combine(_dir, "out.package"), FileAccess.Write,
+            FileOptions.None, null, _ => planted);
+
+        create.Should().Throw<IOException>();
+        File.ReadAllText(victim).Should().Be("keep");
     }
 
     [Fact]

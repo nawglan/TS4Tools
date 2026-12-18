@@ -157,10 +157,17 @@ public static class BlenderClipExchange
             if (!File.Exists(built))
                 throw new BlenderScriptException("Blender finished but wrote no .blend file.");
             // The copy can fail half way; the rename inside one folder cannot leave half a file. The temporary file is
-            // made new (never an existing file or link) before the copy, so the cleanup deletes only a file of this run.
-            staged = TemporaryFile.CreateBeside(target);
-            File.Copy(built, staged, overwrite: true);
+            // made new (never an existing file or link) and written through its one open, so the cleanup deletes only
+            // a file of this run. Blender wrote `built` in the private folder above, by its path.
+            await using (var copy = TemporaryFile.CreateBeside(target, FileAccess.Write, FileOptions.Asynchronous))
+            {
+                staged = copy.Name;
+                await using var source = new FileStream(built, FileMode.Open, FileAccess.Read, FileShare.Read, 81920,
+                    FileOptions.Asynchronous | FileOptions.SequentialScan);
+                await source.CopyToAsync(copy, cancellationToken).ConfigureAwait(false);
+            }
             File.Move(staged, target, overwrite: true);
+            staged = null;
         }
         finally
         {

@@ -1098,6 +1098,7 @@ public sealed class DbpfPackage : IMutablePackage
         // "<package>.tmp-xxxxxxxx", cut when the package name is long (TemporaryFile). Null until this run made it,
         // so that the cleanup deletes only a file of this run.
         string? tmpFile = null;
+        FileStream? tempStream = null;
         FileStream? fs = _stream as FileStream;
         bool locked = false;
         bool streamLocked = false;
@@ -1106,23 +1107,22 @@ public sealed class DbpfPackage : IMutablePackage
         try
         {
             // Write to temp file first. Fall back to the system temp folder when the package's folder does not
-            // allow creating files (the package itself may still be writable).
-            FileStream tempStream;
+            // allow creating files (the package itself may still be writable). The file is opened one time, new, and
+            // read back through the same stream (TemporaryFile.CreateBeside): an open by its path could go through a
+            // link that another user put there. In the system temp folder only the owner can read it (0600, as
+            // Path.GetTempFileName made it before).
             try
             {
-                tmpFile = TemporaryFile.CreateBeside(fullPath);
-                tempStream = new FileStream(tmpFile, FileMode.Truncate, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
+                tempStream = TemporaryFile.CreateBeside(fullPath, FileAccess.ReadWrite, FileOptions.Asynchronous);
             }
             catch (UnauthorizedAccessException)
             {
-                tmpFile = Path.GetTempFileName();
-                tempStream = new FileStream(tmpFile, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
+                tempStream = TemporaryFile.CreateBeside(Path.Combine(Path.GetTempPath(), Path.GetFileName(fullPath)),
+                    FileAccess.ReadWrite, FileOptions.Asynchronous, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             }
-            await using (tempStream)
-            {
-                await SaveToStreamAsync(tempStream, progress, cancellationToken).ConfigureAwait(false);
-                await tempStream.FlushAsync(cancellationToken).ConfigureAwait(false);
-            }
+            tmpFile = tempStream.Name;
+            await SaveToStreamAsync(tempStream, progress, cancellationToken).ConfigureAwait(false);
+            await tempStream.FlushAsync(cancellationToken).ConfigureAwait(false);
 
             // Hold the stream lock while the backing stream is rewritten so no concurrent read sees it half-written.
             await _streamLock.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -1148,10 +1148,8 @@ public sealed class DbpfPackage : IMutablePackage
                 // Copy temp file contents back to original stream
                 // Source: s4pi/Package/Package.cs lines 71-74
                 _stream.Position = 0;
-                await using (var tempReadStream = new FileStream(tmpFile, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous | FileOptions.SequentialScan))
-                {
-                    await CopyWithProgressAsync(tempReadStream, _stream, progress).ConfigureAwait(false);
-                }
+                tempStream.Position = 0;
+                await CopyWithProgressAsync(tempStream, _stream, progress).ConfigureAwait(false);
 
                 // Truncate to new length to prevent trailing garbage
                 // Source: s4pi/Package/Package.cs line 75
@@ -1198,6 +1196,8 @@ public sealed class DbpfPackage : IMutablePackage
             if (streamLocked)
                 _streamLock.Release();
 
+            if (tempStream is not null)
+                await tempStream.DisposeAsync().ConfigureAwait(false);
             if (!keepTemp)
                 TemporaryFile.TryDelete(tmpFile);
         }
@@ -1256,12 +1256,11 @@ public sealed class DbpfPackage : IMutablePackage
         // Write next to the target and move into place, so a failure or cancel never destroys an existing file
         // (legacy Package.cs lines 155-160 truncates the target first).
         // "<file>.tmp-xxxxxxxx", cut when the name is long (TemporaryFile). It is made new, so it is a file of this run.
-        string tmpFile;
         FileStream tempStream;
         try
         {
-            tmpFile = TemporaryFile.CreateBeside(fullPath);
-            tempStream = new FileStream(tmpFile, FileMode.Truncate, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
+            // Opened one time, new; written through this stream only (TemporaryFile.CreateBeside).
+            tempStream = TemporaryFile.CreateBeside(fullPath, FileAccess.Write, FileOptions.Asynchronous);
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -1273,18 +1272,20 @@ public sealed class DbpfPackage : IMutablePackage
                 "file there. Nothing was written.", ex);
         }
 
+        string? tmpFile = tempStream.Name;
         try
         {
             await using (tempStream)
             {
                 await SaveToStreamAsync(tempStream, progress, cancellationToken).ConfigureAwait(false);
             }
+            // The rename moves the name; it does not write through a link.
             File.Move(tmpFile, fullPath, overwrite: true);
+            tmpFile = null;
         }
         finally
         {
-            try { if (File.Exists(tmpFile)) File.Delete(tmpFile); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* Ignore cleanup errors */ }
+            TemporaryFile.TryDelete(tmpFile);
         }
     }
 

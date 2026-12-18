@@ -649,4 +649,30 @@ public class UnpackPackTests
         TempFilesIn(scratch.Root).Should().BeEmpty();
         File.Exists(output).Should().BeFalse();
     }
+
+    [Fact]
+    public async Task Replace_Output_HasTheUnixModeOfTheSource()
+    {
+        // 0.5.0 copied the source with File.Copy, which gives the copy the mode of the source with no umask. The
+        // output is now written through a new file, and keeps that mode.
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("a Unix mode");
+            return;
+        }
+        using var scratch = new Scratch();
+        string original = await TestPackages.CreateAsync(scratch.PathOf("p.package"), SampleResources(), SampleHeader);
+        var mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.GroupWrite
+            | UnixFileMode.OtherRead | UnixFileMode.OtherWrite;
+        File.SetUnixFileMode(original, mode);
+        string replacement = scratch.PathOf("new.bin");
+        await File.WriteAllBytesAsync(replacement, [7], TestContext.Current.CancellationToken);
+        string output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("replace", original, "220557DA:80000000:0123456789ABCDEF", replacement, "--output", output);
+
+        run.ExitCode.Should().Be(0, run.Err);
+        File.GetUnixFileMode(output).Should().Be(mode);
+        TempFilesIn(scratch.Root).Should().BeEmpty();
+    }
 }

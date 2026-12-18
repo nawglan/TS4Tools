@@ -86,14 +86,15 @@ public static class AsmOverrideWriter
                         package.AddResource(key, data);
                 }
 
-                // Made new (never an existing file or link), so the cleanup deletes only a file of this run. The name
-                // is cut when the target name is long (TemporaryFile).
-                temp = TemporaryFile.CreateBeside(target);
-                await using var stream = new FileStream(temp, FileMode.Truncate, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
+                // Made new (never an existing file or link) and written through this one open, so the cleanup deletes
+                // only a file of this run. The name is cut when the target name is long (TemporaryFile).
+                await using var stream = TemporaryFile.CreateBeside(target, FileAccess.Write, FileOptions.Asynchronous);
+                temp = stream.Name;
                 await package.SaveToStreamAsync(stream, cancellationToken).ConfigureAwait(false);
             }
             // A new file that appeared meanwhile is not replaced: the move then throws.
             File.Move(temp, target, overwrite: exists);
+            temp = null;
             return AsmOverrideOutcome.Written;
         }
         finally

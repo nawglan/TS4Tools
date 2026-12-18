@@ -20,7 +20,7 @@ public static class TemporaryFile
     /// <summary>The length of ".tmp-" and 8 digits.</summary>
     private const int SuffixLength = 13;
 
-    /// <summary>How many names <see cref="CreateBeside"/> tries when a file has the name already.</summary>
+    /// <summary>How many names <see cref="CreateBeside(string, FileAccess, FileOptions, UnixFileMode?)"/> tries when a file has the name already.</summary>
     private const int Attempts = 8;
 
     /// <summary>A new temporary name beside <paramref name="path"/> (a full path). The file is not created.</summary>
@@ -35,31 +35,56 @@ public static class TemporaryFile
     }
 
     /// <summary>
-    /// Creates an empty temporary file beside <paramref name="path"/> and returns its full path. The file is created
-    /// as a new file, so a file or link that has the name already is never written over: another name is tried. The
-    /// caller owns the file from here on, and deletes it when its write fails (<see cref="TryDelete"/>).
+    /// Creates a new temporary file beside <paramref name="path"/> and returns it open: the only open of the file. Its
+    /// full path is <see cref="FileStream.Name"/>. The file is made with <see cref="FileMode.CreateNew"/>, so a file or
+    /// symbolic link that has the name already is never opened (another name is tried). Write and read the file through
+    /// this stream: a second open by its path can go through a link that another user of the folder put there in the
+    /// meantime. The caller owns the file, and deletes it when its write fails (<see cref="TryDelete"/>).
     /// </summary>
     /// <param name="path">The output.</param>
+    /// <param name="access">Write, or ReadWrite for a file that is read back.</param>
+    /// <param name="options">For example <see cref="FileOptions.Asynchronous"/>.</param>
+    /// <param name="unixCreateMode">The mode of the new file on Linux and macOS (the umask applies); null for the
+    /// default. Ignored on Windows.</param>
     /// <exception cref="IOException">No new file could be made in the folder.</exception>
     /// <exception cref="UnauthorizedAccessException">The folder takes no new file.</exception>
-    public static string CreateBeside(string path)
+    public static FileStream CreateBeside(string path, FileAccess access = FileAccess.Write,
+        FileOptions options = FileOptions.None, UnixFileMode? unixCreateMode = null) =>
+        CreateBeside(path, access, options, unixCreateMode, Beside);
+
+    /// <summary><see cref="CreateBeside(string, FileAccess, FileOptions, UnixFileMode?)"/> with the names of
+    /// <paramref name="names"/>: a test gives a name that it planted a link at.</summary>
+    internal static FileStream CreateBeside(string path, FileAccess access, FileOptions options,
+        UnixFileMode? unixCreateMode, Func<string, string> names)
     {
+        var settings = new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = access,
+            Share = FileShare.None,
+            Options = options,
+            BufferSize = 4096,
+        };
+        if (unixCreateMode is { } mode && !OperatingSystem.IsWindows())
+            settings.UnixCreateMode = mode;
         for (int attempt = 1; ; attempt++)
         {
-            string temp = Beside(path);
+            string temp = names(path);
             try
             {
-                using (new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1))
-                {
-                }
-                return temp;
+                return new FileStream(temp, settings);
             }
-            catch (IOException) when (attempt < Attempts && File.Exists(temp))
+            catch (IOException) when (attempt < Attempts && Taken(temp))
             {
-                // Another file has this name: try another one.
+                // Another file, folder or link has this name: try another one.
             }
         }
     }
+
+    /// <summary>True when something has the name <paramref name="temp"/>: a file, a folder, or a link (also one
+    /// whose target does not exist).</summary>
+    private static bool Taken(string temp) =>
+        File.Exists(temp) || Directory.Exists(temp) || new FileInfo(temp).LinkTarget is not null;
 
     /// <summary>Deletes <paramref name="temp"/> when it exists. A failure is ignored: the file is only a leftover.</summary>
     /// <param name="temp">A temporary file that this run created, or null.</param>
