@@ -149,7 +149,7 @@ public sealed class PropertyGridReadOnlyTests
         simData.Tables[0].NameHash.Should().Be(0u);
         simData.Tables[0].RowCount.Should().Be(1);
         simData.Tables[0].RawData.ToArray().Should().Equal(0x00, 0x00, 0x80, 0x3F);
-        simData.Schemas[0].Fields[0].Type.Should().Be(SimDataFieldType.FloatValue);
+        simData.Schemas[0].Fields[0].Type.Should().Be(SimDataFieldType.Single);
         gridEdits.Should().Be(0);
         wrapperChanged.Should().Be(0);
         simData.IsDirty.Should().BeFalse();

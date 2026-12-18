@@ -10,8 +10,9 @@ namespace TS4Tools.Wrappers;
 /// The type of a column or a table in the binary form of SimData, with the code that the game stores.
 /// </summary>
 /// <remarks>
-/// <see cref="SimDataFieldType"/> is the older public enum of legacy. Some of its names are wrong, but it is public API,
-/// so this enum replaces it only inside the library.
+/// <see cref="SimDataFieldType"/> is the public enum with the same names and codes (issue #289). This enum is the
+/// one that the conversion code uses. <c>SimDataFieldTypeExtensions</c> takes the sizes and the names from here, and
+/// a test makes sure that the two enums agree.
 /// </remarks>
 internal enum SimDataType : ushort
 {

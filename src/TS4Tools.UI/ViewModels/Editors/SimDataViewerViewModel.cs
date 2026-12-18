@@ -249,30 +249,10 @@ public sealed class SimDataFieldViewModel
             ? $"Field {field.Index}"
             : field.Name;
         NameHashHex = $"0x{field.NameHash:X8}";
-        TypeName = GetTypeName(field.Type, field.TypeValue);
+        TypeName = field.Type.GetName();
         TypeValue = field.TypeValue;
         DataOffset = field.DataOffset;
         DataSize = field.DataSize;
-    }
-
-    private static string GetTypeName(SimDataFieldType type, uint rawValue)
-    {
-        return type switch
-        {
-            SimDataFieldType.Boolean => "Boolean",
-            SimDataFieldType.Integer16 => "Int16",
-            SimDataFieldType.FloatValue => "Float",
-            SimDataFieldType.VFX => "VFX",
-            SimDataFieldType.RGBColor => "RGB Color",
-            SimDataFieldType.ARGBColor => "ARGB Color",
-            SimDataFieldType.DataInstance => "Data Instance",
-            SimDataFieldType.ImageInstance => "Image Instance",
-            SimDataFieldType.StringInstance => "String Instance",
-            SimDataFieldType.Unknown1 => "Unknown (0x07)",
-            SimDataFieldType.Unknown2 => "Unknown (0x08)",
-            SimDataFieldType.Unknown3 => "Unknown (0x0E)",
-            _ => $"Unknown (0x{rawValue:X2})"
-        };
     }
 }
 
@@ -359,6 +339,11 @@ public sealed partial class SimDataRowViewModel : ViewModelBase
 /// <summary>
 /// ViewModel for a single cell (field value) in a SimData row.
 /// </summary>
+/// <remarks>
+/// The text of a cell follows the type of the column in the game's type table (<see cref="SimDataFieldType"/>).
+/// Until issue #289 it followed the legacy table: a 32-bit integer was read and written as 16 bits, a Boolean was
+/// written as 4 bytes, and a group of floats was shown as a color and edited as one integer.
+/// </remarks>
 public sealed partial class SimDataCellViewModel : ViewModelBase
 {
     private readonly SimDataTable _table;
@@ -371,15 +356,29 @@ public sealed partial class SimDataCellViewModel : ViewModelBase
     [ObservableProperty]
     private string _editValue = string.Empty;
 
+    /// <summary>
+    /// Why the text of the cell is not the value of the data: the text does not fit the type of the column, or the
+    /// table refused the write. Null when the text is the value.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasEditError))]
+    private string? _editError;
+
+    /// <summary>Whether the text of the cell was refused, so that the data holds another value.</summary>
+    public bool HasEditError => EditError is not null;
+
     // Flag to prevent recursive apply during refresh
     private bool _isRefreshing;
 
     partial void OnEditValueChanged(string value)
     {
-        if (!_isRefreshing && IsEditable && value != DisplayValue)
-        {
+        if (_isRefreshing || !IsEditable)
+            return;
+
+        if (value == DisplayValue)
+            EditError = null;
+        else
             ApplyEdit();
-        }
     }
 
     public string FieldName => _field.Name;
@@ -388,21 +387,29 @@ public sealed partial class SimDataCellViewModel : ViewModelBase
     public string TypeName { get; }
 
     /// <summary>
-    /// Whether this cell is editable (has a known type).
+    /// Whether the cell can be edited: the value is a number, a group of numbers or a key, and the table has its
+    /// bytes. A text, a row of another table, a list and a variant hold an offset into the data, and an edit of an
+    /// offset can only break it. A column whose type the game does not have has no known size.
     /// </summary>
-    public bool IsEditable => FieldType != SimDataFieldType.Unknown1 &&
-                              FieldType != SimDataFieldType.Unknown2 &&
-                              FieldType != SimDataFieldType.Unknown3;
+    public bool IsEditable { get; }
 
     public SimDataCellViewModel(SimDataTable table, int rowIndex, SimDataField field)
     {
         _table = table;
         _rowIndex = rowIndex;
         _field = field;
-        TypeName = GetTypeName(field.Type, field.TypeValue);
+        TypeName = field.Type.GetName();
+        IsEditable = IsValueType(field.Type) && !table.GetFieldBytes(rowIndex, field).IsEmpty;
 
         RefreshValue();
     }
+
+    private static bool IsValueType(SimDataFieldType type) => type switch
+    {
+        SimDataFieldType.String or SimDataFieldType.HashedString or SimDataFieldType.Object
+            or SimDataFieldType.Vector or SimDataFieldType.Variant => false,
+        _ => SimDataFieldTypeExtensions.IsKnownType((uint)type),
+    };
 
     /// <summary>
     /// Refreshes the display value from the underlying data.
@@ -414,6 +421,7 @@ public sealed partial class SimDataCellViewModel : ViewModelBase
         {
             DisplayValue = ReadFormattedValue();
             EditValue = DisplayValue;
+            EditError = null;
         }
         finally
         {
@@ -424,82 +432,52 @@ public sealed partial class SimDataCellViewModel : ViewModelBase
     /// <summary>
     /// Applies the edited value to the underlying data.
     /// </summary>
+    /// <returns>
+    /// True if the data changed. False if the text is the value already, or if it was refused. Then
+    /// <see cref="EditError"/> gives the reason and the data did not change.
+    /// </returns>
     public bool ApplyEdit()
     {
         if (!IsEditable || EditValue == DisplayValue)
             return false;
 
-        try
+        Span<byte> value = stackalloc byte[_field.DataSize];
+        if (!TryParseValue(EditValue.AsSpan().Trim(), value))
         {
-            switch (_field.Type)
-            {
-                case SimDataFieldType.Boolean:
-                    bool boolVal = EditValue.Equals("true", StringComparison.OrdinalIgnoreCase) ||
-                                   EditValue.Equals("1", StringComparison.Ordinal) ||
-                                   EditValue.Equals("yes", StringComparison.OrdinalIgnoreCase);
-                    _table.SetBoolean(_rowIndex, _field, boolVal);
-                    break;
-
-                case SimDataFieldType.Integer16:
-                    if (short.TryParse(EditValue, CultureInfo.InvariantCulture, out short int16Val))
-                        _table.SetInt16(_rowIndex, _field, int16Val);
-                    else
-                        return false;
-                    break;
-
-                case SimDataFieldType.FloatValue:
-                case SimDataFieldType.VFX:
-                    if (float.TryParse(EditValue, CultureInfo.InvariantCulture, out float floatVal))
-                        _table.SetFloat(_rowIndex, _field, floatVal);
-                    else
-                        return false;
-                    break;
-
-                case SimDataFieldType.RGBColor:
-                case SimDataFieldType.ARGBColor:
-                    // Parse as hex uint32
-                    string hexStr = EditValue.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
-                        ? EditValue[2..]
-                        : EditValue;
-                    if (uint.TryParse(hexStr, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint colorVal))
-                        _table.SetUInt32(_rowIndex, _field, colorVal);
-                    else
-                        return false;
-                    break;
-
-                case SimDataFieldType.DataInstance:
-                case SimDataFieldType.ImageInstance:
-                case SimDataFieldType.StringInstance:
-                    // Parse as hex uint64
-                    string hex64Str = EditValue.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
-                        ? EditValue[2..]
-                        : EditValue;
-                    if (ulong.TryParse(hex64Str, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ulong instanceVal))
-                        _table.SetUInt64(_rowIndex, _field, instanceVal);
-                    else
-                        return false;
-                    break;
-
-                default:
-                    return false;
-            }
-
-            // Update display value without triggering OnEditValueChanged
-            _isRefreshing = true;
-            try
-            {
-                DisplayValue = ReadFormattedValue();
-            }
-            finally
-            {
-                _isRefreshing = false;
-            }
-            return true;
-        }
-        catch
-        {
+            EditError = $"'{EditValue}' is not a value of the type {TypeName}.";
             return false;
         }
+
+        if (value.SequenceEqual(_table.GetFieldBytes(_rowIndex, _field)))
+        {
+            // Another text for the value that the data holds, for example "1" for "True".
+            EditError = null;
+            return false;
+        }
+
+        try
+        {
+            _table.SetFieldBytes(_rowIndex, _field, value);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            EditError = ErrorText.Of(ex);
+            return false;
+        }
+
+        EditError = null;
+        // Update display value without triggering OnEditValueChanged
+        _isRefreshing = true;
+        try
+        {
+            DisplayValue = ReadFormattedValue();
+        }
+        finally
+        {
+            _isRefreshing = false;
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -508,6 +486,7 @@ public sealed partial class SimDataCellViewModel : ViewModelBase
     public void RevertEdit()
     {
         EditValue = DisplayValue;
+        EditError = null;
     }
 
     /// <summary>
@@ -519,29 +498,215 @@ public sealed partial class SimDataCellViewModel : ViewModelBase
         ApplyEdit();
     }
 
-    private string ReadFormattedValue()
+    /// <summary>
+    /// Turns the text of the cell into the bytes of a value of the column type. <paramref name="value"/> has the
+    /// size of the column.
+    /// </summary>
+    private bool TryParseValue(ReadOnlySpan<char> text, Span<byte> value)
     {
-        return _field.Type switch
+        var invariant = CultureInfo.InvariantCulture;
+        switch (_field.Type)
         {
-            SimDataFieldType.Boolean => _table.GetBoolean(_rowIndex, _field) ? "True" : "False",
-            SimDataFieldType.Integer16 => _table.GetInt16(_rowIndex, _field).ToString(CultureInfo.InvariantCulture),
-            SimDataFieldType.FloatValue => _table.GetFloat(_rowIndex, _field).ToString("G9", CultureInfo.InvariantCulture),
-            SimDataFieldType.VFX => _table.GetFloat(_rowIndex, _field).ToString("G9", CultureInfo.InvariantCulture),
-            SimDataFieldType.RGBColor => $"0x{_table.GetUInt32(_rowIndex, _field):X6}",
-            SimDataFieldType.ARGBColor => $"0x{_table.GetUInt32(_rowIndex, _field):X8}",
-            SimDataFieldType.DataInstance or
-            SimDataFieldType.ImageInstance or
-            SimDataFieldType.StringInstance => $"0x{_table.GetUInt64(_rowIndex, _field):X16}",
-            _ => FormatRawBytes()
-        };
+            case SimDataFieldType.Boolean:
+                if (text.Equals("true", StringComparison.OrdinalIgnoreCase) || text is "1")
+                    value[0] = 1;
+                else if (text.Equals("false", StringComparison.OrdinalIgnoreCase) || text is "0")
+                    value[0] = 0;
+                else
+                    return false;
+                return true;
+
+            case SimDataFieldType.Char8:
+            case SimDataFieldType.UInt8:
+                return byte.TryParse(text, NumberStyles.Integer, invariant, out value[0]);
+
+            case SimDataFieldType.Int8:
+                if (!sbyte.TryParse(text, NumberStyles.Integer, invariant, out sbyte int8))
+                    return false;
+                value[0] = (byte)int8;
+                return true;
+
+            case SimDataFieldType.Int16:
+                if (!short.TryParse(text, NumberStyles.Integer, invariant, out short int16))
+                    return false;
+                BinaryPrimitives.WriteInt16LittleEndian(value, int16);
+                return true;
+
+            case SimDataFieldType.UInt16:
+                if (!ushort.TryParse(text, NumberStyles.Integer, invariant, out ushort uint16))
+                    return false;
+                BinaryPrimitives.WriteUInt16LittleEndian(value, uint16);
+                return true;
+
+            case SimDataFieldType.Int32:
+                if (!int.TryParse(text, NumberStyles.Integer, invariant, out int int32))
+                    return false;
+                BinaryPrimitives.WriteInt32LittleEndian(value, int32);
+                return true;
+
+            case SimDataFieldType.UInt32:
+                if (!uint.TryParse(text, NumberStyles.Integer, invariant, out uint uint32))
+                    return false;
+                BinaryPrimitives.WriteUInt32LittleEndian(value, uint32);
+                return true;
+
+            case SimDataFieldType.Int64:
+                if (!long.TryParse(text, NumberStyles.Integer, invariant, out long int64))
+                    return false;
+                BinaryPrimitives.WriteInt64LittleEndian(value, int64);
+                return true;
+
+            case SimDataFieldType.UInt64:
+                if (!ulong.TryParse(text, NumberStyles.Integer, invariant, out ulong uint64))
+                    return false;
+                BinaryPrimitives.WriteUInt64LittleEndian(value, uint64);
+                return true;
+
+            case SimDataFieldType.Single:
+            case SimDataFieldType.Float2:
+            case SimDataFieldType.Float3:
+            case SimDataFieldType.Float4:
+            {
+                int count = value.Length / sizeof(float);
+                Span<Range> parts = stackalloc Range[count + 1];
+                if (text.Split(parts, ',') != count)
+                    return false;
+                for (int i = 0; i < count; i++)
+                {
+                    var part = text[parts[i]].Trim();
+                    if (!float.TryParse(part, NumberStyles.Float, invariant, out float single))
+                        return false;
+                    // A number that is too large for a float parses as infinity ("1e39", a slip of "1e9"). Only the
+                    // text "Infinity" gives infinity, and no number has the letters "inf".
+                    if (float.IsInfinity(single) && !part.Contains("inf", StringComparison.OrdinalIgnoreCase))
+                        return false;
+
+                    BinaryPrimitives.WriteSingleLittleEndian(value[(sizeof(float) * i)..], single);
+                }
+
+                return true;
+            }
+
+            case SimDataFieldType.TableSetReference:
+                if (!TryParseInstance(text, out ulong instance))
+                    return false;
+                BinaryPrimitives.WriteUInt64LittleEndian(value, instance);
+                return true;
+
+            case SimDataFieldType.LocalizationKey:
+                if (!TryParseHex32(text, out uint key))
+                    return false;
+                BinaryPrimitives.WriteUInt32LittleEndian(value, key);
+                return true;
+
+            case SimDataFieldType.ResourceKey:
+                if (!ResourceKey.TryParse(text.ToString(), out var resourceKey))
+                    return false;
+                // The game stores instance, type, group.
+                BinaryPrimitives.WriteUInt64LittleEndian(value, resourceKey.Instance);
+                BinaryPrimitives.WriteUInt32LittleEndian(value[8..], resourceKey.ResourceType);
+                BinaryPrimitives.WriteUInt32LittleEndian(value[12..], resourceKey.ResourceGroup);
+                return true;
+
+            default:
+                return false;
+        }
     }
 
-    private string FormatRawBytes()
+    /// <summary>
+    /// Reads the instance of a <c>TableSetReference</c>: hexadecimal with the prefix <c>0x</c>, as the cell shows it,
+    /// or decimal without a prefix, as the SimData XML form writes it.
+    /// </summary>
+    /// <remarks>
+    /// Until issue #289 digits without a prefix were hexadecimal, so a number that was copied from the XML form gave
+    /// another value with no sign. A decimal number with a zero in front is refused: the XML form writes none, and
+    /// the tools write a hexadecimal instance with zeros in front and no prefix (<c>0000000000012345</c>), which
+    /// must not be stored as the decimal number.
+    /// </remarks>
+    private static bool TryParseInstance(ReadOnlySpan<char> text, out ulong value)
     {
-        var bytes = _table.GetFieldBytes(_rowIndex, _field);
-        if (bytes.IsEmpty)
+        if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            return ulong.TryParse(text[2..], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out value);
+
+        value = 0;
+        return !(text.Length > 1 && text[0] == '0')
+            && ulong.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value);
+    }
+
+    /// <summary>
+    /// Reads a <c>LocalizationKey</c>: hexadecimal, with or without the prefix <c>0x</c>. The cell and the SimData
+    /// XML form show the key in hexadecimal only, so digits without a prefix are hexadecimal, as in 0.6.0.
+    /// </summary>
+    private static bool TryParseHex32(ReadOnlySpan<char> text, out uint value)
+    {
+        if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            text = text[2..];
+        return uint.TryParse(text, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out value);
+    }
+
+    private string ReadFormattedValue()
+    {
+        var invariant = CultureInfo.InvariantCulture;
+        var value = _table.GetFieldBytes(_rowIndex, _field);
+        if (value.IsEmpty)
             return "(empty)";
 
+        switch (_field.Type)
+        {
+            case SimDataFieldType.Boolean:
+                // The game has 0 and 1. Another value is not changed into one of them for the display.
+                return value[0] switch { 0 => "False", 1 => "True", var other => other.ToString(invariant) };
+            case SimDataFieldType.Char8:
+            case SimDataFieldType.UInt8:
+                return value[0].ToString(invariant);
+            case SimDataFieldType.Int8:
+                return ((sbyte)value[0]).ToString(invariant);
+            case SimDataFieldType.Int16:
+                return BinaryPrimitives.ReadInt16LittleEndian(value).ToString(invariant);
+            case SimDataFieldType.UInt16:
+                return BinaryPrimitives.ReadUInt16LittleEndian(value).ToString(invariant);
+            case SimDataFieldType.Int32:
+                return BinaryPrimitives.ReadInt32LittleEndian(value).ToString(invariant);
+            case SimDataFieldType.UInt32:
+                return BinaryPrimitives.ReadUInt32LittleEndian(value).ToString(invariant);
+            case SimDataFieldType.Int64:
+                return BinaryPrimitives.ReadInt64LittleEndian(value).ToString(invariant);
+            case SimDataFieldType.UInt64:
+                return BinaryPrimitives.ReadUInt64LittleEndian(value).ToString(invariant);
+            case SimDataFieldType.Single:
+            case SimDataFieldType.Float2:
+            case SimDataFieldType.Float3:
+            case SimDataFieldType.Float4:
+            {
+                // The shortest text that gives back the same float.
+                var sb = new StringBuilder();
+                for (int i = 0; i < value.Length; i += sizeof(float))
+                {
+                    if (i > 0)
+                        sb.Append(", ");
+                    sb.Append(BinaryPrimitives.ReadSingleLittleEndian(value[i..]).ToString("R", invariant));
+                }
+
+                return sb.ToString();
+            }
+
+            case SimDataFieldType.TableSetReference:
+                return $"0x{BinaryPrimitives.ReadUInt64LittleEndian(value):X16}";
+            case SimDataFieldType.LocalizationKey:
+                return $"0x{BinaryPrimitives.ReadUInt32LittleEndian(value):X8}";
+            case SimDataFieldType.ResourceKey:
+                // The game stores instance, type, group.
+                return new ResourceKey(
+                    BinaryPrimitives.ReadUInt32LittleEndian(value[8..]),
+                    BinaryPrimitives.ReadUInt32LittleEndian(value[12..]),
+                    BinaryPrimitives.ReadUInt64LittleEndian(value)).ToString();
+            default:
+                return FormatRawBytes(value);
+        }
+    }
+
+    private static string FormatRawBytes(ReadOnlySpan<byte> bytes)
+    {
         var sb = new StringBuilder();
         foreach (var b in bytes)
         {
@@ -549,25 +714,5 @@ public sealed partial class SimDataCellViewModel : ViewModelBase
             sb.Append(CultureInfo.InvariantCulture, $"{b:X2}");
         }
         return sb.ToString();
-    }
-
-    private static string GetTypeName(SimDataFieldType type, uint rawValue)
-    {
-        return type switch
-        {
-            SimDataFieldType.Boolean => "Boolean",
-            SimDataFieldType.Integer16 => "Int16",
-            SimDataFieldType.FloatValue => "Float",
-            SimDataFieldType.VFX => "VFX",
-            SimDataFieldType.RGBColor => "RGB Color",
-            SimDataFieldType.ARGBColor => "ARGB Color",
-            SimDataFieldType.DataInstance => "Data Instance",
-            SimDataFieldType.ImageInstance => "Image Instance",
-            SimDataFieldType.StringInstance => "String Instance",
-            SimDataFieldType.Unknown1 => "Unknown (0x07)",
-            SimDataFieldType.Unknown2 => "Unknown (0x08)",
-            SimDataFieldType.Unknown3 => "Unknown (0x0E)",
-            _ => $"Unknown (0x{rawValue:X2})"
-        };
     }
 }

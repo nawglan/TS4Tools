@@ -11,6 +11,21 @@
         <vm:SimDataViewerViewModel />
     </Design.DataContext>
 
+    <UserControl.Styles>
+        <!-- Border and margin are 3 pixels in both states, so a cell keeps its size when its text is refused
+             while the user types. -->
+        <Style Selector="Border.cell">
+            <Setter Property="Margin" Value="2" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SystemControlForegroundBaseMediumLowBrush}" />
+        </Style>
+        <Style Selector="Border.cell.refused">
+            <Setter Property="Margin" Value="1" />
+            <Setter Property="BorderThickness" Value="2" />
+            <Setter Property="BorderBrush" Value="Red" />
+        </Style>
+    </UserControl.Styles>
+
     <DockPanel>
         <!-- Header -->
         <Border DockPanel.Dock="Top" Padding="8" Background="{DynamicResource SystemControlBackgroundChromeMediumBrush}">
@@ -132,18 +147,30 @@
                            Margin="8,8,8,4" />
 
                 <!-- Row List with Values -->
-                <Grid RowDefinitions="*,4,Auto">
+                <!-- The rows get two thirds of the height and never less than 120. Until issue #283 the preview
+                     was in an Auto row and took the height of its text, so a short window showed no row. -->
+                <!-- ClipToBounds: in a pane that is shorter than the two minimum heights, the preview must not draw
+                     over what is below the editor. -->
+                <Grid ClipToBounds="True">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="2*" MinHeight="120" />
+                        <RowDefinition Height="4" />
+                        <RowDefinition Height="*" MinHeight="48" />
+                    </Grid.RowDefinitions>
+                    <!-- No horizontal scroll bar, so that the cells of a row wrap inside the width of the list. The
+                         row label is above the cells and the name of a cell is above its box: beside each other
+                         they were wider than a narrow pane, and the box of each cell was cut off (issue #283). -->
                     <ListBox Grid.Row="0"
                              ItemsSource="{Binding SelectedTable.Rows}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                              Margin="4,0,4,4">
                         <ListBox.ItemTemplate>
                             <DataTemplate x:DataType="vm:SimDataRowViewModel">
                                 <DockPanel>
-                                    <TextBlock DockPanel.Dock="Left"
+                                    <TextBlock DockPanel.Dock="Top"
                                                Text="{Binding RowIndex, StringFormat='Row {0}'}"
                                                FontWeight="SemiBold"
-                                               Margin="0,0,8,0"
-                                               MinWidth="60" />
+                                               Margin="2,0,0,2" />
                                     <ItemsControl ItemsSource="{Binding Cells}">
                                         <ItemsControl.ItemsPanel>
                                             <ItemsPanelTemplate>
@@ -152,12 +179,15 @@
                                         </ItemsControl.ItemsPanel>
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="vm:SimDataCellViewModel">
-                                                <Border Margin="2" Padding="4,2"
-                                                        BorderThickness="1"
-                                                        BorderBrush="{DynamicResource SystemControlForegroundBaseMediumLowBrush}"
+                                                <!-- The red border and the tip say that the text was refused, so the
+                                                     data holds another value than the box shows (issue #289). -->
+                                                <Border Classes="cell" Classes.refused="{Binding HasEditError}"
+                                                        ToolTip.Tip="{Binding EditError}"
+                                                        Padding="4,2"
                                                         CornerRadius="3">
-                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                    <StackPanel Orientation="Vertical" Spacing="2">
                                                         <TextBlock Text="{Binding FieldName}"
+                                                                   ToolTip.Tip="{Binding TypeName}"
                                                                    FontSize="10"
                                                                    Opacity="0.7" />
                                                         <TextBox Text="{Binding EditValue}"
@@ -188,7 +218,6 @@
                                  TextWrapping="NoWrap"
                                  FontFamily="Consolas, Monaco, 'Courier New', monospace"
                                  FontSize="11"
-                                 MaxHeight="200"
                                  Margin="4,0,4,8" />
                     </DockPanel>
                 </Grid>

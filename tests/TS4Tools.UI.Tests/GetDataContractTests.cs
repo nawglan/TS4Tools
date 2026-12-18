@@ -169,7 +169,7 @@ public sealed class GetDataContractTests
     }
 
     /// <summary>
-    /// One table (1 row of a 4-byte schema with one FloatValue field at offset 0) laid out as
+    /// One table (1 row of a 4-byte schema with one Single field at offset 0) laid out as
     /// header (0x00) | data entry (0x18) | row data (0x34) | structure entry (0x38) | field entry (0x50).
     /// Offsets are relative to the position they are read from (legacy_references/Sims4Tools/s4pi Wrappers/
     /// DataResource/DataResource.cs). The same layout as in SimDataResourceTests.
@@ -206,7 +206,7 @@ public sealed class GetDataContractTests
         // 0x50: field entry
         w.Write(Null);
         w.Write(0u);
-        w.Write((uint)SimDataFieldType.FloatValue);
+        w.Write((uint)SimDataFieldType.Single);
         w.Write(0u); // data offset
         w.Write(Null);
         return ms.ToArray();

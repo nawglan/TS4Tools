@@ -246,7 +246,12 @@ public sealed class SimDataResource : TypedResource
         string name = SimDataReader.ReadNullTerminatedString(data, namePos);
 
         uint nameHash = SimDataReader.ReadUInt32(data, position + 4);
-        uint typeValue = SimDataReader.ReadUInt32(data, position + 8);
+        // Planned difference from legacy: legacy reads the type as one 32-bit number (Field.Parse line 421). In the
+        // game files it is a 16-bit type and 16-bit flags, so legacy does not know the type of a column whose flags
+        // are not 0 (issue #289).
+        uint typeAndFlags = SimDataReader.ReadUInt32(data, position + 8);
+        uint typeValue = typeAndFlags & 0xFFFF;
+        ushort flags = (ushort)(typeAndFlags >> 16);
         uint dataOffset = SimDataReader.ReadUInt32(data, position + 12);
 
         // Read unknown10 position (relative offset)
@@ -259,6 +264,7 @@ public sealed class SimDataResource : TypedResource
             NameHash = nameHash,
             Type = (SimDataFieldType)typeValue,
             TypeValue = typeValue,
+            Flags = flags,
             DataOffset = dataOffset,
             Unknown10Position = unknown10Pos,
             Position = (uint)position
@@ -508,8 +514,14 @@ public sealed class SimDataField
     /// <summary>Field data type.</summary>
     public SimDataFieldType Type { get; init; }
 
-    /// <summary>Raw type value (for unknown types).</summary>
+    /// <summary>
+    /// The code of the type as the file stores it: a 16-bit number. It is the number of <see cref="Type"/>, also for
+    /// a code that the game does not have.
+    /// </summary>
     public uint TypeValue { get; init; }
+
+    /// <summary>The 16-bit flags that the file stores after the type.</summary>
+    public ushort Flags { get; init; }
 
     /// <summary>Offset of this field's data within a row.</summary>
     public uint DataOffset { get; init; }
@@ -520,7 +532,9 @@ public sealed class SimDataField
     /// <summary>Position of this entry in the file.</summary>
     internal uint Position { get; init; }
 
-    /// <summary>Gets the byte size for this field's type.</summary>
+    /// <summary>
+    /// Gets the number of bytes of a value of this field in a row, or 0 for a type that the game does not have.
+    /// </summary>
     public int DataSize => Type.GetSize();
 }
 
@@ -569,13 +583,17 @@ public sealed class SimDataTable
 
     /// <summary>
     /// Finds the bytes of a cell in the row data. The row size and the offset come from the file, so the position is
-    /// computed in 64 bits and tested against the row data.
+    /// computed in 64 bits and tested against the row and the row data. A cell that ends after its row is not a cell:
+    /// a write to it would change the next row.
     /// </summary>
     private bool TryFindCell(int rowIndex, SimDataField field, out int offset, out int size)
     {
         offset = 0;
         size = field.DataSize;
-        if (Schema == null || rowIndex < 0 || rowIndex >= RowCount)
+        if (Schema == null || size == 0 || rowIndex < 0 || rowIndex >= RowCount)
+            return false;
+
+        if ((long)field.DataOffset + size > Schema.Size)
             return false;
 
         long start = ((long)rowIndex * Schema.Size) + field.DataOffset;
@@ -591,63 +609,53 @@ public sealed class SimDataTable
     /// </summary>
     /// <param name="rowIndex">The row index (0-based).</param>
     /// <param name="field">The field to read.</param>
-    /// <returns>The raw bytes for the field value, or empty if out of bounds.</returns>
+    /// <returns>
+    /// The bytes of the value, <see cref="SimDataField.DataSize"/> of them. Empty if the table has no such row, if
+    /// the type of the field is not a type of the game, or if the value does not lie inside the row and the row data.
+    /// </returns>
     public ReadOnlySpan<byte> GetFieldBytes(int rowIndex, SimDataField field) =>
         TryFindCell(rowIndex, field, out int offset, out int size)
             ? _rawData.Span.Slice(offset, size)
             : ReadOnlySpan<byte>.Empty;
 
     /// <summary>
-    /// Reads a uint32 field value.
+    /// Reads the value of a field of 4 bytes as a uint32.
     /// </summary>
-    public uint GetUInt32(int rowIndex, SimDataField field)
-    {
-        var bytes = GetFieldBytes(rowIndex, field);
-        if (bytes.Length < 4)
-            return 0;
-        return BinaryPrimitives.ReadUInt32LittleEndian(bytes);
-    }
+    /// <exception cref="ArgumentNullException"><paramref name="field"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The table has no row <paramref name="rowIndex"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The field does not have this number of bytes, the table has no schema, the type of the field is not a type of
+    /// the game, or the value does not lie inside the row and the row data.
+    /// </exception>
+    public uint GetUInt32(int rowIndex, SimDataField field) =>
+        BinaryPrimitives.ReadUInt32LittleEndian(Cell(rowIndex, field, sizeof(uint)));
 
     /// <summary>
-    /// Reads a float field value.
+    /// Reads the value of a field of 4 bytes as a float.
     /// </summary>
-    public float GetFloat(int rowIndex, SimDataField field)
-    {
-        var bytes = GetFieldBytes(rowIndex, field);
-        if (bytes.Length < 4)
-            return 0;
-        return BinaryPrimitives.ReadSingleLittleEndian(bytes);
-    }
+    /// <inheritdoc cref="GetUInt32" path="/exception"/>
+    public float GetFloat(int rowIndex, SimDataField field) =>
+        BinaryPrimitives.ReadSingleLittleEndian(Cell(rowIndex, field, sizeof(float)));
 
     /// <summary>
-    /// Reads a boolean field value.
+    /// Reads the value of a field of 1 byte as a boolean: true if the byte is not 0.
     /// </summary>
-    public bool GetBoolean(int rowIndex, SimDataField field)
-    {
-        return GetUInt32(rowIndex, field) != 0;
-    }
+    /// <inheritdoc cref="GetUInt32" path="/exception"/>
+    public bool GetBoolean(int rowIndex, SimDataField field) => Cell(rowIndex, field, sizeof(byte))[0] != 0;
 
     /// <summary>
-    /// Reads an int16 field value.
+    /// Reads the value of a field of 2 bytes as an int16.
     /// </summary>
-    public short GetInt16(int rowIndex, SimDataField field)
-    {
-        var bytes = GetFieldBytes(rowIndex, field);
-        if (bytes.Length < 2)
-            return 0;
-        return BinaryPrimitives.ReadInt16LittleEndian(bytes);
-    }
+    /// <inheritdoc cref="GetUInt32" path="/exception"/>
+    public short GetInt16(int rowIndex, SimDataField field) =>
+        BinaryPrimitives.ReadInt16LittleEndian(Cell(rowIndex, field, sizeof(short)));
 
     /// <summary>
-    /// Reads a uint64 field value.
+    /// Reads the value of a field of 8 bytes as a uint64.
     /// </summary>
-    public ulong GetUInt64(int rowIndex, SimDataField field)
-    {
-        var bytes = GetFieldBytes(rowIndex, field);
-        if (bytes.Length < 8)
-            return 0;
-        return BinaryPrimitives.ReadUInt64LittleEndian(bytes);
-    }
+    /// <inheritdoc cref="GetUInt32" path="/exception"/>
+    public ulong GetUInt64(int rowIndex, SimDataField field) =>
+        BinaryPrimitives.ReadUInt64LittleEndian(Cell(rowIndex, field, sizeof(ulong)));
 
     /// <summary>
     /// Event raised when data is modified.
@@ -655,70 +663,105 @@ public sealed class SimDataTable
     public event EventHandler? DataChanged;
 
     /// <summary>
-    /// Gets a writable span for a field at the specified row.
+    /// Gets the bytes of a cell for a typed read or write of <paramref name="valueSize"/> bytes, or throws.
     /// </summary>
-    private Span<byte> GetFieldBytesWritable(int rowIndex, SimDataField field) =>
-        TryFindCell(rowIndex, field, out int offset, out int size)
-            ? _rawData.Span.Slice(offset, size)
-            : Span<byte>.Empty;
+    /// <remarks>
+    /// A typed getter reads the whole cell and a setter writes the whole cell, or they throw. Until issue #289 a
+    /// setter wrote the first bytes of a longer cell, wrote nothing into a shorter cell or a row that the table does
+    /// not have, and reported neither. A getter read the first bytes of a longer cell (the low 16 bits of a 32-bit
+    /// integer) and gave 0 for a shorter cell or a row that the table does not have. A caller then showed a value
+    /// that the data did not hold. <see cref="GetFieldBytes"/> stays the read that does not throw.
+    /// </remarks>
+    private Span<byte> Cell(int rowIndex, SimDataField field, int valueSize)
+    {
+        ArgumentNullException.ThrowIfNull(field);
+        if (Schema == null)
+            throw new InvalidOperationException($"The table '{Name}' has no schema, so it has no cells.");
+        if (rowIndex < 0 || rowIndex >= RowCount)
+        {
+            throw new ArgumentOutOfRangeException(nameof(rowIndex), rowIndex,
+                $"The table '{Name}' has {RowCount.ToString(CultureInfo.InvariantCulture)} rows.");
+        }
+
+        if (!TryFindCell(rowIndex, field, out int offset, out int size))
+        {
+            throw new InvalidOperationException(size == 0
+                ? $"The column '{field.Name}' has the type {field.Type.GetName()}, which is not a SimData type."
+                : $"The value of the column '{field.Name}' does not lie inside the row or the row data of the table '{Name}'.");
+        }
+
+        if (size != valueSize)
+        {
+            throw new InvalidOperationException(
+                $"The column '{field.Name}' has the type {field.Type.GetName()} with {size.ToString(CultureInfo.InvariantCulture)} bytes. "
+                + $"A read or a write of {valueSize.ToString(CultureInfo.InvariantCulture)} bytes does not fit it.");
+        }
+
+        return _rawData.Span.Slice(offset, size);
+    }
 
     /// <summary>
-    /// Sets a uint32 field value.
+    /// Sets the bytes of a field value. <paramref name="value"/> must have <see cref="SimDataField.DataSize"/> bytes.
     /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="field"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The table has no row <paramref name="rowIndex"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The value does not have the size of the field, the table has no schema, the type of the field is not a type of
+    /// the game, or the value does not lie inside the row and the row data.
+    /// </exception>
+    public void SetFieldBytes(int rowIndex, SimDataField field, ReadOnlySpan<byte> value)
+    {
+        value.CopyTo(Cell(rowIndex, field, value.Length));
+        DataChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Sets the value of a field of 4 bytes as a uint32.
+    /// </summary>
+    /// <inheritdoc cref="SetFieldBytes" path="/exception"/>
     public void SetUInt32(int rowIndex, SimDataField field, uint value)
     {
-        var bytes = GetFieldBytesWritable(rowIndex, field);
-        if (bytes.Length >= 4)
-        {
-            BinaryPrimitives.WriteUInt32LittleEndian(bytes, value);
-            DataChanged?.Invoke(this, EventArgs.Empty);
-        }
+        BinaryPrimitives.WriteUInt32LittleEndian(Cell(rowIndex, field, sizeof(uint)), value);
+        DataChanged?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
-    /// Sets a float field value.
+    /// Sets the value of a field of 4 bytes as a float.
     /// </summary>
+    /// <inheritdoc cref="SetFieldBytes" path="/exception"/>
     public void SetFloat(int rowIndex, SimDataField field, float value)
     {
-        var bytes = GetFieldBytesWritable(rowIndex, field);
-        if (bytes.Length >= 4)
-        {
-            BinaryPrimitives.WriteSingleLittleEndian(bytes, value);
-            DataChanged?.Invoke(this, EventArgs.Empty);
-        }
+        BinaryPrimitives.WriteSingleLittleEndian(Cell(rowIndex, field, sizeof(float)), value);
+        DataChanged?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
-    /// Sets a boolean field value.
+    /// Sets the value of a field of 1 byte to 1 or 0.
     /// </summary>
+    /// <inheritdoc cref="SetFieldBytes" path="/exception"/>
     public void SetBoolean(int rowIndex, SimDataField field, bool value)
     {
-        SetUInt32(rowIndex, field, value ? 1u : 0u);
+        Cell(rowIndex, field, sizeof(byte))[0] = value ? (byte)1 : (byte)0;
+        DataChanged?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
-    /// Sets an int16 field value.
+    /// Sets the value of a field of 2 bytes as an int16.
     /// </summary>
+    /// <inheritdoc cref="SetFieldBytes" path="/exception"/>
     public void SetInt16(int rowIndex, SimDataField field, short value)
     {
-        var bytes = GetFieldBytesWritable(rowIndex, field);
-        if (bytes.Length >= 2)
-        {
-            BinaryPrimitives.WriteInt16LittleEndian(bytes, value);
-            DataChanged?.Invoke(this, EventArgs.Empty);
-        }
+        BinaryPrimitives.WriteInt16LittleEndian(Cell(rowIndex, field, sizeof(short)), value);
+        DataChanged?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
-    /// Sets a uint64 field value.
+    /// Sets the value of a field of 8 bytes as a uint64.
     /// </summary>
+    /// <inheritdoc cref="SetFieldBytes" path="/exception"/>
     public void SetUInt64(int rowIndex, SimDataField field, ulong value)
     {
-        var bytes = GetFieldBytesWritable(rowIndex, field);
-        if (bytes.Length >= 8)
-        {
-            BinaryPrimitives.WriteUInt64LittleEndian(bytes, value);
-            DataChanged?.Invoke(this, EventArgs.Empty);
-        }
+        BinaryPrimitives.WriteUInt64LittleEndian(Cell(rowIndex, field, sizeof(ulong)), value);
+        DataChanged?.Invoke(this, EventArgs.Empty);
     }
 }
