@@ -64,6 +64,13 @@ Application (`TS4Tools.UI`), the property grid:
   now shows the message above while the menu is open. The cell keeps the typed text, and the paste lands in it. The
   cell shows the value of the row again when it loses the focus after the menu closed.
 
+Packed XML (`PackedXml`, the binary form of a state machine):
+
+- `PackedXml.Decode` throws `ResourceFormatException` for a document whose decoded strings hold more characters in
+  all than the document has bytes. A valid document stays far below this limit, because its strings lie in the data
+  and do not overlap: of the 17,022 binary state machines of the game, the largest uses 0.48 characters for each
+  byte. 0.6.0 decoded such a crafted document, and its memory grew with the square of the size of the document.
+
 Resource list of the application, Name column (issue #268):
 
 - The Name column shows a name for a resource that the name map of the package does not name. The name comes from

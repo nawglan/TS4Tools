@@ -63,6 +63,15 @@ public static class PackedXml
     internal const int MaxRootCharacters = 64 * 1024;
 
     /// <summary>
+    /// The most characters of strings that one decode of a document of <paramref name="dataLength"/> bytes decodes:
+    /// the data length. The strings of a valid document lie in the data and do not overlap. Of the 17,022 binary state
+    /// machines of the game install (full and delta builds, December 2026), the largest total was 0.48 characters for
+    /// each byte of data.
+    /// </summary>
+    internal static long MaxDecodedCharacters(int dataLength) => dataLength;
+
+
+    /// <summary>
     /// The document as XML text in the layout of the game's XML state machines: a declaration, CRLF line ends, two
     /// spaces of indent and <c>&lt;X /&gt;</c> for an empty element.
     /// </summary>
@@ -145,6 +154,7 @@ public static class PackedXml
         private int _stringList, _stringCount;
         private readonly Dictionary<int, string> _decoded = [];
         private long _rootCharacters;
+        private long _decodedCharacters;
         private int _textOffset, _attrsOffset, _childrenOffset, _nodeSize;
         private int _attrNameOffset, _attrValueOffset, _attrSize;
         private int _firstElement;
@@ -166,7 +176,15 @@ public static class PackedXml
             for (int i = 0; i < schemaCount; i++)
             {
                 int schema = schemas + i * SchemaSize;
-                string name = CString(Pointer(schema, "structure name"));
+                // The name is compared as bytes and not decoded: the structure list is not bounded by the strings
+                // budget, and many structures can point into one long string (review of issue 268).
+                int namePosition = Pointer(schema, "structure name");
+                string? name = IsName(namePosition, "PackedXmlDocument"u8) ? "PackedXmlDocument"
+                    : IsName(namePosition, "PackedXmlNode"u8) ? "PackedXmlNode"
+                    : IsName(namePosition, "PackedXmlAttribute"u8) ? "PackedXmlAttribute"
+                    : null;
+                if (name is null)
+                    continue;
                 int size = checked((int)Math.Min(U32(schema + 12), int.MaxValue));
                 var columns = Columns(schema);
                 switch (name)
@@ -313,10 +331,31 @@ public static class PackedXml
             for (int i = 0; i < count; i++)
             {
                 int column = list + i * ColumnSize;
-                columns.TryAdd(CString(Pointer(column, "field name")), checked((int)Math.Min(U32(column + 12), int.MaxValue)));
+
+                // Only the fields that the reader uses are kept, and their names are compared as bytes, not decoded.
+                int namePosition = Pointer(column, "field name");
+                foreach (var (field, bytes) in KnownFields)
+                {
+                    if (IsName(namePosition, bytes.Span))
+                    {
+                        columns.TryAdd(field, checked((int)Math.Min(U32(column + 12), int.MaxValue)));
+                        break;
+                    }
+                }
             }
             return columns;
         }
+
+        /// <summary>The names of the fields that the reader asks <see cref="Column"/> for.</summary>
+        private static readonly (string Name, ReadOnlyMemory<byte> Bytes)[] KnownFields =
+            [.. new[] { "first_element", "top_element", "element_count", "string_table", "text", "attrs", "children", "name", "value" }
+                .Select(name => (name, (ReadOnlyMemory<byte>)Encoding.UTF8.GetBytes(name)))];
+
+        /// <summary>Whether the zero-ended string at <paramref name="position"/> is <paramref name="name"/>.</summary>
+        private bool IsName(int position, ReadOnlySpan<byte> name) =>
+            position <= Data.Length - name.Length - 1
+            && Data.Slice(position, name.Length).SequenceEqual(name)
+            && Data[position + name.Length] == 0;
 
         private static int Column(Dictionary<string, int> columns, string name, string schema) =>
             columns.TryGetValue(name, out int offset) && offset is >= 0 and < 4096
@@ -373,9 +412,21 @@ public static class PackedXml
             if (_decoded.TryGetValue(offset, out var known))
                 return known;
 
-            int length = Data[offset..].IndexOf((byte)0);
+            // The strings of one document may hold at most MaxDecodedCharacters(data length) characters in all. The
+            // strings of a valid document do not overlap, so they hold fewer bytes than the data. Entries of the string
+            // table that each point one byte further into one long string gave a copy of nearly all of it for each
+            // entry: memory that grows with the square of the data (review of issue 268). The scan for the end is
+            // bounded by the same budget.
+            long budget = MaxDecodedCharacters(Data.Length) - _decodedCharacters;
+            var rest = Data[offset..];
+            int length = rest[..(int)Math.Min(rest.Length, Math.Max(0, budget) + 1)].IndexOf((byte)0);
             if (length < 0)
+            {
+                if (rest.Length > budget)
+                    throw new ResourceFormatException($"the strings of the packed XML document are longer than {MaxDecodedCharacters(Data.Length)} characters");
                 throw new ResourceFormatException("packed XML string has no end");
+            }
+            _decodedCharacters += length;
             if (countForRoot)
             {
                 // A UTF-8 string has at most as many characters as bytes, so the bound holds before the decode.

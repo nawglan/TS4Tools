@@ -533,23 +533,11 @@ public sealed class ResourceNamesTests : IDisposable
     [Fact]
     public Task EntryThatClaimsMoreStoredDataThanTheLimit_IsNotRead() => _ui.RunAsync(async () =>
     {
-        // Point 3: the package allocates the stored size before it reads, so a damaged entry that claims 90 MiB cost
-        // that much at each open, with no action of the user.
-        Directory.CreateDirectory(_tempDir);
+        // Point 3: a damaged entry that claims 90 MiB of stored data. The read skips it: a large stored blob can really
+        // be in the file, and its read would cost that much for no name. Here the entry lies beyond the end of the
+        // file; the skip does not depend on that.
         var big = new ResourceKey(TuningType, 0, 0xB001);
-        var path = Path.Combine(_tempDir, "big.package");
-        using (var created = DbpfPackage.CreateNew())
-        {
-            created.AddResource(big, "<I n=\"big\" />"u8.ToArray());
-            await created.SaveAsAsync(path);
-        }
-        var bytes = await File.ReadAllBytesAsync(path);
-        int indexPosition;
-        await using (var opened = await DbpfPackage.OpenAsync(path)) indexPosition = opened.HeaderIndexPosition;
-        uint flags = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(indexPosition));
-        int inHeader = (int)((flags & 1) + ((flags >> 1) & 1) + ((flags >> 2) & 1));
-        int fileSizeAt = indexPosition + 4 + inHeader * 4 + (3 - inHeader) * 4 + 8;
-        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(fileSizeAt), 0x80000000u | (90u * 1024 * 1024));
+        var bytes = await PackageIndexPatch.WithFileSizeAsync(big, "<I n=\"big\" />"u8.ToArray(), 90u * 1024 * 1024);
 
         await using var vm = CreateViewModel();
         await vm.AttachPackageAsync(await DbpfPackage.OpenAsync(new MemoryStream(bytes)), "");

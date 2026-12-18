@@ -202,13 +202,12 @@ public partial class MainWindowViewModel
     /// <summary>How often a read built the list again. For tests.</summary>
     internal int NameRebuildsForTesting { get; private set; }
 
-    /// <summary>The resources whose read failed, over all reads. For tests.</summary>
-    internal int NameReadFailuresForTesting { get; private set; }
-
     /// <summary>How often the read asked the package for the data of a resource. For tests.</summary>
     internal int NamePackageReadsForTesting { get; private set; }
 
     /// <summary>How many rows the bookkeeping of the names visited. For tests: it bounds the work for many rows.</summary>
+    /// <remarks>Every walk over the rows of an instance, or over the changed rows, must add to it. A walk that does not
+    /// count is invisible to the bound test, which then proves nothing.</remarks>
     internal long NameStepsForTesting { get; private set; }
 
     /// <summary>
@@ -407,7 +406,8 @@ public partial class MainWindowViewModel
     /// </summary>
     private void FlushRowNames()
     {
-        // The list can grow while it is walked: Enqueue does not touch it, and nothing else here does.
+        // The list must not change while it is walked (a foreach over a List throws then). Nothing in the walk adds to
+        // it: Show and Enqueue change no own name, deleted mark or instance, so they never call Touch or MarkDirty.
         foreach (var names in _dirtyInstances)
         {
             names.Dirty = false;
@@ -597,10 +597,14 @@ public partial class MainWindowViewModel
         }
         finally
         {
-            // Every data read and parse of the loop was awaited, so none runs: the cancellation can go.
+            // Every data read and parse of the loop was awaited, so none runs: the cancellation can go. The queues go
+            // too, so that an ended read keeps no rows or entries of a list that was replaced.
             read.Phase = NameReadPhase.Done;
             read.Ended = true;
             read.Cts.Dispose();
+            read.First.Clear();
+            read.Clips.Clear();
+            _stoppedNameReads.Remove(read);
             Debug.WriteLine($"[ResourceNames] {read.Reads} read, {read.Named} named, {read.Failures} failed, {watch.ElapsedMilliseconds} ms");
         }
     }
@@ -643,7 +647,6 @@ public partial class MainWindowViewModel
                 Debug.WriteLine($"[ResourceNames] {job.Key}: {ErrorText.Of(ex)}");
                 failed[i] = true;
                 read.Failures++;
-                NameReadFailuresForTesting++;
             }
 
             if (IsReadGone(read)) return (i, data, failed);
@@ -662,11 +665,11 @@ public partial class MainWindowViewModel
     /// <summary>The data read of one resource (with the test seam inside, so that a stop waits for a held read).</summary>
     private async Task<ReadOnlyMemory<byte>> ReadNameDataAsync(DbpfPackage package, NameJob job, CancellationToken token)
     {
-        if (NameDataReadHeldForTesting is { } hold)
-        {
-            await hold(job.Row);
-            token.ThrowIfCancellationRequested();
-        }
+        if (NameDataReadHeldForTesting is { } hold) await hold(job.Row);
+
+        // A stop can come while this read waits (in the seam, or for the stream lock of the package): a stopped read
+        // does not go on to read the package.
+        token.ThrowIfCancellationRequested();
         NamePackageReadsForTesting++;
         return await package.GetResourceDataAsync(job.Entry, token);
     }
@@ -710,7 +713,8 @@ public partial class MainWindowViewModel
                 continue;
 
             // An entry that is gone, or that claims more data than a name needs (stored or decompressed), is not read.
-            // The stored size counts too: the package allocates it before it reads.
+            // The stored size counts too: a large stored blob can really be in the file, and its read would cost that
+            // much memory and time for no name.
             if (row.Entry is not { } entry || entry.FileSize > MaxNameReadSize || entry.MemorySize > MaxNameReadSize)
             {
                 SetOwn(info, null);

@@ -240,4 +240,146 @@ public class ResourceNameReaderTests
         ResourceNameReader.ReadName(TextResourceFactory.JazzTuningType, data).Should().BeNull();
         PackedXml.Decode(data).Attributes().Should().HaveCount(6, "the full decode has no such limit");
     }
+
+    // Review round 3 of #294: entries that each point one byte further into one long string. Decoded, each gives a
+    // copy of nearly all of it, so the memory grows with the square of the data. Bounded: 400 entries into a string
+    // of 100,000 bytes, about 80 MB of copies for the code without the fix.
+    private const int OverlapEntries = 400;
+    private const int OverlapLength = 100_000;
+    private const uint NullOffset = 0x80000000;
+
+    /// <summary>A DATA container with the structures that <paramref name="writeSchemas"/> writes, then the long string.</summary>
+    private static byte[] DataWithLongString(int schemaCount, Action<BinaryWriter, Func<long>> writeSchemas)
+    {
+        using var stream = new MemoryStream();
+        using var w = new BinaryWriter(stream);
+        w.Write("DATA"u8);
+        w.Write(0x101u);
+        w.Write(20);                 // table list: right after the header (offset 28), relative to its own position
+        w.Write(0);                  // no table
+        w.Write(12);                 // structure list at offset 28
+        w.Write(schemaCount);
+        w.Write(0xFFFFFFFFu);
+        long longString = -1;
+        writeSchemas(w, () => longString);
+        longString = stream.Position;
+        w.Write(Enumerable.Repeat((byte)'a', OverlapLength).ToArray());
+        w.Write((byte)0);
+        w.Flush();
+        var bytes = stream.ToArray();
+        return bytes;
+    }
+
+    /// <summary>Writes a relative offset at the current position to <paramref name="target"/>, fixed up later.</summary>
+    private static void Rel(BinaryWriter w, List<(long At, Func<long> Target)> fixups, Func<long> target)
+    {
+        fixups.Add((w.BaseStream.Position, target));
+        w.Write(0);
+    }
+
+    private static byte[] Fix(byte[] bytes, List<(long At, Func<long> Target)> fixups)
+    {
+        foreach (var (at, target) in fixups)
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan((int)at), (int)(target() - at));
+        return bytes;
+    }
+
+    private static long Allocated(Action action)
+    {
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        action();
+        return GC.GetAllocatedBytesForCurrentThread() - before;
+    }
+
+    [Fact]
+    public void PackedXml_StructureNamesThatOverlapInOneLongString_AreNotDecoded()
+    {
+        var fixups = new List<(long, Func<long>)>();
+        var data = Fix(DataWithLongString(OverlapEntries, (w, longString) =>
+        {
+            for (int i = 0; i < OverlapEntries; i++)
+            {
+                int index = i;
+                Rel(w, fixups, () => longString() + index);   // name
+                w.Write(0u);
+                w.Write(0u);
+                w.Write(0u);                                   // size
+                w.Write(NullOffset);                           // no field table
+                w.Write(0u);
+            }
+        }), fixups);
+
+        long allocated = 0;
+        foreach (var mode in new Func<ReadOnlyMemory<byte>, XElement>[] { d => PackedXml.Decode(d), d => PackedXml.DecodeRoot(d) })
+        {
+            allocated += Allocated(() => FluentActions.Invoking(() => mode(data)).Should().Throw<ResourceFormatException>());
+        }
+        allocated.Should().BeLessThan(10 * 1024 * 1024);
+        ResourceNameReader.ReadName(TextResourceFactory.JazzTuningType, data).Should().BeNull();
+    }
+
+    [Fact]
+    public void PackedXml_FieldNamesThatOverlapInOneLongString_AreNotDecoded()
+    {
+        var fixups = new List<(long, Func<long>)>();
+        long name = 0, fields = 0;
+        var data = Fix(DataWithLongString(1, (w, longString) =>
+        {
+            Rel(w, fixups, () => name);
+            w.Write(0u);
+            w.Write(0u);
+            w.Write(12u);                                      // size
+            Rel(w, fixups, () => fields);
+            w.Write((uint)OverlapEntries);
+            name = w.BaseStream.Position;
+            w.Write("PackedXmlNode\0"u8);
+            while (w.BaseStream.Position % 4 != 0) w.Write((byte)0);
+            fields = w.BaseStream.Position;
+            for (int i = 0; i < OverlapEntries; i++)
+            {
+                int index = i;
+                Rel(w, fixups, () => longString() + index);   // field name
+                w.Write(0u);
+                w.Write(0u);
+                w.Write((uint)i);                              // offset
+                w.Write(NullOffset);
+            }
+        }), fixups);
+
+        var allocated = Allocated(() => FluentActions.Invoking(() => PackedXml.Decode(data)).Should().Throw<ResourceFormatException>());
+        allocated += Allocated(() => FluentActions.Invoking(() => PackedXml.DecodeRoot(data)).Should().Throw<ResourceFormatException>());
+        allocated.Should().BeLessThan(10 * 1024 * 1024);
+    }
+
+    [Fact]
+    public void PackedXml_StringTableEntriesThatOverlapInOneLongString_AreRefusedByTheFullDecode()
+    {
+        // A valid document whose string table is replaced by entries into a long string at the end of the data.
+        var valid = PackedXmlFixture.Encode("<ASM name=\"n\"><State name=\"entry\" /></ASM>");
+        using var stream = new MemoryStream();
+        stream.Write(valid);
+        while (stream.Position % 4 != 0) stream.WriteByte(0);
+        long table = stream.Position;
+        long longString = table + 4L * OverlapEntries;
+        var entries = new byte[4 * OverlapEntries];
+        for (int i = 0; i < OverlapEntries; i++)
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(entries.AsSpan(4 * i), (int)(longString + i - (table + 4 * i)));
+        stream.Write(entries);
+        stream.Write(Enumerable.Repeat((byte)'a', OverlapLength).ToArray());
+        stream.WriteByte(0);
+        var data = stream.ToArray();
+
+        // The fixture writes the document row at offset 56: the string table pointer at +12 and its count at +16.
+        const int stringTableAt = 56 + 12;
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(stringTableAt), (int)(table - stringTableAt));
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(stringTableAt + 4), OverlapEntries);
+
+        var allocated = Allocated(() => FluentActions.Invoking(() => PackedXml.Decode(data)).Should()
+            .Throw<ResourceFormatException>().WithMessage("*longer than*"));
+        allocated.Should().BeLessThan(10 * 1024 * 1024);
+
+        // The root-only decode reads only the strings that the root uses; here they are long, and its own limit holds.
+        allocated = Allocated(() => FluentActions.Invoking(() => PackedXml.DecodeRoot(data)).Should().Throw<ResourceFormatException>());
+        allocated.Should().BeLessThan(10 * 1024 * 1024);
+    }
 }

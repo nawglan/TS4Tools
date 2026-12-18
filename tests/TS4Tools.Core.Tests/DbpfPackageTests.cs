@@ -423,7 +423,7 @@ public class DbpfPackageTests
         // before it checked the length of the file: 90 MiB of memory and time on the thread of the caller for
         // nothing (review of issue 268, where the application reads names in the background).
         var key = new ResourceKey(0x03B33DDF, 0, 1);
-        var bytes = await PackageWithAFileSizeAsync(key, "<I n=\"x\" />"u8.ToArray(), 90u * 1024 * 1024);
+        var bytes = await PackageIndexPatch.WithFileSizeAsync(key, "<I n=\"x\" />"u8.ToArray(), 90u * 1024 * 1024);
         await using var package = await DbpfPackage.OpenAsync(new MemoryStream(bytes));
         var entry = package.Resources.Single();
         entry.FileSize.Should().Be(90u * 1024 * 1024);
@@ -434,38 +434,5 @@ public class DbpfPackageTests
 
         await read.Invoking(async t => await t).Should().ThrowAsync<PackageFormatException>().WithMessage("*beyond end of file*");
         allocated.Should().BeLessThan(1024 * 1024);
-    }
-
-    /// <summary>A saved package with one resource whose index entry claims <paramref name="fileSize"/> stored bytes.</summary>
-    internal static async Task<byte[]> PackageWithAFileSizeAsync(ResourceKey key, byte[] data, uint fileSize)
-    {
-        var dir = Path.Combine(Path.GetTempPath(), "ts4tools-tests-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
-        try
-        {
-            var path = Path.Combine(dir, "a.package");
-            using (var created = DbpfPackage.CreateNew())
-            {
-                created.AddResource(key, data);
-                await created.SaveAsAsync(path);
-            }
-            int indexPosition;
-            await using (var opened = await DbpfPackage.OpenAsync(path))
-                indexPosition = opened.HeaderIndexPosition;
-            var bytes = await File.ReadAllBytesAsync(path);
-
-            // The index starts with its flags. Each of the low three bits moves one field (type, group, high half of
-            // the instance) from the entry into the header of the index.
-            uint flags = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(indexPosition));
-            int inHeader = (int)((flags & 1) + ((flags >> 1) & 1) + ((flags >> 2) & 1));
-            int entry = indexPosition + 4 + inHeader * 4;
-            int fileSizeAt = entry + (3 - inHeader) * 4 + 4 + 4;   // the fields before it, the low half of the instance, the offset
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(fileSizeAt), 0x80000000u | fileSize);
-            return bytes;
-        }
-        finally
-        {
-            Directory.Delete(dir, recursive: true);
-        }
     }
 }
