@@ -153,7 +153,7 @@ An `asm` edit that adds an error is not written unless you give `--force`. The e
 
 Keys: `TTTTTTTT:GGGGGGGG:IIIIIIIIIIIIIIII`, `0xT-0xG-0xI`, `'T:0x.. G:0x.. I:0x..'`, an unpack file name (with or
 without its extension), or an S4S export file name (`TTTTTTTT!GGGGGGGG!IIIIIIIIIIIIIIII[.<n>][.<name>][.<factory>][.<ext>]`). Put an S4S name in single quotes, because bash gives `!` a special meaning. Leading zeros may be omitted in the first three forms. Exit codes: 0 ok, 1 failure / differences /
-scan issues, 2 usage error.
+scan issues or a closed or unwritable standard output (in a script, send it to a file or `/dev/null`), 2 usage error.
 
 Edit workflow:
 

@@ -525,6 +525,11 @@ ts4tools blender import <in.blend> <package> <clip> --output <new.package> [--ba
 accepts an unpack file name and a Sims 4 Studio file name (see "unpack layout" below). Put an S4S
 name in single quotes, because bash gives `!` a special meaning.
 
+Exit codes: 0 ok, 1 failure, 2 usage error. For a script or a service that starts the tool: if the standard output is
+closed or cannot be written, a command that did its work still ends with exit code 1, because its output is lost. If
+the error output is closed too, no message arrives. So start the tool with the standard output sent to a file or to
+`/dev/null`.
+
 ### unpack layout
 
 `ts4tools unpack in.package out/` writes:

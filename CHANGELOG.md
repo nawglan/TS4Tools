@@ -519,7 +519,12 @@ Command-line tool (`ts4tools`) and package writer (`DbpfPackage`), output files:
   lost)` (or `... is not open for writing ...`) and exits 1 when it has output. 0.5.0 aborted with an unhandled
   exception at the end (exit 134 and a core dump), and with `<&- >&-` it wrote its output into a pipe of the .NET
   runtime and gave exit 0. When the error output is closed or open for reading only too (`2>&-`), the run writes no
-  line and gives the same exit code. A closed error output alone does not change the exit code.
+  line and gives the same exit code. A closed error output alone, or one that fails on write (`2>/dev/full`), does
+  not change the exit code. 0.5.0 could abort there (exit 134) when the run wrote an error or warning line, or the help
+  text of a run with no arguments.
+- For scripts and services: with a closed or unwritable standard output, a command that did its work still ends with
+  exit code 1, because its output is lost, and with the error output closed too, no message arrives. Start the tool
+  with the standard output sent to a file or to `/dev/null`.
 
 ### Additions
 

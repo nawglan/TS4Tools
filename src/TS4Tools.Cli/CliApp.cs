@@ -92,7 +92,8 @@ internal static class CliApp
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // stderr is gone: nowhere left to report it.
+            // stderr is gone: nowhere left to report it. The stderr of the tool ignores a failed write already
+            // (ForgivingErrorStream in Program.cs); this catch is for a writer that a caller gives.
         }
     }
 
@@ -147,15 +148,9 @@ internal static class CliApp
         }
         finally
         {
-            // A partial line (text without a terminator) must not stay in the buffer when the command ends.
-            try
-            {
-                context.Err.Flush();
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // stderr is gone: nowhere left to report it.
-            }
+            // A partial line (text without a terminator) must not stay in the buffer when the command ends. The stderr
+            // of the tool ignores a failed write (ForgivingErrorStream in Program.cs).
+            context.Err.Flush();
         }
     }
 
@@ -226,27 +221,21 @@ internal static class CliApp
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            try
-            {
-                stderr.WriteLine("error: cancelled");
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // The terminal that cancelled the run by its close is gone, so there is no place for the line. An
-                // exception from a catch clause would end the tool with a crash report in place of exit code 1.
-            }
+            // The terminal that cancelled the run by its close can be gone: the stderr of the tool ignores the failed
+            // write (ForgivingErrorStream in Program.cs), so this line cannot end the tool with a crash report.
+            stderr.WriteLine("error: cancelled");
             return ExitCodes.Failure;
         }
         catch (Exception ex) when (ex is CliException or IOException or UnauthorizedAccessException
                                        or PackageFormatException or ResourceFormatException)
         {
-            WriteErrorLine(stderr, "error: " + redactor.Redact(ex.Message));
+            stderr.WriteLine("error: " + redactor.Redact(ex.Message));
             return ExitCodes.Failure;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // Anything else (e.g. from a wrapper on malformed data) still honours the documented exit codes.
-            WriteErrorLine(stderr, "error: " + redactor.Describe(ex));
+            stderr.WriteLine("error: " + redactor.Describe(ex));
             return ExitCodes.Failure;
         }
     }
@@ -266,26 +255,9 @@ internal static class CliApp
     /// </summary>
     private static int UsageError(RedactingTextWriter stderr, string message)
     {
-        WriteErrorLine(stderr, "error: " + message);
-        WriteErrorLine(stderr, "Run 'ts4tools --help' for usage.");
+        stderr.WriteLine("error: " + message);
+        stderr.WriteLine("Run 'ts4tools --help' for usage.");
         return ExitCodes.Usage;
-    }
-
-    /// <summary>
-    /// Writes one line to stderr from a catch clause or the end of a run. A stderr that is gone (EBADF is an
-    /// UnauthorizedAccessException in .NET) must not throw from there: the runtime would abort the tool in place of
-    /// the exit code.
-    /// </summary>
-    private static void WriteErrorLine(TextWriter stderr, string line)
-    {
-        try
-        {
-            stderr.WriteLine(line);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // stderr is gone: nowhere left to report it.
-        }
     }
 
     public static string GeneralHelp()

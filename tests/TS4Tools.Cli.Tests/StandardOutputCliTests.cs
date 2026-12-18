@@ -260,4 +260,35 @@ public class StandardOutputCliTests
 
         run.ExitCode.Should().Be(1);
     }
+
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 2)]
+    public async Task AnErrorOutputThatFailsOnWrite_KeepsTheExitCode(bool missingPackage, int exitCode)
+    {
+        // A write to /dev/full fails with ENOSPC. The help text of a run with no arguments was written outside every
+        // catch, so the runtime aborted. The exit code stays: 1 for the missing package, 2 (usage) for no arguments.
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "/dev/full is a device of Linux");
+        using var scratch = new Scratch();
+        string arguments = missingPackage ? "info \"$2\"" : "";
+
+        var run = await ChildProcess.RunAsync("sh",
+            ["-c", "exec \"$0\" \"$1\" " + arguments + " 2>/dev/full", ChildProcess.Host, ChildProcess.Tool, scratch.PathOf("missing.package")]);
+
+        run.ExitCode.Should().Be(exitCode);
+    }
+
+    [Fact]
+    public async Task Info_WithAReadOnlyErrorOutput_GivesTheNormalOutput()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "a redirect of sh");
+        using var scratch = new Scratch();
+        string package = await SamplePackageAsync(scratch);
+
+        var run = await ChildProcess.RunAsync("sh",
+            ["-c", "exec \"$0\" \"$1\" info \"$2\" 2</dev/null", ChildProcess.Host, ChildProcess.Tool, package]);
+
+        run.ExitCode.Should().Be(0);
+        run.Out.Should().Contain("Resources:");
+    }
 }
