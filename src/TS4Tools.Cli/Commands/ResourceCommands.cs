@@ -77,7 +77,7 @@ internal static class ResourceCommands
             // The data goes to the standard output stream of the process, not to a new open of the path: a new open
             // of a redirected file starts at offset 0 and truncates it, so ">>" lost the earlier content and "2>&1"
             // let the lines of stderr overwrite the data. Nothing else of this command writes to Out.
-            if (context.StandardOutput is null && !OperatingSystem.IsWindows() && StandardOutputWriter.HandleProblem() is { } problem)
+            if (context.StandardOutput is null && !OperatingSystem.IsWindows() && StandardOutputWriter.HandleProblem(1) is { } problem)
                 throw new CliException(problem);
             await context.Out.FlushAsync(context.CancellationToken).ConfigureAwait(false);
             if (context.StandardOutput is { } given)

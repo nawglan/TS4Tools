@@ -50,15 +50,19 @@ internal static class Program
         // A closed standard output (">&-") or one open for reading only ("1</dev/null") gets no write: handle 1 can
         // then be a handle of the runtime (StandardOutputWriter.HandleProblem). The output of the run is dropped, and
         // the end of the run reports the problem once.
-        string? stdoutProblem = OperatingSystem.IsWindows() ? null : StandardOutputWriter.HandleProblem();
+        string? stdoutProblem = OperatingSystem.IsWindows() ? null : StandardOutputWriter.HandleProblem(1);
         var unwritable = stdoutProblem is null ? null : new UnwritableOutput();
         // Buffered stdout: list/scan can print hundreds of thousands of lines.
         var stdout = new StreamWriter(unwritable ?? Console.OpenStandardOutput(), new UTF8Encoding(false), 1 << 16) { AutoFlush = false };
         // One redactor for all error text of this run (GitHub issue 176). Every line on stderr goes through it (GitHub
         // issue 191); CliApp.RunAsync uses this writer as it is. The writer owns the stream writer and disposes it.
         var redactor = PathRedactor.Default;
+        // A closed error output, or one open for reading only, gets no write either (the same check for handle 2): its
+        // lines are dropped, and the exit code alone tells the result.
+        bool stderrUnusable = !OperatingSystem.IsWindows() && StandardOutputWriter.HandleProblem(2) is not null;
         var stderr = new RedactingTextWriter(
-            new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false)) { AutoFlush = true }, redactor, ownsInner: true);
+            new StreamWriter(stderrUnusable ? Stream.Null : Console.OpenStandardError(), new UTF8Encoding(false)) { AutoFlush = true },
+            redactor, ownsInner: true);
         // A redactor that lost part of its work shows the account name in some paths. Say so once (issue 218).
         CliApp.WriteRedactorFallbackWarning(stderr, PathRedactor.DefaultFallback);
         Exception? stdoutError = null;
@@ -85,12 +89,13 @@ internal static class Program
             }
         }
 
-        string? outputProblem = unwritable is { Written: true } ? stdoutProblem
+        // The end of the run cannot know what the command did (pack wrote its package), only that its output is lost.
+        string? outputProblem = unwritable is { Written: true } ? stdoutProblem + " (the output of the command is lost)"
             : stdoutError is not null ? redactor.RedactMessage(stdoutError) : null;
         if (outputProblem is not null)
         {
             try { await stderr.WriteLineAsync("error: writing output: " + outputProblem).ConfigureAwait(false); }
-            catch (IOException) { /* nowhere left to report it */ }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* nowhere left to report it */ }
             exitCode = ExitCodes.Failure;
         }
 
@@ -106,8 +111,9 @@ internal static class Program
         {
             await stderr.DisposeAsync().ConfigureAwait(false);
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            // stderr is gone: nowhere left to report it.
         }
         return exitCode;
     }

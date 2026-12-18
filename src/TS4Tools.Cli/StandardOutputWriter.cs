@@ -32,12 +32,6 @@ internal static partial class StandardOutputWriter
     private const int O_ACCMODE = 3;
     private const int O_RDONLY = 0;
 
-    /// <summary>The message for a standard output that the tool did not get open (<c>&gt;&amp;-</c>).</summary>
-    public const string Closed = "the standard output is closed";
-
-    /// <summary>The message for a standard output that is open for reading only (<c>1&lt;file</c>).</summary>
-    public const string NotWritable = "the standard output is not open for writing";
-
     /// <summary>EAGAIN (the same value as EWOULDBLOCK): 11 on Linux, 35 on macOS.</summary>
     private static int EAGAIN => OperatingSystem.IsMacOS() ? 35 : 11;
 
@@ -73,25 +67,38 @@ internal static partial class StandardOutputWriter
     }
 
     /// <summary>
-    /// Why handle 1 cannot take the output, or null when it can: <see cref="Closed"/> or <see cref="NotWritable"/>.
+    /// Why handle 1 (the standard output) or handle 2 (the error output) cannot take output, or null when it can:
+    /// for example "the standard output is closed" or "the standard output is not open for writing".
     /// </summary>
     /// <remarks>
-    /// The number alone says nothing: when the tool starts with handle 1 closed (<c>&gt;&amp;-</c>), the runtime opens
-    /// handles of its own (a pipe), and one of them can get number 1. With <c>&lt;&amp;- &gt;&amp;-</c> that was the
-    /// write end of the pipe, and the tool wrote its output into it. A handle that the tool got from its parent across
-    /// exec never has FD_CLOEXEC (exec closes those), and each handle that the runtime opens has it. So FD_CLOEXEC, or
-    /// no handle 1 at all, means that the standard output is closed.
+    /// The number alone says nothing: when the tool starts with a standard handle closed (<c>&gt;&amp;-</c>), the
+    /// runtime opens handles of its own (a pipe), and one of them can get that number. With <c>&lt;&amp;- &gt;&amp;-</c>
+    /// handle 1 was the write end of such a pipe, and the tool wrote its output into it. A handle that the tool got from
+    /// its parent across exec never has FD_CLOEXEC (exec closes those). The handles of the runtime that are open at the
+    /// time of this check have it (seen on Linux for the pipes that took handles 0, 1 and 2). So FD_CLOEXEC, or no
+    /// handle at all, means that the output is closed.
+    /// When the call to libc fails (the library or the function is not found), the answer is null: the tool then
+    /// writes as it did before this check, which is the safe direction, and no command fails because of the check.
     /// </remarks>
     [UnsupportedOSPlatform("windows")]
-    public static string? HandleProblem()
+    public static string? HandleProblem(int handle)
     {
-        int descriptorFlags = NativeFcntl(1, F_GETFD);
-        if (descriptorFlags == -1 || (descriptorFlags & FD_CLOEXEC) != 0)
-            return Closed;
-        int statusFlags = NativeFcntl(1, F_GETFL);
-        if (statusFlags == -1)
-            return Closed;
-        return (statusFlags & O_ACCMODE) == O_RDONLY ? NotWritable : null;
+        string name = handle == 1 ? "the standard output" : "the error output";
+        try
+        {
+            int descriptorFlags = NativeFcntl(handle, F_GETFD);
+            if (descriptorFlags == -1 || (descriptorFlags & FD_CLOEXEC) != 0)
+                return name + " is closed";
+            int statusFlags = NativeFcntl(handle, F_GETFL);
+            if (statusFlags == -1)
+                return name + " is closed";
+            return (statusFlags & O_ACCMODE) == O_RDONLY ? name + " is not open for writing" : null;
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or MarshalDirectiveException
+                                       or BadImageFormatException or TypeLoadException)
+        {
+            return null;
+        }
     }
 
     // fcntl is variadic in C. The calls here pass no third argument, so the declaration has none: a variadic argument

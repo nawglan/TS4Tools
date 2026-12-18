@@ -16,9 +16,9 @@ namespace TS4Tools.Cli.Tests;
 /// </summary>
 public class SimDataXmlCliTests
 {
-    private static readonly ResourceKey SimDataKey = new(0x545AC67A, 0x005FDD0C, 0x3518A);
+    internal static readonly ResourceKey SimDataKey = new(0x545AC67A, 0x005FDD0C, 0x3518A);
 
-    private const string KeyText = "545AC67A:005FDD0C:000000000003518A";
+    internal const string KeyText = "545AC67A:005FDD0C:000000000003518A";
 
     private const string XmlName = "545AC67A!005FDD0C!000000000003518A.sample.SimData.xml";
 
@@ -82,9 +82,9 @@ public class SimDataXmlCliTests
     // A checkout on Windows can turn the line ends of this file into \r\n. The text must not depend on that.
     private static string Sample => SampleXml.ReplaceLineEndings("\n") + "\n";
 
-    private static byte[] SampleData => Convert.FromHexString(SampleHex);
+    internal static byte[] SampleData => Convert.FromHexString(SampleHex);
 
-    private static Task<string> SamplePackageAsync(Scratch scratch, byte[]? data = null) =>
+    internal static Task<string> SamplePackageAsync(Scratch scratch, byte[]? data = null) =>
         TestPackages.CreateAsync(scratch.PathOf("in.package"), [new TestResource(SimDataKey, data ?? SampleData)]);
 
     private static async Task<string> UnpackAsync(Scratch scratch, string package, params string[] options)
@@ -303,221 +303,6 @@ public class SimDataXmlCliTests
     }
 
     // ---- extract writes a <file> that the user names as the released tool does ----
-
-    [Fact]
-    public async Task Extract_ToDevStdout_WritesTheDataToStandardOutput()
-    {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no /dev/stdout");
-        using var scratch = new Scratch();
-        string package = await SamplePackageAsync(scratch);
-        var (exitCode, output, err) = await ChildProcess.RunToolAsync(scratch.Root, "extract", package, KeyText, "/dev/stdout");
-
-        exitCode.Should().Be(0, err);
-        output.Should().StartWith("DATA").And.NotContain("Extracted ", "the line goes to stderr, so that a pipe gets the data only");
-        err.Should().Contain("Extracted ");
-    }
-
-    [Fact]
-    public async Task Extract_ToDevStdout_WritesTheDataToTheStandardOutputStream_AndTheLineToStderr()
-    {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "/dev/stdout is a path of Linux and macOS");
-        using var scratch = new Scratch();
-
-        // The data goes to the stream of the run, not to a new open of the path /dev/stdout (which would be the
-        // standard output of the test host).
-        var run = await CliRunner.RunAsync("extract", await SamplePackageAsync(scratch), KeyText, "/dev/stdout");
-
-        run.ExitCode.Should().Be(0, run.Err);
-        run.Data.Should().Equal(SampleData);
-        run.Out.Should().BeEmpty();
-        run.Err.Should().StartWith("Extracted ");
-    }
-
-    [Fact]
-    public async Task Extract_ToDevStdout_AReaderThatClosesThePipe_IsAnError()
-    {
-        // 4 MiB do not fit in a pipe (64 KiB), so the write is still going when the reader ends after 4 bytes: the
-        // write fails with EPIPE. 0.5.0 gave an error there; the console stream of .NET would give exit 0.
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "a pipe of sh");
-        using var scratch = new Scratch();
-        var data = new byte[4 << 20];
-        new Random(5).NextBytes(data);
-        string package = await TestPackages.CreateAsync(scratch.PathOf("big.package"), [new TestResource(SimDataKey, data, Compression: 0)]);
-        string code = scratch.PathOf("code");
-
-        var run = await ChildProcess.RunAsync("sh",
-            ["-c", "{ \"$0\" \"$1\" extract \"$2\" \"$3\" /dev/stdout; echo $? > \"$4\"; } | head -c 4 > /dev/null",
-                ChildProcess.Host, ChildProcess.Tool, package, KeyText, code]);
-
-        run.ExitCode.Should().Be(0, run.Err);
-        (await File.ReadAllTextAsync(code, TestContext.Current.CancellationToken)).Trim().Should().Be("1");
-        run.Err.Should().StartWith("error: ").And.NotContain("Extracted");
-    }
-
-    /// <summary>
-    /// Starts the tool with a pipe as its standard output whose end is non-blocking (O_NONBLOCK), as a parent on libuv
-    /// (Node.js) gives it, reads nothing for 1.5 s and then reads slowly to the end. Python 3 is on the Linux and macOS
-    /// runners of CI; the test skips where it is not.
-    /// </summary>
-    private const string NonBlockingPipeReader = """
-        import os, subprocess, sys, time
-        r, w = os.pipe()
-        os.set_blocking(w, False)
-        child = subprocess.Popen(sys.argv[1:-1], stdout=w)
-        os.close(w)
-        time.sleep(1.5)
-        parts = []
-        while True:
-            part = os.read(r, 65536)
-            if not part:
-                break
-            parts.append(part)
-            time.sleep(0.001)
-        with open(sys.argv[-1], "wb") as out:
-            out.write(b"".join(parts))
-        sys.exit(child.wait())
-        """;
-
-    [Fact]
-    public async Task Extract_ToDevStdout_ANonBlockingPipeWithASlowReader_GetsEveryByte()
-    {
-        // A write to a full non-blocking pipe fails with EAGAIN. A file stream of .NET threw there, and the tool gave
-        // exit 1 with "The process cannot access the file because it is being used by another process" after 64 KiB.
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "O_NONBLOCK on a pipe");
-        string python = PythonOrSkip();
-        using var scratch = new Scratch();
-        var data = new byte[6 << 20];
-        new Random(6).NextBytes(data);
-        string package = await TestPackages.CreateAsync(scratch.PathOf("big.package"), [new TestResource(SimDataKey, data, Compression: 0)]);
-        string received = scratch.PathOf("received.bin");
-
-        var run = await ChildProcess.RunAsync(python,
-            ["-c", NonBlockingPipeReader, ChildProcess.Host, ChildProcess.Tool, "extract", package, KeyText, "/dev/stdout", received]);
-
-        run.ExitCode.Should().Be(0, run.Err);
-        run.Err.Should().StartWith("Extracted ");
-        (await File.ReadAllBytesAsync(received, TestContext.Current.CancellationToken)).AsSpan().SequenceEqual(data)
-            .Should().BeTrue("every byte arrives, in order");
-    }
-
-    [Theory]
-    [InlineData(">&-", false, "the standard output is closed")]
-    [InlineData(">&-", true, "the standard output is closed")]
-    [InlineData("<&- >&-", false, "the standard output is closed")]
-    [InlineData("1</dev/null", false, "the standard output is not open for writing")]
-    public async Task Extract_ToDevStdout_AClosedOrReadOnlyStandardOutput_SaysSo(string redirect, bool empty, string message)
-    {
-        // With ">&-" the runtime opens a pipe of its own under handle 1, so the tool must not trust the number: with
-        // "<&- >&-" handle 1 was the write end of that pipe, and the tool wrote the resource into it and hung. A
-        // resource of 0 bytes gave exit 0, and ">&-" gave "Access to the path is denied.".
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "a redirect of sh");
-        using var scratch = new Scratch();
-        string package = await TestPackages.CreateAsync(scratch.PathOf("in.package"),
-            [new TestResource(new ResourceKey(0x03B33DDF, 0, 1), empty ? [] : new byte[1 << 20], Compression: 0)]);
-
-        var run = await ChildProcess.RunAsync("sh",
-            ["-c", "exec \"$0\" \"$1\" extract \"$2\" 03B33DDF:00000000:0000000000000001 /dev/stdout " + redirect,
-                ChildProcess.Host, ChildProcess.Tool, package]);
-
-        run.ExitCode.Should().Be(1, run.Err);
-        run.Err.Should().Be("error: " + message + Environment.NewLine);
-    }
-
-    [Theory]
-    [InlineData(">&-")]
-    [InlineData("<&- >&-")]
-    [InlineData("1</dev/null")]
-    public async Task Info_ToAClosedStandardOutput_IsOneErrorAndExit1(string redirect)
-    {
-        // With ">&-" the final flush of the output threw UnauthorizedAccessException, which no code caught: the
-        // runtime aborted (SIGABRT, exit 134) and wrote a core dump.
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "a redirect of sh");
-        using var scratch = new Scratch();
-        string package = await SamplePackageAsync(scratch);
-
-        var run = await ChildProcess.RunAsync("sh",
-            ["-c", "exec \"$0\" \"$1\" info \"$2\" " + redirect, ChildProcess.Host, ChildProcess.Tool, package]);
-
-        run.ExitCode.Should().Be(1, run.Err);
-        string expected = redirect == "1</dev/null" ? "the standard output is not open for writing" : "the standard output is closed";
-        run.Err.Should().Be("error: writing output: " + expected + Environment.NewLine);
-    }
-
-    /// <summary>The path of <c>python3</c> on PATH; the test skips when there is none.</summary>
-    private static string PythonOrSkip()
-    {
-        foreach (var folder in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-        {
-            string candidate = Path.Combine(folder, "python3");
-            if (File.Exists(candidate))
-                return candidate;
-        }
-        Assert.Skip("python3 is not on PATH");
-        return "";
-    }
-
-    [Theory]
-    [InlineData(">")]
-    [InlineData(">>")]
-    [InlineData("> FILE 2>&1")]
-    [InlineData(">> FILE 2>&1")]
-    public async Task Extract_ToDevStdout_WithARedirectOfTheShell_KeepsAllData(string redirect)
-    {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "a redirect of sh");
-        using var scratch = new Scratch();
-        string package = await SamplePackageAsync(scratch);
-        string outFile = scratch.PathOf("out.bin");
-        byte[] earlier = Encoding.ASCII.GetBytes("earlier content\n");
-        await File.WriteAllBytesAsync(outFile, earlier, TestContext.Current.CancellationToken);
-        string shell = redirect.Contains("FILE", StringComparison.Ordinal)
-            ? redirect.Replace("FILE", "\"$4\"", StringComparison.Ordinal)
-            : redirect + " \"$4\"";
-
-        var run = await ChildProcess.RunAsync("sh",
-            ["-c", "exec \"$0\" \"$1\" extract \"$2\" \"$3\" /dev/stdout " + shell, ChildProcess.Host, ChildProcess.Tool, package, KeyText, outFile]);
-
-        run.ExitCode.Should().Be(0, run.Err);
-        byte[] expected = redirect.StartsWith(">>", StringComparison.Ordinal) ? [.. earlier, .. SampleData] : SampleData;
-        byte[] content = await File.ReadAllBytesAsync(outFile, TestContext.Current.CancellationToken);
-        if (redirect.EndsWith("2>&1", StringComparison.Ordinal))
-        {
-            // The lines of stderr follow the data, in order, with nothing lost.
-            content.Take(expected.Length).Should().Equal(expected);
-            Encoding.UTF8.GetString(content.AsSpan(expected.Length)).Should().StartWith("Extracted ").And.EndWith("to /dev/stdout\n");
-        }
-        else
-        {
-            content.Should().Equal(expected);
-            run.Err.Should().StartWith("Extracted ");
-        }
-    }
-
-    [Theory]
-    [InlineData("/dev/stdout")]
-    [InlineData("/dev/fd/1")]
-    [InlineData("/proc/self/fd/1")]
-    [InlineData("link")]
-    public async Task Extract_ToTheStandardOutput_RedirectedToAFile_GivesTheDataOnly(string output)
-    {
-        Assert.SkipWhen(OperatingSystem.IsWindows() || !Directory.Exists("/proc/self/fd"), "a path of the standard output is a path of Linux");
-        using var scratch = new Scratch();
-        string package = await SamplePackageAsync(scratch);
-        if (output == "link")
-        {
-            // A symbolic link of the user to the standard output.
-            output = scratch.PathOf("to-stdout");
-            File.CreateSymbolicLink(output, "/dev/stdout");
-        }
-
-        // The shell opens out.bin as the standard output: the data must not share it with the line "Extracted".
-        string outFile = scratch.PathOf("out.bin");
-        var run = await ChildProcess.RunAsync("sh",
-            ["-c", "exec \"$0\" \"$1\" extract \"$2\" \"$3\" \"$4\" > \"$5\"", ChildProcess.Host, ChildProcess.Tool, package, KeyText, output, outFile]);
-
-        run.ExitCode.Should().Be(0, run.Err);
-        (await File.ReadAllBytesAsync(outFile, TestContext.Current.CancellationToken)).Should().Equal(SampleData);
-        run.Err.Should().Contain("Extracted ");
-    }
 
     [Fact]
     public async Task Extract_ToAnotherFile_WritesTheLineToStandardOutput()
