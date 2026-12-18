@@ -1477,6 +1477,8 @@ internal static class AsmCommand
             {
                 temp = stream.Name;
                 await stream.WriteAsync(data, ct).ConfigureAwait(false);
+                // Private while it is written; the file gets the mode of a plain create, as the tool of main gave it.
+                TemporaryFile.SetFinalMode(stream);
             }
             File.Move(temp, path, overwrite: true);
             temp = null;

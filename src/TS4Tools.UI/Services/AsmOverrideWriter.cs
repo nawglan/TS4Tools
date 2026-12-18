@@ -91,6 +91,8 @@ public static class AsmOverrideWriter
                 await using var stream = TemporaryFile.CreateBeside(target, FileAccess.Write, FileOptions.Asynchronous);
                 temp = stream.Name;
                 await package.SaveToStreamAsync(stream, cancellationToken).ConfigureAwait(false);
+                // Private while it is written; the package gets the mode of a plain create, as before.
+                TemporaryFile.SetFinalMode(stream);
             }
             // A new file that appeared meanwhile is not replaced: the move then throws.
             File.Move(temp, target, overwrite: exists);

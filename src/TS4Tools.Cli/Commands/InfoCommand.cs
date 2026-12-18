@@ -134,12 +134,12 @@ internal static class PackageFiles
             await using (package.ConfigureAwait(false))
             {
                 await edit(package, cancellationToken).ConfigureAwait(false);
-                await using var result = TemporaryFile.CreateBeside(fullOutput, FileAccess.Write, FileOptions.Asynchronous, mode);
+                await using var result = TemporaryFile.CreateBeside(fullOutput, FileAccess.Write, FileOptions.Asynchronous);
                 saved = result.Name;
-                // The umask applied at the create; File.Copy of 0.5.0 gave the mode of the source as it is.
-                if (mode is { } exact && !OperatingSystem.IsWindows())
-                    File.SetUnixFileMode(result.SafeFileHandle, exact);
                 await package.SaveToStreamAsync(result, cancellationToken).ConfigureAwait(false);
+                // Both files are private while they are written. The output gets the mode of the source as it is, as
+                // File.Copy of 0.5.0 gave it.
+                TemporaryFile.SetFinalMode(result, mode);
             }
             // The rename moves the name; it does not write through a link.
             File.Move(saved, fullOutput, overwrite: true);

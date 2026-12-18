@@ -1109,8 +1109,9 @@ public sealed class DbpfPackage : IMutablePackage
             // Write to temp file first. Fall back to the system temp folder when the package's folder does not
             // allow creating files (the package itself may still be writable). The file is opened one time, new, and
             // read back through the same stream (TemporaryFile.CreateBeside): an open by its path could go through a
-            // link that another user put there. In the system temp folder only the owner can read it (0600, as
-            // Path.GetTempFileName made it before).
+            // link that another user put there. It is private (0600), also in the system temp folder, as
+            // Path.GetTempFileName made it there before. It is copied back and never renamed, so it gets no other
+            // mode; a copy that a failed overwrite keeps stays private.
             try
             {
                 tempStream = TemporaryFile.CreateBeside(fullPath, FileAccess.ReadWrite, FileOptions.Asynchronous);
@@ -1118,7 +1119,7 @@ public sealed class DbpfPackage : IMutablePackage
             catch (UnauthorizedAccessException)
             {
                 tempStream = TemporaryFile.CreateBeside(Path.Combine(Path.GetTempPath(), Path.GetFileName(fullPath)),
-                    FileAccess.ReadWrite, FileOptions.Asynchronous, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                    FileAccess.ReadWrite, FileOptions.Asynchronous);
             }
             tmpFile = tempStream.Name;
             await SaveToStreamAsync(tempStream, progress, cancellationToken).ConfigureAwait(false);
@@ -1278,6 +1279,9 @@ public sealed class DbpfPackage : IMutablePackage
             await using (tempStream)
             {
                 await SaveToStreamAsync(tempStream, progress, cancellationToken).ConfigureAwait(false);
+                // Private while it is written; the new file gets the mode of a plain create, as the released
+                // SaveAsAsync gave it.
+                TemporaryFile.SetFinalMode(tempStream);
             }
             // The rename moves the name; it does not write through a link.
             File.Move(tmpFile, fullPath, overwrite: true);

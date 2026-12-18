@@ -675,4 +675,80 @@ public class UnpackPackTests
         File.GetUnixFileMode(output).Should().Be(mode);
         TempFilesIn(scratch.Root).Should().BeEmpty();
     }
+
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    private static UnixFileMode PlainMode(string folder)
+    {
+        string probe = Path.Combine(folder, "plain-probe");
+        using (File.Create(probe))
+        {
+        }
+        var mode = File.GetUnixFileMode(probe);
+        File.Delete(probe);
+        return mode;
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task WriteEditedCopy_BothTemporaryFilesArePrivate_AndTheOutputHasTheModeOfTheSource()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("a Unix mode");
+            return;
+        }
+        using var scratch = new Scratch();
+        string original = await TestPackages.CreateAsync(scratch.PathOf("p.package"), SampleResources(), SampleHeader);
+        const UnixFileMode Open = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead
+            | UnixFileMode.GroupWrite | UnixFileMode.OtherRead | UnixFileMode.OtherWrite;
+        File.SetUnixFileMode(original, Open);
+        string output = scratch.PathOf("out.package");
+        UnixFileMode[] during = [];
+
+        await TS4Tools.Cli.Commands.PackageFiles.WriteEditedCopyAsync(original, output, (package, _) =>
+        {
+            package.ReplaceResource(package.Find(StblKey)!, new byte[] { 9 });
+            during = [.. TempFilesIn(scratch.Root).Select(f => File.GetUnixFileMode(f))];
+            return Task.CompletedTask;
+        }, TestContext.Current.CancellationToken);
+
+        during.Should().Equal(TS4Tools.IO.TemporaryFile.PrivateMode);
+        File.GetUnixFileMode(output).Should().Be(Open, "File.Copy of 0.5.0 gave the output the mode of the source");
+        TempFilesIn(scratch.Root).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Pack_AndAsmEdit_GiveThePlainMode_ReplaceInPlaceKeepsTheMode()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("a Unix mode");
+            return;
+        }
+        using var scratch = new Scratch();
+        var plain = PlainMode(scratch.Root);
+        const UnixFileMode Mode640 = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead;
+        string original = await TestPackages.CreateAsync(scratch.PathOf("p.package"), SampleResources(), SampleHeader);
+        string dir = scratch.PathOf("work");
+        (await CliRunner.RunAsync("unpack", original, dir)).ExitCode.Should().Be(0);
+        string packed = scratch.PathOf("packed.package");
+        File.WriteAllBytes(packed, [0]);
+        File.SetUnixFileMode(packed, Mode640);
+
+        (await CliRunner.RunAsync("pack", dir, packed, "--force")).ExitCode.Should().Be(0);
+        File.GetUnixFileMode(packed).Should().Be(plain, "pack writes a new file, as the tool of main did");
+
+        File.SetUnixFileMode(original, Mode640);
+        string replacement = scratch.PathOf("new.bin");
+        await File.WriteAllBytesAsync(replacement, [7], TestContext.Current.CancellationToken);
+        (await CliRunner.RunAsync("replace", original, "220557DA:80000000:0123456789ABCDEF", replacement)).ExitCode.Should().Be(0);
+        File.GetUnixFileMode(original).Should().Be(Mode640, "a replace in place keeps the mode");
+
+        string machine = scratch.PathOf("a.jazz");
+        File.WriteAllBytes(machine, AsmCommandTests.Bytes(AsmCommandTests.Machine));
+        File.SetUnixFileMode(machine, Mode640);
+        (await CliRunner.RunAsync("asm", "rename-state", machine, "Wave", "Greet", "--no-tuning")).ExitCode.Should().Be(0);
+        File.GetUnixFileMode(machine).Should().Be(plain, "an asm edit writes a new file, as the tool of main did");
+        TempFilesIn(scratch.Root).Should().BeEmpty();
+    }
 }

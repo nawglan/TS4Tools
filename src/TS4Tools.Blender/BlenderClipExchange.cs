@@ -165,6 +165,9 @@ public static class BlenderClipExchange
                 await using var source = new FileStream(built, FileMode.Open, FileAccess.Read, FileShare.Read, 81920,
                     FileOptions.Asynchronous | FileOptions.SequentialScan);
                 await source.CopyToAsync(copy, cancellationToken).ConfigureAwait(false);
+                // Private while it is written; the output gets the mode of the file of Blender, as File.Copy gave it.
+                TemporaryFile.SetFinalMode(copy,
+                    OperatingSystem.IsWindows() ? null : File.GetUnixFileMode(source.SafeFileHandle));
             }
             File.Move(staged, target, overwrite: true);
             staged = null;

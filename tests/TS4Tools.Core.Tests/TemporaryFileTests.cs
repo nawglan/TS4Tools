@@ -130,4 +130,83 @@ public sealed class TemporaryFileTests : IDisposable
             (await package.GetResourceDataAsync(package.Find(key)!, TestContext.Current.CancellationToken)).ToArray().Should().Equal(4, 5);
         Directory.GetFiles(_dir).Should().Equal(path);
     }
+
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    private UnixFileMode PlainMode()
+    {
+        string probe = Path.Combine(_dir, "plain-probe");
+        using (File.Create(probe))
+        {
+        }
+        var mode = File.GetUnixFileMode(probe);
+        File.Delete(probe);
+        return mode;
+    }
+
+    [Fact]
+    public void CreateBeside_IsPrivate_AndSetFinalModeGivesThePlainOrTheExactMode()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("a Unix mode");
+            return;
+        }
+        var plain = PlainMode();
+        const UnixFileMode Open = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead
+            | UnixFileMode.GroupWrite | UnixFileMode.OtherRead | UnixFileMode.OtherWrite;
+
+        using (var first = TemporaryFile.CreateBeside(Path.Combine(_dir, "a.package")))
+        using (var second = TemporaryFile.CreateBeside(Path.Combine(_dir, "b.package")))
+        {
+            File.GetUnixFileMode(first.SafeFileHandle).Should().Be(TemporaryFile.PrivateMode);
+            TemporaryFile.SetFinalMode(first);
+            File.GetUnixFileMode(first.SafeFileHandle).Should().Be(plain);
+            TemporaryFile.SetFinalMode(second, Open);
+            File.GetUnixFileMode(second.SafeFileHandle).Should().Be(Open, "an exact mode is not changed by the umask");
+            TemporaryFile.TryDelete(first.Name);
+            TemporaryFile.TryDelete(second.Name);
+        }
+
+        Directory.GetFiles(_dir).Should().BeEmpty("the probe is gone");
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task Save_KeepsTheModeOfThePackage_AndItsTemporaryFileIsPrivate_SaveAsGivesThePlainMode()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("a Unix mode");
+            return;
+        }
+        var plain = PlainMode();
+        const UnixFileMode Mode640 = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead;
+        string path = Path.Combine(_dir, "p.package");
+        string other = Path.Combine(_dir, "other.package");
+        var key = new ResourceKey(0x220557DA, 0, 1);
+        await using (var package = DbpfPackage.CreateNew())
+        {
+            package.AddResource(key, new byte[] { 1, 2, 3 });
+            await package.SaveAsAsync(path, TestContext.Current.CancellationToken);
+        }
+        File.GetUnixFileMode(path).Should().Be(plain, "a new file of SaveAsAsync has the mode of a plain create");
+        File.SetUnixFileMode(path, Mode640);
+        File.WriteAllBytes(other, [0]);
+        File.SetUnixFileMode(other, Mode640);
+
+        UnixFileMode[] during = [];
+        await using (var package = await DbpfPackage.OpenAsync(path, readWrite: true, TestContext.Current.CancellationToken))
+        {
+            package.ReplaceResource(package.Find(key)!, new byte[] { 4, 5 });
+            package.BeforeOverwriteForTesting = () =>
+                during = [.. Directory.GetFiles(_dir, "*.tmp-*").Select(f => File.GetUnixFileMode(f))];
+            await package.SaveAsync(TestContext.Current.CancellationToken);
+            package.BeforeOverwriteForTesting = null;
+            await package.SaveAsAsync(other, TestContext.Current.CancellationToken);
+        }
+
+        during.Should().Equal(TemporaryFile.PrivateMode);
+        File.GetUnixFileMode(path).Should().Be(Mode640, "a save in place keeps the mode of the package");
+        File.GetUnixFileMode(other).Should().Be(plain, "SaveAsAsync replaces a file with a new one of the plain mode");
+    }
 }
