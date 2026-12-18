@@ -991,7 +991,9 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
     /// nothing. The row raises a change of this property in its place, and each ancestor row takes the value and
     /// raises it too, so that the grid, which listens to the top-level rows, can show it in its status line. A value
     /// write and a list command (<see cref="TryListEdit"/>) both set it. A write that was written ends it on the row
-    /// and on each row above it. The cell of the row still shows the value that was refused: issue #282.
+    /// and on each row above it. A text that does not parse as the type of the row sets it too. The cell of the row
+    /// learns of it from this property and shows the value of the row again (<see cref="RefusedWriteReset"/>, issue
+    /// #282).
     /// </remarks>
     public string? WriteError { get; private set; }
 
@@ -1128,6 +1130,11 @@ public class PropertyItem : INotifyPropertyChanged, IDisposable
         if (!CanWrite || value == null) return;
         if (TryParse(value, ValueType, out var converted))
             TrySetRawValue(converted);
+        else
+            // A text that does not parse is a refused write too: the grid says why, and the cell shows the value of
+            // the property again (RefusedWriteReset, issue #282). Before, the grid said nothing and the cell kept the
+            // text.
+            SetWriteError($"{Name}: \"{value}\" is not a value of type {GetSimpleTypeName(ValueType)}.");
     }
 
     /// <summary>

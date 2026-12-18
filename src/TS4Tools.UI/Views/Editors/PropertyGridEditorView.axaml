@@ -15,10 +15,12 @@
     </Design.DataContext>
 
     <UserControl.Resources>
+        <!-- RefusedWriteReset: a cell shows the value of its row again after the row refused a write (issue #282). -->
         <controls:PropertyCellTemplateSelector x:Key="PropertyCellSelector">
             <controls:PropertyCellTemplateSelector.DefaultTemplate>
                 <DataTemplate x:DataType="controls:PropertyItem">
                     <TextBox Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                             controls:RefusedWriteReset.IsEnabled="True"
                              Padding="4,1" MinHeight="22" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="12" />
                 </DataTemplate>
             </controls:PropertyCellTemplateSelector.DefaultTemplate>
@@ -30,12 +32,14 @@
             </controls:PropertyCellTemplateSelector.ReadOnlyTemplate>
             <controls:PropertyCellTemplateSelector.BooleanTemplate>
                 <DataTemplate x:DataType="controls:PropertyItem">
-                    <CheckBox IsChecked="{Binding BoolValue, Mode=TwoWay}" Padding="4,0" />
+                    <CheckBox IsChecked="{Binding BoolValue, Mode=TwoWay}" Padding="4,0"
+                              controls:RefusedWriteReset.IsEnabled="True" />
                 </DataTemplate>
             </controls:PropertyCellTemplateSelector.BooleanTemplate>
             <controls:PropertyCellTemplateSelector.EnumTemplate>
                 <DataTemplate x:DataType="controls:PropertyItem">
                     <ComboBox ItemsSource="{Binding EnumNames}" SelectedItem="{Binding EnumName, Mode=TwoWay}"
+                              controls:RefusedWriteReset.IsEnabled="True"
                               MinWidth="160" Padding="4,1" />
                 </DataTemplate>
             </controls:PropertyCellTemplateSelector.EnumTemplate>
