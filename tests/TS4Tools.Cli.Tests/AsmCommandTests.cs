@@ -1,5 +1,4 @@
 using AwesomeAssertions;
-using TS4Tools.IO;
 using TS4Tools.Wrappers;
 using Xunit;
 
@@ -1157,15 +1156,15 @@ public class AsmCommandTests
     [Fact]
     public async Task Edit_OfAFileWithANameOf255Bytes_Works()
     {
-        // 0.5.0 wrote the edit under "<file>.tmp-" and 32 digits, 37 bytes longer, which failed from 219 bytes.
+        // The temporary name beside the file is cut to fit the 255 bytes of a file name.
         using var scratch = new Scratch();
-        string file = scratch.PathOf(new string('m', 250) + ".jazz");
+        string file = FileSystemTestSetups.LongNameOrSkip(scratch.Root, new string('m', 250) + ".jazz");
         File.WriteAllBytes(file, Bytes(Machine));
 
         var run = await CliRunner.RunAsync("asm", "rename-state", file, "Wave", "Greet", "--no-tuning");
 
         run.ExitCode.Should().Be(0, run.Out + run.Err);
         Encoding.UTF8.GetString(File.ReadAllBytes(file)).Should().Contain("<State name=\"Greet\"");
-        Directory.GetFiles(scratch.Root, TemporaryFile.SearchPattern).Should().BeEmpty();
+        Directory.GetFiles(scratch.Root, "*.tmp-*").Should().BeEmpty();
     }
 }

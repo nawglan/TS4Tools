@@ -1095,8 +1095,9 @@ public sealed class DbpfPackage : IMutablePackage
         // Write to a temp file first, then copy back
         // Source: s4pi/Package/Package.cs lines 64-79
         string fullPath = Path.GetFullPath(FilePath);
-        // A short name beside the package, so that a long package name still fits (TemporaryFile).
-        string tmpFile = TemporaryFile.Beside(fullPath);
+        // "<package>.tmp-xxxxxxxx", cut when the package name is long (TemporaryFile). Null until this run made it,
+        // so that the cleanup deletes only a file of this run.
+        string? tmpFile = null;
         FileStream? fs = _stream as FileStream;
         bool locked = false;
         bool streamLocked = false;
@@ -1109,7 +1110,8 @@ public sealed class DbpfPackage : IMutablePackage
             FileStream tempStream;
             try
             {
-                tempStream = new FileStream(tmpFile, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
+                tmpFile = TemporaryFile.CreateBeside(fullPath);
+                tempStream = new FileStream(tmpFile, FileMode.Truncate, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
             }
             catch (UnauthorizedAccessException)
             {
@@ -1197,9 +1199,7 @@ public sealed class DbpfPackage : IMutablePackage
                 _streamLock.Release();
 
             if (!keepTemp)
-            {
-                try { File.Delete(tmpFile); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* Ignore cleanup errors */ }
-            }
+                TemporaryFile.TryDelete(tmpFile);
         }
     }
 
@@ -1255,12 +1255,13 @@ public sealed class DbpfPackage : IMutablePackage
 
         // Write next to the target and move into place, so a failure or cancel never destroys an existing file
         // (legacy Package.cs lines 155-160 truncates the target first).
-        // A short name beside the package, so that a long package name still fits (TemporaryFile).
-        string tmpFile = TemporaryFile.Beside(fullPath);
+        // "<file>.tmp-xxxxxxxx", cut when the name is long (TemporaryFile). It is made new, so it is a file of this run.
+        string tmpFile;
         FileStream tempStream;
         try
         {
-            tempStream = new FileStream(tmpFile, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
+            tmpFile = TemporaryFile.CreateBeside(fullPath);
+            tempStream = new FileStream(tmpFile, FileMode.Truncate, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
         }
         catch (UnauthorizedAccessException ex)
         {

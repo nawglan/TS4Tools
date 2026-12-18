@@ -1,5 +1,4 @@
 using AwesomeAssertions;
-using TS4Tools.IO;
 using TS4Tools.Package;
 using Xunit;
 
@@ -397,7 +396,7 @@ public class UnpackPackTests
         lines[0].Should().StartWith("220557DA 80000000 0123456789ABCDEF STBL 4000 0x5A42");
     }
 
-    private static string[] TempFilesIn(string dir) => Directory.GetFiles(dir, TemporaryFile.SearchPattern);
+    private static string[] TempFilesIn(string dir) => Directory.GetFiles(dir, "*.tmp-*");
 
     [Fact]
     public async Task Replace_Output_Force_OverwritesExistingOutput_AndLeavesNoTempFile()
@@ -620,12 +619,13 @@ public class UnpackPackTests
     [Fact]
     public async Task Replace_ToAnOutputNameOf255Bytes_Works()
     {
-        // 0.5.0 wrote the copy under "<output>.tmp-xxxxxxxx", 13 bytes longer, which failed from 243 bytes.
+        // 0.5.0 wrote the copy under "<output>.tmp-xxxxxxxx" and saved it under a second such name, 26 bytes longer,
+        // which failed from 230 bytes. The temporary name is now cut to fit.
         using var scratch = new Scratch();
         string original = await TestPackages.CreateAsync(scratch.PathOf("p.package"), SampleResources(), SampleHeader);
         string replacement = scratch.PathOf("new.bin");
         await File.WriteAllBytesAsync(replacement, [7, 8, 9], TestContext.Current.CancellationToken);
-        string output = scratch.PathOf(new string('o', 247) + ".package");
+        string output = FileSystemTestSetups.LongNameOrSkip(scratch.Root, new string('o', 247) + ".package");
 
         var run = await CliRunner.RunAsync("replace", original, "220557DA:80000000:0123456789ABCDEF", replacement, "--output", output);
 
@@ -640,7 +640,7 @@ public class UnpackPackTests
     {
         using var scratch = new Scratch();
         string original = await TestPackages.CreateAsync(scratch.PathOf("p.package"), SampleResources(), SampleHeader);
-        string output = scratch.PathOf(new string('o', 247) + ".package");
+        string output = scratch.PathOf("out.package");
 
         var write = () => TS4Tools.Cli.Commands.PackageFiles.WriteEditedCopyAsync(original, output,
             (_, _) => throw new IOException("simulated failure"), TestContext.Current.CancellationToken);

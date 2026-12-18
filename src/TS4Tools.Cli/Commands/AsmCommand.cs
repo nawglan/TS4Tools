@@ -1467,8 +1467,9 @@ internal static class AsmCommand
     private static async Task WriteFileAsync(string path, byte[] data, CancellationToken ct)
     {
         // A temporary file next to the target, then a rename: a failure leaves the target as it was.
-        // A short name beside the target, so that a long file name still fits.
-        string temp = TemporaryFile.Beside(path);
+        // The temporary file is made new (never an existing file or link), so the cleanup deletes only a file of this
+        // run, and a failed cleanup does not hide the first error. Its name is cut when the file name is long.
+        string temp = TemporaryFile.CreateBeside(path);
         try
         {
             await File.WriteAllBytesAsync(temp, data, ct).ConfigureAwait(false);
@@ -1476,8 +1477,7 @@ internal static class AsmCommand
         }
         finally
         {
-            if (File.Exists(temp))
-                File.Delete(temp);
+            TemporaryFile.TryDelete(temp);
         }
     }
 }

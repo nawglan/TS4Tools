@@ -91,4 +91,26 @@ internal static class FileSystemTestSetups
     /// <param name="tail">The names after the last link.</param>
     public static string PathOverLinkLimit(string root, string linkName, params string[] tail) =>
         Path.Join([root, .. Enumerable.Repeat(linkName, LinksOverTheLimit), .. tail]);
+
+    /// <summary>
+    /// <paramref name="name"/> in <paramref name="folder"/>, after a check that the file system takes it: a test of a
+    /// long file name (255 bytes) skips on a file system with a shorter limit (eCryptfs: 143 bytes) or a path that is
+    /// too long. The file is created and removed again.
+    /// </summary>
+    public static string LongNameOrSkip(string folder, string name)
+    {
+        string path = Path.Combine(folder, name);
+        try
+        {
+            using (File.Create(path))
+            {
+            }
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Assert.Skip($"the file system does not take a file name of {name.Length} characters here: {ex.GetType().Name}");
+        }
+        return path;
+    }
 }

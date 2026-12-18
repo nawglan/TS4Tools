@@ -1,5 +1,4 @@
 using AwesomeAssertions;
-using TS4Tools.IO;
 using TS4Tools.Package;
 using Xunit;
 
@@ -248,7 +247,7 @@ public sealed class PackageSaveProgressTests : IDisposable
 
         await save.Should().ThrowAsync<InvalidOperationException>();
         (await ReadWhileOpenAsync(path)).Should().Equal(before);
-        Directory.GetFiles(_tempDir, TemporaryFile.SearchPattern).Should().BeEmpty("the temporary file is removed");
+        Directory.GetFiles(_tempDir, "*.tmp-*").Should().BeEmpty("the temporary file is removed");
         package.IsDirty.Should().BeTrue();
     }
 
@@ -265,7 +264,7 @@ public sealed class PackageSaveProgressTests : IDisposable
 
         recorder.Of(PackageSavePhase.ReplacingFile).Should().ContainSingle("reporting stops after the reporter failed");
         package.IsDirty.Should().BeFalse();
-        Directory.GetFiles(_tempDir, TemporaryFile.SearchPattern).Should().BeEmpty();
+        Directory.GetFiles(_tempDir, "*.tmp-*").Should().BeEmpty();
         await using var reopened = await DbpfPackage.OpenAsync(path);
         reopened.ResourceCount.Should().Be(5);
         (await reopened.GetResourceDataAsync(reopened.Find(new ResourceKey(TypeA, 0, 3))!)).ToArray().Should().Equal(replacement);

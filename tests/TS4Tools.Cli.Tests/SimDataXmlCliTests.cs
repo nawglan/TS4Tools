@@ -317,6 +317,58 @@ public class SimDataXmlCliTests
         err.Should().Contain("Extracted ");
     }
 
+    [Fact]
+    public async Task Extract_ToDevStdout_WritesTheDataToTheStandardOutputStream_AndTheLineToStderr()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "/dev/stdout is a path of Linux and macOS");
+        using var scratch = new Scratch();
+
+        // The data goes to the stream of the run, not to a new open of the path /dev/stdout (which would be the
+        // standard output of the test host).
+        var run = await CliRunner.RunAsync("extract", await SamplePackageAsync(scratch), KeyText, "/dev/stdout");
+
+        run.ExitCode.Should().Be(0, run.Err);
+        run.Data.Should().Equal(SampleData);
+        run.Out.Should().BeEmpty();
+        run.Err.Should().StartWith("Extracted ");
+    }
+
+    [Theory]
+    [InlineData(">")]
+    [InlineData(">>")]
+    [InlineData("> FILE 2>&1")]
+    [InlineData(">> FILE 2>&1")]
+    public async Task Extract_ToDevStdout_WithARedirectOfTheShell_KeepsAllData(string redirect)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "a redirect of sh");
+        using var scratch = new Scratch();
+        string package = await SamplePackageAsync(scratch);
+        string outFile = scratch.PathOf("out.bin");
+        byte[] earlier = Encoding.ASCII.GetBytes("earlier content\n");
+        await File.WriteAllBytesAsync(outFile, earlier, TestContext.Current.CancellationToken);
+        string shell = redirect.Contains("FILE", StringComparison.Ordinal)
+            ? redirect.Replace("FILE", "\"$4\"", StringComparison.Ordinal)
+            : redirect + " \"$4\"";
+
+        var run = await ChildProcess.RunAsync("sh",
+            ["-c", "exec \"$0\" \"$1\" extract \"$2\" \"$3\" /dev/stdout " + shell, ChildProcess.Host, ChildProcess.Tool, package, KeyText, outFile]);
+
+        run.ExitCode.Should().Be(0, run.Err);
+        byte[] expected = redirect.StartsWith(">>", StringComparison.Ordinal) ? [.. earlier, .. SampleData] : SampleData;
+        byte[] content = await File.ReadAllBytesAsync(outFile, TestContext.Current.CancellationToken);
+        if (redirect.EndsWith("2>&1", StringComparison.Ordinal))
+        {
+            // The lines of stderr follow the data, in order, with nothing lost.
+            content.Take(expected.Length).Should().Equal(expected);
+            Encoding.UTF8.GetString(content.AsSpan(expected.Length)).Should().StartWith("Extracted ").And.EndWith("to /dev/stdout\n");
+        }
+        else
+        {
+            content.Should().Equal(expected);
+            run.Err.Should().StartWith("Extracted ");
+        }
+    }
+
     [Theory]
     [InlineData("/dev/stdout")]
     [InlineData("/dev/fd/1")]
@@ -443,6 +495,7 @@ public class SimDataXmlCliTests
         string package = await TestPackages.CreateAsync(scratch.PathOf("in.package"), [new TestResource(key, Encoding.UTF8.GetBytes(xml))]);
         string outDir = scratch.PathOf("out");
         Directory.CreateDirectory(outDir);
+        FileSystemTestSetups.LongNameOrSkip(outDir, new string('b', 255));
 
         var (exitCode, _, err) = await ChildProcess.RunToolAsync(outDir, "extract", package, "6017E896:00000000:0000000000002027", "--use-s4s-filenames");
 

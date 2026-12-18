@@ -657,26 +657,26 @@ internal static class BlenderCommand
             return output;
         if (!Directory.Exists(folder))
             throw new CliException($"the folder of the output does not exist: {folder}");
-        // The output is written under a temporary name in its folder (TemporaryFile, a short name that does not depend
-        // on the name of the output) and renamed, so the folder must take a new file with that name. A new output must
-        // also have a name that the folder takes. The probes are empty and are deleted when they close.
-        string fullOutput = Path.GetFullPath(output);
-        string[] probes = File.Exists(fullOutput) ? [TemporaryFile.Beside(fullOutput)] : [TemporaryFile.Beside(fullOutput), fullOutput];
-        foreach (string probe in probes)
+        // A name that no file can have is refused here, by its length, and not by an attempt to create it: another
+        // run could write that output in the meantime. The limit is 255 UTF-8 bytes (255 UTF-16 units on Windows).
+        string name = Path.GetFileName(Path.GetFullPath(output));
+        if ((OperatingSystem.IsWindows() ? name.Length : Encoding.UTF8.GetByteCount(name)) > 255)
+            throw new CliException($"the name of the output is too long: {Path.GetFileName(output)}");
+        // The output is written under a temporary name in its folder ("<output>.tmp-xxxxxxxx", cut to fit a file name;
+        // TemporaryFile) and renamed, so the folder must take a new file with that name. The probe is empty and is
+        // deleted when it closes.
+        try
         {
-            try
-            {
-                using var stream = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1,
-                    FileOptions.DeleteOnClose);
-            }
-            catch (PathTooLongException)
-            {
-                throw new CliException($"the name of the output is too long: {Path.GetFileName(output)}");
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                throw new CliException($"the folder of the output cannot be written: {folder} ({context.Redactor.Redact(ex.Message)})");
-            }
+            using var stream = new FileStream(TemporaryFile.Beside(output), FileMode.CreateNew, FileAccess.Write,
+                FileShare.None, 1, FileOptions.DeleteOnClose);
+        }
+        catch (PathTooLongException)
+        {
+            throw new CliException($"the path of the output is too long: {output}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new CliException($"the folder of the output cannot be written: {folder} ({context.Redactor.Redact(ex.Message)})");
         }
         return output;
     }
@@ -712,7 +712,7 @@ internal static class BlenderCommand
     {
         var timeout = ParseTimeout(args);
         CheckListPaths(args, "--rigs");
-        // One temporary name: the built .blend is copied beside the output and renamed.
+        // The built .blend is copied to a temporary name beside the output and renamed.
         return (timeout, CheckOutput(output, args, context));
     }
 

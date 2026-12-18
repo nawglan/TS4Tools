@@ -65,8 +65,7 @@ public static class AsmOverrideWriter
             return AsmOverrideOutcome.RefusedGameFolder;
 
         bool exists = File.Exists(target);
-        // A short name beside the target, so that a long file name still fits.
-        string temp = TemporaryFile.Beside(target);
+        string? temp = null;
         try
         {
             // The package is open for writing only so that it can be changed in memory: the file is never written
@@ -87,7 +86,10 @@ public static class AsmOverrideWriter
                         package.AddResource(key, data);
                 }
 
-                await using var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
+                // Made new (never an existing file or link), so the cleanup deletes only a file of this run. The name
+                // is cut when the target name is long (TemporaryFile).
+                temp = TemporaryFile.CreateBeside(target);
+                await using var stream = new FileStream(temp, FileMode.Truncate, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
                 await package.SaveToStreamAsync(stream, cancellationToken).ConfigureAwait(false);
             }
             // A new file that appeared meanwhile is not replaced: the move then throws.
@@ -96,14 +98,8 @@ public static class AsmOverrideWriter
         }
         finally
         {
-            try
-            {
-                if (File.Exists(temp)) File.Delete(temp);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // The temporary file is not the target; the outcome stays.
-            }
+            // The temporary file is not the target; a failed delete does not change the outcome.
+            TemporaryFile.TryDelete(temp);
         }
     }
 }

@@ -1116,7 +1116,8 @@ not read. `FromClip` refuses a rig that is not in the clear format. `BlendConten
 options and the result of `ApplyTo` have.
 `BuildAsync` throws `ArgumentException` for an animation whose tick is not 1/30 second, and `InvalidDataException` for
 a value that the exchange file cannot hold. It copies the built file to a temporary name beside the target
-(`.ts4tools-xxxxxxxx.tmp`) and renames it, so a failed run or a failed copy leaves an existing file as it was. A `BlenderScriptException` has `TimedOut` set
+(`<target>.tmp-xxxxxxxx`, the part of the target name cut when the whole name would have more than 255 bytes) and
+renames it, so a failed run or a failed copy leaves an existing file as it was. A `BlenderScriptException` has `TimedOut` set
 when Blender did not finish within the time limit.
 
 #### Rules of the exchange
@@ -1214,9 +1215,11 @@ Blender keeps), so a file from `Write` can always be read back. The message name
   under the name that `unpack --use-s4s-filenames` gives the resource, and a file that has that name already is not
   overwritten; a failed write removes the file that it made. A `<file>` that you name is written in place, as 0.5.0
   wrote it, so a pipe and a symbolic link work, and an existing file keeps its mode. When `<file>` is the standard
-  output (`/dev/stdout`, `/dev/fd/1`, `/proc/self/fd/1`, or a symbolic link to one of them), the line "Extracted ..."
-  goes to stderr, so that stdout holds the data only, also when it is redirected to a file. Do not give
-  `/dev/stderr`: the `warning:` and `note:` lines go there too and mix with the data. An existing `<file>` is overwritten. A SimData resource follows the rule of `unpack`: S4S XML when that XML gives back the same bytes, else binary with a `note:` line.
+  output (`/dev/stdout`, `/dev/fd/1`, `/proc/self/fd/1`, or a symbolic link to one of them), the tool writes the data
+  to its standard output and does not open the path, and the line "Extracted ..." goes to stderr. So stdout holds the
+  data only, and `>`, `>>` and a pipe work. With `2>&1` into one file, the lines of stderr (a `warning:` line and the
+  "Extracted" line) follow the data. Do not give `/dev/stderr`: the `warning:` lines go there too and mix with the
+  data. An existing `<file>` is overwritten. A SimData resource follows the rule of `unpack`: S4S XML when that XML gives back the same bytes, else binary with a `note:` line.
 - `ts4tools replace <package> <key> <file> [--output <package>]` swaps one resource's bytes for the file. A SimData file that holds XML text is converted to binary, and a `note:` line says so. Without `--output` it edits `<package>` in place. Always pass `--output` for anything that is not your own scratch copy.
 
 ### hash

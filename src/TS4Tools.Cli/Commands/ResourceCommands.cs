@@ -72,10 +72,20 @@ internal static class ResourceCommands
             // S4S name can have the 255 bytes that a file system takes, and a longer temporary name would fail.
             await WriteNewFileAsync(file, data, context.CancellationToken).ConfigureAwait(false);
         }
+        else if (NamesStandardOutput(file))
+        {
+            // The data goes to the standard output stream of the process, not to a new open of the path: a new open
+            // of a redirected file starts at offset 0 and truncates it, so ">>" lost the earlier content and "2>&1"
+            // let the lines of stderr overwrite the data. Nothing else of this command writes to Out.
+            await context.Out.FlushAsync(context.CancellationToken).ConfigureAwait(false);
+            var stdout = context.StandardOutput ?? Console.OpenStandardOutput();
+            await stdout.WriteAsync(data, context.CancellationToken).ConfigureAwait(false);
+            await stdout.FlushAsync(context.CancellationToken).ConfigureAwait(false);
+        }
         else
         {
-            // A file that the user names is written as the released tool wrote it: in place, so that a device
-            // (/dev/stdout), a pipe, a symbolic link, and the mode, owner and hard links of an existing file work.
+            // A file that the user names is written as the released tool wrote it: in place, so that a pipe, a
+            // symbolic link, and the mode, owner and hard links of an existing file work.
             await using var fs = new FileStream(file, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true);
             await fs.WriteAsync(data, context.CancellationToken).ConfigureAwait(false);
         }
@@ -83,9 +93,7 @@ internal static class ResourceCommands
             context.Warn($"{KeyFormat.Compact(key)}: damaged zlib stream, {read.Repair.Describe()}");
         if (binaryReason is not null)
             context.Err.WriteLine($"note: the SimData keeps the data of the package (.SimData.data): {binaryReason}");
-        // When the data went to the standard output, the line goes to stderr: on stdout it would follow the data in a
-        // pipe, and when stdout is a file it would overwrite the start of the data, because the file was opened again
-        // at its start.
+        // When the data went to the standard output, the line goes to stderr, so that stdout holds the data only.
         var done = NamesStandardOutput(file) ? (TextWriter)context.Err : context.Out;
         done.WriteLine($"Extracted {KeyFormat.Compact(key)} ({data.Length:N0} bytes) to {file}");
         return ExitCodes.Success;

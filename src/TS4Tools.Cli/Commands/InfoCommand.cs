@@ -100,11 +100,12 @@ internal static class PackageFiles
         Func<string, CancellationToken, Task> edit, CancellationToken cancellationToken)
     {
         string fullOutput = Path.GetFullPath(output);
-        // A short name beside the output, so that a long output name still fits.
-        string temp = TemporaryFile.Beside(fullOutput);
+        // The temporary file is made new (never an existing file or link) before the copy, so the cleanup below deletes
+        // only a file of this run. Its name is cut when the output name is long (TemporaryFile).
+        string temp = TemporaryFile.CreateBeside(fullOutput);
         try
         {
-            File.Copy(source, temp);
+            File.Copy(source, temp, overwrite: true);
             // The copy inherits a read-only source's attributes; the copy itself must be writable.
             File.SetAttributes(temp, File.GetAttributes(temp) & ~FileAttributes.ReadOnly);
             await edit(temp, cancellationToken).ConfigureAwait(false);
@@ -112,8 +113,7 @@ internal static class PackageFiles
         }
         finally
         {
-            try { if (File.Exists(temp)) File.Delete(temp); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* best effort */ }
+            TemporaryFile.TryDelete(temp);
         }
     }
 

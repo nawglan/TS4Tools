@@ -27,7 +27,9 @@ internal sealed class Scratch : IDisposable
     }
 }
 
-internal sealed record CliRun(int ExitCode, string Out, string Err);
+/// <summary>The result of a run. <paramref name="Data"/> is what the run wrote to its standard output as bytes
+/// (<c>extract</c> to <c>/dev/stdout</c>), after the text of <paramref name="Out"/>.</summary>
+internal sealed record CliRun(int ExitCode, string Out, string Err, byte[]? Data = null);
 
 internal static class CliRunner
 {
@@ -64,9 +66,10 @@ internal static class CliRunner
     {
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
+        using var data = new MemoryStream();
         int code = await CliApp.RunAsync(args, stdout, stderr, redactor, tuningCache: cache,
-            tuningCacheProblem: tuningCacheProblem);
-        return new CliRun(code, stdout.ToString(), stderr.ToString());
+            tuningCacheProblem: tuningCacheProblem, standardOutput: data);
+        return new CliRun(code, stdout.ToString(), stderr.ToString(), data.ToArray());
     }
 }
 

@@ -498,12 +498,17 @@ Wrappers (`TS4Tools.Wrappers`), the SimData writer and text resources whose byte
   showed nothing. The next edit that the grid writes, and a change of the resource from outside the grid, show the
   row count again.
 
-- `replace --output`, the `asm` edits, `blender export`, `blender export-rig`, `blender import`, and a save of a package
-  (`DbpfPackage.SaveAsync`, `SaveAsAsync`, and the application) write to a temporary file named
-  `.ts4tools-xxxxxxxx.tmp` in the folder of the output, and rename it. 0.5.0 named it `<output>.tmp-xxxxxxxx` (the
-  `asm` edits with 32 digits), so an output name of 243 to 255 bytes (from 219 bytes for `asm`) failed with an
-  error. A run that is killed can leave a file with the new name: delete it. `blender` no longer refuses an output
-  name because its temporary name would be too long.
+Command-line tool (`ts4tools`) and package writer (`DbpfPackage`), output files:
+
+- `pack`, `replace` and a save of a package (`DbpfPackage.SaveAsync` and `SaveAsAsync`, which the application uses)
+  write to a temporary file `<output>.tmp-xxxxxxxx` beside the output and rename it, as 0.5.0 did. When that name
+  would have more than 255 bytes, the part of the output name is cut at a character so that the name fits. 0.5.0
+  failed with an error for an output name of 243 to 255 bytes, and `replace --output` from 230 bytes, because it
+  saves its copy under a second temporary name.
+- `extract` writes the resource to its own standard output when `<file>` is `/dev/stdout`, `/dev/fd/1`,
+  `/proc/self/fd/1` or a symbolic link to one of them, and writes the line "Extracted ..." to stderr. 0.5.0 opened the
+  path again and wrote the line to stdout. So with stdout redirected to a file, the line overwrote the start of the
+  data, `>>` lost the earlier content of the file, and with `2>&1` the lines of stderr overwrote the data.
 
 ### Additions
 
@@ -521,9 +526,6 @@ Command-line tool (`ts4tools`), Sims 4 Studio (S4S) file names:
 - `extract --use-s4s-filenames` makes `<file>` optional and writes the resource under the same name in the current
   directory. It does not overwrite a file that has that name. It follows the same rule for SimData as `unpack`, and its
   `note:` line gives the reason when the SimData stays binary. A failed write of that name leaves no file.
-- `extract` writes the line "Extracted ..." to stderr when `<file>` is the standard output (`/dev/stdout`, `/dev/fd/1`,
-  `/proc/self/fd/1`, or a symbolic link to one of them). 0.5.0 wrote it to stdout, so with stdout redirected to a file
-  the line overwrote the start of the data.
 - `pack` reads S4S names with no flag, and a `<key>` argument accepts them. 0.5.0 skipped such a file in `resources/`
   with a warning, and now `pack` adds it.
 - `pack` warns when two files that are not in the manifest give the same key and the same `.<n>`, for example a file

@@ -1,5 +1,4 @@
 using AwesomeAssertions;
-using TS4Tools.IO;
 using TS4Tools.Blender;
 using TS4Tools.Blender.Tests;
 using TS4Tools.Cli.Commands;
@@ -425,7 +424,7 @@ public class BlenderCommandTests
             .And.Contain("  working on it", "the last lines of Blender show where it was")
             .And.Contain("  use --timeout <seconds> for a longer limit (1 to 86400)");
         File.Exists(output).Should().BeFalse();
-        Directory.GetFiles(scratch.Root, TemporaryFile.SearchPattern).Should().BeEmpty();
+        Directory.GetFiles(scratch.Root, "*.tmp-*").Should().BeEmpty();
     }
 
     [Fact]
@@ -771,13 +770,12 @@ public class BlenderCommandTests
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task OutputNameOf255Bytes_PassesTheCheckOfTheOutput(string action)
     {
-        // The temporary name is short and does not grow with the output name, so the longest name of a file is a
-        // valid output. 0.5.0 refused a name from 243 bytes (from 229 for import). The run then stops at the missing
-        // Blender, which comes after the check of the output.
+        // The temporary name is cut to fit, so the longest name of a file is a valid output. The run then stops at the
+        // missing Blender, which comes after the check of the output.
         Assert.SkipWhen(OperatingSystem.IsWindows(), "the limit of a file name is the one of Linux and macOS");
         using var scratch = new Scratch();
         var package = await ClipPackageAsync(scratch.PathOf("clip.package"), "a_test", withRig: true);
-        string output = scratch.PathOf(new string('n', 249) + ".blend");
+        string output = FileSystemTestSetups.LongNameOrSkip(scratch.Root, new string('n', 249) + ".blend");
         File.WriteAllBytes(scratch.PathOf("in.blend"), [1]);
 
         var run = action switch
@@ -790,7 +788,7 @@ public class BlenderCommandTests
 
         run.ExitCode.Should().Be(ExitCodes.Failure);
         run.Err.Should().NotContain("too long").And.NotContain("cannot be written").And.Contain("/no/such/blender");
-        Directory.GetFiles(scratch.Root, TemporaryFile.SearchPattern).Should().BeEmpty();
+        Directory.GetFiles(scratch.Root, "*.tmp-*").Should().BeEmpty();
         File.Exists(output).Should().BeFalse();
     }
 
@@ -809,7 +807,7 @@ public class BlenderCommandTests
         run.ExitCode.Should().Be(ExitCodes.Failure);
         run.Err.Should().StartWith("error: the name of the output is too long: ").And.NotContain("cannot be written")
             .And.NotContain("Blender");
-        Directory.GetFiles(scratch.Root, TemporaryFile.SearchPattern).Should().BeEmpty();
+        Directory.GetFiles(scratch.Root, "*.tmp-*").Should().BeEmpty();
     }
 
     [Fact]

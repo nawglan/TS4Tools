@@ -62,7 +62,8 @@ internal static class Program
         {
             // The tuning cache of 'asm' is in the cache folder of the user (TS4TOOLS_CACHE_DIR names another one).
             exitCode = await CliApp.RunAsync(args, stdout, stderr, redactor,
-                new AsmTuningCache(AsmTuningCache.DefaultFolder()), AsmTuningCache.FolderVariableProblem(), cts.Token).ConfigureAwait(false);
+                new AsmTuningCache(AsmTuningCache.DefaultFolder()), AsmTuningCache.FolderVariableProblem(),
+                stdout.BaseStream, cts.Token).ConfigureAwait(false);
         }
         finally
         {

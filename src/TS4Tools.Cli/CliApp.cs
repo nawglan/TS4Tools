@@ -40,6 +40,14 @@ internal sealed record CliContext(TextWriter Out, RedactingTextWriter Err, Cance
     /// </summary>
     public string? TuningCacheProblem { get; init; }
 
+    /// <summary>
+    /// The byte stream below <see cref="Out"/>, for data that is not text: <c>extract</c> writes a resource there when
+    /// its <c>&lt;file&gt;</c> is the standard output. The program gives the stream of its standard output; null means
+    /// the standard output of the process. A writer of it flushes <see cref="Out"/> first and the stream after, so
+    /// that text and data keep their order.
+    /// </summary>
+    public Stream? StandardOutput { get; init; }
+
     public void Warn(string message) => Err.WriteLine("warning: " + message);
 }
 
@@ -111,16 +119,18 @@ internal static class CliApp
     /// <paramref name="stdout"/> gets the normal output as it is. <paramref name="tuningCache"/> is the cache of
     /// 'asm' (<see cref="CliContext.TuningCache"/>); without it the run has no cache.
     /// <paramref name="tuningCacheProblem"/> is <see cref="CliContext.TuningCacheProblem"/>.
+    /// <paramref name="standardOutput"/> is <see cref="CliContext.StandardOutput"/>.
     /// </summary>
     public static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr,
         PathRedactor redactor, AsmTuningCache? tuningCache = null, string? tuningCacheProblem = null,
-        CancellationToken cancellationToken = default)
+        Stream? standardOutput = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(redactor);
         var context = CreateContext(stdout, stderr, redactor, cancellationToken) with
         {
             TuningCache = tuningCache ?? AsmTuningCache.None,
             TuningCacheProblem = tuningCacheProblem,
+            StandardOutput = standardOutput,
         };
         try
         {

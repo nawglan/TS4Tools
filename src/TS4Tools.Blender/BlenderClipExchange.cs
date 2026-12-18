@@ -142,8 +142,7 @@ public static class BlenderClipExchange
                 nameof(animation));
         }
         var target = Path.GetFullPath(blendPath);
-        // A short name beside the target, so that a long file name still fits.
-        var staged = TemporaryFile.Beside(target);
+        string? staged = null;
 
         var folder = Directory.CreateTempSubdirectory("ts4tools-blend-build-");
         try
@@ -157,21 +156,17 @@ public static class BlenderClipExchange
 
             if (!File.Exists(built))
                 throw new BlenderScriptException("Blender finished but wrote no .blend file.");
-            // The copy can fail half way; the rename inside one folder cannot leave half a file.
-            File.Copy(built, staged);
+            // The copy can fail half way; the rename inside one folder cannot leave half a file. The temporary file is
+            // made new (never an existing file or link) before the copy, so the cleanup deletes only a file of this run.
+            staged = TemporaryFile.CreateBeside(target);
+            File.Copy(built, staged, overwrite: true);
             File.Move(staged, target, overwrite: true);
         }
         finally
         {
             DeleteFolder(folder);
-            try
-            {
-                File.Delete(staged);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // Best effort: the file is gone after a rename, and is a leftover beside the target after a failure.
-            }
+            // Best effort: the file is gone after a rename, and is a leftover beside the target after a failure.
+            TemporaryFile.TryDelete(staged);
         }
     }
 
