@@ -135,8 +135,8 @@ public class SimDataWriterRealDataTests(ITestOutputHelper output)
                 }
             }
 
-            // One edit for each type that the resource has: the last row of the first table with rows, where a write
-            // that is too long reaches the next table.
+            // One edit for each type that the resource has, in the first table that has a column of the type: the last
+            // row, where a write that is too long reaches the next table.
             var done = new HashSet<uint>();
             foreach (var table in resource.Tables)
             {
