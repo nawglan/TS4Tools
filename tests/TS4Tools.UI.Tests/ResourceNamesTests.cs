@@ -690,7 +690,7 @@ public sealed class ResourceNamesTests : IDisposable
         Volatile.Read(ref parsed).Should().Be(1, "the parse stopped after the resource that ran when the close came");
     });
 
-    // Review round 6 of #294: index entries that all point at the same bytes.
+    // Review rounds 6 and 7 of #294: the limits of the name read against index entries that share their bytes.
 
     /// <summary>
     /// Writes a package file with the resource <paramref name="chunkKey"/> (its data <paramref name="chunk"/>, stored
@@ -703,27 +703,14 @@ public sealed class ResourceNamesTests : IDisposable
         var package = DbpfPackage.CreateNew();
         package.AddResource(chunkKey, chunk);
         for (int i = 0; i < aliases; i++)
-            package.AddResource(new ResourceKey(TuningType, 0, 0xA0000 + (ulong)i), new byte[] { (byte)'x' });
+            package.AddResource(new ResourceKey(TuningType, 0, 0xA0000 + (ulong)i), new byte[] { (byte)'x' }, rejectDuplicates: false);
         package.AddResource(Tuning, "<I n=\"mod:Buff_Happy\" />"u8.ToArray());
         var path = await WritePackageFileAsync(package);
 
         var bytes = await File.ReadAllBytesAsync(path);
-        int index = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(64));
-        uint indexType = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(index));
-        int shared = System.Numerics.BitOperations.PopCount(indexType & 7);
-        int entrySize = 32 - 4 * shared;
-        int first = index + 4 * (1 + shared);
-        // The fixed tail of an entry: instance (low), chunk offset, stored size (bit 31 set), size, compression.
-        int Tail(int entry) => first + entry * entrySize + entrySize - 20;
-        uint chunkOffset = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(Tail(0) + 4));
+        uint chunkOffset = PackageIndexPatch.ReadEntry(bytes, 0).ChunkOffset;
         for (int i = 1; i <= aliases; i++)
-        {
-            int at = Tail(i);
-            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(at + 4), chunkOffset);
-            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(at + 8), fileSize | 0x80000000);
-            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(at + 12), memorySize);
-            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(at + 16), compression);
-        }
+            PackageIndexPatch.WriteEntry(bytes, i, new PackageIndexPatch.EntryFields(chunkOffset, fileSize, memorySize, compression));
         await File.WriteAllBytesAsync(path, bytes);
 
         await using (var check = await DbpfPackage.OpenAsync(path))
@@ -736,15 +723,16 @@ public sealed class ResourceNamesTests : IDisposable
         return path;
     }
 
+    private static readonly byte[] EmptyZlib = [0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01];
+
     [Fact]
     public Task EntriesThatClaimAnImpossibleExpansion_AreNotRead() => _ui.RunAsync(async () =>
     {
         // 20 entries point at one ZLIB stream of 8 bytes that holds no data and claim 32 MiB each. The reader fills
         // each with zeros up to its size (a repaired read), so the code without the limit allocated 640 MB here; a
         // package of under 1 MB with 50,000 such entries kept an open busy for minutes.
-        byte[] emptyZlib = [0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01];
-        var path = await WriteAliasedPackageAsync(new ResourceKey(0x12345678, 0, 0x99), emptyZlib, aliases: 20,
-            fileSize: (uint)emptyZlib.Length, memorySize: 32u * 1024 * 1024, compression: 0x5A42);
+        var path = await WriteAliasedPackageAsync(new ResourceKey(0x12345678, 0, 0x99), EmptyZlib, aliases: 20,
+            fileSize: (uint)EmptyZlib.Length, memorySize: 32u * 1024 * 1024, compression: 0x5A42);
 
         await using var vm = CreateViewModel();
         await vm.AttachPackageAsync(await DbpfPackage.OpenAsync(path), path);
@@ -757,56 +745,192 @@ public sealed class ResourceNamesTests : IDisposable
     });
 
     [Fact]
+    public Task ManyRowsThatGetNoName_AreMarkedInSlices() => _ui.RunAsync(async () =>
+    {
+        // Review round 7, point 6: rows that get no name cost no read, and the walk over them ran in one stretch of
+        // the UI thread (193 ms for 500,000 rows). It now stops at the end of each slice and lets the window handle
+        // input; with a slice of zero, after each row.
+        var path = await WriteAliasedPackageAsync(new ResourceKey(0x12345678, 0, 0x99), EmptyZlib, aliases: 3000,
+            fileSize: (uint)EmptyZlib.Length, memorySize: 32u * 1024 * 1024, compression: 0x5A42);
+
+        await using var vm = CreateViewModel();
+        vm.NameReadSlice = TimeSpan.Zero;
+        await vm.AttachPackageAsync(await DbpfPackage.OpenAsync(path), path);
+        await vm.ResourceNamesTask;
+
+        vm.NameReadYieldsForTesting.Should().BeGreaterThan(1000);
+        vm.Resources.Where(r => r.Key.Instance >= 0xA0000).Should().OnlyContain(r => r.NameText == string.Empty);
+        NameOf(vm, Tuning).Should().Be("mod:Buff_Happy");
+        vm.NameReadPhaseForTesting.Should().Be(MainWindowViewModel.NameReadPhase.Done);
+    });
+
+    [Fact]
     public Task EntriesPastTheBudget_GetNoName_AndTheReadEnds() => _ui.RunAsync(async () =>
     {
-        // 2,000 entries point at one tuning file of 4 KiB. With no fixed part, the budget is 16 times the file length:
-        // the first entries in list order are read, the others get no name, and the read ends normally.
-        var tuning = new byte[4096];
+        // 2,000 entries point at one tuning file of 16 KiB. With no fixed part, the budget is 64 times the file length
+        // (about 80 KB): the first entries in list order are read, the others get no name, and the read ends normally.
+        var tuning = new byte[16 * 1024];
         tuning.AsSpan().Fill((byte)' ');
         "<I n=\"shared\" />"u8.CopyTo(tuning);
         const int aliases = 2000;
         var path = await WriteAliasedPackageAsync(new ResourceKey(TuningType, 0, 0x99), tuning, aliases,
-            fileSize: 4096, memorySize: 4096, compression: 0);
-        long budget = 16 * new FileInfo(path).Length;
+            fileSize: (uint)tuning.Length, memorySize: (uint)tuning.Length, compression: 0);
 
         await using var vm = CreateViewModel();
-        vm.NameBudgetFixedBytes = 0;
+        vm.NameBudgetFixedBytesForTesting = 0;
         await vm.AttachPackageAsync(await DbpfPackage.OpenAsync(path), path);
         await vm.ResourceNamesTask;
 
         var aliasRows = vm.Resources.Where(r => r.Key.Instance >= 0xA0000).OrderBy(r => r.Key.Instance).ToList();
         int named = aliasRows.Count(r => r.NameText == "shared");
-        named.Should().BeGreaterThan(0).And.BeLessThan(aliases / 2, "the budget holds {0} bytes", budget);
+        named.Should().BeGreaterThan(0).And.BeLessThan(aliases / 2);
         aliasRows.Take(named).Should().OnlyContain(r => r.NameText == "shared", "the rows before the budget ran out are named");
         aliasRows.Skip(named).Should().OnlyContain(r => r.NameText == string.Empty);
         vm.NamePackageReadsForTesting.Should().BeLessThan(aliases / 2);
         vm.NameReadPhaseForTesting.Should().Be(MainWindowViewModel.NameReadPhase.Done);
-        vm.StatusMessage.Should().Contain("names were not read");
+        vm.StatusMessage.Should().Be(MainWindowViewModel.NameBudgetMessage);
     });
 
-    [Fact]
-    public Task AWellCompressedPackage_KeepsAllItsNames() => _ui.RunAsync(async () =>
+    /// <summary>
+    /// A tuning file of <paramref name="lines"/> lines that compresses about 30 times, as the tuning of a mod: every
+    /// 16th line holds a value that differs from file to file.
+    /// </summary>
+    private static byte[] ModTuning(int i, int lines)
     {
-        // Small mod packages of tuning compress well: the largest of a folder of 707 mods needs 32.5 times its file
-        // length, more than the 16 times of the budget. The fixed part covers them.
+        var text = new StringBuilder($"<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<I c=\"Buff\" i=\"buff\" m=\"buffs.buff\" n=\"t{i}\" s=\"{i}\">\r\n");
+        for (int j = 0; j < lines; j++)
+            text.Append(CultureInfo.InvariantCulture, $"  <T n=\"value_{j % 16}\">{(j % 16 == 0 ? (j * 7919 + i) % 1000 : j % 16)}</T>\r\n");
+        text.Append("</I>\r\n");
+        return Encoding.UTF8.GetBytes(text.ToString());
+    }
+
+    private async Task<(string Path, double Ratio)> WriteModPackageAsync(int resources, Func<int, byte[]> data)
+    {
         var package = DbpfPackage.CreateNew();
-        var padding = new string(' ', 60_000);
-        for (int i = 0; i < 40; i++)
+        for (int i = 0; i < resources; i++)
         {
             var key = new ResourceKey(TuningType, 0, 0xB0000 + (ulong)i);
-            package.SetCompression(package.AddResource(key, Encoding.UTF8.GetBytes($"<I n=\"t{i}\" />{padding}"))!, 0x5A42);
+            package.SetCompression(package.AddResource(key, data(i))!, 0x5A42);
         }
         var path = await WritePackageFileAsync(package);
         long claimed;
         await using (var check = await DbpfPackage.OpenAsync(path))
             claimed = check.Resources.Sum(e => (long)e.MemorySize);
-        claimed.Should().BeGreaterThan(16 * new FileInfo(path).Length, "the package needs more than 16 times its length");
+        return (path, claimed / (double)new FileInfo(path).Length);
+    }
+
+    [Fact]
+    public Task AWellCompressedPackage_KeepsAllItsNames() => _ui.RunAsync(async () =>
+    {
+        // A small package of tuning that compresses very well needs more than 64 times its file length. The fixed part
+        // of the budget covers it.
+        var padding = new string(' ', 60_000);
+        var (path, ratio) = await WriteModPackageAsync(40, i => Encoding.UTF8.GetBytes($"<I n=\"t{i}\" />{padding}"));
+        ratio.Should().BeGreaterThan(MainWindowViewModel.NameBudgetPerFileByte, "the package needs more than the part for its length");
 
         await using var vm = CreateViewModel();
         await vm.AttachPackageAsync(await DbpfPackage.OpenAsync(path), path);
         await vm.ResourceNamesTask;
 
         vm.Resources.Should().OnlyContain(r => r.NameText == "t" + (r.Key.Instance - 0xB0000));
-        vm.StatusMessage.Should().NotContain("names were not read");
+        vm.StatusMessage.Should().NotBe(MainWindowViewModel.NameBudgetMessage);
+    });
+
+    [Fact]
+    public Task AModOfTuningAtARatioOf30_KeepsAllItsNames() => _ui.RunAsync(async () =>
+    {
+        // Review round 7, point 1: a mod of tuning only needs up to 32.5 times its file length. With no fixed part
+        // (so as for a package far larger than 32 MiB), a factor of 16 lost names of such a package; 64 keeps them.
+        var (path, ratio) = await WriteModPackageAsync(60, i => ModTuning(i, 400));
+        ratio.Should().BeInRange(20, 50, "the fixture is a mod of tuning that compresses about 30 times");
+
+        await using var vm = CreateViewModel();
+        vm.NameBudgetFixedBytesForTesting = 0;
+        await vm.AttachPackageAsync(await DbpfPackage.OpenAsync(path), path);
+        await vm.ResourceNamesTask;
+
+        vm.Resources.Should().OnlyContain(r => r.NameText == "t" + (r.Key.Instance - 0xB0000));
+        vm.StatusMessage.Should().NotBe(MainWindowViewModel.NameBudgetMessage);
+    });
+
+    [Fact]
+    public Task ASaveInPlaceDuringTheRead_GivesTheBudgetOfTheNewLength() => _ui.RunAsync(async () =>
+    {
+        // Review round 7, point 2: rows whose data was in memory are not counted, and after a save they are read from
+        // the file. The read kept the budget of the small file that was opened (64 times about 300 bytes); it now
+        // takes the length of the saved file.
+        var path = await WritePackageFileAsync(ModPackage());
+        var package = await DbpfPackage.OpenAsync(path, readWrite: true);   // the view model disposes it
+        var big = new string(' ', 8 * 1024);
+        for (int i = 0; i < 40; i++)
+            package.AddResource(new ResourceKey(TuningType, 0, 0xC0000 + (ulong)i), Encoding.UTF8.GetBytes($"<I n=\"m{i}\" />{big}"));
+
+        await using var vm = CreateViewModel();
+        vm.NameBudgetFixedBytesForTesting = 0;
+        var saved = false;
+        vm.NameDataReadHeldForTesting = async row =>
+        {
+            if (saved) return;
+            saved = true;
+            await vm.SaveCommand.ExecuteAsync(null);
+        };
+        await vm.AttachPackageAsync(package, path);
+        await vm.ResourceNamesTask;
+
+        saved.Should().BeTrue();
+        vm.Resources.Where(r => r.Key.Instance >= 0xC0000).Should().OnlyContain(r => r.NameText == "m" + (r.Key.Instance - 0xC0000));
+        vm.StatusMessage.Should().NotBe(MainWindowViewModel.NameBudgetMessage);
+    });
+
+    [Fact]
+    public Task RowsThatGoBackIntoTheQueue_GiveTheirBytesBack() => _ui.RunAsync(async () =>
+    {
+        // Review round 7, point 3: a save during a chunk puts the rows of the chunk back into the queue (the save gives
+        // them new entries). They were charged when the chunk was taken, and again when they were taken again.
+        var (path, _) = await WriteModPackageAsync(30, i => ModTuning(i, 20));
+        var gone = new ResourceKey(TuningType, 0, 0xB0000 + 29);
+        long expected;
+        await using (var check = await DbpfPackage.OpenAsync(path))
+            expected = check.Resources.Where(e => e.Key != gone).Sum(e => (long)Math.Max(e.FileSize, e.MemorySize));
+
+        await using var vm = CreateViewModel();
+        var saved = false;
+        vm.NameDataReadHeldForTesting = async row =>
+        {
+            if (saved || row.Key.Instance != 0xB0000 + 5) return;
+            saved = true;
+            await SelectAsync(vm, gone);
+            vm.ToggleDeletedCommand.Execute(null);
+            vm.SelectedResource = null;
+            await vm.PendingSelectionTask;
+            await vm.SaveCommand.ExecuteAsync(null);
+        };
+        await vm.AttachPackageAsync(await DbpfPackage.OpenAsync(path, readWrite: true), path);
+        await vm.ResourceNamesTask;
+
+        saved.Should().BeTrue();
+        vm.Resources.Should().HaveCount(29).And.OnlyContain(r => r.NameText == "t" + (r.Key.Instance - 0xB0000));
+        vm.NameBudgetUsedForTesting.Should().Be(expected, "each row is charged once for the read that names it");
+    });
+
+    [Fact]
+    public Task ARowWithANewKeyOverAStoredEntry_IsCharged() => _ui.RunAsync(async () =>
+    {
+        // Review round 7, point 4: an entry whose only change is its key is read from the file. The exemption was for
+        // every entry that differs in memory, also this one.
+        var (path, _) = await WriteModPackageAsync(1, i => ModTuning(i, 20));
+        var package = await DbpfPackage.OpenAsync(path, readWrite: true);   // the view model disposes it
+        var entry = (IMutableResourceIndexEntry)package.Resources[0];
+        long cost = Math.Max(entry.FileSize, entry.MemorySize);
+        entry.Key = new ResourceKey(TuningType, 0, 0xB0000 + 7);
+        package.IsChangedInMemory(entry).Should().BeTrue();
+        package.HasDataInMemory(entry).Should().BeFalse();
+
+        await using var vm = CreateViewModel();
+        await vm.AttachPackageAsync(package, path);
+        await vm.ResourceNamesTask;
+
+        NameOf(vm, entry.Key).Should().Be("t0");
+        vm.NameBudgetUsedForTesting.Should().Be(cost);
     });
 }

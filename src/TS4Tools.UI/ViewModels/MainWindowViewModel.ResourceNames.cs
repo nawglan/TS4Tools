@@ -39,13 +39,22 @@ namespace TS4Tools.UI.ViewModels;
 /// <see cref="MaxExpansion"/> times its stored size plus <see cref="ExpansionSlack"/> is not read: no compression
 /// that the package reader knows expands that much (ZLIB at most about 1,032 times, RefPack at most 257 times), and
 /// the reader fills such an entry with zeros up to its size. And one read may read at most
-/// <see cref="NameBudgetPerFileByte"/> times the length of the package file plus <see cref="NameBudgetFixedBytes"/>
-/// bytes (the larger of the stored and the decompressed size of each entry). When that is used up, the remaining
-/// rows get no name, the read ends, and the status line and the debug output say why. Data that was added or replaced
-/// in memory is not counted. The game install and a folder of 707 mod packages need at most 5.3 and 32.5 times their
-/// file length (the largest ratios are of small, well compressed packages; a package over 1 MiB needs at most 8.5
-/// times), so every real package keeps all its names with room to spare: its read uses at most 30 percent of the
-/// limit. A row of a package past a limit has an empty Name cell.</item>
+/// <see cref="NameBudgetPerFileByte"/> times the length of the open package file plus
+/// <see cref="NameBudgetFixedBytes"/> bytes (the larger of the stored and the decompressed size of each entry). The
+/// length is the one of the file that the package has open (DbpfPackage.OpenFileLength), taken again for each chunk,
+/// so a save to the file gives the read the budget of the new length, less what it read so far. A row that goes back
+/// into the queue gives its bytes back. Data that is held in memory (added or replaced, not saved) is not read from
+/// the file and is not counted; an entry whose only change is its key is read from the file and is counted.</item>
+/// <item>When the budget is used up, the remaining rows get no name, the read ends, and the status line and the debug
+/// output say so once. A package of tuning only compresses well: of the game install and a folder of 707 mod packages,
+/// the largest need is 32.5 times the file length (a mod of 4.6 KB) and of the packages over 1 MiB 8.5 times (they
+/// also hold images and meshes). So every real package keeps all its names; its read uses at most 12 percent of the
+/// limit. A row of a package past a limit has an empty Name cell. Peak memory does not depend on the budget (a chunk
+/// holds at most <see cref="NameChunkBytes"/> plus one entry); the cost of a larger budget is background time. The
+/// worst parse found takes about 56 ms for each MiB (a tuning root tag of 1 MiB of distinct attributes), so a crafted
+/// file of 64 MB keeps one thread of the pool busy for about 4 minutes, while the window stays responsive and a close
+/// waits for one resource. The rows that get no name are marked in slices of <see cref="NameReadSlice"/>, as the data
+/// is read.</item>
 /// <item>The read lets the window handle input every <see cref="NameReadSlice"/>. The continuations of an await run
 /// at the priority of the synchronization context of Avalonia (Default), which is above Input, so the read yields at
 /// Background priority, as the batches do (YieldIfDueAsync in MainWindowViewModel.Busy.cs).</item>
@@ -78,14 +87,18 @@ public partial class MainWindowViewModel
     /// <summary>The fixed part of the expansion limit, for very small entries.</summary>
     internal const long ExpansionSlack = 4096;
 
-    /// <summary>
-    /// The bytes that one read may read for each byte of the package file (see the remarks of this class). Internal
-    /// and settable for tests.
-    /// </summary>
-    internal long NameBudgetPerFileByte { get; set; } = 16;
+    /// <summary>The bytes that one read may read for each byte of the package file (see the remarks of this class).</summary>
+    internal const long NameBudgetPerFileByte = 64;
 
-    /// <summary>The fixed part of the bytes that one read may read. Internal and settable for tests.</summary>
-    internal long NameBudgetFixedBytes { get; set; } = 32L * 1024 * 1024;
+    /// <summary>The fixed part of the bytes that one read may read, for small packages.</summary>
+    internal const long NameBudgetFixedBytes = 32L * 1024 * 1024;
+
+    /// <summary>Test seam: the fixed part of the budget in place of <see cref="NameBudgetFixedBytes"/>.</summary>
+    internal long? NameBudgetFixedBytesForTesting { get; set; }
+
+    /// <summary>The text of the status line when the budget of a read is used up.</summary>
+    internal const string NameBudgetMessage =
+        "Some resource names were not read: the package holds more data than the name read takes.";
 
     /// <summary>The most resources in one chunk of the read.</summary>
     private const int NameChunkCount = 256;
@@ -113,13 +126,13 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>The state of one read of the names.</summary>
-    private sealed class NameRead(DbpfPackage package, int session, long budget)
+    private sealed class NameRead(DbpfPackage package, int session)
     {
         public DbpfPackage Package { get; } = package;
         public int Session { get; } = session;
 
-        /// <summary>The bytes that the read can still read from the package file (see the remarks of the class).</summary>
-        public long BudgetLeft { get; set; } = budget;
+        /// <summary>The bytes that the read took from the package file so far (see the remarks of the class).</summary>
+        public long BudgetUsed { get; set; }
 
         /// <summary>Whether the budget ran out: every row that is taken after that gets no name.</summary>
         public bool BudgetUsedUp { get; set; }
@@ -201,7 +214,8 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>One resource of a chunk, as it was when the chunk was taken.</summary>
-    private readonly record struct NameJob(ResourceItemViewModel Row, IResourceIndexEntry Entry, ResourceKey Key);
+    /// <param name="Charged">The bytes that the job took from the budget of the read; given back when it is queued again.</param>
+    private readonly record struct NameJob(ResourceItemViewModel Row, IResourceIndexEntry Entry, ResourceKey Key, long Charged);
 
     private readonly Dictionary<ResourceItemViewModel, RowName> _rowNames = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<ulong, InstanceNames> _instanceNames = [];
@@ -223,6 +237,12 @@ public partial class MainWindowViewModel
 
     /// <summary>The loop of the newest read. It never faults. A test awaits it.</summary>
     internal Task ResourceNamesTask => _lastNameLoop;
+
+    /// <summary>How often the read let the window handle input after a slice with no resource to read. For tests.</summary>
+    internal int NameReadYieldsForTesting { get; private set; }
+
+    /// <summary>The bytes that the live read took from its budget, or null. For tests.</summary>
+    internal long? NameBudgetUsedForTesting => _nameRead?.BudgetUsed;
 
     /// <summary>The phase of the live read, or null. For tests.</summary>
     internal NameReadPhase? NameReadPhaseForTesting => _nameRead?.Phase;
@@ -520,7 +540,7 @@ public partial class MainWindowViewModel
         var read = _nameRead;
         if (read is null || read.Phase == NameReadPhase.Done)
         {
-            read = new NameRead(package, _packageSession, NameReadBudget(package));
+            read = new NameRead(package, _packageSession);
             _nameRead = read;
             _lastNameLoop = RunNameReadAsync(read);
         }
@@ -529,22 +549,11 @@ public partial class MainWindowViewModel
 
     /// <summary>
     /// The bytes that one read may read from <paramref name="package"/>: <see cref="NameBudgetPerFileByte"/> times the
-    /// length of its file plus <see cref="NameBudgetFixedBytes"/>. A package with no file holds its data in memory,
-    /// which is not counted.
+    /// length of the file that it has open plus <see cref="NameBudgetFixedBytes"/>. A package with no file holds its
+    /// data in memory, which is not counted.
     /// </summary>
-    private long NameReadBudget(DbpfPackage package)
-    {
-        long length = 0;
-        try
-        {
-            if (package.FilePath is { } path) length = new FileInfo(path).Length;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-        {
-            // The file cannot be asked for its length: the fixed part is the budget.
-        }
-        return NameBudgetPerFileByte * length + NameBudgetFixedBytes;
-    }
+    private long NameReadBudget(DbpfPackage package) =>
+        NameBudgetPerFileByte * (package.OpenFileLength ?? 0) + (NameBudgetFixedBytesForTesting ?? NameBudgetFixedBytes);
 
     /// <summary>Queues a row in the live read, and starts a read if none is live.</summary>
     private void Enqueue(RowName info)
@@ -601,6 +610,14 @@ public partial class MainWindowViewModel
                 }
 
                 var chunk = TakeNameChunk(read);
+                if (chunk.Count == 0 && read.HasWork)
+                {
+                    // TakeNameChunk stopped at the end of a slice with no resource to read (rows that get no name):
+                    // let the window handle input before the next slice.
+                    NameReadYieldsForTesting++;
+                    await YieldToInputAsync();
+                    continue;
+                }
                 if (chunk.Count == 0)
                 {
                     if (read.Changed && NamesOrderOrFilterTheList())
@@ -753,8 +770,17 @@ public partial class MainWindowViewModel
         var chunk = new List<NameJob>();
         long bytes = 0;
         var tookFirst = false;
+        long budget = NameReadBudget(read.Package);
+        var slice = Stopwatch.StartNew();
+        var walked = 0;
         while (chunk.Count < NameChunkCount && bytes < NameChunkBytes)
         {
+            // Rows that get no name cost no read, so many of them can come in a row (a package past its budget): with
+            // no resource to read yet, the walk stops at the end of a slice, and the loop lets the window handle
+            // input before it goes on. At least one row is walked in each call.
+            if (chunk.Count == 0 && walked > 0 && slice.Elapsed > NameReadSlice) break;
+            walked++;
+
             ResourceItemViewModel row;
             if (read.First.Count > 0)
             {
@@ -792,22 +818,24 @@ public partial class MainWindowViewModel
                 continue;
             }
 
-            // The limits against entries that share their bytes (see the remarks of the class). Data in memory is not
-            // read from the file and costs nothing here.
+            // The limits against entries that share their bytes (see the remarks of the class). Data held in memory is
+            // not read from the file and costs nothing here.
             long cost = Math.Max(entry.FileSize, entry.MemorySize);
-            if (!read.Package.IsChangedInMemory(entry))
+            long charged = 0;
+            if (!read.Package.HasDataInMemory(entry))
             {
                 if (read.BudgetUsedUp
                     || (entry.IsCompressed && entry.MemorySize > MaxExpansion * entry.FileSize + ExpansionSlack)
-                    || !TakeFromBudget(read, cost))
+                    || !TakeFromBudget(read, cost, budget))
                 {
                     SetOwn(info, null);
                     info.Read = true;
                     read.Skipped++;
                     continue;
                 }
+                charged = cost;
             }
-            chunk.Add(new NameJob(row, entry, entry.Key));
+            chunk.Add(new NameJob(row, entry, entry.Key, charged));
             bytes += cost;
         }
         FlushRowNames();
@@ -815,20 +843,19 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// Takes <paramref name="cost"/> bytes from the budget of the read. When they are not there, the budget is used
-    /// up for the rest of the read, and the status line says so once.
+    /// Takes <paramref name="cost"/> bytes from the budget of the read (<paramref name="budget"/> bytes in all). When
+    /// they are not there, the budget is used up for the rest of the read, and the status line says so once.
     /// </summary>
-    private bool TakeFromBudget(NameRead read, long cost)
+    private bool TakeFromBudget(NameRead read, long cost, long budget)
     {
-        if (cost <= read.BudgetLeft)
+        if (read.BudgetUsed + cost <= budget)
         {
-            read.BudgetLeft -= cost;
+            read.BudgetUsed += cost;
             return true;
         }
         read.BudgetUsedUp = true;
-        const string message = "Some resource names were not read: the index of the package claims much more data than its file holds.";
-        Debug.WriteLine($"[ResourceNames] {message}");
-        StatusMessage = message;
+        Debug.WriteLine($"[ResourceNames] {NameBudgetMessage} ({read.BudgetUsed} of {budget} bytes read)");
+        StatusMessage = NameBudgetMessage;
         return false;
     }
 
@@ -841,6 +868,8 @@ public partial class MainWindowViewModel
         read.Clips.Clear();
         foreach (var job in jobs)
         {
+            // The job gives its bytes back: the row is charged again when it is taken again.
+            read.BudgetUsed -= job.Charged;
             if (!_rowNames.TryGetValue(job.Row, out var info) || ReferenceEquals(info.QueuedIn, read)) continue;
             info.QueuedIn = read;
             (ResourceNameReader.SourceOf(job.Row.Key.ResourceType) == ResourceNameSource.Clip ? read.Clips : read.First)

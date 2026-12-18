@@ -60,7 +60,7 @@ internal static class Decompressor
         else if (byte1 == 0xFB)
         {
             // RefPack/QFS compression (legacy EA format)
-            return DecompressRefPack(compressedData, byte0, expectedSize);
+            return DecompressRefPack(compressedData, byte0);
         }
         else
         {
@@ -390,7 +390,7 @@ internal static class Decompressor
     /// <summary>
     /// Decompresses RefPack/QFS data (legacy EA compression).
     /// </summary>
-    private static byte[] DecompressRefPack(byte[] compressed, byte compressionType, int expectedSize)
+    private static byte[] DecompressRefPack(byte[] compressed, byte compressionType)
     {
         // Legacy reads the 2-byte header (type byte + 0xFB marker) before calling
         // OldDecompress, so the size field starts at byte 2.
@@ -431,18 +431,20 @@ internal static class Decompressor
             throw new PackageFormatException(
                 $"RefPack uncompressed size {uncompressedSize} exceeds maximum allowed {PackageLimits.MaxResourceSize}.");
 
-        // Two checks before the buffer is allocated, so that a few stored bytes cannot claim a large buffer (review
-        // of issue 268: index entries can all point at one such stream, and the name read of the application reads
-        // each of them). Neither changes a result: such a stream always failed after the allocation. A command copies
+        // Planned difference from legacy: legacy OldDecompress (legacy_references/Sims4Tools/s4pi/Package/
+        // Compression.cs lines 92-168) allocates new byte[size] from the size in the stream header (line 104) before
+        // it reads a command. Here a size that the stored bytes cannot hold is refused before the buffer is
+        // allocated, so that a few stored bytes cannot claim a large buffer (review of issue 268: index entries can
+        // all point at one such stream, and the name read of the application reads each of them). A command copies
         // at most 1,028 bytes for its 4 bytes, so a stream cannot give more than MaxRefPackExpansion bytes for each
-        // byte after its header; it then ends short, and the size check below throws. With Checking on, a size that
-        // differs from the index size throws in the caller after the decompression (Compression.cs lines 83-86).
+        // byte after its header. Such a stream always ended short and failed the size check below after the
+        // allocation, so no result changes. A size that differs from the index size is refused by the caller before
+        // this method runs, with the text of the check after the decompression, when LibrarySettings.Checking is on
+        // (DbpfPackage.ReadResourceAsync). With Checking off, this method allocates the size of the header: at most
+        // MaxRefPackExpansion times the stored bytes, and at most PackageLimits.MaxResourceSize.
         if (uncompressedSize > MaxRefPackExpansion * (long)(compressed.Length - offset))
             throw new PackageFormatException(
                 $"RefPack data of {compressed.Length} bytes cannot hold {uncompressedSize} bytes.");
-        if (LibrarySettings.Checking && uncompressedSize != expectedSize)
-            throw new PackageFormatException(
-                $"RefPack data holds {uncompressedSize} bytes, but the index gives {expectedSize}.");
 
         var result = new byte[uncompressedSize];
         int resultPos = 0;
@@ -512,6 +514,25 @@ internal static class Decompressor
                 $"RefPack decompression size mismatch. Expected {uncompressedSize}, got {resultPos}.");
 
         return result;
+    }
+
+    /// <summary>
+    /// The size that the header of a RefPack stream gives (the bytes that <see cref="Decompress(byte[], int)"/> would
+    /// allocate for it), or false when <paramref name="stored"/> is not a RefPack stream with a complete header. The
+    /// header layout is the one of <see cref="DecompressRefPack"/>.
+    /// </summary>
+    internal static bool TryReadRefPackSize(ReadOnlySpan<byte> stored, out int size)
+    {
+        size = 0;
+        if (stored.Length < 2 || stored[0] == ZlibCmf || stored[1] != 0xFB)
+            return false;
+        bool isLargeSize = stored[0] != 0x80;
+        if (stored.Length < (isLargeSize ? 5 : 6))
+            return false;
+        size = isLargeSize
+            ? (stored[2] << 16) | (stored[3] << 8) | stored[4]
+            : (stored[2] << 24) | (stored[3] << 16) | (stored[4] << 8) | stored[5];
+        return true;
     }
 
     /// <summary>The most bytes that RefPack gives for one stored byte: a command of 4 bytes copies at most 1,028.</summary>

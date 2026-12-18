@@ -770,6 +770,32 @@ public sealed class DbpfPackage : IMutablePackage
     }
 
     /// <summary>
+    /// Tells if the data of a resource is held in memory (it was added or replaced and not saved yet), so that a read
+    /// of it does not read the package file. An entry whose only change is its key is still read from the file.
+    /// </summary>
+    /// <remarks>Legacy has no counterpart. The name read of the application counts only the data that it reads from
+    /// the file against its limits (issue 268).</remarks>
+    /// <param name="entry">The resource entry.</param>
+    /// <exception cref="ArgumentException">The entry is not from this package.</exception>
+    public bool HasDataInMemory(IResourceIndexEntry entry) => OwnEntry(entry).ResourceData.HasValue;
+
+    /// <summary>
+    /// The length of the open package file now, read through its open handle, or null for a package that was not
+    /// opened from a file or when the system cannot tell it. The handle names the file that this package reads, also
+    /// when another program put a new file under <see cref="FilePath"/>; after a save to the file it gives the new
+    /// length.
+    /// </summary>
+    /// <remarks>Legacy has no counterpart. The name read of the application bounds its reads by this length (issue 268).</remarks>
+    public long? OpenFileLength
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return ReadFileStamp()?.Length;
+        }
+    }
+
+    /// <summary>
     /// Gets the raw data for a resource, and what the reader did to get it from a damaged ZLIB stream.
     /// </summary>
     /// <param name="entry">The resource entry.</param>
@@ -877,16 +903,26 @@ public sealed class DbpfPackage : IMutablePackage
             return new ResourceReadResult(stored, default);
         }
 
+        // Planned difference from legacy: legacy compares the size after the decompression (Compression.cs lines
+        // 83-86), and its RefPack decoder first allocates the size of the stream header (line 104). A RefPack stream
+        // whose header gives another size than the index is refused here before the decompression, with the same
+        // text, so that a few stored bytes cannot claim a large buffer (review of issue 268). The result is the same:
+        // such a stream failed the check below after the allocation. A ZLIB buffer always has the index size.
+        if (LibrarySettings.Checking && Decompressor.TryReadRefPackSize(stored, out int headerSize) && headerSize != rie.MemorySize)
+            throw SizeMismatch(rie, headerSize);
+
         var data = Decompressor.Decompress(stored, (int)rie.MemorySize, out var repair);
 
         // Source: legacy_references/Sims4Tools/s4pi/Package/Compression.cs lines 83-86
         if (LibrarySettings.Checking && data.Length != rie.MemorySize)
-            throw new PackageFormatException(
-                $"Resource data indicates size does not match index at 0x{rie.ChunkOffset:X8}. " +
-                $"Read 0x{data.Length:X8}. Expected 0x{rie.MemorySize:X8}.");
+            throw SizeMismatch(rie, data.Length);
 
         return new ResourceReadResult(data, repair);
     }
+
+    private static PackageFormatException SizeMismatch(ResourceIndexEntry rie, long size) =>
+        new($"Resource data indicates size does not match index at 0x{rie.ChunkOffset:X8}. " +
+            $"Read 0x{size:X8}. Expected 0x{rie.MemorySize:X8}.");
 
     /// <summary>Gets a resource wrapper, resolved through <see cref="ResourceHandlers"/>.</summary>
     /// <param name="entry">The resource entry.</param>

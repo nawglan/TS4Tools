@@ -52,4 +52,29 @@ public class LibrarySettingsTests
             LibrarySettings.Checking = true;
         }
     }
+
+    [Fact]
+    public async Task Checking_RefusesARefPackSizeThatDiffersFromTheIndex_BeforeTheBuffer()
+    {
+        // 64 KiB of RefPack data whose header claims 16 MiB (it could hold up to 257 times its bytes), while the index
+        // gives 16 bytes. Legacy allocated the 16 MiB (Compression.cs line 104) and then refused the size (lines
+        // 83-86). The same text now comes before the allocation (review of issue 268).
+        var stored = new byte[64 * 1024];
+        stored[0] = 0x10;
+        stored[1] = 0xFB;
+        stored[2] = 0xFF;          // 3-byte size 0xFFFFFF
+        stored[3] = 0xFF;
+        stored[4] = 0xFF;
+        var key = new ResourceKey(0x03B33DDF, 0, 0x268);
+        var bytes = PackageSaveFidelityTests.BuildRawPackage([(key, stored, 16u, (ushort)0xFFFF)]);
+        await using var package = await DbpfPackage.OpenAsync(new MemoryStream(bytes));
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var read = package.GetResourceDataAsync(package.Find(key)!).AsTask();
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        allocated.Should().BeLessThan(2 * 1024 * 1024, "the 16 MiB buffer is not allocated");
+        await read.Invoking(async t => await t).Should().ThrowAsync<PackageFormatException>()
+            .WithMessage("Resource data indicates size does not match index at 0x*. Read 0x00FFFFFF. Expected 0x00000010.");
+    }
 }

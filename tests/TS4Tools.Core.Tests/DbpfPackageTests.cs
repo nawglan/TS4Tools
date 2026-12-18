@@ -435,4 +435,34 @@ public class DbpfPackageTests
         await read.Invoking(async t => await t).Should().ThrowAsync<PackageFormatException>().WithMessage("*beyond end of file*");
         allocated.Should().BeLessThan(1024 * 1024);
     }
+
+    [Fact]
+    public async Task OpenFileLength_GivesTheLengthOfTheOpenFile_AlsoAfterASaveInPlace()
+    {
+        // Review of issue 268: the name read of the application bounds its reads by this length.
+        using (var inMemory = DbpfPackage.CreateNew())
+            inMemory.OpenFileLength.Should().BeNull("a package with no file has no length");
+
+        string dir = Path.Combine(Path.GetTempPath(), "ts4tools-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "a.package");
+            using (var created = DbpfPackage.CreateNew())
+            {
+                created.AddResource(new ResourceKey(0x03B33DDF, 0, 1), "<I n=\"x\" />"u8.ToArray());
+                await created.SaveAsAsync(path);
+            }
+            await using var package = await DbpfPackage.OpenAsync(path, readWrite: true);
+            package.OpenFileLength.Should().Be(new FileInfo(path).Length);
+
+            package.AddResource(new ResourceKey(0x03B33DDF, 0, 2), new byte[10_000]);
+            await package.SaveAsync();
+            package.OpenFileLength.Should().Be(new FileInfo(path).Length).And.BeGreaterThan(10_000);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
 }
