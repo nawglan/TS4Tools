@@ -161,7 +161,7 @@ public class SimDataXmlCliTests
         Path.GetFileName(file).Should().Be("545AC67A!005FDD0C!000000000003518A.sample.SimData.data");
         (await File.ReadAllBytesAsync(file)).Should().Equal(data);
         string listPath = Path.Combine(dir, UnpackCommand.BinarySimDataFileName);
-        run.Err.Split('\n').Where(l => l.StartsWith("note: ", StringComparison.Ordinal)).Should().ContainSingle()
+        run.Err.ReplaceLineEndings("\n").Split('\n').Where(l => l.StartsWith("note: ", StringComparison.Ordinal)).Should().ContainSingle()
             .Which.Should().Be($"note: 1 SimData file(s) keep the data of the package (.SimData.data), because they have no XML form that gives back the same bytes; {listPath} lists each with the reason");
         (await File.ReadAllLinesAsync(listPath)).Should().Equal(
             "resources/545AC67A!005FDD0C!000000000003518A.sample.SimData.data: the XML does not give back the same bytes");
@@ -210,9 +210,10 @@ public class SimDataXmlCliTests
         var run = await CliRunner.RunAsync("unpack", await SamplePackageAsync(scratch, data), dir, "--use-s4s-filenames");
         run.ExitCode.Should().Be(0, run.Err);
 
-        string text = await File.ReadAllTextAsync(Path.Combine(dir, UnpackCommand.BinarySimDataFileName));
-        text.TrimEnd('\n').Should().NotContain("\n").And.NotContain("\r").And.NotContain("\u001B");
-        text.Should().Contain("The column '\\u001B\\r\\nab' of the schema 'Sample' has the unknown type 99.");
+        // The list has the line ends of the system, so it is read as lines.
+        string line = (await File.ReadAllLinesAsync(Path.Combine(dir, UnpackCommand.BinarySimDataFileName))).Should().ContainSingle().Subject;
+        line.Any(char.IsControl).Should().BeFalse(line);
+        line.Should().Contain("The column '\\u001B\\r\\nab' of the schema 'Sample' has the unknown type 99.");
         run.Err.Should().NotContain("\u001B");
     }
 
@@ -299,6 +300,138 @@ public class SimDataXmlCliTests
         run.ExitCode.Should().NotBe(0);
         Directory.GetFileSystemEntries(scratch.PathOf()).Should().BeEquivalentTo([package, output]);
         Directory.GetFileSystemEntries(output).Should().BeEmpty();
+    }
+
+    // ---- extract writes a <file> that the user names as the released tool does ----
+
+    /// <summary>Runs the real program in its own process, in <paramref name="workingDirectory"/>.</summary>
+    private static async Task<(int ExitCode, string Out, string Err)> RunToolAsync(string workingDirectory, params string[] args)
+    {
+        var tool = Path.Combine(AppContext.BaseDirectory, "ts4tools.dll");
+        var host = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..",
+            OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
+        Assert.SkipUnless(File.Exists(host), $"the dotnet host is not at {host}");
+        var start = new ProcessStartInfo(host)
+        {
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        start.ArgumentList.Add(tool);
+        foreach (var argument in args)
+            start.ArgumentList.Add(argument);
+        using var run = Process.Start(start)!;
+        var stdout = run.StandardOutput.ReadToEndAsync();
+        var stderr = run.StandardError.ReadToEndAsync();
+        await run.WaitForExitAsync();
+        return (run.ExitCode, await stdout, await stderr);
+    }
+
+    [Fact]
+    public async Task Extract_ToDevStdout_WritesTheDataToStandardOutput()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no /dev/stdout");
+        using var scratch = new Scratch();
+        string package = await SamplePackageAsync(scratch);
+        var (exitCode, output, err) = await RunToolAsync(scratch.Root, "extract", package, KeyText, "/dev/stdout");
+
+        exitCode.Should().Be(0, err);
+        output.Should().StartWith("DATA").And.Contain("Extracted ");
+    }
+
+    [Fact]
+    public async Task Extract_ToAFifo_GivesTheReaderTheData()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no FIFO in the file system");
+        using var scratch = new Scratch();
+        string package = await SamplePackageAsync(scratch);
+        string fifo = scratch.PathOf("fifo");
+        using (var mkfifo = Process.Start("mkfifo", [fifo]))
+        {
+            await mkfifo.WaitForExitAsync(TestContext.Current.CancellationToken);
+            mkfifo.ExitCode.Should().Be(0);
+        }
+
+        // The reader is another program, as in a shell: a reader of .NET would lock the FIFO.
+        using var cat = Process.Start(new ProcessStartInfo("cat", [fifo]) { RedirectStandardOutput = true, UseShellExecute = false })!;
+        try
+        {
+            var read = new MemoryStream();
+            var reader = cat.StandardOutput.BaseStream.CopyToAsync(read, TestContext.Current.CancellationToken);
+            var run = await CliRunner.RunAsync("extract", package, KeyText, fifo);
+
+            run.ExitCode.Should().Be(0, run.Err);
+            await reader.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+            read.ToArray().Should().Equal(SampleData);
+        }
+        finally
+        {
+            // A reader that never gets a writer would wait for ever.
+            if (!cat.HasExited)
+                cat.Kill();
+        }
+        new FileInfo(fifo).Length.Should().Be(0, "the FIFO stays a FIFO and is not replaced by a file with the data");
+    }
+
+    [Fact]
+    public async Task Extract_ToASymbolicLink_WritesTheTarget_AndKeepsTheLink()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "a symbolic link needs a privilege on Windows");
+        using var scratch = new Scratch();
+        string package = await SamplePackageAsync(scratch);
+        string target = scratch.PathOf("target.bin");
+        await File.WriteAllTextAsync(target, "old", TestContext.Current.CancellationToken);
+        string link = scratch.PathOf("link.bin");
+        File.CreateSymbolicLink(link, target);
+
+        var run = await CliRunner.RunAsync("extract", package, KeyText, link);
+
+        run.ExitCode.Should().Be(0, run.Err);
+        new FileInfo(link).LinkTarget.Should().Be(target);
+        (await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken)).Should().Equal(SampleData);
+    }
+
+    [Fact]
+    public async Task Extract_OverAnExistingFile_KeepsItsMode()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Windows has no Unix file mode");
+            return;
+        }
+
+        using var scratch = new Scratch();
+        string package = await SamplePackageAsync(scratch);
+        string output = scratch.PathOf("out.bin");
+        await File.WriteAllTextAsync(output, "old", TestContext.Current.CancellationToken);
+        var mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead;
+        File.SetUnixFileMode(output, mode);
+
+        var run = await CliRunner.RunAsync("extract", package, KeyText, output);
+
+        run.ExitCode.Should().Be(0, run.Err);
+        File.GetUnixFileMode(output).Should().Be(mode);
+        (await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken)).Should().Equal(SampleData);
+    }
+
+    [Fact]
+    public async Task Extract_S4sNameOf255Bytes_IsWritten()
+    {
+        using var scratch = new Scratch();
+        // A tuning name long enough that the S4S name is cut to the limit of 255 bytes.
+        var key = new ResourceKey(0x6017E896, 0, 0x2027);
+        string xml = $"<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<I c=\"Buff\" i=\"buff\" m=\"buffs.buff_tuning\" n=\"{new string('b', 400)}\" s=\"8231\"/>\n";
+        string package = await TestPackages.CreateAsync(scratch.PathOf("in.package"), [new TestResource(key, Encoding.UTF8.GetBytes(xml))]);
+        string outDir = scratch.PathOf("out");
+        Directory.CreateDirectory(outDir);
+
+        var (exitCode, _, err) = await RunToolAsync(outDir, "extract", package, "6017E896:00000000:0000000000002027", "--use-s4s-filenames");
+
+        exitCode.Should().Be(0, err);
+        string file = Directory.GetFiles(outDir).Should().ContainSingle().Subject;
+        Encoding.UTF8.GetByteCount(Path.GetFileName(file)).Should().Be(S4sName.MaxFileNameBytes);
+        (await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken)).Should().Be(xml);
     }
 
     [Fact]

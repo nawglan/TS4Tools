@@ -513,7 +513,8 @@ Command-line tool (`ts4tools`), Sims 4 Studio (S4S) file names:
   Empty SimData is not in that list. A type that is not in the table keeps the `_` form.
 - `extract --use-s4s-filenames` makes `<file>` optional and writes the resource under the same name in the current
   directory. It does not overwrite a file that has that name. It follows the same rule for SimData as `unpack`, and its
-  `note:` line gives the reason when the SimData stays binary.
+  `note:` line gives the reason when the SimData stays binary. A failed write of that name leaves no file. A `<file>`
+  that you name is written in place as before.
 - `pack` reads S4S names with no flag, and a `<key>` argument accepts them. 0.5.0 skipped such a file in `resources/`
   with a warning, and now `pack` adds it.
 - `pack` warns when two files that are not in the manifest give the same key and the same `.<n>`, for example a file

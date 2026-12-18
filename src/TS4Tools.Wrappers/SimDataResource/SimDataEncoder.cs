@@ -49,11 +49,10 @@ internal static class SimDataEncoder
 
     /// <summary>
     /// A name or value for a message, cut to <see cref="MaxQuoteLength"/> characters with "…" at the end. A file can
-    /// hold a name of millions of characters, and the message must stay short. Each control character, U+2028, U+2029
-    /// and each surrogate that is not part of a pair then shows as an escape (<c>\r</c>, <c>\n</c>, <c>\t</c>,
-    /// <c>\u001B</c>), as in the messages of <c>ts4tools hash</c>: a name of a hostile file could otherwise change what a
-    /// terminal shows, or start a second line of a message or of a list file. Only a message calls it, so it costs
-    /// nothing when the data is good.
+    /// hold a name of millions of characters, and the message must stay short. The cut text then goes through
+    /// <see cref="MessageText.Printable"/>, the rule of the messages of <c>ts4tools hash</c> too: a name of a hostile
+    /// file could otherwise change what a terminal shows, or start a second line of a message or of a list file. Only
+    /// a message calls it, so it costs nothing when the data is good.
     /// </summary>
     internal static string Cut(object? value, int maxLength = MaxQuoteLength)
     {
@@ -64,42 +63,8 @@ internal static class SimDataEncoder
             text = text[..(char.IsHighSurrogate(text[maxLength - 1]) ? maxLength - 1 : maxLength)];
         }
 
-        text = Printable(text);
+        text = MessageText.Printable(text);
         return cut ? text + "\u2026" : text;
-    }
-
-    /// <summary><paramref name="text"/> with each character that <see cref="Cut"/> escapes as an escape.</summary>
-    internal static string Printable(string text)
-    {
-        StringBuilder? builder = null;
-        for (var i = 0; i < text.Length; i++)
-        {
-            var c = text[i];
-            var pair = char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]);
-            if (pair)
-            {
-                builder?.Append(c).Append(text[i + 1]);
-                i++;
-                continue;
-            }
-
-            if (!char.IsControl(c) && c is not ('\u2028' or '\u2029') && !char.IsSurrogate(c))
-            {
-                builder?.Append(c);
-                continue;
-            }
-
-            builder ??= new StringBuilder(text.Length + 16).Append(text, 0, i);
-            builder.Append(c switch
-            {
-                '\r' => @"\r",
-                '\n' => @"\n",
-                '\t' => @"\t",
-                _ => string.Create(CultureInfo.InvariantCulture, $@"\u{(int)c:X4}"),
-            });
-        }
-
-        return builder?.ToString() ?? text;
     }
 
     /// <summary>
@@ -847,7 +812,7 @@ internal static class SimDataEncoder
             if (!valid)
             {
                 throw type is SimDataType.Single or SimDataType.Float2 or SimDataType.Float3 or SimDataType.Float4
-                    && FloatsParse(text)
+                    && FloatsParse(text, SimDataTypes.Size(type) / 4)
                     ? Error($"The value '{Cut(text)}' on line {Line(element)} does not fit in a float: it is too large, or "
                         + "too small and not zero.")
                     : Error($"The value '{Cut(text)}' on line {Line(element)} is not a valid {Cut(type)}.{Hint(type)}");
@@ -939,10 +904,19 @@ internal static class SimDataEncoder
             }
         }
 
-        /// <summary>True when each number of <paramref name="text"/> parses: a refusal is then for a value that does not fit.</summary>
-        private static bool FloatsParse(string text)
+        /// <summary>
+        /// True when <paramref name="text"/> has <paramref name="count"/> numbers and each parses: a refusal is then for
+        /// a value that does not fit. A wrong count gives the message with the hint of the type.
+        /// </summary>
+        private static bool FloatsParse(string text, int count)
         {
-            foreach (var part in text.Split(','))
+            var parts = text.Split(',');
+            if (parts.Length != count)
+            {
+                return false;
+            }
+
+            foreach (var part in parts)
             {
                 if (!float.TryParse(part, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
                 {

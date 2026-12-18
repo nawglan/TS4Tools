@@ -1404,6 +1404,21 @@ public class SimDataXmlTests
         act.Should().Throw<ResourceFormatException>().WithMessage("The value '\u221E' on line 15 is not a valid Single.");
     }
 
+    [Theory]
+    [InlineData("Single", "1,5", "")]
+    [InlineData("Float3", "1,2", " It must be 3 numbers with commas between them.")]
+    [InlineData("Float4", "1,2,3,4,5", " It must be 4 numbers with commas between them.")]
+    public void FromXml_WrongCountOfNumbers_IsNotAValidValue(string type, string text, string hint)
+    {
+        var xml = Sample
+            .Replace("<Column name=\"size\" type=\"Single\"", $"<Column name=\"size\" type=\"{type}\"", StringComparison.Ordinal)
+            .Replace(">0.1<", $">{text}<", StringComparison.Ordinal);
+
+        var act = () => ToBinary(xml);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage($"The value '{text}' on line 15 is not a valid {type}.{hint}");
+    }
+
     [Fact]
     public void FromXml_Float3_NamesTheValueThatDoesNotFit()
     {
@@ -1559,7 +1574,7 @@ public class SimDataXmlTests
         var message = act.Should().Throw<ResourceFormatException>().Which.Message;
         message.Should().Be("The column '\\u001B\\r\\nab' of the schema 'Sample' has the unknown type 99.");
         SimDataXml.TryToExactXmlWithReason(data, out _, out var reason).Should().BeFalse();
-        reason.Should().Be(message);
+        reason.Should().Be(message, "the escapes of the message are not escaped again");
     }
 
     [Fact]
@@ -1587,6 +1602,11 @@ public class SimDataXmlTests
     [InlineData("a\tb", "a\\tb")]
     [InlineData("\u0085", "\\u0085")]
     [InlineData("\uD83D\uDE00", "\uD83D\uDE00")]
+    [InlineData("a\\nb", "a\\\\nb")]
+    [InlineData("a\u202Eb", "a\\u202Eb")]
+    [InlineData("\u2066x\u2069", "\\u2066x\\u2069")]
+    [InlineData("\u200E\u200F\u061C\uFEFF\u200B", "\\u200E\\u200F\\u061C\\uFEFF\\u200B")]
+    [InlineData("\u00AD", "\\u00AD")]
     public void Cut_EscapesControlCharacters_AndKeepsOtherText(string text, string expected)
     {
         SimDataEncoder.Cut(text).Should().Be(expected);

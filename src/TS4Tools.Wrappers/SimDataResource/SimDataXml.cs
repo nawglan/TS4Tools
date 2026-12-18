@@ -356,7 +356,7 @@ public static class SimDataXml
             // exception, so other exceptions are programming errors and are not caught.
             // The names in the message are cut and escaped. The whole text is escaped again, so that no text of the
             // data can start a new line in the list file of unpack.
-            reason = SimDataEncoder.Printable(ex.Message);
+            reason = MessageText.Printable(ex.Message, escapeBackslash: false);
             return false;
         }
 
@@ -369,7 +369,7 @@ public static class SimDataXml
         {
             // The line of the message is in the XML of the conversion, which is not written: the reason says so.
             reason = "the XML does not convert back (a line in this message is in that XML, which is not written): "
-                + SimDataEncoder.Printable(ex.Message);
+                + MessageText.Printable(ex.Message, escapeBackslash: false);
             return false;
         }
 

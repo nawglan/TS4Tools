@@ -59,7 +59,6 @@ internal static class ResourceCommands
         var entry = package.Find(key) ?? throw new CliException($"resource {KeyFormat.Compact(key)} not found");
         var read = await package.GetResourceDataWithRepairAsync(entry, context.CancellationToken).ConfigureAwait(false);
         var data = read.Data;
-        bool overwrite = true;
         string? binaryReason = null;
         if (file is null)
         {
@@ -68,23 +67,17 @@ internal static class ResourceCommands
             // The user did not type this name, so a file that has it can hold an edit that they want to keep.
             if (File.Exists(file))
                 throw new CliException($"output file exists: {file} (give <file> to write over it or to use another name)");
-            overwrite = false;
+            // CreateNew never writes over a file, also one made after the check above. A failed write removes the
+            // file that this run made, so that no part of the resource stays under its name. No temporary name: an
+            // S4S name can have the 255 bytes that a file system takes, and a longer temporary name would fail.
+            await WriteNewFileAsync(file, data, context.CancellationToken).ConfigureAwait(false);
         }
-        // A temporary file next to the output, then a rename: a failed write leaves no partial file and keeps an
-        // existing output as it was.
-        string temp = Path.GetFullPath(file) + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
-        try
+        else
         {
-            await using (var fs = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, useAsync: true))
-            {
-                await fs.WriteAsync(data, context.CancellationToken).ConfigureAwait(false);
-            }
-            File.Move(temp, file, overwrite);
-        }
-        finally
-        {
-            try { if (File.Exists(temp)) File.Delete(temp); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* best effort */ }
+            // A file that the user names is written as the released tool wrote it: in place, so that a device
+            // (/dev/stdout), a pipe, a symbolic link, and the mode, owner and hard links of an existing file work.
+            await using var fs = new FileStream(file, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true);
+            await fs.WriteAsync(data, context.CancellationToken).ConfigureAwait(false);
         }
         if (read.Repair.IsRepaired)
             context.Warn($"{KeyFormat.Compact(key)}: damaged zlib stream, {read.Repair.Describe()}");
@@ -92,6 +85,25 @@ internal static class ResourceCommands
             context.Err.WriteLine($"note: the SimData keeps the data of the package (.SimData.data): {binaryReason}");
         context.Out.WriteLine($"Extracted {KeyFormat.Compact(key)} ({data.Length:N0} bytes) to {file}");
         return ExitCodes.Success;
+    }
+
+    /// <summary>Writes a new file, and removes it when the write fails.</summary>
+    private static async Task WriteNewFileAsync(string path, ReadOnlyMemory<byte> data, CancellationToken ct)
+    {
+        var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, useAsync: true);
+        try
+        {
+            await using (fs.ConfigureAwait(false))
+            {
+                await fs.WriteAsync(data, ct).ConfigureAwait(false);
+            }
+        }
+        catch
+        {
+            try { File.Delete(path); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* best effort */ }
+            throw;
+        }
     }
 
     public static async Task<int> ReplaceAsync(ParsedArgs args, CliContext context)
