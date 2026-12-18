@@ -193,8 +193,11 @@ public partial class MainWindowViewModel
     /// <summary>Test seam: awaited on the UI thread while the parse of a chunk runs, before its result is used.</summary>
     internal Func<Task>? NameParseHeldForTesting { get; set; }
 
-    /// <summary>Test seam: called on the thread pool before the parse of each resource of a chunk.</summary>
-    internal Action<int>? NameParseItemForTesting { get; set; }
+    /// <summary>
+    /// Test seam: called on the thread pool before the parse of each resource of a chunk, with the index in the chunk
+    /// and the token of the read.
+    /// </summary>
+    internal Action<int, CancellationToken>? NameParseItemForTesting { get; set; }
 
     /// <summary>Test seam: awaited when a read enters <see cref="NameReadPhase.WaitingToRebuild"/>.</summary>
     internal Func<Task>? BeforeNameRebuildForTesting { get; set; }
@@ -581,7 +584,7 @@ public partial class MainWindowViewModel
                         // A stop waits for this parse before the package goes: it waits for one resource, not for
                         // the whole chunk.
                         token.ThrowIfCancellationRequested();
-                        itemSeam?.Invoke(i);
+                        itemSeam?.Invoke(i, token);
                         if (!failed[i]) names[i] = ResourceNameReader.ReadName(part[i].Key.ResourceType, data[i]);
                     }
                     return names;

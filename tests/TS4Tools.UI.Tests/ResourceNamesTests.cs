@@ -668,23 +668,25 @@ public sealed class ResourceNamesTests : IDisposable
         for (uint i = 0; i < 50; i++) package.AddResource(new ResourceKey(TuningType, 0, 0xC100 + i), Encoding.UTF8.GetBytes($"<I n=\"p{i}\" />"));
         await using var vm = CreateViewModel();
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var gate = new ManualResetEventSlim();
         int parsed = 0;
-        vm.NameParseItemForTesting = i =>
+        bool cancelledInTheParse = false;
+        vm.NameParseItemForTesting = (i, token) =>
         {
             Interlocked.Increment(ref parsed);
             if (i != 0) return;
             started.TrySetResult();
-            gate.Wait(TimeSpan.FromSeconds(10));
+            // The first resource runs until the close cancels the read (review round 5: the test does not depend on
+            // the close reaching the cancel with no yield). A close that waited for the parse before it cancelled it
+            // would wait here for 10 seconds, and the parse would then go on with the other resources.
+            Volatile.Write(ref cancelledInTheParse, token.WaitHandle.WaitOne(TimeSpan.FromSeconds(10)));
         };
         await vm.AttachPackageAsync(package, "");
         await started.Task;
 
-        var close = vm.ClosePackageCommand.ExecuteAsync(null);
-        gate.Set();
-        await close;
+        await vm.ClosePackageCommand.ExecuteAsync(null);
         await vm.ResourceNamesTask;
 
+        Volatile.Read(ref cancelledInTheParse).Should().BeTrue("the close cancels the read while a resource is parsed");
         Volatile.Read(ref parsed).Should().Be(1, "the parse stopped after the resource that ran when the close came");
     });
 }

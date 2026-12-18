@@ -28,8 +28,12 @@ namespace TS4Tools.Wrappers;
 /// </remarks>
 public static class PackedXml
 {
-    /// <summary>The most nodes that <see cref="Decode"/> gives. Shared subtrees count once per use.</summary>
-    public const int MaxNodes = 4_000_000;
+    /// <summary>
+    /// The most nodes (elements, attributes and texts) that <see cref="Decode"/> gives. Shared subtrees count once per
+    /// use. The largest binary state machine of the game install has 38,728 nodes (8,806 elements and 29,922
+    /// attributes).
+    /// </summary>
+    public const int MaxNodes = 1_000_000;
 
     private const uint NullOffset = 0x80000000;
     private const int TableInfoSize = 28;
@@ -44,10 +48,9 @@ public static class PackedXml
     /// The data is not a DATA container with a packed XML document, an offset or a count points outside the data, a
     /// name is not a valid XML name, or the tree is deeper than <see cref="StyledXml.MaxDepth"/> or larger than
     /// <see cref="MaxNodes"/>. Also when the decoded strings hold more characters in all than the data has bytes, when
-    /// the XML text of the tree would be longer than the output limit (64 characters for each byte of data plus
-    /// 16 Mi characters, at most 64 Mi characters), when a known structure is there twice or has more than
-    /// <see cref="MaxFields"/> fields, or when an element has more than <see cref="MaxAttributes"/> attributes or one
-    /// attribute twice.
+    /// the XML text of the tree would be longer than 16 Mi characters, when a known structure is there twice or has
+    /// more than <see cref="MaxFields"/> fields, or when an element has more than <see cref="MaxAttributes"/>
+    /// attributes or one attribute twice.
     /// </exception>
     public static XElement Decode(ReadOnlyMemory<byte> data) => new Reader(data, rootOnly: false).ReadDocument();
 
@@ -82,34 +85,26 @@ public static class PackedXml
     internal const int MaxFields = 64;
 
     /// <summary>
-    /// The most characters that the tree of a document of <paramref name="dataLength"/> bytes may give as text (counted
-    /// by Charge in <see cref="Reader"/>). The tree can use one string at many nodes, so a small document could give a
-    /// very large tree and text; the strings budget counts each string once. Real documents share parts of the tree a
-    /// lot, so the floor is large: of the 17,022 copies of binary state machines in the game install, the largest
-    /// gives 1,385,951 characters (the floor is 12 times that), the largest ratio is 68.9 characters for each byte (a
-    /// document of 9,586 bytes, which the floor covers), and of the documents over 64 KiB the largest ratio is 5.9
-    /// (<see cref="OutputPerByte"/> is 10 times that). The text of DecodeToText is never longer than the count. A flat
-    /// cap of <see cref="OutputCap"/> holds for large data: at 64 characters for each byte, a document of 4 MiB could
-    /// give a text of about 1.4 GB in memory, and one of 64 MiB a text that a StringBuilder cannot hold.
+    /// The most characters that the tree of a document may give as text (counted by Charge in <see cref="Reader"/>,
+    /// which counts a little more than DecodeToText writes). The tree can use one string and one subtree at many
+    /// places, so a small document could give a very large tree and text: the strings budget counts each string once.
+    /// The limit is flat, because the cost of the user path is the tree and not the data: AsmDocument.Parse builds a
+    /// second tree of the text, with line information, white space nodes and the source of each node: about 650 bytes
+    /// of peak memory for each element. At this limit and <see cref="MaxNodes"/>, the worst document found (a root
+    /// with 645,000 children that are one shared empty element) took 1.8 seconds, 832 MB of allocations and a peak
+    /// working set of 523 MB in AsmDocument.Parse. At the earlier limit of 64 Mi characters, 1.96 million such
+    /// elements took 4.9 seconds and a peak of 1.34 GB. Of the 17,022 copies of binary state machines in the game
+    /// install, the largest charge is 1,385,951 characters (the limit is 12 times that), and the longest text has
+    /// 1,187,247 characters.
     /// </summary>
-    internal static long MaxOutputCharacters(int dataLength) =>
-        Math.Min(OutputPerByte * (long)dataLength + OutputFloor, OutputCap);
-
-    /// <summary>Characters of output allowed for each byte of data.</summary>
-    internal const long OutputPerByte = 64;
-
-    /// <summary>Characters of output allowed for any document, on top of <see cref="OutputPerByte"/>.</summary>
-    internal const long OutputFloor = 16 * 1024 * 1024;
-
-    /// <summary>The most characters of output for any document: 46 times the largest output of the game.</summary>
-    internal const long OutputCap = 64 * 1024 * 1024;
+    internal const long MaxOutputCharacters = 16 * 1024 * 1024;
 
     /// <summary>
     /// The most attributes that one element may have. An element of the game has at most 18 attributes. XElement
     /// looks for a duplicate name at each added attribute, so the work for one element grows with the square of its
     /// attributes; many elements can share one attribute list, and 12,000 names on 340 elements kept a decode busy for
     /// 51 seconds. With this limit, the work is at most <see cref="MaxNodes"/> times half the limit comparisons of
-    /// names: about 2.6 seconds on a desktop machine (0.17 ms for an element of 256 attributes, and 15,564 such
+    /// names: about 0.7 seconds on a desktop machine (0.17 ms for an element of 256 attributes, and 3,891 such
     /// elements).
     /// </summary>
     internal const int MaxAttributes = 256;
@@ -397,9 +392,9 @@ public static class PackedXml
         private void Charge(long characters)
         {
             _outputCost += characters;
-            if (_outputCost > MaxOutputCharacters(Data.Length))
+            if (_outputCost > MaxOutputCharacters)
                 throw new ResourceFormatException(
-                    $"packed XML gives more than {MaxOutputCharacters(Data.Length)} characters of XML for {Data.Length} bytes of data");
+                    $"packed XML gives more than {MaxOutputCharacters} characters of XML");
         }
 
         /// <summary>

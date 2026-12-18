@@ -213,7 +213,7 @@ public sealed class ClipCodecData
         if ((ulong)ChannelCount * ClipChannel.EntrySize > (ulong)(data.Length - (int)channelDataOffset))
             throw new InvalidDataException($"Invalid channel count: {ChannelCount}");
         pos = (int)channelDataOffset;
-        long totalFrames = 0;
+        long frameBytes = 0;
         for (uint i = 0; i < ChannelCount; i++, pos += ClipChannel.EntrySize)
         {
             var e = data[pos..];
@@ -237,17 +237,32 @@ public sealed class ClipCodecData
             // each channel from the offset that the channel gives, with no bound on the frames of all channels. Every
             // channel can point at the same bytes, so a small crafted clip asked for billions of frame objects: 1,000
             // channels of 65,535 frames in 300 KB ask for about 2.6 GB, for each of the two layouts. The name read of
-            // the application parses such a clip in the background when a package opens (issue 268). Each frame owns
-            // at least 4 bytes (its tick and flags), and the frames of a valid clip do not overlap, so the frames of
-            // all channels together need at most as many bytes as the data has. No clip of the game is refused (a
-            // round-trip scan of ClientFullBuild0 and ClientDeltaBuild0 gives the same counts as before).
-            totalFrames += numFrames;
-            if (totalFrames * 4 > data.Length)
-                throw new InvalidDataException($"The channels claim {totalFrames} frames, more than the {data.Length} bytes of codec data can hold.");
+            // the application parses such a clip in the background when a package opens (issue 268). This code
+            // counts the bytes that the frames of all channels read (FrameSize) and refuses the structure when they
+            // are more than the data has. The structure is kept only when it writes back the same bytes, and the
+            // writer (SerializeStructure) writes the frames of each channel on their own, one after the other, with
+            // the bytes that the reader read for each frame. So a structure that this bound refuses could never write
+            // back the same bytes: the bound changes no result, it only stops the parse early. No clip of the game is
+            // refused (a round-trip scan of ClientFullBuild0 and ClientDeltaBuild0 gives the same counts as before).
+            frameBytes += (long)numFrames * FrameSize(width, count, _legacyFramePadding);
+            if (frameBytes > data.Length)
+                throw new InvalidDataException($"The frames of the channels need {frameBytes} bytes, more than the {data.Length} bytes of codec data.");
             ParseFrames(data, (int)dataOffset, numFrames, width, count, channel.Frames, _legacyFramePadding);
             Channels.Add(channel);
         }
     }
+
+    /// <summary>
+    /// The bytes that <see cref="ParseFrames"/> reads for one frame, and that <see cref="WriteFrame"/> writes for it:
+    /// the tick and the flags, then the indices of the channel type with the padding of the layout.
+    /// </summary>
+    private static int FrameSize(uint width, uint count, bool legacyPadding) => 4 + width switch
+    {
+        1 => legacyPadding ? 4 : ((int)count + 1) & ~1,
+        2 => (int)count * 2,
+        10 => 4,
+        _ => 0,
+    };
 
     /// <summary>Source: S3CLIP.Frame.Parse, S3CLIP.cs lines 636-690.</summary>
     private static void ParseFrames(ReadOnlySpan<byte> data, int pos, int numFrames, uint width, uint count, List<ClipFrame> frames, bool legacyPadding)

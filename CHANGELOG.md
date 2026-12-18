@@ -71,13 +71,17 @@ Packed XML (`PackedXml`, the binary form of a state machine):
   command and the state machine viewer of the application refuse such a document, and it gets no name in the
   resource list. The limits:
   - The decoded strings, each with its end byte, hold at most as many characters as the document has bytes.
-  - The XML text of the tree (each use of a string counts, with its escapes and indent) has at most 64 characters for
-    each byte of data plus 16 Mi characters, and never more than 64 Mi characters.
+  - The XML text of the tree (each use of a string counts, with its escapes and indent) has at most 16 Mi characters.
+  - The tree has at most 1,000,000 nodes (elements, attributes and texts). `PackedXml.MaxNodes` changed from
+    4,000,000 to 1,000,000.
   - Each known structure is there once and has at most 64 fields.
   - An element has at most 256 attributes, and no attribute twice.
+- A small document can share one subtree at many places. In 0.6.0 such a document of under 1 MB made
+  `AsmDocument.Parse` use more than 1.3 GB of memory. At the new limits the worst case found takes about 2 seconds and
+  a peak of about 520 MB.
 - No state machine of the game comes near these limits. Of the 17,022 copies in the game install, the largest uses
-  0.49 characters of strings for each byte, gives 1.4 million characters of XML, has 18 attributes on one element,
-  and each structure is there once with at most 4 fields.
+  0.49 characters of strings for each byte, gives 1.4 million characters of XML, has 38,728 nodes and 18 attributes
+  on one element, and each structure is there once with at most 4 fields.
 
 Resource list of the application, Name column (issue #268):
 

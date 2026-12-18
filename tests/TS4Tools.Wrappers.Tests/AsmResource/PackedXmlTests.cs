@@ -224,12 +224,39 @@ public class PackedXmlTests
     // Review round 5 of #294.
 
     [Fact]
-    public void MaxOutputCharacters_HasAFlatCapForLargeData()
+    public void Decode_ATreeWhoseTextPassesTheFlatOutputLimit_IsRefused()
     {
-        PackedXml.MaxOutputCharacters(1000).Should().Be(64_000 + PackedXml.OutputFloor);
-        PackedXml.MaxOutputCharacters(4 * 1024 * 1024).Should().Be(PackedXml.OutputCap);
-        PackedXml.MaxOutputCharacters(64 * 1024 * 1024).Should().Be(64L * 1024 * 1024);
-        PackedXml.MaxOutputCharacters(int.MaxValue).Should().Be(PackedXml.OutputCap);
+        // Each element writes its name of 2,000 characters twice: 4,500 elements give about 18.1 million characters,
+        // above the flat limit of 16 Mi. The data has about 76 KB, and the limit of round 4 (64 characters for each
+        // byte plus 16 Mi) took the document. 4,000 elements stay below the limit.
+        string name = new('e', 2000);
+        byte[] Document(int elements) =>
+            PackedXmlFixture.Encode($"<ASM name=\"n\">{string.Concat(Enumerable.Repeat($"<{name} />", elements))}</ASM>");
+
+        FluentActions.Invoking(() => PackedXml.Decode(Document(4500))).Should().Throw<ResourceFormatException>()
+            .WithMessage($"*more than {PackedXml.MaxOutputCharacters} characters of XML*");
+        PackedXml.Decode(Document(4000)).Elements().Should().HaveCount(4000);
+    }
+
+    [Fact]
+    public void Decode_SharedElementsWithMoreNodesThanTheLimit_AreRefused()
+    {
+        // One element with 256 attributes, listed 62 times by one element that its parent lists 64 times: 1,019,776
+        // nodes from a few KB of data, and 8 million characters of XML, below the output limit. AsmDocument.Parse
+        // needs about 230 bytes for each attribute of such a tree. 61 copies (972,256 nodes) stay below the limit.
+        string attributes = string.Concat(Enumerable.Range(0, 256).Select(i => $" a{i}=\"\""));
+        byte[] Document(int copies)
+        {
+            var leaf = XElement.Parse($"<L{attributes} />");
+            leaf.AddAnnotation(new PackedXmlFixture.Repeat(62));
+            var middle = new XElement("M", leaf);
+            middle.AddAnnotation(new PackedXmlFixture.Repeat(copies));
+            return PackedXmlFixture.Encode(new XElement("ASM", new XAttribute("name", "n"), middle));
+        }
+
+        FluentActions.Invoking(() => PackedXml.Decode(Document(64))).Should().Throw<ResourceFormatException>()
+            .WithMessage($"*more than {PackedXml.MaxNodes} nodes*");
+        PackedXml.Decode(Document(61)).Elements().Should().HaveCount(61);
     }
 
     [Fact]
@@ -263,13 +290,15 @@ public class PackedXmlTests
         for (int i = 0; i < entries; i++)
             System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(table + 4 * i), zeros + i - (table + 4 * i));
 
-        // The fixture writes the document row at offset 56: the string table pointer at +12 and its count at +16.
-        const int stringTableAt = 56 + 12;
+        // Point the string table of the document row at the table of empty strings.
+        const int stringTableAt = PackedXmlFixture.DocumentRowAt + PackedXmlFixture.StringTableField;
         System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(stringTableAt), table - stringTableAt);
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(stringTableAt + 4), entries);
 
-        // Every name of the tree is now empty, so the decode is refused after the table is read.
-        long allocated = Allocated(() => FluentActions.Invoking(() => PackedXml.Decode(data)).Should().Throw<ResourceFormatException>());
+        // Every name of the tree is now empty, so the decode is refused after the table is read: XElement refuses an
+        // empty name with an ArgumentException.
+        long allocated = Allocated(() => FluentActions.Invoking(() => PackedXml.Decode(data)).Should()
+            .Throw<ResourceFormatException>().WithMessage("packed XML has a value that XML cannot hold"));
         allocated.Should().BeLessThan(16L * 1024 * 1024, "the table of a million string references is 8 MB, and nothing else grows with it");
     }
 }

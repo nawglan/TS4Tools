@@ -7,11 +7,24 @@ namespace TS4Tools.TestShared;
 
 /// <summary>
 /// Builds the binary (packed XML) form of an XML tree for tests: a DATA container with one document row, the node and
-/// attribute rows, the pointer lists and the string table. Nothing is shared between nodes.
+/// attribute rows, the pointer lists and the string table. Nothing is shared between nodes, except a child with a
+/// <see cref="Repeat"/> annotation.
 /// </summary>
 internal static class PackedXmlFixture
 {
     private const uint Null = 0x80000000;
+
+    /// <summary>The position of the document row in the data that <see cref="Encode(XElement)"/> writes.</summary>
+    public const int DocumentRowAt = 56;
+
+    /// <summary>The offset of the <c>string_table</c> field (its pointer, then its count) in the document row.</summary>
+    public const int StringTableField = 12;
+
+    /// <summary>
+    /// An annotation for a child element: its parent lists it <paramref name="Count"/> times, so that the decoded tree
+    /// has that many copies of one stored element (the sharing that the game uses for equal subtrees).
+    /// </summary>
+    public sealed record Repeat(int Count);
 
     /// <summary>Encodes <paramref name="xml"/> (white space between elements is dropped).</summary>
     public static byte[] Encode(string xml) => Encode(XElement.Parse(xml));
@@ -19,13 +32,14 @@ internal static class PackedXmlFixture
     public static byte[] Encode(XElement root)
     {
         var strings = new List<string>();
+        var stringIndex = new Dictionary<string, int>(StringComparer.Ordinal);
         int Str(string value)
         {
-            int index = strings.IndexOf(value);
-            if (index < 0)
+            if (!stringIndex.TryGetValue(value, out int index))
             {
                 strings.Add(value);
                 index = strings.Count - 1;
+                stringIndex[value] = index;
             }
             return index;
         }
@@ -34,6 +48,9 @@ internal static class PackedXmlFixture
         var texts = root.DescendantNodesAndSelf().OfType<XText>().Where(t => !string.IsNullOrWhiteSpace(t.Value)).ToList();
         var elements = root.DescendantsAndSelf().Reverse().ToList();
         var rows = new List<XNode>([.. texts, .. elements]);
+        var rowIndex = new Dictionary<XNode, int>(ReferenceEqualityComparer.Instance);
+        foreach (var row in rows)
+            rowIndex[row] = rowIndex.Count;
 
         using var ms = new MemoryStream();
         using var w = new BinaryWriter(ms);
@@ -73,6 +90,8 @@ internal static class PackedXmlFixture
         w.Write(1u);
 
         documentRow = ms.Position;
+        if (documentRow != DocumentRowAt)
+            throw new InvalidOperationException($"the document row is at {documentRow}, not at {DocumentRowAt}");
         Rel(() => nodeRows + 12L * texts.Count);                 // first_element
         Rel(() => nodeRows + 12L * (rows.Count - 1));            // top_element
         w.Write((uint)elements.Count);                           // element_count
@@ -123,8 +142,10 @@ internal static class PackedXmlFixture
                 childLists[element] = ms.Position;
                 foreach (var child in children)
                 {
-                    long target = nodeRows + 12L * rows.IndexOf(child);
-                    Rel(() => target);
+                    long target = nodeRows + 12L * rowIndex[child];
+                    int times = child.Annotation<Repeat>()?.Count ?? 1;
+                    for (int i = 0; i < times; i++)
+                        Rel(() => target);
                 }
                 w.Write(Null);
             }
