@@ -3,8 +3,9 @@
 //   and lines 416-427 (a field); Util.cs line 12 (the null offset 0x80000000). Offsets are relative to their own position.
 // Legacy has no counterpart for the content. Legacy reads the DATA container of SimData and shows a state machine as
 // text (TextResources.txt line 4). The game stores most state machines as a DATA container with the structures
-// PackedXmlDocument, PackedXmlNode and PackedXmlAttribute. That layout comes from game data: all 6169 binary state
-// machines of the game (full and delta builds, December 2026) have exactly these three structures.
+// PackedXmlDocument, PackedXmlNode and PackedXmlAttribute. That layout comes from game data: all binary state machines
+// of the game have exactly these three structures. The packages of the game install (December 2026) hold 17,022 copies
+// of binary state machines, 6,168 distinct documents; the measurements below count every copy.
 
 namespace TS4Tools.Wrappers;
 
@@ -42,7 +43,11 @@ public static class PackedXml
     /// <exception cref="ResourceFormatException">
     /// The data is not a DATA container with a packed XML document, an offset or a count points outside the data, a
     /// name is not a valid XML name, or the tree is deeper than <see cref="StyledXml.MaxDepth"/> or larger than
-    /// <see cref="MaxNodes"/>.
+    /// <see cref="MaxNodes"/>. Also when the decoded strings hold more characters in all than the data has bytes, when
+    /// the XML text of the tree would be longer than the output limit (64 characters for each byte of data plus
+    /// 16 Mi characters, at most 64 Mi characters), when a known structure is there twice or has more than
+    /// <see cref="MaxFields"/> fields, or when an element has more than <see cref="MaxAttributes"/> attributes or one
+    /// attribute twice.
     /// </exception>
     public static XElement Decode(ReadOnlyMemory<byte> data) => new Reader(data, rootOnly: false).ReadDocument();
 
@@ -64,28 +69,31 @@ public static class PackedXml
 
     /// <summary>
     /// The most characters of strings that one decode of a document of <paramref name="dataLength"/> bytes decodes:
-    /// the data length. The strings of a valid document lie in the data and do not overlap. Of the 17,022 binary state
-    /// machines of the game install (full and delta builds, December 2026), the largest total was 0.48 characters for
-    /// each byte of data.
+    /// the data length. Each string counts with its end byte. The strings of a valid document lie in the data and do
+    /// not overlap. Of the binary state machines of the game install, the largest total was 0.49 characters for each
+    /// byte of data.
     /// </summary>
     internal static long MaxDecodedCharacters(int dataLength) => dataLength;
 
     /// <summary>
     /// The most fields that one of the known structures may have. The structures of the game have 2 to 4 fields
-    /// (17,022 binary state machines of the game install, December 2026, each with 3 structures).
+    /// (all 17,022 copies in the game install, see the file header, each with 3 structures).
     /// </summary>
     internal const int MaxFields = 64;
 
     /// <summary>
-    /// The most characters that the tree of a document of <paramref name="dataLength"/> bytes may give as text (see
-    /// <see cref="Reader"/>, OutputCost). The tree can use one string at many nodes, so a small document could give a
+    /// The most characters that the tree of a document of <paramref name="dataLength"/> bytes may give as text (counted
+    /// by Charge in <see cref="Reader"/>). The tree can use one string at many nodes, so a small document could give a
     /// very large tree and text; the strings budget counts each string once. Real documents share parts of the tree a
-    /// lot, so the floor is large: of the 17,022 binary state machines of the game install (December 2026), the largest
+    /// lot, so the floor is large: of the 17,022 copies of binary state machines in the game install, the largest
     /// gives 1,385,951 characters (the floor is 12 times that), the largest ratio is 68.9 characters for each byte (a
     /// document of 9,586 bytes, which the floor covers), and of the documents over 64 KiB the largest ratio is 5.9
-    /// (<see cref="OutputPerByte"/> is 10 times that). The text of DecodeToText is never longer than the count.
+    /// (<see cref="OutputPerByte"/> is 10 times that). The text of DecodeToText is never longer than the count. A flat
+    /// cap of <see cref="OutputCap"/> holds for large data: at 64 characters for each byte, a document of 4 MiB could
+    /// give a text of about 1.4 GB in memory, and one of 64 MiB a text that a StringBuilder cannot hold.
     /// </summary>
-    internal static long MaxOutputCharacters(int dataLength) => OutputPerByte * (long)dataLength + OutputFloor;
+    internal static long MaxOutputCharacters(int dataLength) =>
+        Math.Min(OutputPerByte * (long)dataLength + OutputFloor, OutputCap);
 
     /// <summary>Characters of output allowed for each byte of data.</summary>
     internal const long OutputPerByte = 64;
@@ -93,7 +101,18 @@ public static class PackedXml
     /// <summary>Characters of output allowed for any document, on top of <see cref="OutputPerByte"/>.</summary>
     internal const long OutputFloor = 16 * 1024 * 1024;
 
+    /// <summary>The most characters of output for any document: 46 times the largest output of the game.</summary>
+    internal const long OutputCap = 64 * 1024 * 1024;
 
+    /// <summary>
+    /// The most attributes that one element may have. An element of the game has at most 18 attributes. XElement
+    /// looks for a duplicate name at each added attribute, so the work for one element grows with the square of its
+    /// attributes; many elements can share one attribute list, and 12,000 names on 340 elements kept a decode busy for
+    /// 51 seconds. With this limit, the work is at most <see cref="MaxNodes"/> times half the limit comparisons of
+    /// names: about 2.6 seconds on a desktop machine (0.17 ms for an element of 256 attributes, and 15,564 such
+    /// elements).
+    /// </summary>
+    internal const int MaxAttributes = 256;
 
     /// <summary>
     /// The document as XML text in the layout of the game's XML state machines: a declaration, CRLF line ends, two
@@ -103,7 +122,9 @@ public static class PackedXml
     public static string DecodeToText(ReadOnlyMemory<byte> data)
     {
         var root = Decode(data);
-        var sb = new StringBuilder(data.Length * 4);
+        // The first capacity is bounded too: four characters for each byte of a large document were 512 MB before a
+        // single character was written.
+        var sb = new StringBuilder((int)Math.Min(data.Length * 4L, 1024 * 1024));
         sb.Append("<?xml version=\"1.0\"?>\r\n");
         Write(sb, root, 0);
         sb.Append("\r\n");
@@ -180,6 +201,8 @@ public static class PackedXml
         private long _rootCharacters;
         private long _decodedCharacters;
         private long _outputCost;
+        private readonly HashSet<string> _attributeNames = new(StringComparer.Ordinal);
+        private static readonly UTF8Encoding StrictUtf8 = new(false, true);
         private readonly Dictionary<string, int> _escapedLength = new(ReferenceEqualityComparer.Instance);
         private int _textOffset, _attrsOffset, _childrenOffset, _nodeSize;
         private int _attrNameOffset, _attrValueOffset, _attrSize;
@@ -218,7 +241,7 @@ public static class PackedXml
                 // (review of issue 268). Every binary state machine of the game has each of them once.
                 if (!seen.Add(name))
                     throw new ResourceFormatException($"packed XML has the structure {name} more than once");
-                int size = checked((int)Math.Min(U32(schema + 12), int.MaxValue));
+                int size = (int)Math.Min(U32(schema + 12), int.MaxValue);
                 var columns = Columns(schema);
                 switch (name)
                 {
@@ -299,6 +322,7 @@ public static class PackedXml
                 element = new XElement(elementName);
                 if (U32(node + _attrsOffset) != NullOffset)
                 {
+                    _attributeNames.Clear();
                     for (int entry = Pointer(node + _attrsOffset, "attribute list"); ; entry += 4)
                     {
                         Require(entry, 4, "attribute list");
@@ -308,8 +332,10 @@ public static class PackedXml
                         Require(attribute, _attrSize, "attribute");
                         if (++_nodes > MaxNodes)
                             throw new ResourceFormatException($"packed XML has more than {MaxNodes} nodes");
+                        if (_attributeNames.Count >= MaxAttributes)
+                            throw new ResourceFormatException($"packed XML element '{element.Name.LocalName}' has more than {MaxAttributes} attributes");
                         string name = String(U32(attribute + _attrNameOffset));
-                        if (element.Attribute(name) is not null)
+                        if (!_attributeNames.Add(name))
                             throw new ResourceFormatException($"packed XML element '{element.Name.LocalName}' has the attribute '{name}' more than once");
                         string value = String(U32(attribute + _attrValueOffset));
                         Charge(Escaped(name) + Escaped(value) + 4L);
@@ -420,7 +446,7 @@ public static class PackedXml
                 {
                     if (IsName(namePosition, bytes.Span))
                     {
-                        columns.TryAdd(field, checked((int)Math.Min(U32(column + 12), int.MaxValue)));
+                        columns.TryAdd(field, (int)Math.Min(U32(column + 12), int.MaxValue));
                         break;
                     }
                 }
@@ -494,21 +520,29 @@ public static class PackedXml
             if (_decoded.TryGetValue(offset, out var known))
                 return known;
 
+            // An empty string costs nothing and gets no entry: a table of pointers at many zero bytes made one entry
+            // for each.
+            if (Data[offset] == 0)
+                return string.Empty;
+
             // The strings of one document may hold at most MaxDecodedCharacters(data length) characters in all. The
             // strings of a valid document do not overlap, so they hold fewer bytes than the data. Entries of the string
             // table that each point one byte further into one long string gave a copy of nearly all of it for each
             // entry: memory that grows with the square of the data (review of issue 268). The scan for the end is
             // bounded by the same budget.
+            // Each string counts its end byte too (length + 1): a valid string owns it, so the strings of a valid
+            // document still need at most the data length, and a string of one character costs 2.
             long budget = MaxDecodedCharacters(Data.Length) - _decodedCharacters;
             var rest = Data[offset..];
-            int length = rest[..(int)Math.Min(rest.Length, Math.Max(0, budget) + 1)].IndexOf((byte)0);
+            int window = (int)Math.Min(rest.Length, Math.Max(0, budget));
+            int length = rest[..window].IndexOf((byte)0);
             if (length < 0)
             {
-                if (rest.Length > budget)
+                if (window < rest.Length)
                     throw new ResourceFormatException($"the strings of the packed XML document are longer than {MaxDecodedCharacters(Data.Length)} characters");
                 throw new ResourceFormatException("packed XML string has no end");
             }
-            _decodedCharacters += length;
+            _decodedCharacters += length + 1;
             if (countForRoot)
             {
                 // A UTF-8 string has at most as many characters as bytes, so the bound holds before the decode.
@@ -518,7 +552,7 @@ public static class PackedXml
             }
             try
             {
-                var value = new UTF8Encoding(false, true).GetString(Data.Slice(offset, length));
+                var value = StrictUtf8.GetString(Data.Slice(offset, length));
                 _decoded[offset] = value;
                 return value;
             }

@@ -156,4 +156,40 @@ public class ClipCodecDataTests
         codec.HasStructuredData.Should().BeFalse();
         Write(codec).Should().Equal(data);
     }
+
+    [Fact]
+    public void Parse_ChannelsThatShareOneRegionOfFrames_AreRefusedWithLittleMemory()
+    {
+        // Review round 4 of #294: 12 channels of 65,535 frames all point at one region of 262 KB. The code without the
+        // bound built about 800,000 frame objects for each of the two layouts (about 100 MB). The frames of all
+        // channels need more bytes than the data has, so the structure is refused and the raw bytes are kept.
+        const int channels = 12, frames = ushort.MaxValue, header = 48;
+        int region = header + channels * 20;
+        var data = new byte[region + frames * 4];
+        "_pilC3S_"u8.CopyTo(data);
+        void U32(int at, uint value) => System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(at), value);
+        U32(8, 2);                               // version
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(20), 16);   // ticks
+        U32(24, channels);
+        U32(28, 0);                              // palette size
+        U32(32, header);                         // channel table
+        U32(36, (uint)data.Length);              // palette (empty)
+        U32(40, (uint)data.Length);              // no name
+        U32(44, (uint)data.Length);              // no source name
+        for (int i = 0; i < channels; i++)
+        {
+            int entry = header + i * 20;
+            U32(entry, (uint)region);            // every channel points at the same frames
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(entry + 16), frames);
+            data[entry + 18] = 0;                // unknown channel type: 4 bytes for each frame
+        }
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var codec = ClipCodecData.Parse(data, data.Length);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        codec.IsValid.Should().BeTrue();
+        codec.HasStructuredData.Should().BeFalse();
+        allocated.Should().BeLessThan(30L * 1024 * 1024);
+    }
 }

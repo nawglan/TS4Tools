@@ -66,14 +66,18 @@ Application (`TS4Tools.UI`), the property grid:
 
 Packed XML (`PackedXml`, the binary form of a state machine):
 
-- `PackedXml.Decode` throws `ResourceFormatException` for a document whose decoded strings hold more characters in
-  all than the document has bytes. A valid document stays far below this limit, because its strings lie in the data
-  and do not overlap: of the 17,022 binary state machines of the game, the largest uses 0.48 characters for each
-  byte. 0.6.0 decoded such a crafted document, and its memory grew with the square of the size of the document.
-- `PackedXml.Decode` and `DecodeToText` also throw `ResourceFormatException` for a document whose XML text would have
-  more than 64 characters for each byte of data plus 16 Mi characters (each use of a string counts, with its escapes),
-  for a known structure that is there twice, and for one with more than 64 fields. The largest state machine of the
-  game gives 1.4 million characters, and each structure of the game is there once with at most 4 fields.
+- `PackedXml.Decode` and `PackedXml.DecodeToText` throw `ResourceFormatException` for a crafted document that 0.6.0
+  decoded with work or memory that grew with the square of its size. So `AsmDocument.Parse`, every `ts4tools asm`
+  command and the state machine viewer of the application refuse such a document, and it gets no name in the
+  resource list. The limits:
+  - The decoded strings, each with its end byte, hold at most as many characters as the document has bytes.
+  - The XML text of the tree (each use of a string counts, with its escapes and indent) has at most 64 characters for
+    each byte of data plus 16 Mi characters, and never more than 64 Mi characters.
+  - Each known structure is there once and has at most 64 fields.
+  - An element has at most 256 attributes, and no attribute twice.
+- No state machine of the game comes near these limits. Of the 17,022 copies in the game install, the largest uses
+  0.49 characters of strings for each byte, gives 1.4 million characters of XML, has 18 attributes on one element,
+  and each structure is there once with at most 4 fields.
 
 Resource list of the application, Name column (issue #268):
 

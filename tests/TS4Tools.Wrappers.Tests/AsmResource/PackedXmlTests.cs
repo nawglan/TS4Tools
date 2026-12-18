@@ -220,4 +220,56 @@ public class PackedXmlTests
             .Throw<ResourceFormatException>().WithMessage("*characters of XML*"));
         allocated.Should().BeLessThan(40L * 1024 * 1024);
     }
+
+    // Review round 5 of #294.
+
+    [Fact]
+    public void MaxOutputCharacters_HasAFlatCapForLargeData()
+    {
+        PackedXml.MaxOutputCharacters(1000).Should().Be(64_000 + PackedXml.OutputFloor);
+        PackedXml.MaxOutputCharacters(4 * 1024 * 1024).Should().Be(PackedXml.OutputCap);
+        PackedXml.MaxOutputCharacters(64 * 1024 * 1024).Should().Be(64L * 1024 * 1024);
+        PackedXml.MaxOutputCharacters(int.MaxValue).Should().Be(PackedXml.OutputCap);
+    }
+
+    [Fact]
+    public void Decode_AnElementWithMoreAttributesThanTheLimit_IsRefusedAtOnce()
+    {
+        // XElement looks for a duplicate at each added attribute: 12,000 names on one element were 72 million
+        // comparisons, and elements that share the list multiplied that.
+        var attributes = string.Concat(Enumerable.Range(0, 12_000).Select(i => $" a{i}=\"v\""));
+        var data = PackedXmlFixture.Encode($"<ASM name=\"n\"><S{attributes} /></ASM>");
+
+        var watch = Stopwatch.StartNew();
+        FluentActions.Invoking(() => PackedXml.Decode(data)).Should().Throw<ResourceFormatException>().WithMessage($"*more than {PackedXml.MaxAttributes} attributes*");
+        watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(2));
+
+        var atTheLimit = string.Concat(Enumerable.Range(0, PackedXml.MaxAttributes).Select(i => $" a{i}=\"v\""));
+        PackedXml.Decode(PackedXmlFixture.Encode($"<ASM name=\"n\"><S{atTheLimit} /></ASM>")).Element("S")!.Attributes()
+            .Should().HaveCount(PackedXml.MaxAttributes);
+    }
+
+    [Fact]
+    public void Decode_AStringTableOfManyEmptyStrings_MakesNoEntryForEach()
+    {
+        // A table of 1,000,000 pointers at distinct zero bytes made one cache entry for each empty string (about
+        // 50 MB of dictionary). An empty string now needs no entry.
+        const int entries = 1_000_000;
+        var valid = PackedXmlFixture.Encode("<ASM name=\"n\"><State name=\"entry\" /></ASM>");
+        var data = new byte[(valid.Length + 3) / 4 * 4 + 4 * entries + entries];
+        valid.CopyTo(data, 0);
+        int table = (valid.Length + 3) / 4 * 4;
+        int zeros = table + 4 * entries;
+        for (int i = 0; i < entries; i++)
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(table + 4 * i), zeros + i - (table + 4 * i));
+
+        // The fixture writes the document row at offset 56: the string table pointer at +12 and its count at +16.
+        const int stringTableAt = 56 + 12;
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(stringTableAt), table - stringTableAt);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(stringTableAt + 4), entries);
+
+        // Every name of the tree is now empty, so the decode is refused after the table is read.
+        long allocated = Allocated(() => FluentActions.Invoking(() => PackedXml.Decode(data)).Should().Throw<ResourceFormatException>());
+        allocated.Should().BeLessThan(16L * 1024 * 1024, "the table of a million string references is 8 MB, and nothing else grows with it");
+    }
 }

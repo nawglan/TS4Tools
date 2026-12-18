@@ -213,6 +213,7 @@ public sealed class ClipCodecData
         if ((ulong)ChannelCount * ClipChannel.EntrySize > (ulong)(data.Length - (int)channelDataOffset))
             throw new InvalidDataException($"Invalid channel count: {ChannelCount}");
         pos = (int)channelDataOffset;
+        long totalFrames = 0;
         for (uint i = 0; i < ChannelCount; i++, pos += ClipChannel.EntrySize)
         {
             var e = data[pos..];
@@ -231,6 +232,18 @@ public sealed class ClipCodecData
             uint count = ClipChannel.GetCount(channel.ChannelType);
             if (numFrames > MaxFramesPerChannel || dataOffset > data.Length)
                 throw new InvalidDataException("Invalid channel frame data.");
+
+            // Planned difference from legacy: legacy (S3CLIP.cs lines 541-546, FrameList.Parse) reads the frames of
+            // each channel from the offset that the channel gives, with no bound on the frames of all channels. Every
+            // channel can point at the same bytes, so a small crafted clip asked for billions of frame objects: 1,000
+            // channels of 65,535 frames in 300 KB ask for about 2.6 GB, for each of the two layouts. The name read of
+            // the application parses such a clip in the background when a package opens (issue 268). Each frame owns
+            // at least 4 bytes (its tick and flags), and the frames of a valid clip do not overlap, so the frames of
+            // all channels together need at most as many bytes as the data has. No clip of the game is refused (a
+            // round-trip scan of ClientFullBuild0 and ClientDeltaBuild0 gives the same counts as before).
+            totalFrames += numFrames;
+            if (totalFrames * 4 > data.Length)
+                throw new InvalidDataException($"The channels claim {totalFrames} frames, more than the {data.Length} bytes of codec data can hold.");
             ParseFrames(data, (int)dataOffset, numFrames, width, count, channel.Frames, _legacyFramePadding);
             Channels.Add(channel);
         }
