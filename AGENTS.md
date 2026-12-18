@@ -328,9 +328,11 @@ How the packages relate:
   that header, and a second warning says so. If the new name gives the key of the clip itself (the same name in
   another letter case), the clip is replaced.
 - The output is written under a temporary name beside it (`<output>.tmp-xxxxxxxx`, with the part of the output name
-  cut when the whole name would have more than 255 bytes) and renamed. The file exists only after Blender ends. A
-  failed run removes it, and so does a run that you cancel (the first Ctrl+C, Ctrl+\, SIGTERM or SIGHUP). A second
-  request to stop, or SIGKILL, can leave the file: delete it.
+  cut when the whole name would have more than 255 bytes) and renamed. `export` and `export-rig` write one such file.
+  `import` writes two: a copy of `<package>`, and the file that the save of that copy writes beside it (its name is
+  cut in the same way). The files exist only after Blender ends. A failed run removes them, and so does a run that
+  you cancel (the first Ctrl+C, Ctrl+\, SIGTERM or SIGHUP). A second request to stop, or SIGKILL, can leave them:
+  delete them.
 
 What `import` does:
 
@@ -427,10 +429,13 @@ Notes:
 - Unchanged unpack -> pack is resource-for-resource identical, except RefPack-compressed (0xFFFF) resources, which are re-encoded as ZLIB (0x5A42); `pack` warns and `compare` reports the label change. A ZLIB entry whose zlib stream is as long as its data (some mods) can come back labelled 0x0000 with the same data.
 - A resource whose stored zlib stream is damaged (wrong or missing checksum, or shorter than its index size) is read as repaired data. `pack`, a replace and a changed compression label (`SetCompression`) store that data with a correct checksum; a save that does not touch the entry keeps the damaged stream. `unpack` and `extract` warn (`unpack` lists every such file in `<dir>/repaired-reads.txt`), `compare` prints a `note:` line and `scan` counts it as `repaired-read`.
 - `pack` holds all resource data in memory (~3.5 GB peak for the 750 MB ClientFullBuild0).
-- `pack`, `replace` and the `asm` edits write to a temporary file beside the output (`<output>.tmp-xxxxxxxx`, the part
-  of the output name cut when the whole name would have more than 255 bytes) and rename it. A failed run removes the
-  file, and so do Ctrl+C and Ctrl+\ (`error: cancelled`, exit 1). SIGTERM, SIGHUP and SIGKILL end the tool at once
-  and can leave the file (`replace --output` can leave two): delete it.
+- `pack`, `replace --output` and the `asm` edits write to a temporary file beside the output
+  (`<output>.tmp-xxxxxxxx`, the part of the output name cut when the whole name would have more than 255 bytes) and
+  rename it. `replace` without `--output` writes such a file beside the package and copies it back over the package.
+  If that copy fails, the file is kept and the error names it. `replace --output` writes two: a copy of the package,
+  and the file that the save of that copy writes beside it. A failed run removes the files, and so do Ctrl+C and
+  Ctrl+\ (`error: cancelled`, exit 1). SIGTERM, SIGHUP and SIGKILL end the tool at once and can leave them: delete
+  them.
 - Never point `pack`, `replace` or `--output` at files in the game install or a user's Mods folder; write to a scratch copy.
 - `scripts/scan-unsupported.sh [gameDir]` (pass `gameDir`: the default is one machine's Steam path) scans a game install read-only and regenerates `docs/unsupported-resources.md` (+ `artifacts/unsupported-resources.json`, gitignored).
 

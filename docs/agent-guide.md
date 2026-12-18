@@ -1217,7 +1217,8 @@ Blender keeps), so a file from `Write` can always be read back. The message name
   wrote it, so a pipe and a symbolic link work, and an existing file keeps its mode. When `<file>` is the standard
   output (`/dev/stdout`, `/dev/fd/1`, `/proc/self/fd/1`, or a symbolic link to one of them), the tool writes the data
   to its standard output and does not open the path, and the line "Extracted ..." goes to stderr. So stdout holds the
-  data only, and `>`, `>>` and a pipe work. With `2>&1` into one file, the lines of stderr (a `warning:` line and the
+  data only, and `>`, `>>` and a pipe work. A reader that closes the pipe before the end (`| head -c 4`) makes the
+  command fail with an `error:` line and exit 1, as in 0.5.0. With `2>&1` into one file, the lines of stderr (a `warning:` line and the
   "Extracted" line) follow the data. Do not give `/dev/stderr`: the `warning:` lines go there too and mix with the
   data. An existing `<file>` is overwritten. A SimData resource follows the rule of `unpack`: S4S XML when that XML gives back the same bytes, else binary with a `note:` line.
 - `ts4tools replace <package> <key> <file> [--output <package>]` swaps one resource's bytes for the file. A SimData file that holds XML text is converted to binary, and a `note:` line says so. Without `--output` it edits `<package>` in place. Always pass `--output` for anything that is not your own scratch copy.

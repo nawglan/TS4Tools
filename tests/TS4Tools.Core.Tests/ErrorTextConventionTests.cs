@@ -62,9 +62,6 @@ public partial class ErrorTextConventionTests
         ("src/TS4Tools.Cli/Commands/InfoCommand.cs",
             "throw new CliException($\"{path}: not a valid package: {ex.Message}\");", 1,
             "wrapped in a CliException; CliApp redacts its whole message with context.Redactor"),
-        ("src/TS4Tools.Cli/Commands/InfoCommand.cs",
-            "throw new CliException($\"{source}: not a valid package: {ex.Message}\");", 1,
-            "wrapped in a CliException; CliApp redacts its whole message with context.Redactor"),
     ];
 
     /// <summary>A read of the text of an exception: its message or its stack trace.</summary>

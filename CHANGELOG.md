@@ -500,11 +500,12 @@ Wrappers (`TS4Tools.Wrappers`), the SimData writer and text resources whose byte
 
 Command-line tool (`ts4tools`) and package writer (`DbpfPackage`), output files:
 
-- `pack`, `replace` and a save of a package (`DbpfPackage.SaveAsync` and `SaveAsAsync`, which the application uses)
-  write to a temporary file `<output>.tmp-xxxxxxxx` beside the output and rename it, as 0.5.0 did. When that name
-  would have more than 255 bytes, the part of the output name is cut at a character so that the name fits. 0.5.0
-  failed with an error for an output name of 243 to 255 bytes, and `replace --output` from 230 bytes, because it
-  saves its copy under a second temporary name.
+- `pack`, `replace --output` and `DbpfPackage.SaveAsAsync` (Save As in the application) write to a temporary file
+  `<output>.tmp-xxxxxxxx` beside the output and rename it, as 0.5.0 did. A save in place (`replace` without
+  `--output`, `DbpfPackage.SaveAsync`, Save in the application) writes such a file beside the package and copies it
+  back over the package, as 0.5.0 did. When that name would have more than 255 UTF-8 bytes, the part of the output
+  name is now cut at a character so that the name fits. 0.5.0 failed with an error for a package name of 243 to 255
+  bytes, and `replace --output` from 230 bytes, because it saves its copy under a second temporary name.
 - `extract` writes the resource to its own standard output when `<file>` is `/dev/stdout`, `/dev/fd/1`,
   `/proc/self/fd/1` or a symbolic link to one of them, and writes the line "Extracted ..." to stderr. 0.5.0 opened the
   path again and wrote the line to stdout. So with stdout redirected to a file, the line overwrote the start of the

@@ -67,8 +67,8 @@ internal static class CliRunner
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
         using var data = new MemoryStream();
-        int code = await CliApp.RunAsync(args, stdout, stderr, redactor, tuningCache: cache,
-            tuningCacheProblem: tuningCacheProblem, standardOutput: data);
+        int code = await CliApp.RunAsync(args, stdout, stderr, redactor, cache, tuningCacheProblem, data,
+            CancellationToken.None);
         return new CliRun(code, stdout.ToString(), stderr.ToString(), data.ToArray());
     }
 }

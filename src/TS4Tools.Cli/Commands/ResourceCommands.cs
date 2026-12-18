@@ -78,9 +78,17 @@ internal static class ResourceCommands
             // of a redirected file starts at offset 0 and truncates it, so ">>" lost the earlier content and "2>&1"
             // let the lines of stderr overwrite the data. Nothing else of this command writes to Out.
             await context.Out.FlushAsync(context.CancellationToken).ConfigureAwait(false);
-            var stdout = context.StandardOutput ?? Console.OpenStandardOutput();
-            await stdout.WriteAsync(data, context.CancellationToken).ConfigureAwait(false);
-            await stdout.FlushAsync(context.CancellationToken).ConfigureAwait(false);
+            if (context.StandardOutput is { } given)
+            {
+                await given.WriteAsync(data, context.CancellationToken).ConfigureAwait(false);
+                await given.FlushAsync(context.CancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await using var stdout = OpenStandardOutput();
+                await stdout.WriteAsync(data, context.CancellationToken).ConfigureAwait(false);
+                await stdout.FlushAsync(context.CancellationToken).ConfigureAwait(false);
+            }
         }
         else
         {
@@ -97,6 +105,26 @@ internal static class ResourceCommands
         var done = NamesStandardOutput(file) ? (TextWriter)context.Err : context.Out;
         done.WriteLine($"Extracted {KeyFormat.Compact(key)} ({data.Length:N0} bytes) to {file}");
         return ExitCodes.Success;
+    }
+
+    /// <summary>
+    /// The standard output of the process as a byte stream that reports every write error. For a pipe, a socket or a
+    /// terminal on Linux and macOS it is a stream over handle 1 that does not own the handle: the console stream of
+    /// .NET ignores EPIPE, so a reader that closed the pipe (<c>| head -c 4</c>) gave exit 0 and "Extracted", where
+    /// 0.5.0 gave an error. For a handle that can seek (a file, <c>/dev/full</c>) it is the console stream: a file
+    /// stream writes at its own position (pwrite) and does not move the offset that stdout shares with stderr under
+    /// <c>2&gt;&amp;1</c>, so the lines of stderr would overwrite the data. EPIPE cannot happen there, and the console
+    /// stream reports other errors (ENOSPC). On Windows it is the console stream.
+    /// </summary>
+    private static Stream OpenStandardOutput()
+    {
+        if (OperatingSystem.IsWindows())
+            return Console.OpenStandardOutput();
+        var stream = new FileStream(new SafeFileHandle(1, ownsHandle: false), FileAccess.Write, 1);
+        if (!stream.CanSeek)
+            return stream;
+        stream.Dispose();
+        return Console.OpenStandardOutput();
     }
 
     /// <summary>The paths of the standard output of the process on Linux and macOS.</summary>
@@ -185,12 +213,8 @@ internal static class ResourceCommands
             }
             // Edit a copy next to the output and move it into place only when the save succeeded, so a failure or
             // Ctrl-C never leaves a half-written output or destroys an existing one.
-            await PackageFiles.WriteEditedCopyAsync(source, output, (package, _) =>
-            {
-                var entry = package.Find(key) ?? throw new CliException($"resource {KeyFormat.Compact(key)} not found");
-                package.ReplaceResource(entry, data);
-                return Task.CompletedTask;
-            }, ct).ConfigureAwait(false);
+            await PackageFiles.WriteEditedCopyAsync(source, output,
+                (temp, token) => ReplaceInPlaceAsync(temp, key, data, token), ct).ConfigureAwait(false);
             target = output;
         }
         else

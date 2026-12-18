@@ -92,62 +92,27 @@ internal static class PackageFiles
 
     /// <summary>
     /// Writes <paramref name="output"/> as an edited copy of <paramref name="source"/>: copies the source to a temporary
-    /// file next to the output, opens it as a package, runs <paramref name="edit"/> on that package, saves it to a
-    /// second temporary file next to the output, and moves that into place only when the edit and the save
+    /// file next to the output, runs <paramref name="edit"/> on that file, and moves it into place only when the edit
     /// succeeded. A failure or Ctrl-C never leaves a half-written output and keeps an existing one. Used by
     /// <c>replace --output</c> and <c>blender import</c>.
     /// </summary>
-    /// <remarks>
-    /// Each temporary file is made new and used through its one open (TemporaryFile.CreateBeside), never opened again
-    /// by its path, so a link that another user of the folder puts at its name is not written through. The package is
-    /// opened on the stream of the copy, because a package opened on <paramref name="source"/> itself would be
-    /// read-only. The output gets the Unix mode of the source, as the copy of release 0.5.0 (File.Copy) gave it.
-    /// </remarks>
-    /// <exception cref="CliException">The source is not a valid package.</exception>
     public static async Task WriteEditedCopyAsync(string source, string output,
-        Func<DbpfPackage, CancellationToken, Task> edit, CancellationToken cancellationToken)
+        Func<string, CancellationToken, Task> edit, CancellationToken cancellationToken)
     {
         string fullOutput = Path.GetFullPath(output);
-        string? saved = null;
+        string temp = TemporaryFile.Beside(fullOutput);
         try
         {
-            await using var copy = TemporaryFile.CreateBeside(fullOutput, FileAccess.ReadWrite,
-                FileOptions.Asynchronous | FileOptions.DeleteOnClose);
-            UnixFileMode? mode;
-            await using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, 81920,
-                             FileOptions.Asynchronous | FileOptions.SequentialScan))
-            {
-                mode = OperatingSystem.IsWindows() ? null : File.GetUnixFileMode(input.SafeFileHandle);
-                await input.CopyToAsync(copy, cancellationToken).ConfigureAwait(false);
-            }
-            copy.Position = 0;
-
-            DbpfPackage package;
-            try
-            {
-                package = await DbpfPackage.OpenAsync(copy, leaveOpen: true, cancellationToken).ConfigureAwait(false);
-            }
-            catch (PackageFormatException ex)
-            {
-                throw new CliException($"{source}: not a valid package: {ex.Message}");
-            }
-            await using (package.ConfigureAwait(false))
-            {
-                await edit(package, cancellationToken).ConfigureAwait(false);
-                await using var result = TemporaryFile.CreateBeside(fullOutput, FileAccess.Write, FileOptions.Asynchronous);
-                saved = result.Name;
-                await package.SaveToStreamAsync(result, cancellationToken).ConfigureAwait(false);
-                // Both files are private while they are written. The output gets the mode of the source as it is, as
-                // File.Copy of 0.5.0 gave it.
-                TemporaryFile.SetFinalMode(result, mode);
-            }
-            // The rename moves the name; it does not write through a link.
-            File.Move(saved, fullOutput, overwrite: true);
-            saved = null;
+            File.Copy(source, temp);
+            // The copy inherits a read-only source's attributes; the copy itself must be writable.
+            File.SetAttributes(temp, File.GetAttributes(temp) & ~FileAttributes.ReadOnly);
+            await edit(temp, cancellationToken).ConfigureAwait(false);
+            File.Move(temp, fullOutput, overwrite: true);
         }
         finally
         {
-            TemporaryFile.TryDelete(saved);
+            try { if (File.Exists(temp)) File.Delete(temp); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* best effort */ }
         }
     }
 

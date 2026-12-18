@@ -1467,25 +1467,16 @@ internal static class AsmCommand
     private static async Task WriteFileAsync(string path, byte[] data, CancellationToken ct)
     {
         // A temporary file next to the target, then a rename: a failure leaves the target as it was.
-        // The temporary file is made new (never an existing file or link) and written through its one open, so the
-        // cleanup deletes only a file of this run, and a failed cleanup does not hide the first error. Its name is cut
-        // when the file name is long.
-        string? temp = null;
+        string temp = TemporaryFile.Beside(path);
         try
         {
-            await using (var stream = TemporaryFile.CreateBeside(path, FileAccess.Write, FileOptions.Asynchronous))
-            {
-                temp = stream.Name;
-                await stream.WriteAsync(data, ct).ConfigureAwait(false);
-                // Private while it is written; the file gets the mode of a plain create, as the tool of main gave it.
-                TemporaryFile.SetFinalMode(stream);
-            }
+            await File.WriteAllBytesAsync(temp, data, ct).ConfigureAwait(false);
             File.Move(temp, path, overwrite: true);
-            temp = null;
         }
         finally
         {
-            TemporaryFile.TryDelete(temp);
+            if (File.Exists(temp))
+                File.Delete(temp);
         }
     }
 }

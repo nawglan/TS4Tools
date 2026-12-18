@@ -65,7 +65,7 @@ public static class AsmOverrideWriter
             return AsmOverrideOutcome.RefusedGameFolder;
 
         bool exists = File.Exists(target);
-        string? temp = null;
+        string temp = TemporaryFile.Beside(target);
         try
         {
             // The package is open for writing only so that it can be changed in memory: the file is never written
@@ -86,23 +86,23 @@ public static class AsmOverrideWriter
                         package.AddResource(key, data);
                 }
 
-                // Made new (never an existing file or link) and written through this one open, so the cleanup deletes
-                // only a file of this run. The name is cut when the target name is long (TemporaryFile).
-                await using var stream = TemporaryFile.CreateBeside(target, FileAccess.Write, FileOptions.Asynchronous);
-                temp = stream.Name;
+                await using var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
                 await package.SaveToStreamAsync(stream, cancellationToken).ConfigureAwait(false);
-                // Private while it is written; the package gets the mode of a plain create, as before.
-                TemporaryFile.SetFinalMode(stream);
             }
             // A new file that appeared meanwhile is not replaced: the move then throws.
             File.Move(temp, target, overwrite: exists);
-            temp = null;
             return AsmOverrideOutcome.Written;
         }
         finally
         {
-            // The temporary file is not the target; a failed delete does not change the outcome.
-            TemporaryFile.TryDelete(temp);
+            try
+            {
+                if (File.Exists(temp)) File.Delete(temp);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The temporary file is not the target; the outcome stays.
+            }
         }
     }
 }

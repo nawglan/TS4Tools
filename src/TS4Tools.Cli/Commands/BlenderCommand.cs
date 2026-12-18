@@ -289,7 +289,9 @@ internal static class BlenderCommand
         if (match == FileMatch.Same)
             throw new UsageException("--output is the same file as <package>; import never changes its input package");
         CheckListPaths(args, "--base");
-        CheckOutput(output, args, context);
+        // Two temporary names, one on the other: the copy of <package> beside the output, and the file that the save
+        // of that copy writes beside it.
+        CheckOutput(output, args, context, temporaryNames: 2);
         if (!File.Exists(blend))
             throw new CliException($"file not found: {blend}");
         CheckNotAnInput(output, [blend]);
@@ -425,8 +427,9 @@ internal static class BlenderCommand
     private static Task SaveCopyAsync(string source, string output,
         IReadOnlyList<(ResourceKey Key, ReadOnlyMemory<byte> Data)> resources, IReadOnlyList<ResourceKey> removed,
         CancellationToken ct) =>
-        PackageFiles.WriteEditedCopyAsync(source, output, (package, _) =>
+        PackageFiles.WriteEditedCopyAsync(source, output, async (temp, token) =>
         {
+            await using var package = await DbpfPackage.OpenAsync(temp, readWrite: true, token).ConfigureAwait(false);
             foreach (var key in removed)
             {
                 if (package.Find(key) is { } old)
@@ -439,7 +442,7 @@ internal static class BlenderCommand
                 else
                     package.SetCompression(package.AddResource(key, data)!, ZlibCompression);
             }
-            return Task.CompletedTask;
+            await package.SaveAsync(token).ConfigureAwait(false);
         }, ct);
 
     /// <summary>Where the base clip of an import was found, and the packages that can hold its clip header, in the
@@ -642,10 +645,12 @@ internal static class BlenderCommand
         return key;
     }
 
-    /// <summary>Refuses an output that is a folder, an existing file without <c>--force</c>, a path whose folder does
-    /// not exist or takes no new file, or a name that the folder does not take. Runs before Blender starts, so that a run
-    /// of Blender is not lost to an output that cannot be written.</summary>
-    private static string CheckOutput(string output, ParsedArgs args, CliContext context)
+    /// <summary>Refuses an output that is a folder, an existing file without <c>--force</c>, or a path whose folder does
+    /// not exist or takes no new file. Runs before Blender starts, so that a run of Blender is not lost to an output
+    /// that cannot be written. <paramref name="temporaryNames"/> is the number of temporary names that the write puts
+    /// one on the other beside the output (TemporaryFile.Beside); the last of them must be a name that the folder
+    /// takes.</summary>
+    private static string CheckOutput(string output, ParsedArgs args, CliContext context, int temporaryNames)
     {
         if (Directory.Exists(output))
             throw new CliException($"the output is a folder: {output}");
@@ -656,18 +661,21 @@ internal static class BlenderCommand
             return output;
         if (!Directory.Exists(folder))
             throw new CliException($"the folder of the output does not exist: {folder}");
-        // A name that no file can have is refused here, by its length, and not by an attempt to create it: another
-        // run could write that output in the meantime. The limit is 255 UTF-8 bytes (255 UTF-16 units on Windows).
+        // A temporary name is cut to fit a file name, so an output name that is too long is refused by its length:
+        // the rename at the end would fail after the run of Blender. The limit is 255 UTF-8 bytes (255 UTF-16 units
+        // on Windows).
         string name = Path.GetFileName(Path.GetFullPath(output));
         if ((OperatingSystem.IsWindows() ? name.Length : Encoding.UTF8.GetByteCount(name)) > 255)
             throw new CliException($"the name of the output is too long: {Path.GetFileName(output)}");
-        // The output is written under a temporary name in its folder ("<output>.tmp-xxxxxxxx", cut to fit a file name;
-        // TemporaryFile) and renamed, so the folder must take a new file with that name. The probe is empty and is
-        // deleted when it closes.
+        // The output is written as a new file beside its final name and renamed, so the folder must take a new file
+        // with the last temporary name. The probe has that name; it is empty and is deleted when it closes.
+        string probe = Path.GetFullPath(output);
+        for (int i = 0; i < temporaryNames; i++)
+            probe = TemporaryFile.Beside(probe);
         try
         {
-            using var stream = new FileStream(TemporaryFile.Beside(output), FileMode.CreateNew, FileAccess.Write,
-                FileShare.None, 1, FileOptions.DeleteOnClose);
+            using var stream = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1,
+                FileOptions.DeleteOnClose);
         }
         catch (PathTooLongException)
         {
@@ -711,8 +719,8 @@ internal static class BlenderCommand
     {
         var timeout = ParseTimeout(args);
         CheckListPaths(args, "--rigs");
-        // The built .blend is copied to a temporary name beside the output and renamed.
-        return (timeout, CheckOutput(output, args, context));
+        // One temporary name: the built .blend is copied beside the output and renamed.
+        return (timeout, CheckOutput(output, args, context, temporaryNames: 1));
     }
 
     /// <summary>Refuses a path of a list option (<c>--rigs</c>, <c>--base</c>) that does not exist, before any search:

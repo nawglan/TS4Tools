@@ -333,6 +333,27 @@ public class SimDataXmlCliTests
         run.Err.Should().StartWith("Extracted ");
     }
 
+    [Fact]
+    public async Task Extract_ToDevStdout_AReaderThatClosesThePipe_IsAnError()
+    {
+        // 4 MiB do not fit in a pipe (64 KiB), so the write is still going when the reader ends after 4 bytes: the
+        // write fails with EPIPE. 0.5.0 gave an error there; the console stream of .NET would give exit 0.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "a pipe of sh");
+        using var scratch = new Scratch();
+        var data = new byte[4 << 20];
+        new Random(5).NextBytes(data);
+        string package = await TestPackages.CreateAsync(scratch.PathOf("big.package"), [new TestResource(SimDataKey, data, Compression: 0)]);
+        string code = scratch.PathOf("code");
+
+        var run = await ChildProcess.RunAsync("sh",
+            ["-c", "{ \"$0\" \"$1\" extract \"$2\" \"$3\" /dev/stdout; echo $? > \"$4\"; } | head -c 4 > /dev/null",
+                ChildProcess.Host, ChildProcess.Tool, package, KeyText, code]);
+
+        run.ExitCode.Should().Be(0, run.Err);
+        (await File.ReadAllTextAsync(code, TestContext.Current.CancellationToken)).Trim().Should().Be("1");
+        run.Err.Should().StartWith("error: ").And.NotContain("Extracted");
+    }
+
     [Theory]
     [InlineData(">")]
     [InlineData(">>")]

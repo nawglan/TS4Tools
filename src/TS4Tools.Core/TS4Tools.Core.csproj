@@ -38,10 +38,14 @@
     <InternalsVisibleTo Include="TS4Tools.Core.Tests" />
     <!-- The CLI (assembly name ts4tools) is the reference user of the public API of this library. It may use
          internal members of TS4Tools.Privacy only (PathRedactor.Replacements, Rules, With, DescribeShort,
-         PathReplacement and the PathRules helpers that its scan report needs), and no other internals.
-         Its tests use the same members. -->
+         PathReplacement and the PathRules helpers that its scan report needs), and TS4Tools.IO.TemporaryFile, and
+         no other internals. Its tests use the same members. -->
     <InternalsVisibleTo Include="ts4tools" />
     <InternalsVisibleTo Include="TS4Tools.Cli.Tests" />
+    <!-- The Blender exchange and the application use TS4Tools.IO.TemporaryFile only: the name of the temporary file
+         beside an output that they write and rename. -->
+    <InternalsVisibleTo Include="TS4Tools.Blender" />
+    <InternalsVisibleTo Include="TS4Tools.UI" />
   </ItemGroup>
 
   <ItemGroup>

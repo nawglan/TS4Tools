@@ -41,10 +41,10 @@ internal sealed record CliContext(TextWriter Out, RedactingTextWriter Err, Cance
     public string? TuningCacheProblem { get; init; }
 
     /// <summary>
-    /// The byte stream below <see cref="Out"/>, for data that is not text: <c>extract</c> writes a resource there when
-    /// its <c>&lt;file&gt;</c> is the standard output. The program gives the stream of its standard output; null means
-    /// the standard output of the process. A writer of it flushes <see cref="Out"/> first and the stream after, so
-    /// that text and data keep their order.
+    /// A byte stream for data that is not text, in place of the standard output of the process: <c>extract</c> writes
+    /// a resource there when its <c>&lt;file&gt;</c> is the standard output. Null (the program) means the standard
+    /// output of the process; a test gives a stream. A writer of it flushes <see cref="Out"/> first and the stream
+    /// after, so that text and data keep their order.
     /// </summary>
     public Stream? StandardOutput { get; init; }
 
@@ -119,11 +119,20 @@ internal static class CliApp
     /// <paramref name="stdout"/> gets the normal output as it is. <paramref name="tuningCache"/> is the cache of
     /// 'asm' (<see cref="CliContext.TuningCache"/>); without it the run has no cache.
     /// <paramref name="tuningCacheProblem"/> is <see cref="CliContext.TuningCacheProblem"/>.
-    /// <paramref name="standardOutput"/> is <see cref="CliContext.StandardOutput"/>.
     /// </summary>
-    public static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr,
+    public static Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr,
         PathRedactor redactor, AsmTuningCache? tuningCache = null, string? tuningCacheProblem = null,
-        Stream? standardOutput = null, CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        RunAsync(args, stdout, stderr, redactor, tuningCache, tuningCacheProblem, null, cancellationToken);
+
+    /// <summary>
+    /// <see cref="RunAsync(IReadOnlyList{string}, TextWriter, TextWriter, PathRedactor, AsmTuningCache?, string?, CancellationToken)"/>
+    /// with <paramref name="standardOutput"/> as <see cref="CliContext.StandardOutput"/>: a test gives a stream that
+    /// takes the bytes that a command writes to its standard output.
+    /// </summary>
+    internal static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr,
+        PathRedactor redactor, AsmTuningCache? tuningCache, string? tuningCacheProblem, Stream? standardOutput,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(redactor);
         var context = CreateContext(stdout, stderr, redactor, cancellationToken) with
