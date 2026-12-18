@@ -5,6 +5,7 @@
 
 using TS4Tools.Blender;
 using TS4Tools.FileTable;
+using TS4Tools.IO;
 using TS4Tools.Package;
 using TS4Tools.Wrappers;
 using TS4Tools.Wrappers.Hashing;
@@ -16,9 +17,6 @@ internal static class BlenderCommand
 {
     private const int MaxTimeoutSeconds = 86400;
 
-    /// <summary>The length of the text that a temporary name adds to the name of an output: ".tmp-" and 8 digits, as
-    /// BlenderClipExchange.BuildAsync, PackageFiles.WriteEditedCopyAsync and DbpfPackage.SaveAsync make it.</summary>
-    private const int TemporarySuffixLength = 13;
     private const ushort ZlibCompression = 0x5A42;
 
     public static readonly CommandSpec Spec = new(
@@ -650,7 +648,8 @@ internal static class BlenderCommand
     /// <summary>Refuses an output that is a folder, an existing file without <c>--force</c>, or a path whose folder does
     /// not exist or takes no new file. Runs before Blender starts, so that a run of Blender is not lost to an output
     /// that cannot be written. <paramref name="temporaryNames"/> is the number of temporary names that the write puts
-    /// one on the other beside the output; the longest of them must be a name that the folder takes.</summary>
+    /// one on the other beside the output (TemporaryFile.Beside); the last of them must be a name that the folder
+    /// takes.</summary>
     private static string CheckOutput(string output, ParsedArgs args, CliContext context, int temporaryNames)
     {
         if (Directory.Exists(output))
@@ -662,11 +661,17 @@ internal static class BlenderCommand
             return output;
         if (!Directory.Exists(folder))
             throw new CliException($"the folder of the output does not exist: {folder}");
+        // A temporary name is cut to fit a file name, so an output name that is too long is refused by its length:
+        // the rename at the end would fail after the run of Blender. The limit is 255 UTF-8 bytes (255 UTF-16 units
+        // on Windows).
+        string name = Path.GetFileName(Path.GetFullPath(output));
+        if ((OperatingSystem.IsWindows() ? name.Length : Encoding.UTF8.GetByteCount(name)) > 255)
+            throw new CliException($"the name of the output is too long: {Path.GetFileName(output)}");
         // The output is written as a new file beside its final name and renamed, so the folder must take a new file
-        // with the longest temporary name. The probe has that name; it is empty and is deleted when it closes.
+        // with the last temporary name. The probe has that name; it is empty and is deleted when it closes.
         string probe = Path.GetFullPath(output);
         for (int i = 0; i < temporaryNames; i++)
-            probe += ".tmp-" + Guid.NewGuid().ToString("N")[..8];
+            probe = TemporaryFile.Beside(probe);
         try
         {
             using var stream = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1,
@@ -674,8 +679,7 @@ internal static class BlenderCommand
         }
         catch (PathTooLongException)
         {
-            // The folder is fine: a temporary name is longer than the name of the output.
-            throw new CliException($"the name of the output is too long: {Path.GetFileName(output)} (the output is written under this name with {temporaryNames * TemporarySuffixLength} more characters and then renamed)");
+            throw new CliException($"the path of the output is too long: {output}");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

@@ -20,6 +20,15 @@ Which writer the check runs (issue #264):
   list, CLIP, StyleLook and RCOL resources): the wrapper returns the stored bytes and refuses an edit that its
   writer would write.
 
+The SimData XML conversion has its own checks (`SimDataXmlRealDataTests`):
+
+- Each SimData of `SimulationDeltaBuild0`, `SimulationFullBuild0` and `ClientFullBuild0` converts to the XML form of
+  Sims 4 Studio, and that XML converts back to the same bytes.
+- The XML that Sims 4 Studio exported from `SimulationDeltaBuild0` converts to the bytes of the game. Sims 4 Studio
+  rounds some decimals: a 4-byte float of the 267 files that differ is 6 units in the last place away at most, and
+  the test accepts 8. The test reads the exported `*.SimData.xml` files from the folder that `TS4TOOLS_S4S_TUNING` names, with its subfolders. It skips when
+  the variable does not name a folder.
+
 Regenerate with
 
 ```bash

@@ -230,6 +230,24 @@ string name = casp.Name;
 _ = (name, casp.BodyType, casp.AgeGender, rcol);
 ```
 
+**Sample 23: SimData to S4S XML and back**
+
+```csharp
+// Sample 23: SimData binary <-> the XML of Sims 4 Studio
+bool exact = false;
+byte[] binary = simDataBytes;                        // the data of a SimData resource
+if (SimDataXml.TryToExactXml(binary, out byte[]? xml))
+{
+    // The XML gives back exactly these bytes, so it is safe to hand out for editing.
+    byte[] again = SimDataXml.FromXml(xml);          // throws ResourceFormatException for XML that cannot be converted
+    exact = again.AsSpan().SequenceEqual(binary);    // true
+}
+else
+{
+    // No exact XML form, XML too large (see "unpack"), or not SimData: keep the binary data.
+}
+```
+
 ## 6. Adding, compressing, deleting
 
 - `AddResource(key, byte[]/ReadOnlyMemory<byte>, rejectDuplicates = true)` returns the new entry, or `null` when `rejectDuplicates` and a non-deleted entry with the key exists. `AddResource(key, IResource)` stores `resource.Data`. `AddResource(key)` adds an empty resource.
@@ -507,6 +525,11 @@ ts4tools blender import <in.blend> <package> <clip> --output <new.package> [--ba
 accepts an unpack file name and a Sims 4 Studio file name (see "unpack layout" below). Put an S4S
 name in single quotes, because bash gives `!` a special meaning.
 
+Exit codes: 0 ok, 1 failure, 2 usage error. For a script or a service that starts the tool: if the standard output is
+closed or cannot be written, a command that did its work still ends with exit code 1, because its output is lost. If
+the error output is closed too, no message arrives. So start the tool with the standard output sent to a file or to
+`/dev/null`.
+
 ### unpack layout
 
 `ts4tools unpack in.package out/` writes:
@@ -524,12 +547,14 @@ name cannot hold (`\ / : * ? " < > |` and controls) is written as `%XX`. A resou
 resource type (for example `BuffTuning`), from a fixed table of the types that S4S exports. A type that is not in the
 table keeps the `_` form above.
 
-SimData files differ from the S4S files. `<name>` is the first table name that is not empty, and the extension is the one
-of the type, because the file holds the binary data. S4S writes SimData as XML text with the extension `.xml`.
+SimData files take `<name>` from the first table name that is not empty, and `<factory>` is `SimData`. `unpack` writes
+the file as S4S XML (`.SimData.xml`) when that XML gives back exactly the same bytes and is not too large: at most 32 bytes for each byte of binary data plus 64 KiB, and never more than 8 MiB (the largest XML of a game SimData has 3.2 MB). `unpack` converts a SimData
+larger than 16 KiB only one at a time, to limit its memory. Otherwise the file keeps the binary data and the name `.SimData.data`. `unpack` writes `<dir>/binary-simdata.txt` with one line for each such file, `resources/<file name>: <reason>`. The reason is the message of the converter (for example a version that it does not know, or the size limit), or `the XML does not give back the same bytes`. A `note:` line on stderr gives the count and names the list, and `pack` does not read the list. `extract --use-s4s-filenames` gives the reason in its `note:` line. Empty SimData (entries that mark a
+deleted resource) also stays as it is and is not in that count.
 
 The manifest holds the names that `unpack` wrote (`file`), so `pack` gives back the original package.
 
-Manifest (formatVersion 1):
+Manifest (formatVersion 1; version 2 when it lists a converted SimData file, see "pack behavior"):
 
 ```json
 {
@@ -557,7 +582,9 @@ Manifest (formatVersion 1):
   a Sims 4 Studio name `<T>!<G>!<I>[.<n>][.<name>][.<factory>].<ext>`), and they are compressed by default (`--no-compress-new` stores them raw).
 - Files in subfolders of `resources/` are not read. An S4S export has one folder for each type, so copy the files out of these folders.
 - Two added files with the same key and the same `.<n>` (for example `x.xml` and its copy `x.xml.bak`) are both added, with a warning.
-- A new or edited SimData file (type `0x545AC67A`) that holds XML text stops the `pack`. S4S exports SimData as XML, and the game reads the binary form only. `replace` refuses it too.
+- A SimData file (type `0x545AC67A`) that holds XML text is converted to the binary form that the game reads. This is done for a file that is new or edited, and for a manifest entry with `"form": "simdata-xml"` (a file that `unpack` converted). The file of such an entry must hold SimData XML, or binary SimData (it starts with `DATA`), which is stored as it is; anything else, an empty file included, stops the `pack` with an error that names the file. `pack` writes a `note:` line with the count. XML that cannot be converted stops the `pack` before it writes a package, and the error names the file and the line. The XML must have the structure that S4S writes: a root `<SimData>` with one `<Instances>` and one `<Schemas>`, schemas of `<Schema>`, `<Columns>` and `<Column>` elements, at least one column in each schema, only the attributes that S4S writes for each element at its place (no `xmlns` or `xml:` attributes), text only in `<T>` elements, names of a schema, a column or an instance of at most 4,096 UTF-8 bytes, decimals that fit in a float (a word with no digit that .NET reads as infinity or NaN, such as `Infinity`, `-infinity` or `NaN`, is valid), values nested at most 64 levels, and at most 4,000,000 elements, comments and other nodes. An unedited file that the package held as XML text already has no `form` and is stored as it is.
+- A manifest that lists a converted file has `formatVersion` 2, and the entry has `"form": "simdata-xml"`. An older tool refuses such a manifest. Without a converted file the manifest stays version 1.
+- The XML that S4S exports has rounded decimals, so a package built from an S4S export can differ from the game in the last digits. The XML of `unpack` keeps every digit.
 - Manifest entries whose file is missing are dropped, with a warning.
 - Packing an unchanged directory yields a package identical resource-for-resource to the original (`ts4tools compare` proves it), with one exception: RefPack (`0xFFFF`) resources are re-encoded as ZLIB (`0x5A42`) because, like legacy, TS4Tools has no RefPack compressor; `pack` warns and `compare` reports the label change. A ZLIB entry with equal sizes (see `GetResourceDataAsync` above) can also come back labelled `0x0000`, because the writer keeps zlib data only when it is smaller; `compare` reports that label change and the data is the same.
 - An existing output package is refused unless `--force`; output goes to a temp file first. Manifest paths that escape the directory are rejected. File names may also use the legacy `S4_` export prefix.
@@ -1093,8 +1120,9 @@ channel whose keys all lie there keeps the value of its first key, at tick 0. A 
 not read. `FromClip` refuses a rig that is not in the clear format. `BlendContent` has named properties, as the
 options and the result of `ApplyTo` have.
 `BuildAsync` throws `ArgumentException` for an animation whose tick is not 1/30 second, and `InvalidDataException` for
-a value that the exchange file cannot hold. It copies the built file to a temporary name beside the target and renames
-it, so a failed run or a failed copy leaves an existing file as it was. A `BlenderScriptException` has `TimedOut` set
+a value that the exchange file cannot hold. It copies the built file to a temporary name beside the target
+(`<target>.tmp-xxxxxxxx`, the part of the target name cut when the whole name would have more than 255 bytes) and
+renames it, so a failed run or a failed copy leaves an existing file as it was. A `BlenderScriptException` has `TimedOut` set
 when Blender did not finish within the time limit.
 
 #### Rules of the exchange
@@ -1190,8 +1218,18 @@ Blender keeps), so a file from `Write` can always be read back. The message name
 - `ts4tools extract <package> <key> <file>` writes the decompressed bytes of one resource. With
   `--use-s4s-filenames` the `<file>` argument is optional. Without `<file>`, the output goes to the current directory
   under the name that `unpack --use-s4s-filenames` gives the resource, and a file that has that name already is not
-  overwritten. An existing `<file>` is overwritten.
-- `ts4tools replace <package> <key> <file> [--output <package>]` swaps one resource's bytes for the file. Without `--output` it edits `<package>` in place. Always pass `--output` for anything that is not your own scratch copy.
+  overwritten; a failed write removes the file that it made. A `<file>` that you name is written in place, as 0.5.0
+  wrote it, so a pipe and a symbolic link work, and an existing file keeps its mode. When `<file>` is the standard
+  output (`/dev/stdout`, `/dev/fd/1`, `/proc/self/fd/1`, or a symbolic link to one of them), the tool writes the data
+  to its standard output and does not open the path, and the line "Extracted ..." goes to stderr. So stdout holds the
+  data only, and `>`, `>>`, a pipe, a socket and a terminal work, also when the program that starts the tool makes
+  its end non-blocking (Node.js does). A reader that closes the pipe before the end (`| head -c 4`) makes the
+  command fail with an `error:` line and exit 1, as in 0.5.0. A closed standard output (`>&-`) gives
+  `error: the standard output is closed`, and one that is open for reading only (`1</dev/null`) gives
+  `error: the standard output is not open for writing`, with exit 1. With `2>&1` into one file, the lines of stderr (a `warning:` line and the
+  "Extracted" line) follow the data. Do not give `/dev/stderr`: the `warning:` lines go there too and mix with the
+  data. An existing `<file>` is overwritten. A SimData resource follows the rule of `unpack`: S4S XML when that XML gives back the same bytes, else binary with a `note:` line.
+- `ts4tools replace <package> <key> <file> [--output <package>]` swaps one resource's bytes for the file. A SimData file that holds XML text is converted to binary, and a `note:` line says so. Without `--output` it edits `<package>` in place. Always pass `--output` for anything that is not your own scratch copy.
 
 ### hash
 
@@ -1210,7 +1248,7 @@ my_mod
 - "High bit" means that the top bit of the hash is 1. Tuning XML writes an id in decimal (`s="..."`). Resource keys use hex. The file names of `unpack` use hex without `0x`.
 - `--algorithm fnv24|fnv32|fnv64` prints only the value, one line for each text. `--high-bit` sets the top bit (not for `fnv24`), and `--decimal` prints decimal. Example: `id=$(ts4tools hash my_mod --algorithm fnv64 --high-bit)`. For a file name in an unpack folder, remove the `0x`: `${id#0x}`. `pack` ignores a file that has `0x` in its name.
 - `--json` writes an array with one object for each text: `text`, then `fnv32`, `fnv32HighBit`, `fnv64`, `fnv64HighBit` and `fnv24` in hex, each followed by the same name with `Decimal` (for example `fnv64Decimal`). The values are strings, because many JSON readers lose digits of a 64-bit number.
-- Letter case does not change a hash. A text with characters that are not ASCII gives a `warning:` line, because the hash uses `?` in their place. A text with a space at its start or end, or with a line end, a tab or another control character, also gives one, because the hash includes it. To hash several names, give each name as its own argument.
+- Letter case does not change a hash. A text with characters that are not ASCII gives a `warning:` line, because the hash uses `?` in their place. A text with a space at its start or end, or with a line end, a tab or another control character, also gives one, because the hash includes it. The warning shows a control character, a format character (for example U+202E), U+2028, U+2029 and a backslash as an escape (`\r`, `\u202E`, `\\`), and a control or format character above U+FFFF with 8 digits (`\U000E0001`). To hash several names, give each name as its own argument.
 - A text that is empty or has only spaces is a usage error (exit code 2). If a text starts with `-`, put `--` before it, and put the options before the `--`. Everything after `--` is text.
 - Which hash: `ts4tools hash --help` has the list. The reasons, with counts over 708 mod packages:
   - Interactions, buffs and the aspirations of a Sim with their objectives: FNV-64. Of 8,210 interactions, 4,374 have the FNV-64 hash of their name as the instance, 2,023 have it with the high bit, 316 have the FNV-32 hash (with or without the high bit), and 1,497 have another value.

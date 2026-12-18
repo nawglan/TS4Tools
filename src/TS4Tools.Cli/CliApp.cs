@@ -40,6 +40,14 @@ internal sealed record CliContext(TextWriter Out, RedactingTextWriter Err, Cance
     /// </summary>
     public string? TuningCacheProblem { get; init; }
 
+    /// <summary>
+    /// A byte stream for data that is not text, in place of the standard output of the process: <c>extract</c> writes
+    /// a resource there when its <c>&lt;file&gt;</c> is the standard output. Null (the program) means the standard
+    /// output of the process; a test gives a stream. A writer of it flushes <see cref="Out"/> first and the stream
+    /// after, so that text and data keep their order.
+    /// </summary>
+    public Stream? StandardOutput { get; init; }
+
     public void Warn(string message) => Err.WriteLine("warning: " + message);
 }
 
@@ -82,9 +90,10 @@ internal static class CliApp
         {
             stderr.WriteLine("warning: " + text);
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // stderr is gone: nowhere left to report it.
+            // stderr is gone: nowhere left to report it. The stderr of the tool ignores a failed write already
+            // (ForgivingErrorStream in Program.cs); this catch is for a writer that a caller gives.
         }
     }
 
@@ -112,15 +121,26 @@ internal static class CliApp
     /// 'asm' (<see cref="CliContext.TuningCache"/>); without it the run has no cache.
     /// <paramref name="tuningCacheProblem"/> is <see cref="CliContext.TuningCacheProblem"/>.
     /// </summary>
-    public static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr,
+    public static Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr,
         PathRedactor redactor, AsmTuningCache? tuningCache = null, string? tuningCacheProblem = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        RunAsync(args, stdout, stderr, redactor, tuningCache, tuningCacheProblem, null, cancellationToken);
+
+    /// <summary>
+    /// <see cref="RunAsync(IReadOnlyList{string}, TextWriter, TextWriter, PathRedactor, AsmTuningCache?, string?, CancellationToken)"/>
+    /// with <paramref name="standardOutput"/> as <see cref="CliContext.StandardOutput"/>: a test gives a stream that
+    /// takes the bytes that a command writes to its standard output.
+    /// </summary>
+    internal static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr,
+        PathRedactor redactor, AsmTuningCache? tuningCache, string? tuningCacheProblem, Stream? standardOutput,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(redactor);
         var context = CreateContext(stdout, stderr, redactor, cancellationToken) with
         {
             TuningCache = tuningCache ?? AsmTuningCache.None,
             TuningCacheProblem = tuningCacheProblem,
+            StandardOutput = standardOutput,
         };
         try
         {
@@ -128,15 +148,9 @@ internal static class CliApp
         }
         finally
         {
-            // A partial line (text without a terminator) must not stay in the buffer when the command ends.
-            try
-            {
-                context.Err.Flush();
-            }
-            catch (IOException)
-            {
-                // stderr is gone: nowhere left to report it.
-            }
+            // A partial line (text without a terminator) must not stay in the buffer when the command ends. The stderr
+            // of the tool ignores a failed write (ForgivingErrorStream in Program.cs).
+            context.Err.Flush();
         }
     }
 
@@ -207,15 +221,9 @@ internal static class CliApp
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            try
-            {
-                stderr.WriteLine("error: cancelled");
-            }
-            catch (IOException)
-            {
-                // The terminal that cancelled the run by its close is gone, so there is no place for the line. An
-                // exception from a catch clause would end the tool with a crash report in place of exit code 1.
-            }
+            // The terminal that cancelled the run by its close can be gone: the stderr of the tool ignores the failed
+            // write (ForgivingErrorStream in Program.cs), so this line cannot end the tool with a crash report.
+            stderr.WriteLine("error: cancelled");
             return ExitCodes.Failure;
         }
         catch (Exception ex) when (ex is CliException or IOException or UnauthorizedAccessException

@@ -498,6 +498,34 @@ Wrappers (`TS4Tools.Wrappers`), the SimData writer and text resources whose byte
   showed nothing. The next edit that the grid writes, and a change of the resource from outside the grid, show the
   row count again.
 
+Command-line tool (`ts4tools`) and package writer (`DbpfPackage`), output files:
+
+- `pack`, `replace --output` and `DbpfPackage.SaveAsAsync` (Save As in the application) write to a temporary file
+  `<output>.tmp-xxxxxxxx` beside the output and rename it, as 0.5.0 did. A save in place (`replace` without
+  `--output`, `DbpfPackage.SaveAsync`, Save in the application) writes such a file beside the package and copies it
+  back over the package, as 0.5.0 did. When that name would have more than 255 UTF-8 bytes, the part of the output
+  name is now cut at a character so that the name fits. 0.5.0 failed with an error for a package name of 243 to 255
+  bytes, and `replace --output` from 230 bytes, because it saves its copy under a second temporary name.
+- `extract` writes the resource to its own standard output when `<file>` is `/dev/stdout`, `/dev/fd/1`,
+  `/proc/self/fd/1` or a symbolic link to one of them, and writes the line "Extracted ..." to stderr. 0.5.0 opened the
+  path again and wrote the line to stdout. So with stdout redirected to a file, the line overwrote the start of the
+  data, `>>` lost the earlier content of the file, and with `2>&1` the lines of stderr overwrote the data. A pipe or
+  a terminal gets every byte, also when it is non-blocking, as in 0.5.0. On Linux, a socket gets the data too, where
+  0.5.0 failed with "No such device or address". A closed standard output (`>&-`, also with `<&-`) gives
+  `error: the standard output is closed`, and one that is open for reading only (`1</dev/null`) gives
+  `error: the standard output is not open for writing`. Both exit 1, also for a resource of 0 bytes.
+- On Linux and macOS, every other command with a closed standard output (`>&-`) or one open for reading only
+  (`1</dev/null`) now writes `error: writing output: the standard output is closed (the output of the command is
+  lost)` (or `... is not open for writing ...`) and exits 1 when it has output. 0.5.0 aborted with an unhandled
+  exception at the end (exit 134 and a core dump), and with `<&- >&-` it wrote its output into a pipe of the .NET
+  runtime and gave exit 0. When the error output is closed or open for reading only too (`2>&-`), the run writes no
+  line and gives the same exit code. A closed error output alone, or one that fails on write (`2>/dev/full`), does
+  not change the exit code. 0.5.0 could abort there (exit 134) when the run wrote an error or warning line, or the help
+  text of a run with no arguments.
+- For scripts and services: with a closed or unwritable standard output, a command that did its work still ends with
+  exit code 1, because its output is lost, and with the error output closed too, no message arrives. Start the tool
+  with the standard output sent to a file or to `/dev/null`.
+
 ### Additions
 
 Command-line tool (`ts4tools`), Sims 4 Studio (S4S) file names:
@@ -507,16 +535,33 @@ Command-line tool (`ts4tools`), Sims 4 Studio (S4S) file names:
   resource, with `%XX` for each character that a file name cannot hold. `<factory>` comes from a fixed table of the
   types that S4S exports. A resource without a name has no `<name>` part, and a long name is cut so that the file name
   has 255 bytes at most. SimData files take the same form with the first table name as `<name>` and the extension of
-  their type, because they hold the binary data. A type that is not in the table keeps the `_` form.
+  their type. `unpack` writes a SimData resource as S4S XML (`.SimData.xml`) when that XML gives back exactly the same
+  bytes and has at most 32 bytes of XML for each byte of binary plus 64 KiB, and at most 8 MiB. Other SimData keeps its binary data and the name `.SimData.data`. `unpack` lists each such file
+  with the reason in `<dir>/binary-simdata.txt`, and a `note:` line on stderr gives the count and names the list.
+  Empty SimData is not in that list. A type that is not in the table keeps the `_` form.
 - `extract --use-s4s-filenames` makes `<file>` optional and writes the resource under the same name in the current
-  directory. It does not overwrite a file that has that name.
+  directory. It does not overwrite a file that has that name. It follows the same rule for SimData as `unpack`, and its
+  `note:` line gives the reason when the SimData stays binary. A failed write of that name leaves no file.
 - `pack` reads S4S names with no flag, and a `<key>` argument accepts them. 0.5.0 skipped such a file in `resources/`
   with a warning, and now `pack` adds it.
 - `pack` warns when two files that are not in the manifest give the same key and the same `.<n>`, for example a file
   and its backup copy. It adds both, as 0.5.0 did.
-- `pack` and `replace` refuse a SimData resource (type `0x545AC67A`) whose new data is XML text, which is the form that
-  S4S exports. The game reads binary SimData only. 0.5.0 stored the text. `pack` still accepts such a file when it did
-  not change since the `unpack`.
+- `pack` and `replace` convert a SimData resource (type `0x545AC67A`) whose new data is XML text, which is the form
+  that S4S exports, to the binary form that the game reads. 0.5.0 stored the text. `pack` converts a file that is new
+  or edited, and a file that the manifest marks as converted by `unpack`. Both write a `note:` line with the count.
+  XML that cannot be converted stops the command before it writes a package, and the error names the file and the line.
+  The XML must have the structure that S4S writes (one `<Instances>` and one `<Schemas>` below `<SimData>`, and at
+  least one column in each schema). An unknown or second block is an error and is not ignored. So is an attribute
+  that S4S does not write for that element (for example a misspelled `schema`), a name of a schema, a column or an
+  instance of more than 4,096 UTF-8 bytes, and a decimal that does not fit in a float.
+  `pack` stores a file that is not edited and that the package held as XML text already as it is. A file that the
+  manifest marks as converted must hold SimData XML or binary SimData (it starts with `DATA`); anything else, an empty
+  file included, stops `pack` with an error that names the file.
+- The XML that S4S exports has rounded decimals, so a package built from an S4S export can differ from the game in the
+  last digits. The XML of `unpack` keeps every digit.
+- `manifest.json` has `"form": "simdata-xml"` for each SimData file that `unpack` converted, and `formatVersion` 2 when
+  it lists at least one. An older tool refuses such a manifest. A manifest with no such file stays version 1.
+- New library members in `TS4Tools.Wrappers`: `SimDataXml.FromXml`, `ToXml` and `TryToExactXml`.
 
 ## 0.5.0
 

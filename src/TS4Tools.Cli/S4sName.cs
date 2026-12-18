@@ -12,37 +12,55 @@ using TS4Tools.Wrappers;
 /// <c>.n</c> (1, 2, ...) marks the second and later entries sharing a key, <c>Name</c> is the resource's own name
 /// (sanitised) and <c>Factory</c> the S4S factory that reads the type. The name and factory parts are cosmetic:
 /// they only help a human, and parsing reads the key and the duplicate index alone.
-/// SimData takes the extension of its type in place of <c>.xml</c>: S4S converts SimData to XML text, and TS4Tools writes
-/// the binary data, so the two must not have the same file name.
+/// SimData is written as the XML text of S4S when that text gives back the same bytes. Else it keeps its data and takes
+/// the extension of its type in place of <c>.xml</c>, so that its file name does not say that it holds XML.
 /// </summary>
 internal static partial class S4sName
 {
-    /// <summary>The resource type of SimData, the one type of <see cref="S4sFactoryNames"/> that is not XML text.</summary>
+    /// <summary>The resource type of SimData, the one type of <see cref="S4sFactoryNames"/> that the game stores in a binary form.</summary>
     public const uint SimDataType = 0x545AC67A;
 
     /// <summary>The longest file name, in UTF-8 bytes, that the usual file systems of Linux, macOS and Windows all take.</summary>
     internal const int MaxFileNameBytes = 255;
 
     /// <summary>
-    /// The file name that <c>--use-s4s-filenames</c> gives a resource: the S4S form for a type that S4S has a factory
-    /// for, else the plain name of <see cref="KeyFormat.FileName"/>.
+    /// The file of <see cref="ToFile"/>. <c>BinaryReason</c> is set for SimData with data that stays binary: why it
+    /// has no XML form that gives back the same bytes. The reason holds at most 64 characters of a name from the data.
     /// </summary>
-    public static string FileName(ResourceKey key, int duplicateIndex, ReadOnlySpan<byte> data) =>
-        S4sFactoryNames.TryGetFactory(key.ResourceType) is string factory
-            ? Format(key, duplicateIndex, factory, ExtractName(data))
-            : KeyFormat.FileName(key, duplicateIndex);
+    public readonly record struct S4sFile(string Name, ReadOnlyMemory<byte> Content, bool Converted, string? BinaryReason);
+
+    /// <summary>
+    /// The file that <c>--use-s4s-filenames</c> writes for a resource. The name is the S4S form for a type that S4S has
+    /// a factory for, else the plain name of <see cref="KeyFormat.FileName"/>. SimData whose XML gives back exactly
+    /// <paramref name="data"/> becomes that XML (<c>Converted</c> is true); other SimData keeps its data and the
+    /// extension of its type. Every other resource keeps its data.
+    /// </summary>
+    public static S4sFile ToFile(ResourceKey key, int duplicateIndex, ReadOnlyMemory<byte> data)
+    {
+        if (S4sFactoryNames.TryGetFactory(key.ResourceType) is not string factory)
+            return new(KeyFormat.FileName(key, duplicateIndex), data, false, null);
+        // The name comes from the binary data, so it is read before the conversion.
+        string? name = ExtractName(data.Span);
+        if (key.ResourceType != SimDataType)
+            return new(Format(key, duplicateIndex, factory, name), data, false, null);
+        if (SimDataXml.TryToExactXmlWithReason(data, out var xml, out var reason))
+            return new(Format(key, duplicateIndex, factory, name), xml, true, null);
+        // An empty resource (a deletion record of a delta build) has nothing to convert.
+        return new(Format(key, duplicateIndex, factory, name, KeyFormat.SafeExtension(key.ResourceType)), data, false,
+            data.Length > 0 ? reason : null);
+    }
 
     /// <summary>
     /// Formats the S4S export name; the name part drops out when null or empty, and is cut when the file name would be
     /// longer than <see cref="MaxFileNameBytes"/>. The cut loses nothing: the key alone identifies the resource.
     /// </summary>
-    public static string Format(ResourceKey key, int duplicateIndex, string factory, string? name)
+    public static string Format(ResourceKey key, int duplicateIndex, string factory, string? name, string extension = ".xml")
     {
         string stem = string.Create(CultureInfo.InvariantCulture,
             $"{key.ResourceType:X8}!{key.ResourceGroup:X8}!{key.Instance:X16}");
         string dup = duplicateIndex > 0 ? "." + duplicateIndex.ToString(CultureInfo.InvariantCulture) : string.Empty;
         string start = stem + dup;
-        string end = "." + factory + (key.ResourceType == SimDataType ? KeyFormat.SafeExtension(key.ResourceType) : ".xml");
+        string end = "." + factory + extension;
         if (string.IsNullOrEmpty(name)) return start + end;
         int room = MaxFileNameBytes - Encoding.UTF8.GetByteCount(start) - Encoding.UTF8.GetByteCount(end) - 1;
         return start + "." + CutToBytes(Sanitize(name), room) + end;

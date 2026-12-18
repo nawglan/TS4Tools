@@ -1152,4 +1152,19 @@ public class AsmCommandTests
         wrongOption.ExitCode.Should().Be(2);
         wrongOption.Err.Should().Contain("option --state is not used by 'asm connect'");
     }
+
+    [Fact]
+    public async Task Edit_OfAFileWithANameOf255Bytes_Works()
+    {
+        // The temporary name beside the file is cut to fit the 255 bytes of a file name.
+        using var scratch = new Scratch();
+        string file = FileSystemTestSetups.LongNameOrSkip(scratch.Root, new string('m', 250) + ".jazz");
+        File.WriteAllBytes(file, Bytes(Machine));
+
+        var run = await CliRunner.RunAsync("asm", "rename-state", file, "Wave", "Greet", "--no-tuning");
+
+        run.ExitCode.Should().Be(0, run.Out + run.Err);
+        Encoding.UTF8.GetString(File.ReadAllBytes(file)).Should().Contain("<State name=\"Greet\"");
+        Directory.GetFiles(scratch.Root, "*.tmp-*").Should().BeEmpty();
+    }
 }

@@ -190,10 +190,6 @@ public class S4sNameTests
         using var scratch = new Scratch();
         // The output goes to the working directory, which belongs to the process, and the tests run in parallel. So
         // this test runs the real program in its own process.
-        var tool = Path.Combine(AppContext.BaseDirectory, "ts4tools.dll");
-        var host = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..",
-            OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
-        Assert.SkipUnless(File.Exists(host), $"the dotnet host is not at {host}");
         string package = await TestPackages.CreateAsync(
             scratch.PathOf("in.package"), [new TestResource(BuffKey, BuffXml("buff_Object_Bathtub-Play"))]);
 
@@ -202,21 +198,8 @@ public class S4sNameTests
 
         async Task<(int ExitCode, string Err)> ExtractAsync()
         {
-            var start = new ProcessStartInfo(host)
-            {
-                WorkingDirectory = outDir,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
-            foreach (var argument in (string[])[tool, "extract", package, "6017E896!00000000!0000000000002027", "--use-s4s-filenames"])
-                start.ArgumentList.Add(argument);
-            using var run = Process.Start(start)!;
-            var stdout = run.StandardOutput.ReadToEndAsync();
-            var stderr = run.StandardError.ReadToEndAsync();
-            await run.WaitForExitAsync();
-            await stdout;
-            return (run.ExitCode, await stderr);
+            var run = await ChildProcess.RunToolAsync(outDir, "extract", package, "6017E896!00000000!0000000000002027", "--use-s4s-filenames");
+            return (run.ExitCode, run.Err);
         }
 
         var first = await ExtractAsync();
@@ -262,7 +245,8 @@ public class S4sNameTests
             "545AC67A!005FDD0C!000000000003518A.Buff_Jealousy.SimData" + Path.GetExtension(KeyFormat.FileName(SimDataKey, 0)),
             KeyFormat.FileName(StblKey, 0),
         ]);
-        files.Should().NotContain(f => f.EndsWith(".SimData.xml"), "S4S writes XML text under that name");
+        files.Should().NotContain(f => f.EndsWith(".SimData.xml"), "the XML of this SimData would not give back the same bytes");
+        run.Err.Should().Contain("note: 1 SimData");
 
         string repacked = scratch.PathOf("repacked.package");
         (await CliRunner.RunAsync("pack", dir, repacked)).ExitCode.Should().Be(0);
@@ -270,8 +254,14 @@ public class S4sNameTests
     }
 
     [Fact]
-    public void FileName_TypeWithoutAFactory_IsThePlainName() =>
-        S4sName.FileName(StblKey, 1, TestPackages.ValidStbl()).Should().Be(KeyFormat.FileName(StblKey, 1));
+    public void ToFile_TypeWithoutAFactory_IsThePlainName()
+    {
+        var data = TestPackages.ValidStbl();
+        var file = S4sName.ToFile(StblKey, 1, data);
+        file.Name.Should().Be(KeyFormat.FileName(StblKey, 1));
+        file.Content.ToArray().Should().Equal(data);
+        file.Converted.Should().BeFalse();
+    }
 
     [Fact]
     public async Task Extract_NoFileAndNoFlag_IsAUsageError()
@@ -287,6 +277,7 @@ public class S4sNameTests
 
     private const string S4sSimDataName = "545AC67A!005FDD0C!000000000003518A.trait_x.SimData.xml";
 
+    /// <summary>SimData XML with no content: the converter refuses it, because it has no &lt;Instances&gt;.</summary>
     private static readonly byte[] S4sSimDataXml = Encoding.UTF8.GetBytes(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<SimData version=\"0x00000101\" u=\"0x00000000\" />");
 
@@ -314,7 +305,7 @@ public class S4sNameTests
     }
 
     [Fact]
-    public async Task Pack_ManifestWithoutAHash_RefusesSimDataXml()
+    public async Task Pack_ManifestWithoutAHash_ConvertsSimDataXml()
     {
         using var scratch = new Scratch();
         string package = await TestPackages.CreateAsync(scratch.PathOf("in.package"), [new TestResource(SimDataKey, S4sSimDataXml)]);
@@ -326,9 +317,10 @@ public class S4sNameTests
         without.Should().NotBe(text);
         await File.WriteAllTextAsync(manifest, without);
 
+        // Nothing says that the file is unchanged, so it is converted, and this XML has no content to convert.
         var run = await CliRunner.RunAsync("pack", dir, scratch.PathOf("out.package"));
         run.ExitCode.Should().Be(1);
-        run.Err.Should().Contain("binary SimData");
+        run.Err.Should().Contain("on line");
     }
 
     [Fact]
@@ -349,7 +341,7 @@ public class S4sNameTests
     [Theory]
     [InlineData(S4sSimDataName)]
     [InlineData("545AC67A_005FDD0C_000000000003518A.xml")]
-    public async Task Pack_AddedSimDataXml_IsRefused(string fileName)
+    public async Task Pack_AddedSimDataXmlWithNoContent_IsRefused(string fileName)
     {
         using var scratch = new Scratch();
         Directory.CreateDirectory(scratch.PathOf("work", "resources"));
@@ -358,12 +350,12 @@ public class S4sNameTests
         string output = scratch.PathOf("out.package");
         var run = await CliRunner.RunAsync("pack", scratch.PathOf("work"), output);
         run.ExitCode.Should().Be(1);
-        run.Err.Should().Contain(fileName).And.Contain("binary SimData");
+        run.Err.Should().Contain(fileName + ": ").And.Contain("on line");
         File.Exists(output).Should().BeFalse();
     }
 
     [Fact]
-    public async Task Pack_SimDataOfTheManifest_RefusesXmlOnlyAfterAnEdit()
+    public async Task Pack_SimDataOfTheManifest_ConvertsXmlOnlyAfterAnEdit()
     {
         using var scratch = new Scratch();
         // A package that holds XML text already must still unpack and pack unchanged.
@@ -375,11 +367,11 @@ public class S4sNameTests
         await File.AppendAllTextAsync(Directory.GetFiles(Path.Combine(dir, "resources")).Single(), "\n");
         var run = await CliRunner.RunAsync("pack", dir, scratch.PathOf("edited.package"));
         run.ExitCode.Should().Be(1);
-        run.Err.Should().Contain("binary SimData");
+        run.Err.Should().Contain("on line");
     }
 
     [Fact]
-    public async Task Replace_TakesAnS4sKey_AndRefusesSimDataXml()
+    public async Task Replace_TakesAnS4sKey_AndRefusesSimDataXmlWithNoContent()
     {
         using var scratch = new Scratch();
         string package = await TestPackages.CreateAsync(scratch.PathOf("in.package"), [new TestResource(SimDataKey, NamedSimData())]);
@@ -388,7 +380,9 @@ public class S4sNameTests
         await File.WriteAllBytesAsync(xml, S4sSimDataXml);
         await File.WriteAllBytesAsync(binary, [.. NamedSimData(), 0]);
 
-        (await CliRunner.RunAsync("replace", package, S4sSimDataName, xml)).ExitCode.Should().Be(1);
+        var refused = await CliRunner.RunAsync("replace", package, S4sSimDataName, xml);
+        refused.ExitCode.Should().Be(1);
+        refused.Err.Should().Contain("on line");
         (await File.ReadAllBytesAsync(package)).Should().Equal(before);
 
         (await CliRunner.RunAsync("replace", package, S4sSimDataName, binary)).ExitCode.Should().Be(0);

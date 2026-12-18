@@ -9,9 +9,12 @@
     <!-- Application, not a library: no XML docs -->
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- The source generator of LibraryImport (StandardOutputWriter: write of libc) makes unsafe code. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
+    <Using Include="Microsoft.Win32.SafeHandles" />
     <Using Include="System.Buffers.Binary" />
     <Using Include="System.Collections.Concurrent" />
     <Using Include="System.Diagnostics" />
@@ -19,9 +22,11 @@
     <Using Include="System.Net" />
     <Using Include="System.Reflection" />
     <Using Include="System.Runtime.InteropServices" />
+    <Using Include="System.Runtime.Versioning" />
     <Using Include="System.Security.Cryptography" />
     <Using Include="System.Text" />
     <Using Include="System.Text.Json" />
+    <Using Include="System.Text.Json.Serialization" />
     <Using Include="System.Text.RegularExpressions" />
     <Using Include="System.Xml.Linq" />
   </ItemGroup>

@@ -51,6 +51,11 @@ and `TS4TOOLS_S4S_SAMPLES` (the folder with the Sims 4 Studio sample files, defa
 repository root). Run them with `dotnet test tests/TS4Tools.Blender.Tests` and
 `dotnet test tests/TS4Tools.Cli.Tests --filter "FullyQualifiedName~Blender"`.
 
+The tests of the SimData XML conversion (`SimDataXmlRealDataTests`) need the game too (`TS4TOOLS_GAME_DIR`). One of
+them also needs `TS4TOOLS_S4S_TUNING`: the folder with the SimData that Sims 4 Studio exported from the game as
+`*.SimData.xml` files (subfolders are searched). It skips when the variable does not name a folder. Run them with
+`dotnet test tests/TS4Tools.Wrappers.Tests --filter "FullyQualifiedName~SimDataXmlRealDataTests"`.
+
 `scripts/check-format.sh` runs `dotnet format` on the solution with the rules in `.editorconfig`. It skips files that
 `.gitignore` excludes. It exits 1 and prints the file and line of each problem. Run it before you commit.
 
@@ -148,7 +153,7 @@ An `asm` edit that adds an error is not written unless you give `--force`. The e
 
 Keys: `TTTTTTTT:GGGGGGGG:IIIIIIIIIIIIIIII`, `0xT-0xG-0xI`, `'T:0x.. G:0x.. I:0x..'`, an unpack file name (with or
 without its extension), or an S4S export file name (`TTTTTTTT!GGGGGGGG!IIIIIIIIIIIIIIII[.<n>][.<name>][.<factory>][.<ext>]`). Put an S4S name in single quotes, because bash gives `!` a special meaning. Leading zeros may be omitted in the first three forms. Exit codes: 0 ok, 1 failure / differences /
-scan issues, 2 usage error.
+scan issues or a closed or unwritable standard output (in a script, send it to a file or `/dev/null`), 2 usage error.
 
 Edit workflow:
 
@@ -163,9 +168,20 @@ $T scan out.package --roundtrip       # 5. every wrapped resource still parses a
 ```
 
 `unpack --use-s4s-filenames` names tuning files as the Sims 4 Studio (S4S) export does: `<T>!<G>!<I>[.<n>][.<name>].<factory>.xml`. SimData files
-take the same form with the extension of their type, because they hold the binary data. Other types keep the `_` form.
-`pack` reads both forms with no flag. `extract --use-s4s-filenames` without `<file>` writes one resource under the same
-name, and does not overwrite a file. S4S exports SimData as XML text, which the game cannot read: `pack` and `replace` refuse such a file.
+take the same form and are written as S4S XML (`.SimData.xml`) when that XML gives back exactly the same bytes and has at
+most 32 bytes of XML for each byte of binary plus 64 KiB, and at most 8 MiB. Other SimData stays binary (`.SimData.data`). `unpack` lists each such file with the reason in `<dir>/binary-simdata.txt`, which `pack` does not read, and a `note:` line on stderr gives the count and names the list. `extract` gives the reason in its `note:` line. Empty SimData (the entries that mark a
+deleted resource) also stays as it is and is not in that count. Other types keep the `_` form. `pack` reads both forms
+with no flag. `extract --use-s4s-filenames` without `<file>` writes one resource under the same name, and does not
+overwrite a file.
+
+`pack` and `replace` convert SimData XML (type `0x545AC67A`) to the binary form that the game reads. `pack` does it for
+a file that is new or edited, and for a file that the manifest marks `"form": "simdata-xml"` (one that `unpack` converted).
+Such a file must hold SimData XML or binary SimData (it starts with `DATA`); anything else stops `pack` with an error.
+Both write a `note:` line with the count. XML that cannot be converted stops the command before it writes a package,
+and the error names the file and the line. The XML must keep the elements and attributes that S4S writes, a
+name of a schema, a column or an instance has at most 4,096 UTF-8 bytes, and each decimal must fit in a float. The XML that S4S exports has rounded decimals, so a package built from an S4S
+export can differ from the game in the last digits. The XML of `unpack` keeps every digit. The library has
+`SimDataXml.FromXml`, `ToXml` and `TryToExactXml` in `TS4Tools.Wrappers`.
 
 ### Common tasks
 
@@ -174,9 +190,10 @@ name, and does not overwrite a file. S4S exports SimData as XML text, which the 
 | Dump a package | `$T info p.package`, `$T list p.package [--json]`, then `$T unpack p.package work/` for every resource as a file |
 | Read one resource | `$T extract p.package <key> out.bin` |
 | Edit a text resource (tuning XML, ...) | `unpack`, edit the file as text (keep UTF-8 and line endings), `pack`; or `extract`, edit, `replace --output` |
-| Edit a binary resource (STBL, SimData, CASP, images, ...) | through the library, see "Typed edits" below; the CLI only moves raw bytes |
+| Edit SimData as XML text | `$T unpack p.package work/ --use-s4s-filenames`, edit `work/resources/*.SimData.xml` as text, `$T pack work/ out.package`: `pack` converts the XML to binary. A SimData whose XML would not give back the same bytes stays binary (`.SimData.data`) |
+| Edit a binary resource (STBL, CASP, images, ...) | through the library, see "Typed edits" below; the CLI only moves raw bytes |
 | Replace one resource with a file | `$T replace p.package <key> new.bin --output out.package` |
-| Add resources | `unpack`, drop files named `<T>_<G>_<I>.<ext>` (8/8/16 hex digits, any extension) or an S4S name (`<T>!<G>!<I>[.<n>][.<name>][.<factory>].<ext>`, but not the SimData XML of S4S) directly into `work/resources/` (`pack` does not read subfolders, and an S4S export has one for each type), `pack`. Added entries go after the manifest's entries and are ZLIB-compressed unless `--no-compress-new` |
+| Add resources | `unpack`, drop files named `<T>_<G>_<I>.<ext>` (8/8/16 hex digits, any extension) or an S4S name (`<T>!<G>!<I>[.<n>][.<name>][.<factory>].<ext>`) directly into `work/resources/` (`pack` does not read subfolders, and an S4S export has one for each type), `pack`. Added entries go after the manifest's entries and are ZLIB-compressed unless `--no-compress-new` |
 | Remove resources | `unpack`, delete the files from `work/resources/`, `pack` (warns `file missing, entry ... dropped`) |
 | Change a resource's key | `unpack`, rename the file, `pack`: the old entry is dropped and the renamed file is added |
 | Create a package from nothing | put key-named files in `new/resources/` (no `manifest.json`), then `$T pack new/ out.package` |
@@ -310,8 +327,12 @@ How the packages relate:
   and a warning says so. If that other clip has a clip header and the new clip has none, the output does not hold
   that header, and a second warning says so. If the new name gives the key of the clip itself (the same name in
   another letter case), the clip is replaced.
-- The output is written under a temporary name beside it (`<output>.tmp-xxxxxxxx`) and renamed. A failed run removes
-  that file. If the tool is killed, a file with such a name can stay: delete it.
+- The output is written under a temporary name beside it (`<output>.tmp-xxxxxxxx`, with the part of the output name
+  cut when the whole name would have more than 255 bytes) and renamed. `export` and `export-rig` write one such file.
+  `import` writes two: a copy of `<package>`, and the file that the save of that copy writes beside it (its name is
+  cut in the same way). The files exist only after Blender ends. A failed run removes them, and so does a run that
+  you cancel (the first Ctrl+C, Ctrl+\, SIGTERM or SIGHUP). A second request to stop, or SIGKILL, can leave them:
+  delete them.
 
 What `import` does:
 
@@ -408,6 +429,13 @@ Notes:
 - Unchanged unpack -> pack is resource-for-resource identical, except RefPack-compressed (0xFFFF) resources, which are re-encoded as ZLIB (0x5A42); `pack` warns and `compare` reports the label change. A ZLIB entry whose zlib stream is as long as its data (some mods) can come back labelled 0x0000 with the same data.
 - A resource whose stored zlib stream is damaged (wrong or missing checksum, or shorter than its index size) is read as repaired data. `pack`, a replace and a changed compression label (`SetCompression`) store that data with a correct checksum; a save that does not touch the entry keeps the damaged stream. `unpack` and `extract` warn (`unpack` lists every such file in `<dir>/repaired-reads.txt`), `compare` prints a `note:` line and `scan` counts it as `repaired-read`.
 - `pack` holds all resource data in memory (~3.5 GB peak for the 750 MB ClientFullBuild0).
+- `pack`, `replace --output` and the `asm` edits write to a temporary file beside the output
+  (`<output>.tmp-xxxxxxxx`, the part of the output name cut when the whole name would have more than 255 bytes) and
+  rename it. `replace` without `--output` writes such a file beside the package and copies it back over the package.
+  If that copy fails, the file is kept and the error names it. `replace --output` writes two: a copy of the package,
+  and the file that the save of that copy writes beside it. A failed run removes the files, and so do Ctrl+C and
+  Ctrl+\ (`error: cancelled`, exit 1). SIGTERM, SIGHUP and SIGKILL end the tool at once and can leave them: delete
+  them.
 - Never point `pack`, `replace` or `--output` at files in the game install or a user's Mods folder; write to a scratch copy.
 - `scripts/scan-unsupported.sh [gameDir]` (pass `gameDir`: the default is one machine's Steam path) scans a game install read-only and regenerates `docs/unsupported-resources.md` (+ `artifacts/unsupported-resources.json`, gitignored).
 

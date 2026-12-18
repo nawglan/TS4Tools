@@ -615,4 +615,91 @@ public class UnpackPackTests
         else
             File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
     }
+
+    [Fact]
+    public async Task Replace_ToAnOutputNameOf255Bytes_Works()
+    {
+        // 0.5.0 wrote the copy under "<output>.tmp-xxxxxxxx" and saved it under a second such name, 26 bytes longer,
+        // which failed from 230 bytes. The temporary name is now cut to fit.
+        using var scratch = new Scratch();
+        string original = await TestPackages.CreateAsync(scratch.PathOf("p.package"), SampleResources(), SampleHeader);
+        string replacement = scratch.PathOf("new.bin");
+        await File.WriteAllBytesAsync(replacement, [7, 8, 9], TestContext.Current.CancellationToken);
+        string output = FileSystemTestSetups.LongNameOrSkip(scratch.Root, new string('o', 247) + ".package");
+
+        var run = await CliRunner.RunAsync("replace", original, "220557DA:80000000:0123456789ABCDEF", replacement, "--output", output);
+
+        run.ExitCode.Should().Be(0, run.Err);
+        await using (var p = await DbpfPackage.OpenAsync(output, cancellationToken: TestContext.Current.CancellationToken))
+            (await p.GetResourceDataAsync(p.Find(StblKey)!, TestContext.Current.CancellationToken)).ToArray().Should().Equal(7, 8, 9);
+        TempFilesIn(scratch.Root).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WriteEditedCopy_FailedEdit_LeavesNoTemporaryFileAndNoOutput()
+    {
+        using var scratch = new Scratch();
+        string original = await TestPackages.CreateAsync(scratch.PathOf("p.package"), SampleResources(), SampleHeader);
+        string output = scratch.PathOf("out.package");
+
+        var write = () => TS4Tools.Cli.Commands.PackageFiles.WriteEditedCopyAsync(original, output,
+            (_, _) => throw new IOException("simulated failure"), TestContext.Current.CancellationToken);
+
+        await write.Should().ThrowAsync<IOException>().WithMessage("simulated failure");
+        TempFilesIn(scratch.Root).Should().BeEmpty();
+        File.Exists(output).Should().BeFalse();
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task Replace_Output_FromAReadOnlySource_IsWritable()
+    {
+        // File.Copy gives the copy the mode of the source, and the copy is then made writable: an output of a source
+        // of mode 0444 can be written and replaced again.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "a Unix mode");
+        using var scratch = new Scratch();
+        string original = await TestPackages.CreateAsync(scratch.PathOf("p.package"), SampleResources(), SampleHeader);
+        File.SetUnixFileMode(original, UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+        string replacement = scratch.PathOf("new.bin");
+        await File.WriteAllBytesAsync(replacement, [7], TestContext.Current.CancellationToken);
+        string output = scratch.PathOf("out.package");
+
+        var run = await CliRunner.RunAsync("replace", original, "220557DA:80000000:0123456789ABCDEF", replacement, "--output", output);
+
+        run.ExitCode.Should().Be(0, run.Err);
+        File.GetUnixFileMode(output).HasFlag(UnixFileMode.UserWrite).Should().BeTrue();
+        (await CliRunner.RunAsync("replace", output, "220557DA:80000000:0123456789ABCDEF", replacement)).ExitCode.Should().Be(0);
+        TempFilesIn(scratch.Root).Should().BeEmpty();
+        File.SetUnixFileMode(original, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+    }
+
+    [Theory]
+    [InlineData("o")]
+    [InlineData("\u00E9")]
+    public async Task Pack_ReplaceInPlace_AndReplaceOutput_WorkWithANameOf255Bytes(string letter)
+    {
+        // 0.5.0 failed from 243 bytes (pack, a replace in place) and from 230 bytes (replace --output, two temporary
+        // names). The temporary name is now cut to fit. 'é' has 2 bytes, so the name has 254 or 255 bytes.
+        using var scratch = new Scratch();
+        string stem = letter == "o" ? new string('o', 247) : new string('\u00E9', 123) + "x";
+        string original = await TestPackages.CreateAsync(scratch.PathOf("p.package"), SampleResources(), SampleHeader);
+        string dir = scratch.PathOf("work");
+        (await CliRunner.RunAsync("unpack", original, dir)).ExitCode.Should().Be(0);
+        string packed = FileSystemTestSetups.LongNameOrSkip(scratch.Root, stem + ".package");
+        Encoding.UTF8.GetByteCount(Path.GetFileName(packed)).Should().BeInRange(254, 255);
+        string replacement = scratch.PathOf("new.bin");
+        await File.WriteAllBytesAsync(replacement, [7, 8], TestContext.Current.CancellationToken);
+
+        var pack = await CliRunner.RunAsync("pack", dir, packed);
+        var inPlace = await CliRunner.RunAsync("replace", packed, "220557DA:80000000:0123456789ABCDEF", replacement);
+        File.Move(packed, original, overwrite: true);
+        var output = await CliRunner.RunAsync("replace", original, "220557DA:80000000:0123456789ABCDEF", replacement, "--output", packed);
+
+        pack.ExitCode.Should().Be(0, pack.Err);
+        inPlace.ExitCode.Should().Be(0, inPlace.Err);
+        output.ExitCode.Should().Be(0, output.Err);
+        await using (var p = await DbpfPackage.OpenAsync(packed, cancellationToken: TestContext.Current.CancellationToken))
+            (await p.GetResourceDataAsync(p.Find(StblKey)!, TestContext.Current.CancellationToken)).ToArray().Should().Equal(7, 8);
+        TempFilesIn(scratch.Root).Should().BeEmpty();
+    }
 }

@@ -141,6 +141,19 @@ public class HashCommandTests
         Lines(run.Err).Should().HaveCount(2).And.OnlyContain(l => l.StartsWith("warning: 'caf\u00E9\\r' has "));
     }
 
+    [Theory]
+    [InlineData("a\\b\r", @"'a\\b\r' has a line end")]
+    [InlineData("a\u202Eb", @"'a\u202Eb' has characters that are not ASCII")]
+    [InlineData("a\u2028b", @"'a\u2028b' has characters that are not ASCII")]
+    public async Task Warning_ShowsABackslashAndAFormatCharacterAsAnEscape(string text, string warning)
+    {
+        // The rule of the SimData messages: a backslash doubles, so that the text a\n differs from a line end, and a
+        // bidirectional control cannot turn the rest of the line around.
+        var run = await CliRunner.RunAsync("hash", text, "--algorithm", "fnv32");
+
+        Lines(run.Err).Should().Contain(l => l.StartsWith("warning: " + warning, StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task OptionAfterTheDoubleDash_IsAText()
     {

@@ -2,6 +2,7 @@ using TS4Tools.Cli.Scan;
 using TS4Tools.Package;
 using TS4Tools.Privacy;
 using TS4Tools.Wrappers;
+using Xunit;
 
 namespace TS4Tools.Cli.Tests;
 
@@ -26,7 +27,9 @@ internal sealed class Scratch : IDisposable
     }
 }
 
-internal sealed record CliRun(int ExitCode, string Out, string Err);
+/// <summary>The result of a run. <paramref name="Data"/> is what the run wrote to its standard output as bytes
+/// (<c>extract</c> to <c>/dev/stdout</c>), after the text of <paramref name="Out"/>.</summary>
+internal sealed record CliRun(int ExitCode, string Out, string Err, byte[]? Data = null);
 
 internal static class CliRunner
 {
@@ -63,9 +66,10 @@ internal static class CliRunner
     {
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
-        int code = await CliApp.RunAsync(args, stdout, stderr, redactor, tuningCache: cache,
-            tuningCacheProblem: tuningCacheProblem);
-        return new CliRun(code, stdout.ToString(), stderr.ToString());
+        using var data = new MemoryStream();
+        int code = await CliApp.RunAsync(args, stdout, stderr, redactor, cache, tuningCacheProblem, data,
+            CancellationToken.None);
+        return new CliRun(code, stdout.ToString(), stderr.ToString(), data.ToArray());
     }
 }
 
@@ -134,4 +138,66 @@ internal static class ScanRoots
     public static ScanRootSet Set(PathRedactor redactor, string roots) =>
         ScanRootSet.Create(redactor, roots.Split('|').Select(r =>
             (r, r, redactor.Rules.IsRootOrEmpty(r) ? r : redactor.Rules.TrimSeparators(r))), []);
+}
+
+/// <summary>
+/// Runs the real program, or another program, in a process of its own: for a test that needs a working directory of
+/// its own or a standard stream that is a file, pipe or FIFO. Each run has a time limit and kills the whole process tree
+/// when it ends, so that a test that fails never leaves a process that waits.
+/// </summary>
+internal static class ChildProcess
+{
+    /// <summary>The time limit of a run.</summary>
+    public static readonly TimeSpan Limit = TimeSpan.FromSeconds(60);
+
+    /// <summary>The <c>dotnet</c> host that runs this test; the test skips when it is not there.</summary>
+    public static string Host
+    {
+        get
+        {
+            var host = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..",
+                OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
+            Assert.SkipUnless(File.Exists(host), $"the dotnet host is not at {host}");
+            return host;
+        }
+    }
+
+    /// <summary>The program <c>ts4tools.dll</c> beside the tests.</summary>
+    public static string Tool => Path.Combine(AppContext.BaseDirectory, "ts4tools.dll");
+
+    /// <summary>Runs <c>ts4tools</c> with <paramref name="args"/> in <paramref name="workingDirectory"/>.</summary>
+    public static Task<(int ExitCode, string Out, string Err)> RunToolAsync(string workingDirectory, params string[] args) =>
+        RunAsync(Host, [Tool, .. args], workingDirectory);
+
+    /// <summary>
+    /// Runs <paramref name="program"/>, reads its standard output and error as text, and waits at most
+    /// <see cref="Limit"/>. A run that is still going at the end is killed with its children.
+    /// </summary>
+    public static async Task<(int ExitCode, string Out, string Err)> RunAsync(string program, IEnumerable<string> args,
+        string? workingDirectory = null)
+    {
+        var start = new ProcessStartInfo(program)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        if (workingDirectory is not null)
+            start.WorkingDirectory = workingDirectory;
+        foreach (var argument in args)
+            start.ArgumentList.Add(argument);
+        using var process = Process.Start(start)!;
+        try
+        {
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync().WaitAsync(Limit);
+            return (process.ExitCode, await stdout, await stderr);
+        }
+        finally
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+        }
+    }
 }

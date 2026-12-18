@@ -12,6 +12,13 @@ namespace TS4Tools.Cli;
 internal sealed class PackageManifest
 {
     public const int CurrentFormatVersion = 1;
+
+    /// <summary>
+    /// The format version of a manifest that lists a converted file (<see cref="ManifestResource.Form"/>). A version
+    /// of the tool that does not know the form refuses such a manifest, and so does not pack the XML text as it is.
+    /// </summary>
+    public const int ConvertedFormatVersion = 2;
+
     public const string FileName = "manifest.json";
     public const string ResourcesDirectory = "resources";
 
@@ -48,13 +55,18 @@ internal sealed class PackageManifest
         }
         if (manifest is null)
             throw new CliException($"{path}: empty manifest");
-        if (manifest.FormatVersion != CurrentFormatVersion)
+        if (manifest.FormatVersion is not (CurrentFormatVersion or ConvertedFormatVersion))
             throw new CliException(
-                $"{path}: unsupported manifest formatVersion {manifest.FormatVersion} (expected {CurrentFormatVersion})");
+                $"{path}: unsupported manifest formatVersion {manifest.FormatVersion} (expected {CurrentFormatVersion} or {ConvertedFormatVersion})");
         manifest.Header ??= new ManifestHeader();
         manifest.Resources ??= [];
         if (manifest.Resources.Count > PackageLimits.MaxResourceCount)
             throw new CliException($"{path}: too many resources ({manifest.Resources.Count})");
+        foreach (var resource in manifest.Resources)
+        {
+            if (resource.Form is not (null or ManifestResource.SimDataXmlForm))
+                throw new CliException($"{path}: resource '{resource.File}' has an unknown form '{resource.Form}'");
+        }
         return manifest;
     }
 
@@ -163,8 +175,19 @@ internal sealed class ManifestResource
     /// <summary>Uncompressed size at unpack time (informational).</summary>
     public long MemSize { get; set; }
 
-    /// <summary>SHA-256 of the decompressed bytes at unpack time, lowercase hex; used by <c>pack</c> to report edits.</summary>
+    /// <summary>SHA-256 of the file that unpack wrote (the decompressed bytes, or their XML form), lowercase hex; used by <c>pack</c> to report edits.</summary>
     public string? Sha256 { get; set; }
+
+    /// <summary>The <see cref="Form"/> of a SimData file that <c>unpack</c> converted to the XML of Sims 4 Studio.</summary>
+    public const string SimDataXmlForm = "simdata-xml";
+
+    /// <summary>
+    /// How the file differs from the data of the resource: null for the same bytes, <see cref="SimDataXmlForm"/> for
+    /// SimData as XML text, which <c>pack</c> converts back. <see cref="Sha256"/> covers the file, and
+    /// <see cref="MemSize"/> stays the size of the resource.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Form { get; set; }
 
     /// <exception cref="CliException">A key field is not valid hex.</exception>
     public ResourceKey GetKey()

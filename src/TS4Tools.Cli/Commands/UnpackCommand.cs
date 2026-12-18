@@ -12,6 +12,26 @@ namespace TS4Tools.Cli.Commands;
 /// </summary>
 internal static class UnpackCommand
 {
+    /// <summary>
+    /// The size above which a SimData is converted to XML only one at a time, through <see cref="LargeSimDataGate"/>.
+    /// </summary>
+    /// <remarks>
+    /// The library allows XML of at most min(8 MiB, 32 x the data length + 64 KiB) for an exact conversion
+    /// (<c>SimDataXml.MaxExactXmlBytes</c>). Measured: a conversion allocates up to 24 times the size of its XML
+    /// (SimData of many small values; 18 times for larger values). Below this size the XML has at most
+    /// 32 x 16 KiB + 64 KiB = 576 KiB, so a conversion costs at most 24 x 576 KiB = 13.5 MiB, and the 16 conversions of
+    /// the default parallel degree at most 216 MiB. One conversion above this size costs at most 24 x 8 MiB = 192 MiB.
+    /// Together that is about 410 MiB of memory that the conversions hold at one time. The process uses more, because
+    /// the garbage collector does not free the memory of a conversion at once: 3,000 SimData just below this size
+    /// peaked at 3.26 GB of resident memory. The gate limits what the conversions hold, not the peak of the process.
+    /// In the game of December 2026 most SimData are smaller than this. The gate is for the whole process, so that two unpacks in one process
+    /// cannot add their costs. The library has no gate: a caller decides how many conversions run at once.
+    /// </remarks>
+    internal const int LargeSimDataBytes = 16 * 1024;
+
+    /// <summary>Lets one SimData above <see cref="LargeSimDataBytes"/> be converted at a time.</summary>
+    internal static readonly SemaphoreSlim LargeSimDataGate = new(1, 1);
+
     public static readonly CommandSpec Spec = new(
         "unpack",
         "ts4tools unpack <package> <outdir> [--force] [--parallel N] [--use-s4s-filenames]",
@@ -31,10 +51,12 @@ internal static class UnpackCommand
                          <TTTTTTTT>!<GGGGGGGG>!<IIIIIIIIIIIIIIII>[.<n>][.<name>].<factory>.xml
                          <name> is the first n= or name= attribute of the resource, or the first
                          table name of a SimData. It is left out when there is none, and cut when
-                         the file name would be longer than 255 bytes. SimData files keep the
-                         extension of their type and hold the binary data, not the XML that S4S
-                         writes. Types without an S4S factory name keep the underscore form above.
-                         'pack' reads both forms.
+                         the file name would be longer than 255 bytes. SimData is written as the
+                         XML that S4S writes, and 'pack' converts it back. SimData whose XML would
+                         not give back the same bytes keeps its data and the name
+                         <...>.SimData.data; <outdir>/binary-simdata.txt lists these files with
+                         the reason, and 'pack' does not read it. Types without an S4S
+                         factory name keep the underscore form above. 'pack' reads both forms.
 
         A warning names each resource whose stored zlib stream had a wrong checksum or was shorter
         than its index size (at most 20 by name). Its file holds the repaired data (missing bytes
@@ -53,6 +75,7 @@ internal static class UnpackCommand
         string manifestPath = Path.Combine(outDir, PackageManifest.FileName);
         string resourcesDir = Path.Combine(outDir, PackageManifest.ResourcesDirectory);
         string repairedPath = Path.Combine(outDir, RepairedReadsFileName);
+        string binarySimDataPath = Path.Combine(outDir, BinarySimDataFileName);
         bool clearOutput = false;
         if (Directory.Exists(outDir) && Directory.EnumerateFileSystemEntries(outDir).Any())
         {
@@ -70,6 +93,7 @@ internal static class UnpackCommand
             if (Directory.Exists(resourcesDir)) Directory.Delete(resourcesDir, recursive: true);
             if (File.Exists(manifestPath)) File.Delete(manifestPath);
             if (File.Exists(repairedPath)) File.Delete(repairedPath);
+            if (File.Exists(binarySimDataPath)) File.Delete(binarySimDataPath);
         }
         Directory.CreateDirectory(resourcesDir);
 
@@ -89,6 +113,8 @@ internal static class UnpackCommand
         }
 
         var hashes = new string[entries.Count];
+        var converted = new bool[entries.Count];
+        var binaryReasons = new string?[entries.Count];
         var repairs = new ResourceReadRepair[entries.Count];
         long totalBytes = 0;
         try
@@ -99,9 +125,24 @@ internal static class UnpackCommand
                 {
                     var read = await package.GetResourceDataWithRepairAsync(entries[i], token).ConfigureAwait(false);
                     var data = read.Data;
-                    // Each index is written by one iteration only, so the array needs no lock.
+                    // Each index is written by one iteration only, so the arrays need no lock.
                     if (s4sNames)
-                        names[i] = S4sName.FileName(entries[i].Key, dups[i], data.Span);
+                    {
+                        // The conversion of a large SimData takes a while and does not look at the token.
+                        token.ThrowIfCancellationRequested();
+                        bool large = entries[i].Key.ResourceType == S4sName.SimDataType && data.Length > LargeSimDataBytes;
+                        if (large)
+                            await LargeSimDataGate.WaitAsync(token).ConfigureAwait(false);
+                        try
+                        {
+                            (names[i], data, converted[i], binaryReasons[i]) = S4sName.ToFile(entries[i].Key, dups[i], data);
+                        }
+                        finally
+                        {
+                            if (large)
+                                LargeSimDataGate.Release();
+                        }
+                    }
                     await using (var fs = new FileStream(Path.Combine(resourcesDir, names[i]), FileMode.CreateNew,
                                      FileAccess.Write, FileShare.None, 65536, useAsync: true))
                     {
@@ -122,6 +163,7 @@ internal static class UnpackCommand
 
         var manifest = new PackageManifest
         {
+            FormatVersion = converted.Contains(true) ? PackageManifest.ConvertedFormatVersion : PackageManifest.CurrentFormatVersion,
             Source = Path.GetFileName(packagePath),
             Header = ManifestHeader.From(package),
         };
@@ -138,13 +180,37 @@ internal static class UnpackCommand
                 Unknown2 = DbpfPackage.GetUnknown2(e),
                 MemSize = e.MemorySize,
                 Sha256 = hashes[i],
+                Form = converted[i] ? ManifestResource.SimDataXmlForm : null,
             });
         }
         await manifest.WriteAsync(manifestPath, ct).ConfigureAwait(false);
+        await NoteBinarySimDataAsync(context, names, binaryReasons, binarySimDataPath, ct).ConfigureAwait(false);
 
         context.Out.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"Unpacked {entries.Count} resources ({totalBytes:N0} bytes) to {outDir} in {sw.Elapsed.TotalSeconds:F1}s"));
         return ExitCodes.Success;
+    }
+
+    /// <summary>The file in the unpack directory that lists each SimData that stays binary, with the reason.</summary>
+    internal const string BinarySimDataFileName = "binary-simdata.txt";
+
+    /// <summary>
+    /// Writes the list of the SimData that stays binary, one line for each file (<c>resources/&lt;name&gt;: &lt;reason&gt;</c>),
+    /// and a note that names the list. The count alone did not say which files or why.
+    /// </summary>
+    private static async Task NoteBinarySimDataAsync(CliContext context, string[] names, string?[] reasons,
+        string listPath, CancellationToken ct)
+    {
+        var lines = new List<string>();
+        for (int i = 0; i < reasons.Length; i++)
+        {
+            if (reasons[i] is string reason)
+                lines.Add($"{PackageManifest.ResourcesDirectory}/{names[i]}: {reason}");
+        }
+        if (lines.Count == 0) return;
+        await File.WriteAllLinesAsync(listPath, lines, ct).ConfigureAwait(false);
+        context.Err.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"note: {lines.Count} SimData file(s) keep the data of the package (.SimData.data), because they have no XML form that gives back the same bytes; {listPath} lists each with the reason"));
     }
 
     /// <summary>The most repair warnings one unpack prints by name; the rest are counted in one line.</summary>

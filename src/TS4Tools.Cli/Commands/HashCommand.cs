@@ -4,6 +4,7 @@
 // not use that value: it finds a clip by the FNV-64 hash of the lower-case name (AsmDocument.ClipInstancesOf), which is
 // the FNV-64 value here.
 
+using TS4Tools.Wrappers;
 using TS4Tools.Wrappers.Hashing;
 
 namespace TS4Tools.Cli.Commands;
@@ -165,15 +166,11 @@ internal static class HashCommand
         }
     }
 
-    /// <summary>The text for a message: a control character shows as an escape, for example <c>\r</c>.</summary>
-    private static string Printable(string text) => string.Concat(text.Select(c => c switch
-    {
-        '\r' => @"\r",
-        '\n' => @"\n",
-        '\t' => @"\t",
-        _ when char.IsControl(c) => string.Create(CultureInfo.InvariantCulture, $@"\u{(int)c:X4}"),
-        _ => c.ToString(),
-    }));
+    /// <summary>
+    /// The text for a message, by the rule of all messages that repeat a text (<see cref="MessageText.Printable"/>): a
+    /// control character, a format character and a backslash show as an escape, for example <c>\r</c>.
+    /// </summary>
+    private static string Printable(string text) => MessageText.Printable(text);
 
     private static string Hex24(uint value) => "0x" + value.ToString("X6", CultureInfo.InvariantCulture);
 }
