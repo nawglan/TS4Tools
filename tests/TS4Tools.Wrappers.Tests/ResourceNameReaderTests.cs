@@ -173,6 +173,51 @@ public class ResourceNameReaderTests
         ResourceNameReader.ReadName(ClipResource.TypeId, ClipPrefix(14, "")).Should().BeNull();
 
     [Fact]
+    public void ReadName_Clip_WithTheNameInTheCodecData_ReadsNoFrames()
+    {
+        // Review round 6 of #294: the name of this clip is in the header of its codec data, after one F4 channel of
+        // 65,535 frames (786 KB). The read of the name parsed every frame for each of the two layouts (about 10 MB of
+        // frame objects); it now reads the header only. The name read of the application meets such clips in the
+        // background, and index entries can all point at one of them.
+        const int frames = ushort.MaxValue, header = 48, frameSize = 12;
+        var name = "c_codec_name_x\0"u8.ToArray();
+        int region = header + 20;
+        var codec = new byte[region + frames * frameSize + name.Length];
+        "_pilC3S_"u8.CopyTo(codec);
+        void U32(int at, uint value) => BinaryPrimitives.WriteUInt32LittleEndian(codec.AsSpan(at), value);
+        U32(8, 2);                                   // version
+        U32(24, 1);                                  // one channel
+        U32(32, header);                             // channel table
+        U32(36, (uint)region);                       // palette (empty)
+        U32(40, (uint)(codec.Length - name.Length)); // the clip name
+        U32(44, (uint)(codec.Length - 1));           // the source name: empty
+        U32(header, (uint)region);
+        BinaryPrimitives.WriteUInt16LittleEndian(codec.AsSpan(header + 16), frames);
+        codec[header + 18] = (byte)ClipChannelType.F4;
+        name.CopyTo(codec, codec.Length - name.Length);
+
+        using var stream = new MemoryStream();
+        using (var w = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
+        {
+            w.Write(ClipPrefix(14, ""));             // an empty name in the fixed fields, then the rig namespace
+            w.Write(0);                              // explicit namespaces
+            w.Write(0);                              // slot assignments
+            w.Write(0);                              // events
+            w.Write(codec.Length);
+            w.Write(codec);
+        }
+        var clip = stream.ToArray();
+        ResourceNameReader.ReadName(ClipResource.TypeId, clip);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var read = ResourceNameReader.ReadName(ClipResource.TypeId, clip);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        read.Should().Be("c_codec_name_x");
+        allocated.Should().BeLessThan(4L * 1024 * 1024, "the clip and its codec data are copied once each (1.6 MB), and no frame is built");
+    }
+
+    [Fact]
     public void ReadName_StateMachine_Xml_GivesTheNameOfTheAsmRoot() =>
         ResourceNameReader.ReadName(TextResourceFactory.JazzTuningType,
             "<?xml version=\"1.0\"?>\r\n<ASM name=\"sim_dance\" dcc=\"sage\"><Actor name=\"x\" type=\"Sim\" /></ASM>"u8.ToArray())

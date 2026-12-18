@@ -81,7 +81,10 @@ public sealed class ClipCodecData
     /// <summary>
     /// Parses codec data from binary data.
     /// </summary>
-    internal static ClipCodecData Parse(ReadOnlySpan<byte> data, int length)
+    /// <param name="data">The codec data.</param>
+    /// <param name="length">Its length.</param>
+    /// <param name="structure">Whether to parse the channels and frames too; without, only the header is read.</param>
+    internal static ClipCodecData Parse(ReadOnlySpan<byte> data, int length, bool structure = true)
     {
         var codec = new ClipCodecData();
 
@@ -147,6 +150,8 @@ public sealed class ClipCodecData
                 codec.SourceAssetName = ReadNullTerminatedString(data, (int)sourceAssetNameOffset);
 
             codec.IsValid = true;
+            if (!structure)
+                return codec;
 
             // Full structure; only trusted if it re-serialises to exactly the original bytes. Real clips pad 8-bit
             // index runs either to 2 bytes or (as legacy does) to 4 bytes, so both layouts are tried.
@@ -267,9 +272,15 @@ public sealed class ClipCodecData
     /// <summary>Source: S3CLIP.Frame.Parse, S3CLIP.cs lines 636-690.</summary>
     private static void ParseFrames(ReadOnlySpan<byte> data, int pos, int numFrames, uint width, uint count, List<ClipFrame> frames, bool legacyPadding)
     {
+        // The bytes of the indices come from FrameSize, so that the bound of ParseStructure and this read follow one
+        // rule. Width 1: legacy reads count bytes + (4 - count) padding (S3CLIP.cs lines 650-657); real Sims 4 clips
+        // pad the index bytes to 2-byte alignment instead (verified across the whole real-data corpus), so both
+        // layouts are read. Width 2: legacy adds 2 padding bytes for odd counts (S3CLIP.cs line 666); real data has
+        // none.
+        int indexBytes = FrameSize(width, count, legacyPadding) - 4;
         for (int f = 0; f < numFrames; f++)
         {
-            if (data.Length - pos < 4)
+            if (data.Length - pos < 4 + indexBytes)
                 throw new InvalidDataException("Frame data truncated.");
             var frame = new ClipFrame
             {
@@ -280,31 +291,18 @@ public sealed class ClipCodecData
             switch (width)
             {
                 case 1:
-                    // Legacy reads count bytes + (4 - count) padding (S3CLIP.cs lines 650-657). Real Sims 4 clips pad the
-                    // index bytes to 2-byte alignment instead (verified across the whole real-data corpus), so follow the data.
-                    int byteBytes = legacyPadding ? 4 : ((int)count + 1) & ~1;
-                    if (data.Length - pos < byteBytes)
-                        throw new InvalidDataException("Frame data truncated.");
                     frame.Indices = new ushort[count];
                     for (int i = 0; i < count; i++)
                         frame.Indices[i] = data[pos + i];
-                    if (!legacyPadding && byteBytes != count)
+                    if (!legacyPadding && indexBytes != count)
                         frame.Padding = data[pos + (int)count];
-                    pos += byteBytes;
                     break;
                 case 2:
-                    // Legacy adds 2 padding bytes for odd counts (S3CLIP.cs line 666); real data has none.
-                    int bytes = (int)count * 2;
-                    if (data.Length - pos < bytes)
-                        throw new InvalidDataException("Frame data truncated.");
                     frame.Indices = new ushort[count];
                     for (int i = 0; i < count; i++)
                         frame.Indices[i] = BinaryPrimitives.ReadUInt16LittleEndian(data[(pos + i * 2)..]);
-                    pos += bytes;
                     break;
                 case 10:
-                    if (data.Length - pos < 4)
-                        throw new InvalidDataException("Frame data truncated.");
                     uint packed = BinaryPrimitives.ReadUInt32LittleEndian(data[pos..]);
                     frame.Indices =
                     [
@@ -312,12 +310,12 @@ public sealed class ClipCodecData
                         (ushort)((packed << 12) >> 22),
                         (ushort)((packed << 2) >> 22),
                     ];
-                    pos += 4;
                     break;
                 default:
                     frame.Indices = [];
                     break;
             }
+            pos += indexBytes;
             frames.Add(frame);
         }
     }

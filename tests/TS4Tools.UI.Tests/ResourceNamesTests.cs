@@ -689,4 +689,124 @@ public sealed class ResourceNamesTests : IDisposable
         Volatile.Read(ref cancelledInTheParse).Should().BeTrue("the close cancels the read while a resource is parsed");
         Volatile.Read(ref parsed).Should().Be(1, "the parse stopped after the resource that ran when the close came");
     });
+
+    // Review round 6 of #294: index entries that all point at the same bytes.
+
+    /// <summary>
+    /// Writes a package file with the resource <paramref name="chunkKey"/> (its data <paramref name="chunk"/>, stored
+    /// as it is), <paramref name="aliases"/> tuning resources that the index then points at the bytes of that resource
+    /// with the sizes and the compression given, and the plain tuning <see cref="Tuning"/> of <see cref="ModPackage"/>.
+    /// </summary>
+    private async Task<string> WriteAliasedPackageAsync(ResourceKey chunkKey, byte[] chunk, int aliases,
+        uint fileSize, uint memorySize, ushort compression)
+    {
+        var package = DbpfPackage.CreateNew();
+        package.AddResource(chunkKey, chunk);
+        for (int i = 0; i < aliases; i++)
+            package.AddResource(new ResourceKey(TuningType, 0, 0xA0000 + (ulong)i), new byte[] { (byte)'x' });
+        package.AddResource(Tuning, "<I n=\"mod:Buff_Happy\" />"u8.ToArray());
+        var path = await WritePackageFileAsync(package);
+
+        var bytes = await File.ReadAllBytesAsync(path);
+        int index = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(64));
+        uint indexType = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(index));
+        int shared = System.Numerics.BitOperations.PopCount(indexType & 7);
+        int entrySize = 32 - 4 * shared;
+        int first = index + 4 * (1 + shared);
+        // The fixed tail of an entry: instance (low), chunk offset, stored size (bit 31 set), size, compression.
+        int Tail(int entry) => first + entry * entrySize + entrySize - 20;
+        uint chunkOffset = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(Tail(0) + 4));
+        for (int i = 1; i <= aliases; i++)
+        {
+            int at = Tail(i);
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(at + 4), chunkOffset);
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(at + 8), fileSize | 0x80000000);
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(at + 12), memorySize);
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(at + 16), compression);
+        }
+        await File.WriteAllBytesAsync(path, bytes);
+
+        await using (var check = await DbpfPackage.OpenAsync(path))
+        {
+            var entries = check.Resources.Where(e => e.Key.Instance >= 0xA0000 && e.Key.Instance < 0xA0000 + (ulong)aliases).ToList();
+            entries.Should().HaveCount(aliases);
+            entries.Should().OnlyContain(e => e.ChunkOffset == chunkOffset && e.FileSize == fileSize && e.MemorySize == memorySize,
+                "the fixture must point every alias at the shared bytes");
+        }
+        return path;
+    }
+
+    [Fact]
+    public Task EntriesThatClaimAnImpossibleExpansion_AreNotRead() => _ui.RunAsync(async () =>
+    {
+        // 20 entries point at one ZLIB stream of 8 bytes that holds no data and claim 32 MiB each. The reader fills
+        // each with zeros up to its size (a repaired read), so the code without the limit allocated 640 MB here; a
+        // package of under 1 MB with 50,000 such entries kept an open busy for minutes.
+        byte[] emptyZlib = [0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01];
+        var path = await WriteAliasedPackageAsync(new ResourceKey(0x12345678, 0, 0x99), emptyZlib, aliases: 20,
+            fileSize: (uint)emptyZlib.Length, memorySize: 32u * 1024 * 1024, compression: 0x5A42);
+
+        await using var vm = CreateViewModel();
+        await vm.AttachPackageAsync(await DbpfPackage.OpenAsync(path), path);
+        await vm.ResourceNamesTask;
+
+        vm.NamePackageReadsForTesting.Should().Be(1, "only the plain tuning is read");
+        NameOf(vm, Tuning).Should().Be("mod:Buff_Happy");
+        vm.Resources.Where(r => r.Key.Instance >= 0xA0000).Should().OnlyContain(r => r.NameText == string.Empty);
+        vm.NameReadPhaseForTesting.Should().Be(MainWindowViewModel.NameReadPhase.Done);
+    });
+
+    [Fact]
+    public Task EntriesPastTheBudget_GetNoName_AndTheReadEnds() => _ui.RunAsync(async () =>
+    {
+        // 2,000 entries point at one tuning file of 4 KiB. With no fixed part, the budget is 16 times the file length:
+        // the first entries in list order are read, the others get no name, and the read ends normally.
+        var tuning = new byte[4096];
+        tuning.AsSpan().Fill((byte)' ');
+        "<I n=\"shared\" />"u8.CopyTo(tuning);
+        const int aliases = 2000;
+        var path = await WriteAliasedPackageAsync(new ResourceKey(TuningType, 0, 0x99), tuning, aliases,
+            fileSize: 4096, memorySize: 4096, compression: 0);
+        long budget = 16 * new FileInfo(path).Length;
+
+        await using var vm = CreateViewModel();
+        vm.NameBudgetFixedBytes = 0;
+        await vm.AttachPackageAsync(await DbpfPackage.OpenAsync(path), path);
+        await vm.ResourceNamesTask;
+
+        var aliasRows = vm.Resources.Where(r => r.Key.Instance >= 0xA0000).OrderBy(r => r.Key.Instance).ToList();
+        int named = aliasRows.Count(r => r.NameText == "shared");
+        named.Should().BeGreaterThan(0).And.BeLessThan(aliases / 2, "the budget holds {0} bytes", budget);
+        aliasRows.Take(named).Should().OnlyContain(r => r.NameText == "shared", "the rows before the budget ran out are named");
+        aliasRows.Skip(named).Should().OnlyContain(r => r.NameText == string.Empty);
+        vm.NamePackageReadsForTesting.Should().BeLessThan(aliases / 2);
+        vm.NameReadPhaseForTesting.Should().Be(MainWindowViewModel.NameReadPhase.Done);
+        vm.StatusMessage.Should().Contain("names were not read");
+    });
+
+    [Fact]
+    public Task AWellCompressedPackage_KeepsAllItsNames() => _ui.RunAsync(async () =>
+    {
+        // Small mod packages of tuning compress well: the largest of a folder of 707 mods needs 32.5 times its file
+        // length, more than the 16 times of the budget. The fixed part covers them.
+        var package = DbpfPackage.CreateNew();
+        var padding = new string(' ', 60_000);
+        for (int i = 0; i < 40; i++)
+        {
+            var key = new ResourceKey(TuningType, 0, 0xB0000 + (ulong)i);
+            package.SetCompression(package.AddResource(key, Encoding.UTF8.GetBytes($"<I n=\"t{i}\" />{padding}"))!, 0x5A42);
+        }
+        var path = await WritePackageFileAsync(package);
+        long claimed;
+        await using (var check = await DbpfPackage.OpenAsync(path))
+            claimed = check.Resources.Sum(e => (long)e.MemorySize);
+        claimed.Should().BeGreaterThan(16 * new FileInfo(path).Length, "the package needs more than 16 times its length");
+
+        await using var vm = CreateViewModel();
+        await vm.AttachPackageAsync(await DbpfPackage.OpenAsync(path), path);
+        await vm.ResourceNamesTask;
+
+        vm.Resources.Should().OnlyContain(r => r.NameText == "t" + (r.Key.Instance - 0xB0000));
+        vm.StatusMessage.Should().NotContain("names were not read");
+    });
 }

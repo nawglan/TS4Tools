@@ -85,17 +85,18 @@ public static class PackedXml
     internal const int MaxFields = 64;
 
     /// <summary>
-    /// The most characters that the tree of a document may give as text (counted by Charge in <see cref="Reader"/>,
-    /// which counts a little more than DecodeToText writes). The tree can use one string and one subtree at many
-    /// places, so a small document could give a very large tree and text: the strings budget counts each string once.
-    /// The limit is flat, because the cost of the user path is the tree and not the data: AsmDocument.Parse builds a
-    /// second tree of the text, with line information, white space nodes and the source of each node: about 650 bytes
-    /// of peak memory for each element. At this limit and <see cref="MaxNodes"/>, the worst document found (a root
-    /// with 645,000 children that are one shared empty element) took 1.8 seconds, 832 MB of allocations and a peak
-    /// working set of 523 MB in AsmDocument.Parse. At the earlier limit of 64 Mi characters, 1.96 million such
-    /// elements took 4.9 seconds and a peak of 1.34 GB. Of the 17,022 copies of binary state machines in the game
-    /// install, the largest charge is 1,385,951 characters (the limit is 12 times that), and the longest text has
-    /// 1,187,247 characters.
+    /// The most characters that the tree of a document may give as text (counted by Charge in
+    /// <see cref="Reader"/>, which never counts less than DecodeToText writes, and up to about three times more for
+    /// small elements: 558,009 empty elements charged up to the limit gave 6,149,351 characters of text). The tree can
+    /// use one string and one subtree at many places, so a small document could give a very large tree and text: the
+    /// strings budget counts each string once. The limit is flat, because the cost of the user path is the tree and
+    /// not the data: AsmDocument.Parse builds a second tree of the text, with line information, white space nodes and
+    /// the source of each node: about 650 bytes of peak memory for each element. At this limit and
+    /// <see cref="MaxNodes"/>, the worst document found (a root with 645,000 children that are one shared empty
+    /// element) took 1.8 seconds, 832 MB of allocations and a peak working set of 523 MB in AsmDocument.Parse. At the
+    /// earlier limit of 64 Mi characters, 1.96 million such elements took 4.9 seconds and a peak of 1.34 GB. Of the
+    /// 17,022 copies of binary state machines in the game install, the largest charge is 1,385,951 characters (the
+    /// limit is 12 times that), and the longest text has 1,187,247 characters.
     /// </summary>
     internal const long MaxOutputCharacters = 16 * 1024 * 1024;
 

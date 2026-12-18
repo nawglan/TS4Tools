@@ -73,7 +73,8 @@ Packed XML (`PackedXml`, the binary form of a state machine):
   - The decoded strings, each with its end byte, hold at most as many characters as the document has bytes.
   - The XML text of the tree (each use of a string counts, with its escapes and indent) has at most 16 Mi characters.
   - The tree has at most 1,000,000 nodes (elements, attributes and texts). `PackedXml.MaxNodes` changed from
-    4,000,000 to 1,000,000.
+    4,000,000 to 1,000,000. It is a constant, so the compiler copies its value into the code that uses it: build such
+    code again to get the new value.
   - Each known structure is there once and has at most 64 fields.
   - An element has at most 256 attributes, and no attribute twice.
 - A small document can share one subtree at many places. In 0.6.0 such a document of under 1 MB made
@@ -94,6 +95,13 @@ Resource list of the application, Name column (issue #268):
   that are in at that time, and the list is sorted and filtered again once when the read ends.
 - The search mode "Resource Names" and the titles of viewer windows and commit prompts use the same name as the column.
   Export file names, copied resources and the name map keep the names of the name map only, as before.
+- Two limits stop a crafted package whose index entries all point at the same bytes. In such a package, a row of an
+  entry past a limit has an empty Name cell:
+  - A compressed entry that claims more than 2,048 times its stored size plus 4 KiB is not read. No compression of a
+    package expands that much (ZLIB at most about 1,032 times, RefPack at most 257 times).
+  - One read of the names reads at most 16 times the length of the package file plus 32 MiB. When that is used up,
+    the remaining rows get no name and the status line says so. The game install and a folder of 707 mod packages
+    use at most 30 percent of this limit.
 
 ### Additions
 

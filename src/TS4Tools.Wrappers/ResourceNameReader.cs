@@ -151,8 +151,9 @@ public static class ResourceNameReader
     /// <summary>
     /// The clip name of a clip or a clip header. The fixed fields give it for the versions with a known layout
     /// (<see cref="ClipResource.TryReadClipName"/>). An empty name there, or a version below 7, has the name in the
-    /// codec data, and only then is the whole clip parsed, as <see cref="ClipAnimation"/> takes the name. A version
-    /// with no verified layout gives no name: a guess would give a wrong name to every row of the instance.
+    /// codec data, and only then is the clip parsed, as <see cref="ClipAnimation"/> takes the name, but without the
+    /// channels and frames of the codec data. A version with no verified layout gives no name: a guess would give a
+    /// wrong name to every row of the instance.
     /// </summary>
     private static string? ReadClipName(uint resourceType, ReadOnlyMemory<byte> data)
     {
@@ -161,9 +162,10 @@ public static class ResourceNameReader
         uint version = BinaryPrimitives.ReadUInt32LittleEndian(data.Span);
         if (!ClipHeaderResource.IsSupportedVersion(version) || version < 4) return null;
 
+        // The channels and frames of the codec data are not parsed: the name is in its header.
         ClipResource clip = resourceType == ClipHeaderResource.TypeId
-            ? new ClipHeaderResource(new ResourceKey(resourceType, 0, 0), data)
-            : new ClipResource(new ResourceKey(resourceType, 0, 0), data);
+            ? new ClipHeaderResource(new ResourceKey(resourceType, 0, 0), data, codecStructure: false)
+            : new ClipResource(new ResourceKey(resourceType, 0, 0), data, codecStructure: false);
         if (!clip.IsValid) return null;
         return Clean(clip.ClipName.Length > 0 ? clip.ClipName : clip.CodecData.ClipName);
     }

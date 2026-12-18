@@ -34,6 +34,18 @@ namespace TS4Tools.UI.ViewModels;
 /// <item>Only the types that can hold a name are read. Tuning, clip headers and state machines go first. A clip is
 /// read only if no other row of its instance gives a name (its clip header gives the same name, and a clip is large).
 /// A resource whose stored or decompressed size is larger than <see cref="MaxNameReadSize"/> is not read.</item>
+/// <item>Two limits stop a crafted package whose index entries all point at the same bytes, so that a small file asks
+/// for a large read again and again (review of issue 268). A compressed entry whose decompressed size is more than
+/// <see cref="MaxExpansion"/> times its stored size plus <see cref="ExpansionSlack"/> is not read: no compression
+/// that the package reader knows expands that much (ZLIB at most about 1,032 times, RefPack at most 257 times), and
+/// the reader fills such an entry with zeros up to its size. And one read may read at most
+/// <see cref="NameBudgetPerFileByte"/> times the length of the package file plus <see cref="NameBudgetFixedBytes"/>
+/// bytes (the larger of the stored and the decompressed size of each entry). When that is used up, the remaining
+/// rows get no name, the read ends, and the status line and the debug output say why. Data that was added or replaced
+/// in memory is not counted. The game install and a folder of 707 mod packages need at most 5.3 and 32.5 times their
+/// file length (the largest ratios are of small, well compressed packages; a package over 1 MiB needs at most 8.5
+/// times), so every real package keeps all its names with room to spare: its read uses at most 30 percent of the
+/// limit. A row of a package past a limit has an empty Name cell.</item>
 /// <item>The read lets the window handle input every <see cref="NameReadSlice"/>. The continuations of an await run
 /// at the priority of the synchronization context of Avalonia (Default), which is above Input, so the read yields at
 /// Background priority, as the batches do (YieldIfDueAsync in MainWindowViewModel.Busy.cs).</item>
@@ -55,6 +67,25 @@ public partial class MainWindowViewModel
 {
     /// <summary>The largest resource whose name is read. A larger resource is not a tuning file or a clip with a name.</summary>
     internal const long MaxNameReadSize = 64L * 1024 * 1024;
+
+    /// <summary>
+    /// The most that a compressed entry may claim to expand: its decompressed size may be at most this many times its
+    /// stored size plus <see cref="ExpansionSlack"/>. ZLIB expands at most about 1,032 times and RefPack at most 257
+    /// times (a command of 4 bytes copies at most 1,028 bytes); the largest ratio in the game install is 73.
+    /// </summary>
+    internal const long MaxExpansion = 2048;
+
+    /// <summary>The fixed part of the expansion limit, for very small entries.</summary>
+    internal const long ExpansionSlack = 4096;
+
+    /// <summary>
+    /// The bytes that one read may read for each byte of the package file (see the remarks of this class). Internal
+    /// and settable for tests.
+    /// </summary>
+    internal long NameBudgetPerFileByte { get; set; } = 16;
+
+    /// <summary>The fixed part of the bytes that one read may read. Internal and settable for tests.</summary>
+    internal long NameBudgetFixedBytes { get; set; } = 32L * 1024 * 1024;
 
     /// <summary>The most resources in one chunk of the read.</summary>
     private const int NameChunkCount = 256;
@@ -82,10 +113,19 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>The state of one read of the names.</summary>
-    private sealed class NameRead(DbpfPackage package, int session)
+    private sealed class NameRead(DbpfPackage package, int session, long budget)
     {
         public DbpfPackage Package { get; } = package;
         public int Session { get; } = session;
+
+        /// <summary>The bytes that the read can still read from the package file (see the remarks of the class).</summary>
+        public long BudgetLeft { get; set; } = budget;
+
+        /// <summary>Whether the budget ran out: every row that is taken after that gets no name.</summary>
+        public bool BudgetUsedUp { get; set; }
+
+        /// <summary>Rows that got no name because of an impossible size or the budget.</summary>
+        public int Skipped { get; set; }
 
         /// <summary>The cancellation of the read. The loop disposes it when it ends (<see cref="Ended"/>).</summary>
         public CancellationTokenSource Cts { get; } = new();
@@ -480,11 +520,30 @@ public partial class MainWindowViewModel
         var read = _nameRead;
         if (read is null || read.Phase == NameReadPhase.Done)
         {
-            read = new NameRead(package, _packageSession);
+            read = new NameRead(package, _packageSession, NameReadBudget(package));
             _nameRead = read;
             _lastNameLoop = RunNameReadAsync(read);
         }
         return read;
+    }
+
+    /// <summary>
+    /// The bytes that one read may read from <paramref name="package"/>: <see cref="NameBudgetPerFileByte"/> times the
+    /// length of its file plus <see cref="NameBudgetFixedBytes"/>. A package with no file holds its data in memory,
+    /// which is not counted.
+    /// </summary>
+    private long NameReadBudget(DbpfPackage package)
+    {
+        long length = 0;
+        try
+        {
+            if (package.FilePath is { } path) length = new FileInfo(path).Length;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            // The file cannot be asked for its length: the fixed part is the budget.
+        }
+        return NameBudgetPerFileByte * length + NameBudgetFixedBytes;
     }
 
     /// <summary>Queues a row in the live read, and starts a read if none is live.</summary>
@@ -616,7 +675,7 @@ public partial class MainWindowViewModel
             read.First.Clear();
             read.Clips.Clear();
             _stoppedNameReads.Remove(read);
-            Debug.WriteLine($"[ResourceNames] {read.Reads} read, {read.Named} named, {read.Failures} failed, {watch.ElapsedMilliseconds} ms");
+            Debug.WriteLine($"[ResourceNames] {read.Reads} read, {read.Named} named, {read.Failures} failed, {read.Skipped} not read for their size, {watch.ElapsedMilliseconds} ms");
         }
     }
 
@@ -732,11 +791,45 @@ public partial class MainWindowViewModel
                 info.Read = true;
                 continue;
             }
+
+            // The limits against entries that share their bytes (see the remarks of the class). Data in memory is not
+            // read from the file and costs nothing here.
+            long cost = Math.Max(entry.FileSize, entry.MemorySize);
+            if (!read.Package.IsChangedInMemory(entry))
+            {
+                if (read.BudgetUsedUp
+                    || (entry.IsCompressed && entry.MemorySize > MaxExpansion * entry.FileSize + ExpansionSlack)
+                    || !TakeFromBudget(read, cost))
+                {
+                    SetOwn(info, null);
+                    info.Read = true;
+                    read.Skipped++;
+                    continue;
+                }
+            }
             chunk.Add(new NameJob(row, entry, entry.Key));
-            bytes += Math.Max(entry.FileSize, entry.MemorySize);
+            bytes += cost;
         }
         FlushRowNames();
         return chunk;
+    }
+
+    /// <summary>
+    /// Takes <paramref name="cost"/> bytes from the budget of the read. When they are not there, the budget is used
+    /// up for the rest of the read, and the status line says so once.
+    /// </summary>
+    private bool TakeFromBudget(NameRead read, long cost)
+    {
+        if (cost <= read.BudgetLeft)
+        {
+            read.BudgetLeft -= cost;
+            return true;
+        }
+        read.BudgetUsedUp = true;
+        const string message = "Some resource names were not read: the index of the package claims much more data than its file holds.";
+        Debug.WriteLine($"[ResourceNames] {message}");
+        StatusMessage = message;
+        return false;
     }
 
     /// <summary>Puts rows back at the front of the queues of the read, to be read again.</summary>

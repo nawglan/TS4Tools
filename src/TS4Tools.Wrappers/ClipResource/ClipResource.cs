@@ -132,6 +132,27 @@ public class ClipResource : TypedResource
     {
     }
 
+    /// <summary>
+    /// Creates a clip resource for a read of its name (ResourceNameReader): with <paramref name="codecStructure"/>
+    /// false the codec data keeps its raw bytes and its header, and the channels and frames are not parsed.
+    /// </summary>
+    /// <remarks>
+    /// Legacy has no counterpart: legacy always parses the whole clip (ClipResource.cs lines 170-216). The name of a
+    /// clip with an empty name in its fixed fields is in the header of the codec data. The parse of the frames is the
+    /// largest cost of a clip (a crafted clip of 1 MB took about 130 ms and 70 MB), and the name read of the
+    /// application meets every clip of a package in the background (issue 268). The base constructor gets no data, so
+    /// that the flag is set before the parse.
+    /// </remarks>
+    internal ClipResource(ResourceKey key, ReadOnlyMemory<byte> data, bool codecStructure) : base(key, ReadOnlyMemory<byte>.Empty)
+    {
+        _codecStructure = codecStructure;
+        if (!data.IsEmpty)
+            Parse(data.Span);
+    }
+
+    /// <summary>Whether the parse reads the channels and frames of the codec data (see the internal constructor).</summary>
+    private readonly bool _codecStructure = true;
+
     /// <inheritdoc/>
     protected override void Parse(ReadOnlySpan<byte> data)
     {
@@ -254,7 +275,7 @@ public class ClipResource : TypedResource
 
                 if (codecDataLength > 0)
                 {
-                    CodecData = ClipCodecData.Parse(data[offset..], codecDataLength);
+                    CodecData = ClipCodecData.Parse(data[offset..], codecDataLength, _codecStructure);
                 }
 
                 IsValid = true;

@@ -241,9 +241,11 @@ public class PackedXmlTests
     [Fact]
     public void Decode_SharedElementsWithMoreNodesThanTheLimit_AreRefused()
     {
-        // One element with 256 attributes, listed 62 times by one element that its parent lists 64 times: 1,019,776
-        // nodes from a few KB of data, and 8 million characters of XML, below the output limit. AsmDocument.Parse
-        // needs about 230 bytes for each attribute of such a tree. 61 copies (972,256 nodes) stay below the limit.
+        // One element with 256 attributes, listed 62 times by one element that its parent lists 64 times: 64 x 62 x 257
+        // = 1,019,776 nodes in the leaves (each leaf and its attributes) from a few KB of data, and 8 million characters
+        // of XML, below the output limit. AsmDocument.Parse needs about 230 bytes for each attribute of such a tree.
+        // 61 copies stay below the limit: 61 x 62 x 257 = 971,974 nodes in the leaves, 972,037 with the 61 middle
+        // elements, the root and its attribute.
         string attributes = string.Concat(Enumerable.Range(0, 256).Select(i => $" a{i}=\"\""));
         byte[] Document(int copies)
         {

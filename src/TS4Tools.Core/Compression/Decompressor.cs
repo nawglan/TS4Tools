@@ -60,7 +60,7 @@ internal static class Decompressor
         else if (byte1 == 0xFB)
         {
             // RefPack/QFS compression (legacy EA format)
-            return DecompressRefPack(compressedData, byte0);
+            return DecompressRefPack(compressedData, byte0, expectedSize);
         }
         else
         {
@@ -390,7 +390,7 @@ internal static class Decompressor
     /// <summary>
     /// Decompresses RefPack/QFS data (legacy EA compression).
     /// </summary>
-    private static byte[] DecompressRefPack(byte[] compressed, byte compressionType)
+    private static byte[] DecompressRefPack(byte[] compressed, byte compressionType, int expectedSize)
     {
         // Legacy reads the 2-byte header (type byte + 0xFB marker) before calling
         // OldDecompress, so the size field starts at byte 2.
@@ -430,6 +430,19 @@ internal static class Decompressor
         if (uncompressedSize < 0 || uncompressedSize > PackageLimits.MaxResourceSize)
             throw new PackageFormatException(
                 $"RefPack uncompressed size {uncompressedSize} exceeds maximum allowed {PackageLimits.MaxResourceSize}.");
+
+        // Two checks before the buffer is allocated, so that a few stored bytes cannot claim a large buffer (review
+        // of issue 268: index entries can all point at one such stream, and the name read of the application reads
+        // each of them). Neither changes a result: such a stream always failed after the allocation. A command copies
+        // at most 1,028 bytes for its 4 bytes, so a stream cannot give more than MaxRefPackExpansion bytes for each
+        // byte after its header; it then ends short, and the size check below throws. With Checking on, a size that
+        // differs from the index size throws in the caller after the decompression (Compression.cs lines 83-86).
+        if (uncompressedSize > MaxRefPackExpansion * (long)(compressed.Length - offset))
+            throw new PackageFormatException(
+                $"RefPack data of {compressed.Length} bytes cannot hold {uncompressedSize} bytes.");
+        if (LibrarySettings.Checking && uncompressedSize != expectedSize)
+            throw new PackageFormatException(
+                $"RefPack data holds {uncompressedSize} bytes, but the index gives {expectedSize}.");
 
         var result = new byte[uncompressedSize];
         int resultPos = 0;
@@ -500,6 +513,9 @@ internal static class Decompressor
 
         return result;
     }
+
+    /// <summary>The most bytes that RefPack gives for one stored byte: a command of 4 bytes copies at most 1,028.</summary>
+    internal const int MaxRefPackExpansion = 257;
 
     private static void CopyPlain(
         byte[] source, ref int sourceOffset,

@@ -196,4 +196,37 @@ public class CompressionTests
 
         act.Should().Throw<PackageFormatException>().WithMessage("*back-reference*");
     }
+
+    // Review round 6 of #294: a few stored bytes must not claim a large buffer. Index entries can all point at one such
+    // stream, and the name read of the application reads each of them.
+
+    [Fact]
+    public void Decompress_RefPackThatClaimsMoreThanItsBytesCanHold_IsRefusedBeforeTheBuffer()
+    {
+        // Type 0x80 (4-byte size): 100 MiB from 2 bytes of commands. A command gives at most 257 bytes for each byte.
+        byte[] data = [0x80, 0xFB, 0x06, 0x40, 0x00, 0x00, 0xFC, 0x00];
+        const int claimed = 100 * 1024 * 1024;
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var act = () => Decompressor.Decompress(data, claimed);
+        act.Should().Throw<PackageFormatException>().WithMessage("*cannot hold*");
+        (GC.GetAllocatedBytesForCurrentThread() - before).Should().BeLessThan(1024 * 1024, "the 100 MiB buffer is not allocated");
+    }
+
+    [Fact]
+    public void Decompress_RefPackWhoseSizeDiffersFromTheIndex_IsRefusedBeforeTheBuffer()
+    {
+        // 1,000 bytes could hold 250,000 bytes, but the index gives 16. With Checking on (the default) the caller
+        // refused that size after the decompression (legacy Compression.cs lines 83-86); now it is refused first.
+        var data = new byte[1000];
+        data[0] = 0x10;
+        data[1] = 0xFB;
+        data[2] = 0x03;          // 3-byte size 0x03D090 = 250,000
+        data[3] = 0xD0;
+        data[4] = 0x90;
+
+        var act = () => Decompressor.Decompress(data, 16);
+
+        act.Should().Throw<PackageFormatException>().WithMessage("*holds 250000 bytes, but the index gives 16*");
+    }
 }
