@@ -27,7 +27,9 @@ Throwaway scripts checked the rules below on 2026-12-17.
 - `pack` and `replace` convert SimData XML to binary. Before this design they refused it.
 - `unpack --use-s4s-filenames` writes SimData as `<T>!<G>!<I>[.<n>][.<name>].SimData.xml`. If the XML would not give back
   the same bytes, or if it would be larger than the limit of "Decided by the builder", the file keeps the binary data and the name `.SimData.data`. So an unpack and a pack change no
-  resource that the user did not edit. One `note:` line on stderr counts the SimData that stayed binary.
+  resource that the user did not edit. `unpack` lists each SimData that stayed binary with the reason in
+  `<dir>/binary-simdata.txt`, and one `note:` line on stderr gives the count and names the list. `extract` gives the
+  reason in its `note:` line.
 - `extract --use-s4s-filenames` without `<file>` follows the same rule. `unpack` without the option, and `extract` with
   `<file>`, give the raw bytes.
 - XML that cannot be converted stops the command before it writes a package. The message names the file, the line and
@@ -130,8 +132,11 @@ The text of a value is decimal, `0x%08X` for a LocalizationKey, `TTTTTTTT-GGGGGG
   on `Instances`, `Schemas` and `Columns`. Another attribute is an error, so a misspelled one does not change the
   result with no message. Namespace declarations (`xmlns`) and `xml:` attributes are errors too, because S4S writes
   none and SimData XML needs none. The 83,399 files of the S4S export use exactly these attributes.
-- A decimal that does not fit in a float (`1e39`, or `1e-50`, which is not zero) is an error. `Infinity`, `-Infinity`
-  and `NaN`, the words that the decoder writes, are valid.
+- A decimal that does not fit in a float (`1e39`, or `1e-50`, which is not zero) is an error. A text with no digit
+  that .NET reads as infinity or NaN (`Infinity`, `-Infinity` and `NaN`, which the decoder writes, and also
+  `infinity`, `+Infinity` or `-NaN`) is valid, because it gives the value that it names.
+- A name of a schema, a column or an instance has at most 4,096 UTF-8 bytes in the XML too, so that `ToXml` can read
+  the result.
 - A message repeats at most 64 characters of a name or a value from the file, and at most 512 characters of the text
   of an XML error, followed by its line and position.
 - In the binary form a name of a schema, a column or a table has at most 4 KiB (the longest name of the game and the

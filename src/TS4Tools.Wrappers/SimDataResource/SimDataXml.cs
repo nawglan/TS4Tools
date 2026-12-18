@@ -206,7 +206,7 @@ public static class SimDataXml
                         {
                             if (reader.Prefix.Length > 0 || reader.Name == "xmlns" || Array.IndexOf(allowed, reader.LocalName) < 0)
                             {
-                                throw StructureError($"The element <{SimDataEncoder.Cut(name)}> on line {line} has the attribute '{SimDataEncoder.Cut(reader.Name)}', which SimData XML does not have there.");
+                                throw StructureError($"The element <{SimDataEncoder.Cut(name)}> on line {line} has the attribute '{SimDataEncoder.Cut(reader.Name)}', which SimData XML does not have there. {SimDataEncoder.AllowedText(allowed)}");
                             }
                         }
                         while (reader.MoveToNextAttribute());
@@ -225,31 +225,33 @@ public static class SimDataXml
 
             if (++nodes > SimDataEncoder.MaxValues)
             {
-                throw StructureError($"The node on line {line} is more than the limit of {SimDataEncoder.MaxValues:N0} elements and other nodes, the limit of values.");
+                throw StructureError($"The node on line {line} is more than the limit of {SimDataEncoder.MaxValues.ToString("N0", CultureInfo.InvariantCulture)} elements and other nodes, the limit of values.");
             }
         }
     }
 
-    private static readonly string[] NoAttributes = [];
-    private static readonly string[] RootAttributes = ["version", "u"];
-    private static readonly string[] InstanceAttributes = ["name", "schema", "type"];
-    private static readonly string[] SchemaAttributes = ["name", "schema_hash"];
-    private static readonly string[] ColumnAttributes = ["name", "type", "flags"];
-    private static readonly string[] TextAttributes = ["name", "type"];
-    private static readonly string[] ObjectAttributes = ["name", "type", "schema"];
-    private static readonly string[] VariantAttributes = ["name", "type", "variant", "schema"];
+    // The attributes of an element at any of its places: the lists of the encoder for each place, together. The
+    // encoder is the authority, so that one list says which attributes SimData XML has.
+    private static readonly string[] TextAttributes =
+        [.. SimDataEncoder.ColumnValueAttributes.Union(SimDataEncoder.ItemAttributes, StringComparer.Ordinal)];
+
+    private static readonly string[] ObjectAttributes =
+        [.. SimDataEncoder.ColumnObjectAttributes.Union(SimDataEncoder.ItemObjectAttributes, StringComparer.Ordinal)];
+
+    private static readonly string[] VariantAttributes =
+        [.. SimDataEncoder.ColumnVariantAttributes.Union(SimDataEncoder.ItemVariantAttributes, StringComparer.Ordinal)];
 
     /// <summary>The attributes that an element of this name has at any place.</summary>
     private static string[] AllowedAttributes(string name) => name switch
     {
-        "SimData" => RootAttributes,
-        "I" => InstanceAttributes,
-        "Schema" => SchemaAttributes,
-        "Column" => ColumnAttributes,
+        "SimData" => SimDataEncoder.RootAttributes,
+        "I" => SimDataEncoder.InstanceAttributes,
+        "Schema" => SimDataEncoder.SchemaAttributes,
+        "Column" => SimDataEncoder.ColumnAttributes,
         "T" or "L" => TextAttributes,
         "U" => ObjectAttributes,
         "V" => VariantAttributes,
-        _ => NoAttributes,
+        _ => SimDataEncoder.NoAttributes,
     };
 
     /// <summary>Refuses an element at a place where SimData XML has no such element.</summary>
@@ -330,26 +332,51 @@ public static class SimDataXml
     /// values share), or when the XML would have more than 32 bytes for each byte of the data plus 64 KiB, or more than 8 MiB.
     /// </returns>
     /// <remarks>It is safe to call from many threads at once.</remarks>
-    public static bool TryToExactXml(ReadOnlyMemory<byte> data, [NotNullWhen(true)] out byte[]? xml)
+    public static bool TryToExactXml(ReadOnlyMemory<byte> data, [NotNullWhen(true)] out byte[]? xml) =>
+        TryToExactXmlWithReason(data, out xml, out _);
+
+    /// <summary>
+    /// <see cref="TryToExactXml"/> with the reason when the result is false: the
+    /// message of the decoder (bad data, no exact XML form, or the size limit), the message of the encoder for the
+    /// XML, or that the XML does not give back the same bytes. The messages cut the names from the data.
+    /// </summary>
+    internal static bool TryToExactXmlWithReason(ReadOnlyMemory<byte> data, [NotNullWhen(true)] out byte[]? xml,
+        [NotNullWhen(false)] out string? reason)
     {
         xml = null;
+        byte[] result;
         try
         {
             // The exact mode stops at the first row that the XML would hold two times, and at MaxExactXmlBytes.
-            var result = SimDataDecoder.DecodeExact(data);
-            if (!Encode(result, checkStructure: false).AsSpan().SequenceEqual(data.Span))
-            {
-                return false;
-            }
-
-            xml = result;
-            return true;
+            result = SimDataDecoder.DecodeExact(data);
         }
-        catch (ResourceFormatException)
+        catch (ResourceFormatException ex)
         {
             // Bad data, or data with no exact XML form. Both decoder and encoder report every such case with this
             // exception, so other exceptions are programming errors and are not caught.
+            reason = ex.Message;
             return false;
         }
+
+        byte[] binary;
+        try
+        {
+            binary = Encode(result, checkStructure: false);
+        }
+        catch (ResourceFormatException ex)
+        {
+            reason = "the XML does not convert back: " + ex.Message;
+            return false;
+        }
+
+        if (!binary.AsSpan().SequenceEqual(data.Span))
+        {
+            reason = "the XML does not give back the same bytes";
+            return false;
+        }
+
+        xml = result;
+        reason = null;
+        return true;
     }
 }

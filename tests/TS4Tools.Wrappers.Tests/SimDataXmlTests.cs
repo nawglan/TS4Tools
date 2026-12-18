@@ -1371,6 +1371,11 @@ public class SimDataXmlTests
     [InlineData("Infinity", true)]
     [InlineData("-Infinity", true)]
     [InlineData("NaN", true)]
+    [InlineData("infinity", true)]
+    [InlineData("+Infinity", true)]
+    [InlineData("INFINITY", true)]
+    [InlineData("nan", true)]
+    [InlineData("-NaN", true)]
     [InlineData("0", true)]
     [InlineData("-0", true)]
     [InlineData("0.0", true)]
@@ -1386,7 +1391,136 @@ public class SimDataXmlTests
         if (valid)
             act.Should().NotThrow();
         else
-            act.Should().Throw<ResourceFormatException>().WithMessage($"*'{text}'*line 15*");
+            act.Should().Throw<ResourceFormatException>().WithMessage(
+                $"The value '{text}' on line 15 does not fit in a float: it is too large, or too small and not zero.");
+    }
+
+    [Fact]
+    public void FromXml_InfinitySign_IsNotANumber()
+    {
+        // .NET reads the word Infinity with the invariant culture, and not the sign ∞.
+        var act = () => ToBinary(Sample.Replace(">0.1<", ">\u221E<", StringComparison.Ordinal));
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("The value '\u221E' on line 15 is not a valid Single.");
+    }
+
+    [Fact]
+    public void FromXml_Float3_NamesTheValueThatDoesNotFit()
+    {
+        var xml = Sample
+            .Replace("<Column name=\"size\" type=\"Single\"", "<Column name=\"size\" type=\"Float3\"", StringComparison.Ordinal)
+            .Replace(">0.1<", ">1,1e39,2<", StringComparison.Ordinal);
+
+        var act = () => ToBinary(xml);
+
+        act.Should().Throw<ResourceFormatException>().WithMessage(
+            "The value '1,1e39,2' on line 15 does not fit in a float: it is too large, or too small and not zero.");
+    }
+
+    // ---- The limit of a name ----
+
+    [Theory]
+    [InlineData("schema")]
+    [InlineData("column")]
+    [InlineData("instance")]
+    public void FromXml_NameAtTheLimit_ComesBack_AndOneByteMoreIsRefused(string kind)
+    {
+        string Xml(int length)
+        {
+            var name = new string('n', length);
+            return kind switch
+            {
+                "schema" => Sample.Replace("\"Flags\"", $"\"{name}\"", StringComparison.Ordinal),
+                "column" => Sample.Replace("name=\"a\"", $"name=\"{name}\"", StringComparison.Ordinal),
+                _ => Sample.Replace("name=\"sample\"", $"name=\"{name}\"", StringComparison.Ordinal),
+            };
+        }
+
+        var data = ToBinary(Xml(SimDataDecoder.MaxNameBytes));
+        SimDataXml.TryToExactXml(data, out _).Should().BeTrue();
+
+        var act = () => ToBinary(Xml(SimDataDecoder.MaxNameBytes + 1));
+        var line = kind switch { "schema" => 27, "column" => 29, _ => 4 };
+        act.Should().Throw<ResourceFormatException>().WithMessage(
+            $"*on line {line} has a name of 4,097 bytes. A name has at most 4,096 bytes.");
+    }
+
+    [Fact]
+    public void FromXml_NameLimit_CountsUtf8Bytes()
+    {
+        // 2,049 characters of 2 bytes each are 4,098 bytes.
+        var act = () => ToBinary(Sample.Replace("name=\"a\"", $"name=\"{new string('\u00E9', 2049)}\"", StringComparison.Ordinal));
+
+        act.Should().Throw<ResourceFormatException>().WithMessage("*4,098 bytes*");
+    }
+
+    // ---- Texts that overlap ----
+
+    [Fact]
+    public void ToXml_ManyTextsThatOverlap_GivesEachText()
+    {
+        // 3,000 rows of a String column point at 3,000 successive starts in one text of 3,000 bytes. The texts hold
+        // about 4.5 MB, much more than the data, so most of them are read past the cache.
+        const int rows = 3_000;
+        int tableList = 32, schemaList = tableList + 28, columnList = schemaList + 24, rowStart = columnList + 20;
+        int text = rowStart + (4 * rows), names = text + rows + 1;
+        var data = new byte[names + 4];
+        "DATA"u8.CopyTo(data);
+        void Write(int position, int value) => BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(position), value);
+        Write(4, 0x101);
+        Write(8, tableList - 8);
+        Write(12, 1);
+        Write(16, schemaList - 16);
+        Write(20, 1);
+        Write(schemaList, names - schemaList);
+        Write(schemaList + 12, 4);
+        Write(schemaList + 16, columnList - (schemaList + 16));
+        Write(schemaList + 20, 1);
+        Write(columnList, names + 2 - columnList);
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(columnList + 8), (ushort)SimDataType.String);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(columnList + 16), 0x80000000);
+        Write(tableList, names - tableList);
+        Write(tableList + 8, schemaList - (tableList + 8));
+        Write(tableList + 12, (int)SimDataType.Object);
+        Write(tableList + 16, 4);
+        Write(tableList + 20, rowStart - (tableList + 20));
+        Write(tableList + 24, rows);
+        for (var i = 0; i < rows; i++)
+        {
+            Write(rowStart + (4 * i), text + i - (rowStart + (4 * i)));
+        }
+
+        for (var i = 0; i < rows; i++)
+        {
+            data[text + i] = (byte)('a' + (i % 26));
+        }
+
+        data[names] = (byte)'s';
+        data[names + 2] = (byte)'c';
+
+        var xml = XDocument.Parse(Encoding.UTF8.GetString(SimDataXml.ToXml(data)));
+
+        var values = xml.Descendants("T").Select(element => element.Value).ToList();
+        values.Should().HaveCount(rows);
+        var all = Encoding.ASCII.GetString(data, text, rows);
+        for (var i = 0; i < rows; i++)
+        {
+            values[i].Should().Be(all[i..]);
+        }
+    }
+
+    // ---- The streaming check lists the attributes ----
+
+    [Theory]
+    [InlineData("<SimData version=\"0x00000101\" u=\"0x00000000\">", "<SimData version=\"0x00000101\" u=\"0x00000000\" x=\"1\">", "It can have version, u.")]
+    [InlineData("<Instances>", "<Instances a=\"1\">", "It can have no attribute.")]
+    [InlineData("<T name=\"label\">", "<T name=\"label\" x=\"String\">", "It can have name, type.")]
+    [InlineData("<V name=\"pick\" variant=\"0x00000010\" schema=\"Flags\">", "<V name=\"pick\" variant=\"0x00000010\" shcema=\"Flags\">", "It can have name, variant, schema, type.")]
+    public void FromXml_UnknownAttribute_TheCheckBeforeTheTreeListsTheAllowedOnes(string oldText, string newText, string allowed)
+    {
+        var act = () => ToBinary(Sample.Replace(oldText, newText, StringComparison.Ordinal));
+
+        act.Should().Throw<ResourceFormatException>().WithMessage($"*which SimData XML does not have there. {allowed}");
     }
 
     [Fact]

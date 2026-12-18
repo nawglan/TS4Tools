@@ -24,23 +24,30 @@ internal static partial class S4sName
     internal const int MaxFileNameBytes = 255;
 
     /// <summary>
+    /// The file of <see cref="ToFile"/>. <c>BinaryReason</c> is set for SimData with data that stays binary: why it
+    /// has no XML form that gives back the same bytes. The reason holds at most 64 characters of a name from the data.
+    /// </summary>
+    public readonly record struct S4sFile(string Name, ReadOnlyMemory<byte> Content, bool Converted, string? BinaryReason);
+
+    /// <summary>
     /// The file that <c>--use-s4s-filenames</c> writes for a resource. The name is the S4S form for a type that S4S has
     /// a factory for, else the plain name of <see cref="KeyFormat.FileName"/>. SimData whose XML gives back exactly
     /// <paramref name="data"/> becomes that XML (<c>Converted</c> is true); other SimData keeps its data and the
     /// extension of its type. Every other resource keeps its data.
     /// </summary>
-    public static (string Name, ReadOnlyMemory<byte> Content, bool Converted) ToFile(
-        ResourceKey key, int duplicateIndex, ReadOnlyMemory<byte> data)
+    public static S4sFile ToFile(ResourceKey key, int duplicateIndex, ReadOnlyMemory<byte> data)
     {
         if (S4sFactoryNames.TryGetFactory(key.ResourceType) is not string factory)
-            return (KeyFormat.FileName(key, duplicateIndex), data, false);
+            return new(KeyFormat.FileName(key, duplicateIndex), data, false, null);
         // The name comes from the binary data, so it is read before the conversion.
         string? name = ExtractName(data.Span);
         if (key.ResourceType != SimDataType)
-            return (Format(key, duplicateIndex, factory, name), data, false);
-        if (SimDataXml.TryToExactXml(data, out var xml))
-            return (Format(key, duplicateIndex, factory, name), xml, true);
-        return (Format(key, duplicateIndex, factory, name, KeyFormat.SafeExtension(key.ResourceType)), data, false);
+            return new(Format(key, duplicateIndex, factory, name), data, false, null);
+        if (SimDataXml.TryToExactXmlWithReason(data, out var xml, out var reason))
+            return new(Format(key, duplicateIndex, factory, name), xml, true, null);
+        // An empty resource (a deletion record of a delta build) has nothing to convert.
+        return new(Format(key, duplicateIndex, factory, name, KeyFormat.SafeExtension(key.ResourceType)), data, false,
+            data.Length > 0 ? reason : null);
     }
 
     /// <summary>

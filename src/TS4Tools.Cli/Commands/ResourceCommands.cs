@@ -22,7 +22,8 @@ internal static class ResourceCommands
           --use-s4s-filenames  Without <file>, write to the current directory the file that
                                'unpack --use-s4s-filenames' writes for the resource: the same name,
                                and SimData as the XML of Sims 4 Studio when that XML gives back the
-                               same bytes. A file that has that name already is not overwritten.
+                               same bytes; else a note line gives the reason. A file that has that
+                               name already is not overwritten.
                                With <file>, the option has no effect: the file gets the
                                decompressed bytes, and an existing <file> is overwritten.
         """,
@@ -58,26 +59,37 @@ internal static class ResourceCommands
         var entry = package.Find(key) ?? throw new CliException($"resource {KeyFormat.Compact(key)} not found");
         var read = await package.GetResourceDataWithRepairAsync(entry, context.CancellationToken).ConfigureAwait(false);
         var data = read.Data;
-        var mode = FileMode.Create;
-        bool keptSimData = false;
+        bool overwrite = true;
+        string? binaryReason = null;
         if (file is null)
         {
             // Find returns the first entry with the key, so the name has no duplicate suffix.
-            (file, data, bool converted) = S4sName.ToFile(key, 0, data);
-            keptSimData = !converted && key.ResourceType == S4sName.SimDataType && data.Length > 0;
+            (file, data, _, binaryReason) = S4sName.ToFile(key, 0, data);
             // The user did not type this name, so a file that has it can hold an edit that they want to keep.
             if (File.Exists(file))
                 throw new CliException($"output file exists: {file} (give <file> to write over it or to use another name)");
-            mode = FileMode.CreateNew;
+            overwrite = false;
         }
-        await using (var fs = new FileStream(file, mode, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+        // A temporary file next to the output, then a rename: a failed write leaves no partial file and keeps an
+        // existing output as it was.
+        string temp = Path.GetFullPath(file) + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
+        try
         {
-            await fs.WriteAsync(data, context.CancellationToken).ConfigureAwait(false);
+            await using (var fs = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+            {
+                await fs.WriteAsync(data, context.CancellationToken).ConfigureAwait(false);
+            }
+            File.Move(temp, file, overwrite);
+        }
+        finally
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* best effort */ }
         }
         if (read.Repair.IsRepaired)
             context.Warn($"{KeyFormat.Compact(key)}: damaged zlib stream, {read.Repair.Describe()}");
-        if (keptSimData)
-            context.Err.WriteLine("note: the SimData keeps the data of the package (.SimData.data), because its XML would not give back the same bytes");
+        if (binaryReason is not null)
+            context.Err.WriteLine($"note: the SimData keeps the data of the package (.SimData.data): {binaryReason}");
         context.Out.WriteLine($"Extracted {KeyFormat.Compact(key)} ({data.Length:N0} bytes) to {file}");
         return ExitCodes.Success;
     }
@@ -96,8 +108,7 @@ internal static class ResourceCommands
             throw new CliException($"file not found: {file}");
         byte[] data = await PackCommand.ReadResourceFileAsync(file, ct).ConfigureAwait(false);
         byte[] stored = PackCommand.ToResourceData(key, data, file);
-        if (!ReferenceEquals(stored, data))
-            context.Err.WriteLine("note: converted 1 SimData file from XML");
+        bool convertedXml = !ReferenceEquals(stored, data);
         data = stored;
 
         string target = source;
@@ -126,6 +137,9 @@ internal static class ResourceCommands
         {
             await ReplaceInPlaceAsync(target, key, data, ct).ConfigureAwait(false);
         }
+        // After the save: a failed save converted nothing that the user can use.
+        if (convertedXml)
+            context.Err.WriteLine("note: converted 1 SimData file from XML");
         context.Out.WriteLine($"Replaced {KeyFormat.Compact(key)} with {data.Length:N0} bytes from {file} in {target}");
         return ExitCodes.Success;
     }

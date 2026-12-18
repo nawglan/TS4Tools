@@ -508,10 +508,12 @@ Command-line tool (`ts4tools`), Sims 4 Studio (S4S) file names:
   types that S4S exports. A resource without a name has no `<name>` part, and a long name is cut so that the file name
   has 255 bytes at most. SimData files take the same form with the first table name as `<name>` and the extension of
   their type. `unpack` writes a SimData resource as S4S XML (`.SimData.xml`) when that XML gives back exactly the same
-  bytes and has at most 32 bytes of XML for each byte of binary plus 64 KiB, and at most 8 MiB. Other SimData keeps its binary data and the name `.SimData.data`, and a `note:` line on stderr gives the count.
-  Empty SimData is not in that count. A type that is not in the table keeps the `_` form.
+  bytes and has at most 32 bytes of XML for each byte of binary plus 64 KiB, and at most 8 MiB. Other SimData keeps its binary data and the name `.SimData.data`. `unpack` lists each such file
+  with the reason in `<dir>/binary-simdata.txt`, and a `note:` line on stderr gives the count and names the list.
+  Empty SimData is not in that list. A type that is not in the table keeps the `_` form.
 - `extract --use-s4s-filenames` makes `<file>` optional and writes the resource under the same name in the current
-  directory. It does not overwrite a file that has that name. It follows the same rule for SimData as `unpack`.
+  directory. It does not overwrite a file that has that name. It follows the same rule for SimData as `unpack`, and its
+  `note:` line gives the reason when the SimData stays binary.
 - `pack` reads S4S names with no flag, and a `<key>` argument accepts them. 0.5.0 skipped such a file in `resources/`
   with a warning, and now `pack` adds it.
 - `pack` warns when two files that are not in the manifest give the same key and the same `.<n>`, for example a file
@@ -522,8 +524,8 @@ Command-line tool (`ts4tools`), Sims 4 Studio (S4S) file names:
   XML that cannot be converted stops the command before it writes a package, and the error names the file and the line.
   The XML must have the structure that S4S writes (one `<Instances>` and one `<Schemas>` below `<SimData>`, and at
   least one column in each schema). An unknown or second block is an error and is not ignored. So is an attribute
-  that S4S does not write for that element (for example a misspelled `schema`), and a decimal that does not fit in a
-  float.
+  that S4S does not write for that element (for example a misspelled `schema`), a name of a schema, a column or an
+  instance of more than 4,096 UTF-8 bytes, and a decimal that does not fit in a float.
   `pack` stores a file that is not edited and that the package held as XML text already as it is. A file that the
   manifest marks as converted must hold SimData XML or binary SimData (it starts with `DATA`); anything else, an empty
   file included, stops `pack` with an error that names the file.

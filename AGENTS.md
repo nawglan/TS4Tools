@@ -169,7 +169,7 @@ $T scan out.package --roundtrip       # 5. every wrapped resource still parses a
 
 `unpack --use-s4s-filenames` names tuning files as the Sims 4 Studio (S4S) export does: `<T>!<G>!<I>[.<n>][.<name>].<factory>.xml`. SimData files
 take the same form and are written as S4S XML (`.SimData.xml`) when that XML gives back exactly the same bytes and has at
-most 32 bytes of XML for each byte of binary plus 64 KiB, and at most 8 MiB. Other SimData stays binary (`.SimData.data`), and a `note:` line on stderr gives the count. Empty SimData (the entries that mark a
+most 32 bytes of XML for each byte of binary plus 64 KiB, and at most 8 MiB. Other SimData stays binary (`.SimData.data`). `unpack` lists each such file with the reason in `<dir>/binary-simdata.txt`, which `pack` does not read, and a `note:` line on stderr gives the count and names the list. `extract` gives the reason in its `note:` line. Empty SimData (the entries that mark a
 deleted resource) also stays as it is and is not in that count. Other types keep the `_` form. `pack` reads both forms
 with no flag. `extract --use-s4s-filenames` without `<file>` writes one resource under the same name, and does not
 overwrite a file.
@@ -178,8 +178,8 @@ overwrite a file.
 a file that is new or edited, and for a file that the manifest marks `"form": "simdata-xml"` (one that `unpack` converted).
 Such a file must hold SimData XML or binary SimData (it starts with `DATA`); anything else stops `pack` with an error.
 Both write a `note:` line with the count. XML that cannot be converted stops the command before it writes a package,
-and the error names the file and the line. The XML must keep the elements and attributes that S4S writes, and
-each decimal must fit in a float. The XML that S4S exports has rounded decimals, so a package built from an S4S
+and the error names the file and the line. The XML must keep the elements and attributes that S4S writes, a
+name of a schema, a column or an instance has at most 4,096 UTF-8 bytes, and each decimal must fit in a float. The XML that S4S exports has rounded decimals, so a package built from an S4S
 export can differ from the game in the last digits. The XML of `unpack` keeps every digit. The library has
 `SimDataXml.FromXml`, `ToXml` and `TryToExactXml` in `TS4Tools.Wrappers`.
 

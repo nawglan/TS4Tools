@@ -160,13 +160,45 @@ public class SimDataXmlCliTests
         string file = Directory.GetFiles(Path.Combine(dir, "resources")).Should().ContainSingle().Subject;
         Path.GetFileName(file).Should().Be("545AC67A!005FDD0C!000000000003518A.sample.SimData.data");
         (await File.ReadAllBytesAsync(file)).Should().Equal(data);
+        string listPath = Path.Combine(dir, UnpackCommand.BinarySimDataFileName);
         run.Err.Split('\n').Where(l => l.StartsWith("note: ", StringComparison.Ordinal)).Should().ContainSingle()
-            .Which.Should().Contain("1 SimData");
+            .Which.Should().Be($"note: 1 SimData file(s) keep the data of the package (.SimData.data), because they have no XML form that gives back the same bytes; {listPath} lists each with the reason");
+        (await File.ReadAllLinesAsync(listPath)).Should().Equal(
+            "resources/545AC67A!005FDD0C!000000000003518A.sample.SimData.data: the XML does not give back the same bytes");
         (await File.ReadAllTextAsync(Path.Combine(dir, "manifest.json"))).Should().Contain("\"formatVersion\": 1");
 
+        // pack does not read the list, and a second unpack with --force replaces it.
         string repacked = scratch.PathOf("repacked.package");
-        (await CliRunner.RunAsync("pack", dir, repacked)).ExitCode.Should().Be(0);
+        var pack = await CliRunner.RunAsync("pack", dir, repacked);
+        pack.ExitCode.Should().Be(0);
+        pack.Err.Should().NotContain(UnpackCommand.BinarySimDataFileName);
         (await ResourceOfAsync(scratch, repacked)).Should().Equal(data);
+
+        (await CliRunner.RunAsync("unpack", await SamplePackageAsync(scratch), dir, "--use-s4s-filenames", "--force"))
+            .ExitCode.Should().Be(0);
+        File.Exists(listPath).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Unpack_SimDataThatIsNotValid_ListsTheMessageOfTheDecoder()
+    {
+        using var scratch = new Scratch();
+        byte[] data = SampleData;
+        data[4] = 0x02; // version 0x102
+        string dir = scratch.PathOf("out");
+        var run = await CliRunner.RunAsync("unpack", await SamplePackageAsync(scratch, data), dir, "--use-s4s-filenames");
+        run.ExitCode.Should().Be(0, run.Err);
+
+        var line = (await File.ReadAllLinesAsync(Path.Combine(dir, UnpackCommand.BinarySimDataFileName))).Should().ContainSingle().Subject;
+        line.Should().StartWith("resources/545AC67A!005FDD0C!000000000003518A.").And.Contain(".SimData.data: The SimData version is 0x00000102.");
+    }
+
+    [Fact]
+    public async Task Unpack_WithoutS4sNames_WritesNoList()
+    {
+        using var scratch = new Scratch();
+        string dir = await UnpackAsync(scratch, await SamplePackageAsync(scratch, [.. SampleData, 0]));
+        File.Exists(Path.Combine(dir, UnpackCommand.BinarySimDataFileName)).Should().BeFalse();
     }
 
     [Fact]
@@ -214,6 +246,36 @@ public class SimDataXmlCliTests
         {
             UnpackCommand.LargeSimDataGate.Release();
         }
+    }
+
+    [Fact]
+    public async Task Replace_FailedSave_PrintsNoNote()
+    {
+        using var scratch = new Scratch();
+        string package = await SamplePackageAsync(scratch, [.. SampleData, 0]);
+        string xml = scratch.PathOf(XmlName);
+        await File.WriteAllTextAsync(xml, Sample);
+
+        var run = await CliRunner.RunAsync("replace", package, XmlName, xml, "--output", scratch.PathOf("missing", "new.package"));
+
+        run.ExitCode.Should().NotBe(0);
+        run.Err.Should().NotContain("note:");
+    }
+
+    [Fact]
+    public async Task Extract_FailedWrite_LeavesNoFile()
+    {
+        using var scratch = new Scratch();
+        string package = await SamplePackageAsync(scratch);
+        // The output is a folder: the write cannot put the file there.
+        string output = scratch.PathOf("taken");
+        Directory.CreateDirectory(output);
+
+        var run = await CliRunner.RunAsync("extract", package, KeyText, output);
+
+        run.ExitCode.Should().NotBe(0);
+        Directory.GetFileSystemEntries(scratch.PathOf()).Should().BeEquivalentTo([package, output]);
+        Directory.GetFileSystemEntries(output).Should().BeEmpty();
     }
 
     [Fact]
@@ -417,5 +479,23 @@ public class SimDataXmlCliTests
         (await File.ReadAllTextAsync(file)).Should().Be(Sample);
 
         (await ResourceOfAsync(scratch, package)).Should().Equal(SampleData);
+
+        // A SimData that stays binary: the note gives the reason.
+        string other = await TestPackages.CreateAsync(scratch.PathOf("other.package"), [new TestResource(SimDataKey, [.. SampleData, 0])]);
+        string otherDir = scratch.PathOf("other");
+        Directory.CreateDirectory(otherDir);
+        start.WorkingDirectory = otherDir;
+        start.ArgumentList[2] = other;
+        using (var run = Process.Start(start)!)
+        {
+            var stdout = run.StandardOutput.ReadToEndAsync();
+            var stderr = run.StandardError.ReadToEndAsync();
+            await run.WaitForExitAsync();
+            await stdout;
+            string err = await stderr;
+            run.ExitCode.Should().Be(0, err);
+            err.Should().Contain("note: the SimData keeps the data of the package (.SimData.data): the XML does not give back the same bytes");
+        }
+        Path.GetFileName(Directory.GetFiles(otherDir).Should().ContainSingle().Subject).Should().EndWith(".SimData.data");
     }
 }

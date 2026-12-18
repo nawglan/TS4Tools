@@ -120,23 +120,26 @@ internal static class SimDataEncoder
             if (attribute.Name.Namespace != XNamespace.None || Array.IndexOf(allowed, attribute.Name.LocalName) < 0)
             {
                 throw Error($"The element <{Cut(element.Name)}> on line {Line(element)} has the attribute "
-                    + $"'{Cut(AttributeName(attribute))}', which SimData XML does not have there. It can have "
-                    + (allowed.Length == 0 ? "no attribute." : $"{string.Join(", ", allowed)}."));
+                    + $"'{Cut(AttributeName(attribute))}', which SimData XML does not have there. {AllowedText(allowed)}");
             }
         }
     }
 
-    private static readonly string[] NoAttributes = [];
-    private static readonly string[] RootAttributes = ["version", "u"];
-    private static readonly string[] InstanceAttributes = ["name", "schema", "type"];
-    private static readonly string[] SchemaAttributes = ["name", "schema_hash"];
-    private static readonly string[] ColumnAttributes = ["name", "type", "flags"];
-    private static readonly string[] ColumnValueAttributes = ["name"];
-    private static readonly string[] ColumnObjectAttributes = ["name", "schema"];
-    private static readonly string[] ColumnVariantAttributes = ["name", "variant", "schema"];
-    private static readonly string[] ItemAttributes = ["type"];
-    private static readonly string[] ItemObjectAttributes = ["type", "schema"];
-    private static readonly string[] ItemVariantAttributes = ["type", "variant", "schema"];
+    /// <summary>The sentence of a message that lists <paramref name="allowed"/>.</summary>
+    internal static string AllowedText(string[] allowed) =>
+        allowed.Length == 0 ? "It can have no attribute." : $"It can have {string.Join(", ", allowed)}.";
+
+    internal static readonly string[] NoAttributes = [];
+    internal static readonly string[] RootAttributes = ["version", "u"];
+    internal static readonly string[] InstanceAttributes = ["name", "schema", "type"];
+    internal static readonly string[] SchemaAttributes = ["name", "schema_hash"];
+    internal static readonly string[] ColumnAttributes = ["name", "type", "flags"];
+    internal static readonly string[] ColumnValueAttributes = ["name"];
+    internal static readonly string[] ColumnObjectAttributes = ["name", "schema"];
+    internal static readonly string[] ColumnVariantAttributes = ["name", "variant", "schema"];
+    internal static readonly string[] ItemAttributes = ["type"];
+    internal static readonly string[] ItemObjectAttributes = ["type", "schema"];
+    internal static readonly string[] ItemVariantAttributes = ["type", "variant", "schema"];
 
     /// <summary>The attributes of a value: of a column (with a name), or of an item of a vector or a variant.</summary>
     private static string[] ValueAttributes(SimDataType type, bool item) => (type, item) switch
@@ -152,6 +155,25 @@ internal static class SimDataEncoder
     private static ResourceFormatException Error(string message) => new(message);
 
     private static long AlignUp(long value, int alignment) => (value + alignment - 1) / alignment * alignment;
+
+    /// <summary>
+    /// The <c>name</c> attribute of a schema, a column or an instance (the name of its table). The binary form holds
+    /// such a name of at most <see cref="SimDataDecoder.MaxNameBytes"/> bytes, so <see cref="SimDataXml.ToXml"/>
+    /// would refuse the result of a longer one.
+    /// </summary>
+    private static string NameAttribute(XElement element, string what)
+    {
+        var name = RequiredAttribute(element, "name");
+        var bytes = Encoding.UTF8.GetByteCount(name);
+        if (bytes > SimDataDecoder.MaxNameBytes)
+        {
+            throw Error($"The {what} '{Cut(name)}' on line {Line(element)} has a name of "
+                + $"{bytes.ToString("N0", CultureInfo.InvariantCulture)} bytes. A name has at most "
+                + $"{SimDataDecoder.MaxNameBytes.ToString("N0", CultureInfo.InvariantCulture)} bytes.");
+        }
+
+        return name;
+    }
 
     private static string RequiredAttribute(XElement element, string name) =>
         element.Attribute(name)?.Value
@@ -251,7 +273,7 @@ internal static class SimDataEncoder
             var end = (long)Length + count;
             if (count < 0 || end > MaxBytes)
             {
-                throw Error($"The SimData is larger than the limit of {MaxBytes:N0} bytes.");
+                throw Error($"The SimData is larger than the limit of {MaxBytes.ToString("N0", CultureInfo.InvariantCulture)} bytes.");
             }
 
             var position = Length;
@@ -348,7 +370,7 @@ internal static class SimDataEncoder
                 CheckName(element, "Schema");
                 CheckNoText(element);
                 CheckAttributes(element, SchemaAttributes);
-                var schema = new Schema(RequiredAttribute(element, "name"), HexAttribute(element, "schema_hash"));
+                var schema = new Schema(NameAttribute(element, "schema"), HexAttribute(element, "schema_hash"));
                 if (!_schemas.TryAdd(schema.Name, schema))
                 {
                     throw Error($"The schema '{Cut(schema.Name)}' on line {Line(element)} is there two times.");
@@ -367,7 +389,7 @@ internal static class SimDataEncoder
                     CheckName(columnElement, "Column");
                     CheckNoText(columnElement);
                     CheckAttributes(columnElement, ColumnAttributes);
-                    var name = RequiredAttribute(columnElement, "name");
+                    var name = NameAttribute(columnElement, "column");
                     var typeName = RequiredAttribute(columnElement, "type");
                     if (!SimDataTypes.TryParse(typeName, out var type))
                     {
@@ -417,7 +439,7 @@ internal static class SimDataEncoder
         {
             CheckName(instance, "I");
             CheckAttributes(instance, InstanceAttributes);
-            var name = RequiredAttribute(instance, "name");
+            var name = NameAttribute(instance, "instance");
             var type = instance.Attribute("type")?.Value;
             if (type is not (null or "Object"))
             {
@@ -447,7 +469,7 @@ internal static class SimDataEncoder
 
             if (++_values > MaxValues)
             {
-                throw Error($"The value on line {Line(element)} is more than the limit of {MaxValues:N0} values.");
+                throw Error($"The value on line {Line(element)} is more than the limit of {MaxValues.ToString("N0", CultureInfo.InvariantCulture)} values.");
             }
         }
 
@@ -521,7 +543,7 @@ internal static class SimDataEncoder
             if (count > MaxBytes - _bytes)
             {
                 throw Error($"The element on line {Line(element)} makes the SimData larger than the limit of "
-                    + $"{MaxBytes:N0} bytes.");
+                    + $"{MaxBytes.ToString("N0", CultureInfo.InvariantCulture)} bytes.");
             }
         }
 
@@ -599,6 +621,7 @@ internal static class SimDataEncoder
         private void FillValue(SimDataType type, XElement element, Table table, int position, int depth, bool item)
         {
             CountValue(element, depth);
+            // The one check of the element name of a value: the cases below rely on it.
             CheckName(element, type switch
             {
                 SimDataType.Object => "U",
@@ -611,7 +634,6 @@ internal static class SimDataEncoder
             {
                 case SimDataType.Object:
                 {
-                    CheckName(element, "U");
                     var (target, targetPosition) = AddRow(type, element.Attribute("schema")?.Value, element);
                     table.References.Add(new Reference(position, target, targetPosition));
                     FillObject(element, target, targetPosition, depth);
@@ -619,19 +641,16 @@ internal static class SimDataEncoder
                 }
 
                 case SimDataType.Vector:
-                    CheckName(element, "L");
                     FillVector(element, table, position, depth);
                     break;
 
                 case SimDataType.Variant:
-                    CheckName(element, "V");
                     FillVariant(element, table, position, depth);
                     break;
 
                 case SimDataType.String:
                 case SimDataType.HashedString:
                 {
-                    CheckName(element, "T");
                     CheckText(element);
                     var text = element.Value;
                     var characters = ValueTable(SimDataType.Char8);
@@ -650,7 +669,6 @@ internal static class SimDataEncoder
                 }
 
                 default:
-                    CheckName(element, "T");
                     CheckText(element);
                     WriteNumber(type, element, table, position);
                     break;
@@ -669,7 +687,7 @@ internal static class SimDataEncoder
 
             if (items.Count > MaxValues - _values)
             {
-                throw Error($"The vector on line {Line(element)} has more than the limit of {MaxValues:N0} values.");
+                throw Error($"The vector on line {Line(element)} has more than the limit of {MaxValues.ToString("N0", CultureInfo.InvariantCulture)} values.");
             }
 
             var type = ItemType(items[0]);
@@ -789,7 +807,11 @@ internal static class SimDataEncoder
 
             if (!valid)
             {
-                throw Error($"The value '{Cut(text)}' on line {Line(element)} is not a valid {Cut(type)}.{Hint(type)}");
+                throw type is SimDataType.Single or SimDataType.Float2 or SimDataType.Float3 or SimDataType.Float4
+                    && FloatsParse(text)
+                    ? Error($"The value '{Cut(text)}' on line {Line(element)} does not fit in a float: it is too large, or "
+                        + "too small and not zero.")
+                    : Error($"The value '{Cut(text)}' on line {Line(element)} is not a valid {Cut(type)}.{Hint(type)}");
             }
 
             table.Write(position, slot);
@@ -878,6 +900,20 @@ internal static class SimDataEncoder
             }
         }
 
+        /// <summary>True when each number of <paramref name="text"/> parses: a refusal is then for a value that does not fit.</summary>
+        private static bool FloatsParse(string text)
+        {
+            foreach (var part in text.Split(','))
+            {
+                if (!float.TryParse(part, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         private static bool TryFloats(string text, int count, Span<byte> slot)
         {
             var parts = text.Split(',');
@@ -902,15 +938,23 @@ internal static class SimDataEncoder
 
         /// <summary>
         /// False for a number that does not fit in a float: <c>float.TryParse</c> gives infinity for <c>1e39</c> and 0
-        /// for <c>1e-50</c>, and the file would hold another value than the text. The words that the decoder writes for
-        /// these values (<c>Infinity</c>, <c>-Infinity</c>, <c>NaN</c>) are valid. The SimData of Sims 4 Studio holds
-        /// none of them.
+        /// for <c>1e-50</c>, and the file would hold another value than the text. A text with no digit that gives
+        /// infinity or NaN names that value (<c>Infinity</c>, which the decoder writes, <c>-infinity</c>, <c>NaN</c>,
+        /// <c>-NaN</c>, as .NET reads them with the invariant culture), so it is valid. The SimData of Sims 4 Studio holds none of them.
         /// </summary>
         private static bool FitsInAFloat(string text, float value)
         {
             if (float.IsInfinity(value) || float.IsNaN(value))
             {
-                return text is "Infinity" or "-Infinity" or "NaN";
+                foreach (var c in text)
+                {
+                    if (char.IsAsciiDigit(c))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
             }
 
             if (value != 0)
@@ -1081,6 +1125,6 @@ internal static class SimDataEncoder
         private static int CheckSize(long position) =>
             position <= MaxBytes
                 ? (int)position
-                : throw Error($"The binary form of the SimData would be larger than the limit of {MaxBytes:N0} bytes.");
+                : throw Error($"The binary form of the SimData would be larger than the limit of {MaxBytes.ToString("N0", CultureInfo.InvariantCulture)} bytes.");
     }
 }

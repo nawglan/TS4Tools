@@ -110,6 +110,10 @@ internal static class SimDataDecoder
         private readonly ReadOnlyMemory<byte> _memory = memory;
         private readonly Dictionary<int, string> _names = [];
         private readonly Dictionary<int, string> _texts = [];
+
+        // The bytes of the texts in _texts. Texts can overlap (each a later start in one long text), so the cache
+        // stops at the length of the data, and a text past that is read again at each use.
+        private long _cachedTextBytes;
         private readonly Output _output = new(exact ? SimDataXml.MaxExactXmlBytes(memory.Length) : MaxXmlBytes);
 
         // In the exact mode: the bytes of the rows and texts that the XML holds already.
@@ -149,7 +153,7 @@ internal static class SimDataDecoder
 
             // Only version 0x101 has the field u. The XML form gives 0 for version 0x100.
             var u = version == 0x101 ? UInt32(24) : 0;
-            var schemas = ReadSchemas();
+            var (schemas, schemaOrder) = ReadSchemas();
             ReadTables(schemas);
 
             _output.Raw("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<SimData version=\""u8);
@@ -158,7 +162,7 @@ internal static class SimDataDecoder
             _output.Hex32(u);
             _output.Raw("\">\n"u8);
             WriteInstances();
-            WriteSchemas(schemas);
+            WriteSchemas(schemaOrder);
             _output.Raw("</SimData>\n"u8);
             return _output.ToArray();
         }
@@ -209,8 +213,11 @@ internal static class SimDataDecoder
             }
         }
 
-        /// <summary>Reads the schema list. The key is the position of the entry, which a table points to.</summary>
-        private Dictionary<int, Schema> ReadSchemas()
+        /// <summary>
+        /// Reads the schema list. The key is the position of the entry, which a table points to. The list keeps the
+        /// order of the schema list, which the XML repeats: .NET does not promise an order for a dictionary.
+        /// </summary>
+        private (Dictionary<int, Schema> ByEntry, List<Schema> InOrder) ReadSchemas()
         {
             var list = RequiredOffset(16, "schema list offset");
             var count = UInt32(20);
@@ -220,6 +227,7 @@ internal static class SimDataDecoder
             // the data can hold, so that the columns take no more memory than the data.
             var columnBudget = (long)Data.Length / ColumnEntrySize;
             var schemas = new Dictionary<int, Schema>((int)count);
+            var order = new List<Schema>((int)count);
             for (var i = 0; i < count; i++)
             {
                 var entry = list + (SchemaEntrySize * i);
@@ -266,10 +274,12 @@ internal static class SimDataDecoder
 
                 // The list is sorted by the hash of the name. The XML form lists the columns in row order.
                 var inRowOrder = columns.OrderBy(column => column.Offset).ToArray();
-                schemas.Add(entry, new Schema(name, hash, (int)rowSize, inRowOrder));
+                var schema = new Schema(name, hash, (int)rowSize, inRowOrder);
+                schemas.Add(entry, schema);
+                order.Add(schema);
             }
 
-            return schemas;
+            return (schemas, order);
         }
 
         /// <summary>
@@ -424,7 +434,13 @@ internal static class SimDataDecoder
             if (!_texts.TryGetValue(position, out var text))
             {
                 text = Text(position, "text");
-                _texts.Add(position, text);
+                var bytes = Encoding.UTF8.GetByteCount(text) + 1L;
+                if (_cachedTextBytes + bytes <= Data.Length)
+                {
+                    _cachedTextBytes += bytes;
+                    _texts.Add(position, text);
+                }
+
                 return text;
             }
 
@@ -807,7 +823,7 @@ internal static class SimDataDecoder
             }
         }
 
-        private void WriteSchemas(Dictionary<int, Schema> schemas)
+        private void WriteSchemas(List<Schema> schemas)
         {
             if (schemas.Count == 0)
             {
@@ -815,9 +831,8 @@ internal static class SimDataDecoder
                 return;
             }
 
-            // A dictionary keeps the order of its entries when nothing is removed: the order of the schema list.
             _output.Raw("  <Schemas>\n"u8);
-            foreach (var schema in schemas.Values)
+            foreach (var schema in schemas)
             {
                 _output.Raw("    <Schema name=\""u8);
                 _output.Attribute(schema.Name);
