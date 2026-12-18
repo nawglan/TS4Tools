@@ -44,8 +44,10 @@ Wrappers (`TS4Tools.Wrappers`), the types and the cell setters of SimData (#289)
   such a text set a `Boolean` to false. A `Boolean` takes `true`, `false`, `1` and `0`, and no longer `yes`. A number
   that is too large for a float is refused. The instance of a `TableSetReference` without the prefix `0x` is a
   decimal number, as in the SimData XML form (0.6.0 read it as hexadecimal), and such a number with a zero in front
-  is refused. A `LocalizationKey` and a `ResourceKey` stay hexadecimal with or without the prefix. A cell of the type
-  `String`, `HashedString`, `Object`, `Vector` or `Variant` is read-only.
+  is refused. A `LocalizationKey` stays hexadecimal with or without the prefix. A `ResourceKey` shows and takes the
+  whole key (`T:0x.. G:0x.. I:0x..` or `TTTTTTTT:GGGGGGGG:IIIIIIIIIIIIIIII`). 0.6.0 showed and took one hexadecimal
+  number, the first 8 bytes of the key. A cell of the type `String`, `HashedString`, `Object`, `Vector` or `Variant`
+  is read-only.
 
 ## 0.6.0
 

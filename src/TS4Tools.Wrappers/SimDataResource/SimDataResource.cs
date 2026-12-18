@@ -633,47 +633,27 @@ public sealed class SimDataTable
     /// <summary>
     /// Reads the value of a field of 4 bytes as a float.
     /// </summary>
-    /// <exception cref="ArgumentNullException"><paramref name="field"/> is null.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">The table has no row <paramref name="rowIndex"/>.</exception>
-    /// <exception cref="InvalidOperationException">
-    /// The field does not have this number of bytes, the table has no schema, the type of the field is not a type of
-    /// the game, or the value does not lie inside the row and the row data.
-    /// </exception>
+    /// <inheritdoc cref="GetUInt32" path="/exception"/>
     public float GetFloat(int rowIndex, SimDataField field) =>
         BinaryPrimitives.ReadSingleLittleEndian(Cell(rowIndex, field, sizeof(float)));
 
     /// <summary>
     /// Reads the value of a field of 1 byte as a boolean: true if the byte is not 0.
     /// </summary>
-    /// <exception cref="ArgumentNullException"><paramref name="field"/> is null.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">The table has no row <paramref name="rowIndex"/>.</exception>
-    /// <exception cref="InvalidOperationException">
-    /// The field does not have this number of bytes, the table has no schema, the type of the field is not a type of
-    /// the game, or the value does not lie inside the row and the row data.
-    /// </exception>
+    /// <inheritdoc cref="GetUInt32" path="/exception"/>
     public bool GetBoolean(int rowIndex, SimDataField field) => Cell(rowIndex, field, sizeof(byte))[0] != 0;
 
     /// <summary>
     /// Reads the value of a field of 2 bytes as an int16.
     /// </summary>
-    /// <exception cref="ArgumentNullException"><paramref name="field"/> is null.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">The table has no row <paramref name="rowIndex"/>.</exception>
-    /// <exception cref="InvalidOperationException">
-    /// The field does not have this number of bytes, the table has no schema, the type of the field is not a type of
-    /// the game, or the value does not lie inside the row and the row data.
-    /// </exception>
+    /// <inheritdoc cref="GetUInt32" path="/exception"/>
     public short GetInt16(int rowIndex, SimDataField field) =>
         BinaryPrimitives.ReadInt16LittleEndian(Cell(rowIndex, field, sizeof(short)));
 
     /// <summary>
     /// Reads the value of a field of 8 bytes as a uint64.
     /// </summary>
-    /// <exception cref="ArgumentNullException"><paramref name="field"/> is null.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">The table has no row <paramref name="rowIndex"/>.</exception>
-    /// <exception cref="InvalidOperationException">
-    /// The field does not have this number of bytes, the table has no schema, the type of the field is not a type of
-    /// the game, or the value does not lie inside the row and the row data.
-    /// </exception>
+    /// <inheritdoc cref="GetUInt32" path="/exception"/>
     public ulong GetUInt64(int rowIndex, SimDataField field) =>
         BinaryPrimitives.ReadUInt64LittleEndian(Cell(rowIndex, field, sizeof(ulong)));
 
@@ -723,6 +703,7 @@ public sealed class SimDataTable
     /// <summary>
     /// Sets the bytes of a field value. <paramref name="value"/> must have <see cref="SimDataField.DataSize"/> bytes.
     /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="field"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The table has no row <paramref name="rowIndex"/>.</exception>
     /// <exception cref="InvalidOperationException">
     /// The value does not have the size of the field, the table has no schema, the type of the field is not a type of
